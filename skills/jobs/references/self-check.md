@@ -4,8 +4,9 @@ This is the role's **pre-delivery audit**, not the delivery itself; it is not th
 Run this audit in both modes — a card delivery or a standalone run; it is mandatory before the
 report. With a card, call the `meerkat` board skill to refresh the card brief first. Name the mode:
 product flow only, product plus prototype on one card, prototype card, or standalone. The
-requirement → evidence table lives in `plan.md`; this check audits it, it does not write it from
-memory. A card-only item is recorded `not_applicable — no card`.
+requirement → evidence table lives in `plan.md`; without a card there is no `plan.md`, so it
+lives in the artifact — the spec, or the PRD when one exists — and this check audits it there,
+it does not write it from memory. A card-only item is recorded `not_applicable — no card`.
 
 ## Direction check (product flow)
 
@@ -15,11 +16,14 @@ memory. A card-only item is recorded `not_applicable — no card`.
 2. The problem, evidence, users and their jobs, goals/non-goals/metrics, register and
    anti-patterns are written; every metric has a baseline, target, window, guardrail and owner;
    assumptions and risks have owners and the evidence that would change the decision.
-3. The **E3** product direction is recorded and the decision round is closed; no frontier item
+3. The surface ledger names every capability the request carried, every number classified as
+   constraint, expectation or example, the first screen and each cross-cutting read-only view;
+   no confirmed constraint is missing and no expectation has become a cap.
+4. The **E3** product direction is recorded and the decision round is closed; no frontier item
    is open.
-4. The spec has `## Terminology` agreeing with `design/glossary.md`; product ADRs, if any, live
+5. The spec has `## Terminology` agreeing with `design/glossary.md`; product ADRs, if any, live
    under `design/adr/`.
-5. The validation brief exists with 1–3 questions and a decision rule, or the skip reason is
+6. The validation brief exists with 1–3 questions and a decision rule, or the skip reason is
    recorded.
 
 ## Prototype check (prototype flow)
@@ -43,7 +47,9 @@ memory. A card-only item is recorded `not_applicable — no card`.
    retest are present.
 4. The four quality gates have evidence, any waiver is written, and the evidence is bound to
    the commit.
-5. The verdict is recorded; no evidence means an open question, not a `confirmed`.
+5. The verdict is recorded; no evidence means an open question, not a `confirmed`, and a
+   `not_applicable` names the evidence it substituted and what a runnable prototype would have
+   caught.
 
 ## PRD check (product flow)
 
@@ -99,10 +105,11 @@ When `.meerkat/<id>/prd.md` exists, check it and `design/prds/<content-slug>.md`
 
 ## Standalone mode
 
-When the prototype flow runs without a card: the brief is
-`design/specs/<content-slug>.md` and the acceptance source; evidence is in
-`design/prototype/<content-slug>/`; a PRD exists only when product-scoped; no board state is
-written.
+Without a card the flow is the same and the record is the artifact. A plan capture runs
+Direction, PRD, Archive and the handoff summary over `design/specs/<content-slug>.md`,
+`design/prds/<content-slug>.md` and the glossary/ADRs. A prototype or UI revision takes its brief
+from `design/specs/<content-slug>.md`, puts evidence in `design/prototype/<content-slug>/`, and
+writes a PRD only when product-scoped. No board state is written.
 
 ## Skip rules
 
@@ -111,4 +118,4 @@ written.
 - Product and prototype on one card: both check sets run before the single delivery.
 - Prototype card: Direction and PRD are out of scope; Prototype plan/design, Archive and (as
   its own card) Delivery apply.
-- Standalone: Prototype plan/design and Archive apply; no board.
+- Standalone: the blocks of the flows that ran (§ Standalone mode); no board.

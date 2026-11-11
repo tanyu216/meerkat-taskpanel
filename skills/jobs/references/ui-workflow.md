@@ -46,12 +46,12 @@ brief has no testable question or the product flow marks it `not_applicable`, ha
 
 ### Standalone mode
 
-Run this file for a one-off feature optimization or prototype revision with no card. The
-one-page brief is `design/specs/<content-slug>.md`; evidence goes to
-`design/prototype/<content-slug>/`. Write `design/prds/<content-slug>.md` **only on demand** —
-new behaviour, an external contract, or a decision others build on. A pure visual or
-interaction revision ends with the spec, the prototype and the verdict. Standalone writes no
-board state and extends the project's one design system.
+Run this file for a one-off feature optimization or prototype revision with no card; the artifact
+map is `SKILL.md` § Three work shapes. The one-page brief is `design/specs/<content-slug>.md`;
+evidence goes to `design/prototype/<content-slug>/`. Write `design/prds/<content-slug>.md`
+**only on demand** — new behaviour, an external contract, or a decision others build on. A pure
+visual or interaction revision ends with the spec, the prototype and the verdict. Standalone
+writes no board state and extends the project's one design system.
 
 ## Phase 1 — Prototype planning
 

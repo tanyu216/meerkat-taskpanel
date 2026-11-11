@@ -1318,7 +1318,10 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       }
     }
 
-    const ceilings = { "SKILL.md": 230, "references/ui-workflow.md": 150, "references/self-check.md": 130 };
+    // 230 until the standalone (no-card) shape landed. That mode has to sit in the file a runner
+    // always loads — a cardless run never opens a reference, which is exactly how its artifact
+    // map went missing — so the extra lines buy the shape rather than a longer handoff.
+    const ceilings = { "SKILL.md": 265, "references/ui-workflow.md": 150, "references/self-check.md": 130 };
     for (const [name, ceiling] of Object.entries(ceilings)) {
       const lines = texts[name].split("\n").length;
       assert.ok(lines <= ceiling, `${name} stays under ${ceiling} lines (${lines})`);
