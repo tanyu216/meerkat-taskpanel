@@ -8,7 +8,8 @@ delivery and not the `## Handoff` block. Run this audit in both modes; a card-on
 
 ## Every branch
 
-1. Read the card, the frozen acceptance, this card's `plan.md` and the branch artifact.
+1. Read the card, the frozen acceptance, this card's `plan.md` and the branch artifact; without a
+   card, read the handed work and the artifact.
 2. Audit the evidence table: every acceptance item and requirement has a row, written when
    observed, naming the test, command, exit code and coverage. A row added at delivery is a
    recollection, not evidence.

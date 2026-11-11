@@ -21,7 +21,8 @@ ADRs when they exist.
 
 ### 1. Plan (adopt and audit)
 
-Purpose: settle what the tests must prove. Leave behind `plan.md` and `test-plan.md`.
+Purpose: settle what the tests must prove. Leave behind `plan.md` and `test-plan.md` — without a
+card, both live with the change (the pull request body, or the commit message).
 When a plan already exists, extend it; otherwise call the `meerkat` board skill to adopt the
 plan `attachments` (a text `plan.md`, or a transcribed `plan.pdf` with its source);
 **no plan attached**: write it from the card and its frozen acceptance; with no card, the handed

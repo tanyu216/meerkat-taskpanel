@@ -33,9 +33,10 @@ Name the mode before Step 1; it decides what the run may write and what E5 cover
 | Reconstruct | the recorded foundation is missing or partial; the tree is the only record | the reconstructed package, with provenance on every fact | provisional: E5 is pending |
 | Conformance audit | the record exists and the card asks whether the system conforms | findings with evidence; no source or contract rewrite | none unless the audit proposes a change |
 
-A **no-card run** covers reconstruction and conformance audit: it writes artifacts only, not
-`plan.md` and no board state, records an open decision as `not recorded — review question`, and
-delivers `E5 pending`; the commit and delivery rules apply only with a card.
+A **no-card run** covers any of the four modes, with the human in the review seat instead of a
+card: it writes artifacts only — no `.meerkat/<id>/plan.md`, no board state, no `in_review` — and
+records an open decision as `not recorded — review question` or `E5 pending`. The board's delivery
+gate applies only with a card; the commit does not, so commit once the human approves.
 
 ## Design stance
 

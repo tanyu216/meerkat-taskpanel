@@ -15,7 +15,8 @@ IDs: `S` shared, `A` architecture, `R` reconstruction/audit, `I` implementation,
 
 ## Shared checks
 
-- **S1.** Re-read the card, its brief, the frozen `acceptance` and this card's `plan.md`.
+- **S1.** Re-read the card, its brief, the frozen `acceptance` and this card's `plan.md` — without
+  a card, the handed work and the artifact.
 - **S2.** The mapping covers every description requirement, comment decision, acceptance item
   and touched error/boundary/regression scenario, and each row was written when observed. A row
   added at delivery is a recollection, not evidence.

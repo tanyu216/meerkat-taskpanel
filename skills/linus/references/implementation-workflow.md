@@ -21,7 +21,9 @@ Board operations are the `meerkat` board skill's contract; decisions follow the 
 The round settles the smallest design, files and contracts, test selection and any dependency.
 Record the answers in `plan.md`; Linus recommends, the director decides.
 
-This card's plan is the one **written or adopted by you** and audited before starting.
+This card's plan is the one **written or adopted by you** and audited before starting. Without a
+card there is no `.meerkat/<id>/`: the plan and the requirement → evidence table live with the
+change — the pull request body, or the commit message — and the report projects it.
 **A bug fix does not need the design artifacts**: use the report, the reproduction and any
 production evidence; for a feature or behaviour change, the `## Handoff` block names the
 archived spec, PRD and prototype and the acceptance source. A design artifact that disagrees

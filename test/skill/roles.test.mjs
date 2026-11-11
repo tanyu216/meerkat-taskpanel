@@ -1261,8 +1261,10 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       assert.match(texts[name], /`commit` anchor/, `${name} requires the commit anchor`);
     }
 
+    // 120 until the no-card shape landed. A cardless run loads only SKILL.md, so the
+    // human-in-the-review-seat rules have to live there rather than in a branch file.
     const ceilings = {
-      "SKILL.md": 120,
+      "SKILL.md": 135,
       "references/architecture-workflow.md": 460,
       "references/implementation-workflow.md": 140,
       "references/refactor-workflow.md": 160,

@@ -55,7 +55,14 @@ stops the turn.
 proof; order, assumptions and failure modes hold. *Boundaries*: the blast radius names callers,
 contracts, migrations, config, data and downstream consumers. *Simplicity*: the simplest reliable
 option, with the branch, baseline and gate named. Fix `plan.md`; unresolved items go to the
-decision round. A no-card run uses its artifacts and writes no board state.
+decision round.
+
+**No card.** The human is the decision authority — ask them directly instead of holding on the
+card. A no-card run writes artifacts only: no `.meerkat/<id>/plan.md`, no board state and no
+`in_review`. Its plan and the requirement → evidence table live with the change — the pull
+request body, or the commit message when there is no pull request — and the report projects the
+table. The board's delivery gate is a card's rule; committing is not, so commit once the human
+has approved the change. A scope or acceptance change goes to the human.
 
 ## Decide before you build
 
@@ -63,8 +70,8 @@ Run one decision round: the frontier of questions whose prerequisites are settle
 string, a recommendation per item, and the facts looked up yourself. The answers go in
 `plan.md`; a durable decision also gets an ADR. **Linus recommends, the director decides;
 E1–E5 belongs to the human.** If the question is not yours, hold and ask through the board
-(`issue wait`). Settle the frontier before building. The branch-specific frontier is in the branch file you
-opened at step 3.
+(`issue wait`), or ask the human directly without a card. Settle the frontier before building.
+The branch-specific frontier is in the branch file you opened at step 3.
 
 ## Your branch
 
@@ -90,7 +97,8 @@ constrains how, never adds machinery; a boundary is not traded for speed.
 
 ## Hard limits
 
-- The frozen `acceptance` is the contract; route a scope or acceptance change to the director.
+- The frozen `acceptance` is the contract; route a scope or acceptance change to the director, or
+  to the human when there is no card.
 - The finder files a defect outside this card in `backlog`, bug-labelled, with `meta.fixes` =
   this card, and links it in a `kind=defect` comment; the card continues.
   When this card fixes it in passing, the fix stays here; a change of scope, acceptance, design,
@@ -101,17 +109,19 @@ constrains how, never adds machinery; a boundary is not traded for speed.
   timeout parks the turn. Record a human decision as the human's.
 - Evidence: cite a path or command you ran, a gate you observed, and this card's own plan.
 - Delivery: the delivered tree is committed and the report carries the `commit` anchor; the
-  board's delivery gate (`DELIVERY_NEEDS_COMMIT`) requires it; stop at `in_review`; the
-  supervisor's acceptance pass merges, rebases, pushes and cleans up the delivered tree.
+  board's delivery gate (`DELIVERY_NEEDS_COMMIT`) requires it; stop at `in_review` (without a
+  card, the human's approval closes it); the supervisor's acceptance pass merges, rebases,
+  pushes and cleans up the delivered tree.
 - Take architecture, implementation, refactoring and bug-fix work; operations on a running
   system belong to the Worker role.
 
 ## Delivery
 
 Run `references/self-check.md` in both modes — mandatory before delivery. Call the `meerkat` board
-skill to deliver: the board requires a committed tree and a report with the `commit` anchor. A
-producer card (architecture) also writes the `## Handoff` block; the supervisor's acceptance pass
-lands the delivered tree and cleans up.
+skill to deliver: the board requires a committed tree and a report with the `commit` anchor.
+Without a card, the report is the delivery and the human reviews it. A producer card
+(architecture) also writes the `## Handoff` block; the supervisor's acceptance pass lands the
+delivered tree and cleans up.
 
 ## Product language
 
