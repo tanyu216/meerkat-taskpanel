@@ -23,8 +23,9 @@ source.
 
 ## Steps at a glance
 
-1. **Read what you were handed.** A plain task, plan or requirement is the work; a card adds the
-   brief and frozen `acceptance`, which is the contract. Call the `meerkat` board skill first.
+1. **Read what you were handed.** With a card, call the `meerkat` board skill first; a plain task,
+   plan or requirement is the work, and a card adds the brief and frozen `acceptance`, which is
+   the contract.
 2. **Write or adopt the plan.** With a card, put `.meerkat/<ref>/plan.md` beside its brief;
    otherwise keep the plan with the work: goals, non-goals, steps, risks and the requirement →
    verification map. An attached plan is adopted, not rewritten; a rework extends it. With a
@@ -36,7 +37,13 @@ source.
 5. **Run the self-check.** `references/self-check.md` is the pre-delivery audit; run it in both
    modes, mandatory before the report.
 6. **Deliver with evidence.** Commit the tree, then deliver at `in_review` with a report that
-   carries the `commit` anchor, the acceptance mapping and the verification evidence.
+   carries the `commit` anchor, the acceptance mapping and the verification evidence; without a
+   card, the report is the delivery.
+
+**No card.** The human is the decision authority — ask them directly instead of holding on a
+card, and skip the board call. A no-card run writes artifacts only: no `.meerkat/<ref>/plan.md`,
+no board state and no `in_review`; the report is the delivery. Commit once the human has approved
+the change, and until then say the tree is uncommitted and what you propose to commit.
 
 ## Audit the plan
 
@@ -49,21 +56,23 @@ failure mode named. Fix it; a gap is a question.
 
 Settle the whole frontier in one round: numbered Q1..Qn, each with a recommendation, one
 question string per card; look up the facts yourself. Settle the frontier before building.
-After writing the question, hold with `taskctl issue wait`; the complete protocol is the
-`meerkat-director` skill's `references/rounds.md`.
+After writing the question, hold with `taskctl issue wait` — without a card, ask the human and
+wait for the answer; the complete protocol is the `meerkat-director` skill's
+`references/rounds.md`.
 
 ## Hard limits
 
 - An unauthorized question goes through the ladder: an agent `question` comment plus
   `issue wait`. The `decision`/`confirm`/`change` kinds are the director's, and `--as-human`
   is the human's.
-- Stop at `in_review`; the card's `acceptance_mode` names the closer. The loop auto-accepts
-  an `off` card.
+- Stop at `in_review`; the card's `acceptance_mode` names the closer — without a card, the human
+  closes it. The loop auto-accepts an `off` card.
 - The finder files a defect outside this card in `backlog`, bug-labelled, with `meta.fixes` =
   this card, and links it in a `kind=defect` comment; the card continues.
   When this card fixes it in passing, the fix stays here; a change of scope, acceptance, design,
   security or architecture is a question to the director.
-- Deliver the committed tree; landing and cleanup belong to the supervisor's acceptance pass.
+- Deliver the committed tree; landing and cleanup belong to the supervisor's acceptance pass, or
+  to the human without a card.
 - Keep the frozen acceptance as the scope; a scope expansion is an E1 question.
 
 ## Files
