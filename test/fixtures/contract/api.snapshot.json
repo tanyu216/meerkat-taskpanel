@@ -2161,6 +2161,20 @@
     },
     {
       "fields": {
+        "blocking": "array",
+        "dedup_key": "string",
+        "missing": "array",
+        "original": "string",
+        "reason": "string",
+        "retries": "number",
+        "review": "string",
+        "type": "string",
+        "unsupported": "array"
+      },
+      "shape": "workflow_plan.alert_review_retries_exhausted"
+    },
+    {
+      "fields": {
         "action": "string",
         "epic": "string",
         "reason": "string"

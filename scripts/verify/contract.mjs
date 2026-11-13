@@ -568,6 +568,32 @@ export function collectWire() {
     ),
   });
   out.push({ shape: "workflow_plan.alert", fields: fieldTypes(workflow.alerts[0]) });
+  // The exhausted-review alert carries the retry count and the gap detail
+  // TP-0177 added. `workflow_plan.alert` is frozen from a `verdict_unreadable`
+  // probe and would never see them, so the variant gets its own shape, the same
+  // way `workflow_plan.action_reopen` does. The alert's reason decides which of
+  // `missing`/`blocking`/`unsupported` it carries, so the literal populates all
+  // three and the shape freezes the union.
+  out.push({
+    shape: "workflow_plan.alert_review_retries_exhausted",
+    fields: fieldTypes(
+      workflowToWire({
+        alerts: [
+          {
+            type: "review_retries_exhausted",
+            review: "T-2",
+            original: "T-1",
+            reason: "evidence_missing",
+            retries: 2,
+            missing: ["report the failure"],
+            blocking: ["npm run check"],
+            unsupported: ["evidence cites no anchor"],
+            dedupKey: "review_retries_exhausted|T-2|evidence_missing",
+          },
+        ],
+      }).alerts[0],
+    ),
+  });
   out.push({ shape: "workflow_plan.change", fields: fieldTypes(workflow.changes[0]) });
   out.push({ shape: "workflow_plan.summary", fields: fieldTypes(workflow.summary) });
 
