@@ -106,8 +106,9 @@ for `in_review` cards. `taskctl doctor --json` adds the health rows.
 - **An `external` block is operator work.** No agent and no board decision can move it (a real
   host, a manual acceptance, a restart). Report it with the card's age and the action it needs;
   it leaves the list only when the operator records the result and releases it.
-- **A pending acceptance is not always the human's.** Read `acceptance_mode`: `human` is the
-  human's; `auto` closes on the loop's `APPROVE`; `off` is the deliverer's. Say which and why.
+- **A pending acceptance is not always the human's.** Read `acceptance_mode`: `human` — only
+  where a rule declares it — is the human's; `auto` closes on the loop's `APPROVE`; `off` is
+  the deliverer's. Say which and why.
 - **A pending intake request is not waiting on the human.** `pending_intake[]` lists a
   description submitted from the web composer that the director has not settled. Report its
   age and text when the human asks where their request went; it is a status read, not a

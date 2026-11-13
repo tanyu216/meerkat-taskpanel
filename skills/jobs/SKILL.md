@@ -259,4 +259,5 @@ the `meerkat` board skill's card and plan lifecycle.
   `design/`.
 - The director's triage creates downstream cards outside a project epic graph; inside one they
   already exist, and the handoff names them.
+- Planning and design deliverables are `acceptance_mode` `off`; product acceptance is `auto`.
 - Stop at `in_review`; the supervisor's acceptance pass lands the delivered tree.

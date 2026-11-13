@@ -21,6 +21,8 @@ Consequences for chat:
 
 - A `human` card is the human's to close, after its current-round review is finished. Offer it;
   do not close it for them without the close being shown and confirmed.
+- A `human` card exists only where a project rule declares it. The norm is `auto`, and a
+  product planning or design card is `off` — closed by the loop without a review.
 - An `auto` card normally reaches `done` on the loop's write after an `APPROVE`. A human may
   still close it as a fallback, but only after saying so and after the verdict is on the board.
 - A review card is closed by a human or another actor — **never** the one who wrote the verdict.

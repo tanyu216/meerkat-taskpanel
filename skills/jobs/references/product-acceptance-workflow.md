@@ -37,5 +37,7 @@ reproduces with a command and exit code; an unreproducible claim is `unmet`, not
 The report's `conclusion` carries the ledger: every Must marked **met** or **unmet**, with its
 evidence, and every unmet item naming the gap, its owner and the follow-up card (or `none` with
 the reason). State explicitly that no code was changed. Stop at `in_review`: the independent
-reviewer audits the evidence, and the card's acceptance mode names who closes it. Deliver the
-committed tree; the supervisor's acceptance pass merges, rebases, pushes and cleans up.
+reviewer audits the evidence, and the card's acceptance mode names who closes it. Product
+acceptance is a reviewed card (`auto` by default), unlike the planning and design deliverables,
+which are `off`. Deliver the committed tree; the supervisor's acceptance pass merges, rebases,
+pushes and cleans up.

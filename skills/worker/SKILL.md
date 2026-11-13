@@ -65,8 +65,8 @@ wait for the answer; the complete protocol is the `meerkat-director` skill's
 - An unauthorized question goes through the ladder: an agent `question` comment plus
   `issue wait`. The `decision`/`confirm`/`change` kinds are the director's, and `--as-human`
   is the human's.
-- Stop at `in_review`; the card's `acceptance_mode` names the closer — without a card, the human
-  closes it. The loop auto-accepts an `off` card.
+- Stop at `in_review`; the card's `acceptance_mode` names the closer, and its default is
+  `auto` — without a card, the human closes it. The loop auto-accepts an `off` card.
 - The finder files a defect outside this card in `backlog`, bug-labelled, with `meta.fixes` =
   this card, and links it in a `kind=defect` comment; the card continues.
   When this card fixes it in passing, the fix stays here; a change of scope, acceptance, design,

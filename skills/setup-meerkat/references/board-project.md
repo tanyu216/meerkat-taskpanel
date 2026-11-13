@@ -35,11 +35,11 @@ that restates them drifts from them.
   work; wider ("every change") means maximum traceability but a noisy board. Record the answer
   once.
 - **Acceptance mode.** There is **no project default**; the card's `acceptance_mode` is the
-  authority; an explicit instruction from the human wins over this page; omitted resolves to
-  `auto`. Explain the three: **`auto`** closes after a passing review; **`human`** stops for a
-  person at each delivery; **`off`** may close without a review. Record the project's reasons
-  for choosing `off` or `human` where it does. Do not invent a default and do not claim the
-  board reads this page.
+  authority; an explicit instruction from the human wins over this page. State the installed
+  defaults first: **`off`** for a product planning or design card (closed without review),
+  **`auto`** for every other card (closed after a passing review). **`human`** — a person
+  closes at each delivery — is the word this page exists to declare: record which cards are
+  `human` and why. Do not invent a default and do not claim the board reads this page.
 Link only to installed material (the `meerkat` skill) or project pages the user has. Do not
 link to a repository-only design page.
 

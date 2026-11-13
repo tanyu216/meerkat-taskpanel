@@ -195,12 +195,12 @@ card, and only `off` does not. A dispatched card's reviewer is the role its revi
 assigned to — the role catalog's `default_reviewer` unless the loop's reconcile says otherwise;
 there is no project-level or deployment-level reviewer configuration.
 
-**The fallback is `auto`.** An unresolved card — task or epic — is reviewed; `human` and `off`
-appear only when explicitly set. Any card, at any depth, may be `human`; a person's decision on
-a subtask is a close like any other. The creator chooses the word from the card's own context;
-a project may document its selection guidance in `docs/agents/create-card.md` under its working
-directory, which the `meerkat` skill discovers when it creates a card. That document is not
-board data and is never inherited.
+**The defaults are two.** A product planning or design card — brief, PRD, product glossary/ADR,
+prototype, visual or interaction direction — is `off`, and the loop closes it without a review;
+every other card is `auto`. `human` appears only where a declaration names it (the human's
+instruction, the project's `docs/agents/create-card.md`, or an epic graph's mode column); an
+agent never infers it, and a declared word wins over the defaults. That document is guidance
+for the creator, not board data, and is never inherited.
 
 `done` is the board's acceptance act, and the mode decides who may perform it:
 

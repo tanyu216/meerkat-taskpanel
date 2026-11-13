@@ -22,6 +22,8 @@ Each card carries:
 - one accountable role from the routing table;
 - a target, so two cards claim two scopes;
 - acceptance seeded from the outcome the description asks for;
+- the acceptance mode only where the rule names one: a product planning or design deliverable
+  is `off`, and every other card omits it and resolves to `auto`;
 - the submitting human as reporter;
 - the request's id in its metadata, so a later pass finds the card again.
 
