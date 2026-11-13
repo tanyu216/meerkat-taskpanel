@@ -3,7 +3,7 @@
 This is the role's **pre-delivery audit**, not the delivery itself; it is not the `## Handoff` block.
 Run this audit in both modes — a card delivery or a standalone run; it is mandatory before the
 report. With a card, call the `meerkat` board skill to refresh the card brief first. Name the mode:
-product flow only, product plus prototype on one card, prototype card, or standalone. The
+product planning only, product planning plus UI on one card, a direct UI card, or standalone. The
 requirement → evidence table lives in `plan.md`; without a card there is no `plan.md`, so it
 lives in the artifact — the spec, or the PRD when one exists — and this check audits it there,
 it does not write it from memory. A card-only item is recorded `not_applicable — no card`.
@@ -129,4 +129,6 @@ writes a PRD only when product-scoped. No board state is written.
 - Product and prototype on one card: both check sets run before the single delivery.
 - Prototype card: Direction and PRD are out of scope; Prototype plan/design, Archive and (as
   its own card) Delivery apply.
+- Product acceptance: its own workflow's Must ledger is the audit; the Handoff and delivery
+  check above still apply.
 - Standalone: the blocks of the flows that ran (§ Standalone mode); no board.

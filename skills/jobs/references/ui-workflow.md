@@ -1,11 +1,14 @@
-# UI workflow — prototype planning and design
+# UI workflow — design and prototyping
 
-The prototype flow answers the product flow's validation brief with evidence: it plans the
-method, builds structurally different variants, tests them, and records a verdict. It is not a
-delivery. On the same card it returns to product step 5; on its own card it delivers its
-evidence. Board operations are the `meerkat` board skill's contract. Keep artifacts inside the
-project with relative `design/...` paths; a filename carries a content slug, and a prototype
-is evidence rather than production code.
+This scenario answers a design question with evidence: it plans the method, fixes the design
+register, builds structurally different variants, tests them and records a verdict. Enter it
+directly when the interface is the work — a page, screen, visual or interaction revision, or a
+throwaway prototype — with the card's frozen acceptance or the handed requirement as the brief;
+or enter it from product planning step 4, which hands over the validation brief. On the same
+card it returns to product step 5; on its own card it delivers its evidence. Board operations
+are the `meerkat` board skill's contract. Keep artifacts inside the project with relative
+`design/...` paths; a filename carries a content slug, and a prototype is evidence rather than
+production code.
 
 ## Steps at a glance
 
@@ -47,14 +50,15 @@ and any scope or acceptance change belong to the director and the human.
 
 The prototype owns `.meerkat/<id>/prototype/` and archives to
 `design/prototype/<content-slug>/`; `spec.md`, `validation-brief.md` and `prd.md` belong to the
-product flow, and an independent prototype card takes its brief from its own acceptance. If the
-brief has no testable question or the product flow marks it `not_applicable`, hand back
+product flow. A card entered directly takes its brief from its own frozen acceptance or the
+handed requirement; a card reached from product planning step 4 takes the validation brief. If
+the brief has no testable question or the product flow marks it `not_applicable`, hand back
 `n/a — <reason>`; whether validation is needed is the product flow's decision.
 
 ### Standalone mode
 
 Run this file for a one-off feature optimization or prototype revision with no card; the artifact
-map is `SKILL.md` § Three work shapes. The one-page brief is `design/specs/<content-slug>.md`;
+map is `SKILL.md` § Artifacts. The one-page brief is `design/specs/<content-slug>.md`;
 evidence goes to `design/prototype/<content-slug>/`. Write `design/prds/<content-slug>.md`
 **only on demand** — new behaviour, an external contract, or a decision others build on. A pure
 visual or interaction revision ends with the spec, the prototype and the verdict. Standalone
@@ -70,7 +74,8 @@ writes no board state and extends the project's one design system.
 environment and representative data; a task list mapping each task to a hypothesis; participants
 or an independent proxy and the sample; metrics/thresholds; order/rotation; analysis; timebox;
 the concept-to-variant mapping. Send an incomplete question or decision rule back to the product
-flow; a prototype without a decision rule is waste.
+flow that handed it over; on direct entry, the card's frozen acceptance or the handed requirement
+decides. A prototype without a decision rule is waste.
 
 **Essentials.** `.meerkat/<id>/prototype/plan.md`, linked from the card index.
 
@@ -178,7 +183,8 @@ variants, and the limitations.
 
 ### 10. Verify quality and record the verdict
 
-**Purpose.** Make the evidence credible, then turn it into a decision the product flow can use.
+**Purpose.** Make the evidence credible, then turn it into a decision the product flow or the
+card's own delivery can use.
 
 **Watch for.** Run four gates in order; an expensive gate adds to the cheap ones: accessibility
 and responsive behaviour (WCAG target, assistive-technology spot check); browser geometry at 3
@@ -195,9 +201,9 @@ at `in_review` with a `commit` anchor (`DELIVERY_NEEDS_COMMIT`) and the prototyp
 product card or brief, questions, verdict, chosen direction and tokens, path, evidence, rejected
 variants, commit, limitations, open questions; a missing field is `none — <reason>`. Deliver the
 committed tree; the supervisor's acceptance pass lands it, and acceptance belongs to the
-reviewer. The product flow reads that Handoff rather than this card's plan. A scope or acceptance
-change goes back to the product flow, and the switcher and losing variants stay out of the
-delivery.
+reviewer. A product flow reads that Handoff rather than this card's plan. A scope or acceptance
+change goes back to the product flow or the director, and the switcher and losing variants stay
+out of the delivery.
 
 **Essentials.** The four gate results, any waiver, the evidence commit, the verdict and the
 return path.

@@ -330,14 +330,16 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
   });
 
   it("runs a product card as frame → define → decide → validate → converge → deliver", () => {
-    const workflow = read("jobs");
+    const skill = read("jobs");
+    const planning = read("jobs", "references/product-planning-workflow.md");
     const ui = read("jobs", "references/ui-workflow.md");
     const selfCheck = read("jobs", "references/self-check.md");
 
-    assert.match(workflow, /ui-workflow\.md/, "the product flow points at the prototype flow");
-    assert.match(workflow, /design\/specs\//, "planning artifacts live under design/specs");
-    assert.match(workflow, /design\/prototype\//, "prototypes live under design/prototype");
-    assert.match(workflow, /design\/prds\//, "PRDs live under design/prds");
+    assert.match(skill, /product-planning-workflow\.md/, "the router names the planning flow");
+    assert.match(planning, /ui-workflow\.md/, "the product flow points at the prototype flow");
+    assert.match(skill, /design\/specs\//, "planning artifacts live under design/specs");
+    assert.match(skill, /design\/prototype\//, "prototypes live under design/prototype");
+    assert.match(skill, /design\/prds\//, "PRDs live under design/prds");
 
     const steps = [
       "### 1. Frame the problem",
@@ -349,7 +351,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     ];
     let at = -1;
     for (const step of steps) {
-      const next = workflow.indexOf(step);
+      const next = planning.indexOf(step);
       assert.ok(next > at, `step must exist in order: ${step}`);
       at = next;
     }
@@ -1131,7 +1133,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     }
 
     for (const [role, rel, heading] of [
-      ["jobs", "SKILL.md", "### 6. Deliver"],
+      ["jobs", "references/product-planning-workflow.md", "### 6. Deliver"],
       ["linus", "references/architecture-workflow.md", "### 9. Deliver"],
       ["linus", "references/implementation-workflow.md", "### 7. Deliver"],
       ["linus", "references/refactor-workflow.md", "### 7. Deliver"],
@@ -1296,17 +1298,26 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
 
   it("keeps the Jobs flows step-navigable, concise and board-delegated", () => {
     const workflow = read("jobs");
+    const planning = read("jobs", "references/product-planning-workflow.md");
     const ui = read("jobs", "references/ui-workflow.md");
     const check = read("jobs", "references/self-check.md");
-    const texts = { "SKILL.md": workflow, "references/ui-workflow.md": ui, "references/self-check.md": check };
+    const texts = {
+      "SKILL.md": workflow,
+      "references/product-planning-workflow.md": planning,
+      "references/ui-workflow.md": ui,
+      "references/self-check.md": check,
+    };
 
-    // The product flow is the same six steps everywhere. The prototype flow carries six
+    // The product-planning flow carries the six steps; the prototype flow carries six
     // situational design routes between planning and validation, so its own list is longer.
     const expectedSteps = {
-      "SKILL.md": [1, 2, 3, 4, 5, 6],
+      "references/product-planning-workflow.md": [1, 2, 3, 4, 5, 6],
       "references/ui-workflow.md": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     };
-    for (const [name, text] of [["SKILL.md", workflow], ["references/ui-workflow.md", ui]]) {
+    for (const [name, text] of [
+      ["references/product-planning-workflow.md", planning],
+      ["references/ui-workflow.md", ui],
+    ]) {
       assert.ok(text.includes("## Steps at a glance"), `${name} opens with a step list`);
       const start = text.indexOf("## Steps at a glance");
       const glance = text.slice(start, text.indexOf("\n## ", start + 1));
@@ -1319,7 +1330,10 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.match(ui, /## Phase 2/, "the prototype flow has a design phase");
     assert.match(ui, /## Phase 3/, "the prototype flow has a validation phase");
 
-    for (const [name, text] of [["SKILL.md", workflow], ["references/ui-workflow.md", ui]]) {
+    for (const [name, text] of [
+      ["references/product-planning-workflow.md", planning],
+      ["references/ui-workflow.md", ui],
+    ]) {
       for (const block of text.split(/^### \d+\. /m).slice(1)) {
         assert.match(block, /\*\*Purpose\.\*\*/, `${name} step has a purpose`);
         assert.match(block, /\*\*Watch for\.\*\*/, `${name} step has a watch-for`);
@@ -1327,12 +1341,14 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       }
     }
 
-    // 230 until the standalone (no-card) shape landed. That mode has to sit in the file a runner
-    // always loads — a cardless run never opens a reference, which is exactly how its artifact
-    // map went missing — so the extra lines buy the shape rather than a longer handoff.
-    // 150 became 210 and 130 became 140 when the design routes landed: the prototype flow
-    // now names each route's condition and its evidence, and the self-check audits them.
-    const ceilings = { "SKILL.md": 265, "references/ui-workflow.md": 210, "references/self-check.md": 140 };
+    // The router keeps the shared plan, decision and handoff rules; the step bodies live in the
+    // scenario files. The ceilings lock in that split: SKILL.md no longer carries the six steps.
+    const ceilings = {
+      "SKILL.md": 185,
+      "references/product-planning-workflow.md": 160,
+      "references/ui-workflow.md": 210,
+      "references/self-check.md": 140,
+    };
     for (const [name, ceiling] of Object.entries(ceilings)) {
       const lines = texts[name].split("\n").length;
       assert.ok(lines <= ceiling, `${name} stays under ${ceiling} lines (${lines})`);
@@ -1561,6 +1577,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
         "references/implementation-workflow.md",
         "references/refactor-workflow.md",
         "references/self-check.md",
+        "references/product-planning-workflow.md",
         "references/ui-workflow.md",
         "references/test-design-workflow.md",
         "references/regression-workflow.md",
@@ -1601,6 +1618,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
         "references/implementation-workflow.md",
         "references/refactor-workflow.md",
         "references/self-check.md",
+        "references/product-planning-workflow.md",
         "references/ui-workflow.md",
         "references/test-design-workflow.md",
         "references/regression-workflow.md",
