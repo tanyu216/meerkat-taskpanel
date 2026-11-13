@@ -271,7 +271,7 @@ is validated at parse time (`1200 ≤ turn < 7200` seconds; the default is `3600
 | pool `wedged` verdict | `turn + OPENER_TIMEOUT_MS + POOL_WEDGE_MARGIN_MS` (default 72 min) | `src/foundation/loop-state.mjs` |
 | ping kill deadline (the only authority) | `wedged + POOL_KILL_GRACE_MS` (60 s); starting at `POOL_START_BUDGET_MS + 60 s` | `src/foundation/loop-state.mjs`, `src/orchestrator/supervisor.mjs` |
 | pool start budget / reattach bound | 5 min / `min(turn, 120 s)` | `src/foundation/loop-state.mjs`, `src/orchestrator/session.mjs` |
-| `runCli` spawn bound | 60 s (`CLI_TIMEOUT_MS`) | `src/orchestrator/runtime.mjs` |
+| `runCli` child bounds | 60 s (`CLI_TIMEOUT_MS`); 32 MiB output (`CLI_MAX_OUTPUT_BYTES`) | `src/orchestrator/runtime.mjs`, `src/foundation/constants.mjs` |
 | admission deferral backoff | 30 s → 1 h, from the 3rd failure | `src/orchestrator/deferrals.mjs` |
 | ledger live-row reap | 2 h (`LEDGER_STALE_MS`) | `src/foundation/scheduling.mjs` |
 | pool heartbeat / stale | 15 s / 90 s (6 beats) | `src/foundation/loop-state.mjs` |
@@ -293,6 +293,10 @@ The contract:
   waits one more minute after the verdict says `wedged`.
 - `CLI_TIMEOUT_MS = 60 s` is the outer child bound and is longer than the CLI's own 30 s HTTP
   bound (`REQUEST_TIMEOUT_MS`), so a slow board is not a hung one.
+- `CLI_MAX_OUTPUT_BYTES = 32 MiB` is the child's output bound (Node's `spawnSync` default is
+  1 MiB, below a whole-board read). Past it the child is killed and the call fails with
+  `ENOBUFS` — a failure, never a truncated result, so a board that outgrew the buffer is
+  visible instead of quietly under-reported.
 
 **`awaiting` is exempt from three scans**, by design:
 
@@ -778,6 +782,7 @@ Every dependency's failure is named; nothing degrades silently.
 | malformed `role.json` | that role is skipped with a warning; never an exception |
 | tick lock held | the tick is skipped; the event subscriber keeps its early-tick request pending |
 | board unreachable | the pass logs the error and claims nothing |
+| board read outgrew the output bound | the child is killed at `CLI_MAX_OUTPUT_BYTES` (32 MiB) and the read fails with `ENOBUFS` — a failure, never a truncated board; `taskctl doctor` puts `board: read failed (ENOBUFS)` in `attention_reasons` and the code in `board.code` |
 | worker crashed | the next tick resumes the session by id, or replays a bounded transcript; three failed recoveries park the card |
 | worker session cannot be restored | row failed, claim released, card `blocked/resource` with a question — never a 30-minute re-dispatch loop |
 | handoff turn timeout | transient: its own `timeouts` counter, 2/4/8-minute backoff; after three, re-read the card and release it to `todo` with a note — never `blocked` (ADR [0016](adr/0016-turn-timeouts-are-transient.md)). The release drops the session, so the next claim is fresh (TP-0125) |
