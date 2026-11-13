@@ -127,6 +127,46 @@ describe("loop/readBoard — one read, and the shape callers rely on", () => {
     assert.equal(result.error, "board down");
   });
 
+  it("reads a board payload larger than spawnSync's default 1 MiB buffer", () => {
+    const dir = tempDir();
+    const script = join(dir, "big-board-cli.mjs");
+    // A live board is already past this bound: 500 cards of metadata. Without an
+    // explicit maxBuffer, spawnSync kills the child with ENOBUFS and truncates.
+    writeFileSync(
+      script,
+      [
+        'const pad = "x".repeat(1024 * 1024 + 64 * 1024);',
+        'process.stdout.write(JSON.stringify({ ok: true, data: { tasks: [{ identifier: "T-1", status: "todo", meta: { pad } }] } }));',
+      ].join("\n"),
+    );
+
+    const result = readBoard(optsFor(script), noopLog);
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(
+      result.data.tasks.map((task) => task.identifier),
+      ["T-1"],
+    );
+  });
+
+  it("bounds the output, carries the code and logs the failure at error level", () => {
+    const dir = tempDir();
+    const script = join(dir, "over-bound-cli.mjs");
+    writeFileSync(
+      script,
+      'process.stdout.write(JSON.stringify({ ok: true, data: { tasks: [{ identifier: "T-1", pad: "x".repeat(4096) }] } }));\n',
+    );
+    const lines = [];
+
+    const result = readBoard(optsFor(script, { cliMaxBuffer: 1024 }), (line, meta) => lines.push({ line, meta }));
+
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "ENOBUFS", "the overflow is classifiable, not just a message");
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].meta.level, "error", "a failed board read must not hide at info");
+    assert.match(lines[0].line, /patrol scan failed: .*ENOBUFS/);
+  });
+
   it("lets the caller forbid autostart, without the token losing to it", () => {
     const dir = tempDir();
     const { script, record } = sentinel(dir, { tasks: [] });

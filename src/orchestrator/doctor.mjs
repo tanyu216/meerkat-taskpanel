@@ -48,8 +48,9 @@ import {
   DEFERRAL_THRESHOLD,
   readDeferralLedger,
 } from "./deferrals.mjs";
+import { DISPATCH_EXPLAIN_MAX_READS, explainDispatch, inspectRead } from "./dispatch-explain.mjs";
 import { liveSubagents, readLedger } from "./ledger.mjs";
-import { parseArgs } from "./options.mjs";
+import { parseArgs, resolveLoopConfig } from "./options.mjs";
 import { readCards, readJsonFile } from "./queue.mjs";
 import { isProcessAlive, readPeerMarker } from "./runtime.mjs";
 import { readWorkerSessions, workerRecordIsRunning } from "./worker-session.mjs";
@@ -102,6 +103,18 @@ export const LOOP_SUBAGENT_FAILED_MIN = 3;
  */
 export const LOOP_LANDING_CONFLICT_MIN = 2;
 
+/**
+ * How long a delivered review verdict may sit unapplied before it is a finding.
+ *
+ * The loop applies a verdict on its next workflow pass (seconds), so this is not
+ * the reviewer's clock: `review_aging`'s 60-minute default asks whether a
+ * *silent* reviewer is stuck, while an `in_review` review card that already has
+ * a report for its own round is a card whose outcome the loop has not written.
+ * The incident behind this line (QT-0086) sat nine hours; 15 minutes separates
+ * "the pass has not run yet" from "the pass cannot apply it".
+ */
+export const REVIEW_UNAPPLIED_MS = 15 * 60_000;
+
 /** Ledger statuses that mean the subagent did not finish its work. */
 const LEDGER_FAILURE_STATUSES = new Set(["failed", "interrupted", "stale"]);
 
@@ -112,8 +125,10 @@ export const USAGE = `Usage: taskctl doctor [--state <path>] [--log <path>] [--c
 
 One read-only inspection: the supervisor verdict, the resolved scan set, the
 patrol's last-successful-run marker, the tail of the loop log, the dispatch queue
-and the subagent ledger, the cards that look stuck, and the cards that keep
-looping (rework rounds, review reopens, dispatch retries, failed subagents).
+and the subagent ledger, the cards that look stuck, why nothing is dispatchable
+(the root cards holding the todo work), the review reports delivered but never
+applied, and the cards that keep looping (rework rounds, review reopens, dispatch
+retries, failed subagents).
 
 It writes nothing, claims nothing and starts no process. The exit code is 0
 whenever a report was produced; read \`attention\` from --json.`;
@@ -609,7 +624,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   // 3. One board read — the patrol's view, so "stuck" means the same thing here
   // as it does to the pass that will act on it.
   let tasks = [];
-  const board = { total: 0, truncated: false, counts: {}, error: null };
+  const board = { total: 0, truncated: false, counts: {}, error: null, code: null };
   try {
     const read = readBoard(
       {
@@ -624,6 +639,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     );
     if (!read.ok) {
       board.error = read.error ?? "board read failed";
+      // A failure that names its class (ENOBUFS, ETIMEDOUT) is what a human
+      // needs to tell a board that is down from one that outgrew the buffer.
+      board.code = typeof read.code === "string" ? read.code : null;
       errors.push(`board: ${board.error}`);
     } else {
       tasks = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
@@ -641,6 +659,89 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   // before and the local loop halves still report.
   const boardByRef = new Map(tasks.map((task) => [task?.identifier, task]));
   const byId = new Map(tasks.map((task) => [task?.id, task?.identifier]));
+
+  // 4a. Why the poll has nothing to dispatch, and whether a delivered review
+  // verdict is sitting unapplied. Both are read-only judgements over the same
+  // snapshot; the dependency walk runs only when the poll's own candidate read
+  // is zero. The loop's config is resolved once so the read asks the same
+  // quality the poll asks (`claim_unassigned` / `recover_stale`).
+  const emptyDispatch = (reason) => ({
+    checked: false,
+    agents: [...agents],
+    candidates: null,
+    todo: 0,
+    explained: false,
+    ready: null,
+    blocked: [],
+    roots: [],
+    truncated: false,
+    reason,
+  });
+  let dispatch = emptyDispatch("board-read-failed");
+  let loopConfig = { claimUnassigned: true, recoverStale: false };
+  if (board.error === null) {
+    try {
+      loopConfig = resolveLoopConfig(opts, env).config;
+    } catch (error) {
+      errors.push(`config: ${error.message}`);
+    }
+    const explained = explainDispatch({
+      opts,
+      agents,
+      tasks,
+      claimUnassigned: loopConfig.claimUnassigned,
+      recoverStale: loopConfig.recoverStale,
+    });
+    for (const message of explained.errors) errors.push(message);
+    // The section keeps its stable fields; the read failures are the report's
+    // own `errors` list, where every other failed read already goes.
+    dispatch = { ...explained };
+    delete dispatch.errors;
+  }
+
+  // A verdict is applied on the loop's next workflow pass. A review card still
+  // `in_review` past the bound with a report for its OWN delivery round is a
+  // verdict that was delivered and never written — the card the review was for
+  // has not moved and the review card has not been closed or re-dispatched.
+  const reviewUnapplied = { cards: [], total: 0 };
+  if (board.error === null) {
+    for (const task of tasks) {
+      const identity = reviewIdentityOf(task, { byId });
+      if (!identity.isReview) continue;
+      if (String(task?.status ?? "") !== "in_review") continue;
+      if (task?.report_latest_id === null || task?.report_latest_id === undefined) continue;
+      const ref = String(task?.identifier ?? "");
+      if (ref === "") continue;
+      const since = task.status_changed_at ?? task.created_at ?? null;
+      const ageMs = ageSince(since, nowMs);
+      if (ageMs === null || ageMs < REVIEW_UNAPPLIED_MS) continue;
+      const read = inspectRead(opts, ["report", "list", ref]);
+      if (!read.ok) {
+        errors.push(`review_unapplied: ${ref}: ${read.error}`);
+        continue;
+      }
+      const round = Number(task.delivery_round ?? 1);
+      const reports = Array.isArray(read.data?.reports) ? read.data.reports : [];
+      // A report from an earlier own-round is history: reopening the review card
+      // bumps its delivery round, and the fresh round has no verdict yet.
+      if (!reports.some((report) => Number(report?.round) === round)) continue;
+      const original =
+        identity.originalRef ??
+        (typeof task.review_of === "string" && task.review_of !== "" ? task.review_of : null);
+      reviewUnapplied.cards.push({
+        ref,
+        title: task.title ?? null,
+        round,
+        original,
+        original_status: original === null ? null : (boardByRef.get(original)?.status ?? null),
+        since,
+        age_ms: ageMs,
+        threshold_ms: REVIEW_UNAPPLIED_MS,
+      });
+    }
+    reviewUnapplied.cards.sort(byAgeDesc);
+  }
+  reviewUnapplied.total = reviewUnapplied.cards.length;
 
   // 4. The log.
   let log;
@@ -1335,6 +1436,14 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   if (undispatched.total > 0) {
     attentionReasons.push(`undispatched_claims: ${undispatched.total}`);
   }
+  // A board with todo work and no dispatchable card is the state that used to
+  // read as a healthy `poll: 0 action(s)` for hours.
+  if (dispatch.checked === true && dispatch.candidates === 0 && dispatch.todo > 0) {
+    attentionReasons.push(`dispatch: 0 of ${dispatch.todo} todo card(s)`);
+  }
+  if (reviewUnapplied.total > 0) {
+    attentionReasons.push(`review_unapplied: ${reviewUnapplied.total}`);
+  }
   if (looping.total > 0) attentionReasons.push(`looping: ${looping.total}`);
   if (blockedAcceptance.total > 0) {
     attentionReasons.push(`blocked_acceptance: ${blockedAcceptance.total}`);
@@ -1366,6 +1475,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   if (supervisor?.verdict === "absent" || supervisor?.verdict === "partial") {
     attentionReasons.push(`supervisor: ${supervisor.verdict}`);
   }
+  if (board.error !== null) {
+    attentionReasons.push(`board: read failed${board.code === null ? "" : ` (${board.code})`}`);
+  }
   if (board.truncated) attentionReasons.push("board: read truncated");
   if (patrol.overdue === true) attentionReasons.push("patrol: marker overdue");
   if (errors.length > 0) attentionReasons.push(`errors: ${errors.length}`);
@@ -1394,6 +1506,8 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     blocked_cards: blockedCards,
     stuck_cards: stuck,
     undispatched_claims: undispatched,
+    dispatch,
+    review_unapplied: reviewUnapplied,
     looping,
     waiting,
     handoff_unconsumed: handoffUnconsumed,
@@ -1516,6 +1630,41 @@ function humanReport(report) {
     `cycles      ${report.cycles.terminal} terminal, ${report.cycles.settled} settled, ` +
       `${report.cycles.needs_human} need a human, ${report.cycles.in_flight} in flight`,
   );
+
+  // Why `poll: 0 action(s)` — the line that was missing for hours.
+  if (report.dispatch.checked !== true) {
+    lines.push(
+      `dispatch    not checked${report.dispatch.reason === null ? "" : ` (${report.dispatch.reason})`}`,
+    );
+  } else if (report.dispatch.candidates > 0) {
+    lines.push(
+      `dispatch    ${report.dispatch.candidates} dispatchable (${report.dispatch.todo} todo card(s))`,
+    );
+  } else {
+    lines.push(
+      `dispatch    0 dispatchable (${report.dispatch.todo} todo card(s))` +
+        (report.dispatch.explained && report.dispatch.roots.length > 0
+          ? ` — held by ${report.dispatch.roots.length} root card(s)`
+          : " — no todo card waits on an open dependency"),
+    );
+    for (const root of report.dispatch.roots) {
+      lines.push(
+        `  ${root.ref ?? root.id ?? "?"}  ${root.status ?? "unknown"}  ` +
+          `holds ${root.blocks.length} todo card(s)`,
+      );
+    }
+    for (const card of report.dispatch.blocked) {
+      const roots =
+        card.roots.map((root) => `${root.ref ?? root.id ?? "?"} ${root.status ?? "unknown"}`).join(", ") ||
+        "an unreadable dependency";
+      lines.push(`  ${card.ref}  todo  blocked by ${roots}  ${card.title ?? ""}`.trimEnd());
+    }
+    if (report.dispatch.truncated) {
+      lines.push(
+        `  (dependency walk stopped at ${DISPATCH_EXPLAIN_MAX_READS} card(s); more may be blocked)`,
+      );
+    }
+  }
   if (report.blocked_cards.length > 0) {
     lines.push(`blocked     ${report.blocked_cards.length} card(s) parked for a human`);
     for (const card of report.blocked_cards) {
@@ -1630,6 +1779,20 @@ function humanReport(report) {
     lines.push(
       `  ${card.ref}  in_review  ${age}${card.review ? "  [review]" : ""}  ${card.title ?? ""}`.trimEnd(),
     );
+  }
+
+  if (report.review_unapplied.total > 0) {
+    lines.push(
+      `unapplied   ${report.review_unapplied.total} review card(s): a report is delivered ` +
+        "but the loop has not applied it",
+    );
+    for (const card of report.review_unapplied.cards) {
+      const age = card.age_ms === null ? "?" : minutes(card.age_ms);
+      lines.push(
+        `  ${card.ref}  in_review  round ${card.round ?? "?"}  ${age}  ` +
+          `original ${card.original ?? "?"}  ${card.title ?? ""}`.trimEnd(),
+      );
+    }
   }
 
   if (report.blocked_acceptance.total > 0) {

@@ -1088,11 +1088,16 @@ export async function runWorkflowTick(deps) {
           // The marker is written before the two-hop move: a crash between the
           // hops leaves an `in_progress` review card the next pass finishes.
           const retry = Math.max(1, Number(action.retry ?? 1));
+          // The planner composes the body: it holds the coverage detail (which
+          // acceptance item, which missing anchor) the reviewer needs to stop
+          // guessing. The note lands in the review card's exported brief too.
           await step(comment, "comment", action.review_ref, {
             kind: "note",
             body:
-              `Verdict could not be applied (${action.reason}); ` +
-              `re-dispatching for review attempt ${retry}.`,
+              typeof action.note === "string" && action.note !== ""
+                ? action.note
+                : `Verdict could not be applied (${action.reason}); ` +
+                  `re-dispatching for review attempt ${retry}.`,
           });
           await step(setMeta, "setMeta", action.review_ref, {
             review_retry: String(retry),

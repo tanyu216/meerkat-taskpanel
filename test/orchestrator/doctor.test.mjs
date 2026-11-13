@@ -1117,6 +1117,25 @@ describe("taskctl doctor — the report", () => {
     assert.equal(report.attention, true);
   });
 
+  it("puts a board read failure's code where a human sees it", () => {
+    const dir = tempDir();
+    const script = join(dir, "over-bound-cli.mjs");
+    writeFileSync(
+      script,
+      'process.stdout.write(JSON.stringify({ ok: true, data: { tasks: [] } }) + " ".repeat(4096));\n',
+    );
+    seedState(dir);
+
+    const report = doctorReport({ ...optsFor(dir, script), cliMaxBuffer: 1024 }, { HOME: dir }, deps());
+
+    assert.equal(report.ok, false);
+    assert.equal(report.board.code, "ENOBUFS", "the report names the failure's class");
+    assert.ok(
+      report.attention_reasons.includes("board: read failed (ENOBUFS)"),
+      "the failure must reach attention, not only the error count",
+    );
+  });
+
   it("never asks the board what version it is", () => {
     const dir = tempDir();
     const { script, record } = sentinel(dir);
@@ -2046,5 +2065,267 @@ describe("taskctl doctor — the human queue and the loop's dead ends", () => {
       "a stale review handoff is the same finding as a stale worker one",
     );
     assert.equal(report.looping.total, 4, "T-402 is one card even in two lists");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// TP-0178 — why is nothing dispatchable, and which review verdict was never
+// applied. Both are read-only judgements over the same board snapshot.
+// ---------------------------------------------------------------------------
+
+/** One discovered worker role, so the report has a scan set to ask for candidates. */
+function seedScanRole(dir, skill = "linus", agent = "alice") {
+  const roleDir = join(dir, ".claude", "skills", skill);
+  mkdirSync(roleDir, { recursive: true });
+  writeFileSync(join(roleDir, "SKILL.md"), `---\nname: ${skill}\n---\n`);
+  writeFileSync(
+    join(roleDir, "role.json"),
+    JSON.stringify({ schema: "meerkat-role", id: skill, agent, lanes: ["worker"] }),
+  );
+}
+
+/** A sentinel board: list/candidates/relation-list/report-list, each answering its own shape. */
+function sentinelApi(dir, { tasks, candidates = [], relations = {}, reports = {} } = {}) {
+  const record = join(dir, "api-calls.jsonl");
+  const script = join(dir, "sentinel-api.mjs");
+  writeFileSync(
+    script,
+    [
+      'import { appendFileSync } from "node:fs";',
+      "const argv = process.argv.slice(2);",
+      "if (process.env.TP_CALLS) appendFileSync(process.env.TP_CALLS, `${JSON.stringify(argv)}\\n`);",
+      "const has = (command, verb) => argv.includes(command) && argv.includes(verb);",
+      `const tasks = ${JSON.stringify(tasks)};`,
+      `const candidates = ${JSON.stringify(candidates)};`,
+      `const relations = ${JSON.stringify(relations)};`,
+      `const reports = ${JSON.stringify(reports)};`,
+      "let data = { tasks };",
+      "if (has('issue', 'candidates')) {",
+      "  data = { candidates };",
+      "} else if (has('relation', 'list')) {",
+      "  const at = argv.indexOf('relation');",
+      "  data = { task_id: null, relations: [], blocked_by: relations[argv[at + 2]] ?? [] };",
+      "} else if (has('report', 'list')) {",
+      "  const at = argv.indexOf('report');",
+      "  data = { ref: argv[at + 2], reports: reports[argv[at + 2]] ?? [] };",
+      "}",
+      'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
+    ].join("\n"),
+  );
+  return { script, record };
+}
+
+/** Drive the report and hand back the human page too. */
+function readDoctor(dir, script, extra = []) {
+  const report = doctorReport(optsFor(dir, script, extra), { HOME: dir }, deps());
+  let out = "";
+  const argv = [
+    "--state", join(dir, "state.json"),
+    "--log", join(dir, "supervisor.log"),
+    "--config", join(dir, "config.env"),
+    "--cli", script,
+    "--agent", "alice",
+    "--actor-kind", "claude",
+    "--home", dir,
+    ...extra,
+  ];
+  return main(argv, { HOME: dir }, deps(), { out: (text) => (out += text) }).then((exit) => ({ report, out, exit }));
+}
+
+describe("taskctl doctor — dispatchability and the review watchdog", () => {
+  // Six todo cards under four in_review roots, one chained through another todo,
+  // and one card whose only blocker is done (that one is dispatchable).
+  const DISPATCH_TASKS = [
+    { id: "id-900", identifier: "T-900", title: "Root A", status: "in_review", status_changed_at: at(600 * MIN) },
+    { id: "id-901", identifier: "T-901", title: "Root B", status: "in_review", status_changed_at: at(600 * MIN) },
+    { id: "id-899", identifier: "T-899", title: "Finished", status: "done" },
+    { id: "id-902", identifier: "T-902", title: "Middle todo", status: "todo" },
+    { id: "id-903", identifier: "T-903", title: "Leaf through a todo", status: "todo" },
+    { id: "id-904", identifier: "T-904", title: "Two roots", status: "todo" },
+    { id: "id-905", identifier: "T-905", title: "Really ready", status: "todo" },
+  ];
+  const DISPATCH_RELATIONS = {
+    "T-902": [{ id: 1, type: "blocks", source: "id-900", target: "id-902" }],
+    "T-903": [{ id: 2, type: "blocks", source: "id-902", target: "id-903" }],
+    "T-904": [
+      { id: 3, type: "blocks", source: "id-900", target: "id-904" },
+      { id: 4, type: "blocks", source: "id-901", target: "id-904" },
+    ],
+    "T-905": [{ id: 5, type: "blocks", source: "id-899", target: "id-905" }],
+  };
+
+  it("explains 0 dispatchable by naming the root cards that hold the todo cards", async () => {
+    const dir = tempDir();
+    seedState(dir);
+    seedScanRole(dir);
+    const { script, record } = sentinelApi(dir, {
+      tasks: DISPATCH_TASKS,
+      candidates: [],
+      relations: DISPATCH_RELATIONS,
+    });
+
+    process.env.TP_CALLS = record;
+    let params;
+    try {
+      params = await readDoctor(dir, script);
+    } finally {
+      delete process.env.TP_CALLS;
+    }
+    const { report, out } = params;
+
+    assert.equal(report.dispatch.checked, true);
+    assert.deepEqual(report.dispatch.agents, ["alice"]);
+    assert.equal(report.dispatch.candidates, 0);
+    assert.equal(report.dispatch.todo, 4, "epics and non-todo cards are not dispatchable work");
+    assert.equal(report.dispatch.explained, true);
+    assert.equal(report.dispatch.ready, 1, "T-905's only blocker is done");
+
+    assert.deepEqual(
+      report.dispatch.roots.map((row) => [row.ref, row.status]),
+      [["T-900", "in_review"], ["T-901", "in_review"]],
+      "the chain resolves to the in_review roots, not the intermediate todo card",
+    );
+    const middle = report.dispatch.blocked.find((row) => row.ref === "T-902");
+    assert.deepEqual(middle.roots.map((row) => row.ref), ["T-900"]);
+    const leaf = report.dispatch.blocked.find((row) => row.ref === "T-903");
+    assert.deepEqual(leaf.roots.map((row) => row.ref), ["T-900"], "T-902 → T-900");
+    const two = report.dispatch.blocked.find((row) => row.ref === "T-904");
+    assert.deepEqual(two.roots.map((row) => row.ref).sort(), ["T-900", "T-901"]);
+    assert.equal(
+      report.dispatch.blocked.some((row) => row.ref === "T-905"),
+      false,
+      "a done blocker does not hold a card",
+    );
+
+    assert.ok(
+      report.attention_reasons.includes("dispatch: 0 of 4 todo card(s)"),
+      report.attention_reasons.join("; "),
+    );
+    assert.match(out, /dispatch\s+0 dispatchable/);
+    assert.match(out, /T-900\s+in_review/);
+    assert.match(out, /T-901\s+in_review/);
+    assert.match(out, /held by 2 root card\(s\)/);
+
+    const calls = readFileSync(record, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    const writes = calls.filter((args) => /\b(move|claim|deliver|add|update|create)\b/.test(args.join(" ")));
+    assert.deepEqual(writes, [], "the explanation is read-only");
+  });
+
+  it("does not walk the dependency graph when a candidate exists", async () => {
+    const dir = tempDir();
+    seedState(dir);
+    seedScanRole(dir);
+    const { script, record } = sentinelApi(dir, {
+      tasks: DISPATCH_TASKS,
+      candidates: [{ identifier: "T-905", reason: "ready" }],
+      relations: DISPATCH_RELATIONS,
+    });
+
+    process.env.TP_CALLS = record;
+    let report;
+    try {
+      report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+    } finally {
+      delete process.env.TP_CALLS;
+    }
+
+    assert.equal(report.dispatch.candidates, 1);
+    assert.equal(report.dispatch.explained, false);
+    assert.equal(report.dispatch.ready, null);
+    assert.deepEqual(report.dispatch.roots, []);
+    assert.deepEqual(report.dispatch.blocked, []);
+    assert.equal(
+      report.attention_reasons.some((reason) => reason.startsWith("dispatch")),
+      false,
+      "a dispatchable board needs no explanation",
+    );
+
+    const calls = readFileSync(record, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    assert.equal(
+      calls.some((args) => args.includes("relation")),
+      false,
+      "no relation read when the poll has work",
+    );
+  });
+
+  it("flags a review report that was delivered but never applied", async () => {
+    const dir = tempDir();
+    seedState(dir);
+    seedScanRole(dir);
+    const tasks = [
+      { id: "id-orig", identifier: "T-100", title: "Original", status: "in_review" },
+      {
+        id: "id-r1",
+        identifier: "R-1",
+        title: "Stuck verdict",
+        status: "in_review",
+        kind: "review",
+        review_of_id: "id-orig",
+        review_of: "T-100",
+        delivery_round: 1,
+        report_latest_id: 11,
+        status_changed_at: at(90 * MIN),
+      },
+      {
+        id: "id-r2",
+        identifier: "R-2",
+        title: "Fresh verdict",
+        status: "in_review",
+        kind: "review",
+        review_of_id: "id-orig",
+        review_of: "T-100",
+        delivery_round: 1,
+        report_latest_id: 12,
+        status_changed_at: at(5 * MIN),
+      },
+      {
+        id: "id-r3",
+        identifier: "R-3",
+        title: "Old round's report",
+        status: "in_review",
+        kind: "review",
+        review_of_id: "id-orig",
+        review_of: "T-100",
+        delivery_round: 2,
+        report_latest_id: 13,
+        status_changed_at: at(90 * MIN),
+      },
+      {
+        id: "id-r4",
+        identifier: "R-4",
+        title: "Closed",
+        status: "done",
+        kind: "review",
+        review_of_id: "id-orig",
+        review_of: "T-100",
+        delivery_round: 1,
+        report_latest_id: 14,
+        status_changed_at: at(90 * MIN),
+      },
+      { id: "id-t1", identifier: "T-101", title: "Ready", status: "todo" },
+    ];
+    const { script } = sentinelApi(dir, {
+      tasks,
+      candidates: [{ identifier: "T-101", reason: "ready" }],
+      reports: {
+        "R-1": [{ id: 11, round: 1, conclusion: "VERDICT: APPROVE\n\nfine" }],
+        "R-2": [{ id: 12, round: 1, conclusion: "VERDICT: APPROVE\n\nfine" }],
+        "R-3": [{ id: 13, round: 1, conclusion: "VERDICT: REJECT\n\nold" }],
+        "R-4": [{ id: 14, round: 1, conclusion: "VERDICT: APPROVE\n\nfine" }],
+      },
+    });
+
+    const { report, out } = await readDoctor(dir, script);
+
+    assert.equal(report.review_unapplied.total, 1);
+    const row = report.review_unapplied.cards[0];
+    assert.equal(row.ref, "R-1");
+    assert.equal(row.round, 1);
+    assert.equal(row.original, "T-100");
+    assert.equal(row.age_ms, 90 * MIN);
+    assert.equal(row.threshold_ms, 15 * MIN, "delivered-but-unapplied is not the 60m silent-reviewer bound");
+    assert.ok(report.attention_reasons.includes("review_unapplied: 1"));
+    assert.match(out, /unapplied\s+1 review card/);
+    assert.match(out, /R-1\s+in_review\s+round 1/);
   });
 });

@@ -316,10 +316,12 @@ export function readHandoffTriage(opts, log, run = runCli, now = Date.now) {
 export function readBoard(opts, log) {
   const read = runCli(opts, opts.agents[0], ["issue", "list", "--limit", String(opts.boardLimit)]);
   if (!read.ok) {
-    log(`patrol scan failed: ${read.error}`);
-    // The message rides on the result too: a caller that shows the report to a
-    // human (the doctor) cannot read the patrol's log.
-    return { ok: false, error: read.error };
+    // A failed read is the patrol's whole signal, so it must not hide at info:
+    // an operator looking at the log has to see that the board was unreadable.
+    log(`patrol scan failed: ${read.error}`, { level: "error" });
+    // The message and its code ride on the result too: a caller that shows the
+    // report to a human (the doctor) cannot read the patrol's log.
+    return { ok: false, error: read.error, ...(read.code ? { code: read.code } : {}) };
   }
   const tasks = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
   return { ...read, truncated: tasks.length >= opts.boardLimit };
