@@ -1193,8 +1193,16 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         skipped.push(`unlanded: ${project} (${target.code})`);
         continue;
       }
+      // Landing advances the project's **integration branch**, which need not be
+      // what the human's checkout is on: with a declared `merge_ref` the ref is
+      // moved without touching the checkout. Judge that branch, not HEAD.
+      const declared = target.entry !== null && target.entry !== undefined
+        ? target.entry.merge_ref
+        : null;
+      const integrationRef =
+        typeof declared === "string" && declared.trim() !== "" ? declared.trim() : "HEAD";
       const worktreeText = gitRead(git, target.dir, ["worktree", "list", "--porcelain"]);
-      const unmergedText = gitRead(git, target.dir, ["branch", "--no-merged", "HEAD"]);
+      const unmergedText = gitRead(git, target.dir, ["branch", "--no-merged", integrationRef]);
       if (worktreeText === null || unmergedText === null) {
         skipped.push(`unlanded: ${project} (git unavailable)`);
         continue;
@@ -1205,14 +1213,14 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         const ref = String(task.identifier ?? "");
         if (ref === "") continue;
         const round = Number(task.delivery_round ?? 1);
-        // A recorded landing is the strongest fact: the commit is in HEAD even
-        // when the lane branch itself was never merged. A sha git cannot place
-        // is unknown, not evidence of absence.
+        // A recorded landing is the strongest fact: the merge commit is in the
+        // integration branch even when the lane branch itself was never merged.
+        // A sha git cannot place is unknown, not evidence of absence.
         const landedSha =
           typeof task.meta?.landed_sha === "string" ? task.meta.landed_sha.trim() : "";
         if (
           landedSha !== "" &&
-          gitRead(git, target.dir, ["merge-base", "--is-ancestor", landedSha, "HEAD"]) !== null
+          gitRead(git, target.dir, ["merge-base", "--is-ancestor", landedSha, integrationRef]) !== null
         ) {
           continue;
         }

@@ -1228,6 +1228,7 @@ export async function runPatrolOnce(opts, env = process.env) {
         const target = resolveWakeTarget({ project, projectsJson: opts.projectsJson });
         return target.ok === true ? (target.entry ?? null) : null;
       },
+      strategy: opts.landing ?? "integration",
       log,
     });
     // A deferral entry is evidence, not a queue row: terminal cards and streaks

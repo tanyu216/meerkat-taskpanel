@@ -24,7 +24,7 @@ import {
 
 import { requestInterrupt } from "./interrupts.mjs";
 import { newestQuestion, questionOpen } from "./questions.mjs";
-import { findWorkspace, mergeWorkspace, runGit } from "./workspace.mjs";
+import { findWorkspace, landWorkspace, runGit } from "./workspace.mjs";
 import { notifySlaAlerts, runWorkflowTick, notifyReal } from "./runners.mjs";
 import {
   loadSlaLedger,
@@ -57,14 +57,6 @@ export function boardRefusal(read) {
     ...(read.details === undefined ? {} : { details: read.details }),
     ...(read.hint === undefined ? {} : { hint: read.hint }),
   };
-}
-
-/** The commit a project checkout is on now, or `null` when git cannot say. */
-function headSha(projectDir) {
-  const read = runGit("git", ["-C", String(projectDir ?? ""), "rev-parse", "HEAD"]);
-  if (read === null || read.status !== 0) return null;
-  const sha = String(read.stdout ?? "").trim();
-  return sha === "" ? null : sha;
 }
 
 export function reviewCreateArgs(action) {
@@ -681,10 +673,15 @@ export async function runWorkflowPass(opts, config, log) {
       // declared `merge_ref` names the branch acceptance must land on.
       const target = record.project ? resolveWakeTarget({ project: record.project }) : null;
       const entry = target !== null && target.ok === true ? (target.entry ?? null) : null;
-      const merged = mergeWorkspace({ workspace: record, entry });
-      // The merge is what makes the card landed; the commit is the receipt the
+      const merged = landWorkspace({
+        workspace: record,
+        entry,
+        strategy: opts.landing ?? "integration",
+        log,
+      });
+      // The merge commit is what makes the card landed; it is the receipt the
       // acceptance write records. A receipt is bookkeeping — never a gate.
-      if (merged.ok === true) return { ok: true, sha: headSha(record.project_dir) };
+      if (merged.ok === true) return { ok: true, sha: merged.sha };
       log(
         `workflow: landing ${action.original_ref} blocked (${merged.code}: ${merged.message}) — ` +
           "the runner decides whether this is a rework or a retry",

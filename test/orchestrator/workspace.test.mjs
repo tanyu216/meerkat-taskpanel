@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -439,6 +439,218 @@ describe("orchestrator/workspace — merge into the project branch", () => {
   });
 });
 
+describe("orchestrator/workspace — integration landing", () => {
+  const INT = "/p/.worktrees/.integration";
+  const workspace = {
+    identifier: "TP-0001",
+    branch: "lane/TP-0001",
+    path: "/p/.worktrees/TP-0001",
+    project_dir: "/p",
+  };
+  const listWith = (rows) =>
+    rows
+      .map(
+        (row) =>
+          `worktree ${row.path}\nHEAD 0000000\n` +
+          (row.branch === undefined || row.branch === null
+            ? "detached\n"
+            : `branch refs/heads/${row.branch}\n`),
+      )
+      .join("\n");
+  const baseResponses = (rows) => [
+    ["worktree list --porcelain", OK(listWith(rows))],
+    ["rev-parse --verify --quiet", OK("old0000\n")],
+    ["worktree prune", OK("")],
+    ["worktree add --detach", OK("")],
+    ["merge --no-ff", OK("Merge made by the 'ort' strategy.\n")],
+    ["rev-parse HEAD", OK("merge111\n")],
+  ];
+
+  it("merges in the project's integration worktree and fast-forwards a clean checkout", () => {
+    const { run, calls } = recorder([
+      ...baseResponses([{ path: "/p", branch: "dev" }]),
+      ["merge --ff-only", OK("")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.sha, "merge111");
+    assert.equal(result.target, "dev");
+    assert.equal(result.strategy, "integration");
+    const merge = calls.find((call) => call.argv.includes("--no-ff"));
+    assert.deepEqual(merge.argv, [
+      "-C",
+      INT,
+      "merge",
+      "--no-ff",
+      "lane/TP-0001",
+      "-m",
+      "merge: TP-0001",
+    ]);
+    const add = calls.find((call) => call.argv.includes("--detach"));
+    assert.deepEqual(add.argv, ["-C", "/p", "worktree", "add", "--detach", INT, "dev"]);
+    const ff = calls.find((call) => call.argv.includes("--ff-only"));
+    assert.deepEqual(ff.argv, ["-C", "/p", "merge", "--ff-only", "merge111"]);
+    assert.equal(calls.some((call) => call.argv.includes("update-ref")), false);
+  });
+
+  it("publishes by a compare-and-swap ref update when the project checkout is elsewhere", () => {
+    const { run, calls } = recorder([
+      ...baseResponses([{ path: "/p", branch: "feature" }]),
+      ["update-ref", OK("")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, true, result.message);
+    const update = calls.find((call) => call.argv.includes("update-ref"));
+    assert.deepEqual(update.argv, [
+      "-C",
+      "/p",
+      "update-ref",
+      "refs/heads/dev",
+      "merge111",
+      "old0000",
+    ]);
+    assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false);
+  });
+
+  it("refuses when another worktree has the integration branch checked out", () => {
+    const { run, calls } = recorder([
+      [
+        "worktree list --porcelain",
+        OK(listWith([{ path: "/p", branch: "feature" }, { path: "/p/.worktrees/other", branch: "dev" }])),
+      ],
+      ["rev-parse --verify --quiet", OK("old0000\n")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "WORKSPACE_TARGET_IN_USE");
+    assert.equal(calls.some((call) => call.argv.includes("worktree") && call.argv.includes("add")), false);
+  });
+
+  it("aborts a conflicted merge inside the integration tree and never publishes", () => {
+    const { run, calls } = recorder([
+      ["worktree list --porcelain", OK(listWith([{ path: "/p", branch: "dev" }]))],
+      ["rev-parse --verify --quiet", OK("old0000\n")],
+      ["worktree add --detach", OK("")],
+      ["merge --no-ff", FAIL("CONFLICT (content): Merge conflict in src/a.mjs")],
+      ["diff --name-only --diff-filter=U", OK("src/a.mjs\n")],
+      ["merge --abort", OK("")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "WORKSPACE_MERGE_CONFLICT");
+    assert.deepEqual(result.conflicts, ["src/a.mjs"]);
+    const abort = calls.find((call) => call.argv.includes("--abort"));
+    assert.equal(abort.argv[1], INT, "the abort happens in the integration tree");
+    assert.equal(calls.some((call) => call.argv.includes("update-ref")), false);
+    assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false);
+  });
+
+  it("reports a busy target when the checkout cannot fast-forward, and does not force the ref", () => {
+    const { run, calls } = recorder([
+      ...baseResponses([{ path: "/p", branch: "dev" }]),
+      ["merge --ff-only", FAIL("error: Your local changes to the following files would be overwritten")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
+    assert.equal(calls.some((call) => call.argv.includes("update-ref")), false);
+  });
+
+  it("reuses its own integration worktree and syncs it to the integration tip", () => {
+    const { run, calls } = recorder([
+      ["worktree list --porcelain", OK(listWith([{ path: "/p", branch: "dev" }]))],
+      ["rev-parse --verify --quiet", OK("old0000\n")],
+      ["rev-parse --path-format=absolute --git-common-dir", OK("/p/.git\n")],
+      ["checkout --detach --force", OK("")],
+      ["merge --no-ff", OK("")],
+      ["rev-parse HEAD", OK("merge111\n")],
+      ["merge --ff-only", OK("")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: (path) => path === INT || path === `${INT}/.git`,
+    });
+    assert.equal(result.ok, true, result.message);
+    const checkout = calls.find((call) => call.argv.includes("--detach"));
+    assert.deepEqual(checkout.argv, ["-C", INT, "checkout", "--detach", "--force", "dev"]);
+    assert.equal(calls.some((call) => call.argv.includes("prune")), false);
+  });
+
+  it("moves a foreign directory out of the integration slot and creates the tree", () => {
+    const moves = [];
+    const { run } = recorder(baseResponses([{ path: "/p", branch: "dev" }]).concat([["merge --ff-only", OK("")]]));
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: (path) => path === INT,
+      rename: (from, to) => moves.push({ from, to }),
+      now: () => 1700000000000,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.deepEqual(moves, [{ from: INT, to: `${INT}.orphan-1700000000000` }]);
+  });
+
+  it("refuses an unknown landing strategy instead of silently merging somewhere", () => {
+    const result = ws.landWorkspace({ workspace, strategy: "elsewhere", run: () => OK("") });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "WORKSPACE_LANDING_STRATEGY");
+  });
+
+  it("keeps the old checkout merge behind the configuration switch", () => {
+    const { run, calls } = recorder([
+      ["status --porcelain", OK("")],
+      ["merge --no-ff", OK("")],
+      ["rev-parse HEAD", OK("heads123\n")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      strategy: "checkout",
+      run,
+      exists: () => true,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.strategy, "checkout");
+    assert.equal(result.sha, "heads123");
+    const merge = calls.find((call) => call.argv.includes("--no-ff"));
+    assert.equal(merge.argv[1], "/p", "the old strategy merges in the project checkout");
+  });
+});
+
 describe("orchestrator/workspace — the registry", () => {
   const dirs = [];
   after(() => {
@@ -700,6 +912,7 @@ describe("orchestrator/workspace — sweeping the registry", () => {
       run,
       exists: (path) => path === record.path,
       entryFor: () => ({ merge_ref: "dev" }),
+      strategy: "checkout",
       log: (line) => lines.push(line),
     });
     assert.equal(result.removed.length, 0);
@@ -718,9 +931,40 @@ describe("orchestrator/workspace — sweeping the registry", () => {
       run,
       exists: (path) => path === record.path,
       entryFor: () => ({ merge_ref: "dev" }),
+      strategy: "checkout",
     });
     assert.equal(result.removed.length, 1);
     assert.equal(calls.some((line) => line.includes("merge --no-ff")), true);
+  });
+
+  it("lands a done record in the integration worktree by default", () => {
+    const dir = stateDir();
+    ws.upsertWorkspaceRecord(dir, { ...record, project: "P" });
+    const lines = [];
+    const { run, calls } = recorder([
+      ["worktree list --porcelain", OK(`worktree /p\nHEAD 000\nbranch refs/heads/dev\n`)],
+      ["rev-parse --verify --quiet", OK("old0000\n")],
+      ["worktree add --detach", OK("")],
+      ["merge --no-ff", OK("")],
+      ["rev-parse HEAD", OK("merge111\n")],
+      ["merge --ff-only", OK("")],
+      ["worktree remove", OK("")],
+      ["branch -d", OK("")],
+    ]);
+    const result = ws.sweepWorkspaces({
+      stateDir: dir,
+      tasks: [{ identifier: "TP-0001", status: "done" }],
+      run,
+      exists: (path) => path === record.path,
+      mkdir: () => {},
+      entryFor: () => ({ merge_ref: "dev" }),
+      log: (line) => lines.push(line),
+    });
+    assert.equal(result.removed.length, 1);
+    assert.equal(
+      calls.some((call) => call.argv.includes("--no-ff") && call.argv[1] === "/p/.worktrees/.integration"),
+      true,
+    );
   });
 });
 
@@ -769,6 +1013,127 @@ describe("orchestrator/workspace — real git", () => {
       const removed = ws.removeWorkspace({ workspace: created.workspace });
       assert.equal(removed.ok, true, removed.reason);
       assert.equal(existsSync(created.workspace.path), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  /** A project checkout on `dev` with `.worktrees/` ignored, and its lane. */
+  function makeRepo(prefix) {
+    const root = mkdtempSync(join(tmpdir(), prefix));
+    const project = join(root, "project");
+    execFileSync("git", ["init", "-q", "-b", "dev", project]);
+    execFileSync("git", ["-C", project, "config", "user.email", "test@example.com"]);
+    execFileSync("git", ["-C", project, "config", "user.name", "Test"]);
+    writeFileSync(join(project, ".gitignore"), ".worktrees/\n");
+    writeFileSync(join(project, "a.txt"), "a\n");
+    execFileSync("git", ["-C", project, "add", ".gitignore", "a.txt"]);
+    execFileSync("git", ["-C", project, "commit", "-q", "-m", "base"]);
+    return { root, project };
+  }
+  const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
+  const integrationTree = (project) => join(project, ".worktrees", ".integration");
+  function makeLane(project, change) {
+    const created = ws.createWorkspace({
+      projectDir: project,
+      entry: null,
+      identifier: "TP-0001",
+      round: 1,
+      previousBranch: null,
+    });
+    assert.equal(created.ok, true, created.message);
+    change(created.workspace.path);
+    execFileSync("git", ["-C", created.workspace.path, "add", "-A"]);
+    execFileSync("git", ["-C", created.workspace.path, "commit", "-q", "-m", "work"]);
+    return created.workspace;
+  }
+
+  it("lands in the integration worktree, then fast-forwards a clean checkout", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-land-clean-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      const before = git(project, "rev-parse", "dev");
+      const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
+      assert.equal(result.ok, true, result.message);
+      assert.notEqual(result.sha, before);
+      assert.equal(git(project, "rev-parse", "dev"), result.sha, "merge_ref advanced to the merge");
+      assert.equal(
+        git(project, "log", "-1", "--format=%s", "dev"),
+        "merge: TP-0001",
+        "the merge commit is the integration worktree's",
+      );
+      assert.equal(readFileSync(join(project, "b.txt"), "utf8"), "b\n", "the clean checkout came along");
+      assert.equal(git(project, "status", "--porcelain"), "", "the checkout is coherent and clean");
+      assert.ok(existsSync(integrationTree(project)), "the integration worktree survives for reuse");
+      assert.equal(git(integrationTree(project), "status", "--porcelain"), "", "it is left clean");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lands despite a dirty checkout whose changes the merge does not touch", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-land-dirty-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      writeFileSync(join(project, "notes.txt"), "human notes\n");
+      writeFileSync(join(project, "a.txt"), "a\nhuman edit\n");
+      const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
+      assert.equal(result.ok, true, result.message);
+      assert.equal(git(project, "rev-parse", "dev"), result.sha);
+      assert.equal(readFileSync(join(project, "notes.txt"), "utf8"), "human notes\n", "untouched");
+      assert.equal(readFileSync(join(project, "a.txt"), "utf8"), "a\nhuman edit\n", "the edit survives");
+      assert.equal(readFileSync(join(project, "b.txt"), "utf8"), "b\n", "the work landed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("defers and writes nothing when a local file is in the way of the merge", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-land-blocked-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      writeFileSync(join(project, "b.txt"), "my own b\n");
+      const before = git(project, "rev-parse", "dev");
+      const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
+      assert.equal(result.ok, false);
+      assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
+      assert.equal(git(project, "rev-parse", "dev"), before, "the branch did not move");
+      assert.equal(readFileSync(join(project, "b.txt"), "utf8"), "my own b\n", "the file is untouched");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("aborts a conflict in the integration tree and leaves the checkout alone", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-land-conflict-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "a.txt"), "a\nlane\n"));
+      writeFileSync(join(project, "a.txt"), "a\ndev\n");
+      execFileSync("git", ["-C", project, "commit", "-q", "-am", "dev edit"]);
+      const before = git(project, "rev-parse", "dev");
+      const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
+      assert.equal(result.ok, false);
+      assert.equal(result.code, "WORKSPACE_MERGE_CONFLICT");
+      assert.deepEqual(result.conflicts, ["a.txt"]);
+      assert.equal(git(project, "rev-parse", "dev"), before, "nothing landed");
+      assert.equal(readFileSync(join(project, "a.txt"), "utf8"), "a\ndev\n", "the checkout keeps its edit");
+      assert.equal(git(project, "status", "--porcelain"), "", "no merge state leaked into the checkout");
+      assert.equal(git(integrationTree(project), "status", "--porcelain"), "", "the integration tree aborted");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes by ref when the checkout is on another branch, writing nothing there", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-land-ref-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      execFileSync("git", ["-C", project, "checkout", "-q", "-b", "feature"]);
+      const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
+      assert.equal(result.ok, true, result.message);
+      assert.equal(git(project, "rev-parse", "dev"), result.sha);
+      assert.equal(git(project, "rev-parse", "--abbrev-ref", "HEAD"), "feature", "the checkout stayed put");
+      assert.equal(existsSync(join(project, "b.txt")), false, "nothing was written into the checkout");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

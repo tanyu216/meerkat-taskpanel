@@ -893,6 +893,73 @@ describe("taskctl doctor — the report", () => {
     );
   });
 
+  it("judges landed work against the declared merge_ref, not the checkout's branch", () => {
+    const dir = tempDir();
+    const projectDir = tempDir();
+    const { script } = sentinel(dir, {
+      tasks: [
+        {
+          identifier: "T-712",
+          title: "Lane still out",
+          status: "done",
+          project_id: "proj",
+          delivery_round: 1,
+        },
+        {
+          identifier: "T-713",
+          title: "Landed into the integration branch",
+          status: "done",
+          project_id: "proj",
+          delivery_round: 1,
+          meta: { landed_sha: "cccc3333" },
+        },
+      ],
+    });
+    seedState(dir);
+
+    const opts = optsFor(dir, script);
+    opts.projectsJson = join(dir, "projects.json");
+    writeJson(opts.projectsJson, {
+      projects: [{ project: "proj", local_path: projectDir, merge_ref: "dev" }],
+    });
+
+    const seen = [];
+    const report = doctorReport(opts, { HOME: dir }, deps({
+      git: (cmd, argv) => {
+        const key = argv.join(" ");
+        seen.push(key);
+        if (key.includes("merge-base --is-ancestor")) {
+          // In dev, not in the checkout's feature branch.
+          return argv.includes("dev") ? ok("") : { status: 1, stdout: "", stderr: "" };
+        }
+        if (key.includes("worktree list")) {
+          return ok(
+            [
+              `worktree ${projectDir}`,
+              "branch refs/heads/feature",
+              "",
+              `worktree ${projectDir}/.worktrees/T-712`,
+              "branch refs/heads/lane/T-712",
+              "",
+            ].join("\n"),
+          );
+        }
+        if (key.includes("branch --no-merged")) return ok("  lane/T-712\n");
+        return ok("");
+      },
+    }));
+
+    assert.ok(
+      seen.some((line) => line.includes("branch --no-merged dev")),
+      "the integration branch is the comparison, not HEAD",
+    );
+    assert.deepEqual(
+      report.unlanded.cards.map((card) => [card.ref, card.branch]),
+      [["T-712", "lane/T-712"]],
+      "T-713's merge commit is in dev; T-712's lane is not",
+    );
+  });
+
   it("reports the delivery round when its own lane is still unmerged", () => {
     const dir = tempDir();
     const projectDir = tempDir();
