@@ -738,11 +738,17 @@ The failures are not alike:
   review card (`landing_conflict`); the worker merges the integration branch into the lane and
   delivers again. The rework cap bounds the cycle. In the integration strategy the conflict is
   always aborted inside the loop's own worktree, so it never reaches the human's tree.
-- **An environmental failure retries.** `WORKSPACE_TARGET_BUSY` (the checkout holds the
-  integration branch and is dirty, it could not fast-forward, or the ref moved concurrently),
-  `WORKSPACE_TARGET_IN_USE`, a detached checkout and an unreadable tree are not the lane's fault
-  and can clear by themselves; the card stays in `in_review` and the next tick recomputes the
-  same merge. The file-level result is visible through `taskctl console` / `taskctl doctor`.
+- **An environmental failure retries — visibly when it is the human's to fix.** `WORKSPACE_TARGET_BUSY`
+  (the checkout holds the integration branch and is dirty, it could not fast-forward, or the ref
+  moved concurrently), `WORKSPACE_TARGET_IN_USE`, a detached checkout and an unreadable tree are
+  not the lane's fault and can clear by themselves; the card stays `in_review` and the next tick
+  recomputes the same merge. A **dirty target** that survives three consecutive ticks is a hold,
+  not a silent retry: `checkout` reports the refusal as `WORKSPACE_TARGET_DIRTY`, `integration`
+  as a `WORKSPACE_TARGET_BUSY` that names the dirty paths. The loop keeps one entry per card
+  round in `landing-holds.json` (target directory and dirty paths), `taskctl console` lists it
+  as external operator work and `taskctl doctor` reports it under `landing_blocked`. Nothing on
+  the board moves — moving the card out of `in_review` would bump the delivery round and orphan
+  the pending report. A clean checkout lands on the next tick and clears the entry.
 
 Cleanup (worktree first, then the merged branch) happens only when the card is terminal.
 A card a human closes directly is merged by the patrol before cleanup, under the same
@@ -1126,7 +1132,9 @@ the container; with it, the container stays `in_progress` and names the child bl
   comments the conflicting files, writes `meta.rework_round`, reopens the card through the same
   two-hop, closes the review card and notifies `landing_conflict` once per round. The
   environmental codes (dirty, detached or unreadable checkout) stay on the generic failure
-  path and retry.
+  path and retry. A dirty target that reaches three consecutive failures moves to the
+  `blocked` counter and notifies `landing_blocked` once per (card, round): it is a hold the
+  human sees in `taskctl console` and `taskctl doctor`, and a clean checkout clears it.
 - **Idempotent.** Deterministic `--idem` keys plus the SQLite partial unique index; both
   `done` and `canceled` release the key (the index excludes both terminal statuses). The
   planner's policy is what differs: a `canceled` review is recreated, while a `done` review
@@ -2211,6 +2219,8 @@ directory**:
 ├── cards.queue.json              runtime (claim → handoff/decision dispatch queue)
 ├── workspaces.json               runtime (per-card worktree/branch records)
 ├── deferrals.json                runtime (consecutive admission failures per card)
+├── landing-holds.json            runtime (consecutive dirty target checkout failures per card
+│                                 round; `taskctl console` and `taskctl doctor` read it)
 ├── pool-wedge.json               runtime (ping-owned: the wedge it signalled, `wedgedKillAt`/`wedgedSigkillAt`)
 ├── board-health.json             runtime (ping-owned: consecutive `/health` failures, last ok/failure —
 │                                 the one-shot ping's `board_unresponsive` streak)

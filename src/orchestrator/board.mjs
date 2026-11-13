@@ -23,6 +23,12 @@ import {
 } from "../foundation/sla-patrol.mjs";
 
 import { requestInterrupt } from "./interrupts.mjs";
+import {
+  landingHoldActive,
+  landingHoldApplies,
+  clearLandingHold,
+  recordLandingHold,
+} from "./landing-holds.mjs";
 import { newestQuestion, questionOpen } from "./questions.mjs";
 import { findWorkspace, landWorkspace } from "./workspace.mjs";
 import { notifySlaAlerts, runWorkflowTick, notifyReal } from "./runners.mjs";
@@ -685,10 +691,50 @@ export async function runWorkflowPass(opts, config, log) {
       });
       // The merge commit is what makes the card landed; it is the receipt the
       // acceptance write records. A receipt is bookkeeping — never a gate.
-      if (merged.ok === true) return { ok: true, sha: merged.sha };
+      if (merged.ok === true) {
+        // The retry is also the recovery probe: a clean target clears the hold
+        // the console and the doctor were showing.
+        const cleared = clearLandingHold(stateDir, action.original_ref);
+        if (cleared.cleared === true) {
+          log(
+            `workflow: landing hold cleared for ${action.original_ref} — ${record.project_dir} ` +
+              "is clean again",
+          );
+        }
+        return { ok: true, sha: merged.sha };
+      }
+      // A dirty target checkout is the one environmental failure the loop makes
+      // a durable, human-visible hold: it repeats every tick and clears by
+      // itself once someone cleans the tree. `checkout` names it
+      // `WORKSPACE_TARGET_DIRTY`; `integration` defers the publish as
+      // `WORKSPACE_TARGET_BUSY` when the checkout holding the branch is dirty.
+      // A BUSY that named no paths is a moved ref or a failed fast-forward — not
+      // the checklist the human owes — so it keeps the generic retry, as do the
+      // other environmental codes.
+      let hold = null;
+      if (landingHoldApplies(merged)) {
+        hold = recordLandingHold(stateDir, {
+          identifier: action.original_ref,
+          round: action.round,
+          code: merged.code,
+          projectDir: record.project_dir,
+          dirty: merged.dirty ?? [],
+        });
+        if (hold.ok !== true) {
+          log(
+            `workflow: could not record the landing hold for ${action.original_ref} ` +
+              `(${hold.error}) — the retry stays visible only in this log`,
+            { level: "warn" },
+          );
+        }
+      }
+      const dirtyDetail =
+        hold?.entry === undefined || hold?.entry === null || hold.entry.dirty.length === 0
+          ? ""
+          : ` — dirty: ${hold.entry.dirty.join(", ")}`;
       log(
-        `workflow: landing ${action.original_ref} blocked (${merged.code}: ${merged.message}) — ` +
-          "the runner decides whether this is a rework or a retry",
+        `workflow: landing ${action.original_ref} blocked (${merged.code}: ${merged.message})` +
+          `${dirtyDetail} — the runner decides whether this is a rework or a retry`,
       );
       // `step()` forwards `code`, `details` and `hint`; the conflicting paths
       // must travel inside `details` or the routing comment cannot name them.
@@ -700,6 +746,13 @@ export async function runWorkflowPass(opts, config, log) {
           branch: record.branch ?? null,
           project_dir: record.project_dir ?? null,
           conflicts: merged.conflicts ?? [],
+          ...(hold?.entry === undefined || hold?.entry === null
+            ? {}
+            : {
+                dirty: hold.entry.dirty,
+                count: hold.entry.count,
+                held: landingHoldActive(hold.entry),
+              }),
         },
       };
     },

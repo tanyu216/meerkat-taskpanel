@@ -462,6 +462,14 @@ the round the card is on **after** the first hop: it is what lets the planner fi
 half-applied route, and what makes the next round reuse the same worktree and branch — the
 place the worker resolves the merge. An environmental landing failure (dirty, detached or
 unreadable checkout) is not a conflict and keeps the card in `in_review` for the next tick.
+A **dirty target checkout** (`WORKSPACE_TARGET_DIRTY` under `checkout`,
+`WORKSPACE_TARGET_BUSY` under `integration`) that stays dirty is also not silent: the loop
+records one hold per card round (target directory and dirty paths) and, after three consecutive
+failures, lists it
+in `taskctl console` as external operator work and in `taskctl doctor` as a `landing_blocked`
+row. The card is not moved — `in_review → blocked` would bump the delivery round and orphan the
+report the pending acceptance is bound to. The retry is the recovery probe: a clean checkout
+merges on the next tick and clears the hold.
 
 **A refused acceptance is routed, not retried.** `ACCEPTANCE_INCOMPLETE` on an `approve` /
 `auto_accept` is not a plan race: the delivery report binds its round, so re-planning produces

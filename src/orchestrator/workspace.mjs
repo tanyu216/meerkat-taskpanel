@@ -560,11 +560,15 @@ export function mergeWorkspace({ workspace, run = runGit, entry = null }) {
       message: `cannot read the status of ${projectDir}`,
     };
   }
-  if (dirtyPaths(status.stdout).length > 0) {
+  const dirty = dirtyPaths(status.stdout);
+  if (dirty.length > 0) {
     return {
       ok: false,
       code: WORKSPACE_CODES.TARGET_DIRTY,
       message: `${projectDir} has uncommitted changes; refusing to merge into it`,
+      // The human has to clean exactly these paths; the caller's hold ledger
+      // carries them, so the list travels with the coded failure.
+      dirty,
     };
   }
 
@@ -855,14 +859,17 @@ export function integrateWorkspace(input) {
         message: `cannot read the state of ${projectDir}: ${String(status?.stderr ?? "git did not start").trim()}`,
       };
     }
-    const dirty = String(status.stdout ?? "").trim();
-    if (dirty !== "") {
+    const dirty = dirtyPaths(status.stdout);
+    if (dirty.length > 0) {
       return {
         ok: false,
         code: WORKSPACE_CODES.TARGET_BUSY,
         message:
           `${projectDir} holds '${target.ref}' but has uncommitted changes; ` +
           "the checkout is only fast-forwarded when clean — commit or stash them and the next tick retries",
+        // The same list the checkout strategy reports: the caller's hold ledger
+        // carries it to `taskctl console` / `taskctl doctor`.
+        dirty,
       };
     }
     const advanced = run("git", ["-C", projectDir, "merge", "--ff-only", sha]);
