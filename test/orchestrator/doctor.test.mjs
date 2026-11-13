@@ -1050,6 +1050,25 @@ describe("taskctl doctor — the report", () => {
     assert.equal(report.attention, true);
   });
 
+  it("puts a board read failure's code where a human sees it", () => {
+    const dir = tempDir();
+    const script = join(dir, "over-bound-cli.mjs");
+    writeFileSync(
+      script,
+      'process.stdout.write(JSON.stringify({ ok: true, data: { tasks: [] } }) + " ".repeat(4096));\n',
+    );
+    seedState(dir);
+
+    const report = doctorReport({ ...optsFor(dir, script), cliMaxBuffer: 1024 }, { HOME: dir }, deps());
+
+    assert.equal(report.ok, false);
+    assert.equal(report.board.code, "ENOBUFS", "the report names the failure's class");
+    assert.ok(
+      report.attention_reasons.includes("board: read failed (ENOBUFS)"),
+      "the failure must reach attention, not only the error count",
+    );
+  });
+
   it("never asks the board what version it is", () => {
     const dir = tempDir();
     const { script, record } = sentinel(dir);
