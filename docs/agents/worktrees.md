@@ -10,8 +10,9 @@
    `taskctl project map show <id> --json`. Landing happens in the loop's own
    `.worktrees/.integration` worktree on the `integration` strategy (the default), then the
    `merge_ref` branch advances; the primary checkout is never merged into, so an uncommitted
-   change there does not block a landing (git still refuses a fast-forward that would
-   overwrite one). `--landing=checkout` restores the old in-checkout merge. A **rework** round
+   change there cannot block the merge or leave a conflict. It is fast-forwarded only while it
+   holds `merge_ref` and is clean; a dirty checkout is left untouched and the landing retries
+   later. `--landing=checkout` restores the old in-checkout merge. A **rework** round
    (the loop rejected the delivery the round before) reuses the rejected round's
    `lane/<ref>` worktree, branch and uncommitted work instead of creating
    `lane/<ref>-r<round>`; do not create or move that tree by hand.

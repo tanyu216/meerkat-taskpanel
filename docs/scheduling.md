@@ -711,12 +711,13 @@ of two strategies (`MEERKAT_TASKPANEL_LANDING` / `--landing`, default `integrati
   own detached worktree at `<project>/.worktrees/.integration`, synced to the integration
   branch (`merge_ref`, else the checkout's current branch), and merges the lane there with
   `--no-ff`. It then advances the branch to that merge commit: when the human's checkout holds
-  the branch, by `git merge --ff-only` (a local change the merge would overwrite makes git
-  refuse — an environmental retry, never a forced write); when the checkout is on another
-  branch, by an old-value-checked `update-ref`, writing no checkout at all. A branch checked
-  out in a *third* worktree is left alone (`WORKSPACE_TARGET_IN_USE`). An uncommitted change in
-  the human's checkout therefore no longer blocks a landing unless the merge would overwrite
-  it.
+  the branch and is clean, by `git merge --ff-only`; when it holds the branch and has
+  uncommitted changes, the landing defers (`WORKSPACE_TARGET_BUSY`, an environmental retry) and
+  the checkout is not written; when the checkout is on another branch, by an old-value-checked
+  `update-ref`, writing no checkout at all. A branch checked out in a *third* worktree is left
+  alone (`WORKSPACE_TARGET_IN_USE`). An uncommitted change therefore no longer blocks the
+  merge and never leaves a conflict in the human's tree; it only postpones the publish while
+  that checkout holds the integration branch, until it is clean again.
 - **`checkout` — the old behaviour.** The lane is merged directly in the project checkout and a
   dirty checkout is refused (`WORKSPACE_TARGET_DIRTY`).
 
@@ -727,11 +728,11 @@ The failures are not alike:
   review card (`landing_conflict`); the worker merges the integration branch into the lane and
   delivers again. The rework cap bounds the cycle. In the integration strategy the conflict is
   always aborted inside the loop's own worktree, so it never reaches the human's tree.
-- **An environmental failure retries.** `WORKSPACE_TARGET_BUSY` (the checkout could not
-  fast-forward, or the ref moved concurrently), `WORKSPACE_TARGET_IN_USE`, a detached checkout
-  and an unreadable tree are not the lane's fault and can clear by themselves; the card stays
-  in `in_review` and the next tick recomputes the same merge. The file-level result is visible
-  through `taskctl console` / `taskctl doctor`.
+- **An environmental failure retries.** `WORKSPACE_TARGET_BUSY` (the checkout holds the
+  integration branch and is dirty, it could not fast-forward, or the ref moved concurrently),
+  `WORKSPACE_TARGET_IN_USE`, a detached checkout and an unreadable tree are not the lane's fault
+  and can clear by themselves; the card stays in `in_review` and the next tick recomputes the
+  same merge. The file-level result is visible through `taskctl console` / `taskctl doctor`.
 
 Cleanup (worktree first, then the merged branch) happens only when the card is terminal.
 A card a human closes directly is merged by the patrol before cleanup, under the same
@@ -2723,7 +2724,7 @@ The flags are the same either way; a loaded unit names the runtime tree's CLI en
 | `--continue-interval <sec>` | `600` | tick clock: run `patrol → workflow → poll` in-process |
 | `--max-concurrency <n>` | `8` | cap on simultaneously running worker sessions and reviewer subagents; both share it and the split follows demand (no per-role reservation) |
 | `--workspace=worktree\|shared` | `worktree` | a git project's cards each run in `.worktrees/<ref>[-r<round>][-<slug>]` on `lane/<ref>[-r<round>][-<slug>]`; a creation failure defers the card (no fallback). `shared` restores the old shared-checkout behaviour |
-| `--landing=integration\|checkout` | `integration` | how acceptance lands a lane: merge in the project's own `.worktrees/.integration` worktree and advance `merge_ref` (the human's checkout is only fast-forwarded, or not written at all), or the old in-checkout merge that refuses a dirty checkout |
+| `--landing=integration\|checkout` | `integration` | how acceptance lands a lane: merge in the project's own `.worktrees/.integration` worktree and advance `merge_ref` (the human's checkout is fast-forwarded only while clean, never written otherwise), or the old in-checkout merge that refuses a dirty checkout |
 | `--claim-unassigned=yes\|no` | from per-kind config → `yes` | also claim unassigned cards (the public pool) |
 | `--assignee-only` | — | alias for `--claim-unassigned=no` |
 | `--recover-stale=yes\|no` | from per-kind config → `yes` | add stale `in_progress` cards to the candidate read (`--stale`); the claim itself is `issue claim` — the holder after 10 min, the assignee after 6 h, anyone else with `--allow-steal --reason` |

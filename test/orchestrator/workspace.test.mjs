@@ -1,6 +1,6 @@
 /**
  * The loop's per-card workspace: a git worktree + lane branch created before a
- * worker is dispatched, merged into the project's current branch when the card
+ * worker is dispatched, merged onto the project's integration branch when the card
  * is accepted, and removed only after the card is terminal.
  *
  * The git half is a command runner injected into every function, so the tests
@@ -569,6 +569,25 @@ describe("orchestrator/workspace — integration landing", () => {
     assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false);
   });
 
+  it("defers at publish when the checkout holding the branch is dirty", () => {
+    const { run, calls } = recorder([
+      ...baseResponses([{ path: "/p", branch: "dev" }]),
+      ["status --porcelain", OK(" M a.txt\n?? notes.txt\n")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
+    assert.match(result.message, /uncommitted/);
+    assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false, "nothing is written");
+    assert.equal(calls.some((call) => call.argv.includes("update-ref")), false);
+  });
+
   it("reports a busy target when the checkout cannot fast-forward, and does not force the ref", () => {
     const { run, calls } = recorder([
       ...baseResponses([{ path: "/p", branch: "dev" }]),
@@ -1033,11 +1052,11 @@ describe("orchestrator/workspace — real git", () => {
   }
   const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
   const integrationTree = (project) => join(project, ".worktrees", ".integration");
-  function makeLane(project, change) {
+  function makeLane(project, change, identifier = "TP-0001") {
     const created = ws.createWorkspace({
       projectDir: project,
       entry: null,
-      identifier: "TP-0001",
+      identifier,
       round: 1,
       previousBranch: null,
     });
@@ -1071,18 +1090,24 @@ describe("orchestrator/workspace — real git", () => {
     }
   });
 
-  it("lands despite a dirty checkout whose changes the merge does not touch", { skip: !gitAvailable }, () => {
+  it("defers on a dirty checkout that holds the integration branch, writing nothing", { skip: !gitAvailable }, () => {
     const { root, project } = makeRepo("meerkat-land-dirty-");
     try {
       const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
       writeFileSync(join(project, "notes.txt"), "human notes\n");
       writeFileSync(join(project, "a.txt"), "a\nhuman edit\n");
+      const before = git(project, "rev-parse", "dev");
       const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
-      assert.equal(result.ok, true, result.message);
-      assert.equal(git(project, "rev-parse", "dev"), result.sha);
+      assert.equal(result.ok, false);
+      assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
+      assert.match(result.message, /uncommitted/);
+      assert.equal(git(project, "rev-parse", "dev"), before, "the branch did not move");
       assert.equal(readFileSync(join(project, "notes.txt"), "utf8"), "human notes\n", "untouched");
       assert.equal(readFileSync(join(project, "a.txt"), "utf8"), "a\nhuman edit\n", "the edit survives");
-      assert.equal(readFileSync(join(project, "b.txt"), "utf8"), "b\n", "the work landed");
+      assert.equal(existsSync(join(project, "b.txt")), false, "nothing was written into the checkout");
+      const status = git(project, "status", "--porcelain");
+      assert.ok(status.split("\n").includes("M a.txt"), "the human edit is still unstaged");
+      assert.ok(status.split("\n").includes("?? notes.txt"), "the human file is still untracked");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1129,11 +1154,42 @@ describe("orchestrator/workspace — real git", () => {
     try {
       const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
       execFileSync("git", ["-C", project, "checkout", "-q", "-b", "feature"]);
+      // A dirty checkout on another branch is not in the way: the landing
+      // publishes to the integration branch by ref and never reads or writes it.
+      writeFileSync(join(project, "notes.txt"), "human notes\n");
+      writeFileSync(join(project, "a.txt"), "a\nhuman edit\n");
       const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
       assert.equal(result.ok, true, result.message);
       assert.equal(git(project, "rev-parse", "dev"), result.sha);
       assert.equal(git(project, "rev-parse", "--abbrev-ref", "HEAD"), "feature", "the checkout stayed put");
       assert.equal(existsSync(join(project, "b.txt")), false, "nothing was written into the checkout");
+      assert.equal(readFileSync(join(project, "a.txt"), "utf8"), "a\nhuman edit\n", "the edit survives");
+      assert.equal(readFileSync(join(project, "notes.txt"), "utf8"), "human notes\n", "untouched");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not read its own integration tree as a human change", { skip: !gitAvailable }, () => {
+    // A project that misses the `.worktrees/` ignore entry is a convention
+    // violation, but the loop's own tree must not make its checkout
+    // permanently dirty — otherwise it could never fast-forward again.
+    const { root, project } = makeRepo("meerkat-land-ignore-");
+    try {
+      writeFileSync(join(project, ".gitignore"), "# nothing ignored\n");
+      execFileSync("git", ["-C", project, "commit", "-q", "-am", "drop the ignore"]);
+      const first = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      const landed = ws.landWorkspace({ workspace: first, entry: { merge_ref: "dev" } });
+      assert.equal(landed.ok, true, landed.message);
+      assert.match(
+        git(project, "status", "--porcelain", "--untracked-files=all"),
+        /\.worktrees\//,
+        "the integration tree is untracked here",
+      );
+      const second = makeLane(project, (dir) => writeFileSync(join(dir, "c.txt"), "c\n"), "TP-0002");
+      const result = ws.landWorkspace({ workspace: second, entry: { merge_ref: "dev" } });
+      assert.equal(result.ok, true, result.message);
+      assert.equal(readFileSync(join(project, "c.txt"), "utf8"), "c\n", "the clean checkout came along");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -5,8 +5,8 @@
  * edit the same tree, and an unrelated `git stash` could take a delivery away
  * before its review read it. A card now gets a worktree created from the
  * project's current branch (or the project's declared `base_ref`), the worker
- * runs there, and acceptance lands the lane branch before the card reaches
- * `done`.
+ * runs there, and acceptance lands the lane branch on the project's integration
+ * branch before the card reaches `done`.
  *
  * **Landing has two strategies** (`MEERKAT_TASKPANEL_LANDING`, `--landing`;
  * default `integration`):
@@ -15,12 +15,13 @@
  *     `.worktrees/.integration` worktree (detached, one per project, reused),
  *     then the integration branch (`merge_ref`, else the checkout's current
  *     branch) is advanced to that merge commit. The human's checkout is never
- *     merged into, so an uncommitted change cannot block a landing; when it
- *     holds the integration branch the loop fast-forwards it, and git itself
- *     refuses if a local change would be overwritten (an environmental retry,
- *     not a refusal-by-cleanliness). When it holds another branch the ref is
- *     moved with an old-value-checked `update-ref` and no checkout is written.
- *     A branch checked out in a *third* worktree is left alone
+ *     merged into, so an uncommitted change cannot block the *merge* and never
+ *     leaves a conflict there. Publishing writes the checkout only when it
+ *     holds the integration branch **and is clean** (`git merge --ff-only`);
+ *     a dirty one is left untouched and the landing defers (`TARGET_BUSY`, an
+ *     environmental retry). When it holds another branch the ref is moved with
+ *     an old-value-checked `update-ref` and no checkout is written. A branch
+ *     checked out in a *third* worktree is left alone
  *     (`WORKSPACE_TARGET_IN_USE`).
  *   * `checkout` — the old behaviour, kept for a project that wants it: merge
  *     directly in the project checkout, refusing a dirty one
@@ -660,8 +661,9 @@ function isOwnWorktree({ path, projectDir, run }) {
 
 /**
  * The landing strategy: merge in the project's own integration worktree, then
- * advance `merge_ref` — the human's checkout is not written (or is only
- * fast-forwarded when git can do so without overwriting a local change).
+ * advance `merge_ref` — the human's checkout is not written, except that a
+ * checkout that holds the integration branch and is clean may be fast-forwarded
+ * so it sees the landing.
  *
  * Sequence:
  *   1. resolve the target branch (`merge_ref`, else the checkout's branch);
@@ -670,9 +672,9 @@ function isOwnWorktree({ path, projectDir, run }) {
  *   4. merge the lane with `--no-ff` *there*; a conflict is aborted there and
  *      never reaches the human's tree;
  *   5. publish the merge commit: when the primary checkout holds the target
- *      branch, fast-forward it (git refuses rather than overwrite a local
- *      change); otherwise move the branch with an old-value-checked `update-ref`
- *      and leave every checkout untouched.
+ *      branch, fast-forward it only if it is clean — a dirty one defers
+ *      (`TARGET_BUSY`) and is not written; otherwise move the branch with an
+ *      old-value-checked `update-ref` and leave every checkout untouched.
  *
  * Every step is a coded result, never a throw. The merge is idempotent, so a
  * failure at publish is retried by recomputing the same merge on the next tick.
@@ -828,6 +830,41 @@ export function integrateWorkspace(input) {
   }
 
   if (primaryHoldsTarget) {
+    // The human's checkout is written only when it is **clean**: the frozen
+    // rule says it is not written, and the one allowance is a checkout with
+    // nothing uncommitted. A safe fast-forward past unrelated edits would still
+    // move HEAD and the index under the human, so it is not enough.
+    //
+    // `.worktrees/` is excluded because the loop's own integration tree lives
+    // there: a project that missed the ignore entry must not read as
+    // permanently dirty.
+    const status = run("git", [
+      "-C",
+      projectDir,
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+      "--",
+      ".",
+      ":(exclude).worktrees",
+    ]);
+    if (status === null || status.status !== 0) {
+      return {
+        ok: false,
+        code: WORKSPACE_CODES.TARGET_UNREADABLE,
+        message: `cannot read the state of ${projectDir}: ${String(status?.stderr ?? "git did not start").trim()}`,
+      };
+    }
+    const dirty = String(status.stdout ?? "").trim();
+    if (dirty !== "") {
+      return {
+        ok: false,
+        code: WORKSPACE_CODES.TARGET_BUSY,
+        message:
+          `${projectDir} holds '${target.ref}' but has uncommitted changes; ` +
+          "the checkout is only fast-forwarded when clean — commit or stash them and the next tick retries",
+      };
+    }
     const advanced = run("git", ["-C", projectDir, "merge", "--ff-only", sha]);
     if (advanced !== null && advanced.status === 0) {
       return { ok: true, merged: true, sha, target: target.ref, strategy: "integration" };
@@ -838,7 +875,7 @@ export function integrateWorkspace(input) {
       message:
         `${projectDir} could not fast-forward to ${sha}: ` +
         `${String(advanced?.stderr ?? "git did not start").trim()}; ` +
-        "commit or stash the files the merge touches and the next tick retries",
+        "the next tick retries",
     };
   }
 
