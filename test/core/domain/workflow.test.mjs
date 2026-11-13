@@ -525,8 +525,32 @@ describe("planReviewOutcomes", () => {
     });
     assert.deepEqual(result.actions.map((action) => action.type), ["reopen_review"]);
     assert.equal(result.actions[0].reason, "acceptance_incomplete");
+    assert.match(result.actions[0].note, /does not cover: "b"/);
+    assert.match(result.actions[0].note, /review attempt 1 of 2/);
     assert.equal(result.alerts[0].type, "verdict_incomplete");
     assert.deepEqual(result.alerts[0].missing, ["b"]);
+  });
+
+  it("names a baseline item the verdict reports as not met", () => {
+    const original = card({ acceptance: ["a", "b"] });
+    const verdict = {
+      ...approve,
+      report: {
+        ...REVIEWER_REPORT,
+        acceptance: [
+          { text: "a", status: "met", note: "evidence[0]" },
+          { text: "b", status: "partial", note: "half of it" },
+        ],
+      },
+    };
+    const result = planReviewOutcomes({
+      tasks: [original, reviewCard()],
+      verdicts: { "T-2": verdict },
+      config: CONFIG,
+    });
+    assert.equal(result.actions[0].reason, "acceptance_incomplete");
+    assert.match(result.actions[0].note, /does not mark met: "b"/);
+    assert.deepEqual(result.alerts[0].blocking, ["b"]);
   });
 
   it("does not approve a met criterion that names no anchor", () => {
@@ -545,6 +569,8 @@ describe("planReviewOutcomes", () => {
     });
     assert.deepEqual(result.actions.map((action) => action.type), ["reopen_review"]);
     assert.equal(result.actions[0].reason, "evidence_missing");
+    assert.match(result.actions[0].note, /cites no evidence anchor: "a"/);
+    assert.match(result.actions[0].note, /review attempt 1 of 2/);
     assert.equal(result.alerts[0].type, "verdict_unsupported");
     assert.deepEqual(result.alerts[0].unsupported, ["a"]);
   });
@@ -561,6 +587,7 @@ describe("planReviewOutcomes", () => {
     });
     assert.deepEqual(result.actions.map((action) => action.type), ["reopen_review"]);
     assert.equal(result.actions[0].reason, "no_command_evidence");
+    assert.match(result.actions[0].note, /run at least one command and cite it/);
     assert.equal(result.alerts[0].type, "verdict_unsupported");
   });
 
@@ -783,6 +810,54 @@ describe("planReviewOutcomes", () => {
     assert.equal(result.actions[0].blocked_reason, "decision");
     assert.equal(result.actions[0].close_review, true);
     assert.ok(result.alerts.some((alert) => alert.type === "review_retries_exhausted"));
+  });
+
+  it("parks the original and names the uncovered items when the acceptance gap outlives the bound", () => {
+    const original = card({ acceptance: ["a", "b"] });
+    const review = reviewCard({
+      meta: { review_of: "T-1", flow: "B", review_round: 1, review_retry: "2" },
+    });
+    const verdict = {
+      ...approve,
+      report: { ...REVIEWER_REPORT, acceptance: [{ text: "a", status: "met", note: "evidence[0]" }] },
+    };
+    const result = planReviewOutcomes({
+      tasks: [original, review],
+      verdicts: { "T-2": verdict },
+      config: CONFIG,
+    });
+    assert.deepEqual(result.actions.map((action) => action.type), ["hold_card"]);
+    assert.equal(result.actions[0].code, "review_reopen_exhausted");
+    assert.equal(result.actions[0].blocked_reason, "decision");
+    assert.ok(
+      result.actions[0].question.includes('"b"'),
+      "the human's question names the acceptance item the verdict never covered",
+    );
+  });
+
+  it("parks the original and names the unanchored items when the evidence gap outlives the bound", () => {
+    const original = card({ acceptance: ["a"] });
+    const review = reviewCard({
+      meta: { review_of: "T-1", flow: "B", review_round: 1, review_retry: "2" },
+    });
+    const verdict = {
+      ...approve,
+      report: {
+        ...REVIEWER_REPORT,
+        acceptance: [{ text: "a", status: "met", note: "looks right" }],
+      },
+    };
+    const result = planReviewOutcomes({
+      tasks: [original, review],
+      verdicts: { "T-2": verdict },
+      config: CONFIG,
+    });
+    assert.deepEqual(result.actions.map((action) => action.type), ["hold_card"]);
+    assert.equal(result.actions[0].code, "review_reopen_exhausted");
+    assert.ok(
+      result.actions[0].question.includes('"a"'),
+      "the human's question names the acceptance item with no evidence anchor",
+    );
   });
 
   it("finishes an interrupted reopen without touching a re-claimed card", () => {

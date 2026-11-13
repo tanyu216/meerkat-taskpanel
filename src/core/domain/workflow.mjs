@@ -82,19 +82,74 @@ export const DEFAULT_REVIEW_REOPEN_MAX = 2;
 /** Statuses a card never leaves. */
 const TERMINAL_STATUSES = new Set(["done", "canceled"]);
 
+/** Quote a list of acceptance texts for a human-facing line. */
+function quoteItems(items) {
+  return items.map((text) => JSON.stringify(text)).join(", ");
+}
+
+/**
+ * The sentence(s) naming what an unappliable verdict left out.
+ *
+ * Shared by the reviewer's re-dispatch note and the human's hold question, so
+ * the two surfaces cannot say different things about the same gap.
+ *
+ * @param {{missing?: string[], blocking?: string[], unsupported?: string[], reason?: string}} [detail]
+ * @returns {string[]}
+ */
+function gapLines({ missing = [], blocking = [], unsupported = [], reason = "" } = {}) {
+  const lines = [];
+  if (missing.length > 0) {
+    lines.push(`Acceptance items the report does not cover: ${quoteItems(missing)}.`);
+  }
+  if (blocking.length > 0) {
+    lines.push(`Acceptance items the report does not mark met: ${quoteItems(blocking)}.`);
+  }
+  if (unsupported.length > 0) {
+    lines.push(`Acceptance items whose "met" cites no evidence anchor: ${quoteItems(unsupported)}.`);
+  }
+  if (reason === "no_command_evidence") {
+    lines.push("The report's evidence cites no command; run at least one command and cite it.");
+  }
+  return lines;
+}
+
+/** Drop empty lists, so an action or alert carries only a real gap. */
+function detailOf(fields) {
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, items]) => Array.isArray(items) && items.length > 0),
+  );
+}
+
+/**
+ * The note a re-dispatched review card carries: the failure code, which attempt
+ * this is, and the specific items the verdict left out. It is posted on the
+ * review card, whose exported brief (`card.md`) renders the comment, so the
+ * reviewer's brief names the gap too.
+ */
+function reopenNoteFor({ reason, retry, retryMax, detail = {} }) {
+  const bound = Number.isFinite(retryMax) ? ` of ${retryMax}` : "";
+  return [
+    `Verdict could not be applied (${reason}); re-dispatching for review attempt ${retry}${bound}.`,
+    ...gapLines({ ...detail, reason }),
+  ].join("\n");
+}
+
 /**
  * The question a hold asks the human.
  *
  * It names the cycle and the evidence, and it says what clears it. The loop
  * posts it as a `question` comment in the same transaction as the move.
  */
-function holdQuestionFor({ ref, code, round, base, rejects = null }) {
+function holdQuestionFor({ ref, code, round, base, rejects = null, gap = {} }) {
   const rounds = `round ${round}`;
   if (code === "review_reopen_exhausted") {
+    const lines = gapLines(gap);
     return [
       `${ref} has been re-dispatched for review more times than the loop allows (${rounds}).`,
       "",
       "The verdict cannot be applied, so another automatic review would produce the same result.",
+      ...(lines.length === 0 ? [] : ["", ...lines]),
+      "",
       "Decide: repair the review setup, accept the card as it stands, or cancel it — then move",
       "this card back to `todo` (or `in_progress`). The loop will not dispatch it again by itself.",
     ].join("\n");
@@ -963,8 +1018,10 @@ export function planReviewOutcomes(input = {}) {
   const retriesOf = (review) => intOrNull(review?.meta?.review_retry) ?? 0;
   // A verdict the loop cannot apply is re-dispatched, not parked. The retry
   // marker is written by the runner before the two-hop move, so a crash between
-  // the hops is recovered (see the `in_progress` branch below).
-  const reopenOrExhausted = ({ review, reviewRef, originalRef, round, reason }) => {
+  // the hops is recovered (see the `in_progress` branch below). The note names
+  // the attempt bound and the specific gap; at the bound the same gap reaches
+  // the human's question.
+  const reopenOrExhausted = ({ review, reviewRef, originalRef, round, reason, detail = {} }) => {
     const retry = retriesOf(review);
     if (retry < reopenMax) {
       actions.push({
@@ -975,6 +1032,7 @@ export function planReviewOutcomes(input = {}) {
         round,
         retry: retry + 1,
         reason,
+        note: reopenNoteFor({ reason, retry: retry + 1, retryMax: reopenMax, detail }),
       });
       return;
     }
@@ -984,6 +1042,7 @@ export function planReviewOutcomes(input = {}) {
       original: originalRef,
       reason,
       retries: retry,
+      ...detail,
       dedupKey: alertKey("review_retries_exhausted", reviewRef, reason),
     });
     // An exhausted review is a dead end unless the original is parked too. The
@@ -1027,6 +1086,7 @@ export function planReviewOutcomes(input = {}) {
           code: "review_reopen_exhausted",
           round: originalRound,
           base: retry,
+          gap: detail,
         }),
       });
     }
@@ -1258,6 +1318,10 @@ export function planReviewOutcomes(input = {}) {
               originalRef,
               round,
               reason: "acceptance_incomplete",
+              detail: detailOf({
+                missing: coverage.missing.map((item) => item.text),
+                blocking: coverage.blocking.map((item) => item.text),
+              }),
             });
             continue;
           }
@@ -1287,7 +1351,14 @@ export function planReviewOutcomes(input = {}) {
               unsupported.map((item) => item.key).sort().join("|"),
             ),
           });
-          reopenOrExhausted({ review, reviewRef, originalRef, round, reason });
+          reopenOrExhausted({
+            review,
+            reviewRef,
+            originalRef,
+            round,
+            reason,
+            detail: detailOf({ unsupported: unsupported.map((item) => item.text) }),
+          });
           continue;
         }
         // The verdict is recorded the same way in both reviewed modes; only the
