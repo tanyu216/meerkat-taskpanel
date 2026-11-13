@@ -213,7 +213,13 @@ only**: review aging is the workflow pass's judgement and applies to review card
 *not* `in_review` (`docs/lifecycle.md`), so the inspection neither restates nor widens it.
 A third list, `blocked_acceptance`, names the cards carrying `meta.accepted_by` for their
 **current** round while still `in_review` — an acceptance the board refused, which the round
-bump of the routed reopen otherwise turns invisible. A fourth section, `looping`, names the
+bump of the routed reopen otherwise turns invisible. A `dispatch` section answers
+`poll: 0 action(s)`: it performs the poll's own candidate read per scan role, and only when
+that is zero with `todo` cards present does it follow open dependency edges to the root cards
+holding them, each named with its status (the walk is bounded, and `truncated` says so). A
+`review_unapplied` list names `in_review` review cards that carry a report for their own
+delivery round past 15 minutes — a verdict delivered but never applied or re-dispatched, a
+state no other line showed. A fourth section, `looping`, names the
 cards that keep going round the same loop, from the snapshot and the rows already read:
 **rework rounds** (`delivery_round >= 4`, i.e. the work came back three times),
 **review reopens** (a review card at the workflow's re-dispatch bound — `meta.review_retry >= 2`
