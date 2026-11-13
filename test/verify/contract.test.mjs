@@ -135,6 +135,19 @@ describe("contract.mjs — the committed snapshot describes this tree", () => {
     }
   });
 
+  it("freezes the reopen_review action's note line", () => {
+    // TP-0177 added `note` to the re-dispatch action. It rides the same
+    // `workflow_plan.action*` family as the other planner actions, so it needs
+    // its own probe: `workflow_plan.action` is frozen from an `approve` action
+    // and would never see a reopen field.
+    const reopen = collectWire().find((entry) => entry.shape === "workflow_plan.action_reopen");
+    assert.ok(reopen, "workflow_plan.action_reopen is a frozen shape");
+    assert.equal(reopen.fields.type, "string");
+    assert.equal(reopen.fields.note, "string");
+    assert.equal(reopen.fields.reason, "string");
+    assert.equal(reopen.fields.retry, "number");
+  });
+
   it("sorts enums and keys, so a reordered source is not a contract change", () => {
     const frozen = canonicalSchema({
       type: "object",
