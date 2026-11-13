@@ -2164,11 +2164,15 @@
         "blocking": "array",
         "dedup_key": "string",
         "missing": "array",
+        "missing_children": "array",
         "original": "string",
         "reason": "string",
         "retries": "number",
         "review": "string",
+        "status_mismatches": "array",
         "type": "string",
+        "uncited_children": "array",
+        "unexpected_children": "array",
         "unsupported": "array"
       },
       "shape": "workflow_plan.alert_review_retries_exhausted"

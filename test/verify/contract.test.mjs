@@ -165,6 +165,12 @@ describe("contract.mjs — the committed snapshot describes this tree", () => {
     assert.equal(exhausted.fields.missing, "array");
     assert.equal(exhausted.fields.blocking, "array");
     assert.equal(exhausted.fields.unsupported, "array");
+    // TP-0190 added the rollup gap to the same alert's `detail`; it is part of
+    // this shape too, or the probe has already diverged from the emitter.
+    assert.equal(exhausted.fields.missing_children, "array");
+    assert.equal(exhausted.fields.unexpected_children, "array");
+    assert.equal(exhausted.fields.status_mismatches, "array");
+    assert.equal(exhausted.fields.uncited_children, "array");
   });
 
   it("sorts enums and keys, so a reordered source is not a contract change", () => {

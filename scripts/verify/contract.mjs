@@ -569,11 +569,13 @@ export function collectWire() {
   });
   out.push({ shape: "workflow_plan.alert", fields: fieldTypes(workflow.alerts[0]) });
   // The exhausted-review alert carries the retry count and the gap detail
-  // TP-0177 added. `workflow_plan.alert` is frozen from a `verdict_unreadable`
-  // probe and would never see them, so the variant gets its own shape, the same
-  // way `workflow_plan.action_reopen` does. The alert's reason decides which of
-  // `missing`/`blocking`/`unsupported` it carries, so the literal populates all
-  // three and the shape freezes the union.
+  // TP-0177 added, plus the rollup gap TP-0190 added. `workflow_plan.alert` is
+  // frozen from a `verdict_unreadable` probe and would never see them, so the
+  // variant gets its own shape, the same way `workflow_plan.action_reopen` does.
+  // The alert's reason decides which of `detail`'s lists it carries — the
+  // verdict reasons populate `missing`/`blocking`/`unsupported`, the rollup
+  // reasons the children lists — so the literal populates every one of them and
+  // the shape freezes the union.
   out.push({
     shape: "workflow_plan.alert_review_retries_exhausted",
     fields: fieldTypes(
@@ -588,6 +590,12 @@ export function collectWire() {
             missing: ["report the failure"],
             blocking: ["npm run check"],
             unsupported: ["evidence cites no anchor"],
+            missingChildren: ["T-3"],
+            unexpectedChildren: ["T-4"],
+            statusMismatches: [
+              { ref: "T-5", childStatus: "done", verdict: null, expected: "met" },
+            ],
+            uncitedChildren: [{ ref: "T-6", reason: "dangling_anchor" }],
             dedupKey: "review_retries_exhausted|T-2|evidence_missing",
           },
         ],
