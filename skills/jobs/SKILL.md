@@ -23,14 +23,14 @@ scenarios share; each scenario file records its own steps.
 The work selects the scenario; with no card, the handed task, plan or requirement names it.
 
 - **Product planning** — an evidenced brief, one product direction, the validation brief and the
-  PRD. File: `references/product-planning-workflow.md`.
+  PRD. File: `references/planning-workflow.md`.
 - **UI design and prototyping** — a page, screen, visual or interaction direction, a design
   system, or a runnable prototype. File: `references/ui-workflow.md`. A UI-only request enters it
   directly, with the card's frozen acceptance or the handed requirement as the brief; a planning
   card that needs prototype evidence enters it at product step 4 and returns to step 5 with the
   verdict.
 - **Product acceptance** — the Must → evidence ledger against a delivered build. File:
-  `references/product-acceptance-workflow.md`.
+  `references/acceptance-workflow.md`.
 
 A card that crosses scenarios starts in product planning and hands the UI work its validation
 brief; the director's triage decides the split. Each scenario file opens with its own step list;
