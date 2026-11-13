@@ -144,12 +144,13 @@ execute.
 **decision rule** for each (what evidence means continue, change direction or stop), the
 product-level success and stop conditions, constraints and the evidence type needed. Choose
 **one content slug** and reuse it across both flows. Enter `references/ui-workflow.md` when the
-work will produce a **runnable** prototype: three structurally different variants and the four
-quality gates are that flow's floor, and they bind the prototype deliverable, not every plan that
-happens to have a UI. A plan-only deliverable records `prototype: not_applicable — <reason>`,
-names the lower-fidelity evidence it substitutes (ASCII wireframes, a walkthrough script), and
-names what a runnable prototype would have caught; its verdict stays `provisional`, because
-evidence never gathered cannot be `confirmed`. When the director splits the work, hand the brief
+work will produce a **runnable** prototype: its design routes fix the register, the tokens and
+the craft, and its three structurally different variants and four quality gates are that flow's
+floor — they bind the prototype deliverable, not every plan that happens to have a UI. A
+plan-only deliverable records `prototype: not_applicable — <reason>`, names the lower-fidelity
+evidence it substitutes (ASCII wireframes, a walkthrough script), and names what a runnable
+prototype would have caught; its verdict stays `provisional`, because evidence never gathered
+cannot be `confirmed`. When the director splits the work, hand the brief
 over for a prototype card, keep moving on this card while it runs, and let the director sequence
 the two before step 5. Method, fidelity, participants and thresholds belong to the prototype
 flow. No assumption to test: record why and go to step 5.
