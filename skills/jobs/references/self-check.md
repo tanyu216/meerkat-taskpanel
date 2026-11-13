@@ -40,16 +40,27 @@ it does not write it from memory. A card-only item is recorded `not_applicable �
 
 1. `3 variants` (max 5) differ structurally in at least two of layout, hierarchy, affordance
    and navigation; each maps to a hypothesis; colour-only is not a variant.
-2. The real shell and data are used; empty, loading, error, permission denied, long content,
-   partial and success are implemented; one token source; the smoke check is clean.
-3. The test record, proxy kind and limitations, per-hypothesis
+2. An existing brand guideline, visual identity or marketing asset is applied, or its absence
+   is recorded as `none — <reason>`.
+3. The page type and the register it selected are named; a static route's design philosophy and
+   its `.png`/`.pdf` artifacts are archived.
+4. One token source carries the three layers (primitive → semantic → component) with a spacing
+   and typography scale and the shared component spec; every variant value traces to it.
+5. The chosen interface reaches high craft: layout hierarchy, typography, colour, surfaces and
+   every state (empty, loading, error, permission denied, long content, partial, success);
+   accessibility meets the WCAG target; motion includes `prefers-reduced-motion`; generic or
+   templated tells are fixed or waived in writing.
+6. The throwaway route, when used, records its artifact and the answer it gave.
+7. The real shell and representative data are used; `?variant=` switching works; the smoke check
+   is clean.
+8. The test record, proxy kind and limitations, per-hypothesis
    `confirmed`/`refuted`/`provisional`, the chosen and rejected variants, and the mixed-variant
    retest are present.
-4. The four quality gates have evidence, any waiver is written, and the evidence is bound to
+9. The four quality gates have evidence, any waiver is written, and the evidence is bound to
    the commit.
-5. The verdict is recorded; no evidence means an open question, not a `confirmed`, and a
-   `not_applicable` names the evidence it substituted and what a runnable prototype would have
-   caught.
+10. The verdict is recorded; no evidence means an open question, not a `confirmed`, and a
+    `not_applicable` names the evidence it substituted and what a runnable prototype would have
+    caught.
 
 ## PRD check (product flow)
 

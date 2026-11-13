@@ -1300,17 +1300,24 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const check = read("jobs", "references/self-check.md");
     const texts = { "SKILL.md": workflow, "references/ui-workflow.md": ui, "references/self-check.md": check };
 
+    // The product flow is the same six steps everywhere. The prototype flow carries six
+    // situational design routes between planning and validation, so its own list is longer.
+    const expectedSteps = {
+      "SKILL.md": [1, 2, 3, 4, 5, 6],
+      "references/ui-workflow.md": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    };
     for (const [name, text] of [["SKILL.md", workflow], ["references/ui-workflow.md", ui]]) {
       assert.ok(text.includes("## Steps at a glance"), `${name} opens with a step list`);
       const start = text.indexOf("## Steps at a glance");
       const glance = text.slice(start, text.indexOf("\n## ", start + 1));
       const listed = [...glance.matchAll(/^(\d+)\. /gm)].map((match) => Number(match[1]));
       const headings = [...text.matchAll(/^### (\d+)\. /gm)].map((match) => Number(match[1]));
-      assert.deepEqual(listed, [1, 2, 3, 4, 5, 6], `${name} lists six steps`);
+      assert.deepEqual(listed, expectedSteps[name], `${name} lists its steps`);
       assert.deepEqual(listed, headings, `${name} step list matches its headings`);
     }
     assert.match(ui, /## Phase 1/, "the prototype flow has a planning phase");
     assert.match(ui, /## Phase 2/, "the prototype flow has a design phase");
+    assert.match(ui, /## Phase 3/, "the prototype flow has a validation phase");
 
     for (const [name, text] of [["SKILL.md", workflow], ["references/ui-workflow.md", ui]]) {
       for (const block of text.split(/^### \d+\. /m).slice(1)) {
@@ -1323,7 +1330,9 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     // 230 until the standalone (no-card) shape landed. That mode has to sit in the file a runner
     // always loads — a cardless run never opens a reference, which is exactly how its artifact
     // map went missing — so the extra lines buy the shape rather than a longer handoff.
-    const ceilings = { "SKILL.md": 265, "references/ui-workflow.md": 150, "references/self-check.md": 130 };
+    // 150 became 210 and 130 became 140 when the design routes landed: the prototype flow
+    // now names each route's condition and its evidence, and the self-check audits them.
+    const ceilings = { "SKILL.md": 265, "references/ui-workflow.md": 210, "references/self-check.md": 140 };
     for (const [name, ceiling] of Object.entries(ceilings)) {
       const lines = texts[name].split("\n").length;
       assert.ok(lines <= ceiling, `${name} stays under ${ceiling} lines (${lines})`);
