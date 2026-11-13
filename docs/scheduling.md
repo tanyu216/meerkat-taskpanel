@@ -2187,6 +2187,8 @@ directory**:
 ├── cards.queue.json              runtime (claim → handoff/decision dispatch queue)
 ├── workspaces.json               runtime (per-card worktree/branch records)
 ├── deferrals.json                runtime (consecutive admission failures per card)
+├── landing-holds.json            runtime (consecutive dirty target checkout failures per card
+│                                 round; `taskctl console` and `taskctl doctor` read it)
 ├── pool-wedge.json               runtime (ping-owned: the wedge it signalled, `wedgedKillAt`/`wedgedSigkillAt`)
 ├── board-health.json             runtime (ping-owned: consecutive `/health` failures, last ok/failure —
 │                                 the one-shot ping's `board_unresponsive` streak)
