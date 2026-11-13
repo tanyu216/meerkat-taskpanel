@@ -45,11 +45,19 @@ The human-owned queue, already filtered to what is actually unanswered.
   carries `status: "blocked"` and `blocked_reason: "decision"`. **A comment does not resume a
   blocked card** — record the answer and then release it `blocked → todo` in the same act. The
   row disappears once the card is moved.
-- `kind: "blocked-external"` — a `blocked` card whose `blocked_reason` is `external`: operator
-  work no agent and no board decision can move (a real host, a manual acceptance, a restart).
-  The row carries `status: "blocked"`, `blocked_reason: "external"`, `question: null`, and
-  `age_ms` measured from `blocked_at`. It is listed whether or not a question is present, and
-  it leaves the list only when the operator records the result and releases the card.
+- `kind: "blocked-external"` — operator work no agent and no board decision can move (a real
+  host, a manual acceptance, a restart, a project checkout that must be cleaned). It has two
+  origins:
+  - a `blocked` card whose `blocked_reason` is `external`: `status: "blocked"`,
+    `blocked_reason: "external"`, `question: null`, and `age_ms` measured from `blocked_at`.
+    It is listed whether or not a question is present, and it leaves the list only when the
+    operator records the result and releases the card.
+  - an `in_review` card whose acceptance landing keeps failing because the project checkout is
+    dirty (`WORKSPACE_TARGET_DIRTY`): `status: "in_review"`, a non-null `question` naming the
+    target directory and the dirty files, plus `code`, `project_dir`, `dirty[]`, `count` and
+    `age_ms` measured from the hold's `first_at`. Clean the checkout — the next loop tick
+    merges and the row clears. **Do not move the card**: a board move bumps the delivery round
+    and orphans the report the pending acceptance is bound to.
 - `age_ms` is how long the question has waited (working time in the SLA sense is the
   board's, not this field). `answered_pending_release: true` means a later human comment
   exists but the card is still `in_progress` — the **director owes the release**; do not
@@ -86,6 +94,7 @@ only for what the human asks about or what the reasons name.
 | `looping.unowned` | `todo` cards nobody owns past the route window | the routing table has no shape for them — ask the human to assign |
 | `looping.orphaned` | processing rows whose agent child outlived twice the turn bound | report; do **not** re-dispatch the card under a live child |
 | `looping.landing_conflicts` | a card whose lane conflicted at landing twice or more (`rounds`, `last_round`) | the loop already reopened it for a merge-resolution round; the fix is the worker's merge, not a board move |
+| `landing_blocked` | `in_review` cards whose acceptance landing is held by a dirty project checkout (`code`, `project_dir`, `dirty`, `count`, `age_ms` from `first_at`) | name the checkout and the dirty files; cleaning it lets the next tick merge — never move the card |
 | `waiting.in_review` | delivered cards awaiting acceptance | feed the human's waiting register |
 | `blocked_acceptance` | the board refused a close; the card still carries the marker | show the refusal and what it demands |
 | `handoff_unconsumed` | an accepted producer's required handoff has no decision for its round | report; the director creates the proposed card, or the human records that none is needed |

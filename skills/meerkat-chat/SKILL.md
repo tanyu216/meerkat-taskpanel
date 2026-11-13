@@ -259,6 +259,7 @@ announces waiting cards only; health stays a one-shot read or an answer to a dir
 | `blocked_acceptance` | the board refused the close | show the refusal; offer a release only when the human says the blocker is gone |
 | `handoff_unconsumed` | an accepted producer's required handoff has no decision for its round | report; the director creates the proposed card, or the human records that none is needed |
 | `looping` | rework rounds, review reopens, dispatch retries, failed subagents, landing conflicts, and `held` cards the loop already parked | explain the loop; the fix is a decision (reject, cut scope, reassign), not a retry — a held card is released only by an explicit human move; a landing conflict is already back in the worker's hands |
+| `landing_blocked` | `in_review` cards whose acceptance landing is held by a dirty project checkout | name the checkout and the dirty files; never move the card |
 | `unlanded` | a `done` card whose lane branch is not in the project's current branch | report it; the fix is a git merge, not a board write |
 | `workers` | blocked, stale or missing-worktree worker records | report; do not restart daemons |
 | `queue` | failed dispatch rows | report; the loop retries within its own budget |
@@ -269,8 +270,12 @@ A `blocked` card is a board read: `issue list --status blocked --json` and `issu
 --json` give its `blocked_reason`, age and assignee. A `blocked_reason=decision` hold is also a
 register item — `questions[]` carries it as `kind: "blocked-decision"` — because the human owes
 both the answer and the release. A `blocked_reason=external` card is a register item too —
-`kind: "blocked-external"` — because only an operator can move it. Every other block is report
-only — never unblock it behind the human's back.
+`kind: "blocked-external"` — because only an operator can move it. The same kind covers an
+`in_review` card whose acceptance landing is held by a dirty project checkout (`code`,
+`project_dir`, `dirty[]`, `count`): cleaning the checkout lets the next tick merge, and the
+card must not be moved — a board move would orphan the pending report. `doctor` reports the
+same holds under `landing_blocked`. Every other block is report only — never unblock it
+behind the human's back.
 
 Corrective board edits — releasing a card, requeueing a stopped one, reassigning — are the
 human's call: when they authorize one, §6's shown-then-write rule applies. Never unblock a

@@ -1301,6 +1301,22 @@ describe("taskctl doctor — looping cards", () => {
     assert.match(out, /src\/a\.mjs/);
   });
 
+  it("treats a corrupt landing-hold ledger as an error but keeps reporting", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, {
+      tasks: [{ identifier: "T-730", title: "Held", status: "in_review", delivery_round: 1 }],
+    });
+    seedState(dir);
+    writeFileSync(join(dir, "landing-holds.json"), "{not json");
+
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+
+    assert.deepEqual(report.landing_blocked.cards, []);
+    assert.equal(typeof report.landing_blocked.error, "string");
+    assert.equal(report.ok, false, "a corrupt ledger must not read as healthy");
+    assert.ok(report.errors.some((line) => line.startsWith("landing_blocked:")));
+  });
+
   it("flags a review card the loop re-dispatched to exhaustion", () => {
     const dir = tempDir();
     const { script } = sentinel(dir, {

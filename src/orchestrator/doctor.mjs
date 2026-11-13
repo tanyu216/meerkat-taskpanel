@@ -1266,6 +1266,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   try {
     const read = readLandingHoldLedger(stateDir);
     landingBlocked.error = read.error;
+    // A malformed ledger is a read failure like the deferral and workflow
+    // ledgers': the holds it carried are unknown, so the report is not healthy.
+    if (read.error !== null) errors.push(`landing_blocked: ${read.error}`);
     for (const entry of activeLandingHolds(read.value)) {
       const boardTask = board.error === null ? boardByRef.get(entry.identifier) : undefined;
       if (boardTask !== undefined) {
