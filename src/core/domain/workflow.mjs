@@ -93,10 +93,21 @@ function quoteItems(items) {
  * Shared by the reviewer's re-dispatch note and the human's hold question, so
  * the two surfaces cannot say different things about the same gap.
  *
- * @param {{missing?: string[], blocking?: string[], unsupported?: string[], reason?: string}} [detail]
+ * @param {{missing?: string[], blocking?: string[], unsupported?: string[],
+ *   missingChildren?: string[], unexpectedChildren?: string[], statusMismatches?: object[],
+ *   uncitedChildren?: {ref: string, reason: string}[], reason?: string}} [detail]
  * @returns {string[]}
  */
-function gapLines({ missing = [], blocking = [], unsupported = [], reason = "" } = {}) {
+function gapLines({
+  missing = [],
+  blocking = [],
+  unsupported = [],
+  missingChildren = [],
+  unexpectedChildren = [],
+  statusMismatches = [],
+  uncitedChildren = [],
+  reason = "",
+} = {}) {
   const lines = [];
   if (missing.length > 0) {
     lines.push(`Acceptance items the report does not cover: ${quoteItems(missing)}.`);
@@ -106,6 +117,37 @@ function gapLines({ missing = [], blocking = [], unsupported = [], reason = "" }
   }
   if (unsupported.length > 0) {
     lines.push(`Acceptance items whose "met" cites no evidence anchor: ${quoteItems(unsupported)}.`);
+  }
+  if (missingChildren.length > 0) {
+    lines.push(
+      reason === "rollup_unverified"
+        ? `The epic has no current-round rollup report; it must list every child: ${quoteItems(missingChildren)}.`
+        : `Children the rollup does not list: ${quoteItems(missingChildren)}.`,
+    );
+  } else if (reason === "rollup_unverified") {
+    lines.push("The epic has no current-round rollup report; write one that lists every child.");
+  }
+  if (unexpectedChildren.length > 0) {
+    lines.push(`Rollup entries naming no live child: ${quoteItems(unexpectedChildren)}.`);
+  }
+  if (statusMismatches.length > 0) {
+    lines.push(
+      `Children whose rollup verdict does not match their status: ${quoteItems(
+        statusMismatches.map(
+          (mismatch) =>
+            `${mismatch.ref} (${mismatch.childStatus}, rollup says ${mismatch.verdict ?? "nothing"}, expected ${mismatch.expected})`,
+        ),
+      )}.`,
+    );
+  }
+  if (uncitedChildren.length > 0) {
+    lines.push(
+      `Children whose rollup entry cites no resolving anchor: ${quoteItems(
+        uncitedChildren.map(
+          (uncited) => `${uncited.ref} (${uncited.reason === "dangling_anchor" ? "dangling anchor" : "no anchor"})`,
+        ),
+      )}.`,
+    );
   }
   if (reason === "no_command_evidence") {
     lines.push("The report's evidence cites no command; run at least one command and cite it.");
@@ -600,12 +642,21 @@ function alertKey(...parts) {
  */
 function epicRollupIssue(epic, tasks, reportsByRef) {
   const report = reportsByRef?.[epic.identifier] ?? null;
-  if (report === null || report.is_rollup !== true) {
-    return { reason: "rollup_unverified", key: "", detail: {} };
-  }
   const children = (Array.isArray(tasks) ? tasks : [])
     .filter((task) => task?.parent_id === epic.id)
     .map((task) => ({ identifier: String(task.identifier ?? ""), status: task.status }));
+  if (report === null || report.is_rollup !== true) {
+    // No rollup exists, so every live child is a gap: name them, or the
+    // re-dispatch says only "unverified" and the reviewer has to guess which
+    // cards the missing rollup must cover.
+    return {
+      reason: "rollup_unverified",
+      key: "",
+      detail: {
+        missingChildren: children.map((child) => child.identifier).filter((ref) => ref !== ""),
+      },
+    };
+  }
   const gap = rollupGapOf({
     children,
     items: report.acceptance ?? [],
@@ -1283,6 +1334,7 @@ export function planReviewOutcomes(input = {}) {
               originalRef,
               round,
               reason: issue.reason,
+              detail: detailOf(issue.detail),
             });
             continue;
           }
