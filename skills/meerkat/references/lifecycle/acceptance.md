@@ -19,16 +19,18 @@ exception. The mode is the **closer** selector, not a review selector — an `au
 | a review card | — | a human, or any actor but its reviewer — never the one who wrote the verdict |
 <!-- acceptance-matrix:end -->
 
-The creator states the mode at creation; an explicit `--acceptance-mode` is the whole
-decision. An unresolved card — task or epic — falls back to `auto`: review is the default,
-and `human` is opt-in. A project may document how its creators choose in
-`docs/agents/create-card.md` under its working directory; the `meerkat` skill discovers that file
-when it creates a card. It is guidance for the creator, not board data — not stored, not
-inherited, not read by `taskd`. The structural rules:
+**Two defaults.** A product planning or design card — a brief, PRD, product
+glossary/ADR, prototype, visual or interaction direction — is `off`: no review, and the loop
+closes it at `in_review`. Every other card is `auto`: an independent review, then the loop
+applies the verdict. `human` is never an agent's inference — it parks the card on a person at
+every delivery — and is passed only where a declaration names it: the human's explicit
+instruction, the project's `docs/agents/create-card.md`, or an epic graph's mode column. A
+declared word wins over the two defaults; the project document is guidance for the creator, not
+board data — not stored, not inherited, not read by `taskd`. The structural rules:
 
 - a review card is always `off`;
-- there is no parent/depth restriction: any card, at any depth, may be `human`, `auto` or
-  `off`;
+- there is no parent/depth restriction: a rule may name `human`, `auto` or `off` for any card,
+  at any depth;
 - an epic is a card like any other: it is dispatched a review card (against its children and
   rollup) and closed only after an `APPROVE`; `off` remains the one explicit skip.
 

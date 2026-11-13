@@ -39,9 +39,10 @@ round — and only the holder may send it; an un-pulsed claim reads as abandoned
 the **current** round's report — re-deliver rather than reuse one. A waiver
 (`--no-report --reason "<why>"`, ≥ 8 characters) excuses the report for one round, not acceptance.
 
-The mode is fixed at creation (`--acceptance-mode off|auto|human`, default `auto`; no project
-default). An `off` card may go straight from `in_progress` to `done`; `auto` and `human` are
-reviewed — the loop accepts `auto` on `APPROVE`, a person closes `human`. An epic is reviewed
+The mode is fixed at creation: `auto` by default, `off` for a product planning or design card,
+`human` only under a declared rule; there is no project default. An `off` card may go straight
+from `in_progress` to `done`; `auto` and `human` are reviewed — the loop accepts `auto` on
+`APPROVE`, a person closes `human`. An epic is reviewed
 against its children and rollup. An agent may only tighten a mode; a review card is always
 `off`.
 

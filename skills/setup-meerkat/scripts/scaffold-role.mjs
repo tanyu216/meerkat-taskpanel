@@ -178,7 +178,7 @@ function renderSkill(role) {
     `## Hard limits`,
     ``,
     bullet(role.boundaries),
-    `- Stop at \`in_review\`; the card's \`acceptance_mode\` names the closer.`,
+    `- Stop at \`in_review\`; the card's \`acceptance_mode\` names the closer; its default is \`auto\`.`,
     `- Deliver the committed tree; the supervisor's acceptance pass lands it.`,
     ...(reviewer
       ? [

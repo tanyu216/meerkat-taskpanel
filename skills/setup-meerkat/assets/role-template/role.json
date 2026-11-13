@@ -16,7 +16,7 @@
     "Deliver at in_review with the commit anchor, the acceptance mapping and the evidence."
   ],
   "boundaries": [
-    "Stop at `in_review`; the `acceptance_mode` names the closer.",
+    "Stop at `in_review`; the `acceptance_mode` names the closer; its default is `auto`.",
     "Deliver the committed tree; the supervisor's acceptance pass lands it.",
     "Keep the frozen acceptance as the scope; a scope expansion is an E1 question.",
     "Propose downstream cards in the handoff; the director's triage creates them. The finder files a defect outside this card in `backlog`, bug-labelled, with `meta.fixes` = this card, and links it in a `kind=defect` comment; the card continues."

@@ -22,7 +22,8 @@ you run — including its exact spelling and flags.
 
 Claims, execution and closure belong to the roles, the board and the human; your writes are
 the decision and the release, and a human decision is recorded in the human's name. The card's
-`acceptance_mode` is authoritative for who closes it.
+`acceptance_mode` is authoritative for who closes it: `auto` by default, `off` for a product
+planning or design card, `human` only where a project rule declares it.
 
 ## The ladder
 

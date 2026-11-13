@@ -84,6 +84,15 @@ describe("board skill: creating a card", () => {
     assert.match(create, /never invent a project default/i, "the document is not a board default");
   });
 
+  it("defaults planning and design cards to off and every other card to auto", () => {
+    // Two defaults, one exception: a product planning or design deliverable is not
+    // worth a second review, so it closes without one; the rest is reviewed.
+    assert.match(create, /planning or design card[^.]{0,200}`off`/, "a planning/design card is off");
+    assert.match(create, /[Ee]very other card is `auto`/, "the rest is auto");
+    assert.match(create, /`human` is never your own inference/, "human is declared, never inferred");
+    assert.match(create, /Product acceptance[^.]{0,80}verification/i, "acceptance is verification, not design");
+  });
+
   it("requires no classification meta and points at the project graph", () => {
     // The generic layer must not carry the research vocabulary: a project's
     // multi-role shape lives in its `docs/agents/epic-graphs.md`, and the board

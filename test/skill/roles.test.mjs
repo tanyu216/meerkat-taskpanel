@@ -1868,3 +1868,20 @@ describe("role prompts: positive language", () => {
     }
   });
 });
+
+describe("role skills: acceptance defaults", () => {
+  it("Jobs declares its planning and design deliverables as off", () => {
+    const jobs = read("jobs");
+    assert.match(
+      jobs,
+      /planning and design deliverables[\s\S]{0,160}`off`/i,
+      "design work closes without a review",
+    );
+    const acceptance = read("jobs", "references/product-acceptance-workflow.md");
+    assert.match(
+      acceptance,
+      /Product\s+acceptance[\s\S]{0,160}reviewed/i,
+      "product acceptance is still reviewed",
+    );
+  });
+});

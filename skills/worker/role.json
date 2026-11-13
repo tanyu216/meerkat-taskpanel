@@ -19,7 +19,7 @@
   ],
   "boundaries": [
     "Route a question outside this card through the decision policy: write an agent question and hold for the answer.",
-    "Stop at `in_review`; the card's `acceptance_mode` names the closer, and the loop moves a card to `done`.",
+    "Stop at `in_review`; the card's `acceptance_mode` names the closer (its default is `auto`), and the loop moves a card to `done`.",
     "Deliver the committed tree; the supervisor's acceptance pass lands it.",
     "Keep the frozen acceptance as the scope; a scope expansion is an E1 question.",
     "The finder files a defect outside this card in `backlog`, bug-labelled, with `meta.fixes` = this card, and links it in a `kind=defect` comment; the card continues. When this card fixes it in passing, the fix stays here; a change of scope, acceptance, design, security or architecture is a question to the director."

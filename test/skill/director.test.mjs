@@ -536,6 +536,13 @@ describe("board skill: the acceptance matrix has one home", () => {
     assert.match(loopSkill, /acceptance_mode[^\n]*authoritative/i);
   });
 
+  it("states the two defaults: planning/design off, every other card auto", () => {
+    const text = readFileSync(copies[0][1], "utf8");
+    assert.match(text, /planning or design card[\s\S]{0,200}`off`/, "a planning/design card is off");
+    assert.match(text, /[Ee]very other card is `auto`/, "the rest is auto");
+    assert.match(text, /`human` is never an agent's inference/, "human is a declared word");
+  });
+
   it("re-encodes the board's acceptance modes", () => {
     const raw = marked(copies[0][1]);
     const rows = raw

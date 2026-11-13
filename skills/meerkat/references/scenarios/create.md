@@ -19,17 +19,21 @@ queue. The INSERT gate:
 
 ## Resolve the acceptance mode
 
-The mode is decided at creation, not by a project default. `off` means no review and the
-deliverer may close; `auto` means an independent review, then the loop closes on `APPROVE`
-(the fallback when the mode is omitted); `human` means an independent review, then a person
-closes after it finishes.
+**Two defaults.** A planning or design card — brief, PRD, product glossary/ADR, prototype,
+visual or interaction direction — is `off`: no review, and the loop closes it at `in_review`.
+Every other card is `auto`, the fallback when the mode is omitted: review, then closed on
+`APPROVE`. Product acceptance is verification, not design: `auto`.
 
-Resolve the project's own selection rules in this order:
+`human` is never your own inference: it parks the card on a person each delivery. Only a
+declaration names one:
 
-1. Resolve the project working directory: `taskctl project dir <id> --json`.
-2. Read `<project-dir>/docs/agents/create-card.md` when it exists.
-3. An explicit instruction from the human wins over that document.
-4. If the file, the directory or the map is absent, use the three meanings above. Never invent a project default or store one on the project row.
+1. an explicit instruction from the human wins over the page;
+2. the project's `<project-dir>/docs/agents/create-card.md`;
+3. an epic graph's `Epic mode` or stage `mode` in `docs/agents/epic-graphs.md`.
+
+Resolve the working directory first (`taskctl project dir <id> --json`), then the document;
+otherwise the two defaults are the rule. Never invent a project default or store one on the
+project row.
 
 The board requires no classification meta at creation. A card inside a project epic graph
 carries `meta.epic_graph` and `meta.epic_stage`; the recipe is `epic.md`. A card outside a

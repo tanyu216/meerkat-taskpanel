@@ -110,9 +110,9 @@ and leaves the work orphaned.
 ## Creating a card
 
 `issue create` is the whole handoff: the card lands in `todo` — the queue the loop's poll
-reads — and the create is the routing decision. The acceptance mode is resolved at creation
-from the card and the project's `docs/agents/create-card.md`; the detail, routing,
-attribution, attachments and the one-line outcome are in
+reads — and the create is the routing decision. The acceptance mode defaults to `auto`; a
+product planning or design card is `off`, and `human` needs a declared rule. The detail,
+routing, attribution, attachments and the one-line outcome are in
 [`references/scenarios/create.md`](references/scenarios/create.md).
 
 ## Stage markers
