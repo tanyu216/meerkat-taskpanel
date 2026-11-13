@@ -643,11 +643,13 @@ export async function runWorkflowPass(opts, config, log) {
       ]);
       return read.ok ? { ok: true } : boardRefusal(read);
     },
-    // Acceptance lands the work: the lane branch is merged into the project's
-    // current branch *before* the card reaches `done`. A content conflict is
+    // Acceptance lands the work *before* the card reaches `done`: the lane is
+    // merged in the project's integration worktree and the integration branch
+    // (`merge_ref`) advances to the merge commit. A content conflict is
     // deterministic — retrying it changes nothing — so the runner routes the
     // card back for a merge-resolution round; the environmental codes (a dirty
-    // or detached checkout) keep the card in `in_review` and retry next tick.
+    // or detached checkout, a branch held by another worktree) keep the card in
+    // `in_review` and retry next tick.
     land: (action) => {
       if (opts.dryRun) return { ok: true };
       const stateDir = dirname(String(opts.state));

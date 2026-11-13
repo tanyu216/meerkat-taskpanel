@@ -20,7 +20,7 @@
 import { spawnSync } from "node:child_process";
 
 import { DomainError } from "../../foundation/errors.mjs";
-import { probeGitRef, probeLocalBranch, readCurrentBranch } from "../../foundation/git-ref.mjs";
+import { probeGitRef, probeLocalBranch } from "../../foundation/git-ref.mjs";
 import {
   PROJECT_DIR_CODES,
   checkTargetDirectory,
@@ -340,16 +340,10 @@ function runProjectMap(ctx) {
     if (baseRef !== undefined) checkRef({ key: "base_ref", value: baseRef, dir, file });
     if (mergeRef !== undefined) checkRef({ key: "merge_ref", value: mergeRef, dir, file });
 
-    const warnings = [];
-    if (mergeRef !== undefined) {
-      const current = readCurrentBranch({ projectDir: dir, run: runGit });
-      if (current.ok === true && current.ref !== mergeRef) {
-        warnings.push(
-          `${dir} is on ${current.ref}, but merge_ref is ${mergeRef}; landing will refuse until it is checked out`,
-        );
-      }
-    }
-
+    // No warning for a `merge_ref` the checkout is not on: under the default
+    // `integration` landing the loop publishes by ref and never needs the
+    // checkout there, and only `--landing=checkout` does — a per-loop choice
+    // this local write cannot see, so it must not assert either way.
     const updated = upsertProjectEntry(map.projects, {
       project: id,
       // Store the validated (trimmed) path, not the raw token.
@@ -375,7 +369,6 @@ function runProjectMap(ctx) {
     return {
       data: { file, project: id, entry: updated.entry, dir, created: updated.created },
       human,
-      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
 
