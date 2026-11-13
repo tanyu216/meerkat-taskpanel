@@ -148,6 +148,31 @@ describe("contract.mjs — the committed snapshot describes this tree", () => {
     assert.equal(reopen.fields.retry, "number");
   });
 
+  it("freezes the review_retries_exhausted alert's gap fields", () => {
+    // TP-0177 added `retries` and the `missing`/`blocking`/`unsupported` details
+    // to the exhausted alert. `workflow_plan.alert` is frozen from a
+    // `verdict_unreadable` probe and would never see them, so the exhausted
+    // variant gets its own shape, the same way the action variants do.
+    const exhausted = collectWire().find(
+      (entry) => entry.shape === "workflow_plan.alert_review_retries_exhausted",
+    );
+    assert.ok(exhausted, "workflow_plan.alert_review_retries_exhausted is a frozen shape");
+    assert.equal(exhausted.fields.type, "string");
+    assert.equal(exhausted.fields.review, "string");
+    assert.equal(exhausted.fields.original, "string");
+    assert.equal(exhausted.fields.reason, "string");
+    assert.equal(exhausted.fields.retries, "number");
+    assert.equal(exhausted.fields.missing, "array");
+    assert.equal(exhausted.fields.blocking, "array");
+    assert.equal(exhausted.fields.unsupported, "array");
+    // TP-0190 added the rollup gap to the same alert's `detail`; it is part of
+    // this shape too, or the probe has already diverged from the emitter.
+    assert.equal(exhausted.fields.missing_children, "array");
+    assert.equal(exhausted.fields.unexpected_children, "array");
+    assert.equal(exhausted.fields.status_mismatches, "array");
+    assert.equal(exhausted.fields.uncited_children, "array");
+  });
+
   it("sorts enums and keys, so a reordered source is not a contract change", () => {
     const frozen = canonicalSchema({
       type: "object",
