@@ -19,7 +19,7 @@ This card's plan is the one **written or adopted by you**; adopt an attached pla
 writing. With a card and no plan attached, write it from the card and its frozen acceptance.
 Audit the plan in the three passes of `SKILL.md` §Plan audit — logic, blast radius and
 simplest reliable: metric, load, baseline, threshold and a reproducible environment. Leave
-behind `plan.md`.
+behind `plan.md` — without a card, with the change (the pull request body, or the commit message).
 
 ### 2. Question, environment and workload
 

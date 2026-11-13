@@ -23,7 +23,8 @@ human.**
 The round settles the chosen candidate, the target seam and interface, the behaviour to pin and
 the rejected candidates; this card's plan is the one **written or adopted by you**, and the
 candidate report lives there as the reviewer's evidence. Record the answers in `plan.md`; Linus
-recommends, the director decides.
+recommends, the director decides. Without a card, `plan.md` and the candidate report live with the
+change — the pull request body, or the commit message — and the report projects them.
 
 ### 0. Confirm the recorded foundation
 

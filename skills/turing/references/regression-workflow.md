@@ -20,7 +20,8 @@ production evidence and the previous passing baseline.
 
 ### 1. Plan (adopt and audit)
 
-Purpose: make this card's verification plan cover the defect. Leave behind `plan.md`. This
+Purpose: make this card's verification plan cover the defect. Leave behind `plan.md` — without a
+card, with the change (the pull request body, or the commit message). This
 card's plan is the one **written or adopted by you**, not the fix card's plan; adopt an attached
 plan before writing. With a card and no plan attached, write it from the card and its frozen
 acceptance. Audit the plan in the three passes of `SKILL.md` §Plan audit — logic, blast radius

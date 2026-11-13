@@ -12,9 +12,11 @@ skill's — this file audits the work, not those contracts.
 
 ## Card and plan
 
-- **W1.** The card brief (`card.md`) and the live card were re-read at their current version.
-- **W2.** `.meerkat/<ref>/plan.md` exists (written or adopted), covers every step, and was
-  audited against the acceptance list before the first edit.
+- **W1.** The card brief (`card.md`) and the live card were re-read at their current version;
+  without a card, the handed work and its plan.
+- **W2.** The plan exists (written or adopted), covers every step, and was audited against the
+  acceptance list before the first edit — `.meerkat/<ref>/plan.md` with a card, with the work
+  without one.
 - **W3.** Every frozen acceptance item maps to a step and a verification, or is recorded as
   `not_applicable` with the reason.
 
@@ -31,8 +33,9 @@ skill's — this file audits the work, not those contracts.
 - **W8.** The tree is committed and the report carries the `commit` anchor.
 - **W9.** The report maps each acceptance item to its evidence, names every command run, and
   records any waiver with who granted it.
-- **W10.** The project's integration branch was merged into this lane, the conflicts (if any)
-  resolved, and the checks re-run on the result.
+- **W10.** The project's integration branch was merged into this lane (without a card, into the
+  working branch), the conflicts (if any) resolved, and the checks re-run on the result.
 - **W11.** The card is at `in_review`; nothing was moved to `done`, and the lane was not merged
-  back into the integration branch, rebased or pushed — landing is the loop's.
+  back into the integration branch, rebased or pushed — landing is the loop's. Without a card,
+  the report is the delivery and the human closes it.
 - **W12.** The report is a digest, not a transcript; links point at the committed tree.

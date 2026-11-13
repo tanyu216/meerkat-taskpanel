@@ -1261,8 +1261,10 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       assert.match(texts[name], /`commit` anchor/, `${name} requires the commit anchor`);
     }
 
+    // 120 until the no-card shape landed. A cardless run loads only SKILL.md, so the
+    // human-in-the-review-seat rules have to live there rather than in a branch file.
     const ceilings = {
-      "SKILL.md": 120,
+      "SKILL.md": 135,
       "references/architecture-workflow.md": 460,
       "references/implementation-workflow.md": 140,
       "references/refactor-workflow.md": 160,
@@ -1318,7 +1320,10 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       }
     }
 
-    const ceilings = { "SKILL.md": 230, "references/ui-workflow.md": 150, "references/self-check.md": 130 };
+    // 230 until the standalone (no-card) shape landed. That mode has to sit in the file a runner
+    // always loads — a cardless run never opens a reference, which is exactly how its artifact
+    // map went missing — so the extra lines buy the shape rather than a longer handoff.
+    const ceilings = { "SKILL.md": 265, "references/ui-workflow.md": 150, "references/self-check.md": 130 };
     for (const [name, ceiling] of Object.entries(ceilings)) {
       const lines = texts[name].split("\n").length;
       assert.ok(lines <= ceiling, `${name} stays under ${ceiling} lines (${lines})`);
