@@ -74,7 +74,7 @@ only for what the human asks about or what the reasons name.
 | `supervisor` | the loop's verdict (`healthy`, `partial`, `absent`, …) | absent/partial means the loop is not fully running; report, never start it |
 | `agents`, `roles` | the resolved scan set and where each role is installed | report a stranded role only when the human asks |
 | `patrol` | last-successful patrol marker, age, cadence, `overdue` | `overdue` is a health finding; report it |
-| `board` | `total`, `counts` by status, `truncated`, `error` | `truncated` makes every count a lower bound |
+| `board` | `total`, `counts` by status, `truncated`, `error`, `code` | `truncated` makes every count a lower bound; `board.code` names a failed read's class (`ENOBUFS`, `ETIMEDOUT`) — a board that outgrew the read is not a board that is down |
 | `log` | the bounded tail of the loop log | quote only the lines that explain the finding |
 | `queue` | `depth`, `pending`, `processing`, `failed` | failed rows are the loop's to retry; report |
 | `dispatch` | why the poll has nothing to dispatch: the candidate count per scan role and, at 0, the root cards holding the `todo` work (`roots[].ref`/`status`, `blocked[]`) | this answers `poll: 0 action(s)` — name the roots and ask the human to move them; `truncated` means more may be blocked |
