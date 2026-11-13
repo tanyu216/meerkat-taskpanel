@@ -55,6 +55,7 @@ const POLICY = [
   num("project-concurrency", "projectConcurrency", "<n>", "Per-project concurrency cap."),
   num("project-idle-ms", "projectIdleMs", "<ms>", "Idle project-session eviction."),
   str("workspace", "workspace", "<worktree|shared>", "Where a card runs: its own worktree (default) or the project checkout."),
+  str("landing", "landing", "<integration|checkout>", "Where acceptance merges: the project's integration worktree advancing merge_ref (default) or the project checkout."),
   num("patrol-interval", "patrolInterval", "<sec>", "SLA measurement period."),
   num("max-concurrency", "maxConcurrency", "<n>", "Whole-fleet subagent cap."),
   str("claim-unassigned", "claimUnassigned", "<yes|no>", "Claim from the unassigned pool."),

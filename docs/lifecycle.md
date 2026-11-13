@@ -406,11 +406,16 @@ The executor sequences each one so a crash leaves a recoverable, re-plannable st
   move the original `in_review → done`, then close the review card. The marker is written before
   the comment so a crash between them is recovered by the `held` marker instead of re-posting the
   note on every pass. When the loop runs with
-  per-card worktree lanes, a **landing** step runs first: the lane branch is merged into the
-  project's current branch. A **content conflict** is deterministic — re-planning re-runs the
-  same merge — so the card is routed back for a merge-resolution round (see below); the
-  environmental failures (a dirty or detached checkout, an unreadable tree) keep the card in
-  `in_review` with its verdict recorded and retry on the next tick (see
+  per-card worktree lanes, a **landing** step runs first. The default `integration` strategy
+  merges the lane in the project's own `.worktrees/.integration` worktree and advances the
+  integration branch (`merge_ref`); the human's checkout is fast-forwarded only when it holds
+  that branch and is clean, and is otherwise not written — a dirty one postpones the landing
+  instead (an environmental retry). `--landing=checkout` restores the old direct
+  merge into the project checkout. A **content conflict** is deterministic — re-planning
+  re-runs the same merge — so the card is routed back for a merge-resolution round (see below);
+  the environmental failures (a dirty checkout holding the integration branch, a checkout that
+  cannot fast-forward, a detached or unreadable tree, a branch checked out in another worktree)
+  keep the card in `in_review` with its verdict recorded and retry on the next tick (see
   [scheduling.md](scheduling.md)). The acceptance
   then records that merge as `meta.landed_sha` / `landed_at`; a card with no **registered**
   lane has nothing to merge, so it carries neither key — absence means unknown, and
@@ -457,8 +462,10 @@ the round the card is on **after** the first hop: it is what lets the planner fi
 half-applied route, and what makes the next round reuse the same worktree and branch — the
 place the worker resolves the merge. An environmental landing failure (dirty, detached or
 unreadable checkout) is not a conflict and keeps the card in `in_review` for the next tick.
-A **dirty target checkout** that stays dirty is also not silent: the loop records one hold per
-card round (target directory and dirty paths) and, after three consecutive failures, lists it
+A **dirty target checkout** (`WORKSPACE_TARGET_DIRTY` under `checkout`,
+`WORKSPACE_TARGET_BUSY` under `integration`) that stays dirty is also not silent: the loop
+records one hold per card round (target directory and dirty paths) and, after three consecutive
+failures, lists it
 in `taskctl console` as external operator work and in `taskctl doctor` as a `landing_blocked`
 row. The card is not moved — `in_review → blocked` would bump the delivery round and orphan the
 report the pending acceptance is bound to. The retry is the recovery probe: a clean checkout

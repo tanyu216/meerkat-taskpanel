@@ -62,20 +62,19 @@ function sentinel(dir) {
   return script;
 }
 
-function optsFor(dir, script, workspace) {
-  return parseArgs(
-    [
-      "--state", join(dir, "state.json"),
-      "--log", join(dir, "supervisor.log"),
-      "--config", join(dir, "config.env"),
-      "--cli", script,
-      "--agent", "alice",
-      "--actor-kind", "claude",
-      "--home", dir,
-      "--workspace", workspace,
-    ],
-    { HOME: dir },
-  );
+function optsFor(dir, script, workspace, landing = null) {
+  const argv = [
+    "--state", join(dir, "state.json"),
+    "--log", join(dir, "supervisor.log"),
+    "--config", join(dir, "config.env"),
+    "--cli", script,
+    "--agent", "alice",
+    "--actor-kind", "claude",
+    "--home", dir,
+    "--workspace", workspace,
+  ];
+  if (landing !== null) argv.push("--landing", landing);
+  return parseArgs(argv, { HOME: dir });
 }
 
 const CONFIG = {
@@ -86,10 +85,12 @@ const CONFIG = {
   claimUnassigned: false,
 };
 
-async function run(dir, workspace) {
+async function run(dir, workspace, landing = null) {
   const logs = [];
-  const result = await runWorkflowPass(optsFor(dir, sentinel(dir), workspace), CONFIG, (line) =>
-    logs.push(String(line)),
+  const result = await runWorkflowPass(
+    optsFor(dir, sentinel(dir), workspace, landing),
+    CONFIG,
+    (line) => logs.push(String(line)),
   );
   return { result, logs };
 }
@@ -171,39 +172,48 @@ describe("runWorkflowPass — a landing blocked on a dirty target", () => {
   }
 
   it("counts dirty landings, then clears the hold when the target is clean", async () => {
-    const dir = tempDir();
-    const { projectDir, path } = repository();
-    seedRecord(dir, { projectDir, path });
-    // The project's shared checkout is dirty: the lane cannot be merged.
-    writeFileSync(join(projectDir, "notes.txt"), "uncommitted\n");
+    // The same human act (clean the checkout) is the recovery under both
+    // strategies; only the code the landing refuses with differs.
+    for (const { landing, code } of [
+      { landing: null, code: "WORKSPACE_TARGET_BUSY" },
+      { landing: "checkout", code: "WORKSPACE_TARGET_DIRTY" },
+    ]) {
+      const dir = tempDir();
+      const { projectDir, path } = repository();
+      seedRecord(dir, { projectDir, path });
+      // The project's shared checkout is dirty: the landing cannot publish, and
+      // `checkout` cannot merge at all.
+      writeFileSync(join(projectDir, "notes.txt"), "uncommitted\n");
 
-    const first = await run(dir, "worktree");
-    assert.equal(first.result.executed, 0, "nothing is written while the merge is refused");
-    assert.equal(first.result.failed, 1, "the first two dirty landings are still retries");
-    const entry = holds(dir).cards["PROJ-0001"];
-    assert.equal(entry.count, 1);
-    assert.equal(entry.code, "WORKSPACE_TARGET_DIRTY");
-    assert.equal(entry.project_dir, projectDir);
-    assert.deepEqual(entry.dirty, ["?? notes.txt"]);
-    assert.match(
-      first.logs.find((line) => /landing .* blocked/.test(line)) ?? "",
-      /notes\.txt/,
-    );
+      const first = await run(dir, "worktree", landing);
+      assert.equal(first.result.executed, 0, `${code}: nothing is written while the target is dirty`);
+      assert.equal(first.result.failed, 1, `${code}: the first two dirty landings are still retries`);
+      const entry = holds(dir).cards["PROJ-0001"];
+      assert.equal(entry.count, 1, code);
+      assert.equal(entry.code, code, `${code}: the strategy's own refusal code is the hold's`);
+      assert.equal(entry.project_dir, projectDir, code);
+      assert.deepEqual(entry.dirty, ["?? notes.txt"], code);
+      assert.match(
+        first.logs.find((line) => /landing .* blocked/.test(line)) ?? "",
+        /notes\.txt/,
+        `${code}: the log names the dirty file`,
+      );
 
-    await run(dir, "worktree");
-    const third = await run(dir, "worktree");
-    assert.equal(holds(dir).cards["PROJ-0001"].count, 3, "the streak is the hold evidence");
-    assert.equal(third.result.blocked, 1, "the held retry is no longer counted as a failure");
-    assert.equal(third.result.failed, 0);
+      await run(dir, "worktree", landing);
+      const third = await run(dir, "worktree", landing);
+      assert.equal(holds(dir).cards["PROJ-0001"].count, 3, `${code}: the streak is the hold evidence`);
+      assert.equal(third.result.blocked, 1, `${code}: the held retry is no longer a failure`);
+      assert.equal(third.result.failed, 0, code);
 
-    // The human cleans the checkout; the next tick's merge is the recovery.
-    rmSync(join(projectDir, "notes.txt"));
-    const recovered = await run(dir, "worktree");
-    assert.equal(recovered.result.executed, 1, "the acceptance now lands");
-    assert.equal(holds(dir).cards["PROJ-0001"], undefined, "the clean merge clears the hold");
-    assert.ok(
-      recovered.logs.some((line) => /landing hold cleared for PROJ-0001/.test(line)),
-      `the recovery is announced: ${JSON.stringify(recovered.logs)}`,
-    );
+      // The human cleans the checkout; the next tick's landing is the recovery.
+      rmSync(join(projectDir, "notes.txt"));
+      const recovered = await run(dir, "worktree", landing);
+      assert.equal(recovered.result.executed, 1, `${code}: the acceptance now lands`);
+      assert.equal(holds(dir).cards["PROJ-0001"], undefined, `${code}: the clean landing clears the hold`);
+      assert.ok(
+        recovered.logs.some((line) => /landing hold cleared for PROJ-0001/.test(line)),
+        `${code}: the recovery is announced: ${JSON.stringify(recovered.logs)}`,
+      );
+    }
   });
 });

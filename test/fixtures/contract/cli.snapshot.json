@@ -255,6 +255,14 @@
           "short": null
         },
         {
+          "flag": "landing",
+          "as": "string",
+          "value": "<integration|checkout>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "log",
           "as": "string",
           "value": "<file>",
@@ -653,6 +661,14 @@
           "short": null
         },
         {
+          "flag": "landing",
+          "as": "string",
+          "value": "<integration|checkout>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "log",
           "as": "string",
           "value": "<file>",
@@ -1046,6 +1062,14 @@
           "flag": "home",
           "as": "string",
           "value": "<dir>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "landing",
+          "as": "string",
+          "value": "<integration|checkout>",
           "required": false,
           "repeat": false,
           "short": null
@@ -1465,6 +1489,14 @@
           "short": null
         },
         {
+          "flag": "landing",
+          "as": "string",
+          "value": "<integration|checkout>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "log",
           "as": "string",
           "value": "<file>",
@@ -1863,6 +1895,14 @@
           "short": null
         },
         {
+          "flag": "landing",
+          "as": "string",
+          "value": "<integration|checkout>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "log",
           "as": "string",
           "value": "<file>",
@@ -2256,6 +2296,14 @@
           "flag": "home",
           "as": "string",
           "value": "<dir>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "landing",
+          "as": "string",
+          "value": "<integration|checkout>",
           "required": false,
           "repeat": false,
           "short": null
@@ -2667,6 +2715,14 @@
           "short": null
         },
         {
+          "flag": "landing",
+          "as": "string",
+          "value": "<integration|checkout>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "log",
           "as": "string",
           "value": "<file>",
@@ -3073,6 +3129,14 @@
           "short": null
         },
         {
+          "flag": "landing",
+          "as": "string",
+          "value": "<integration|checkout>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "log",
           "as": "string",
           "value": "<file>",
@@ -3466,6 +3530,14 @@
           "flag": "home",
           "as": "string",
           "value": "<dir>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "landing",
+          "as": "string",
+          "value": "<integration|checkout>",
           "required": false,
           "repeat": false,
           "short": null
@@ -3872,6 +3944,14 @@
           "flag": "home",
           "as": "string",
           "value": "<dir>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "landing",
+          "as": "string",
+          "value": "<integration|checkout>",
           "required": false,
           "repeat": false,
           "short": null

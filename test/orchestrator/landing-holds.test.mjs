@@ -20,6 +20,7 @@ import {
   activeLandingHolds,
   clearLandingHold,
   landingHoldActive,
+  landingHoldApplies,
   landingHoldPath,
   landingHoldText,
   pruneLandingHolds,
@@ -171,5 +172,35 @@ describe("landing-holds — the ledger", () => {
     assert.match(text, /WORKSPACE_TARGET_DIRTY/);
     assert.match(text, /\/p/);
     assert.match(text, /src\/a\.mjs/);
+  });
+
+  it("holds the dirty-target family, not every environmental landing failure", () => {
+    // `checkout` refuses a dirty tree; `integration` defers the publish. Both
+    // leave the card retrying until the human cleans the same checkout.
+    assert.equal(
+      landingHoldApplies({ ok: false, code: "WORKSPACE_TARGET_DIRTY", dirty: ["?? notes.txt"] }),
+      true,
+    );
+    assert.equal(
+      landingHoldApplies({ ok: false, code: "WORKSPACE_TARGET_BUSY", dirty: [" M a.txt"] }),
+      true,
+    );
+    // A `TARGET_BUSY` with no paths is a concurrent ref move or a failed
+    // fast-forward: there is no checklist for the human, so the hold's line
+    // would be a lie. It keeps the generic retry.
+    assert.equal(
+      landingHoldApplies({ ok: false, code: "WORKSPACE_TARGET_BUSY", dirty: [] }),
+      false,
+    );
+    for (const code of [
+      "WORKSPACE_TARGET_UNREADABLE",
+      "WORKSPACE_TARGET_IN_USE",
+      "WORKSPACE_MERGE_TARGET_MISMATCH",
+      "WORKSPACE_DETACHED_HEAD",
+    ]) {
+      assert.equal(landingHoldApplies({ ok: false, code }), false, code);
+    }
+    assert.equal(landingHoldApplies({ ok: true, sha: "abc" }), false, "a landed card is not a hold");
+    assert.equal(landingHoldApplies(null), false);
   });
 });

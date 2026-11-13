@@ -28,6 +28,7 @@ import { dirname, join } from "node:path";
 
 import {
   BOARD_ACTOR_ID,
+  CLI_MAX_OUTPUT_BYTES,
   CLI_TIMEOUT_MS,
   EVENT_STREAM_LINE,
   SYSTEM_KIND,
@@ -238,14 +239,25 @@ export function runCli(opts, agent, args, { input = null, actorKind = null } = {
     encoding: "utf8",
     input,
     env,
+    // Node's default is 1 MiB; a whole-board read is past that. The bound is
+    // explicit so an overflow fails as ENOBUFS rather than silently truncating.
+    maxBuffer: Number(opts.cliMaxBuffer ?? CLI_MAX_OUTPUT_BYTES),
     timeout: Number(opts.cliTimeoutMs ?? CLI_TIMEOUT_MS),
     killSignal: "SIGKILL",
   });
   if (run.error) {
     if (run.error.code === "ETIMEDOUT") {
-      return { ok: false, error: `taskctl timed out after ${opts.cliTimeoutMs ?? CLI_TIMEOUT_MS}ms` };
+      return {
+        ok: false,
+        error: `taskctl timed out after ${opts.cliTimeoutMs ?? CLI_TIMEOUT_MS}ms`,
+        code: "ETIMEDOUT",
+      };
     }
-    return { ok: false, error: run.error.message };
+    return {
+      ok: false,
+      error: run.error.message,
+      ...(typeof run.error.code === "string" ? { code: run.error.code } : {}),
+    };
   }
   return parseCliResult(run.stdout, run.stderr, run.status);
 }

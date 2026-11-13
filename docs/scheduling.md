@@ -213,7 +213,13 @@ only**: review aging is the workflow pass's judgement and applies to review card
 *not* `in_review` (`docs/lifecycle.md`), so the inspection neither restates nor widens it.
 A third list, `blocked_acceptance`, names the cards carrying `meta.accepted_by` for their
 **current** round while still `in_review` — an acceptance the board refused, which the round
-bump of the routed reopen otherwise turns invisible. A fourth section, `looping`, names the
+bump of the routed reopen otherwise turns invisible. A `dispatch` section answers
+`poll: 0 action(s)`: it performs the poll's own candidate read per scan role, and only when
+that is zero with `todo` cards present does it follow open dependency edges to the root cards
+holding them, each named with its status (the walk is bounded, and `truncated` says so). A
+`review_unapplied` list names `in_review` review cards that carry a report for their own
+delivery round past 15 minutes — a verdict delivered but never applied or re-dispatched, a
+state no other line showed. A fourth section, `looping`, names the
 cards that keep going round the same loop, from the snapshot and the rows already read:
 **rework rounds** (`delivery_round >= 4`, i.e. the work came back three times),
 **review reopens** (a review card at the workflow's re-dispatch bound — `meta.review_retry >= 2`
@@ -271,7 +277,7 @@ is validated at parse time (`1200 ≤ turn < 7200` seconds; the default is `3600
 | pool `wedged` verdict | `turn + OPENER_TIMEOUT_MS + POOL_WEDGE_MARGIN_MS` (default 72 min) | `src/foundation/loop-state.mjs` |
 | ping kill deadline (the only authority) | `wedged + POOL_KILL_GRACE_MS` (60 s); starting at `POOL_START_BUDGET_MS + 60 s` | `src/foundation/loop-state.mjs`, `src/orchestrator/supervisor.mjs` |
 | pool start budget / reattach bound | 5 min / `min(turn, 120 s)` | `src/foundation/loop-state.mjs`, `src/orchestrator/session.mjs` |
-| `runCli` spawn bound | 60 s (`CLI_TIMEOUT_MS`) | `src/orchestrator/runtime.mjs` |
+| `runCli` child bounds | 60 s (`CLI_TIMEOUT_MS`); 32 MiB output (`CLI_MAX_OUTPUT_BYTES`) | `src/orchestrator/runtime.mjs`, `src/foundation/constants.mjs` |
 | admission deferral backoff | 30 s → 1 h, from the 3rd failure | `src/orchestrator/deferrals.mjs` |
 | ledger live-row reap | 2 h (`LEDGER_STALE_MS`) | `src/foundation/scheduling.mjs` |
 | pool heartbeat / stale | 15 s / 90 s (6 beats) | `src/foundation/loop-state.mjs` |
@@ -293,6 +299,10 @@ The contract:
   waits one more minute after the verdict says `wedged`.
 - `CLI_TIMEOUT_MS = 60 s` is the outer child bound and is longer than the CLI's own 30 s HTTP
   bound (`REQUEST_TIMEOUT_MS`), so a slow board is not a hung one.
+- `CLI_MAX_OUTPUT_BYTES = 32 MiB` is the child's output bound (Node's `spawnSync` default is
+  1 MiB, below a whole-board read). Past it the child is killed and the call fails with
+  `ENOBUFS` — a failure, never a truncated result, so a board that outgrew the buffer is
+  visible instead of quietly under-reported.
 
 **`awaiting` is exempt from three scans**, by design:
 
@@ -704,32 +714,53 @@ its branch is gone *and* the probe could actually run; a transient git failure k
 record. A surviving branch holds unmerged work and is never discarded by the sweep alone.
 
 The per-project cap counts a project's worktrees as one project (`--project-concurrency`),
-not one directory. Acceptance **lands** the work: the lane branch is merged into the
-project's current branch before the card reaches `done`. The two failures are not alike:
+not one directory. Acceptance **lands** the work before the card reaches `done`, through one
+of two strategies (`MEERKAT_TASKPANEL_LANDING` / `--landing`, default `integration`):
+
+- **`integration` (default) — the human's checkout is not merged into.** The loop keeps its
+  own detached worktree at `<project>/.worktrees/.integration`, synced to the integration
+  branch (`merge_ref`, else the checkout's current branch), and merges the lane there with
+  `--no-ff`. It then advances the branch to that merge commit: when the human's checkout holds
+  the branch and is clean, by `git merge --ff-only`; when it holds the branch and has
+  uncommitted changes, the landing defers (`WORKSPACE_TARGET_BUSY`, an environmental retry) and
+  the checkout is not written; when the checkout is on another branch, by an old-value-checked
+  `update-ref`, writing no checkout at all. A branch checked out in a *third* worktree is left
+  alone (`WORKSPACE_TARGET_IN_USE`). An uncommitted change therefore no longer blocks the
+  merge and never leaves a conflict in the human's tree; it only postpones the publish while
+  that checkout holds the integration branch, until it is clean again.
+- **`checkout` — the old behaviour.** The lane is merged directly in the project checkout and a
+  dirty checkout is refused (`WORKSPACE_TARGET_DIRTY`).
+
+The failures are not alike:
 
 - **A content conflict is rework.** The merge is deterministic, so the loop comments the
   conflicting files on the card, routes it back through the rework two-hop and closes the
   review card (`landing_conflict`); the worker merges the integration branch into the lane and
-  delivers again. The rework cap bounds the cycle.
-- **An environmental failure retries — visibly.** A dirty, detached or unreadable project
-  checkout is not the lane's fault and can clear by itself; the card stays `in_review` and the
-  next tick retries. A **dirty target** that survives three consecutive ticks is a hold, not a
-  silent retry: the loop keeps one entry per card round in `landing-holds.json` (target
-  directory and dirty paths), `taskctl console` lists it as external operator work and
-  `taskctl doctor` reports it under `landing_blocked`. Nothing on the board moves — moving the
-  card out of `in_review` would bump the delivery round and orphan the pending report. A clean
-  checkout lands on the next tick and clears the entry.
+  delivers again. The rework cap bounds the cycle. In the integration strategy the conflict is
+  always aborted inside the loop's own worktree, so it never reaches the human's tree.
+- **An environmental failure retries — visibly when it is the human's to fix.** `WORKSPACE_TARGET_BUSY`
+  (the checkout holds the integration branch and is dirty, it could not fast-forward, or the ref
+  moved concurrently), `WORKSPACE_TARGET_IN_USE`, a detached checkout and an unreadable tree are
+  not the lane's fault and can clear by themselves; the card stays `in_review` and the next tick
+  recomputes the same merge. A **dirty target** that survives three consecutive ticks is a hold,
+  not a silent retry: `checkout` reports the refusal as `WORKSPACE_TARGET_DIRTY`, `integration`
+  as a `WORKSPACE_TARGET_BUSY` that names the dirty paths. The loop keeps one entry per card
+  round in `landing-holds.json` (target directory and dirty paths), `taskctl console` lists it
+  as external operator work and `taskctl doctor` reports it under `landing_blocked`. Nothing on
+  the board moves — moving the card out of `in_review` would bump the delivery round and orphan
+  the pending report. A clean checkout lands on the next tick and clears the entry.
 
 Cleanup (worktree first, then the merged branch) happens only when the card is terminal.
 A card a human closes directly is merged by the patrol before cleanup, under the same
-`merge_ref` check; a project on another branch, or with no registered target, keeps the
-worktree and is logged for a human rather than merged on a guess.
+strategy and `merge_ref` check; a project with no registered target keeps the worktree and is
+logged for a human rather than merged on a guess.
 
 Landing covers the lanes **admission created and registered** in `workspaces.json`. A worktree
 a session makes for itself (`using-git-worktrees`, any `.worktrees/<slug>`) is never in that
 registry, so accepting its card merges nothing: the pass logs `has no lane record`, and `done`
 means *accepted*, not *merged*. `taskctl doctor` judges only each card's **delivery round**: a
-`meta.landed_sha` in the current branch, else that round's own registry record, else the exact
+`meta.landed_sha` in the integration branch (`merge_ref`, else the checkout's `HEAD`), else that
+round's own registry record, else the exact
 `lane/<ref>[-r<N>][-<slug>]` branch a loop lane would use (the pre-slug `lane/<ref>[-r<N>]` name
 is also accepted, for a lane created before the rule). A session worktree outside that lane
 naming is not surfaced by the `unlanded` check.
@@ -783,6 +814,7 @@ Every dependency's failure is named; nothing degrades silently.
 | malformed `role.json` | that role is skipped with a warning; never an exception |
 | tick lock held | the tick is skipped; the event subscriber keeps its early-tick request pending |
 | board unreachable | the pass logs the error and claims nothing |
+| board read outgrew the output bound | the child is killed at `CLI_MAX_OUTPUT_BYTES` (32 MiB) and the read fails with `ENOBUFS` — a failure, never a truncated board; `taskctl doctor` puts `board: read failed (ENOBUFS)` in `attention_reasons` and the code in `board.code` |
 | worker crashed | the next tick resumes the session by id, or replays a bounded transcript; three failed recoveries park the card |
 | worker session cannot be restored | row failed, claim released, card `blocked/resource` with a question — never a 30-minute re-dispatch loop |
 | handoff turn timeout | transient: its own `timeouts` counter, 2/4/8-minute backoff; after three, re-read the card and release it to `todo` with a note — never `blocked` (ADR [0016](adr/0016-turn-timeouts-are-transient.md)). The release drops the session, so the next claim is fresh (TP-0125) |
@@ -2713,6 +2745,7 @@ The flags are the same either way; a loaded unit names the runtime tree's CLI en
 | `--continue-interval <sec>` | `600` | tick clock: run `patrol → workflow → poll` in-process |
 | `--max-concurrency <n>` | `8` | cap on simultaneously running worker sessions and reviewer subagents; both share it and the split follows demand (no per-role reservation) |
 | `--workspace=worktree\|shared` | `worktree` | a git project's cards each run in `.worktrees/<ref>[-r<round>][-<slug>]` on `lane/<ref>[-r<round>][-<slug>]`; a creation failure defers the card (no fallback). `shared` restores the old shared-checkout behaviour |
+| `--landing=integration\|checkout` | `integration` | how acceptance lands a lane: merge in the project's own `.worktrees/.integration` worktree and advance `merge_ref` (the human's checkout is fast-forwarded only while clean, never written otherwise), or the old in-checkout merge that refuses a dirty checkout |
 | `--claim-unassigned=yes\|no` | from per-kind config → `yes` | also claim unassigned cards (the public pool) |
 | `--assignee-only` | — | alias for `--claim-unassigned=no` |
 | `--recover-stale=yes\|no` | from per-kind config → `yes` | add stale `in_progress` cards to the candidate read (`--stale`); the claim itself is `issue claim` — the holder after 10 min, the assignee after 6 h, anyone else with `--allow-steal --reason` |

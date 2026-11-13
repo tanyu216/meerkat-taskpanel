@@ -34,6 +34,7 @@ import {
 } from "../foundation/roles.mjs";
 import { resolveRolePlatform } from "../foundation/role-platforms.mjs";
 import { shouldHoldDeferral } from "./deferrals.mjs";
+import { LANDING_HOLD_CODES } from "./landing-holds.mjs";
 import { resolveLoopConfig } from "./options.mjs";
 import * as passes from "./passes.mjs";
 import { poolStatus } from "./session.mjs";
@@ -692,7 +693,8 @@ export async function runWorkflowTick(deps) {
     // does not wire the state directory.
     requestInterrupt = null,
     // Landing runs before a card is moved to `done`: the lane branch is merged
-    // into the project's current branch. `null` keeps the old (shared-tree)
+    // in the project's integration worktree and the integration branch
+    // (`merge_ref`) advances to it. `null` keeps the old (shared-tree)
     // behaviour for a caller that does not wire it.
     land = null,
     notify = () => {},
@@ -948,9 +950,9 @@ export async function runWorkflowTick(deps) {
           if (typeof action.accepted_by !== "string" || action.accepted_by === "") {
             throw new Error("auto_accept action is missing accepted_by");
           }
-          // Land first: a card reaches `done` only after its lane branch is in
-          // the project's current branch. A failed merge throws before any
-          // board write and is retried on the next tick.
+          // Land first: a card reaches `done` only after its merge commit is
+          // on the project's integration branch (`merge_ref`). A failed merge
+          // throws before any board write and is retried on the next tick.
           landed = typeof land === "function" ? await step(land, "land", action) : null;
           if (action.held !== true) {
             await step(setMeta, "setMeta", action.original_ref, {
@@ -972,9 +974,10 @@ export async function runWorkflowTick(deps) {
           if (typeof action.accepted_by !== "string" || action.accepted_by === "") {
             throw new Error("approve action is missing accepted_by");
           }
-          // Land before the acceptance writes: `done` means the work is in the
-          // project's current branch. A conflict leaves the card in `in_review`
-          // with its verdict recorded and the lane branch intact.
+          // Land before the acceptance writes: `done` means the merge commit is
+          // on the project's integration branch (`merge_ref`). A conflict leaves
+          // the card in `in_review` with its verdict recorded and the lane
+          // branch intact.
           landed = typeof land === "function" ? await step(land, "land", action) : null;
           // Marker first, note second (the same order as `auto_accept`): a crash
           // between them is recovered by `held` on the next pass — land/move/
@@ -1086,11 +1089,16 @@ export async function runWorkflowTick(deps) {
           // The marker is written before the two-hop move: a crash between the
           // hops leaves an `in_progress` review card the next pass finishes.
           const retry = Math.max(1, Number(action.retry ?? 1));
+          // The planner composes the body: it holds the coverage detail (which
+          // acceptance item, which missing anchor) the reviewer needs to stop
+          // guessing. The note lands in the review card's exported brief too.
           await step(comment, "comment", action.review_ref, {
             kind: "note",
             body:
-              `Verdict could not be applied (${action.reason}); ` +
-              `re-dispatching for review attempt ${retry}.`,
+              typeof action.note === "string" && action.note !== ""
+                ? action.note
+                : `Verdict could not be applied (${action.reason}); ` +
+                  `re-dispatching for review attempt ${retry}.`,
           });
           await step(setMeta, "setMeta", action.review_ref, {
             review_retry: String(retry),
@@ -1238,7 +1246,7 @@ export async function runWorkflowTick(deps) {
       // adapter recorded the entry and reports `held`; the runner only reports
       // it once per (card, round, action) and stops counting it as failed.
       if (
-        err.code === "WORKSPACE_TARGET_DIRTY" &&
+        LANDING_HOLD_CODES.includes(err.code) &&
         (action.type === "approve" || action.type === "auto_accept") &&
         err.details?.held === true
       ) {

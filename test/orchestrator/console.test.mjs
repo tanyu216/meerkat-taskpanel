@@ -9,13 +9,13 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { parseArgs } from "../../src/orchestrator/options.mjs";
-import { consoleCycle } from "../../src/orchestrator/console.mjs";
+import { consoleCycle, main } from "../../src/orchestrator/console.mjs";
 
 const dirs = [];
 function tempDir() {
@@ -122,7 +122,7 @@ const INTAKE = [
   },
 ];
 
-function sentinelCli(dir) {
+function sentinelCli(dir, { allTasks = [], candidates = [], relations = {} } = {}) {
   const calls = join(dir, "calls.jsonl");
   const script = join(dir, "sentinel-cli.mjs");
   writeFileSync(
@@ -131,14 +131,25 @@ function sentinelCli(dir) {
       'import { appendFileSync } from "node:fs";',
       'const argv = process.argv.slice(2);',
       "if (process.env.TP_CLI_CALLS) appendFileSync(process.env.TP_CLI_CALLS, `${JSON.stringify(argv)}\\n`);",
+      "const has = (command, verb) => argv.includes(command) && argv.includes(verb);",
       "const isIntake = argv.includes('intake');",
       "const start = argv.findIndex((a) => a === 'issue' || a === 'comment');",
       "const args = start === -1 ? [] : argv.slice(start);",
       "const status = args.includes('--status') ? args[args.indexOf('--status') + 1] : null;",
       `let data = isIntake ? { requests: ${JSON.stringify(INTAKE)} } : {};`,
-      "if (!isIntake && args[0] === 'issue' && status !== null) {",
+      `const allTasks = ${JSON.stringify(allTasks)};`,
+      `const candidates = ${JSON.stringify(candidates)};`,
+      `const relations = ${JSON.stringify(relations)};`,
+      "if (!isIntake && has('issue', 'candidates')) {",
+      "  data = { candidates };",
+      "} else if (!isIntake && has('relation', 'list')) {",
+      "  const at = argv.indexOf('relation');",
+      "  data = { task_id: null, relations: [], blocked_by: relations[argv[at + 2]] ?? [] };",
+      "} else if (!isIntake && args[0] === 'issue' && status !== null) {",
       `  const tasks = ${JSON.stringify(TASKS)};`,
       "  data = { tasks: tasks[status] ?? [] };",
+      "} else if (!isIntake && args[0] === 'issue' && args[1] === 'list') {",
+      "  data = { tasks: allTasks };",
       "} else if (!isIntake && args[0] === 'comment') {",
       `  const comments = ${JSON.stringify(COMMENTS)};`,
       "  data = { comments: comments[args[2]] ?? [] };",
@@ -290,6 +301,72 @@ describe("the live-session console", () => {
       false,
       "below the threshold the retry is not a wait item",
     );
+  });
+
+  it("explains an empty dispatch queue with the root cards that hold the todo work", async () => {
+    const dir = tempDir();
+    // The scan set is discovery: one role skill makes "alice" claimable.
+    const roleDir = join(dir, ".claude", "skills", "linus");
+    mkdirSync(roleDir, { recursive: true });
+    writeFileSync(join(roleDir, "SKILL.md"), "---\nname: linus\n---\n");
+    writeFileSync(
+      join(roleDir, "role.json"),
+      JSON.stringify({ schema: "meerkat-role", id: "linus", agent: "alice", lanes: ["worker"] }),
+    );
+    const { script, calls } = sentinelCli(dir, {
+      allTasks: [
+        { id: "id-19", identifier: "T-19", title: "Root", status: "in_review" },
+        { id: "id-20", identifier: "T-20", title: "Held todo", status: "todo" },
+      ],
+      candidates: [],
+      relations: {
+        "T-20": [{ id: 1, type: "blocks", source: "id-19", target: "id-20" }],
+      },
+    });
+
+    const previous = process.env.TP_CLI_CALLS;
+    process.env.TP_CLI_CALLS = calls;
+    let result;
+    try {
+      result = await consoleCycle(optsFor(dir, script), {
+        run: noUnits,
+        isAlive: () => false,
+        now: () => NOW,
+      });
+    } finally {
+      if (previous === undefined) delete process.env.TP_CLI_CALLS;
+      else process.env.TP_CLI_CALLS = previous;
+    }
+
+    assert.equal(result.dispatch.checked, true);
+    assert.equal(result.dispatch.candidates, 0);
+    assert.deepEqual(
+      result.dispatch.roots.map((row) => [row.ref, row.status]),
+      [["T-19", "in_review"]],
+    );
+
+    let out = "";
+    await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      { run: () => ({ status: 1, stdout: "", stderr: "", error: null }), isAlive: () => false, now: () => NOW },
+      { out: (text) => (out += text) },
+    );
+    assert.match(out, /dispatch: 0 dispatchable/);
+    assert.match(out, /T-19 in_review/);
+
+    const argv = readFileSync(calls, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    const writes = argv.filter((args) =>
+      /\b(move|claim|deliver|add|update|create)\b/.test(args.join(" ")),
+    );
+    assert.deepEqual(writes, [], "the dispatch explanation never writes");
   });
 
   it("reports a failed board read instead of crashing", async () => {

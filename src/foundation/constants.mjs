@@ -232,6 +232,7 @@ export const LOOP_CONFIG_KEYS = Object.freeze([
   "MEERKAT_TASKPANEL_CONTINUE",
   "MEERKAT_TASKPANEL_CONTINUE_INTERVAL",
   "MEERKAT_TASKPANEL_EVENT_CONTINUE",
+  "MEERKAT_TASKPANEL_LANDING",
   "MEERKAT_TASKPANEL_MAX_CONCURRENCY",
   "MEERKAT_TASKPANEL_PING_INTERVAL",
   "MEERKAT_TASKPANEL_PROJECT_CONCURRENCY",
@@ -915,6 +916,18 @@ export const DEFAULT_REWORK_MAX_ROUNDS = 4;
  * different value is a recorded decision, not a knob.
  */
 export const CLI_TIMEOUT_MS = 60_000;
+
+/**
+ * How much `taskctl` output one child may produce before the loop stops reading.
+ *
+ * `spawnSync`'s default is 1 MiB, and the board has already outgrown it: one
+ * `issue list --limit 500` on 2026-11-13 was 1.33 MB. Thirty-two MiB keeps a
+ * whole-board read (500 cards, ~64 KiB each) inside one buffer while still
+ * naming a finite bound; past it the child is killed and the failure carries
+ * `ENOBUFS`, so an unexpectedly huge board is visible rather than silently
+ * truncated. No configuration key, for the same reason as `CLI_TIMEOUT_MS`.
+ */
+export const CLI_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
 /**
  * How long a review card may sit without a readable verdict before the loop

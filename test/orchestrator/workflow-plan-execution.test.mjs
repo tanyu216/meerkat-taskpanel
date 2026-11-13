@@ -412,6 +412,57 @@ describe("workflow plan → execution", () => {
     });
   }
 
+  it("tells the reviewer which acceptance items the verdict left uncovered", async () => {
+    const original = card({ acceptance: ["a", "b"] });
+    const review = reviewCard(original);
+    const incomplete = verdict("APPROVE");
+    incomplete.report.acceptance = [{ text: "a", status: "met", note: "evidence[0]" }];
+    const { plan, comments, result } = await throughBothHalves({
+      tasks: [original, review],
+      verdicts: { "PROJ-0002": incomplete },
+    });
+    assert.deepEqual(plan.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(result.failed, 0);
+    const note = comments.find((entry) => entry.ref === "PROJ-0002" && entry.kind === "note");
+    assert.ok(note.body.includes("acceptance_incomplete"), "the note keeps the failure code");
+    assert.ok(note.body.includes('"b"'), "the note names the uncovered acceptance item");
+    assert.ok(note.body.includes("attempt 1 of 2"), "the note names the attempt bound");
+  });
+
+  it("tells the reviewer which met items name no evidence anchor", async () => {
+    const original = card({ acceptance: ["a"] });
+    const review = reviewCard(original);
+    const unanchored = verdict("APPROVE");
+    unanchored.report.acceptance = [{ text: "a", status: "met", note: "looks right" }];
+    const { plan, comments } = await throughBothHalves({
+      tasks: [original, review],
+      verdicts: { "PROJ-0002": unanchored },
+    });
+    assert.deepEqual(plan.actions.map((action) => action.type), ["reopen_review"]);
+    const note = comments.find((entry) => entry.ref === "PROJ-0002" && entry.kind === "note");
+    assert.ok(note.body.includes("evidence_missing"), "the note keeps the failure code");
+    assert.ok(note.body.includes('"a"'), "the note names the acceptance item with no anchor");
+  });
+
+  it("parks the original and asks a human when the acceptance gap outlives the retry bound", async () => {
+    const original = card({ acceptance: ["a", "b"] });
+    const review = reviewCard(original, {
+      meta: { flow: "B", review_of: "PROJ-0001", review_round: 1, review_retry: "2" },
+    });
+    const incomplete = verdict("APPROVE");
+    incomplete.report.acceptance = [{ text: "a", status: "met", note: "evidence[0]" }];
+    const { plan, comments, order } = await throughBothHalves({
+      tasks: [original, review],
+      verdicts: { "PROJ-0002": incomplete },
+    });
+    assert.deepEqual(plan.actions.map((action) => action.type), ["hold_card"]);
+    const question = comments.find((entry) => entry.ref === "PROJ-0001" && entry.kind === "question");
+    assert.ok(question, "the escalation is a question a human answers");
+    assert.ok(question.body.includes("review more times than the loop allows"));
+    assert.ok(question.body.includes('"b"'), "the question names the item the verdict never covered");
+    assert.ok(order.includes("move:PROJ-0001:blocked"), "the original is parked, not re-reviewed");
+  });
+
   it("parks the card in the same tick when a rejection reaches the bound", async () => {
     const original = card({ meta: { review_rejects: "3" } });
     const review = reviewCard(original);
@@ -876,7 +927,7 @@ describe("workflow plan → execution", () => {
         "project_id", "assignee_id", "original_title", "acceptance_mode", "findings", "must_fix", "review_rejects", "close_review", "held",
       ],
       reject_task_finish: ["type", "review_status", "review_ref", "original_ref", "round", "must_fix", "close_review"],
-      reopen_review: ["type", "review_status", "review_ref", "original_ref", "round", "retry", "reason"],
+      reopen_review: ["type", "review_status", "review_ref", "original_ref", "round", "retry", "reason", "note"],
       close_review: ["type", "review_status", "review_ref", "original_ref", "round", "reason", "close_review"],
       cancel_review: ["type", "review_status", "review_ref", "original_ref", "reason"],
       hold_card: [

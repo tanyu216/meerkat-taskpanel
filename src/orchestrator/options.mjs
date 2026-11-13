@@ -177,6 +177,13 @@ flag("--workspace", (opts, value) => {
   }
   opts.workspace = mode;
 });
+flag("--landing", (opts, value) => {
+  const mode = String(value ?? "").trim();
+  if (mode !== "integration" && mode !== "checkout") {
+    throw new Error(`--landing must be integration or checkout, got '${value}'`);
+  }
+  opts.landing = mode;
+});
 flag("--project-idle-ms", (opts, value) => { opts.projectIdleMs = number("--project-idle-ms", value); });
 // Retired: no adapter reports a per-subagent completion, so a background row
 // could never release its slot. `=no` stays accepted for the installed config;
@@ -310,6 +317,7 @@ function defaultOptions(env) {
     help: false,
     rolesDir: null,
     workspace: undefined,
+    landing: undefined,
   };
 }
 
@@ -495,6 +503,21 @@ export function parseArgs(argv, env = process.env) {
     );
   }
   opts.workspace = workspaceMode;
+  // How acceptance lands a lane. `integration` (the default) merges in the
+  // project's own integration worktree and advances the ref, leaving the
+  // human's checkout untouched; `checkout` is the old in-checkout merge.
+  const landing = String(
+    opts.landing ??
+      env.MEERKAT_TASKPANEL_LANDING ??
+      opts.configFile.MEERKAT_TASKPANEL_LANDING ??
+      "integration",
+  ).trim();
+  if (landing !== "integration" && landing !== "checkout") {
+    throw new Error(
+      `--landing / MEERKAT_TASKPANEL_LANDING must be integration or checkout, got '${landing}'`,
+    );
+  }
+  opts.landing = landing;
   const resident = String(opts.resident ?? "auto").trim().toLowerCase();
   if (resident !== "auto" && resident !== "no") throw new Error("--resident must be auto or no");
   opts.resident = resident;
@@ -780,6 +803,10 @@ Options:
   --project-concurrency <n> Max live card sessions per project (default: --max-concurrency).
   --workspace <worktree|shared>
                             Per-card git worktree for a git project (default: worktree).
+  --landing <integration|checkout>
+                            Where acceptance merges: the project's integration
+                            worktree, advancing merge_ref (default), or the
+                            project checkout.
   --project-idle-ms <ms>    Close an idle lane session after this (default: 1800000).
   --once                    Internal one-shot switch; the documented form is
                             \`taskctl run --ping-once|--continue-once\`.

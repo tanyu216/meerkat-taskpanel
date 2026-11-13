@@ -143,7 +143,8 @@ card — log-only), `self_review_not_independent`, and three executor-raised rou
 notify once per (card, round): `acceptance_blocked` (the board refused an `approve`/`auto_accept`
 because the report cannot close the card), `landing_conflict` (the lane merge conflicted at
 landing; the files are commented on the card, which reopens for a merge-resolution round), and
-`landing_blocked` (`WORKSPACE_TARGET_DIRTY` past the hold threshold: the card stays `in_review`
+`landing_blocked` (`WORKSPACE_TARGET_DIRTY`, or `WORKSPACE_TARGET_BUSY` under the default
+`integration` strategy, past the hold threshold: the card stays `in_review`
 and the project checkout must be cleaned, after which the next tick lands it).
 Each carries a `dedup_key`. The planner-side acceptance/verdict alerts are log-only: the
 planner declines to plan an action the write gate would refuse, rather than producing one

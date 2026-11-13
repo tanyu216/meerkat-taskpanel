@@ -2540,6 +2540,39 @@ describe("parseArgs — the workspace mode", () => {
   });
 });
 
+describe("parseArgs — the landing strategy", () => {
+  const ENV = { HOME: "/home/alice" };
+
+  it("defaults to the integration worktree, accepts the old checkout, and refuses anything else", () => {
+    assert.equal(parseArgs(["--actor-kind", "claude", "--once"], ENV).landing, "integration");
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once", "--landing", "checkout"], ENV).landing,
+      "checkout",
+    );
+    assert.throws(
+      () => parseArgs(["--actor-kind", "claude", "--once", "--landing", "somewhere"], ENV),
+      /integration or checkout/,
+    );
+  });
+
+  it("reads the landing strategy from the environment, and the flag beats it", () => {
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_LANDING: "checkout",
+      }).landing,
+      "checkout",
+    );
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once", "--landing", "integration"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_LANDING: "checkout",
+      }).landing,
+      "integration",
+    );
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The SLA ledger on disk (fail-soft by construction)
 // ---------------------------------------------------------------------------
@@ -3048,13 +3081,12 @@ describe("the ping is the pool's single kill authority", () => {
 // ---------------------------------------------------------------------------
 
 describe("the resident session pool surface", () => {
-  // Pin the config root: `parseArgs` reads this env object, not `process.env`, and an
-  // unpinned root is the checkout, whose `.env.<kind>` would supply the defaults this
-  // block asserts (and the retired keys it expects to reject).
-  const ENV = {
-    HOME: "/home/alice",
-    MEERKAT_TASKPANEL_CONFIG_DIR: "/nonexistent/meerkat-config",
-  };
+  // Pin the config root to an empty directory: `parseArgs` reads this env object, not
+  // `process.env`, and an unpinned root is the checkout, whose `.env.<kind>` would
+  // supply the defaults this block asserts (and the retired keys it expects to reject).
+  const configDir = mkdtempSync(join(tmpdir(), "tp-session-pool-config-"));
+  const ENV = { HOME: "/home/alice", MEERKAT_TASKPANEL_CONFIG_DIR: configDir };
+  after(() => rmSync(configDir, { recursive: true, force: true }));
 
   it("selects session mode, and refuses a one-shot selector beside it", () => {
     const opts = parseArgs(["--actor-kind", "claude", "--session"], ENV);

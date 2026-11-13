@@ -53,7 +53,8 @@ The human-owned queue, already filtered to what is actually unanswered.
     It is listed whether or not a question is present, and it leaves the list only when the
     operator records the result and releases the card.
   - an `in_review` card whose acceptance landing keeps failing because the project checkout is
-    dirty (`WORKSPACE_TARGET_DIRTY`): `status: "in_review"`, a non-null `question` naming the
+    dirty (`WORKSPACE_TARGET_DIRTY` under `checkout`, `WORKSPACE_TARGET_BUSY` under the default
+    `integration` strategy): `status: "in_review"`, a non-null `question` naming the
     target directory and the dirty files, plus `code`, `project_dir`, `dirty[]`, `count` and
     `age_ms` measured from the hold's `first_at`. Clean the checkout — the next loop tick
     merges and the row clears. **Do not move the card**: a board move bumps the delivery round
@@ -82,9 +83,10 @@ only for what the human asks about or what the reasons name.
 | `supervisor` | the loop's verdict (`healthy`, `partial`, `absent`, …) | absent/partial means the loop is not fully running; report, never start it |
 | `agents`, `roles` | the resolved scan set and where each role is installed | report a stranded role only when the human asks |
 | `patrol` | last-successful patrol marker, age, cadence, `overdue` | `overdue` is a health finding; report it |
-| `board` | `total`, `counts` by status, `truncated`, `error` | `truncated` makes every count a lower bound |
+| `board` | `total`, `counts` by status, `truncated`, `error`, `code` | `truncated` makes every count a lower bound; `board.code` names a failed read's class (`ENOBUFS`, `ETIMEDOUT`) — a board that outgrew the read is not a board that is down |
 | `log` | the bounded tail of the loop log | quote only the lines that explain the finding |
 | `queue` | `depth`, `pending`, `processing`, `failed` | failed rows are the loop's to retry; report |
+| `dispatch` | why the poll has nothing to dispatch: the candidate count per scan role and, at 0, the root cards holding the `todo` work (`roots[].ref`/`status`, `blocked[]`) | this answers `poll: 0 action(s)` — name the roots and ask the human to move them; `truncated` means more may be blocked |
 | `subagents` | live and total subagent rows | context for a stalled fleet |
 | `stuck_cards` | stale or unreadable heartbeat on claimed cards | name holder and age; never heartbeat or steal |
 | `undispatched_claims` | a stale claim whose handoff rows are all terminal (or absent): nothing left to dispatch it | show the last row's status/attempts/`last_error`; this card waits for a human, not for the stale recovery |
@@ -96,6 +98,7 @@ only for what the human asks about or what the reasons name.
 | `looping.landing_conflicts` | a card whose lane conflicted at landing twice or more (`rounds`, `last_round`) | the loop already reopened it for a merge-resolution round; the fix is the worker's merge, not a board move |
 | `landing_blocked` | `in_review` cards whose acceptance landing is held by a dirty project checkout (`code`, `project_dir`, `dirty`, `count`, `age_ms` from `first_at`) | name the checkout and the dirty files; cleaning it lets the next tick merge — never move the card |
 | `waiting.in_review` | delivered cards awaiting acceptance | feed the human's waiting register |
+| `review_unapplied` | `in_review` review cards carrying a delivered report for their own round past the threshold (`round`, `age_ms`) | a verdict the loop never applied or re-dispatched — report it; do not apply it yourself |
 | `blocked_acceptance` | the board refused a close; the card still carries the marker | show the refusal and what it demands |
 | `handoff_unconsumed` | an accepted producer's required handoff has no decision for its round | report; the director creates the proposed card, or the human records that none is needed |
 | `unlanded` | `done` cards whose lane branch is not in the project's branch | report; the fix is a git merge |

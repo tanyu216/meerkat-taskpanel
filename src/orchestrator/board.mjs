@@ -24,13 +24,13 @@ import {
 
 import { requestInterrupt } from "./interrupts.mjs";
 import {
-  LANDING_HOLD_CODE,
   landingHoldActive,
+  landingHoldApplies,
   clearLandingHold,
   recordLandingHold,
 } from "./landing-holds.mjs";
 import { newestQuestion, questionOpen } from "./questions.mjs";
-import { findWorkspace, mergeWorkspace, runGit } from "./workspace.mjs";
+import { findWorkspace, landWorkspace } from "./workspace.mjs";
 import { notifySlaAlerts, runWorkflowTick, notifyReal } from "./runners.mjs";
 import {
   loadSlaLedger,
@@ -63,14 +63,6 @@ export function boardRefusal(read) {
     ...(read.details === undefined ? {} : { details: read.details }),
     ...(read.hint === undefined ? {} : { hint: read.hint }),
   };
-}
-
-/** The commit a project checkout is on now, or `null` when git cannot say. */
-function headSha(projectDir) {
-  const read = runGit("git", ["-C", String(projectDir ?? ""), "rev-parse", "HEAD"]);
-  if (read === null || read.status !== 0) return null;
-  const sha = String(read.stdout ?? "").trim();
-  return sha === "" ? null : sha;
 }
 
 export function reviewCreateArgs(action) {
@@ -330,10 +322,12 @@ export function readHandoffTriage(opts, log, run = runCli, now = Date.now) {
 export function readBoard(opts, log) {
   const read = runCli(opts, opts.agents[0], ["issue", "list", "--limit", String(opts.boardLimit)]);
   if (!read.ok) {
-    log(`patrol scan failed: ${read.error}`);
-    // The message rides on the result too: a caller that shows the report to a
-    // human (the doctor) cannot read the patrol's log.
-    return { ok: false, error: read.error };
+    // A failed read is the patrol's whole signal, so it must not hide at info:
+    // an operator looking at the log has to see that the board was unreadable.
+    log(`patrol scan failed: ${read.error}`, { level: "error" });
+    // The message and its code ride on the result too: a caller that shows the
+    // report to a human (the doctor) cannot read the patrol's log.
+    return { ok: false, error: read.error, ...(read.code ? { code: read.code } : {}) };
   }
   const tasks = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
   return { ...read, truncated: tasks.length >= opts.boardLimit };
@@ -657,11 +651,13 @@ export async function runWorkflowPass(opts, config, log) {
       ]);
       return read.ok ? { ok: true } : boardRefusal(read);
     },
-    // Acceptance lands the work: the lane branch is merged into the project's
-    // current branch *before* the card reaches `done`. A content conflict is
+    // Acceptance lands the work *before* the card reaches `done`: the lane is
+    // merged in the project's integration worktree and the integration branch
+    // (`merge_ref`) advances to the merge commit. A content conflict is
     // deterministic — retrying it changes nothing — so the runner routes the
     // card back for a merge-resolution round; the environmental codes (a dirty
-    // or detached checkout) keep the card in `in_review` and retry next tick.
+    // or detached checkout, a branch held by another worktree) keep the card in
+    // `in_review` and retry next tick.
     land: (action) => {
       if (opts.dryRun) return { ok: true };
       const stateDir = dirname(String(opts.state));
@@ -687,8 +683,13 @@ export async function runWorkflowPass(opts, config, log) {
       // declared `merge_ref` names the branch acceptance must land on.
       const target = record.project ? resolveWakeTarget({ project: record.project }) : null;
       const entry = target !== null && target.ok === true ? (target.entry ?? null) : null;
-      const merged = mergeWorkspace({ workspace: record, entry });
-      // The merge is what makes the card landed; the commit is the receipt the
+      const merged = landWorkspace({
+        workspace: record,
+        entry,
+        strategy: opts.landing ?? "integration",
+        log,
+      });
+      // The merge commit is what makes the card landed; it is the receipt the
       // acceptance write records. A receipt is bookkeeping — never a gate.
       if (merged.ok === true) {
         // The retry is also the recovery probe: a clean target clears the hold
@@ -700,14 +701,18 @@ export async function runWorkflowPass(opts, config, log) {
               "is clean again",
           );
         }
-        return { ok: true, sha: headSha(record.project_dir) };
+        return { ok: true, sha: merged.sha };
       }
       // A dirty target checkout is the one environmental failure the loop makes
       // a durable, human-visible hold: it repeats every tick and clears by
-      // itself once someone cleans the tree. The other environmental codes keep
-      // the generic failure path.
+      // itself once someone cleans the tree. `checkout` names it
+      // `WORKSPACE_TARGET_DIRTY`; `integration` defers the publish as
+      // `WORKSPACE_TARGET_BUSY` when the checkout holding the branch is dirty.
+      // A BUSY that named no paths is a moved ref or a failed fast-forward — not
+      // the checklist the human owes — so it keeps the generic retry, as do the
+      // other environmental codes.
       let hold = null;
-      if (merged.code === LANDING_HOLD_CODE) {
+      if (landingHoldApplies(merged)) {
         hold = recordLandingHold(stateDir, {
           identifier: action.original_ref,
           round: action.round,

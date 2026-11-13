@@ -338,7 +338,10 @@ describe("cli/project map — the local writer", () => {
     assert.equal(errorOf(missing).code, "PROJECT_REF_UNRESOLVED");
   });
 
-  gitIt("warns but writes when merge_ref is not the checked-out branch", () => {
+  gitIt("writes merge_ref without warning when the checkout is on another branch", () => {
+    // The default `integration` landing publishes by ref and does not need the
+    // checkout on `merge_ref`; only `--landing=checkout` does, and that is a
+    // per-loop choice this local write cannot see.
     const { dir, git } = makeGitRepo();
     git("branch", "feature");
     git("checkout", "-q", "feature");
@@ -346,7 +349,7 @@ describe("cli/project map — the local writer", () => {
 
     const result = runCli(["project", "map", "set", "demo", "--merge-ref", "dev", "--json"], { env });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stderr, /landing will refuse/);
+    assert.doesNotMatch(result.stderr, /landing will refuse/);
     assert.equal(JSON.parse(readFileSync(file, "utf8")).projects[0].merge_ref, "dev");
   });
 

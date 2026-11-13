@@ -28,8 +28,39 @@ export const LANDING_HOLD_VERSION = 1;
 /** Consecutive dirty landings that make the target "blocked", not unlucky. */
 export const LANDING_HOLD_THRESHOLD = 3;
 
-/** The one code this ledger counts; the other environmental codes keep the generic path. */
-export const LANDING_HOLD_CODE = "WORKSPACE_TARGET_DIRTY";
+/**
+ * The dirty-target failures this ledger counts. `checkout` names the refusal
+ * `WORKSPACE_TARGET_DIRTY`; `integration` (the default) does not write a dirty
+ * checkout and defers the publish as `WORKSPACE_TARGET_BUSY`. Both leave the
+ * card `in_review` retrying until an operator cleans the tree, so both are the
+ * hold. The other environmental codes (`TARGET_UNREADABLE`, `TARGET_IN_USE`, a
+ * `TARGET_BUSY` that names no paths because the ref moved or a fast-forward
+ * failed) keep the generic retry: the hold's checklist would be a lie there.
+ */
+export const LANDING_HOLD_CODES = Object.freeze([
+  "WORKSPACE_TARGET_DIRTY",
+  "WORKSPACE_TARGET_BUSY",
+]);
+
+/** The representative code: the `checkout` strategy's dirty refusal. */
+export const LANDING_HOLD_CODE = LANDING_HOLD_CODES[0];
+
+/**
+ * Is this landing failure a dirty-target hold?
+ *
+ * @param {{ok?: boolean, code?: string, dirty?: string[]}|null|undefined} result
+ * @returns {boolean}
+ */
+export function landingHoldApplies(result) {
+  if (result === null || result === undefined) return false;
+  if (result.ok === true) return false;
+  const code = String(result.code ?? "");
+  if (!LANDING_HOLD_CODES.includes(code)) return false;
+  // `TARGET_BUSY` also covers a concurrent ref move and a failed fast-forward;
+  // only the dirty-checkout form carries paths, and only that form has a
+  // checklist for the human.
+  return code !== "WORKSPACE_TARGET_BUSY" || (Array.isArray(result.dirty) && result.dirty.length > 0);
+}
 
 /** A dirty checkout can name hundreds of paths; the ledger and logs keep a bounded copy. */
 export const LANDING_DIRTY_MAX = 50;

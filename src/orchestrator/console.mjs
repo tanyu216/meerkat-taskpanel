@@ -33,12 +33,13 @@ import { dirname } from "node:path";
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 
+import { explainDispatch } from "./dispatch-explain.mjs";
 import {
   activeLandingHolds,
   landingHoldText,
   readLandingHoldLedger,
 } from "./landing-holds.mjs";
-import { parseArgs } from "./options.mjs";
+import { parseArgs, resolveLoopConfig } from "./options.mjs";
 import { answeredByHuman, newestQuestion, questionOpen } from "./questions.mjs";
 import { runCli } from "./runtime.mjs";
 import { probeSupervisor } from "./status.mjs";
@@ -72,14 +73,32 @@ async function tasksWithStatus(opts, agent, status) {
  *
  * @param {object} opts
  * @param {{run?: Function, isAlive?: Function, now?: Function}} [deps]
+ * @param {NodeJS.ProcessEnv} [env]
  */
-export async function consoleCycle(opts, deps = {}) {
+export async function consoleCycle(opts, deps = {}, env = process.env) {
   const agent =
     Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents[0] : "agent";
   const now = (deps.now ?? Date.now)();
   const supervisor = probeSupervisor(opts, deps);
   const errors = [];
   const questions = [];
+
+  // Why the poll has nothing to dispatch: the same read the doctor makes, so the
+  // live console can answer "0 action(s)" without a second tool.
+  let config = { claimUnassigned: true, recoverStale: false };
+  try {
+    config = resolveLoopConfig(opts, env).config;
+  } catch (error) {
+    errors.push(`config: ${error.message}`);
+  }
+  const dispatch = explainDispatch({
+    opts,
+    agents: Array.isArray(supervisor?.agents) ? supervisor.agents : [],
+    claimUnassigned: config.claimUnassigned,
+    recoverStale: config.recoverStale,
+  });
+  for (const message of dispatch.errors) errors.push(message);
+  delete dispatch.errors;
   const ageMs = (askedAt) => {
     const at = typeof askedAt === "string" ? Date.parse(askedAt) : Number.NaN;
     return Number.isFinite(at) ? Math.max(0, now - at) : null;
@@ -247,8 +266,31 @@ export async function consoleCycle(opts, deps = {}) {
     questions,
     pending_acceptance: pendingAcceptance,
     pending_intake: pendingIntake,
+    dispatch,
     errors,
   };
+}
+
+/**
+ * One line for "why is nothing dispatchable", roots named with their status.
+ *
+ * A board with dispatchable work says how much; the zero case names the cards a
+ * human has to move, which is the question `poll: 0 action(s)` left open.
+ */
+function dispatchLine(dispatch) {
+  if (dispatch.checked !== true) {
+    return `dispatch: not checked${dispatch.reason === null ? "" : ` (${dispatch.reason})`}`;
+  }
+  if (dispatch.candidates > 0) {
+    return `dispatch: ${dispatch.candidates} dispatchable (${dispatch.todo} todo card(s))`;
+  }
+  if (dispatch.roots.length === 0) {
+    return `dispatch: 0 dispatchable (${dispatch.todo} todo card(s)) — no open dependency; the gate is elsewhere`;
+  }
+  const roots = dispatch.roots
+    .map((root) => `${root.ref ?? root.id ?? "?"} ${root.status ?? "unknown"}`)
+    .join(", ");
+  return `dispatch: 0 dispatchable (${dispatch.todo} todo card(s)) — held by ${roots}`;
 }
 
 function humanReport(result) {
@@ -257,6 +299,7 @@ function humanReport(result) {
       (result.supervisor.pool?.live
         ? ` (pool pid ${result.supervisor.pool.poolPid})`
         : ""),
+    dispatchLine(result.dispatch),
     `questions: ${result.questions.length}`,
   ];
   for (const question of result.questions) {
@@ -298,7 +341,7 @@ export async function main(argv, env = process.env, deps = {}, io = {}) {
     writeOut(`${USAGE}\n`);
     return 0;
   }
-  const result = await consoleCycle(opts, deps);
+  const result = await consoleCycle(opts, deps, env);
   writeOut(`${json ? JSON.stringify(result, null, 2) : humanReport(result)}\n`);
   return 0;
 }

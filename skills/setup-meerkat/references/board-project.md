@@ -105,8 +105,11 @@ rules, never copies the ref values:
    lane worktree. Human work uses `<type>/<slug>`; never name a session worktree after a card
    id.
 3. Cards branch from the project's declared `base_ref` and land on `merge_ref`; read both with
-   `taskctl project map show <id> --json`. Keep the primary checkout on `merge_ref`; the loop
-   refuses to land anywhere else.
+   `taskctl project map show <id> --json`. Landing merges in the loop's own
+   `.worktrees/.integration` worktree and advances `merge_ref`; the primary checkout is only
+   fast-forwarded (and only while clean) when it holds that branch, so it need not be kept
+   there. `--landing=checkout` restores a direct merge into the primary checkout, which then
+   must be on `merge_ref`.
 4. Landing order: merge first, then `git worktree remove`, then `git branch -d`. A worktree
    with uncommitted changes is never removed.
 5. `.worktrees/` and `.claude/worktrees/` belong in `.gitignore` and `.dockerignore`; a
@@ -126,12 +129,12 @@ taskctl project map show <id> --json          # read the entry and its refs
 taskctl project map set <id> --local-path <dir> --base-ref <ref> --merge-ref <ref>
 ```
 
-Recommend `base_ref = merge_ref =` the branch the project checkout is on (its integration
-branch). Both are probed in the registered directory; a value that does not resolve is
-`PROJECT_REF_UNRESOLVED`, and `--no-dir` is refused while a rule is declared. A `merge_ref`
-that is not currently checked out is written with a warning — landing will refuse until the
-checkout is on it. If the installed CLI predates these flags, go back to Step 1 and upgrade;
-never hand-edit `projects.json`.
+Recommend `base_ref = merge_ref =` the project's integration branch. Both are probed in the
+registered directory; a value that does not resolve is `PROJECT_REF_UNRESOLVED`, and `--no-dir`
+is refused while a rule is declared. A `merge_ref` the checkout is not on is written unchanged:
+the default `integration` landing advances it by ref and needs no checkout there. If the
+installed CLI predates these flags, go back to Step 1 and upgrade; never hand-edit
+`projects.json`.
 
 ## The instruction entry
 
