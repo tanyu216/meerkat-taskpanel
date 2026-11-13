@@ -68,7 +68,7 @@ step "install.sh --target all --prefix <throwaway home>"
 # service manager, and this throwaway install (and every CI/container run) must not. The
 # bypass is the contract's own — see docs/scheduling.md. The guard's install behaviour is
 # covered by test/install/taskd-guard.test.mjs, with the supervisor faked on PATH.
-MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE=1 bash install.sh --target all --prefix "$THROWAWAY_HOME"
+MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE=1 MEERKAT_TASKPANEL_SUPERVISOR=none bash install.sh --target all --prefix "$THROWAWAY_HOME"
 
 for agent_dir in .claude .codex .agents; do
   target="$THROWAWAY_HOME/$agent_dir/skills/meerkat/SKILL.md"

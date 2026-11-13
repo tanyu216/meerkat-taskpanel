@@ -50,6 +50,16 @@ function configOf(home, agentDir) {
   return existsSync(path) ? readFileSync(path, "utf8") : null;
 }
 
+describe("_wizard_supervisor_default — the menu's prefilled answer", () => {
+  it("is enable when nothing was chosen, and keeps `none` as the explicit opt-out", () => {
+    assert.equal(call('_wizard_supervisor_default ""').out, "enable");
+    assert.equal(call("_wizard_supervisor_default none").out, "none");
+    for (const action of ["enable", "disable", "status"]) {
+      assert.equal(call(`_wizard_supervisor_default ${action}`).out, action);
+    }
+  });
+});
+
 describe("wizard_should_run — the one trigger decision", () => {
   const run = (args) => {
     const result = runShell(
@@ -307,7 +317,16 @@ describe("run_wizard — prefills", () => {
     return spawnSync("bash", ["-c", snippet, "_", ROOT], {
       encoding: "utf8",
       input,
-      env: { ...process.env, HOME: "/home/tester", USER: "tester", LOGNAME: "tester" },
+      env: {
+        ...process.env,
+        HOME: "/home/tester",
+        USER: "tester",
+        LOGNAME: "tester",
+        // The wizard's default action is now `enable`; these unit cases are about the
+        // other answers, so they hold it at "leave it alone" (and skip the scheduler
+        // question, keeping the blank-answer count stable).
+        MEERKAT_TASKPANEL_SUPERVISOR: "none",
+      },
     });
   }
 

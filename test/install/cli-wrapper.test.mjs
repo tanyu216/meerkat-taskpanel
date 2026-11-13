@@ -51,6 +51,9 @@ function run(argv, env = {}) {
       MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
       MEERKAT_TASKPANEL_SKIP_NODE_CHECK: "1",
       MEERKAT_TASKPANEL_SKIP_WEB_BUILD: "1",
+      // The wrapper is not what these cases test; the installer's default would load a
+      // real unit (and the wizard would ask an extra scheduler question).
+      MEERKAT_TASKPANEL_SUPERVISOR: "none",
       ...(kindDir === null ? {} : { MEERKAT_TASKPANEL_CONFIG_DIR: kindDir }),
       ...env,
     },
@@ -69,6 +72,9 @@ function runWithInput(argv, input, env = {}) {
       MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
       MEERKAT_TASKPANEL_SKIP_NODE_CHECK: "1",
       MEERKAT_TASKPANEL_SKIP_WEB_BUILD: "1",
+      // The wrapper is not what these cases test; the installer's default would load a
+      // real unit (and the wizard would ask an extra scheduler question).
+      MEERKAT_TASKPANEL_SUPERVISOR: "none",
       ...(kindDir === null ? {} : { MEERKAT_TASKPANEL_CONFIG_DIR: kindDir }),
       ...env,
     },

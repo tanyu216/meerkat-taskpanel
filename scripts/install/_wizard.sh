@@ -290,9 +290,10 @@ _wizard_default_yes() {
 }
 
 _wizard_supervisor_default() {
+  # The daemon is on by default; `none` is the explicit "leave it alone" choice.
   case "${1:-}" in
-    enable | disable | status) printf '%s' "$1" ;;
-    *) printf 'none' ;;
+    enable | disable | status | none) printf '%s' "$1" ;;
+    *) printf 'enable' ;;
   esac
 }
 
@@ -421,9 +422,12 @@ run_wizard() {
       'enable=enable now — load the daemon and its clocks' \
       'disable=disable now — unload and remove the units' \
       'status=report status — change nothing')" || return 2
-    if [ "$answer" = "none" ]; then SUPERVISOR_FLAG=""; else SUPERVISOR_FLAG="$answer"; fi
+    # `none` is forwarded as-is: install.sh's resolver is what turns it into "write the
+    # units, start nothing". An empty value would mean "no answer" and take the default.
+    SUPERVISOR_FLAG="$answer"
 
-    if [ -n "$SUPERVISOR_FLAG" ]; then
+    # `none` starts nothing, so it has no scheduler to ask about.
+    if [ -n "$SUPERVISOR_FLAG" ] && [ "$SUPERVISOR_FLAG" != "none" ]; then
       printf '\nScheduler for the supervisor\n' >&2
       SCHEDULER_FLAG="$(wizard_menu "${SCHEDULER_FLAG:-${MEERKAT_TASKPANEL_SCHEDULER:-auto}}" \
         'auto=auto-detect (launchd on macOS, systemd on Linux, cron elsewhere)' \

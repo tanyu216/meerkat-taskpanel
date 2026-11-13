@@ -154,7 +154,7 @@ stops at the boundary of the supervisor.
 ([where a worker runs](#where-a-worker-runs),
 [where the supervisor runs](#where-the-supervisor-runs),
 [the agent kinds](#the-three-agent-kinds-how-each-one-is-triggered)); operations
-([enabling](#enabling-the-supervisor-opt-in), [running](#running-the-supervisor),
+([enabling](#the-supervisor-enabled-by-default), [running](#running-the-supervisor),
 [verifying the hook](#verifying-the-generated-hook)); and the policies every deployment
 shares ([claim-unassigned](#the-claim-unassigned-policy),
 [end to end](#the-end-to-end-path)).
@@ -1971,10 +1971,9 @@ cp <prefix>/.meerkat-taskpanel/scheduling/systemd/meerkat-taskpanel-taskd.servic
 systemctl --user enable --now meerkat-taskpanel-taskd.service
 ```
 
-**This is an explicit exception**, and it is the *only* one, to the installer's standing
-rule that it writes a unit and prints the load command but **never starts a daemon for
-you**. It holds **only** for the `taskd` service guard: the supervisor's units are still
-written and left for the operator to load.
+**The `taskd` guard has no switch**: it is loaded on every install and has no prompt. The
+loop supervisor is also enabled by default, but unlike the guard it is controllable —
+`--supervisor=disable` unloads it and `--supervisor=none` leaves its units unloaded.
 
 A **restart is not a start**, and the installer does restart what it would otherwise leave
 running the previous code. When the server target replaced `src/**` (a content digest, not a
@@ -2395,13 +2394,14 @@ decision protocol, the human's console and the role workflows. They are always c
 skills carry.
 
 Installers write per-agent kind units under `<agent-dir>/scheduling/{launchd,systemd,cron}`,
-then **print the load command** — they never enable a daemon or run `crontab` for you. (They
+then **load them** — the default. `--supervisor=none` restores the print-only path (write
+the units and print the load command). (They
 do restart an already-loaded `session`/`subscribe` pair when the installed tree changed; see
 [The taskd guard (keepalive)](#the-taskd-guard-keepalive) for why that is a restart and not a
 start.) A
 reinstall that *rewrites* units the manager already has loaded says so instead of printing
-"nothing is loaded for you": the running job still carries the old definition, and
-`install.sh --supervisor=enable` is the one command that reloads it (see
+"nothing is loaded for you": the running job still carries the old definition. `enable` (the
+default install, or `--supervisor=enable`) is the action that reloads it (see
 [Reloading a changed unit](#reloading-a-changed-unit)):
 
 ```bash
@@ -2463,30 +2463,29 @@ changes neither the pool's lifetime nor what it dispatches.
 This "live-session mode" is not the install's **manual path** described next (units written
 but not loaded); the two words name different things.
 
-That is the **manual** path, and it is all a plain install does. Loading is a separate,
-explicit act: the opt-in switch is [`--supervisor=enable`](#enabling-the-supervisor-opt-in)
-below, and it is the one thing that makes an installer load a unit or run `crontab` for you
-— see the exception stated there.
+That is the **manual** path. The default install no longer stops there: it writes the units
+and runs the per-OS load below. `--supervisor=none` is the explicit way to stop at the
+manual path (write the units, print the load command, load nothing), and
+`--supervisor=disable` unloads what is loaded.
 
-## Enabling the supervisor (opt-in)
+## The supervisor: enabled by default
 
-Everything above describes units the installer **writes and never loads**. The enable
-capability adds one deliberate act on top: `install.sh --supervisor=enable` (alias
-`--enable-supervisor`) performs the per-OS load below. Without it, behaviour is unchanged —
-the manual commands in the section above are still the whole story.
+Everything above describes units; the per-OS load below is the installer's **default** action
+on them. `install.sh --supervisor=none` restores the manual path; `--supervisor=disable`
+unloads, and `--supervisor=status` only reports.
 
-That is the single exception to the rule, stated once and pointed at rather than repeated:
-**an installer never loads a unit or runs `crontab` for you — unless you ask** (it may
-*restart* one that is already running after a code change; see the note on `taskd` above). Asking is
-always explicit (the flag, `MEERKAT_TASKPANEL_SUPERVISOR=enable`, or answering **yes** to
-the one-time TTY question — also asked by the no-options wizard, default **none** — whose
-default is **N**): enabling is never a silent default, and
-a plain `install.sh` still only prints the load command. The flag surface, the TTY question
-and the env var are documented once in
-[`install.md §Enabling the supervisor (opt-in)`](ops/install.md#enabling-the-supervisor-opt-in);
+**The installer loads the loop's units by default, and changes that only on request** (it
+may also *restart* one that is already running after a code change; see the note on `taskd`
+above). The default is deliberate: a ready card with no live supervisor is never claimed, so
+silence at install time produced exactly the outage this daemon exists to prevent. The
+request is explicit when it is not the default (the flag,
+`MEERKAT_TASKPANEL_SUPERVISOR=disable|status|none`, or answering **no** to the one-time TTY
+question — also asked by the no-options wizard, default `enable` — whose default is **Y**).
+The flag surface, the TTY question and the env var are documented once in
+[`install.md §The supervisor: enabled by default`](ops/install.md#the-supervisor-enabled-by-default);
 this section is the per-OS detail, the failure modes, and what an enabled daemon runs.
 
-The switch is `--supervisor=enable|disable|status` with
+The switch is `--supervisor=enable|disable|status|none` with
 `--supervisor-actor-kinds` (one primary kind for `enable`; a narrowing list for
 `disable`/`status`) and
 `--scheduler auto|launchd|systemd|cron` (which mechanism; default `auto`). The defaults are
@@ -2882,7 +2881,7 @@ this boundary: every agent kind gets one — see `docs/ops/install.md`.)
 ## See also
 
 - [`install.md`](ops/install.md) — the installer flags, including `--claim-unassigned` and the
-  opt-in `--supervisor=enable|disable|status`.
+  `--supervisor=enable|disable|status|none` surface (enabled by default).
 - [`../skills/meerkat-director/SKILL.md`](../skills/meerkat-director/SKILL.md) — the decision
   hub; its `references/decision-policy.md` is the shared core and `references/rounds.md` the
   round method this page designs. The skill is supervisor-only: the human console is

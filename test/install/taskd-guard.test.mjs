@@ -45,7 +45,12 @@ import { READY_TIMEOUT_MS, TASKD_LABEL, TASKD_TEMPLATE_FILES, TASKD_UNIT, enable
 import { render } from "../../scripts/install/lib/apply.mjs";
 import { AUTOSTART_TIMEOUT_MS } from "../../src/foundation/constants.mjs";
 
-const { makeTempDir, runInstall, cleanup } = createInstallHarness({ prefix: "meerkat-taskpanel-guard-", installDefaults: {} });
+// The guard's own install path is what this suite exercises, so the taskd bypass stays
+// unset; the loop supervisor must still never reach the real service manager.
+const { makeTempDir, runInstall, cleanup } = createInstallHarness({
+  prefix: "meerkat-taskpanel-guard-",
+  installDefaults: { MEERKAT_TASKPANEL_SUPERVISOR: "none" },
+});
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const TEMPLATES = join(ROOT, "scripts", "install", "templates");

@@ -133,7 +133,7 @@ npx meerkat-taskpanel install --no-server                # agent-kind skills onl
 
 The installer materializes the runtime at `~/.meerkat-taskpanel/` — `src/`, the built `web/dist`, `bin/taskd`, `bin/taskctl`, one `.env`, a per-kind `.env.<actor-kind>` per installed kind, `.data` (the board database), and `loop/` (the supervisor's queue, session records, locks and transcripts). Add `~/.meerkat-taskpanel/bin` to `PATH`, or use the global npm install. `npx` needs the package to be published. `--prefix <home>` relocates the tree, and `--force` / `--dry-run` behave as in the source installer.
 
-Run it in a terminal with **no options** and an interactive wizard asks every setting — install root, install mode (full / skills only / server only), agent kinds, your board name, link-or-copy, the claim/workflow policies and the optional supervisor. `-i` / `--interactive` forces the wizard; `--yes` / `--non-interactive` accepts every default without prompting, which is the form for CI or a pipe. Neither piped input nor `--dry-run` ever prompts.
+Run it in a terminal with **no options** and an interactive wizard asks every setting — install root, install mode (full / skills only / server only), agent kinds, your board name, link-or-copy, the claim/workflow policies and the supervisor (on by default). `-i` / `--interactive` forces the wizard; `--yes` / `--non-interactive` accepts every default without prompting, which is the form for CI or a pipe. Neither piped input nor `--dry-run` ever prompts.
 
 ### From a source checkout
 
@@ -223,10 +223,11 @@ The full design — the clocks, the fire-only cost gate, idempotent wakes, the c
 
 `install.sh` installs the `meerkat-director`, `meerkat-chat`, `setup-meerkat` and role skills on the **primary kind**, and writes every requested kind's launchd, systemd or cron units. An upgrade refreshes a role on the kind that already carries it. They are not distributed through the marketplace.
 
-A plain install only writes the units and prints the load command. It never starts a daemon for you. Loading is a separate, explicit act:
+A plain install writes the units **and loads them**: the supervisor is on by default. `none` writes the units and only prints the load command; `disable` unloads:
 
 ```bash
-install.sh --supervisor=enable     # load the supervisor on the primary kind
+install.sh --supervisor=none       # write the units, print the load command, load nothing
+install.sh --supervisor=enable     # load the supervisor on the primary kind (the default)
 install.sh --supervisor=status     # platform, scan set, role → platform map, what is loaded
 install.sh --supervisor=disable    # unload the supervisor
 ```

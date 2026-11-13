@@ -40,7 +40,7 @@ function runCommon(snippet, { input = "" } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// 0 — the request resolver: flag beats env beats the TTY question (default N)
+// 0 — the request resolver: flag beats env beats the TTY question (default Y)
 // ---------------------------------------------------------------------------
 
 describe("_common.sh: the install-time kind order", () => {
@@ -58,49 +58,60 @@ describe("_common.sh: the install-time kind order", () => {
   });
 });
 
-describe("_common.sh: supervisor_value decides the opt-in", () => {
+describe("_common.sh: supervisor_value decides the action", () => {
   it("returns an explicit action verbatim", () => {
     for (const action of ["enable", "disable", "status"]) {
       assert.equal(runCommon(`supervisor_value ${action} ""`).stdout.trim(), action);
     }
   });
 
-  it("is empty when nothing was asked for — a plain install changes nothing", () => {
-    assert.equal(runCommon('supervisor_value "" ""').stdout.trim(), "");
+  it("defaults to enable when nothing was asked for", () => {
+    // A ready card with no live supervisor is never claimed: that is the failure the
+    // daemon exists to prevent, so a non-interactive install turns it on.
+    assert.equal(runCommon('supervisor_value "" ""').stdout.trim(), "enable");
   });
 
-  it("asks once on a TTY and defaults to **no** — the opposite of the claim question", () => {
-    // Blank, EOF and an explicit `n` all mean "do nothing": the supervisor is a daemon,
-    // so silence must not be taken as consent.
-    for (const input of ["\n", "", "n\n", "no\n", "whatever\n"]) {
-      assert.equal(runCommon('supervisor_value "" 1', { input }).stdout.trim(), "", JSON.stringify(input));
-    }
-    for (const input of ["y\n", "Y\n", "yes\n"]) {
+  it("`none` is the explicit 'leave it alone' action", () => {
+    assert.equal(runCommon('supervisor_value none ""').stdout.trim(), "");
+  });
+
+  it("asks once on a TTY and defaults to **yes**", () => {
+    // Blank and EOF take the default; an explicit `n`/`no` (or any other answer) does not.
+    for (const input of ["\n", "", "y\n", "Y\n", "yes\n"]) {
       assert.equal(runCommon('supervisor_value "" 1', { input }).stdout.trim(), "enable", JSON.stringify(input));
+    }
+    for (const input of ["n\n", "N\n", "no\n", "whatever\n"]) {
+      assert.equal(runCommon('supervisor_value "" 1', { input }).stdout.trim(), "", JSON.stringify(input));
     }
     // The question goes to stderr so a piped stdout stays clean, and it says the default.
     const asked = runCommon('supervisor_value "" 1', { input: "n\n" });
     // (The trailing space is the prompt's own, like the claim question's — a TTY answer
     // is typed at the cursor, not on the next line.)
-    assert.match(asked.stderr, /Enable the supervisor now\? It runs headless in the background \(ping 60s \/ continue 600s\)\. \[y\/N\] $/);
+    assert.match(asked.stderr, /Enable the supervisor now\? It runs headless in the background \(ping 60s \/ continue 600s\)\. \[Y\/n\] $/);
   });
 
   it("rejects an unknown action instead of silently installing the opposite", () => {
     const run = runCommon('supervisor_value maybe ""');
     assert.notEqual(run.status, 0);
-    assert.match(run.stderr, /--supervisor must be enable, disable or status/);
+    assert.match(run.stderr, /--supervisor must be enable, disable, status or none/);
   });
 
   it("apply_supervisor does nothing at all without a request", () => {
+    // The default is resolved before dispatch; an empty per-kind request (non-primary
+    // kind, or `none`) still reaches this function and must stay inert.
     const run = runCommon("apply_supervisor");
     assert.equal(run.status, 0);
     assert.equal(run.stdout, "");
+
+    const none = runCommon("MEERKAT_TASKPANEL_SUPERVISOR=none apply_supervisor");
+    assert.equal(none.status, 0);
+    assert.equal(none.stdout, "");
   });
 
   it("apply_supervisor rejects a bad action or scheduler before reaching the engine", () => {
     const action = runCommon("MEERKAT_TASKPANEL_SUPERVISOR=maybe apply_supervisor");
     assert.notEqual(action.status, 0);
-    assert.match(action.stderr, /MEERKAT_TASKPANEL_SUPERVISOR must be enable, disable or status/);
+    assert.match(action.stderr, /MEERKAT_TASKPANEL_SUPERVISOR must be enable, disable, status or none/);
 
     const scheduler = runCommon("MEERKAT_TASKPANEL_SUPERVISOR=status MEERKAT_TASKPANEL_SCHEDULER=upstart apply_supervisor");
     assert.notEqual(scheduler.status, 0);
@@ -177,7 +188,7 @@ describe("_common.sh: supervisor_actor_kinds_value resolves the action's kinds",
   it("rejects an unknown action", () => {
     const run = resolve("maybe", "", " claude ");
     assert.notEqual(run.status, 0);
-    assert.match(run.stderr, /--supervisor must be enable, disable or status/);
+    assert.match(run.stderr, /--supervisor must be enable, disable, status or none/);
   });
 });
 
@@ -210,7 +221,9 @@ describe("supervisor: the scheduler and the identifiers", () => {
     assert.match(plist, /<string>com\.meerkat-taskpanel\.\{\{AGENT\}\}\.\{\{ACTOR_KIND\}\}\.ping<\/string>/);
   });
 
-  it("the three actions and the three loop agent kinds are the contract's, and openclaw is not one", () => {
+  it("the helper's three actions and the three loop agent kinds are the contract's, and openclaw is not one", () => {
+    // `none` is the installer's "leave it alone" spelling: _common.sh resolves it to an
+    // empty request, so it never reaches the helper.
     assert.deepEqual([...ACTIONS], ["enable", "disable", "status"]);
     assert.deepEqual([...SCHEDULERS], ["auto", "launchd", "systemd", "cron"]);
     assert.deepEqual([...LOOP_KINDS], ["claude", "codex", "pi"]);
@@ -648,7 +661,7 @@ describe("supervisor: the docs and the implementation agree", () => {
   });
 
   it("the enable report the docs print is the one the launchd plan produces", () => {
-    // The doc's example (`docs/ops/install.md` §Enabling the supervisor (opt-in)) is written
+    // The doc's example (`docs/ops/install.md` §The supervisor: enabled by default) is written
     // with `<agent>` as a placeholder; filling it in must give exactly the string the
     // launchd mechanism reports, or the doc is lying about what a user will see.
     const documented = doc("docs/ops/install.md").match(/^supervisor: enabled \(kind=claude, scheduler=launchd, units=(.*)\)$/m);
@@ -683,13 +696,15 @@ describe("supervisor: the docs and the implementation agree", () => {
     assert.match(install, /--supervisor=disable` and `--supervisor=status` cover/);
   });
 
-  it("the opt-in is documented in the install docs, not in the skill", () => {
+  it("the enabled default and the way out are documented in the install docs, not in the skill", () => {
     for (const relative of ["docs/ops/install.md", "docs/scheduling.md"]) {
       assert.doesNotMatch(doc(relative), /Not yet wired/, `${relative} still says the flag is not implemented`);
     }
     const install = doc("docs/ops/install.md");
-    assert.match(install, /--supervisor=enable/, "docs/ops/install.md must name the opt-in");
-    assert.match(install, /disable/, "docs/ops/install.md must name the way back out");
+    assert.match(install, /enabled by default/i, "docs/ops/install.md must state the default");
+    assert.match(install, /--supervisor=enable/, "docs/ops/install.md must name the action");
+    assert.match(install, /--supervisor=disable|`disable`/, "docs/ops/install.md must name the way out");
+    assert.match(install, /--supervisor=none/, "docs/ops/install.md must name 'leave it alone'");
     for (const relative of ["skills/meerkat-director/SKILL.md"]) {
       const text = doc(relative);
       assert.doesNotMatch(text, /install\.sh/, `${relative} must not carry installation instructions`);

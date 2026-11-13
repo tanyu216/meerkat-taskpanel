@@ -133,7 +133,7 @@ npx meerkat-taskpanel install --no-server                # 只装 agent kind 的
 
 安装器会把运行时放到 `~/.meerkat-taskpanel/`：`src/`、构建好的 `web/dist`、`bin/taskd`、`bin/taskctl`、一份 `.env`、每个已安装 kind 一份 `.env.<actor-kind>`、`.data`（看板数据库），以及 `loop/`（supervisor 的队列、会话记录、锁与 transcript）。把 `~/.meerkat-taskpanel/bin` 加入 `PATH`，或使用全局 npm 安装。`npx` 需要包已发布。`--prefix <home>` 可改安装根，`--force` / `--dry-run` 与源码安装一致。
 
-在终端里**不带任何参数**运行，会进入交互向导，逐项询问安装根、安装模式（完整 / 仅 skills / 仅 server）、agent 种类、你在看板上的名字、链接还是复制、认领/工作流策略以及可选的 supervisor。`-i` / `--interactive` 强制进入向导；`--yes` / `--non-interactive` 全部接受默认值、完全不提问，适合 CI 或管道。管道输入与 `--dry-run` 也从不提问。
+在终端里**不带任何参数**运行，会进入交互向导，逐项询问安装根、安装模式（完整 / 仅 skills / 仅 server）、agent 种类、你在看板上的名字、链接还是复制、认领/工作流策略以及 supervisor（默认启用）。`-i` / `--interactive` 强制进入向导；`--yes` / `--non-interactive` 全部接受默认值、完全不提问，适合 CI 或管道。管道输入与 `--dry-run` 也从不提问。
 
 ### 从源码 checkout 安装
 
@@ -223,10 +223,11 @@ worker 的提问由 director 回答：写 agent `note` 并把卡移回 `todo`，
 
 `install.sh` 在**主 kind** 上安装 `meerkat-director`、`meerkat-chat`、`setup-meerkat` 与角色 skill，并写入每个所选 kind 的 launchd、systemd 或 cron 单元。升级时角色会在已承载它的 kind 上刷新。它们不走 marketplace 分发。
 
-普通安装只**写**单元并**打印**加载命令，绝不替你启动守护进程。加载是单独的显式动作：
+普通安装会**写**单元并**加载**它们：supervisor 默认启用。`none` 只写单元、只打印加载命令；`disable` 卸载：
 
 ```bash
-install.sh --supervisor=enable     # 在主 kind 上加载 supervisor
+install.sh --supervisor=none       # 只写单元、打印加载命令，不加载
+install.sh --supervisor=enable     # 在主 kind 上加载 supervisor（默认行为）
 install.sh --supervisor=status     # 平台、扫描集、role → 平台映射、加载状态
 install.sh --supervisor=disable    # 卸载 supervisor
 ```

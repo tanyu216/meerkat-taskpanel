@@ -29,7 +29,12 @@ import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 import { SCHEDULER_DEFAULT_PATH, unitPath } from "../../scripts/install/lib/unit-path.mjs";
 
-const { makeTempDir, runInstall, cleanup } = createInstallHarness({ prefix: "meerkat-taskpanel-unitpath-", installDefaults: {} });
+// This suite asserts the rendered unit paths; the supervisor's default enable would ask
+// the real service manager, so it is held at the explicit "write, don't load" action.
+const { makeTempDir, runInstall, cleanup } = createInstallHarness({
+  prefix: "meerkat-taskpanel-unitpath-",
+  installDefaults: { MEERKAT_TASKPANEL_SUPERVISOR: "none" },
+});
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const HELPER = join(ROOT, "scripts", "install", "lib", "unit-path.mjs");

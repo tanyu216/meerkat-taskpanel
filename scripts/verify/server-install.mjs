@@ -31,6 +31,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const BASE_ENV = {
   ...scrubEnv(),
   MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
+  // The installer enables the supervisor by default; this harness must not touch the
+  // machine's service manager.
+  MEERKAT_TASKPANEL_SUPERVISOR: "none",
   MEERKAT_TASKPANEL_SKIP_WEB_BUILD: "1",
   MEERKAT_TASKPANEL_SKIP_NODE_CHECK: "1",
 };

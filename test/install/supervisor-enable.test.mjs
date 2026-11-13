@@ -1,13 +1,13 @@
 /**
- * The supervisor's **opt-in enable / disable / status** surface (T-20261013-214703-3).
+ * The supervisor's **enable / disable / status / none** surface (T-20261013-214703-3).
  *
- * A plain install writes the loop's scheduling units and *prints* the load command
- * (`test/install/scheduling-units.test.mjs`). This file is about the one deliberate
- * exception the contract fixes in `docs/scheduling.md` §"Enabling the supervisor
- * (opt-in)": `install.sh --supervisor=enable|disable|status` (+ aliases,
- * `--supervisor-actor-kinds`, `--scheduler`, `MEERKAT_TASKPANEL_SUPERVISOR`) really does run
- * `launchctl` / `systemctl` / `crontab` — and is idempotent, per-agent-kind selectable, and
- * silent (no load at all) unless asked.
+ * The installer writes the loop's scheduling units and **enables them by default**
+ * (`test/install/scheduling-units.test.mjs` covers the units themselves). This file is
+ * about the action the contract fixes in `docs/scheduling.md` §"The supervisor: enabled
+ * by default": `install.sh --supervisor=enable|disable|status|none` (+ aliases,
+ * `--supervisor-actor-kinds`, `--scheduler`, `MEERKAT_TASKPANEL_SUPERVISOR`) really does
+ * run `launchctl` / `systemctl` / `crontab` — and is idempotent, per-agent-kind
+ * selectable, and `none` restores the old write-and-print behaviour.
  *
  * The service manager is **faked on PATH** — `launchctl`, `systemctl`, `crontab` and
  * `loginctl` — the way `taskd-guard.test.mjs` fakes the guard's, so a test run never
@@ -237,7 +237,7 @@ describe("install.sh: the supervisor flag surface", () => {
     const run = runInstall(["--target", "claude", "--prefix", home, "--supervisor=maybe"], installEnv(home, manager));
 
     assert.equal(run.status, 2);
-    assert.match(run.stderr, /--supervisor must be enable, disable or status/);
+    assert.match(run.stderr, /--supervisor must be enable, disable, status or none/);
     assert.equal(existsSync(join(home, ".claude")), false, "a usage error must not install anything");
   });
 
@@ -291,10 +291,30 @@ describe("install.sh: the supervisor flag surface", () => {
     assert.match(scheduler.stderr, /invalid --scheduler: upstart/);
   });
 
-  it("a plain install never asks a service manager — it only prints the load command", () => {
+  it("a plain install enables the supervisor — the default", () => {
     const home = makeTempDir();
     const manager = fakeManager();
-    const run = runInstall(["--target", "claude", "--agent-name", "alice", "--prefix", home], installEnv(home, manager));
+    const run = runInstall(
+      ["--target", "claude", "--agent-name", "alice", "--prefix", home, "--scheduler", "launchd"],
+      installEnv(home, manager),
+    );
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(
+      run.stdout,
+      enabledLine("claude", "launchd", "com.meerkat-taskpanel.alice.claude.session,.ping,.continue,.subscribe"),
+    );
+    assert.doesNotMatch(run.stdout, /nothing is loaded for you/);
+    assert.equal(loads(manager).length, 4, "the four loop units are loaded");
+  });
+
+  it("--supervisor=none keeps the plain install: write the units, print the load command", () => {
+    const home = makeTempDir();
+    const manager = fakeManager();
+    const run = runInstall(
+      ["--target", "claude", "--agent-name", "alice", "--prefix", home, "--supervisor=none"],
+      installEnv(home, manager),
+    );
 
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /to start the supervisor, load one of these \(nothing is loaded for you\):/);
@@ -312,14 +332,15 @@ describe("install.sh: the supervisor flag surface", () => {
     const env = installEnv(home, manager, { MEERKAT_TASKPANEL_SCHEDULER: "launchd" });
     const first = runInstall(["--target", "claude", "--agent-name", "alice", "--prefix", home], env);
     assert.equal(first.status, 0, first.stderr);
-    assert.deepEqual(calls(manager), [], "the first install asks no service manager");
+    assert.equal(loads(manager).length, 4, "the default install loads the loop units");
 
-    // A live supervisor: both long-lived unit kinds are loaded.
+    // A live supervisor: all four unit kinds are loaded by the first install, and the
+    // restart targets the long-lived pair. The enable that follows the restart is
+    // idempotent, so it bootstraps nothing and `loads()` below stays empty.
     const uid = process.getuid();
     const jobs = ["session", "subscribe"].map(
       (unit) => `gui/${uid}/com.meerkat-taskpanel.alice.claude.${unit}`,
     );
-    writeFileSync(env.FAKE_LAUNCHD_STATE, `${jobs.join("\n")}\n`);
     writeFileSync(manager.log, "");
 
     const changed = runInstall(
@@ -343,11 +364,13 @@ describe("install.sh: the supervisor flag surface", () => {
     const manager = fakeManager();
     // Pinned for the same reason as the case above: the verdict is launchd's.
     const env = installEnv(home, manager, { MEERKAT_TASKPANEL_SCHEDULER: "launchd" });
-    runInstall(["--target", "claude", "--agent-name", "alice", "--prefix", home], env);
+    // `none`: the case is about a tree change with *nothing* loaded, so the default
+    // enable must not be allowed to load the units first.
+    runInstall(["--target", "claude", "--agent-name", "alice", "--prefix", home, "--supervisor=none"], env);
     writeFileSync(manager.log, "");
 
     const changed = runInstall(
-      ["--target", "claude", "--agent-name", "alice", "--prefix", home],
+      ["--target", "claude", "--agent-name", "alice", "--prefix", home, "--supervisor=none"],
       { ...env, MEERKAT_TASKPANEL_RUNTIME_CHANGED: "1" },
     );
 
@@ -1008,12 +1031,18 @@ describe("install.sh: --dry-run and per-agent-kind selection", () => {
 // 9 — a rewrite over units a service manager already has loaded
 // ---------------------------------------------------------------------------
 
-describe("install.sh: a plain reinstall tells the truth about loaded units", () => {
+describe("install.sh: a reinstall that leaves the daemon alone tells the truth about loaded units", () => {
   const LABELS = ["session", "ping", "continue", "subscribe"].map(
     (unit) => `com.meerkat-taskpanel.Worker.claude.${unit}`,
   );
+  // `none` is what reaches the stale-report path: the default enable reloads a drifted
+  // definition itself, so the cases below must opt out of it to test the warning.
   const plain = (home, extra = {}) =>
-    installEnv(home, extra.manager, { MEERKAT_TASKPANEL_SCHEDULER: "launchd", ...extra.env });
+    installEnv(home, extra.manager, {
+      MEERKAT_TASKPANEL_SCHEDULER: "launchd",
+      MEERKAT_TASKPANEL_SUPERVISOR: "none",
+      ...extra.env,
+    });
 
   /** Pretend the service manager has these launchd jobs loaded (no args: probe only). */
   const seedLoaded = (manager) => {
