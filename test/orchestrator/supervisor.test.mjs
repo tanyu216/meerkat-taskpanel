@@ -3048,13 +3048,12 @@ describe("the ping is the pool's single kill authority", () => {
 // ---------------------------------------------------------------------------
 
 describe("the resident session pool surface", () => {
-  // Pin the config root: `parseArgs` reads this env object, not `process.env`, and an
-  // unpinned root is the checkout, whose `.env.<kind>` would supply the defaults this
-  // block asserts (and the retired keys it expects to reject).
-  const ENV = {
-    HOME: "/home/alice",
-    MEERKAT_TASKPANEL_CONFIG_DIR: "/nonexistent/meerkat-config",
-  };
+  // Pin the config root to an empty directory: `parseArgs` reads this env object, not
+  // `process.env`, and an unpinned root is the checkout, whose `.env.<kind>` would
+  // supply the defaults this block asserts (and the retired keys it expects to reject).
+  const configDir = mkdtempSync(join(tmpdir(), "tp-session-pool-config-"));
+  const ENV = { HOME: "/home/alice", MEERKAT_TASKPANEL_CONFIG_DIR: configDir };
+  after(() => rmSync(configDir, { recursive: true, force: true }));
 
   it("selects session mode, and refuses a one-shot selector beside it", () => {
     const opts = parseArgs(["--actor-kind", "claude", "--session"], ENV);
