@@ -35,7 +35,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -629,6 +629,14 @@ export function definitionDrift(plistPath, printOutput) {
 export function launchdMechanism({ paths, uid, run }) {
   const domain = `gui/${uid}`;
   const jobId = (unit) => `${domain}/${unit.label}`;
+  // `launchctl bootstrap` loads a job into the **current login session** only: launchd
+  // re-reads `~/Library/LaunchAgents` at login and knows nothing about a plist that was
+  // bootstrapped from the agent directory. Without this copy the loop is gone after the
+  // next reboot (the outage this fixes), so every enabled unit is registered there too,
+  // named by Label (one supervisor per machine; the file name must not collide across
+  // kinds). `disable` removes what it registered.
+  const launchAgentsDir = join(homedir(), "Library", "LaunchAgents");
+  const loginPlist = (unit) => join(launchAgentsDir, `${unit.label}.plist`);
 
   /**
    * Boot out a set of jobs. `Could not find service` (and a machine with no
@@ -681,7 +689,13 @@ export function launchdMechanism({ paths, uid, run }) {
     unitsReport: `${supervisorBase(paths.agent, paths.actorKind)}.session,.ping,.continue,.subscribe`,
 
     plan() {
-      return paths.launchd.map((unit) => `launchctl bootstrap ${domain} ${unit.plist}`);
+      return [
+        `mkdir -p ${launchAgentsDir}`,
+        ...paths.launchd.flatMap((unit) => [
+          `cp ${unit.plist} ${loginPlist(unit)}`,
+          `launchctl bootstrap ${domain} ${unit.plist}`,
+        ]),
+      ];
     },
 
     probe() {
@@ -692,6 +706,15 @@ export function launchdMechanism({ paths, uid, run }) {
       let allAlready = true;
       const reloaded = [];
       const uncompared = [];
+      // The login registration comes first: it is what makes the enable survive a
+      // reboot, and it is refreshed even when the job is already loaded so a rewritten
+      // unit does not leave a stale copy behind for the next login.
+      try {
+        mkdirSync(launchAgentsDir, { recursive: true });
+        for (const unit of paths.launchd) copyFileSync(unit.plist, loginPlist(unit));
+      } catch (err) {
+        return { ok: false, reason: `could not register the units for login: ${err.message}` };
+      }
       for (const unit of paths.launchd) {
         const printed = runStep({ command: "launchctl", args: ["print", jobId(unit)] }, run);
         if (printed.ok) {
@@ -745,7 +768,12 @@ export function launchdMechanism({ paths, uid, run }) {
     },
 
     disable() {
-      return takeDown(paths.launchd);
+      const outcome = takeDown(paths.launchd);
+      if (!outcome.ok) return outcome;
+      // The login registration is part of the enabled state: a job that is not loaded
+      // now would otherwise come back at the next login.
+      for (const unit of paths.launchd) rmSync(loginPlist(unit), { force: true });
+      return outcome;
     },
 
     /**

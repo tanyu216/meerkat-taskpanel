@@ -337,6 +337,7 @@ claimable.
 | role skills | `<agent-dir>/skills/<role>/` for every discovered role (the standard five are jobs, linus, turing, reviewer, worker) | each role's workflow, `role.json` and references. The list is data (`scripts/install/lib/role-skills.mjs`), not a hard-coded set. Always **copied**; where a role is installed is the platform that runs it |
 | loop state | `<config root>/loop/` | the loop's runtime state — queue, ledger, locks, `sessions.state.json`, worker transcripts, `continue.state.json` (see [`scheduling.md §The loop's state directory`](../scheduling.md#the-loops-state-directory)) |
 | launchd | `<agent-dir>/scheduling/launchd/com.meerkat-taskpanel.{session,ping,continue,subscribe}.plist` | `KeepAlive` for the resident pool and the event subscriber; `StartInterval` 60 / 600 for the two clocks |
+| launchd login copy | `~/Library/LaunchAgents/<Label>.plist` (e.g. `com.meerkat-taskpanel.Worker.claude.session.plist`) | the same four units, named by Label, so launchd loads them at the next login. `launchctl bootstrap` is session-scoped; `--supervisor=disable` removes these copies |
 | systemd | `<agent-dir>/scheduling/systemd/meerkat-taskpanel-{session,ping,continue,subscribe}.{service,timer}` | `Type=simple` + `Restart=always` for the pool and subscriber; 60s / 600s timers for the clocks |
 | cron | `<agent-dir>/scheduling/cron/meerkat-taskpanel.cron` | `* * * * *` ping, `*/10 * * * *` continue — **no pool**: no worker dispatch |
 
@@ -358,13 +359,17 @@ See [`scheduling.md` §What the loop's units run with](../scheduling.md#what-the
 
 `<agent-dir>` is `~/.claude`, `~/.codex` or `~/.agents`.
 
-**Load one of them to start the supervisor** — this is the **manual** path, and a plain
-install stops here (nothing is loaded for you):
+**Load one of them to start the supervisor** — the installer does this by default; the
+commands below are the manual path, which `--supervisor=none` restores:
 
 ```bash
-# macOS
-launchctl load ~/.claude/scheduling/launchd/com.meerkat-taskpanel.session.plist  # the resident pool
-launchctl load ~/.claude/scheduling/launchd/com.meerkat-taskpanel.ping.plist    # and .continue.plist + .subscribe.plist
+# macOS — register for the next login, then load into this session
+mkdir -p ~/Library/LaunchAgents
+for u in session ping continue subscribe; do
+  cp ~/.claude/scheduling/launchd/com.meerkat-taskpanel.$u.plist \
+     ~/Library/LaunchAgents/com.meerkat-taskpanel.<agent>.claude.$u.plist
+  launchctl bootstrap gui/$(id -u) ~/.claude/scheduling/launchd/com.meerkat-taskpanel.$u.plist
+done
 # Linux (user units)
 mkdir -p ~/.config/systemd/user && cp ~/.claude/scheduling/systemd/* ~/.config/systemd/user/
 systemctl --user enable --now meerkat-taskpanel-session.service meerkat-taskpanel-ping.timer meerkat-taskpanel-continue.timer meerkat-taskpanel-subscribe.service
@@ -542,6 +547,7 @@ supervisor is also enabled by default, but unlike the guard it is controllable �
 ```text
 <prefix>/.meerkat-taskpanel/scheduling/launchd/com.meerkat-taskpanel.taskd.plist
 <prefix>/.meerkat-taskpanel/scheduling/systemd/meerkat-taskpanel-taskd.service
+~/Library/LaunchAgents/com.meerkat-taskpanel.taskd.plist   # macOS: the login registration
 ```
 
 `<prefix>` is `--prefix` (default `$HOME`). There is **one guard per machine** — and
@@ -553,7 +559,10 @@ no agent or actor-kind segment, and which board it serves is chosen at install t
 separate flag:
 
 ```bash
-# macOS
+# macOS — register for the next login, then load into this session
+mkdir -p ~/Library/LaunchAgents
+cp <prefix>/.meerkat-taskpanel/scheduling/launchd/com.meerkat-taskpanel.taskd.plist \
+   ~/Library/LaunchAgents/com.meerkat-taskpanel.taskd.plist
 launchctl bootstrap gui/$UID <prefix>/.meerkat-taskpanel/scheduling/launchd/com.meerkat-taskpanel.taskd.plist
 # Linux (user unit)
 mkdir -p ~/.config/systemd/user
@@ -630,6 +639,7 @@ plain `kill` is not enough — use the supervisor's own stop:
 # macOS
 launchctl bootout gui/$UID/com.meerkat-taskpanel.taskd
 rm <prefix>/.meerkat-taskpanel/scheduling/launchd/com.meerkat-taskpanel.taskd.plist
+rm ~/Library/LaunchAgents/com.meerkat-taskpanel.taskd.plist
 # Linux
 systemctl --user disable --now meerkat-taskpanel-taskd.service
 rm ~/.config/systemd/user/meerkat-taskpanel-taskd.service

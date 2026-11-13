@@ -676,7 +676,15 @@ describe("supervisor: the docs and the implementation agree", () => {
   it("the per-OS commands the docs give are the ones the plans run", () => {
     const scheduling = doc("docs/scheduling.md");
     assert.ok(scheduling.includes("launchctl bootstrap gui/$(id -u)"), "launchd bootstrap");
-    assert.ok(scheduling.includes("launchctl bootout gui/$(id -u)/com.meerkat-taskpanel.<agent>.claude.ping"), "launchd bootout");
+    assert.ok(
+      scheduling.includes("~/Library/LaunchAgents/com.meerkat-taskpanel.<agent>.claude.$u.plist"),
+      "the login registration is the other half of enabling",
+    );
+    assert.ok(scheduling.includes("launchctl bootout gui/$(id -u)/com.meerkat-taskpanel.<agent>.claude.$u"), "launchd bootout");
+    assert.ok(
+      scheduling.includes("launchd re-reads `~/Library/LaunchAgents` at the next login"),
+      "the persistence story",
+    );
     assert.ok(
       scheduling.includes("systemctl --user enable --now meerkat-taskpanel-session.service meerkat-taskpanel-ping.timer meerkat-taskpanel-continue.timer meerkat-taskpanel-subscribe.service"),
       "systemd enable",

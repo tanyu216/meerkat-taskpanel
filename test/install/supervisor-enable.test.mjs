@@ -444,6 +444,44 @@ describe("install.sh: enable — launchd", () => {
     assert.equal(existsSync(manager.launchdState), true, "the job is live");
   });
 
+  it("registers every unit in ~/Library/LaunchAgents so the next login loads them", () => {
+    const home = makeTempDir();
+    const manager = fakeManager();
+    const run = runInstall(
+      ["--target", "claude", "--agent-name", "alice", "--prefix", home, "--supervisor=enable", "--scheduler=launchd"],
+      installEnv(home, manager),
+    );
+    assert.equal(run.status, 0, run.stderr);
+
+    const scheduling = join(home, ".claude", "scheduling", "launchd");
+    const launchAgents = join(home, "Library", "LaunchAgents");
+    for (const kind of ["session", "ping", "continue", "subscribe"]) {
+      const label = `com.meerkat-taskpanel.alice.claude.${kind}`;
+      const copy = join(launchAgents, `${label}.plist`);
+      assert.ok(existsSync(copy), `${label} must be registered for login`);
+      assert.equal(
+        readFileSync(copy, "utf8"),
+        readFileSync(join(scheduling, `com.meerkat-taskpanel.${kind}.plist`), "utf8"),
+        "the login copy is the unit that was written",
+      );
+    }
+  });
+
+  it("refreshes the login copy, and removes it on disable", () => {
+    const home = makeTempDir();
+    const manager = fakeManager();
+    const args = ["--target", "claude", "--agent-name", "alice", "--prefix", home, "--scheduler=launchd"];
+    const copy = join(home, "Library", "LaunchAgents", "com.meerkat-taskpanel.alice.claude.session.plist");
+
+    assert.equal(runInstall([...args, "--supervisor=enable"], installEnv(home, manager)).status, 0);
+    writeFileSync(copy, "stale\n");
+    assert.equal(runInstall([...args, "--supervisor=enable"], installEnv(home, manager)).status, 0);
+    assert.doesNotMatch(readFileSync(copy, "utf8"), /^stale$/m, "a re-enable refreshes the login copy");
+
+    assert.equal(runInstall([...args, "--supervisor=disable"], installEnv(home, manager)).status, 0);
+    assert.equal(existsSync(copy), false, "disable removes the login registration");
+  });
+
   it("is idempotent: a second enable loads nothing again", () => {
     const home = makeTempDir();
     const manager = fakeManager();

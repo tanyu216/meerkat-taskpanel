@@ -161,7 +161,8 @@ function templatesRoot() {
  * one running this file (`process.execPath`), so the unit runs the same node the
  * install did and never has to look one up on the user's `PATH`.
  *
- * @param {{prefix?: string, repoRoot?: string, env?: NodeJS.ProcessEnv, node?: string}} [options]
+ * @param {{prefix?: string, repoRoot?: string, env?: NodeJS.ProcessEnv, node?: string,
+ *          home?: string}} [options]
  */
 export function guardPaths(options = {}) {
   const prefix = resolve(options.prefix ?? homedir());
@@ -188,6 +189,11 @@ export function guardPaths(options = {}) {
     logFile: join(dataDir, LOGS_DIRNAME, LOG_FILENAME),
     launchdUnit: join(prefix, ".meerkat-taskpanel", "scheduling", "launchd", `${TASKD_LABEL}.plist`),
     systemdUnit: join(prefix, ".meerkat-taskpanel", "scheduling", "systemd", TASKD_UNIT),
+    // launchd re-reads this directory at login; a `bootstrap` alone is session-scoped.
+    // The guard is one per machine, so its Label-named file is the stable registration.
+    // `home` is the **user's** home (the installer's `--prefix` may be elsewhere): launchd
+    // never reads a LaunchAgents directory under an install prefix.
+    launchAgentUnit: join(options.home ?? homedir(), "Library", "LaunchAgents", `${TASKD_LABEL}.plist`),
     pointerFile: resolveRuntimePointerPath({ env }),
   };
 }
@@ -373,7 +379,7 @@ export function systemdUserDir(env = process.env, home = homedir()) {
  * against `docs/scheduling.md`, and testable on either platform.
  *
  * @param {{platform: string, uid?: number|null, home?: string, env?: NodeJS.ProcessEnv,
- *          launchdUnit: string, systemdUnit: string}} options
+ *          launchdUnit: string, launchAgentUnit?: string, systemdUnit: string}} options
  * @returns {{manager: string, commands: Array<{command: string, args: string[]}>,
  *            fallback?: {command: string, args: string[]},
  *            loadedProbe: {command: string, args: string[]},
@@ -398,7 +404,11 @@ export function enablePlan(options) {
       // Re-run the loaded job as-is. `kickstart -k` deliberately does not re-read
       // the plist; only the code under the unit changed, so that is the right tool.
       restart: { command: "launchctl", args: ["kickstart", "-k", job] },
-      stop: [`launchctl bootout ${job}`, `rm ${launchdUnit}`],
+      stop: [
+        `launchctl bootout ${job}`,
+        `rm ${launchdUnit}`,
+        ...(options.launchAgentUnit ? [`rm ${options.launchAgentUnit}`] : []),
+      ],
     };
   }
 
@@ -517,6 +527,7 @@ export async function installGuard(options = {}) {
     home,
     env,
     launchdUnit: paths.launchdUnit,
+    launchAgentUnit: paths.launchAgentUnit,
     systemdUnit: paths.systemdUnit,
   });
 
@@ -550,6 +561,22 @@ export async function installGuard(options = {}) {
   // (T-20261014-063205 §2.2). Hence the order: probe, identify the board, then write.
   const already = runStep(plan.loadedProbe, run);
   if (already.ok) report.pid = waitForPid(plan, run, pidWaitMs);
+
+  // `bootstrap` is session-scoped: launchd re-reads `~/Library/LaunchAgents` at login and
+  // would not know this unit otherwise. Register it before the load (which may be skipped
+  // below because a board is already serving) so the next login starts the guard. A guard
+  // that is already loaded is only refreshed after the occupied check, so a second board's
+  // install can never re-point the machine's one registration.
+  const registerLoginUnit = () => {
+    if (platform !== "darwin") return;
+    try {
+      mkdirSync(dirname(paths.launchAgentUnit), { recursive: true });
+      copyFileSync(paths.launchdUnit, paths.launchAgentUnit);
+    } catch (err) {
+      log(`taskd guard: could not register ${paths.launchAgentUnit} for login (${err.message})`);
+    }
+  };
+  if (!already.ok) registerLoginUnit();
 
   // A board that is **already answering** owns the address this unit would bind. Loading
   // the guard then does not create a keepalive — it starts a second server on an occupied
@@ -595,6 +622,10 @@ export async function installGuard(options = {}) {
     log(`taskd guard: this machine runs one guarded board — re-run with --force to point it at ${boardLabel(mine)}`);
     return report;
   }
+
+  // A loaded guard that serves this board keeps (or gets) the login registration too;
+  // the occupied check above has already ruled out another board's guard.
+  if (already.ok) registerLoginUnit();
 
   // systemd only reads its own user unit directory, so the unit is copied there
   // before it can be enabled — the same two steps docs/scheduling.md prints.
