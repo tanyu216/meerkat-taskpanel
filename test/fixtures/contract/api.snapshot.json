@@ -2140,6 +2140,19 @@
     },
     {
       "fields": {
+        "note": "string",
+        "original_ref": "string",
+        "reason": "string",
+        "retry": "number",
+        "review_ref": "string",
+        "review_status": "string",
+        "round": "number",
+        "type": "string"
+      },
+      "shape": "workflow_plan.action_reopen"
+    },
+    {
+      "fields": {
         "original": "string",
         "review": "string",
         "type": "string"

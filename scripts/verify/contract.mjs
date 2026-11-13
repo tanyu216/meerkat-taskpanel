@@ -546,6 +546,27 @@ export function collectWire() {
       }).actions[0],
     ),
   });
+  out.push({
+    shape: "workflow_plan.action_reopen",
+    fields: fieldTypes(
+      workflowToWire({
+        actions: [
+          {
+            type: "reopen_review",
+            reviewStatus: "in_review",
+            reviewRef: "T-2",
+            originalRef: "T-1",
+            round: 1,
+            retry: 1,
+            reason: "evidence_missing",
+            // The planner's gap line; the field is why this probe exists — the
+            // `approve` action `workflow_plan.action` reflects never carries it.
+            note: "Verdict could not be applied (evidence_missing); re-dispatching for review attempt 1 of 2.\nAcceptance items whose \"met\" cites no evidence anchor: \"npm run check\".",
+          },
+        ],
+      }).actions[0],
+    ),
+  });
   out.push({ shape: "workflow_plan.alert", fields: fieldTypes(workflow.alerts[0]) });
   out.push({ shape: "workflow_plan.change", fields: fieldTypes(workflow.changes[0]) });
   out.push({ shape: "workflow_plan.summary", fields: fieldTypes(workflow.summary) });
