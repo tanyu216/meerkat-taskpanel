@@ -604,6 +604,11 @@ describe("planReviewOutcomes", () => {
     assert.deepEqual(missing.actions.map((action) => action.type), ["reopen_review"]);
     assert.equal(missing.alerts[0].type, "verdict_incomplete");
     assert.equal(missing.alerts[0].reason, "rollup_unverified");
+    assert.match(
+      missing.actions[0].note,
+      /no current-round rollup report; it must list every child: "T-9"/,
+      "the re-dispatch names the child no rollup covers",
+    );
 
     const stale = planReviewOutcomes({
       tasks: [epic, child, review],
@@ -614,6 +619,11 @@ describe("planReviewOutcomes", () => {
     assert.deepEqual(stale.actions.map((action) => action.type), ["reopen_review"]);
     assert.equal(stale.alerts[0].reason, "rollup_stale");
     assert.deepEqual(stale.alerts[0].missingChildren, ["T-9"]);
+    assert.match(
+      stale.actions[0].note,
+      /Children the rollup does not list: "T-9"/,
+      "the re-dispatch names the child the stale rollup omits",
+    );
 
     // A duplicate-only gap (the child is listed twice, the first line resolves)
     // must reach the reviewer's re-dispatch note, not just the alert.
@@ -657,6 +667,54 @@ describe("planReviewOutcomes", () => {
       config: CONFIG,
     });
     assert.deepEqual(ok.actions.map((action) => action.type), ["approve"]);
+  });
+
+  it("names the child whose rollup line cites no resolving anchor", () => {
+    const epic = card({ kind: "epic", identifier: "E-1" });
+    const child = card({ identifier: "T-9", status: "done", parent_id: "id-E-1" });
+    const review = reviewCard({ meta: { review_of: "E-1", flow: "B", review_round: 1 } });
+    const result = planReviewOutcomes({
+      tasks: [epic, child, review],
+      verdicts: { "T-2": approve },
+      reportsByRef: {
+        "E-1": {
+          is_rollup: true,
+          acceptance: [{ text: "child done", status: "met", ref: "T-9" }],
+          evidence: [{ kind: "commit", sha: "abc1234" }],
+        },
+      },
+      config: CONFIG,
+    });
+    assert.deepEqual(result.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(result.actions[0].reason, "rollup_stale");
+    assert.match(result.actions[0].note, /cites no resolving anchor: "T-9 \(no anchor\)"/);
+  });
+
+  it("parks the epic and names the rollup gap when the retries run out", () => {
+    const epic = card({ kind: "epic", identifier: "E-1" });
+    const child = card({ identifier: "T-9", status: "done", parent_id: "id-E-1" });
+    const review = reviewCard({
+      meta: { review_of: "E-1", flow: "B", review_round: 1, review_retry: "2" },
+    });
+
+    for (const [reportsByRef, reason] of [
+      [{}, "rollup_unverified"],
+      [{ "E-1": { is_rollup: true, acceptance: [] } }, "rollup_stale"],
+    ]) {
+      const result = planReviewOutcomes({
+        tasks: [epic, child, review],
+        verdicts: { "T-2": approve },
+        reportsByRef,
+        config: CONFIG,
+      });
+      assert.deepEqual(result.actions.map((action) => action.type), ["hold_card"]);
+      assert.equal(result.actions[0].code, "review_reopen_exhausted");
+      assert.match(
+        result.actions[0].question,
+        /"T-9"/,
+        `${reason}: the human's question names the child the rollup misses`,
+      );
+    }
   });
 
   it("rejects a task through in_review → in_progress → todo, carrying the findings", () => {
