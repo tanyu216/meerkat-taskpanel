@@ -625,6 +625,35 @@ describe("planReviewOutcomes", () => {
       "the re-dispatch names the child the stale rollup omits",
     );
 
+    // A duplicate-only gap (the child is listed twice, the first line resolves)
+    // must reach the reviewer's re-dispatch note, not just the alert.
+    const duplicateLine = {
+      text: "child done",
+      status: "met",
+      note: "evidence[1]",
+      ref: "T-9",
+    };
+    const duplicated = planReviewOutcomes({
+      tasks: [epic, child, review],
+      verdicts: { "T-2": approve },
+      reportsByRef: {
+        "E-1": {
+          is_rollup: true,
+          acceptance: [duplicateLine, { ...duplicateLine }],
+          evidence: [{ kind: "commit", sha: "abc1234" }],
+        },
+      },
+      config: CONFIG,
+    });
+    assert.deepEqual(duplicated.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(duplicated.alerts[0].reason, "rollup_stale");
+    assert.deepEqual(duplicated.alerts[0].duplicates, ["T-9"]);
+    assert.match(
+      duplicated.actions[0].note,
+      /"T-9"/,
+      "the re-dispatch note names the duplicated child",
+    );
+
     const ok = planReviewOutcomes({
       tasks: [epic, child, review],
       verdicts: { "T-2": approve },
@@ -890,6 +919,33 @@ describe("planReviewOutcomes", () => {
     assert.ok(
       result.actions[0].question.includes('"b"'),
       "the human's question names the acceptance item the verdict never covered",
+    );
+  });
+
+  it("parks an epic and names the duplicated child when the rollup gap outlives the bound", () => {
+    const epic = card({ kind: "epic", identifier: "E-1" });
+    const child = card({ identifier: "T-9", status: "done", parent_id: "id-E-1" });
+    const review = reviewCard({
+      meta: { review_of: "E-1", flow: "B", review_round: 1, review_retry: "2" },
+    });
+    const duplicateLine = { text: "child done", status: "met", note: "evidence[1]", ref: "T-9" };
+    const result = planReviewOutcomes({
+      tasks: [epic, child, review],
+      verdicts: { "T-2": approve },
+      reportsByRef: {
+        "E-1": {
+          is_rollup: true,
+          acceptance: [duplicateLine, { ...duplicateLine }],
+          evidence: [{ kind: "commit", sha: "abc1234" }],
+        },
+      },
+      config: CONFIG,
+    });
+    assert.deepEqual(result.actions.map((action) => action.type), ["hold_card"]);
+    assert.equal(result.actions[0].code, "review_reopen_exhausted");
+    assert.ok(
+      result.actions[0].question.includes('"T-9"'),
+      "the human's question names the duplicated child",
     );
   });
 

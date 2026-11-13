@@ -94,8 +94,9 @@ function quoteItems(items) {
  * the two surfaces cannot say different things about the same gap.
  *
  * @param {{missing?: string[], blocking?: string[], unsupported?: string[],
- *   missingChildren?: string[], unexpectedChildren?: string[], statusMismatches?: object[],
- *   uncitedChildren?: {ref: string, reason: string}[], reason?: string}} [detail]
+ *   missingChildren?: string[], unexpectedChildren?: string[], duplicates?: string[],
+ *   statusMismatches?: object[], uncitedChildren?: {ref: string, reason: string}[],
+ *   reason?: string}} [detail]
  * @returns {string[]}
  */
 function gapLines({
@@ -104,6 +105,7 @@ function gapLines({
   unsupported = [],
   missingChildren = [],
   unexpectedChildren = [],
+  duplicates = [],
   statusMismatches = [],
   uncitedChildren = [],
   reason = "",
@@ -148,6 +150,9 @@ function gapLines({
         ),
       )}.`,
     );
+  }
+  if (duplicates.length > 0) {
+    lines.push(`Rollup entries that name the same child more than once: ${quoteItems(duplicates)}.`);
   }
   if (reason === "no_command_evidence") {
     lines.push("The report's evidence cites no command; run at least one command and cite it.");
@@ -679,6 +684,7 @@ function epicRollupIssue(epic, tasks, reportsByRef) {
       missingChildren: gap.missingChildren,
       unexpectedChildren: gap.unexpectedChildren,
       statusMismatches: gap.statusMismatches,
+      duplicates: gap.duplicates,
       uncitedChildren: gap.uncitedChildren,
     },
   };
