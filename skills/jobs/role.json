@@ -5,7 +5,7 @@
   "native_agent": "jobs",
   "lanes": ["worker"],
   "title": "Product design",
-  "summary": "Owns the product brief, prototype validation, the PRD, the pre-delivery self-check and visual and interaction design.",
+  "summary": "Owns product planning, UI design and prototyping, product acceptance and the pre-delivery self-check.",
   "shapes": [
     "product planning, brief, PRD, product glossary/ADR",
     "prototype, UI/UX, visual, interaction or aesthetic direction",
