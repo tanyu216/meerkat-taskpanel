@@ -1231,6 +1231,45 @@ export async function runWorkflowTick(deps) {
         notifyBatch([alert]);
         continue;
       }
+      // A dirty target checkout is environmental: it is not the lane's fault
+      // and can clear by itself, so the card stays `in_review` and the retry
+      // continues. Past the hold threshold that retry is no longer a silent
+      // per-tick failure — it is a counted, console-visible hold. The land
+      // adapter recorded the entry and reports `held`; the runner only reports
+      // it once per (card, round, action) and stops counting it as failed.
+      if (
+        err.code === "WORKSPACE_TARGET_DIRTY" &&
+        (action.type === "approve" || action.type === "auto_accept") &&
+        err.details?.held === true
+      ) {
+        const key = `landing_blocked|${action.type}|${ref}|r${action.round}`;
+        const dirty = Array.isArray(err.details?.dirty) ? err.details.dirty : [];
+        const projectDir = err.details?.project_dir ?? null;
+        const count = Number(err.details?.count ?? 0);
+        blocked += 1;
+        log(
+          `workflow: ${action.type} for ${ref} is landing-blocked (${err.code}) after ` +
+            `${count} attempt(s) — ${projectDir ?? "the target checkout"} is dirty: ` +
+            `${dirty.length === 0 ? "(git named no files)" : dirty.join(", ")}; ` +
+            "clean it and the next tick lands",
+          { level: "warn" },
+        );
+        notifyBatch([
+          {
+            type: "landing_blocked",
+            action: action.type,
+            ref,
+            round: action.round,
+            code: err.code,
+            project_dir: projectDir,
+            dirty,
+            count,
+            error: err.message,
+            dedupKey: key,
+          },
+        ]);
+        continue;
+      }
       if (EXPECTED_ACCEPTANCE_SKIP_CODES.has(err.code)) {
         skipped += 1;
         log(`workflow: ${action.type} skipped for ${ref} (${err.code}: ${err.message})`);
@@ -1343,6 +1382,9 @@ const WORKFLOW_NOTIFY_TYPES = new Set([
   "acceptance_blocked",
   // Same reason: the landing-conflict route notifies directly.
   "landing_conflict",
+  // Same reason: a held dirty landing notifies directly from the failed-action
+  // catch once the retry becomes a hold.
+  "landing_blocked",
 ]);
 
 function describeWorkflowAlert(alert) {

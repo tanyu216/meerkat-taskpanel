@@ -1217,6 +1217,90 @@ describe("taskctl doctor — looping cards", () => {
     assert.match(out, /T-710\s+landing\s+2 round\(s\), last r2/);
   });
 
+  it("names a card whose landing is blocked on a dirty target", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, {
+      tasks: [
+        {
+          id: "id-720",
+          identifier: "T-720",
+          title: "Clean the checkout",
+          status: "in_review",
+          delivery_round: 1,
+          status_changed_at: at(60 * MIN),
+        },
+        // A terminal card and a superseded round are history, not attention.
+        { id: "id-721", identifier: "T-721", title: "Canceled", status: "canceled", delivery_round: 1 },
+        { id: "id-722", identifier: "T-722", title: "Old round", status: "in_review", delivery_round: 2 },
+      ],
+    });
+    seedState(dir);
+    writeJson(join(dir, "landing-holds.json"), {
+      version: 1,
+      cards: {
+        "T-720": {
+          identifier: "T-720",
+          round: 1,
+          code: "WORKSPACE_TARGET_DIRTY",
+          project_dir: "/repo",
+          dirty: [" M src/a.mjs"],
+          count: 4,
+          first_at: at(60 * MIN),
+          last_at: at(5 * MIN),
+        },
+        "T-721": {
+          identifier: "T-721",
+          round: 1,
+          code: "WORKSPACE_TARGET_DIRTY",
+          project_dir: "/repo",
+          dirty: [" M src/b.mjs"],
+          count: 9,
+          first_at: at(60 * MIN),
+          last_at: at(5 * MIN),
+        },
+        "T-722": {
+          identifier: "T-722",
+          round: 1,
+          code: "WORKSPACE_TARGET_DIRTY",
+          project_dir: "/repo",
+          dirty: [" M src/c.mjs"],
+          count: 9,
+          first_at: at(60 * MIN),
+          last_at: at(5 * MIN),
+        },
+      },
+    });
+
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+
+    assert.equal(report.landing_blocked.total, 1);
+    assert.deepEqual(
+      report.landing_blocked.cards.map((card) => [card.ref, card.code, card.project_dir]),
+      [["T-720", "WORKSPACE_TARGET_DIRTY", "/repo"]],
+      "one live card on its own round; a terminal card and a superseded round are dropped",
+    );
+    const row = report.landing_blocked.cards[0];
+    assert.deepEqual(row.dirty, [" M src/a.mjs"]);
+    assert.equal(row.count, 4);
+    assert.equal(row.age_ms, 60 * MIN);
+    assert.ok(report.attention_reasons.includes("landing_blocked: 1"));
+
+    let out = "";
+    const argv = [
+      "--state", join(dir, "state.json"),
+      "--log", join(dir, "supervisor.log"),
+      "--config", join(dir, "config.env"),
+      "--cli", script,
+      "--agent", "alice",
+      "--actor-kind", "claude",
+      "--home", dir,
+    ];
+    const exit = await main(argv, { HOME: dir }, deps(), { out: (text) => (out += text) });
+    assert.equal(exit, 0);
+    assert.match(out, /T-720\s+WORKSPACE_TARGET_DIRTY\s+\/repo/);
+    assert.match(out, /src\/a\.mjs/);
+  });
+
   it("flags a review card the loop re-dispatched to exhaustion", () => {
     const dir = tempDir();
     const { script } = sentinel(dir, {

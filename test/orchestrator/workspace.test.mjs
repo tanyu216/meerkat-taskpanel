@@ -392,14 +392,21 @@ describe("orchestrator/workspace — merge into the project branch", () => {
     assert.deepEqual(merge.argv.slice(2), ["merge", "--no-ff", "lane/TP-0001", "-m", "merge: TP-0001"]);
   });
 
-  it("refuses to merge into a dirty project checkout", () => {
-    const { run, calls } = recorder([["status --porcelain", OK(" M src/a.mjs\n")]]);
+  it("refuses to merge into a dirty project checkout, naming the files", () => {
+    const { run, calls } = recorder([
+      ["status --porcelain", OK(" M src/a.mjs\n?? notes.txt\n M .worktrees/ignored.mjs\n")],
+    ]);
     const result = ws.mergeWorkspace({
       workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
       run,
     });
     assert.equal(result.ok, false);
     assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(
+      result.dirty,
+      [" M src/a.mjs", "?? notes.txt"],
+      "the human needs the paths; the loop's own .worktrees/ is not dirt",
+    );
     assert.equal(calls.some((call) => call.argv.includes("merge")), false, "nothing was attempted");
   });
 

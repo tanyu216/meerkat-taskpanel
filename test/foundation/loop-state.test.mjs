@@ -47,8 +47,11 @@ describe("loop-state — the loop's state vocabulary", () => {
       boardHealth: join("/state", "board-health.json"),
       // TP-0125 — the cross-process interrupt channel is a directory.
       interrupts: join("/state", "interrupts"),
+      // TP-0175 — a landing blocked on a dirty project checkout.
+      landingHolds: join("/state", "landing-holds.json"),
     });
     assert.equal(STATE_FILES.deferrals, "deferrals.json");
+    assert.equal(STATE_FILES.landingHolds, "landing-holds.json");
     assert.equal(STATE_FILES.poolWedge, "pool-wedge.json");
     assert.equal(STATE_FILES.health, "supervisor.health.json");
     assert.equal(STATE_FILES.boardHealth, "board-health.json");

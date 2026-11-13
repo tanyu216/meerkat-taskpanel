@@ -17,7 +17,10 @@
  *     here, and a board comment alone does not move a blocked card;
  *   * `blocked` cards whose `blocked_reason` is `external` — operator work no
  *     agent and no board decision can move (a real host, a manual acceptance,
- *     a restart), listed whether or not a question is present.
+ *     a restart), listed whether or not a question is present;
+ *   * `in_review` cards whose acceptance landing is held on a dirty project
+ *     checkout — the same operator work, read from the loop's landing-hold
+ *     ledger rather than a board status (the card must stay `in_review`).
  * `in_review` cards are listed as pending acceptance. The card's own
  * `acceptance_mode` says who closes it — the loop for `off`/`auto`, a person
  * for `human` — so the list is a reading, not a claim about who owes the act.
@@ -25,9 +28,16 @@
  * Node builtins only.
  */
 
+import { dirname } from "node:path";
+
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 
+import {
+  activeLandingHolds,
+  landingHoldText,
+  readLandingHoldLedger,
+} from "./landing-holds.mjs";
 import { parseArgs } from "./options.mjs";
 import { answeredByHuman, newestQuestion, questionOpen } from "./questions.mjs";
 import { runCli } from "./runtime.mjs";
@@ -164,6 +174,38 @@ export async function consoleCycle(opts, deps = {}) {
 
   const inReview = await tasksWithStatus(opts, agent, "in_review");
   if (inReview.error !== null) errors.push(`in_review: ${inReview.error}`);
+  // A landing hold is operator work on the project's own checkout: no agent and
+  // no board decision can move it. The card stays `in_review` — the delivery is
+  // waiting, not reworked — so it is listed as an external block rather than as
+  // a board status. A missing ledger on a fresh install is not an error.
+  if (typeof opts.state === "string" && opts.state !== "") {
+    const read = readLandingHoldLedger(dirname(String(opts.state)));
+    if (read.error !== null) errors.push(`landing holds: ${read.error}`);
+    const inReviewByRef = new Map(inReview.tasks.map((task) => [task.identifier, task]));
+    for (const entry of activeLandingHolds(read.value)) {
+      const task = inReviewByRef.get(entry.identifier) ?? null;
+      // A successful read is the filter: a terminal card or a superseded round
+      // is history. When the read failed, the ledger is the only evidence and
+      // the hold is shown rather than hidden.
+      if (inReview.error === null && task === null) continue;
+      const since = entry.first_at ?? entry.last_at ?? null;
+      questions.push({
+        ref: entry.identifier,
+        title: task?.title ?? null,
+        status: task?.status ?? "in_review",
+        blocked_reason: "external",
+        code: entry.code ?? null,
+        project_dir: entry.project_dir ?? null,
+        dirty: Array.isArray(entry.dirty) ? entry.dirty : [],
+        count: entry.count ?? null,
+        question: landingHoldText(entry),
+        asked_at: since,
+        age_ms: since === null ? null : ageMs(since),
+        answered_pending_release: false,
+        kind: "blocked-external",
+      });
+    }
+  }
   const pendingAcceptance = inReview.tasks.map((task) => ({
     ref: task.identifier,
     title: task.title ?? null,

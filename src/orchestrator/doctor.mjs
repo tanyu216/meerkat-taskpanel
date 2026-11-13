@@ -48,6 +48,11 @@ import {
   DEFERRAL_THRESHOLD,
   readDeferralLedger,
 } from "./deferrals.mjs";
+import {
+  activeLandingHolds,
+  landingHoldPath,
+  readLandingHoldLedger,
+} from "./landing-holds.mjs";
 import { liveSubagents, readLedger } from "./ledger.mjs";
 import { parseArgs } from "./options.mjs";
 import { readCards, readJsonFile } from "./queue.mjs";
@@ -112,8 +117,9 @@ export const USAGE = `Usage: taskctl doctor [--state <path>] [--log <path>] [--c
 
 One read-only inspection: the supervisor verdict, the resolved scan set, the
 patrol's last-successful-run marker, the tail of the loop log, the dispatch queue
-and the subagent ledger, the cards that look stuck, and the cards that keep
-looping (rework rounds, review reopens, dispatch retries, failed subagents).
+and the subagent ledger, the cards that look stuck, the cards that keep looping
+(rework rounds, review reopens, dispatch retries, failed subagents), and the
+acceptances held on a dirty project checkout (\`landing_blocked\`).
 
 It writes nothing, claims nothing and starts no process. The exit code is 0
 whenever a report was produced; read \`attention\` from --json.`;
@@ -1246,6 +1252,46 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   }
   unlanded.total = unlanded.cards.length;
 
+  // 8b. Acceptances parked on an environmental landing failure. The card stays
+  // `in_review` (a board move would bump the delivery round and orphan the
+  // report it is bound to), so the loop's own ledger is the only place this is
+  // visible. The console reads the same file. Terminal cards and superseded
+  // rounds are history, not attention.
+  const landingBlocked = {
+    file: landingHoldPath(stateDir),
+    cards: [],
+    total: 0,
+    error: null,
+  };
+  try {
+    const read = readLandingHoldLedger(stateDir);
+    landingBlocked.error = read.error;
+    for (const entry of activeLandingHolds(read.value)) {
+      const boardTask = board.error === null ? boardByRef.get(entry.identifier) : undefined;
+      if (boardTask !== undefined) {
+        if (TERMINAL_STATUSES.includes(String(boardTask.status ?? ""))) continue;
+        if (Number(entry.round ?? 1) !== Number(boardTask.delivery_round ?? 1)) continue;
+      }
+      const since = entry.first_at ?? entry.last_at ?? null;
+      landingBlocked.cards.push({
+        ref: entry.identifier,
+        title: boardTask?.title ?? null,
+        round: entry.round ?? null,
+        code: entry.code ?? null,
+        project_dir: entry.project_dir ?? null,
+        dirty: Array.isArray(entry.dirty) ? entry.dirty : [],
+        count: entry.count ?? null,
+        first_at: since,
+        last_at: entry.last_at ?? null,
+        age_ms: ageSince(since, nowMs),
+      });
+    }
+  } catch (error) {
+    landingBlocked.error = error.message;
+    errors.push(`landing_blocked: ${error.message}`);
+  }
+  landingBlocked.total = landingBlocked.cards.length;
+
   // A registry record whose tree and branch are both gone cannot be landed and
   // can only mislead a rework. Only cards the board snapshot knows are judged;
   // an unknown card (or a failed board read) is left alone.
@@ -1332,6 +1378,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     attentionReasons.push(`blocked_acceptance: ${blockedAcceptance.total}`);
   }
   if (unlanded.total > 0) attentionReasons.push(`unlanded: ${unlanded.total}`);
+  if (landingBlocked.total > 0) {
+    attentionReasons.push(`landing_blocked: ${landingBlocked.total}`);
+  }
   if (workspaces.stale.length > 0) {
     attentionReasons.push(`stale_workspaces: ${workspaces.stale.length}`);
   }
@@ -1391,6 +1440,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     handoff_unconsumed: handoffUnconsumed,
     blocked_acceptance: blockedAcceptance,
     unlanded,
+    landing_blocked: landingBlocked,
     workspaces,
     workers,
     errors,
@@ -1647,6 +1697,20 @@ function humanReport(report) {
       lines.push(
         `  ${card.ref}  done  ${card.branch}${card.path === null ? "" : `  ${card.path}`}  ` +
           `${card.title ?? ""}`.trimEnd(),
+      );
+    }
+  }
+
+  if (report.landing_blocked.total > 0) {
+    lines.push(
+      `landing_blocked ${report.landing_blocked.total} card(s) — the project checkout must be ` +
+        "cleaned by a human before the acceptance can land",
+    );
+    for (const card of report.landing_blocked.cards) {
+      const dirty =
+        card.dirty.length === 0 ? "(git named no files)" : card.dirty.join(", ");
+      lines.push(
+        `  ${card.ref}  ${card.code ?? "?"}  ${card.project_dir ?? "?"}  ${dirty}  ${card.title ?? ""}`.trimEnd(),
       );
     }
   }

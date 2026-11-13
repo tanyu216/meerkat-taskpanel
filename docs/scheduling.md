@@ -711,9 +711,14 @@ project's current branch before the card reaches `done`. The two failures are no
   conflicting files on the card, routes it back through the rework two-hop and closes the
   review card (`landing_conflict`); the worker merges the integration branch into the lane and
   delivers again. The rework cap bounds the cycle.
-- **An environmental failure retries.** A dirty, detached or unreadable project checkout is
-  not the lane's fault and can clear by itself; the card stays `in_review` and the next tick
-  retries.
+- **An environmental failure retries — visibly.** A dirty, detached or unreadable project
+  checkout is not the lane's fault and can clear by itself; the card stays `in_review` and the
+  next tick retries. A **dirty target** that survives three consecutive ticks is a hold, not a
+  silent retry: the loop keeps one entry per card round in `landing-holds.json` (target
+  directory and dirty paths), `taskctl console` lists it as external operator work and
+  `taskctl doctor` reports it under `landing_blocked`. Nothing on the board moves — moving the
+  card out of `in_review` would bump the delivery round and orphan the pending report. A clean
+  checkout lands on the next tick and clears the entry.
 
 Cleanup (worktree first, then the merged branch) happens only when the card is terminal.
 A card a human closes directly is merged by the patrol before cleanup, under the same
@@ -1095,7 +1100,9 @@ the container; with it, the container stays `in_progress` and names the child bl
   comments the conflicting files, writes `meta.rework_round`, reopens the card through the same
   two-hop, closes the review card and notifies `landing_conflict` once per round. The
   environmental codes (dirty, detached or unreadable checkout) stay on the generic failure
-  path and retry.
+  path and retry. A dirty target that reaches three consecutive failures moves to the
+  `blocked` counter and notifies `landing_blocked` once per (card, round): it is a hold the
+  human sees in `taskctl console` and `taskctl doctor`, and a clean checkout clears it.
 - **Idempotent.** Deterministic `--idem` keys plus the SQLite partial unique index; both
   `done` and `canceled` release the key (the index excludes both terminal statuses). The
   planner's policy is what differs: a `canceled` review is recreated, while a `done` review

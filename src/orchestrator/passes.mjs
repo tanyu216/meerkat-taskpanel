@@ -44,6 +44,11 @@ import {
   writeDeferralLedger,
 } from "./deferrals.mjs";
 import { effectiveScanAgents, parseArgs, resolveLoopConfig, roleIsReviewer, roleIsWorker, USAGE } from "./options.mjs";
+import {
+  pruneLandingHolds,
+  readLandingHoldLedger,
+  writeLandingHoldLedger,
+} from "./landing-holds.mjs";
 import { isKindAvailable } from "./platforms.mjs";
 import { defaultReviewerAgent, loadRoles, selectWorkerRole } from "../foundation/roles.mjs";
 import { planPatrolClaim } from "../foundation/scheduling.mjs";
@@ -1238,6 +1243,17 @@ export async function runPatrolOnce(opts, env = process.env) {
       log(`deferral: dropping ${drop.identifier} (${drop.why})`);
     }
     if (pruned.dropped.length > 0) writeDeferralLedger(stateDir, pruned.ledger);
+    // The landing-hold ledger follows the same rule: a hold is evidence about
+    // one card on one round, so a terminal card, a reworked round or an old
+    // streak is history. The clean-merge clear is the normal removal.
+    const holds = readLandingHoldLedger(stateDir);
+    const prunedHolds = pruneLandingHolds(holds.value, { tasks, nowMs: Date.now() });
+    for (const drop of prunedHolds.dropped) {
+      log(`landing-hold: dropping ${drop.identifier} (${drop.why})`);
+    }
+    if (prunedHolds.dropped.length > 0) {
+      writeLandingHoldLedger(stateDir, prunedHolds.ledger);
+    }
   }
 
   // A stale patrol turn must not act on a card that is parked on an unanswered

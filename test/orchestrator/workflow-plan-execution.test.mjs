@@ -550,6 +550,38 @@ describe("workflow plan → execution", () => {
     }
   });
 
+  it("turns a held dirty landing into a blocked action, not a failed retry", async () => {
+    const original = card();
+    const review = reviewCard(original);
+    const { order, result, notes } = await throughBothHalves(
+      { tasks: [original, review], verdicts: { "PROJ-0002": verdict("APPROVE") } },
+      {
+        land: async () => ({
+          ok: false,
+          error: "WORKSPACE_TARGET_DIRTY: /p has uncommitted changes",
+          code: "WORKSPACE_TARGET_DIRTY",
+          details: {
+            branch: "lane/PROJ-0001",
+            project_dir: "/p",
+            conflicts: [],
+            dirty: [" M src/a.mjs"],
+            count: 3,
+            held: true,
+          },
+        }),
+      },
+    );
+    assert.equal(result.failed, 0, "a held landing is not a failed action");
+    assert.equal(result.blocked, 1);
+    assert.deepEqual(order, [], "nothing is written to the board while the target is dirty");
+    assert.deepEqual(notes.map((alert) => alert.type), ["landing_blocked"]);
+    assert.equal(notes[0].dedupKey, "landing_blocked|approve|PROJ-0001|r1");
+    assert.equal(notes[0].code, "WORKSPACE_TARGET_DIRTY");
+    assert.equal(notes[0].project_dir, "/p");
+    assert.deepEqual(notes[0].dirty, [" M src/a.mjs"]);
+    assert.equal(notes[0].count, 3);
+  });
+
   it("routes a landing conflict on an auto_accept, with no review card to close", async () => {
     const record = [];
     const plan = planWorkflowTick({

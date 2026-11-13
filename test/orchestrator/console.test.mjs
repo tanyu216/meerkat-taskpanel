@@ -234,6 +234,64 @@ describe("the live-session console", () => {
     assert.equal(intakeCall[intakeCall.indexOf("--status") + 1], "pending");
   });
 
+  it("shows an active landing hold as an external wait item with the target facts", async () => {
+    const dir = tempDir();
+    const { script } = sentinelCli(dir);
+    writeFileSync(
+      join(dir, "landing-holds.json"),
+      JSON.stringify({
+        version: 1,
+        cards: {
+          "T-3": {
+            identifier: "T-3",
+            round: 1,
+            code: "WORKSPACE_TARGET_DIRTY",
+            project_dir: "/repo",
+            dirty: [" M src/a.mjs", "?? notes.txt"],
+            count: 3,
+            first_at: "2025-12-31T20:00:00Z",
+            last_at: "2025-12-31T23:00:00Z",
+          },
+          // Below the threshold: one unlucky merge is not the human's queue.
+          "T-4": {
+            identifier: "T-4",
+            round: 1,
+            code: "WORKSPACE_TARGET_DIRTY",
+            project_dir: "/repo",
+            dirty: [" M src/a.mjs"],
+            count: 2,
+            first_at: "2025-12-31T23:50:00Z",
+            last_at: "2025-12-31T23:55:00Z",
+          },
+        },
+      }),
+    );
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+
+    const item = result.questions.find(
+      (entry) => entry.ref === "T-3" && entry.kind === "blocked-external",
+    );
+    assert.ok(item, "a held landing is visible to the human");
+    assert.equal(item.status, "in_review", "the card itself stays in_review for the pending acceptance");
+    assert.equal(item.blocked_reason, "external");
+    assert.equal(item.code, "WORKSPACE_TARGET_DIRTY");
+    assert.equal(item.project_dir, "/repo");
+    assert.deepEqual(item.dirty, [" M src/a.mjs", "?? notes.txt"]);
+    assert.equal(item.count, 3);
+    assert.equal(typeof item.age_ms, "number");
+    assert.match(item.question, /\/repo/);
+    assert.match(item.question, /src\/a\.mjs/);
+    assert.equal(
+      result.questions.some((entry) => entry.ref === "T-4" && entry.kind === "blocked-external"),
+      false,
+      "below the threshold the retry is not a wait item",
+    );
+  });
+
   it("reports a failed board read instead of crashing", async () => {
     const dir = tempDir();
     const script = join(dir, "broken-cli.mjs");

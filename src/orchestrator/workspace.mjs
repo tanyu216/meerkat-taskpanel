@@ -518,11 +518,15 @@ export function mergeWorkspace({ workspace, run = runGit, entry = null }) {
       message: `cannot read the status of ${projectDir}`,
     };
   }
-  if (dirtyPaths(status.stdout).length > 0) {
+  const dirty = dirtyPaths(status.stdout);
+  if (dirty.length > 0) {
     return {
       ok: false,
       code: WORKSPACE_CODES.TARGET_DIRTY,
       message: `${projectDir} has uncommitted changes; refusing to merge into it`,
+      // The human has to clean exactly these paths; the caller's hold ledger
+      // carries them, so the list travels with the coded failure.
+      dirty,
     };
   }
 

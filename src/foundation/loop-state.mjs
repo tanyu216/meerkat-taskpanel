@@ -61,6 +61,10 @@ export const STATE_FILES = Object.freeze({
   workflowLedger: "workflow-ledger.json",
   slaLastOk: "loop-patrol-last-ok.json",
   deferrals: "deferrals.json",
+  // The loop's landing-hold ledger (`orchestrator/landing-holds.mjs`): one
+  // entry per card whose acceptance merge keeps finding the target checkout
+  // dirty, so the human's console and the doctor can name it.
+  landingHolds: "landing-holds.json",
   subscribe: "subscribe.state.json",
   sessionLock: "session.lock",
   runLock: "run.lock",
@@ -477,6 +481,7 @@ export function statePathsForDir(stateDir) {
     workflowLedger: join(dir, STATE_FILES.workflowLedger),
     slaLastOk: join(dir, STATE_FILES.slaLastOk),
     deferrals: join(dir, STATE_FILES.deferrals),
+    landingHolds: join(dir, STATE_FILES.landingHolds),
     poolWedge: join(dir, STATE_FILES.poolWedge),
     health: join(dir, STATE_FILES.health),
     boardHealth: join(dir, STATE_FILES.boardHealth),
