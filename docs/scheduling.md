@@ -1734,6 +1734,7 @@ write lock (R1: one `taskd` per data directory).
 ```text
 <prefix>/.meerkat-taskpanel/scheduling/launchd/com.meerkat-taskpanel.taskd.plist
 <prefix>/.meerkat-taskpanel/scheduling/systemd/meerkat-taskpanel-taskd.service
+~/Library/LaunchAgents/com.meerkat-taskpanel.taskd.plist   # macOS: the login registration
 ```
 
 The install root (`<prefix>/.meerkat-taskpanel/`; `<prefix>` is `install.sh --prefix`,
@@ -1962,7 +1963,10 @@ The `taskd` guard is **enabled at install time**, with **no interactive question
 user switch**. `install.sh` writes the unit and then loads/enables it:
 
 ```bash
-# macOS
+# macOS — register for the next login, then load into this session
+mkdir -p ~/Library/LaunchAgents
+cp <prefix>/.meerkat-taskpanel/scheduling/launchd/com.meerkat-taskpanel.taskd.plist \
+   ~/Library/LaunchAgents/com.meerkat-taskpanel.taskd.plist
 launchctl bootstrap gui/$UID <prefix>/.meerkat-taskpanel/scheduling/launchd/com.meerkat-taskpanel.taskd.plist
 #   (older systems: launchctl load -w <plist>)
 # Linux (user unit)
@@ -2054,6 +2058,7 @@ To stop and remove the guard:
 # macOS
 launchctl bootout gui/$UID/com.meerkat-taskpanel.taskd
 rm <prefix>/.meerkat-taskpanel/scheduling/launchd/com.meerkat-taskpanel.taskd.plist
+rm ~/Library/LaunchAgents/com.meerkat-taskpanel.taskd.plist
 # Linux
 systemctl --user disable --now meerkat-taskpanel-taskd.service
 rm ~/.config/systemd/user/meerkat-taskpanel-taskd.service
@@ -2405,9 +2410,13 @@ default install, or `--supervisor=enable`) is the action that reloads it (see
 [Reloading a changed unit](#reloading-a-changed-unit)):
 
 ```bash
-# macOS
-launchctl load ~/.claude/scheduling/launchd/com.meerkat-taskpanel.session.plist  # the pool
-launchctl load ~/.claude/scheduling/launchd/com.meerkat-taskpanel.ping.plist   # and .continue.plist + .subscribe.plist
+# macOS — register for the next login, then load into this session
+mkdir -p ~/Library/LaunchAgents
+for u in session ping continue subscribe; do
+  cp ~/.claude/scheduling/launchd/com.meerkat-taskpanel.$u.plist \
+     ~/Library/LaunchAgents/com.meerkat-taskpanel.<agent>.claude.$u.plist
+  launchctl bootstrap gui/$(id -u) ~/.claude/scheduling/launchd/com.meerkat-taskpanel.$u.plist
+done
 # Linux (user units)
 mkdir -p ~/.config/systemd/user && cp ~/.claude/scheduling/systemd/* ~/.config/systemd/user/
 systemctl --user enable --now meerkat-taskpanel-session.service meerkat-taskpanel-ping.timer meerkat-taskpanel-continue.timer meerkat-taskpanel-subscribe.service
@@ -2507,29 +2516,37 @@ and writes `MEERKAT_TASKPANEL_AGENT_KIND_ORDER` from the `--target` order.
 
 The installer already wrote the units
 (`<agent-dir>/scheduling/launchd/com.meerkat-taskpanel.{session,ping,continue,subscribe}.plist`);
-enabling means bootstrapping them, one per unit — the pool first:
+enabling means **registering each one for the next login** in
+`~/Library/LaunchAgents/<Label>.plist` and bootstrapping it into the current session —
+the pool first:
 
 ```bash
-launchctl bootstrap gui/$(id -u) ~/.claude/scheduling/launchd/com.meerkat-taskpanel.session.plist
-launchctl bootstrap gui/$(id -u) ~/.claude/scheduling/launchd/com.meerkat-taskpanel.ping.plist
-launchctl bootstrap gui/$(id -u) ~/.claude/scheduling/launchd/com.meerkat-taskpanel.continue.plist
-launchctl bootstrap gui/$(id -u) ~/.claude/scheduling/launchd/com.meerkat-taskpanel.subscribe.plist
+mkdir -p ~/Library/LaunchAgents
+for u in session ping continue subscribe; do
+  cp ~/.claude/scheduling/launchd/com.meerkat-taskpanel.$u.plist \
+     ~/Library/LaunchAgents/com.meerkat-taskpanel.<agent>.claude.$u.plist
+  launchctl bootstrap gui/$(id -u) ~/.claude/scheduling/launchd/com.meerkat-taskpanel.$u.plist
+done
 ```
 
-`launchctl bootstrap gui/$(id -u)` is the modern, persistent form (the job survives a
-reboot). Where `bootstrap` is unavailable (older macOS), the legacy fallback is
-`launchctl load -w <plist>` (`-w` = persist across reboot).
+The copy is the reboot story: `launchctl bootstrap` loads a job into the **current login
+session** only, and launchd re-reads `~/Library/LaunchAgents` at the next login. A
+bootstrap with no copy is gone after a reboot — the outage that made enabling two
+actions rather than one. Where `bootstrap` is unavailable (older macOS), the legacy
+fallback is `launchctl load -w <plist>`; `-w` persists the disabled-state override, not
+the job itself, so the copy is still required.
 
 **Disable** — by label, every unit:
 
 ```bash
-launchctl bootout gui/$(id -u)/com.meerkat-taskpanel.<agent>.claude.session
-launchctl bootout gui/$(id -u)/com.meerkat-taskpanel.<agent>.claude.ping
-launchctl bootout gui/$(id -u)/com.meerkat-taskpanel.<agent>.claude.continue
-launchctl bootout gui/$(id -u)/com.meerkat-taskpanel.<agent>.claude.subscribe
+for u in session ping continue subscribe; do
+  launchctl bootout gui/$(id -u)/com.meerkat-taskpanel.<agent>.claude.$u
+  rm -f ~/Library/LaunchAgents/com.meerkat-taskpanel.<agent>.claude.$u.plist
+done
 ```
 
-(legacy fallback: `launchctl unload -w <plist>`).
+(legacy fallback: `launchctl unload -w <plist>`). Removing the `LaunchAgents` copy is
+part of disabling: a bootout alone would let the job return at the next login.
 
 **Status**:
 

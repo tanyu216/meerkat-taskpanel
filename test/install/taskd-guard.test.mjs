@@ -294,10 +294,15 @@ describe("taskd guard: rendering", () => {
   it("lands under the install root, never in a stray <prefix>/taskpanel or an agent kind's tree", () => {
     const prefix = makeTempDir();
     const dataDir = makeTempDir();
-    const paths = guardPaths({ prefix, env: { TASKD_DATA_DIR: dataDir } });
+    const paths = guardPaths({ prefix, home: prefix, env: { TASKD_DATA_DIR: dataDir } });
 
     assert.equal(paths.launchdUnit, join(prefix, ".meerkat-taskpanel", "scheduling", "launchd", `${TASKD_LABEL}.plist`));
     assert.equal(paths.systemdUnit, join(prefix, ".meerkat-taskpanel", "scheduling", "systemd", TASKD_UNIT));
+    assert.equal(
+      paths.launchAgentUnit,
+      join(prefix, "Library", "LaunchAgents", `${TASKD_LABEL}.plist`),
+      "the login registration lives in the user's LaunchAgents, not the install prefix",
+    );
     assert.ok(!paths.launchdUnit.includes(join(prefix, "taskpanel")), "no stray <prefix>/taskpanel directory");
     assert.equal(paths.serverEntry, join(ROOT, "src", "server", "main.mjs"));
     assert.equal(paths.logFile, join(dataDir, "logs", "taskd.log"));
@@ -491,6 +496,21 @@ describe("taskd guard: what makes the unit live", () => {
       args: ["kickstart", "-k", "gui/501/com.meerkat-taskpanel.taskd"],
     });
     assert.deepEqual(plan.stop, ["launchctl bootout gui/501/com.meerkat-taskpanel.taskd", "rm /p/taskd.plist"]);
+  });
+
+  it("launchd: the stop list also removes the login registration", () => {
+    const plan = enablePlan({
+      platform: "darwin",
+      uid: 501,
+      launchdUnit: "/p/taskd.plist",
+      launchAgentUnit: "/home/op/Library/LaunchAgents/com.meerkat-taskpanel.taskd.plist",
+      systemdUnit: "/p/taskd.service",
+    });
+    assert.deepEqual(plan.stop, [
+      "launchctl bootout gui/501/com.meerkat-taskpanel.taskd",
+      "rm /p/taskd.plist",
+      "rm /home/op/Library/LaunchAgents/com.meerkat-taskpanel.taskd.plist",
+    ]);
   });
 
   it("systemd: enable --now the user unit, from the directory systemd actually reads", () => {
@@ -1087,6 +1107,16 @@ describe("taskd guard: the readiness gate", () => {
       lines.some((line) => /already serving .*9527/.test(line) && /stop it and re-run/.test(line)),
       lines.join("\n"),
     );
+
+    // The load is skipped, but the login registration is not: launchd reads it at the
+    // next login and starts the guard, which starts the board.
+    const registered = join(prefix, "Library", "LaunchAgents", `${TASKD_LABEL}.plist`);
+    assert.ok(existsSync(registered), "the unit is registered for login even when the load is skipped");
+    assert.equal(
+      readFileSync(registered, "utf8"),
+      readFileSync(join(prefix, ".meerkat-taskpanel", "scheduling", "launchd", `${TASKD_LABEL}.plist`), "utf8"),
+    );
+    assert.ok(report.stop.includes(`rm ${registered}`), report.stop.join("\n"));
   });
 
   it("reports loaded, unready, when the supervisor answers but /health does not", async () => {
