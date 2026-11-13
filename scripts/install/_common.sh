@@ -597,26 +597,34 @@ supervisor_value() {
       printf '%s\n' "$flag"
       return 0
       ;;
+    none)
+      # Leave whatever is loaded alone: still write the units and print the load command.
+      printf ''
+      return 0
+      ;;
     "")
       ;;
     *)
-      echo "--supervisor must be enable, disable or status (got '$flag')." >&2
+      echo "--supervisor must be enable, disable, status or none (got '$flag')." >&2
       return 1
       ;;
   esac
 
   if [ "$interactive" = "1" ]; then
-    printf 'Enable the supervisor now? It runs headless in the background (ping 60s / continue 600s). [y/N] ' >&2
+    printf 'Enable the supervisor now? It runs headless in the background (ping 60s / continue 600s). [Y/n] ' >&2
     answer=""
     read -r answer || answer=""
     case "$answer" in
-      [Yy]*) printf 'enable\n' ;;
+      "" | [Yy]*) printf 'enable\n' ;;
       *) printf '' ;;
     esac
     return 0
   fi
 
-  printf ''
+  # Enabling is the default: a ready card with nothing to claim it is the failure the
+  # supervisor exists to prevent. `--supervisor=disable` turns it off and `none` leaves
+  # whatever is loaded untouched.
+  printf 'enable\n'
 }
 
 # primary_agent_kind <normalized targets>
@@ -647,9 +655,9 @@ supervisor_actor_kinds_value() {
   local action="${1:-}" explicit="${2:-}" targets="${3:-}"
   local resolved="" kept="" entry raw kind target old_ifs
   case "$action" in
-    "" | enable | disable | status) ;;
+    "" | enable | disable | status | none) ;;
     *)
-      echo "--supervisor must be enable, disable or status (got '$action')." >&2
+      echo "--supervisor must be enable, disable, status or none (got '$action')." >&2
       return 1
       ;;
   esac
@@ -744,8 +752,9 @@ apply_supervisor() {
 
   case "$action" in
     enable | disable | status) ;;
+    none) return 0 ;;
     *)
-      echo "MEERKAT_TASKPANEL_SUPERVISOR must be enable, disable or status (got '$action')." >&2
+      echo "MEERKAT_TASKPANEL_SUPERVISOR must be enable, disable, status or none (got '$action')." >&2
       return 1
       ;;
   esac
@@ -810,13 +819,13 @@ supervisor_restart_if_changed() {
     --scheduler "${MEERKAT_TASKPANEL_SCHEDULER:-auto}" || true
 }
 
-# install_scheduling — write the scheduling units, then either print the exact
-# command that loads them or — when the user asked for it (`--supervisor=…`, i.e.
-# MEERKAT_TASKPANEL_SUPERVISOR is set) — run that load. Without a request the installer
-# never loads/enables/disables anything: enabling a daemon is the user's call. The one
-# exception is a *restart* of units that are already running, when the server target
-# replaced the tree under them (supervisor_restart_if_changed below). Requires
-# export_tp_env first.
+# install_scheduling — write the scheduling units, then apply the supervisor action.
+# The default is `enable` (install.sh resolves the request before dispatch; the action
+# reaches here as MEERKAT_TASKPANEL_SUPERVISOR). `disable` turns it off, `status` only
+# reports, and `none` writes the units and prints the load command without touching the
+# service manager. A *restart* of units that are already running stays a step of its own:
+# the server target may replace the tree under them, and `enable` alone would call a
+# loaded job "already enabled" while it still runs the old code. Requires export_tp_env.
 #
 # The templates are this installer's own (`scripts/install/templates/`), the one place
 # they live: the director skill carries decisions, not deployment files.
@@ -873,28 +882,34 @@ install_scheduling() {
 
   echo "$TP_ACTOR_KIND: scheduling units installed under $TP_SCHED"
 
+  # The server target replaced the tree these units execute, so a pool that is still
+  # running holds the previous code. Restart what is already loaded *before* the action
+  # is applied: `enable` compares the unit file with the loaded definition and would
+  # call a job "already enabled" while it still runs the old code. A stopped unit stays
+  # stopped. Skipped for an explicit disable/status, which must act on the loaded state
+  # as it is, on a fresh install, and in a dry run.
+  if [ "${MEERKAT_TASKPANEL_SUPERVISOR:-}" != "disable" ] \
+     && [ "${MEERKAT_TASKPANEL_SUPERVISOR:-}" != "status" ] \
+     && [ "${MEERKAT_TASKPANEL_RUNTIME_CHANGED:-0}" = "1" ] \
+     && [ "${TP_SCHED_EXISTED:-0}" = "1" ] \
+     && [ -z "${MEERKAT_TASKPANEL_DRY_RUN:-}" ]; then
+    restart_line="$(supervisor_restart_if_changed)"
+    if [ -n "$restart_line" ]; then printf '%s\n' "$restart_line"; fi
+    case "$restart_line" in
+      *"restarted "*)
+        # No action was asked for (`none`, or a non-primary kind): the restart was the
+        # whole job, exactly as on the old opt-in path.
+        if [ -z "${MEERKAT_TASKPANEL_SUPERVISOR:-}" ]; then return 0; fi
+        ;;
+    esac
+  fi
+
   if [ -n "${MEERKAT_TASKPANEL_SUPERVISOR:-}" ]; then
     # An OS refusal (exit 1) is reported and tolerated inside apply_supervisor; a
     # state relocation that could not finish (exit 2) is not, and must fail the
     # install — the caller would otherwise believe the loop moved.
     apply_supervisor || return $?
     return 0
-  fi
-
-  # The server target replaced the tree these units execute, so a pool that is
-  # still running holds the previous code. Restart what is already loaded; a
-  # stopped unit stays stopped (starting one is still the operator's call), so
-  # "nothing to restart" falls through to the usual load hint below. Skipped on a
-  # fresh install (its units directory did not exist), in a dry run, and in the
-  # tests-only service bypass.
-  if [ "${MEERKAT_TASKPANEL_RUNTIME_CHANGED:-0}" = "1" ] \
-     && [ "${TP_SCHED_EXISTED:-0}" = "1" ] \
-     && [ -z "${MEERKAT_TASKPANEL_DRY_RUN:-}" ]; then
-    restart_line="$(supervisor_restart_if_changed)"
-    if [ -n "$restart_line" ]; then printf '%s\n' "$restart_line"; fi
-    case "$restart_line" in
-      *"restarted "*) return 0 ;;
-    esac
   fi
 
   # A rewrite over units a service manager already has loaded leaves the *running* job on

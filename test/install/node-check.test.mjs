@@ -75,6 +75,9 @@ function runInstall(fakeBin, { args = ["--target", "all", "--dry-run"], env = {}
       PATH: fakeBin,
       HOME: home,
       MEERKAT_TASKPANEL_TARGET_HOME: home,
+      // This runner is about the node check; the supervisor's default enable would call
+      // the fake node as if it were the supervisor helper.
+      MEERKAT_TASKPANEL_SUPERVISOR: "none",
       ...env,
     },
   });

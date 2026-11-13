@@ -38,6 +38,12 @@ export function createInstallHarness({
   installDefaults = {
     MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
     MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
+    // The installer enables the supervisor by default, and a test must never load a real
+    // OS unit. `none` is the installer's own "write the units, start nothing" action, so a
+    // suite that is not about the enable path keeps the old plain-install behaviour without
+    // a hidden switch. `supervisor-enable.test.mjs` opts out (installDefaults: {}) and runs
+    // the real plans against a fake manager.
+    MEERKAT_TASKPANEL_SUPERVISOR: "none",
   },
 } = {}) {
   const dirs = [];

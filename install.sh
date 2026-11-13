@@ -10,7 +10,7 @@
 #   install.sh [--target claude|codex|pi|server|all] [--prefix <home>]
 #              [--agent-name <name>] [--no-automation]
 #              [--claim-unassigned=yes|no] [--assignee-only]
-#              [--supervisor=enable|disable|status] [--supervisor-actor-kinds <list>]
+#              [--supervisor=enable|disable|status|none] [--supervisor-actor-kinds <list>]
 #              [--scheduler auto|launchd|systemd|cron]
 #              [--link] [--force] [--dry-run] [--skip-node-check] [--skip-web-build]
 #              [-i|--interactive] [--yes|--non-interactive] [-h|--help]
@@ -30,11 +30,11 @@
 # `<program root>/.env.<actor-kind>` for the bundle agent kinds. Non-interactive runs
 # default to yes; `--claim-unassigned=no` / `--assignee-only` opt out.
 #
-# The supervisor itself is **opt-in** and never a silent default: `--supervisor=enable`
-# (or MEERKAT_TASKPANEL_SUPERVISOR, or answering **yes** to its TTY question, default
-# **N**) runs the per-OS load of the units the install wrote; `disable` / `status` are
-# the same entry point. Without a request the installer still only prints the load
-# command. See docs/scheduling.md §Enabling the supervisor (opt-in).
+# The supervisor is **enabled by default**: the install runs the per-OS load of the units
+# it wrote (`--supervisor=enable`, MEERKAT_TASKPANEL_SUPERVISOR, or the TTY question,
+# default **Y**). `disable` turns it off, `status` reports without changing anything, and
+# `none` writes the units and prints the load command without loading anything. See
+# docs/scheduling.md §The supervisor: enabled by default.
 #
 # Before dispatching, it checks the runtime: Node >= 22 is required (the engine
 # uses the built-in `node:sqlite` module), and a missing or older `node` is a hard
@@ -146,15 +146,16 @@ Options:
                     Enable the tick clock (default yes). Persisted to the
                     per-kind config; `no` keeps the ping clock but discovers no work
                     until a human runs the poll entry.
-  --supervisor=enable|disable|status
-                    Opt in to the supervisor daemon: load / unload / report the
-                    loop units the install just wrote — the resident session pool
-                    (the dispatcher), the ping and continue clocks, and the event
-                    subscriber. There is no silent default — a plain install still
-                    only prints the load command — and on a TTY with no flag the
-                    one-time question defaults to NO. Without the session unit the
-                    loop runs patrol + workflow only and dispatches no worker.
-                    Aliases: --enable-supervisor, --disable-supervisor,
+  --supervisor=enable|disable|status|none
+                    Act on the supervisor daemon: load / unload / report the loop
+                    units the install just wrote — the resident session pool (the
+                    dispatcher), the ping and continue clocks, and the event
+                    subscriber. It is ENABLED BY DEFAULT; on a TTY with no flag the
+                    one-time question defaults to YES. `disable` turns it off,
+                    `status` changes nothing, and `none` writes the units and prints
+                    the load command without loading anything. Without the session
+                    unit the loop runs patrol + workflow only and dispatches no
+                    worker. Aliases: --enable-supervisor, --disable-supervisor,
                     --supervisor-status.
   --supervisor-actor-kinds <list>
                     Which loop actor kinds the action applies to: claude, codex or pi.
@@ -182,8 +183,9 @@ Options:
 
 The wizard asks, in order: install root, install mode (full / skills only /
 server only), agent kinds, your board name, link-or-copy, whether to build
-web/dist, claim/recover/workflow/continue, and the opt-in supervisor action
-(+ scheduler). Every question shows a default; Enter accepts it and `q`
+web/dist, claim/recover/workflow/continue, and the supervisor action (default:
+enable; `none` leaves it alone) (+ scheduler). Every question shows a default;
+Enter accepts it and `q`
 cancels before anything is written. Agent name and the two intervals are not
 asked — edit them in the per-kind config. The reviewer is not configurable:
 the installed role catalog's default reviewer owns it.
@@ -218,8 +220,9 @@ The claim policy is written to <program root>/.env.<actor-kind> for the agent ki
 build a supervisor (claude, codex, pi). An install that predates this location is migrated once from
 <home>/<agent-dir>/meerkat-taskpanel.env, which is then left in place and no longer read.
 
-The supervisor stays opt-in (--supervisor, above): without it, and without the
-MEERKAT_TASKPANEL_SUPERVISOR below, a plain install only prints the load command.
+The supervisor is enabled by default (--supervisor, above). `--supervisor=disable`
+turns it off and `--supervisor=none` leaves whatever is loaded alone; both still
+write the units, and `none` prints the load command.
 
 A plain install does **restart** what it would otherwise leave stale. When --target
 server copies a `src/` that differs from the last install (a content digest, not a
@@ -244,8 +247,8 @@ Environment (set for each agent-kind installer):
   MEERKAT_TASKPANEL_PING_INTERVAL      liveness clock, seconds (default 60)
   MEERKAT_TASKPANEL_CONTINUE_INTERVAL  judgment clock, seconds (default 600)
   MEERKAT_TASKPANEL_CONTINUE           "yes"/"no" (default yes)
-  MEERKAT_TASKPANEL_SUPERVISOR   "enable"/"disable"/"status" — the non-interactive
-                                 form of --supervisor (an explicit flag wins)
+  MEERKAT_TASKPANEL_SUPERVISOR   "enable"/"disable"/"status"/"none" — the non-interactive
+                                 form of --supervisor (an explicit flag wins; default enable)
   MEERKAT_TASKPANEL_SCHEDULER    "auto"/"launchd"/"systemd"/"cron" (default auto)
   MEERKAT_TASKPANEL_LINK         symlink instead of copy
   MEERKAT_TASKPANEL_FORCE        overwrite an existing destination
@@ -464,7 +467,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --supervisor)
-      [ "$#" -ge 2 ] || die "--supervisor requires a value (enable|disable|status)"
+      [ "$#" -ge 2 ] || die "--supervisor requires a value (enable|disable|status|none)"
       SUPERVISOR_FLAG="$2"
       shift 2
       ;;
@@ -732,10 +735,11 @@ case "$CONTINUE" in
 esac
 echo "install.sh: ping every ${PING_INTERVAL}s; continue every ${CONTINUE_INTERVAL}s ($CONTINUE)"
 
-# Resolve the supervisor request (per-agent-kind, opt-in). An explicit flag wins; else the
-# environment; else ask on a TTY — where the default is **no**, the opposite of the
-# claim question above, because the supervisor is a daemon that runs unattended. An
-# empty result is the plain install: units are written and the load command is printed.
+# Resolve the supervisor request (per-agent-kind). An explicit flag wins; else the
+# environment; else ask on a TTY — where the default is **yes**: a ready card with no
+# live supervisor is never claimed. `none` is the explicit way to leave whatever is
+# loaded alone; an empty result is the old plain install (units written, load command
+# printed) and is now reachable only through it.
 SUPERVISOR_FLAG="${SUPERVISOR_FLAG:-${MEERKAT_TASKPANEL_SUPERVISOR:-}}"
 if ! SUPERVISOR="$(supervisor_value "$SUPERVISOR_FLAG" "$TTY")"; then
   exit 2

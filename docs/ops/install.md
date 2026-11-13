@@ -372,18 +372,22 @@ systemctl --user enable --now meerkat-taskpanel-session.service meerkat-taskpane
 crontab ~/.claude/scheduling/cron/meerkat-taskpanel.cron
 ```
 
-`--supervisor=enable` is the **opt-in** path that runs the right one of these for you —
-see [Enabling the supervisor (opt-in)](#enabling-the-supervisor-opt-in) below.
+The installer runs the right one of these for you by default — see
+[The supervisor: enabled by default](#the-supervisor-enabled-by-default) below.
 
-### Enabling the supervisor (opt-in)
+### The supervisor: enabled by default
 
-A plain install **writes** the units above and prints the load command — it never loads
-anything. Starting the daemon is a separate, **explicit request**, and it is one flag:
+A plain install **writes** the units above and **loads them**. Enabling is one flag, and it
+is the default; the other actions are `disable` (unload), `status` (report only) and `none`
+(write the units, load nothing — the old plain install; a runtime-tree change still
+restarts an already-loaded unit, as it always did):
 
 ```bash
+bash install.sh --target all                            # default: enable the FIRST loop kind (claude)
 bash install.sh --target all --supervisor=enable        # the FIRST loop kind in --target (claude)
 bash install.sh --target pi,claude --supervisor=enable  # first in target order: pi
 bash install.sh --target all --supervisor=enable --supervisor-actor-kinds claude,codex  # refused: one supervisor
+bash install.sh --target all --supervisor=none          # write the units, load nothing
 bash install.sh --target all --supervisor=status        # every loop kind in --target
 bash install.sh --target all --supervisor=disable       # stop every loop kind in --target
 ```
@@ -415,26 +419,25 @@ itself runs as, which is why it is not called `--actor-kind` here: that name is 
 per-command identity flag (`taskctl run --actor-kind claude|codex|pi`). A kind outside
 `{claude,codex,pi}` is rejected (reason on stderr, exit 2).
 
-**One entry point, three actions.** `--supervisor=enable|disable|status` (aliases
+**One entry point, four actions.** `--supervisor=enable|disable|status|none` (aliases
 `--enable-supervisor`, `--disable-supervisor`, `--supervisor-status`), with
 `--scheduler auto|launchd|systemd|cron` choosing the mechanism — there is no second script
 to remember. Non-interactive callers use
-`MEERKAT_TASKPANEL_SUPERVISOR=enable|disable|status` instead of the flag (an explicit flag
-wins), the same precedence style as `MEERKAT_TASKPANEL_CLAIM_UNASSIGNED`.
+`MEERKAT_TASKPANEL_SUPERVISOR=enable|disable|status|none` instead of the flag (an explicit
+flag wins), the same precedence style as `MEERKAT_TASKPANEL_CLAIM_UNASSIGNED`.
 
 **The TTY question.** When stdin is a TTY and neither a flag nor the env var was given, the
 installer asks once:
 
 ```text
-Enable the supervisor now? It runs headless in the background (ping 60s / continue 600s). [y/N]
+Enable the supervisor now? It runs headless in the background (ping 60s / continue 600s). [Y/n]
 ```
 
-The default is **N** — deliberately the opposite of the `--claim-unassigned` question
-below, which asks the same way but defaults **Y**. The supervisor is a **daemon** that runs
-unattended, so silence must mean *no*: it is opt-in, never silent residency, and a plain
-`install.sh` never enables it. The [interactive wizard](#interactive-wizard) asks the same
-question (default `none`) as part of its one flow; when it has run, this standalone prompt
-is skipped.
+The default is **Y**: a ready card with no live supervisor is never claimed, and that is
+the failure the daemon exists to prevent. Answer `n` to leave whatever is loaded alone, or
+pass `--supervisor=none` to say the same thing non-interactively. The
+[interactive wizard](#interactive-wizard) asks the same question (default `enable`) as part
+of its one flow; when it has run, this standalone prompt is skipped.
 
 **Idempotence and safety.** A repeat enable never double-loads — an already-loaded unit with
 an **unchanged** definition is reported as `already enabled` and exits 0 — and enabling a
@@ -510,7 +513,7 @@ session — so a worker turn still starts only when a claim succeeded (see
 A cron install has no pool; it runs the clocks only, and dispatch stays paused.
 
 The exact per-OS commands, their failure modes, and the `loginctl enable-linger` caveat are
-in [`scheduling.md §Enabling the supervisor (opt-in)`](../scheduling.md#enabling-the-supervisor-opt-in).
+in [`scheduling.md §The supervisor: enabled by default`](../scheduling.md#the-supervisor-enabled-by-default).
 
 An enable that the OS refuses — a `launchctl bootstrap` with no GUI session, a
 `systemctl --user` with no D-Bus — is **reported, not disguised**: the install prints
@@ -528,10 +531,10 @@ server dies stays down until the next call (see
 [`scheduling.md § The taskd guard (keepalive)`](../scheduling.md#the-taskd-guard-keepalive));
 the guard closes that gap by restarting the server after any exit.
 
-This is a deliberate, **narrow exception** to the rule that the installer never starts
-a daemon for you (the [Scheduling units](#scheduling-units-claude-codex-pi) above). It
-applies **only to the `taskd` service guard**: the `meerkat-director` supervisor's units are
-still written and left for you to load.
+The `taskd` guard has **no switch and no prompt**: it is loaded on every install. The loop
+supervisor is also enabled by default, but unlike the guard it is controllable —
+`--supervisor=disable` unloads it and `--supervisor=none` leaves its units unloaded (the
+[Scheduling units](#scheduling-units-claude-codex-pi) above).
 
 **Where it lands** — under the install root, deliberately *not* the loop units'
 `<agent-dir>/scheduling/`, so re-installing an agent kind's loop units never touches it:
@@ -729,7 +732,8 @@ The wizard asks, in order — every question shows a default and Enter accepts i
 5. link or copy the board skill (only when an agent is selected)
 6. build `web/dist` if missing (only when the server is selected)
 7. claim unassigned / recover stale / workflow / continue switch
-8. supervisor action (default `none`) and, if one is chosen, the scheduler
+8. supervisor action (default `enable`; `none` leaves whatever is loaded alone) and, if the
+   action asks the service manager, the scheduler
 
 With `--no-server`, the mode question is skipped: it is skills-only by
 definition, and the agent-kind question follows.
@@ -796,24 +800,24 @@ install.sh [--target claude|codex|pi|server|all] [--prefix <home>]
 | `--ping-interval <sec>` | The liveness clock, rendered into the units; default `60`. It prunes dead worker pids and probes the board's `/health` with a 1 s bound — no board API read, no LLM, and the probe never stops the board. |
 | `--continue-interval <sec>` | The judgment clock, rendered into the units; default `600` (10 minutes). It wakes the agent kind with a bounded `Continue` prompt; that turn runs poll, patrol and workflow. |
 | `--continue=yes\|no` | Enable the continue turn. Persisted to the per-kind config; default `yes`. `no` keeps the ping clock but discovers no work until a human runs the poll entry. |
-| `--supervisor=enable\|disable\|status` | Opt-in control of the supervisor **daemon** (the units above): `enable` loads/enables it, `disable` unloads/removes it, `status` prints each agent kind's load state, platform and discovered scan set (worker roles + reviewer-lane roles), plus a machine-level view of every loaded loop kind, and changes nothing. Off by default — a plain install still only *prints* the load command. Aliases: `--enable-supervisor`, `--disable-supervisor`, `--supervisor-status`. See [Enabling the supervisor (opt-in)](#enabling-the-supervisor-opt-in). |
+| `--supervisor=enable\|disable\|status\|none` | Control of the supervisor **daemon** (the units above): `enable` loads/enables it and is the **default**; `disable` unloads/removes it; `status` prints each agent kind's load state, platform and discovered scan set (worker roles + reviewer-lane roles), plus a machine-level view of every loaded loop kind, and changes nothing; `none` writes the units and prints the load command without loading anything (the old plain install). Aliases: `--enable-supervisor`, `--disable-supervisor`, `--supervisor-status`. See [The supervisor: enabled by default](#the-supervisor-enabled-by-default). |
 | `--supervisor-actor-kinds <list>` | Which loop agent kinds the `--supervisor` action applies to — a comma list ⊆ `{claude,codex,pi}`. For `enable` it must name exactly one kind (the primary kind); listing several is refused because one supervisor already holds every kind. `disable`/`status` default to every loop kind in `--target` and accept a narrowing list. A kind outside `--target` is named and dropped. Not `--actor-kind`: that is the loop's per-command identity flag. Any other kind is **rejected** (reason on stderr, exit 2). |
-| `--scheduler <auto\|launchd\|systemd\|cron>` | Which mechanism the `--supervisor` action acts on (default `auto`: launchd on macOS, systemd on Linux, cron elsewhere). Only one mechanism may be loaded per agent kind — see [`scheduling.md §Enabling the supervisor (opt-in)`](../scheduling.md#enabling-the-supervisor-opt-in). |
-| `MEERKAT_TASKPANEL_SUPERVISOR=enable\|disable\|status` | The non-interactive form of `--supervisor` (an explicit flag wins) — the same precedence style as `MEERKAT_TASKPANEL_CLAIM_UNASSIGNED`. |
+| `--scheduler <auto\|launchd\|systemd\|cron>` | Which mechanism the `--supervisor` action acts on (default `auto`: launchd on macOS, systemd on Linux, cron elsewhere). Only one mechanism may be loaded per agent kind — see [`scheduling.md §The supervisor: enabled by default`](../scheduling.md#the-supervisor-enabled-by-default). |
+| `MEERKAT_TASKPANEL_SUPERVISOR=enable\|disable\|status\|none` | The non-interactive form of `--supervisor` (an explicit flag wins; default `enable`) — the same precedence style as `MEERKAT_TASKPANEL_CLAIM_UNASSIGNED`. |
 | `--link` | Symlink the **board** skill instead of copying it — edits to the repo take effect immediately. Recommended for a checkout. The director, chat console and role skills are always copied (standalone docs + decisions). For `--target server` it only warns: the runtime tree is always copied, because it must survive the checkout and the npx cache. |
 | `--force` | The **only** way to overwrite. Without it, an existing destination is left untouched (merge, never clobber) and the installer prints a `left unchanged — use --force to overwrite` notice, so a re-run is safe, idempotent, and exits 0. With it, managed files and managed config keys are re-rendered from the current flags — but operator data is kept: an installed `roles/` directory, an existing config-root `projects.json`, config keys the template does not carry, and the server `.env` / `.data`. An old skill-beside map is migrated into the config root rather than kept beside the skill. |
 | `--dry-run` | Print every path that would be written/changed and change nothing. It never prompts, even with `--interactive`. |
 | `--skip-node-check` | Skip the Node version check (see below). |
 | `-i, --interactive` | Ask every option in the [wizard](#interactive-wizard). Also works when stdin is a pipe, which is how it is tested; EOF cancels. |
-| `--yes, --non-interactive` | Accept every default and never prompt — the CI form. Wins over `--interactive`; it never enables the supervisor by itself. |
+| `--yes, --non-interactive` | Accept every default and never prompt — the CI form. Wins over `--interactive`; the supervisor default therefore applies: it enables the daemon. Pass `--supervisor=none` or `--supervisor=disable` to keep it off in CI. |
 
 **The `taskd` guard is always enabled and has no user flag.** Every install writes
 the `taskd` keepalive unit and loads it — there is no switch to turn it on and no prompt
 to answer (see [The taskd guard](#the-taskd-guard-keepalive-always-enabled)). The
 bypasses are `--no-automation` (or its environment form
 `MEERKAT_TASKPANEL_NO_AUTOMATION=1`), `--dry-run`, and — **for tests only** —
-`MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE=1`. This is the one exception to "write the unit,
-print the load command, never start a daemon"; the supervisor's units keep that rule.
+`MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE=1`. The loop supervisor is also enabled by default,
+but it has a switch (`--supervisor=disable`) and a prompt; the guard has neither.
 
 Before dispatching, `install.sh` requires **Node >= 22** — the engine stores to SQLite
 through the built-in `node:sqlite` module, which the 22.x line is the first to ship. A
@@ -858,7 +862,8 @@ never an error:
 bash install.sh --target all --dry-run                 # preview
 bash install.sh --target claude --link --force         # development install
 bash install.sh --target all --prefix /tmp/tp-home     # isolated home (testing)
-bash install.sh --target all --supervisor=enable       # opt in: install + load one loop supervisor (claude)
+bash install.sh --target all --supervisor=none         # write the units, load nothing
+bash install.sh --target all --supervisor=enable       # explicit form of the default: load one loop supervisor (claude)
 bash install.sh --target all                           # full install: runtime tree + every agent
 bash install.sh --target server --skip-web-build       # API-only server, no frontend build
 ```
