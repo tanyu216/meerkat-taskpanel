@@ -24,7 +24,7 @@ import {
 
 import { requestInterrupt } from "./interrupts.mjs";
 import { newestQuestion, questionOpen } from "./questions.mjs";
-import { findWorkspace, landWorkspace, runGit } from "./workspace.mjs";
+import { findWorkspace, landWorkspace } from "./workspace.mjs";
 import { notifySlaAlerts, runWorkflowTick, notifyReal } from "./runners.mjs";
 import {
   loadSlaLedger,
