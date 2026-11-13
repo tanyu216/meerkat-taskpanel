@@ -609,7 +609,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   // 3. One board read — the patrol's view, so "stuck" means the same thing here
   // as it does to the pass that will act on it.
   let tasks = [];
-  const board = { total: 0, truncated: false, counts: {}, error: null };
+  const board = { total: 0, truncated: false, counts: {}, error: null, code: null };
   try {
     const read = readBoard(
       {
@@ -624,6 +624,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     );
     if (!read.ok) {
       board.error = read.error ?? "board read failed";
+      // A failure that names its class (ENOBUFS, ETIMEDOUT) is what a human
+      // needs to tell a board that is down from one that outgrew the buffer.
+      board.code = typeof read.code === "string" ? read.code : null;
       errors.push(`board: ${board.error}`);
     } else {
       tasks = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
@@ -1357,6 +1360,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   }
   if (supervisor?.verdict === "absent" || supervisor?.verdict === "partial") {
     attentionReasons.push(`supervisor: ${supervisor.verdict}`);
+  }
+  if (board.error !== null) {
+    attentionReasons.push(`board: read failed${board.code === null ? "" : ` (${board.code})`}`);
   }
   if (board.truncated) attentionReasons.push("board: read truncated");
   if (patrol.overdue === true) attentionReasons.push("patrol: marker overdue");
