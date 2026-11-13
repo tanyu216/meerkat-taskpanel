@@ -2540,6 +2540,39 @@ describe("parseArgs — the workspace mode", () => {
   });
 });
 
+describe("parseArgs — the landing strategy", () => {
+  const ENV = { HOME: "/home/alice" };
+
+  it("defaults to the integration worktree, accepts the old checkout, and refuses anything else", () => {
+    assert.equal(parseArgs(["--actor-kind", "claude", "--once"], ENV).landing, "integration");
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once", "--landing", "checkout"], ENV).landing,
+      "checkout",
+    );
+    assert.throws(
+      () => parseArgs(["--actor-kind", "claude", "--once", "--landing", "somewhere"], ENV),
+      /integration or checkout/,
+    );
+  });
+
+  it("reads the landing strategy from the environment, and the flag beats it", () => {
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_LANDING: "checkout",
+      }).landing,
+      "checkout",
+    );
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once", "--landing", "integration"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_LANDING: "checkout",
+      }).landing,
+      "integration",
+    );
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The SLA ledger on disk (fail-soft by construction)
 // ---------------------------------------------------------------------------

@@ -201,7 +201,10 @@ deprecated no-op;
 `--workflow-max-actions` and `--review-aging-minutes` bound workflow execution and
 silent-review escalation, and `--rework-max-rounds` sets how many review rejections since the
 last hold before the loop parks a card as `blocked`/`decision`. `--workspace <worktree|shared>` says where a card runs: its own
-worktree and lane branch (the default) or the project checkout. Every spawned session runs
+worktree and lane branch (the default) or the project checkout. `--landing <integration|checkout>`
+says where acceptance lands: the project's own `.worktrees/.integration` worktree, advancing
+`merge_ref` without merging into the human's checkout (the default), or the old in-checkout
+merge. Every spawned session runs
 with the full tool set; the reviewer lane's write tools are denied.
 
 **SLA, events and notifications.** `--patrol-interval <sec>` sets the SLA measurement

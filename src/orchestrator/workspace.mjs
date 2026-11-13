@@ -5,8 +5,33 @@
  * edit the same tree, and an unrelated `git stash` could take a delivery away
  * before its review read it. A card now gets a worktree created from the
  * project's current branch (or the project's declared `base_ref`), the worker
- * runs there, and acceptance merges the lane branch back into the project's
- * current branch before the card reaches `done`.
+ * runs there, and acceptance lands the lane branch on the project's integration
+ * branch before the card reaches `done`.
+ *
+ * **Landing has two strategies** (`MEERKAT_TASKPANEL_LANDING`, `--landing`;
+ * default `integration`):
+ *
+ *   * `integration` — the lane is merged in the project's own
+ *     `.worktrees/.integration` worktree (detached, one per project, reused),
+ *     then the integration branch (`merge_ref`, else the checkout's current
+ *     branch) is advanced to that merge commit. The human's checkout is never
+ *     merged into, so an uncommitted change cannot block the *merge* and never
+ *     leaves a conflict there. Publishing writes the checkout only when it
+ *     holds the integration branch **and is clean** (`git merge --ff-only`);
+ *     a dirty one is left untouched and the landing defers (`TARGET_BUSY`, an
+ *     environmental retry). When it holds another branch the ref is moved with
+ *     an old-value-checked `update-ref` and no checkout is written. A branch
+ *     checked out in a *third* worktree is left alone
+ *     (`WORKSPACE_TARGET_IN_USE`).
+ *   * `checkout` — the old behaviour, kept for a project that wants it: merge
+ *     directly in the project checkout, refusing a dirty one
+ *     (`WORKSPACE_TARGET_DIRTY`).
+ *
+ * Every landing failure is a coded result with its own retry semantics: a merge
+ * conflict is rework (the lane must merge the integration branch), while
+ * `TARGET_BUSY` / `TARGET_IN_USE` / `TARGET_UNREADABLE` are environmental and
+ * retried on the next tick — the merge is idempotent, so a retry recomputes the
+ * same commit.
  *
  * The decisions are pure; every git call goes through an injected `run`, so the
  * unit tests never shell out. The default runner is `spawnSync` and is used by
@@ -25,12 +50,13 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import { MEERKAT_PROCESS_DIR, taskDirName } from "../foundation/card-brief.mjs";
 import { probeGitRef, readCurrentBranch } from "../foundation/git-ref.mjs";
 import { QUEUE_FILES } from "../foundation/loop-state.mjs";
+import { parseWorktreeList } from "../foundation/worktree.mjs";
 import { readJsonFile, writeJsonFile } from "./queue.mjs";
 
 /** Workspace failures are orchestrator-local; they never cross the board API. */
@@ -43,8 +69,24 @@ export const WORKSPACE_CODES = Object.freeze({
   TARGET_UNREADABLE: "WORKSPACE_TARGET_UNREADABLE",
   MERGE_CONFLICT: "WORKSPACE_MERGE_CONFLICT",
   MERGE_TARGET_MISMATCH: "WORKSPACE_MERGE_TARGET_MISMATCH",
+  TARGET_UNRESOLVED: "WORKSPACE_TARGET_UNRESOLVED",
+  TARGET_BUSY: "WORKSPACE_TARGET_BUSY",
+  TARGET_IN_USE: "WORKSPACE_TARGET_IN_USE",
+  LANDING_STRATEGY: "WORKSPACE_LANDING_STRATEGY",
   REVIEW_TARGET_MISSING: "WORKSPACE_REVIEW_TARGET_MISSING",
 });
+
+/** The two landing strategies. `integration` is the default (see the module doc). */
+export const LANDING_STRATEGIES = Object.freeze(["integration", "checkout"]);
+
+/**
+ * The directory name of the project-dedicated integration worktree.
+ *
+ * A leading dot keeps it outside the session-worktree slug namespace
+ * (`foundation/worktree.mjs` requires an alphanumeric first character), so the
+ * loop's landing tree can never collide with a human's `.worktrees/<slug>`.
+ */
+export const INTEGRATION_WORKTREE_NAME = ".integration";
 
 /** The registry's file name, beside the queue's own state files. */
 export const WORKSPACES_FILE = QUEUE_FILES.workspaces;
@@ -561,6 +603,330 @@ export function mergeWorkspace({ workspace, run = runGit, entry = null }) {
   };
 }
 
+/** `<project>/.worktrees/.integration`, the loop's landing tree. */
+export function integrationWorkspacePath(projectDir) {
+  return join(String(projectDir), ".worktrees", INTEGRATION_WORKTREE_NAME);
+}
+
+/**
+ * A path git itself would print, so a worktree-list entry compares equal.
+ * `git` resolves symlinks (`/var` → `/private/var` on macOS); `resolve` does
+ * not. A path that does not exist yet falls back to the lexical form.
+ */
+function canonicalPath(path) {
+  try {
+    return realpathSync(String(path));
+  } catch {
+    return resolve(String(path));
+  }
+}
+
+/** The commit a directory is on, or `null` when git cannot say. */
+function headSha(dir, run) {
+  const read = run("git", ["-C", String(dir), "rev-parse", "HEAD"]);
+  if (read === null || read.status !== 0) return null;
+  const sha = String(read.stdout ?? "").trim();
+  return sha === "" ? null : sha;
+}
+
+/**
+ * The branch acceptance lands on: the project's declared `merge_ref`, else the
+ * checkout's current branch. The integration strategy does not require the
+ * branch to be checked out anywhere — that is the point.
+ */
+function resolveLandingTarget({ projectDir, entry, run }) {
+  const declared = entry !== null && entry !== undefined ? entry.merge_ref : null;
+  if (typeof declared === "string" && declared.trim() !== "") {
+    return { ok: true, ref: declared.trim() };
+  }
+  return currentBranch({ projectDir, run });
+}
+
+/**
+ * Is `path` a worktree of *this* repository?
+ *
+ * `.git` exists in a linked worktree too (as a file), so its presence is not
+ * enough: two unrelated checkouts would then be mistaken for each other. The
+ * shared git directory is the identity.
+ */
+function isOwnWorktree({ path, projectDir, run }) {
+  const mine = run("git", ["-C", String(path), "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (mine === null || mine.status !== 0) return false;
+  const common = run("git", ["-C", String(projectDir), "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (common === null || common.status !== 0) return false;
+  const left = resolve(String(mine.stdout ?? "").trim());
+  const right = resolve(String(common.stdout ?? "").trim());
+  return left !== "" && left === right;
+}
+
+/**
+ * The landing strategy: merge in the project's own integration worktree, then
+ * advance `merge_ref` — the human's checkout is not written, except that a
+ * checkout that holds the integration branch and is clean may be fast-forwarded
+ * so it sees the landing.
+ *
+ * Sequence:
+ *   1. resolve the target branch (`merge_ref`, else the checkout's branch);
+ *   2. read the target tip (the compare-and-swap base) and the worktree list;
+ *   3. sync the loop's `.worktrees/.integration` to the target, detached;
+ *   4. merge the lane with `--no-ff` *there*; a conflict is aborted there and
+ *      never reaches the human's tree;
+ *   5. publish the merge commit: when the primary checkout holds the target
+ *      branch, fast-forward it only if it is clean — a dirty one defers
+ *      (`TARGET_BUSY`) and is not written; otherwise move the branch with an
+ *      old-value-checked `update-ref` and leave every checkout untouched.
+ *
+ * Every step is a coded result, never a throw. The merge is idempotent, so a
+ * failure at publish is retried by recomputing the same merge on the next tick.
+ *
+ * @param {{
+ *   workspace: object, entry?: object|null, run?: Function,
+ *   exists?: Function, mkdir?: Function, rename?: Function, now?: Function,
+ *   log?: (line: string) => void,
+ * }} input
+ * @returns {{ok: true, merged: true, sha: string, target: string, strategy: string} |
+ *           {ok: false, code: string, message: string, conflicts?: string[]}}
+ */
+export function integrateWorkspace(input) {
+  const {
+    workspace,
+    entry = null,
+    run = runGit,
+    exists = existsSync,
+    mkdir = mkdirSync,
+    rename = renameSync,
+    now = Date.now,
+    log = () => {},
+  } = input;
+
+  const projectDir = String(workspace.project_dir ?? "");
+  const branch = String(workspace.branch ?? "");
+  const identifier = String(workspace.identifier ?? branch);
+
+  const target = resolveLandingTarget({ projectDir, entry, run });
+  if (target.ok !== true) return target;
+
+  const tip = run("git", ["-C", projectDir, "rev-parse", "--verify", "--quiet", `${target.ref}^{commit}`]);
+  if (tip === null || tip.status === 1) {
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.TARGET_UNRESOLVED,
+      message: `${projectDir} has no integration branch '${target.ref}'`,
+    };
+  }
+  if (tip.status !== 0) {
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.TARGET_UNREADABLE,
+      message: `cannot resolve '${target.ref}' in ${projectDir}`,
+    };
+  }
+  const oldTip = String(tip.stdout ?? "").trim();
+
+  // One read decides both the guard (a second checkout of the target would be
+  // desynchronised by a ref update) and which publish path applies.
+  const listed = run("git", ["-C", projectDir, "worktree", "list", "--porcelain"]);
+  if (listed === null || listed.status !== 0) {
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.TARGET_UNREADABLE,
+      message: `cannot list the worktrees of ${projectDir}`,
+    };
+  }
+  const primary = canonicalPath(projectDir);
+  const holders = parseWorktreeList(String(listed.stdout ?? ""))
+    .filter((row) => row.branch === target.ref)
+    .map((row) => canonicalPath(row.path));
+  const foreign = holders.filter((path) => path !== primary);
+  if (foreign.length > 0) {
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.TARGET_IN_USE,
+      message:
+        `'${target.ref}' is checked out in ${foreign.join(", ")}; ` +
+        "the loop will not move a branch another tree is working on",
+    };
+  }
+  const primaryHoldsTarget = holders.includes(primary);
+
+  const tree = integrationWorkspacePath(projectDir);
+  try {
+    mkdir(join(String(projectDir), ".worktrees"), { recursive: true });
+  } catch (err) {
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.CREATE_FAILED,
+      message: `cannot create ${join(String(projectDir), ".worktrees")}: ${err.message}`,
+    };
+  }
+
+  let present = exists(tree);
+  if (present && !(exists(join(tree, ".git")) && isOwnWorktree({ path: tree, projectDir, run }))) {
+    const orphan = `${tree}.orphan-${now()}`;
+    try {
+      rename(tree, orphan);
+      log(`landing: moved ${tree} aside to ${orphan}`);
+    } catch (err) {
+      return {
+        ok: false,
+        code: WORKSPACE_CODES.CREATE_FAILED,
+        message: `cannot move ${tree} aside: ${err.message}`,
+      };
+    }
+    present = false;
+  }
+
+  if (present) {
+    // The tree is the loop's own; forcing the detached checkout also clears a
+    // merge state a crashed landing may have left behind.
+    const synced = run("git", ["-C", tree, "checkout", "--detach", "--force", target.ref]);
+    if (synced === null || synced.status !== 0) {
+      return {
+        ok: false,
+        code: WORKSPACE_CODES.CREATE_FAILED,
+        message: `cannot sync ${tree} to ${target.ref}: ${String(synced?.stderr ?? "git did not start").trim()}`,
+      };
+    }
+  } else {
+    // A registration left by a directory that is gone makes `worktree add`
+    // fail; prune clears it first.
+    run("git", ["-C", projectDir, "worktree", "prune"]);
+    const added = run("git", ["-C", projectDir, "worktree", "add", "--detach", tree, target.ref]);
+    if (added === null || added.status !== 0) {
+      return {
+        ok: false,
+        code: WORKSPACE_CODES.CREATE_FAILED,
+        message: `git worktree add failed for the integration tree: ${String(added?.stderr ?? "git did not start").trim()}`,
+      };
+    }
+  }
+
+  const merged = run("git", ["-C", tree, "merge", "--no-ff", branch, "-m", `merge: ${identifier}`]);
+  if (merged === null || merged.status !== 0) {
+    const conflictsResult = run("git", ["-C", tree, "diff", "--name-only", "--diff-filter=U"]);
+    const conflicts =
+      conflictsResult === null || conflictsResult.status !== 0
+        ? []
+        : String(conflictsResult.stdout ?? "")
+            .split("\n")
+            .map((line) => line.trim())
+            .filter((line) => line !== "");
+    run("git", ["-C", tree, "merge", "--abort"]);
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.MERGE_CONFLICT,
+      message: `merging ${branch} into ${target.ref} conflicted: ${String(merged?.stderr ?? "").trim()}`,
+      conflicts,
+    };
+  }
+
+  const sha = headSha(tree, run);
+  if (sha === null) {
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.TARGET_UNREADABLE,
+      message: `cannot read the merge commit in ${tree}`,
+    };
+  }
+
+  if (primaryHoldsTarget) {
+    // The human's checkout is written only when it is **clean**: the frozen
+    // rule says it is not written, and the one allowance is a checkout with
+    // nothing uncommitted. A safe fast-forward past unrelated edits would still
+    // move HEAD and the index under the human, so it is not enough.
+    //
+    // `.worktrees/` is excluded because the loop's own integration tree lives
+    // there: a project that missed the ignore entry must not read as
+    // permanently dirty.
+    const status = run("git", [
+      "-C",
+      projectDir,
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+      "--",
+      ".",
+      ":(exclude).worktrees",
+    ]);
+    if (status === null || status.status !== 0) {
+      return {
+        ok: false,
+        code: WORKSPACE_CODES.TARGET_UNREADABLE,
+        message: `cannot read the state of ${projectDir}: ${String(status?.stderr ?? "git did not start").trim()}`,
+      };
+    }
+    const dirty = String(status.stdout ?? "").trim();
+    if (dirty !== "") {
+      return {
+        ok: false,
+        code: WORKSPACE_CODES.TARGET_BUSY,
+        message:
+          `${projectDir} holds '${target.ref}' but has uncommitted changes; ` +
+          "the checkout is only fast-forwarded when clean — commit or stash them and the next tick retries",
+      };
+    }
+    const advanced = run("git", ["-C", projectDir, "merge", "--ff-only", sha]);
+    if (advanced !== null && advanced.status === 0) {
+      return { ok: true, merged: true, sha, target: target.ref, strategy: "integration" };
+    }
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.TARGET_BUSY,
+      message:
+        `${projectDir} could not fast-forward to ${sha}: ` +
+        `${String(advanced?.stderr ?? "git did not start").trim()}; ` +
+        "the next tick retries",
+    };
+  }
+
+  const moved = run("git", ["-C", projectDir, "update-ref", `refs/heads/${target.ref}`, sha, oldTip]);
+  if (moved !== null && moved.status === 0) {
+    return { ok: true, merged: true, sha, target: target.ref, strategy: "integration" };
+  }
+  return {
+    ok: false,
+    code: WORKSPACE_CODES.TARGET_BUSY,
+    message:
+      `refs/heads/${target.ref} moved while landing (expected ${oldTip}): ` +
+      String(moved?.stderr ?? "git did not start").trim(),
+  };
+}
+
+/**
+ * Land a card's lane branch. `integration` (the default) merges in the project's
+ * own worktree and advances the ref; `checkout` is the old behaviour, which
+ * merges directly in the project checkout and refuses a dirty one.
+ *
+ * @param {{
+ *   workspace: object, entry?: object|null, strategy?: string, run?: Function,
+ *   exists?: Function, mkdir?: Function, rename?: Function, now?: Function,
+ *   log?: (line: string) => void,
+ * }} input
+ */
+export function landWorkspace(input) {
+  const { workspace, entry = null, strategy = "integration", run = runGit } = input;
+  if (!LANDING_STRATEGIES.includes(strategy)) {
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.LANDING_STRATEGY,
+      message: `unknown landing strategy '${strategy}'; expected ${LANDING_STRATEGIES.join(" or ")}`,
+    };
+  }
+  if (strategy === "checkout") {
+    const merged = mergeWorkspace({ workspace, run, entry });
+    if (merged.ok !== true) return merged;
+    const target = entry !== null && entry !== undefined ? (entry.merge_ref ?? null) : null;
+    return {
+      ok: true,
+      merged: true,
+      sha: headSha(String(workspace.project_dir ?? ""), run),
+      target: typeof target === "string" && target.trim() !== "" ? target.trim() : null,
+      strategy,
+    };
+  }
+  return integrateWorkspace(input);
+}
+
 // ---------------------------------------------------------------------------
 // The registry — one record per card round, beside the queue's state files
 // ---------------------------------------------------------------------------
@@ -678,7 +1044,8 @@ export function reusableReworkWorkspace({
  *
  * `entryFor` resolves the board project's rules for a record, so a human close
  * lands under the same `merge_ref` check as the acceptance pass; without it the
- * sweep would merge into whatever happens to be checked out.
+ * sweep would merge into whatever happens to be checked out. `strategy` is the
+ * loop's landing strategy, so a human close lands exactly like an acceptance.
  *
  * @param {{
  *   stateDir: string,
@@ -687,6 +1054,10 @@ export function reusableReworkWorkspace({
  *   isBusy?: (path: string) => boolean,
  *   exists?: Function,
  *   entryFor?: (project: string) => object|null,
+ *   strategy?: string,
+ *   mkdir?: Function,
+ *   rename?: Function,
+ *   now?: Function,
  *   log?: (line: string) => void,
  * }} input
  */
@@ -697,6 +1068,10 @@ export function sweepWorkspaces({
   isBusy = () => false,
   exists = existsSync,
   entryFor = () => null,
+  strategy = "integration",
+  mkdir = mkdirSync,
+  rename = renameSync,
+  now = Date.now,
   log = () => {},
 }) {
   const registry = readWorkspaceRegistry(stateDir);
@@ -750,7 +1125,17 @@ export function sweepWorkspaces({
         );
         continue;
       }
-      const merged = mergeWorkspace({ workspace: record, run, entry });
+      const merged = landWorkspace({
+        workspace: record,
+        entry,
+        strategy,
+        run,
+        exists,
+        mkdir,
+        rename,
+        now,
+        log,
+      });
       if (merged.ok !== true) {
         kept.push(record);
         log(

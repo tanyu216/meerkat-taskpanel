@@ -24,7 +24,7 @@ import {
 
 import { requestInterrupt } from "./interrupts.mjs";
 import { newestQuestion, questionOpen } from "./questions.mjs";
-import { findWorkspace, mergeWorkspace, runGit } from "./workspace.mjs";
+import { findWorkspace, landWorkspace } from "./workspace.mjs";
 import { notifySlaAlerts, runWorkflowTick, notifyReal } from "./runners.mjs";
 import {
   loadSlaLedger,
@@ -57,14 +57,6 @@ export function boardRefusal(read) {
     ...(read.details === undefined ? {} : { details: read.details }),
     ...(read.hint === undefined ? {} : { hint: read.hint }),
   };
-}
-
-/** The commit a project checkout is on now, or `null` when git cannot say. */
-function headSha(projectDir) {
-  const read = runGit("git", ["-C", String(projectDir ?? ""), "rev-parse", "HEAD"]);
-  if (read === null || read.status !== 0) return null;
-  const sha = String(read.stdout ?? "").trim();
-  return sha === "" ? null : sha;
 }
 
 export function reviewCreateArgs(action) {
@@ -653,11 +645,13 @@ export async function runWorkflowPass(opts, config, log) {
       ]);
       return read.ok ? { ok: true } : boardRefusal(read);
     },
-    // Acceptance lands the work: the lane branch is merged into the project's
-    // current branch *before* the card reaches `done`. A content conflict is
+    // Acceptance lands the work *before* the card reaches `done`: the lane is
+    // merged in the project's integration worktree and the integration branch
+    // (`merge_ref`) advances to the merge commit. A content conflict is
     // deterministic — retrying it changes nothing — so the runner routes the
     // card back for a merge-resolution round; the environmental codes (a dirty
-    // or detached checkout) keep the card in `in_review` and retry next tick.
+    // or detached checkout, a branch held by another worktree) keep the card in
+    // `in_review` and retry next tick.
     land: (action) => {
       if (opts.dryRun) return { ok: true };
       const stateDir = dirname(String(opts.state));
@@ -683,10 +677,15 @@ export async function runWorkflowPass(opts, config, log) {
       // declared `merge_ref` names the branch acceptance must land on.
       const target = record.project ? resolveWakeTarget({ project: record.project }) : null;
       const entry = target !== null && target.ok === true ? (target.entry ?? null) : null;
-      const merged = mergeWorkspace({ workspace: record, entry });
-      // The merge is what makes the card landed; the commit is the receipt the
+      const merged = landWorkspace({
+        workspace: record,
+        entry,
+        strategy: opts.landing ?? "integration",
+        log,
+      });
+      // The merge commit is what makes the card landed; it is the receipt the
       // acceptance write records. A receipt is bookkeeping — never a gate.
-      if (merged.ok === true) return { ok: true, sha: headSha(record.project_dir) };
+      if (merged.ok === true) return { ok: true, sha: merged.sha };
       log(
         `workflow: landing ${action.original_ref} blocked (${merged.code}: ${merged.message}) — ` +
           "the runner decides whether this is a rework or a retry",

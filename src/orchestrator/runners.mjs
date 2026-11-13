@@ -692,7 +692,8 @@ export async function runWorkflowTick(deps) {
     // does not wire the state directory.
     requestInterrupt = null,
     // Landing runs before a card is moved to `done`: the lane branch is merged
-    // into the project's current branch. `null` keeps the old (shared-tree)
+    // in the project's integration worktree and the integration branch
+    // (`merge_ref`) advances to it. `null` keeps the old (shared-tree)
     // behaviour for a caller that does not wire it.
     land = null,
     notify = () => {},
@@ -948,9 +949,9 @@ export async function runWorkflowTick(deps) {
           if (typeof action.accepted_by !== "string" || action.accepted_by === "") {
             throw new Error("auto_accept action is missing accepted_by");
           }
-          // Land first: a card reaches `done` only after its lane branch is in
-          // the project's current branch. A failed merge throws before any
-          // board write and is retried on the next tick.
+          // Land first: a card reaches `done` only after its merge commit is
+          // on the project's integration branch (`merge_ref`). A failed merge
+          // throws before any board write and is retried on the next tick.
           landed = typeof land === "function" ? await step(land, "land", action) : null;
           if (action.held !== true) {
             await step(setMeta, "setMeta", action.original_ref, {
@@ -972,9 +973,10 @@ export async function runWorkflowTick(deps) {
           if (typeof action.accepted_by !== "string" || action.accepted_by === "") {
             throw new Error("approve action is missing accepted_by");
           }
-          // Land before the acceptance writes: `done` means the work is in the
-          // project's current branch. A conflict leaves the card in `in_review`
-          // with its verdict recorded and the lane branch intact.
+          // Land before the acceptance writes: `done` means the merge commit is
+          // on the project's integration branch (`merge_ref`). A conflict leaves
+          // the card in `in_review` with its verdict recorded and the lane
+          // branch intact.
           landed = typeof land === "function" ? await step(land, "land", action) : null;
           // Marker first, note second (the same order as `auto_accept`): a crash
           // between them is recovered by `held` on the next pass — land/move/

@@ -7,10 +7,15 @@
    lane worktree. Human work uses `<type>/<slug>`; never name a session worktree after a card
    id.
 3. Cards branch from the project's declared `base_ref` and land on `merge_ref`; read both with
-   `taskctl project map show <id> --json`. Keep the primary checkout on `merge_ref`; the loop
-   refuses to land anywhere else. A **rework** round (the loop rejected the delivery the
-   round before) reuses the rejected round's `lane/<ref>` worktree, branch and uncommitted
-   work instead of creating `lane/<ref>-r<round>`; do not create or move that tree by hand.
+   `taskctl project map show <id> --json`. Landing happens in the loop's own
+   `.worktrees/.integration` worktree on the `integration` strategy (the default), then the
+   `merge_ref` branch advances; the primary checkout is never merged into, so an uncommitted
+   change there cannot block the merge or leave a conflict. It is fast-forwarded only while it
+   holds `merge_ref` and is clean; a dirty checkout is left untouched and the landing retries
+   later. `--landing=checkout` restores the old in-checkout merge. A **rework** round
+   (the loop rejected the delivery the round before) reuses the rejected round's
+   `lane/<ref>` worktree, branch and uncommitted work instead of creating
+   `lane/<ref>-r<round>`; do not create or move that tree by hand.
 4. Landing order: merge first, then `git worktree remove`, then `git branch -d`. A worktree with
    uncommitted changes is never removed.
 5. `.worktrees/` and `.claude/worktrees/` belong in `.gitignore` and `.dockerignore`; a session

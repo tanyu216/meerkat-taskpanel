@@ -714,27 +714,47 @@ its branch is gone *and* the probe could actually run; a transient git failure k
 record. A surviving branch holds unmerged work and is never discarded by the sweep alone.
 
 The per-project cap counts a project's worktrees as one project (`--project-concurrency`),
-not one directory. Acceptance **lands** the work: the lane branch is merged into the
-project's current branch before the card reaches `done`. The two failures are not alike:
+not one directory. Acceptance **lands** the work before the card reaches `done`, through one
+of two strategies (`MEERKAT_TASKPANEL_LANDING` / `--landing`, default `integration`):
+
+- **`integration` (default) — the human's checkout is not merged into.** The loop keeps its
+  own detached worktree at `<project>/.worktrees/.integration`, synced to the integration
+  branch (`merge_ref`, else the checkout's current branch), and merges the lane there with
+  `--no-ff`. It then advances the branch to that merge commit: when the human's checkout holds
+  the branch and is clean, by `git merge --ff-only`; when it holds the branch and has
+  uncommitted changes, the landing defers (`WORKSPACE_TARGET_BUSY`, an environmental retry) and
+  the checkout is not written; when the checkout is on another branch, by an old-value-checked
+  `update-ref`, writing no checkout at all. A branch checked out in a *third* worktree is left
+  alone (`WORKSPACE_TARGET_IN_USE`). An uncommitted change therefore no longer blocks the
+  merge and never leaves a conflict in the human's tree; it only postpones the publish while
+  that checkout holds the integration branch, until it is clean again.
+- **`checkout` — the old behaviour.** The lane is merged directly in the project checkout and a
+  dirty checkout is refused (`WORKSPACE_TARGET_DIRTY`).
+
+The failures are not alike:
 
 - **A content conflict is rework.** The merge is deterministic, so the loop comments the
   conflicting files on the card, routes it back through the rework two-hop and closes the
   review card (`landing_conflict`); the worker merges the integration branch into the lane and
-  delivers again. The rework cap bounds the cycle.
-- **An environmental failure retries.** A dirty, detached or unreadable project checkout is
-  not the lane's fault and can clear by itself; the card stays `in_review` and the next tick
-  retries.
+  delivers again. The rework cap bounds the cycle. In the integration strategy the conflict is
+  always aborted inside the loop's own worktree, so it never reaches the human's tree.
+- **An environmental failure retries.** `WORKSPACE_TARGET_BUSY` (the checkout holds the
+  integration branch and is dirty, it could not fast-forward, or the ref moved concurrently),
+  `WORKSPACE_TARGET_IN_USE`, a detached checkout and an unreadable tree are not the lane's fault
+  and can clear by themselves; the card stays in `in_review` and the next tick recomputes the
+  same merge. The file-level result is visible through `taskctl console` / `taskctl doctor`.
 
 Cleanup (worktree first, then the merged branch) happens only when the card is terminal.
 A card a human closes directly is merged by the patrol before cleanup, under the same
-`merge_ref` check; a project on another branch, or with no registered target, keeps the
-worktree and is logged for a human rather than merged on a guess.
+strategy and `merge_ref` check; a project with no registered target keeps the worktree and is
+logged for a human rather than merged on a guess.
 
 Landing covers the lanes **admission created and registered** in `workspaces.json`. A worktree
 a session makes for itself (`using-git-worktrees`, any `.worktrees/<slug>`) is never in that
 registry, so accepting its card merges nothing: the pass logs `has no lane record`, and `done`
 means *accepted*, not *merged*. `taskctl doctor` judges only each card's **delivery round**: a
-`meta.landed_sha` in the current branch, else that round's own registry record, else the exact
+`meta.landed_sha` in the integration branch (`merge_ref`, else the checkout's `HEAD`), else that
+round's own registry record, else the exact
 `lane/<ref>[-r<N>][-<slug>]` branch a loop lane would use (the pre-slug `lane/<ref>[-r<N>]` name
 is also accepted, for a lane created before the rule). A session worktree outside that lane
 naming is not surfaced by the `unlanded` check.
@@ -2715,6 +2735,7 @@ The flags are the same either way; a loaded unit names the runtime tree's CLI en
 | `--continue-interval <sec>` | `600` | tick clock: run `patrol → workflow → poll` in-process |
 | `--max-concurrency <n>` | `8` | cap on simultaneously running worker sessions and reviewer subagents; both share it and the split follows demand (no per-role reservation) |
 | `--workspace=worktree\|shared` | `worktree` | a git project's cards each run in `.worktrees/<ref>[-r<round>][-<slug>]` on `lane/<ref>[-r<round>][-<slug>]`; a creation failure defers the card (no fallback). `shared` restores the old shared-checkout behaviour |
+| `--landing=integration\|checkout` | `integration` | how acceptance lands a lane: merge in the project's own `.worktrees/.integration` worktree and advance `merge_ref` (the human's checkout is fast-forwarded only while clean, never written otherwise), or the old in-checkout merge that refuses a dirty checkout |
 | `--claim-unassigned=yes\|no` | from per-kind config → `yes` | also claim unassigned cards (the public pool) |
 | `--assignee-only` | — | alias for `--claim-unassigned=no` |
 | `--recover-stale=yes\|no` | from per-kind config → `yes` | add stale `in_progress` cards to the candidate read (`--stale`); the claim itself is `issue claim` — the holder after 10 min, the assignee after 6 h, anyone else with `--allow-steal --reason` |
