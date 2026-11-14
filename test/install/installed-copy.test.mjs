@@ -80,9 +80,22 @@ before(() => {
       MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
       MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
       MEERKAT_TASKPANEL_SKIP_WEB_BUILD: "1",
+      // This suite spawns `install.sh` directly instead of using the shared harness, so it
+      // must carry the harness's test-only defaults itself. Without `none`, the installer's
+      // default enables the loop for real: it bootstraps launchd jobs for this temp prefix
+      // **and** registers them in the user's real `~/Library/LaunchAgents` (the enable path
+      // resolves the login directory from `homedir()`, not `--prefix`), replacing the
+      // machine's supervisor. The assertions below guard that.
+      MEERKAT_TASKPANEL_SUPERVISOR: "none",
     },
   });
   assert.equal(install.status, 0, install.stderr);
+  assert.doesNotMatch(install.stdout, /supervisor: enabled/, "a test install must not load the loop");
+  assert.match(
+    install.stdout,
+    /to start the supervisor, load one of these \(nothing is loaded for you\):/,
+    "`none` is the test-only action: write the units, start nothing",
+  );
   assert.ok(
     existsSync(join(home, ".meerkat-taskpanel", "src", "cli", "index.mjs")),
     "--target all is the full install: the server tree comes with the agent skills",
