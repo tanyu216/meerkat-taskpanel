@@ -498,6 +498,15 @@ export const REPORT_MAX_CONCLUSION_CHARS = 16_384;
  */
 export const ROLLUP_NO_EVIDENCE_NOTE = "no delivery evidence on the child card";
 
+/**
+ * The marker a frozen acceptance criterion carries when it had to be shortened
+ * (a reject's must-fix item can exceed the per-item bound). One spelling for
+ * the writer (`domain/workflow.mjs`) and the reader (`commands/acceptance.mjs`):
+ * a criterion later reports must reproduce character for character, so a cut
+ * one may never be silent. ASCII on purpose — NFKC leaves it untouched.
+ */
+export const ACCEPTANCE_TRUNCATION_MARKER = " [truncated]";
+
 // ---------------------------------------------------------------------------
 // md export
 // ---------------------------------------------------------------------------

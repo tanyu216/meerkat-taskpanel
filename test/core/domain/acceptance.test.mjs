@@ -31,6 +31,18 @@ describe("domain/acceptance — normalisation", () => {
     assert.equal(acceptanceKey("A"), acceptanceKey("a"));
   });
 
+  it("makes lone surrogates well-formed before folding", () => {
+    // A cut inside a surrogate pair is what a code-unit slice leaves behind;
+    // storage then holds `�`. Both spellings must key the same, or the
+    // coverage comparison can never be satisfied.
+    const broken = "a\uD800b";
+    const repaired = "a�b";
+    assert.equal(normalizeAcceptanceText(broken), repaired);
+    assert.equal(normalizeAcceptanceText(broken).isWellFormed(), true);
+    assert.equal(acceptanceKey(broken), acceptanceKey(repaired));
+    assert.equal(acceptanceKey("\uDC00"), acceptanceKey("�"));
+  });
+
   it("accepts strings and legacy {text, checked}, drops empties, and de-duplicates", () => {
     assert.deepEqual(
       normalizeAcceptanceList([
@@ -154,6 +166,15 @@ describe("domain/acceptance — coverage", () => {
     });
     assert.equal(result.ok, false);
     assert.equal(result.blocking[0].status, "not_met");
+  });
+
+  it("covers a stored replacement character with a report's lone surrogate", () => {
+    const result = coverageOf({
+      baseline: ["bad � value"],
+      ...report([{ text: "bad \uD800 value", status: "met" }]),
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.missing, []);
   });
 
   it("reads the legacy object shape as the baseline", () => {

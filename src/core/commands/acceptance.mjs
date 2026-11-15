@@ -22,6 +22,7 @@
  * delivery gate.
  */
 
+import { ACCEPTANCE_TRUNCATION_MARKER } from "../../foundation/constants.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { isTerminalStatus } from "../domain/status.mjs";
 import { acceptanceAuthorityFor, assertAcceptanceAuthority, cardAcceptanceOf } from "../domain/acceptance-mode.mjs";
@@ -362,6 +363,16 @@ function assertCoverageOrThrow({
   if (coverage.missing.length > 0) parts.push(`${coverage.missing.length} missing`);
   if (coverage.blocking.length > 0) parts.push(`${coverage.blocking.length} blocking`);
   if (unsupported.length > 0) parts.push(`${unsupported.length} without evidence`);
+  // A frozen criterion that had to be shortened says so in its own text. The
+  // refusal must name that, or the writer reads a fragment, repeats the
+  // reviewer's full sentence, and is refused again with no way to see why.
+  const truncated = coverage.missing.filter((item) =>
+    item.text.endsWith(ACCEPTANCE_TRUNCATION_MARKER),
+  );
+  const baseFix =
+    source === "review"
+      ? "the review report must answer every baseline criterion and point each met item at its evidence; REJECT instead of approving an incomplete report"
+      : "answer every baseline criterion with met/not_applicable (not_applicable needs a note); a met item needs a note naming its anchor, e.g. evidence[1]";
   throw new DomainError("ACCEPTANCE_INCOMPLETE", {
     message:
       `${task.identifier}: ${parts.join(", ")} acceptance item(s) for delivery round ` +
@@ -372,16 +383,21 @@ function assertCoverageOrThrow({
       source,
       round: task.deliveryRound,
       ...(reviewRef === null ? {} : { review: reviewRef }),
-      missing: coverage.missing,
+      missing: coverage.missing.map((item) =>
+        item.text.endsWith(ACCEPTANCE_TRUNCATION_MARKER) ? { ...item, truncated: true } : item,
+      ),
       blocking: coverage.blocking,
       unsupported,
       extra: coverage.extra,
+      ...(truncated.length === 0 ? {} : { truncated: truncated.map((item) => item.text) }),
     },
     hint: {
       fix:
-        source === "review"
-          ? "the review report must answer every baseline criterion and point each met item at its evidence; REJECT instead of approving an incomplete report"
-          : "answer every baseline criterion with met/not_applicable (not_applicable needs a note); a met item needs a note naming its anchor, e.g. evidence[1]",
+        truncated.length === 0
+          ? baseFix
+          : `${truncated.length} missing criterion(s) were shortened when they were frozen ` +
+            `(the stored text ends with "${ACCEPTANCE_TRUNCATION_MARKER.trim()}"); copy the ` +
+            `stored text verbatim (taskctl report template ${task.identifier}); ${baseFix}`,
     },
   });
 }

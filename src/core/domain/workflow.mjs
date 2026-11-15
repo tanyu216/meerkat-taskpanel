@@ -31,6 +31,7 @@
  */
 
 import {
+  ACCEPTANCE_TRUNCATION_MARKER,
   DEFAULT_REVIEW_AGING_MS,
   DEFAULT_REWORK_MAX_ROUNDS,
   DEFAULT_WORKFLOW_MAX_ACTIONS,
@@ -491,7 +492,7 @@ const VERDICT_LINE = /^VERDICT\s*:\s*(APPROVE|REJECT)\b/i;
  * @param {object[]} reports reports for the review card, round-ascending
  * @param {number|null} round the round the review card's report is stamped with
  *   (its own `delivery_round`), not the round it audits; `null` reads the latest
- * @returns {{ok: true, verdict: "APPROVE"|"REJECT", findings: string, report: object}
+ * @returns {{ok: true, verdict: "APPROVE"|"REJECT", findings: string, findingsFull: string, report: object}
  *   | {ok: false, reason: "no_report"|"no_verdict"}}
  */
 export function parseReviewVerdict(reports, round) {
@@ -511,15 +512,18 @@ export function parseReviewVerdict(reports, round) {
   const match = VERDICT_LINE.exec(first);
   if (match === null) return { ok: false, reason: "no_verdict" };
 
-  const findings = boundedFindings(
-    [lines.slice(1).join("\n").trim(), String(report.leftovers ?? "").trim()]
-      .filter((part) => part !== "")
-      .join("\n\n"),
-  );
+  // `findings` is the human-facing bound (the rework comment). `findingsFull`
+  // is what the must-fix parser reads: cutting a numbered line at the display
+  // bound would freeze a fragment as an acceptance criterion with no marker.
+  // The per-item bound (`mustFixItems`) keeps the frozen list small.
+  const findingsFull = [lines.slice(1).join("\n").trim(), String(report.leftovers ?? "").trim()]
+    .filter((part) => part !== "")
+    .join("\n\n");
   return {
     ok: true,
     verdict: match[1].toUpperCase(),
-    findings,
+    findings: boundedFindings(findingsFull),
+    findingsFull,
     report,
   };
 }
@@ -582,12 +586,33 @@ export function mustFixItems(findings) {
     if (match === null) continue;
     const text = match[1].trim();
     if (text === "") continue;
-    items.push(
-      text.length <= MUST_FIX_MAX_CHARS ? text : `${text.slice(0, MUST_FIX_MAX_CHARS - 1)}…`,
-    );
+    items.push(boundMustFix(text));
     if (items.length >= MUST_FIX_MAX_ITEMS) break;
   }
   return items;
+}
+
+/**
+ * Bound one must-fix item without splitting a code point and without a silent
+ * cut.
+ *
+ * The result becomes a **frozen acceptance criterion**: every later delivery
+ * and review report must repeat it character for character, so shortening it
+ * silently (as `slice` + `…` did — NFKC then hides the ellipsis as `...`) makes
+ * the criterion unreadable and the coverage refusal unexplainable. The marker
+ * is part of the stored text and is what `commands/acceptance.mjs` names.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function boundMustFix(text) {
+  const well = text.toWellFormed();
+  if (well.length <= MUST_FIX_MAX_CHARS) return well;
+  let cut = well.slice(0, MUST_FIX_MAX_CHARS - ACCEPTANCE_TRUNCATION_MARKER.length);
+  // A trailing high surrogate means the cut landed inside a pair; `toWellFormed`
+  // guarantees there are no lone surrogates other than that half.
+  if (/[\uD800-\uDBFF]$/u.test(cut)) cut = cut.slice(0, -1);
+  return `${cut}${ACCEPTANCE_TRUNCATION_MARKER}`;
 }
 
 /**
@@ -1039,7 +1064,7 @@ function reviewChecklist(task, ref) {
  *
  * @param {{
  *   tasks?: object[],
- *   verdicts?: Record<string, {ok: boolean, verdict?: string, findings?: string, reason?: string, report?: object}>,
+ *   verdicts?: Record<string, {ok: boolean, verdict?: string, findings?: string, findingsFull?: string, reason?: string, report?: object}>,
  *   config?: object,
  *   boardTruncated?: boolean,
  *   now?: string|number,
@@ -1315,6 +1340,9 @@ export function planReviewOutcomes(input = {}) {
     }
 
     const findings = String(verdict.findings ?? "");
+    // The baseline is parsed from the unbounded text: the display bound above
+    // would otherwise cut a numbered line and freeze the fragment silently.
+    const mustFixSource = String(verdict.findingsFull ?? verdict.findings ?? "");
     const closeReview = true;
 
     if (original.status === "in_review") {
@@ -1498,7 +1526,7 @@ export function planReviewOutcomes(input = {}) {
       // template and the next review card's baseline both carry them. A reject
       // with no numbered list still leaves a pointer item — silence is the one
       // outcome a rejection may not have.
-      const mustFix = pendingMustFix(original, mustFixPlan(findings, reviewRef, originalRound));
+      const mustFix = pendingMustFix(original, mustFixPlan(mustFixSource, reviewRef, originalRound));
       if (original.kind === "epic") {
         actions.push({
           type: "reject_epic",

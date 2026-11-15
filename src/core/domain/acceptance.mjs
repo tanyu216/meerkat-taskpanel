@@ -35,13 +35,21 @@ export function isBlockingStatus(status) {
 }
 
 /**
- * Canonical display form: NFKC, one space for every whitespace run, trimmed.
+ * Canonical display form: well-formed, NFKC, one space for every whitespace
+ * run, trimmed.
+ *
+ * Well-formed first: a lone surrogate (a code-unit cut through a pair, or a
+ * tool that emitted invalid UTF-8) is stored as `�`, and NFKC keeps the lone
+ * surrogate as it is. Without this step the two spellings key differently and
+ * the coverage comparison can never be satisfied by a faithful copy.
+ *
  * @param {unknown} value
  * @returns {string}
  */
 export function normalizeAcceptanceText(value) {
   if (typeof value !== "string") return "";
   return String(value)
+    .toWellFormed()
     .normalize("NFKC")
     .replace(/\s+/gu, " ")
     .trim();
