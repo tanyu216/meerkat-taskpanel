@@ -854,9 +854,6 @@
             "leader": {
               "type": "string"
             },
-            "limit": {
-              "type": "string"
-            },
             "period": {
               "type": "string"
             },

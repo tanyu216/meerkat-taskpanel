@@ -1122,7 +1122,9 @@ the container; with it, the container stays `in_progress` and names the child bl
   original's resolution cards and live-epic children, never the historical archive, so board
   size cannot truncate the plan. A capped
   read would make "no open review for this round" unprovable and skip every dispatch and
-  auto-accept. Lane reads keep `--board-limit` (default 500) as their cost bound. When the
+  auto-accept. The SLA snapshot is scoped the same way (live work, negative closers, recent
+  history), so neither decision read has a cap to lose work to. The question and routing lane
+  reads keep `--board-limit` (default 500) as their cost bound. When the
   combined outcome+dispatch slice drops work, the plan carries one `actions_capped` (cap /
   dropped / outcomes / dispatch); `dispatch_capped` remains the log-only dispatch-only
   overflow. A cap is logged.
@@ -2822,7 +2824,7 @@ The flags are the same either way; a loaded unit names the runtime tree's CLI en
 | `--sla-leader <id>` | from `$MEERKAT_TASKPANEL_SLA_LEADER`, else unset | the author id the leader writes under, for the `leader_stalled` attribution set; unset ⇒ the board's own decision authority (`author_kind = "human"`). Set the **same** identity on both mechanisms |
 | `--sla-last-ok <path>` | `loop-patrol-last-ok.json` beside `--state` | where this mechanism publishes its own last-successful-run marker for the peer's watchdog |
 | `--sla-peer <path>` | from `$MEERKAT_TASKPANEL_SLA_PEER`, else unset | the peer inspector's last-ok marker; a marker older than `3 × P_peer` raises `inspector_liveness`, where `P_peer` is the cadence the marker declares (fallback 15min). Unset ⇒ the peer's half is a registered dependency and nothing alarms |
-| `--board-limit <n>` | `500` | max cards a lane reads in one patrol pass (question, routing, SLA); the workflow plan's decision snapshot is complete and not capped |
+| `--board-limit <n>` | `500` | max cards a lane reads in one patrol pass (question, routing); the workflow plan's and the SLA board snapshot are complete and not capped |
 | `--trail-limit <n>` | `200` | max comment trails read in one pass (a cap is always logged) |
 | `--config <path>` | `<program root>/.env.<actor-kind>` (or `MEERKAT_TASKPANEL_CONFIG_DIR`) | per-kind config: the supervisor's claim default and concurrency cap, `MEERKAT_TASKPANEL_REPO`, and — on the board path — the per-agent identity |
 | `--env-file <path>` | `$MEERKAT_TASKPANEL_ENV_FILE`, else `<repo>/.env` | the shared config file the subscriber's `taskctl` calls read (`TASKD_URL`, `TASKD_TOKEN`, …) |

@@ -6347,14 +6347,6 @@
               "short": null
             },
             {
-              "flag": "limit",
-              "as": "number",
-              "value": "<n>",
-              "required": false,
-              "repeat": false,
-              "short": null
-            },
-            {
               "flag": "period",
               "as": "number",
               "value": "<sec>",

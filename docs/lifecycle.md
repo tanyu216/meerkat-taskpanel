@@ -549,9 +549,9 @@ Three properties make the pass safe to run repeatedly:
 - **Bounded.** At most `--workflow-max-actions` (default 20) writes per pass. The snapshot read
   is complete by construction — live cards, live reviews, a live original's resolution cards
   and live-epic children, never the historical archive — so board size cannot truncate the
-  plan. Lane reads keep `--board-limit` (default 500) as their cost bound. When the combined
-  slice drops work, the plan carries one `actions_capped`; dispatch-only overflow is the
-  log-only `dispatch_capped`.
+  plan. The SLA snapshot is scoped the same way. The question and routing lane reads keep
+  `--board-limit` (default 500) as their cost bound. When the combined slice drops work, the
+  plan carries one `actions_capped`; dispatch-only overflow is the log-only `dispatch_capped`.
 - **Idempotent.** The dispatch key plus the partial unique index make a second card impossible;
   both `done` and `canceled` release the key. Overlapping passes are wasteful, never
   duplicating — the state machine refuses the illegal second move.

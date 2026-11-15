@@ -22,6 +22,7 @@ import {
   countRows,
   ensureActor,
   insertComment,
+  insertTask,
   revision,
   withBoard,
 } from "../../../helpers/sqlite-fixture.mjs";
@@ -611,6 +612,51 @@ describe("repositories/tasks", () => {
       repos.tasks.archive({ id: review.id, now: TS2 });
 
       assert.deepEqual(repos.tasks.listWorkflowSnapshot().map((task) => task.id), ["live"]);
+    });
+  });
+
+  it("reads the SLA snapshot: live work, negative closers and recent history", async () => {
+    await board(({ db, repos }) => {
+      const OLD = "2026-09-01T00:00:00.000Z";
+      const since = "2026-10-01T00:00:00.000Z";
+      /** Backdate a row without moving it in the storage order. */
+      const backdate = (id) =>
+        db.prepare("UPDATE tasks SET created_at = ?, status_changed_at = ? WHERE id = ?").run(OLD, OLD, id);
+
+      const live = makeTask(repos, { id: "live" });
+      // Archived rows stay out of every board read; a raw insert can create one
+      // without the archive command's terminal-status gate.
+      insertTask(db, { id: "archived-live", identifier: "PROJ-8001", status: "todo", archived_at: TS, created_at: OLD, status_changed_at: OLD });
+      // Negative closers: a done review (it still proves the round) and a done
+      // bug-labelled fix card, both older than the lookback window.
+      const doneReview = makeReview(repos, { id: "done-review", status: "done", reviewOfId: live.id, reviewRound: 1 });
+      backdate(doneReview.id);
+      const fixCard = makeTask(repos, { id: "fix-card", status: "done", labels: ["category:bug"] });
+      backdate(fixCard.id);
+      // A legacy review row whose marker lives only in the meta mirror: the
+      // scope must not make it invisible to the reader that still honours it.
+      insertTask(db, {
+        id: "legacy-review",
+        identifier: "PROJ-8002",
+        status: "done",
+        meta_json: JSON.stringify({ review_of: live.id }),
+        created_at: OLD,
+        status_changed_at: OLD,
+      });
+      // The leader clock's recent history, and an archive row it must not grow to.
+      const recentDone = makeTask(repos, { id: "recent-done", status: "done" });
+      insertTask(db, { id: "old-done", identifier: "PROJ-8003", status: "done", created_at: OLD, status_changed_at: OLD });
+      insertTask(db, { id: "archived-done", identifier: "PROJ-8004", status: "done", archived_at: TS, created_at: OLD, status_changed_at: OLD });
+
+      const ids = repos.tasks.listSlaSnapshot({ since }).map((task) => task.id).sort();
+      assert.deepEqual(ids, ["done-review", "fix-card", "legacy-review", "live", "recent-done"].sort());
+
+      // An unreadable clock must not narrow the leader history: no window then.
+      const unbounded = repos.tasks.listSlaSnapshot({ since: null }).map((task) => task.id);
+      assert.ok(unbounded.includes("old-done"));
+      assert.ok(!unbounded.includes("archived-live"));
+      assert.ok(!unbounded.includes("archived-done"));
+      assert.ok(unbounded.includes(recentDone.id));
     });
   });
 });

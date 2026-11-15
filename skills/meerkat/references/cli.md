@@ -150,7 +150,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 
 | Command | Purpose |
 |---|---|
-| `sla list [--period <sec>] [--leader <id>] [--limit <n>] [--trail-limit <n>]` | See [cli/core.md](cli/core.md). |
+| `sla list [--period <sec>] [--leader <id>] [--trail-limit <n>]` | See [cli/core.md](cli/core.md). |
 | `sla get <id\|identifier> [--period <sec>] [--leader <id>]` | See [cli/core.md](cli/core.md). |
 ### `events`
 
@@ -213,8 +213,8 @@ is the notification command (alert JSON on stdin); `--sla-leader <id>` names the
 SLA leader writes under; `--sla-peer <file>` and `--sla-last-ok <file>` keep the peer
 liveness markers. `--sse-idle-ms`, `--event-debounce-ms`, `--event-debounce-max-ms`,
 `--event-continue <yes|no>` and `--event-continue-min-ms` tune the subscriber.
-`--board-limit` caps the lane reads (question, routing, SLA) and `--trail-limit` the
-comment-trail reads; the workflow snapshot is complete, not capped.
+`--board-limit` caps the question and routing lane reads; the workflow and SLA snapshots are
+complete, not capped. `--trail-limit` bounds the comment-trail reads.
 `--dry-run` plans every write-only verb without writing anything.
 <!-- shared-flags:runtime:end -->
 

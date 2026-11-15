@@ -624,12 +624,13 @@ function slaArgs(opts, periodSeconds) {
 
 /** Every open SLA row the board computes. */
 function readSlaAlerts(opts, periodSeconds = opts.patrolInterval) {
+  // No `--limit`: the board's SLA snapshot is the rule set, not a capped page
+  // (a cap cannot prove a negative predicate). `--board-limit` stays the cost
+  // bound of the question/routing lane reads.
   return runCli(opts, opts.agents[0], [
     "sla",
     "list",
     ...slaArgs(opts, periodSeconds),
-    "--limit",
-    String(opts.boardLimit),
     "--trail-limit",
     String(opts.trailLimit),
   ]);
