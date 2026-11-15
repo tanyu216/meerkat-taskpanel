@@ -92,6 +92,9 @@ export function createTasksRepository(db) {
   //     auto-accept must be able to prove this round already has a review;
   //   * the original of a live review — a review whose original was canceled
   //     is cleanup the planner decides from both rows;
+  //   * every resolution card of a live original, whatever its status — the
+  //     landing attempt counter is history, so the done attempts are what make
+  //     the next one `a2` (dropping them reuses a finished attempt's identity);
   //   * every child of a live epic — an epic's rollup must describe all of
   //     its children, including the done ones.
   //
@@ -109,6 +112,13 @@ export function createTasksRepository(db) {
           SELECT review_of_id FROM tasks
            WHERE archived_at IS NULL AND review_of_id IS NOT NULL
              AND status NOT IN ('done', 'canceled')
+        )
+        OR (
+          json_valid(meta_json)
+          AND trim(CAST(json_extract(meta_json, '$.landing_resolution_of') AS TEXT)) IN (
+            SELECT identifier FROM tasks
+             WHERE archived_at IS NULL AND status NOT IN ('done', 'canceled')
+          )
         )
         OR id IN (
           SELECT rel.target_task_id FROM task_relations rel
