@@ -1737,7 +1737,7 @@ export async function run() {
       })),
     );
 
-    /* ---- v4 — the drawer's six tabs and the session trail -----------------
+    /* ---- v4 — the drawer's seven tabs and the session trail ---------------
        Measured on the open drawer (TD-1), then returned to Details so every
        rule below sees the face it was written against. The fixture's TD-1 is an
        agent card with two sessions and two reports, so the Sessions tab is
@@ -1849,9 +1849,9 @@ export async function run() {
         sessionsInSessions: !!sessionsPanel?.querySelector("[data-detail-agent-session]"),
       };
     });
-    drawerTabsCheck(tabsRead.count === 6, `six tabs expected, read ${tabsRead.count}`);
+    drawerTabsCheck(tabsRead.count === 7, `seven tabs expected, read ${tabsRead.count}`);
     drawerTabsCheck(
-      tabsRead.order.join(",") === "details,activity,reports,acceptance,leftovers,sessions",
+      tabsRead.order.join(",") === "details,relations,activity,reports,acceptance,leftovers,sessions",
       `tab order is ${tabsRead.order.join("/")}`,
     );
     drawerTabsCheck(tabsRead.selected.join(",") === "details", `the drawer opens on ${tabsRead.selected.join("/")}, expected details`);
@@ -2071,7 +2071,7 @@ export async function run() {
       };
     });
     drawerTabsCheck(
-      noSessionsRead.visibleTabs.length === 5 && !noSessionsRead.visibleTabs.includes("sessions"),
+      noSessionsRead.visibleTabs.length === 6 && !noSessionsRead.visibleTabs.includes("sessions"),
       `a card with no sessions shows ${noSessionsRead.visibleTabs.join("/")}`,
     );
     drawerTabsCheck(
@@ -2351,7 +2351,7 @@ export async function run() {
     // 12px padding the modifier removed. The strip's height is read off the
     // DOM (daisyUI's `--size-field` ×10), so a design change re-derives it
     // instead of breaking on a magic number.
-    r14Check(r14Close.tabsInsideHead === true, "the drawer's six-tab strip is not inside [data-detail-tabs] within .td-drawer-head");
+    r14Check(r14Close.tabsInsideHead === true, "the drawer's tab strip is not inside [data-detail-tabs] within .td-drawer-head");
     r14Check(r14Close.tabsFlushBottom === true, "the head's tab strip is not flush with the head's content bottom — padding-bottom was not withdrawn");
     const r14HeadBase =
       r14Close.headHeight !== null && r14Close.tabsHeight !== null
@@ -2371,6 +2371,12 @@ export async function run() {
     // (`[data-rel-group]`). Parent / Children / Depends-on rows read
     // `identifier title`; Related keeps the prototype's link chips. TD-1 is an
     // ordinary card, so it has no Children group at all.
+    // The Relations area is its own tab since the seven-tab shell: select it
+    // before reading the rows, so the chip geometry is measured on a shown
+    // panel rather than a hidden one (a hidden panel measures all zeros, which
+    // would pass the band vacuously).
+    await page.click('[data-detail-tab="relations"]');
+    await page.waitForTimeout(120);
     const R14_RELATION_ROWS = [
       "Parent · PROJ-0007 Collect the install survey",
       "Depends on · TD-5 Fix the renderer",
@@ -2493,6 +2499,11 @@ export async function run() {
       r14Ring.boxShadow === "rgba(15, 122, 115, 0.35) 0px 0px 0px 4px",
       `[data-detail-close]'s focus halo is ${r14Ring.boxShadow}, expected rgba(15, 122, 115, 0.35) 0px 0px 0px 4px (--brand-focus-ring at 4px)`,
     );
+
+    // The attachment section lives in Details; bring that panel back before
+    // driving its rows.
+    await page.click('[data-detail-tab="details"]');
+    await page.waitForTimeout(120);
 
     /* ---- the attachment preview -------------------------------------------
        A row whose stored type the drawer can render opens its bytes in a
@@ -2643,6 +2654,11 @@ export async function run() {
     previewCheck(previewEscaped.overlays.length === 0, "Escape did not close the preview dialog");
     previewCheck(previewEscaped.drawerState === "open", "Escape closed the drawer as well as the preview dialog");
 
+    // The add box lives in the Relations panel; select it before focusing the
+    // input (a hidden input cannot take focus, so the menu would never open).
+    await page.click('[data-detail-tab="relations"]');
+    await page.waitForTimeout(120);
+
     /* ---- TP-0075 ③ — the Depends-on add/delete/refuse loop -----------------
        The old control was a multi-chip set; this round made it a row list with
        one add box. Three gestures are driven: adding a prerequisite shows its
@@ -2723,6 +2739,10 @@ export async function run() {
       card?.click();
     });
     await page.waitForTimeout(350);
+    // The Children group is in the Relations panel; select it so the divider
+    // and chip geometry are measured on a shown panel.
+    await page.click('[data-detail-tab="relations"]');
+    await page.waitForTimeout(150);
     const r14Epic = await page.evaluate(() => ({
       identifier: document.querySelector("[data-detail-identifier]")?.textContent.trim() ?? null,
       kind: document.querySelector("[data-detail-kind]")?.getAttribute("data-kind") ?? null,
@@ -8488,7 +8508,7 @@ if (isEntryPoint) run().then(
         for (const failure of report.drawerTabs.failures) console.log(`  ✗ ${failure}`);
       } else {
         console.log(
-          `v4 (drawer tabs) — six tabs, Sessions last; the session section is inside the Sessions panel; ` +
+          `v4 (drawer tabs) — seven tabs, Relations after Details, Sessions last; the session section is inside the Sessions panel; ` +
             `the trail reads ${report.drawerTabs.trail.statuses.join("/")}; ` +
             `Reports ${report.drawerTabs.reports.rows}, Acceptance ${report.drawerTabs.acceptance.items}, Leftovers ${report.drawerTabs.leftovers.rows}`,
         );

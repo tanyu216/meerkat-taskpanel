@@ -642,10 +642,10 @@ the distinction.
 |---|---|
 | Root | `aside[data-detail-drawer][data-state="closed\|open\|closing"]` (`role="dialog"`, `aria-modal="true"`) |
 | Scrim | `[data-detail-overlay][data-state]` |
-| Head | `[data-detail-identifier]` (**R12**: the whole id, carrying `.td-id-full`) · `[data-detail-title]` · `[data-detail-status-chip]` → `[data-detail-status-chip-label]` · **kind** `[data-detail-kind]` (`data-kind="epic\|task\|review"`) → `[data-detail-kind-label]` · `[data-detail-close]`. Since TP-0075 the six-tab strip also lives here, directly under the title (see the supplement below) |
+| Head | `[data-detail-identifier]` (**R12**: the whole id, carrying `.td-id-full`) · `[data-detail-title]` · `[data-detail-status-chip]` → `[data-detail-status-chip-label]` · **kind** `[data-detail-kind]` (`data-kind="epic\|task\|review"`) → `[data-detail-kind-label]` · `[data-detail-close]`. Since TP-0075 the tab strip also lives here, directly under the title (see the supplement below) |
 | Save state (R10) | `[data-detail-save][data-save-state="idle \| saving \| saved \| error"]` (attribute carrier, `hidden`, no copy of its own) · `[data-detail-save-error][role="alert"]` (its only visible half) |
 | Properties | `[data-detail-props]` → status `[data-detail-status]` / `[data-detail-status-label]` · priority `[data-detail-priority]` / `[data-detail-priority-label]` · assignee `[data-detail-assignee]` / `[data-detail-assignee-avatar]` / `[data-detail-assignee-label]` (**an input while the card is `backlog`/`todo`, else a disabled box**, see B22 and the round-2 supplement) / `[data-detail-assignee-platform]` (platform badge, hidden for the human owner) · **reporter** `[data-detail-reporter]` / `[data-detail-reporter-avatar]` / `[data-detail-reporter-label]` (**read-only name + avatar since TP-0075 round 2** — see the supplement) · project `[data-detail-project]` / `[data-detail-project-label]` · **acceptance** `[data-detail-acceptance-mode]` (`data-acceptance-mode="off\|auto\|human"`, read-only — 0038: the card's acceptance mode, set at creation and changed only through the audited `--acceptance-mode` override) · **labels** `[data-detail-labels]` (editable label combo — see B25). The internal id (`[data-detail-id]` / `[data-detail-id-copy]`) and `[data-detail-version]` rows were **removed** by TP-0075; the head's human identifier is the identity |
-| Tabs | `[data-detail-tabs][role="tablist"]` → `[data-detail-tab]` ×6 (`details` · `activity` · `reports` · `acceptance` · `leftovers` · `sessions`) → `[data-detail-panel]` ×6. **Since TP-0075 the strip sits inside `.td-drawer-head`, directly under `[data-detail-title]`** (`design/BLOCKS.md` §B09 supplement). Details holds Properties / Description / Relations / Attachments; Activity holds Comments + Activity; Sessions holds the Agent-session trail; Reports / Acceptance / Leftovers read `task_reports`. `sessions` is hidden when the card has no session rows; the other five are always present |
+| Tabs | `[data-detail-tabs][role="tablist"]` → `[data-detail-tab]` ×7 (`details` · `relations` · `activity` · `reports` · `acceptance` · `leftovers` · `sessions`) → `[data-detail-panel]` ×7. **Since TP-0075 the strip sits inside `.td-drawer-head`, directly under `[data-detail-title]`** (`design/BLOCKS.md` §B09 supplement). Details holds Properties / Description / Attachments; **Relations (implementation-only, see the supplement) holds Parent / Children / Depends on / Related**; Activity holds Comments + Activity; Sessions holds the Agent-session trail; Reports / Acceptance / Leftovers read `task_reports`. `sessions` is hidden when the card has no session rows; the other six are always present |
 | Body | `[data-detail-description]` (rendered GFM) · `[data-detail-relations]` → four `[data-rel-group]` containers (`parent` · `children` · `depends` · `related`; TP-0075), each card row carrying `-value` (identifier) / `-title`; the Related group keeps `[data-relation-link]` · `[data-detail-agent-session]` → `[data-detail-agent-session-body]` → `[data-agent-session]` (**inside the Sessions panel**) · `[data-detail-attachments]` · `[data-detail-comments]` · `[data-comment-form]` → `[data-comment-input]`, `[data-comment-submit]` · `[data-detail-activity]` |
 | Source | `template[data-detail-for="TD-…"]` holds one `[data-slot="description \| relations \| agent-session \| attachments \| comments \| activity"]` per card, wrapped by `[data-detail-templates]` |
 
@@ -700,16 +700,27 @@ prototype.
    `prop.version` and `toast.copied` stay in the catalogue (byte-locked to the
    prototype) with no consumer.
 5. **Width 580px** (above).
-6. **Tabs in the head.** The six-pill strip moved from the scrolling body into
+6. **Tabs in the head.** The strip moved from the scrolling body into
    `.td-drawer-head`, directly under `[data-detail-title]`, so it stays visible
    while the body scrolls. The real head adds `.td-drawer-head-tabs`
    (`padding-bottom: 0`, the head's own border is the divider); the loading
-   skeleton head mirrors the six pills, so the card's arrival does not move
+   skeleton head mirrors the seven pills, so the card's arrival does not move
    them. The strip no longer draws its own hairline or margin.
+7. **Relations is its own tab.** The four groups (Parent / Children / Depends
+   on / Related) moved out of Details into
+   `[data-detail-panel="relations"]`, directly after Details — the order is
+   `details` · `relations` · `activity` · `reports` · `acceptance` ·
+   `leftovers` · `sessions`. The groups are structural reads across the card
+   tree, so they get a landing of their own instead of a scroll past the
+   description; the panel keeps the section title and every group hook
+   unchanged (`[data-detail-relations]`, `[data-rel-group]`, the row hooks).
+   This is an implementation decision: the prototype's drawer keeps the groups
+   inside Details and is not back-ported.
 
 New implementation-only copy: `kind.task`, `kind.epic`, `drawer.children`,
-`drawer.childrenEmpty`, `relations.depends` (`web/src/i18n/extra.mjs`, en/zh
-parity checked by `test/web/i18n.parity.test.mjs`). The descendant walk's own
+`drawer.childrenEmpty`, `relations.depends`, `drawer.tab.relations`
+(`web/src/i18n/extra.mjs`, en/zh parity checked by
+`test/web/i18n.parity.test.mjs`). The descendant walk's own
 contract is the server's (`test/core/storage/repositories/repositories.test.mjs`,
 `test/server/routes.test.mjs`), not the prototype's.
 

@@ -276,13 +276,17 @@ const commentRows = computed(() =>
 
 /* ---------------------------------------------------------- v4 · tab shell */
 /**
- * The drawer's six tabs, in the prototype's order (Sessions last: at 430px the
- * five existing tabs still fit one row, and only the new one wraps). The
- * Sessions tab is data-driven — `sessions.length > 0` — not assignee-kind:
- * the server does not tie a session to the card's assignee, so a human card can
- * carry real session rows and must show them.
+ * The drawer's seven tabs. **Relations is the implementation's own tab** (the
+ * prototype keeps its groups inside Details): parent, children and
+ * prerequisites are structural reads across the card tree, so they get a
+ * landing of their own instead of a scroll to the bottom of Details. It sits
+ * directly after Details; the rest keep the prototype's order (Sessions last:
+ * it is the data-driven tab and wraps at narrow widths). The Sessions tab is
+ * driven by `sessions.length > 0` — not assignee-kind: the server does not tie
+ * a session to the card's assignee, so a human card can carry real session rows
+ * and must show them.
  */
-const TAB_ORDER = ["details", "activity", "reports", "acceptance", "leftovers", "sessions"];
+const TAB_ORDER = ["details", "relations", "activity", "reports", "acceptance", "leftovers", "sessions"];
 const activeTab = ref("details");
 /**
  * The landing intent's focus seat (B26 → B09). `pendingFocus` is the entry the
@@ -1319,7 +1323,7 @@ async function submitComment() {
       <!-- TP-0075 — the tab strip now lives in the head (see the real branch);
            the skeleton mirrors it so the card's arrival does not move the tabs. -->
       <div class="flex flex-wrap items-center gap-2 mt-2">
-        <span v-for="n in 6" :key="n" class="skeleton" style="height: 26px; width: 64px; border-radius: var(--radius-field)"></span>
+        <span v-for="n in 7" :key="n" class="skeleton" style="height: 26px; width: 64px; border-radius: var(--radius-field)"></span>
       </div>
     </header>
 
@@ -1408,7 +1412,7 @@ async function submitComment() {
            78.59 vs implementation 81). `--leading-title` is this layer's name
            for the design's 1.35, so the pair is whole again with no new value. -->
       <h2 id="td-detail-title" class="text-[16px] leading-(--leading-title) font-semibold" data-detail-title>{{ title }}</h2>
-      <!-- TP-0075 ⑥ — the six tabs move out of the scrolling body into the head,
+      <!-- TP-0075 ⑥ — the tabs move out of the scrolling body into the head,
            directly under the title, so they stay visible while the body scrolls.
            `td-drawer-head-tabs` withdraws the head's bottom padding; the head's
            own border is the strip's divider (the strip no longer draws one). -->
@@ -1764,7 +1768,118 @@ async function submitComment() {
         </MarkdownEditor>
       </section>
 
-      <section class="td-section">
+      <section class="td-section" data-detail-attachments-section data-detail-save-field="attachments">
+        <div class="td-section-head">
+          <h3 class="td-section-title" data-i18n="drawer.attachments">{{ $t("drawer.attachments") }}</h3>
+          <!-- T-20261014-212017-3 §4.3 — the section's own upload control. The
+               file input is the browser's picker and is never shown: it is
+               reached through the button, so it is `.sr-only` and out of the tab
+               order, exactly as the prototype states it. -->
+          <button
+            type="button"
+            class="btn btn-outline btn-xs"
+            data-attachment-upload
+            :disabled="readonly"
+            :aria-disabled="readonly ? 'true' : undefined"
+            @click="chooseFiles"
+          >
+            {{ $t("drawer.upload") }}
+          </button>
+          <input
+            ref="fileInput"
+            type="file"
+            multiple
+            class="sr-only"
+            data-attachment-file
+            aria-hidden="true"
+            tabindex="-1"
+            @change="onFiles"
+          />
+        </div>
+        <!-- The prototype's rows: a file icon, the name, its size, and now the
+             row's own two affordances. `[data-attachment-row]` and its two hooks
+             are the implementation's own test hooks and stay exactly where they
+             are (R14 §8 U1(a)); the download/remove pair is the prototype's
+             (`[data-attachment-download]` / `[data-attachment-remove]`).
+             `attachments.none` is the state of a task that has no attachments —
+             never the state of a drawer with no task in it.
+
+             A row whose stored type the drawer can render opens its preview in
+             place (`[data-attachment-open]` → `[data-attachment-preview]`); the
+             three hooks are implementation-only and registered in the contract's
+             auxiliary table, because the prototype has no preview arithmetic. -->
+        <div data-detail-attachments>
+          <template v-for="file in attachments" :key="file.id || file.name">
+            <div class="td-file" data-attachment-row>
+              <svg class="td-icon size-4" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M14 3v5h5M7 3h7l5 5v13H7z" />
+              </svg>
+              <span class="td-file-name" data-attachment-name>{{ file.name }}</span>
+              <span class="td-file-size" data-attachment-size>{{ file.size }}</span>
+              <span class="td-file-actions">
+                <button
+                  v-if="file.previewKind"
+                  type="button"
+                  class="td-iconbtn"
+                  data-attachment-open
+                  aria-haspopup="dialog"
+                  :aria-controls="file.id ? `td-attachment-preview-${file.id}` : undefined"
+                  :aria-label="$t('attachment.previewOpen')"
+                  :title="$t('attachment.previewOpen')"
+                  :disabled="readonly"
+                  :aria-disabled="readonly ? 'true' : undefined"
+                  @click="togglePreview(file, $event)"
+                >
+                  <svg class="td-icon size-4" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="td-iconbtn"
+                  data-attachment-download
+                  :aria-label="$t('drawer.attachDownload')"
+                  :title="$t('drawer.attachDownload')"
+                  :aria-busy="busyAttachment === file.id ? 'true' : undefined"
+                  :disabled="readonly"
+                  :aria-disabled="readonly ? 'true' : undefined"
+                  @click="downloadAttachment(file)"
+                >
+                  <svg class="td-icon size-4" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="td-iconbtn"
+                  data-attachment-remove
+                  :aria-label="$t('drawer.attachRemove')"
+                  :title="$t('drawer.attachRemove')"
+                  :disabled="readonly"
+                  :aria-disabled="readonly ? 'true' : undefined"
+                  @click="removeAttachmentRow(file)"
+                >
+                  <svg class="td-icon size-4" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M6 6l12 12M18 6 6 18" />
+                  </svg>
+                </button>
+              </span>
+            </div>
+          </template>
+          <span v-if="task && attachments.length === 0" class="text-xs text-(--brand-text-3)" data-i18n="attachments.none">{{ $t("attachments.none") }}</span>
+        </div>
+      </section>
+
+      </div><!-- /Details panel -->
+
+      <!-- The Relations tab — the four groups the Details panel used to end on.
+           It is the implementation's own tab (`design/BLOCKS.md` §B09
+           supplement): the groups are structural reads across the card tree,
+           and a reader wants them without scrolling past the description. -->
+      <div class="td-dv-panel" role="tabpanel" id="td-dv-panel-relations" data-detail-panel="relations" aria-labelledby="td-dv-tab-relations" tabindex="0" :hidden="activeTab !== 'relations'">
+
+      <section class="td-section" data-dv-tab-block="relations">
         <h3 class="td-section-title" data-i18n="drawer.relations">{{ $t("drawer.relations") }}</h3>
         <!-- TP-0075 ②③ — four explicit groups, one card row each (identifier +
              title). Parent and Related read the card's own edges; Children is
@@ -1889,110 +2004,7 @@ async function submitComment() {
         </div>
       </section>
 
-      <section class="td-section" data-detail-attachments-section data-detail-save-field="attachments">
-        <div class="td-section-head">
-          <h3 class="td-section-title" data-i18n="drawer.attachments">{{ $t("drawer.attachments") }}</h3>
-          <!-- T-20261014-212017-3 §4.3 — the section's own upload control. The
-               file input is the browser's picker and is never shown: it is
-               reached through the button, so it is `.sr-only` and out of the tab
-               order, exactly as the prototype states it. -->
-          <button
-            type="button"
-            class="btn btn-outline btn-xs"
-            data-attachment-upload
-            :disabled="readonly"
-            :aria-disabled="readonly ? 'true' : undefined"
-            @click="chooseFiles"
-          >
-            {{ $t("drawer.upload") }}
-          </button>
-          <input
-            ref="fileInput"
-            type="file"
-            multiple
-            class="sr-only"
-            data-attachment-file
-            aria-hidden="true"
-            tabindex="-1"
-            @change="onFiles"
-          />
-        </div>
-        <!-- The prototype's rows: a file icon, the name, its size, and now the
-             row's own two affordances. `[data-attachment-row]` and its two hooks
-             are the implementation's own test hooks and stay exactly where they
-             are (R14 §8 U1(a)); the download/remove pair is the prototype's
-             (`[data-attachment-download]` / `[data-attachment-remove]`).
-             `attachments.none` is the state of a task that has no attachments —
-             never the state of a drawer with no task in it.
-
-             A row whose stored type the drawer can render opens its preview in
-             place (`[data-attachment-open]` → `[data-attachment-preview]`); the
-             three hooks are implementation-only and registered in the contract's
-             auxiliary table, because the prototype has no preview arithmetic. -->
-        <div data-detail-attachments>
-          <template v-for="file in attachments" :key="file.id || file.name">
-            <div class="td-file" data-attachment-row>
-              <svg class="td-icon size-4" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                <path d="M14 3v5h5M7 3h7l5 5v13H7z" />
-              </svg>
-              <span class="td-file-name" data-attachment-name>{{ file.name }}</span>
-              <span class="td-file-size" data-attachment-size>{{ file.size }}</span>
-              <span class="td-file-actions">
-                <button
-                  v-if="file.previewKind"
-                  type="button"
-                  class="td-iconbtn"
-                  data-attachment-open
-                  aria-haspopup="dialog"
-                  :aria-controls="file.id ? `td-attachment-preview-${file.id}` : undefined"
-                  :aria-label="$t('attachment.previewOpen')"
-                  :title="$t('attachment.previewOpen')"
-                  :disabled="readonly"
-                  :aria-disabled="readonly ? 'true' : undefined"
-                  @click="togglePreview(file, $event)"
-                >
-                  <svg class="td-icon size-4" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                    <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  class="td-iconbtn"
-                  data-attachment-download
-                  :aria-label="$t('drawer.attachDownload')"
-                  :title="$t('drawer.attachDownload')"
-                  :aria-busy="busyAttachment === file.id ? 'true' : undefined"
-                  :disabled="readonly"
-                  :aria-disabled="readonly ? 'true' : undefined"
-                  @click="downloadAttachment(file)"
-                >
-                  <svg class="td-icon size-4" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                    <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  class="td-iconbtn"
-                  data-attachment-remove
-                  :aria-label="$t('drawer.attachRemove')"
-                  :title="$t('drawer.attachRemove')"
-                  :disabled="readonly"
-                  :aria-disabled="readonly ? 'true' : undefined"
-                  @click="removeAttachmentRow(file)"
-                >
-                  <svg class="td-icon size-4" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                    <path d="M6 6l12 12M18 6 6 18" />
-                  </svg>
-                </button>
-              </span>
-            </div>
-          </template>
-          <span v-if="task && attachments.length === 0" class="text-xs text-(--brand-text-3)" data-i18n="attachments.none">{{ $t("attachments.none") }}</span>
-        </div>
-      </section>
-
-      </div><!-- /Details panel -->
+      </div><!-- /Relations panel -->
 
       <div class="td-dv-panel" role="tabpanel" id="td-dv-panel-activity" data-detail-panel="activity" aria-labelledby="td-dv-tab-activity" tabindex="0" :hidden="activeTab !== 'activity'">
 
