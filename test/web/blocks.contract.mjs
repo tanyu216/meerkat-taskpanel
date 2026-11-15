@@ -1636,6 +1636,10 @@ const BLOCKS = [
       "[data-attachment-remove]",
       "[data-detail-depends-row]",
       "[data-detail-depends-title]",
+      // A prerequisite row takes the Children group's card shape: its stage in
+      // the shared card row's chip (`-status` → `-status-label`), pinned right.
+      "[data-detail-depends-status]",
+      "[data-detail-depends-status-label]",
       "[data-detail-depends-remove]",
       "[data-detail-depends-option]",
       // TP-0075 ②③ — the Relations area's four group containers and their card

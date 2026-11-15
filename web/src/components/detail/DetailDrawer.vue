@@ -1823,11 +1823,26 @@ async function submitComment() {
             <span class="td-rel-group-title" data-i18n="relations.depends">{{ $t("relations.depends") }}</span>
             <!-- The list is unconditional: the contract's count rule runs while
                  the drawer is closed too, where it holds zero rows. Only the
-                 rows are data-driven. -->
-            <div data-detail-depends-list>
-              <div v-for="row in dependsRows" :key="row.relationId" class="td-rel-row" data-detail-depends-row>
-                <span class="td-rel-id td-mono" data-detail-depends-value>{{ row.identifier }}</span>
-                <span class="td-rel-title" data-detail-depends-title :title="row.title">{{ row.title }}</span>
+                 rows are data-driven. It takes the same card-row shape as the
+                 Children group (one `td-dv-item` per prerequisite, the shared
+                 hairline between two, the stage chip pinned to the row's inline
+                 end); the remove ✕ is the one trailing action, so it sits after
+                 the chip. -->
+            <ul class="td-dv-list" data-detail-depends-list>
+              <li v-for="row in dependsRows" :key="row.relationId" class="td-dv-item" data-detail-depends-row>
+                <span class="td-dv-text td-dv-card-row">
+                  <span class="td-mono" data-detail-depends-value>{{ row.identifier }}</span>
+                  <span class="td-dv-card-title" data-detail-depends-title :title="row.title">{{ row.title }}</span>
+                  <span
+                    v-if="row.status"
+                    class="badge badge-sm td-chip td-chip-status ms-auto shrink-0"
+                    data-detail-depends-status
+                    :data-status="row.status"
+                  >
+                    <span class="td-status-dot" aria-hidden="true"></span>
+                    <span data-detail-depends-status-label>{{ $t(`status.${row.status}`) }}</span>
+                  </span>
+                </span>
                 <button
                   type="button"
                   class="td-chip-remove td-rel-remove"
@@ -1842,8 +1857,8 @@ async function submitComment() {
                     <path d="M6 6l12 12M18 6 6 18" />
                   </svg>
                 </button>
-              </div>
-            </div>
+              </li>
+            </ul>
             <!-- T-20261014-212017-3 §4.4 — one `depends_on` is one `blocks` edge
                  (source = the prerequisite). The candidates are
                  `dependsCandidates` minus what the card already has: the board's

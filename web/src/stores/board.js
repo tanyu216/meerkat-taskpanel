@@ -1222,7 +1222,11 @@ async function patchDetailField(task, field, value, local, ifVersion) {
  * prerequisite's identifier (to show it), which is why this reads the relation
  * list rather than either of the task's own fields.
  *
- * @returns {{relationId: number, identifier: string, title: string}[]}
+ * The prerequisite's **status** comes from the board roster, so the row can
+ * wear the same card-row chip as the Children group; a prerequisite the loaded
+ * page does not hold keeps the identifier alone (no invented status).
+ *
+ * @returns {{relationId: number, identifier: string, title: string, status: string}[]}
  */
 export const detailDepends = computed(() => {
   const rows = board.detail?.relations?.blocked_by ?? [];
@@ -1235,6 +1239,7 @@ export const detailDepends = computed(() => {
         relationId: row.id,
         identifier: other?.identifier ?? row.source,
         title: other?.title ?? "",
+        status: String(other?.status ?? ""),
       };
     });
 });

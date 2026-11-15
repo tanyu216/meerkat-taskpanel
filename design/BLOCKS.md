@@ -684,11 +684,17 @@ prototype.
    `[data-detail-parent-row]` / `-value` / `-title`.
 3. **Depends is add-only.** The multi-chip control became a row list
    `[data-detail-depends-list]` → `[data-detail-depends-row]` / `-value` /
-   `-title` plus one add box; the row's ✕ keeps
-   `[data-detail-depends-remove]` and the box keeps
+   `-title` / `-status` → `[data-detail-depends-status-label]` plus one add
+   box; the row's ✕ keeps `[data-detail-depends-remove]` and the box keeps
    `[data-detail-depends-input]` / `-menu` / `-option` / `-value`. A read-only
    card disables both. The list container renders unconditionally (the
    contract's count runs while the drawer is closed); only the rows are data.
+   Like a child row, a prerequisite row is one `td-dv-item` in the list and
+   wears the shared `td-dv-card-row`: the `+` rule draws the hairline between
+   two cards, the prerequisite's stage sits in the head's own chip pinned to
+   the row's inline end (`ms-auto`), and the ✕ is the one trailing action after
+   it. The stage is read from the board roster — a prerequisite the loaded page
+   does not hold keeps its identifier and renders no chip.
 4. **No internal id / version.** The `[data-detail-id]` / `[data-detail-id-copy]`
    and `[data-detail-version]` property rows are withdrawn. `prop.id`,
    `prop.version` and `toast.copied` stay in the catalogue (byte-locked to the

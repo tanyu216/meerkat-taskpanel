@@ -2401,16 +2401,30 @@ export async function run() {
 
     // …the depends rows are the `blocked_by` edges pointing *at* this card, each
     // carrying the prerequisite's identifier and title (TP-0075 ③ replaced the
-    // multi-chip control with a row list + an add box).
-    const r14DependsRows = await page.evaluate(() =>
-      [...document.querySelectorAll("[data-detail-depends-list] [data-detail-depends-row]")].map((row) => ({
-        value: (row.querySelector("[data-detail-depends-value]")?.textContent ?? "").trim(),
-        title: (row.querySelector("[data-detail-depends-title]")?.textContent ?? "").trim(),
-      })),
+    // multi-chip control with a row list + an add box). The row takes the
+    // Children group's card shape too, so its stage is read and the chip is
+    // measured against the card row's inline end.
+    const r14Depends = await page.evaluate(() => {
+      const row = document.querySelector("[data-detail-depends-list] [data-detail-depends-row]");
+      const card = row?.querySelector(".td-dv-card-row");
+      const chip = row?.querySelector("[data-detail-depends-status]");
+      return {
+        rows: [...document.querySelectorAll("[data-detail-depends-list] [data-detail-depends-row]")].map((entry) => ({
+          value: (entry.querySelector("[data-detail-depends-value]")?.textContent ?? "").trim(),
+          title: (entry.querySelector("[data-detail-depends-title]")?.textContent ?? "").trim(),
+          status: entry.querySelector("[data-detail-depends-status]")?.getAttribute("data-status") ?? null,
+        })),
+        chipGap: card && chip ? Math.abs(card.getBoundingClientRect().right - chip.getBoundingClientRect().right) : null,
+      };
+    });
+    r14Check(
+      JSON.stringify(r14Depends.rows) ===
+        JSON.stringify([{ value: "TD-5", title: "Fix the renderer", status: "in_progress" }]),
+      `the drawer's depends rows read ${JSON.stringify(r14Depends.rows)}, expected [{TD-5, Fix the renderer, in_progress}] (the one blocks edge pointing *into* this card)`,
     );
     r14Check(
-      JSON.stringify(r14DependsRows) === JSON.stringify([{ value: "TD-5", title: "Fix the renderer" }]),
-      `the drawer's depends rows read ${JSON.stringify(r14DependsRows)}, expected [{TD-5, Fix the renderer}] (the one blocks edge pointing *into* this card)`,
+      r14Depends.chipGap !== null && r14Depends.chipGap <= 0.5,
+      `a prerequisite's stage chip is not pinned to the card row's inline end (gap ${JSON.stringify(r14Depends.chipGap)}px)`,
     );
 
     // TP-0075 ① — the head's kind badge. TD-1 is an ordinary card; the epic
@@ -2642,6 +2656,7 @@ export async function run() {
         [...document.querySelectorAll("[data-detail-depends-list] [data-detail-depends-row]")].map((row) => ({
           value: (row.querySelector("[data-detail-depends-value]")?.textContent ?? "").trim(),
           title: (row.querySelector("[data-detail-depends-title]")?.textContent ?? "").trim(),
+          status: row.querySelector("[data-detail-depends-status]")?.getAttribute("data-status") ?? null,
         })),
       );
     const chooseDepends = async (identifier) => {
@@ -2659,10 +2674,19 @@ export async function run() {
     r14Check(
       JSON.stringify(dependsAdded) ===
         JSON.stringify([
-          { value: "TD-5", title: "Fix the renderer" },
-          { value: "TD-4", title: "Polish the empty states" },
+          { value: "TD-5", title: "Fix the renderer", status: "in_progress" },
+          { value: "TD-4", title: "Polish the empty states", status: "todo" },
         ]),
       `adding TD-4 left the depends rows ${JSON.stringify(dependsAdded)}`,
+    );
+    const dependsDividers = await page.evaluate(() =>
+      [...document.querySelectorAll("[data-detail-depends-list] [data-detail-depends-row]")].map(
+        (row) => getComputedStyle(row).borderTopWidth,
+      ),
+    );
+    r14Check(
+      JSON.stringify(dependsDividers) === JSON.stringify(["0px", "1px"]),
+      `the prerequisite cards draw a hairline only *between* two cards, got ${JSON.stringify(dependsDividers)}`,
     );
 
     await page.evaluate(() => {
@@ -2674,7 +2698,8 @@ export async function run() {
     await page.waitForTimeout(250);
     const dependsRemoved = await dependsRowsRead();
     r14Check(
-      JSON.stringify(dependsRemoved) === JSON.stringify([{ value: "TD-5", title: "Fix the renderer" }]),
+      JSON.stringify(dependsRemoved) ===
+        JSON.stringify([{ value: "TD-5", title: "Fix the renderer", status: "in_progress" }]),
       `removing TD-4 left the depends rows ${JSON.stringify(dependsRemoved)}`,
     );
 
