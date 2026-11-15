@@ -128,7 +128,6 @@ const RECONCILE_BODY = shape({
   review_aging_ms: int(),
   rework_max_rounds: int(),
   max_actions: int(),
-  board_limit: int(),
 });
 
 /**
@@ -338,7 +337,6 @@ export function registerTaskRoutes(router, surface) {
         reviewAgingMs: body.review_aging_ms,
         reworkMaxRounds: body.rework_max_rounds,
         maxActions: body.max_actions,
-        boardLimit: body.board_limit,
         dryRun: body.dry_run === true,
       });
       return {

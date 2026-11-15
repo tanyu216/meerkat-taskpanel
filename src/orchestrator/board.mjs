@@ -579,7 +579,8 @@ export async function runWorkflowPass(opts, config, log) {
   args.push("--review-aging-ms", String(config.reviewAgingMs));
   args.push("--rework-max-rounds", String(config.reworkMaxRounds));
   args.push("--max-actions", String(config.maxActions));
-  args.push("--board-limit", String(opts.boardLimit));
+  // The workflow snapshot is complete by construction (`listWorkflowSnapshot`),
+  // so this pass does not carry the lane read cap.
 
   const planRead = invoke(args);
   const planData = planRead.ok ? planRead.data ?? {} : null;

@@ -83,6 +83,43 @@ export function createTasksRepository(db) {
       WHERE review_of_id IS NOT NULL
       ORDER BY created_at ASC, identifier ASC`,
   );
+  // The workflow tick's decision snapshot. It must be complete, so it is not
+  // capped like a lane read; the predicate instead keeps it bounded by live
+  // work, never by board history:
+  //
+  //   * every non-terminal card — those are what the decisions act on;
+  //   * every review of a live original, whatever its status — dispatch and
+  //     auto-accept must be able to prove this round already has a review;
+  //   * the original of a live review — a review whose original was canceled
+  //     is cleanup the planner decides from both rows;
+  //   * every child of a live epic — an epic's rollup must describe all of
+  //     its children, including the done ones.
+  //
+  // Archived rows stay out, exactly as `list` keeps them out. The terminal
+  // pair mirrors the idempotency read above and the domain's status set.
+  const selectWorkflowSnapshot = db.prepare(`SELECT ${SELECT_LIST} FROM tasks
+    WHERE archived_at IS NULL
+      AND (
+        status NOT IN ('done', 'canceled')
+        OR review_of_id IN (
+          SELECT id FROM tasks
+           WHERE archived_at IS NULL AND status NOT IN ('done', 'canceled')
+        )
+        OR id IN (
+          SELECT review_of_id FROM tasks
+           WHERE archived_at IS NULL AND review_of_id IS NOT NULL
+             AND status NOT IN ('done', 'canceled')
+        )
+        OR id IN (
+          SELECT rel.target_task_id FROM task_relations rel
+            JOIN tasks parent ON parent.id = rel.source_task_id
+           WHERE rel.relation_type = 'parent'
+             AND parent.kind = 'epic'
+             AND parent.archived_at IS NULL
+             AND parent.status NOT IN ('done', 'canceled')
+        )
+      )
+    ORDER BY sort_order ASC, created_at ASC, project_id ASC, identifier ASC`);
 
   /** Identifier across projects — an ambiguous one is refused, never guessed. */
   const findAnyByIdentifier = (identifier) => {
@@ -353,6 +390,19 @@ export function createTasksRepository(db) {
       return (unbounded ? db.prepare(sql).all(...values) : db.prepare(sql).all(...values, limit, offset)).map(
         taskFromRow,
       );
+    },
+
+    /**
+     * The workflow tick's decision snapshot: every card its decisions can act
+     * on, and nothing else. **Not capped** — a capped snapshot cannot prove
+     * "this round has no open review", which is the proof dispatch and
+     * auto-accept rest on. The predicate bounds it by live work instead of
+     * board history (see `selectWorkflowSnapshot`).
+     *
+     * @returns {object[]} the Task DTOs the workflow decisions read
+     */
+    listWorkflowSnapshot() {
+      return selectWorkflowSnapshot.all().map(taskFromRow);
     },
 
     /**

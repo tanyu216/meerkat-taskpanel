@@ -21,12 +21,12 @@ The board decides what happens after a delivery; the loop executes. One command:
 ```bash
 taskctl issue reconcile --workflow [--dry-run]
   [--assignee <agent>]
-  [--review-aging-ms <n>] [--max-actions <n>] [--board-limit <n>]
+  [--review-aging-ms <n>] [--max-actions <n>]
 ```
 
 Without `--workflow`, the command only reconciles containers. With it, the board performs the
-reconcile (unless `--dry-run`), reads a bounded snapshot, and returns
-`{alerts, actions, changes, summary}`.
+reconcile (unless `--dry-run`), reads the complete decision snapshot (live cards, live
+reviews, live-epic children), and returns `{alerts, actions, changes, summary}`.
 
 Actions are decisions, not effects. The **loop** executes `create_review`, `approve`,
 `record_verdict`, `reject_task`, `reject_epic`, `reject_task_finish`, `close_review` and
@@ -37,7 +37,7 @@ The fail-safe rules are part of the decision:
 
 - an unreadable verdict, a stale round, a conflicting verdict, or a report not written by the
   review card's assignee produces an **alert and no write**;
-- a **truncated** snapshot applies outcomes but **dispatches nothing**;
+- the snapshot is **complete**, so a truncated read cannot silence dispatch;
 - the dispatch key is `loop-review|<ref>|r<round>` — one card per pair;
 - a delivery on flow B (a review card) is never itself reviewed;
 - self-review is refused: the reviewer may not be the card's assignee/holder;

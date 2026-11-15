@@ -64,7 +64,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | `issue archive <ref> [--days <n>]` | See [cli/issue.md](cli/issue.md). |
 | `issue meta <ref> --meta <k>=<v>…` | Read-modify-write merge; the global `--if-version` is forwarded and refuses a stale merge with `VERSION_CONFLICT`. See [cli/issue.md](cli/issue.md). |
 | `issue deliver <ref> --report-file <file\|-> [--to done] [--no-report --reason "<why>"] [--seg <seg>]` | See [cli/issue.md](cli/issue.md). |
-| `issue reconcile [--dry-run] [--workflow] [--assignee <agent>] [--reviewer <agent>] [--review-aging-ms <n>] [--rework-max-rounds <n>] [--max-actions <n>] [--board-limit <n>]` | See [cli/issue.md](cli/issue.md). `--reviewer` is a deprecated alias. |
+| `issue reconcile [--dry-run] [--workflow] [--assignee <agent>] [--reviewer <agent>] [--review-aging-ms <n>] [--rework-max-rounds <n>] [--max-actions <n>]` | See [cli/issue.md](cli/issue.md). `--reviewer` is a deprecated alias. |
 #### `issue create`
 
 | Flag | Meaning |
@@ -213,7 +213,8 @@ is the notification command (alert JSON on stdin); `--sla-leader <id>` names the
 SLA leader writes under; `--sla-peer <file>` and `--sla-last-ok <file>` keep the peer
 liveness markers. `--sse-idle-ms`, `--event-debounce-ms`, `--event-debounce-max-ms`,
 `--event-continue <yes|no>` and `--event-continue-min-ms` tune the subscriber.
-`--board-limit` and `--trail-limit` cap the board snapshot and comment-trail reads, and
+`--board-limit` caps the lane reads (question, routing, SLA) and `--trail-limit` the
+comment-trail reads; the workflow snapshot is complete, not capped.
 `--dry-run` plans every write-only verb without writing anything.
 <!-- shared-flags:runtime:end -->
 

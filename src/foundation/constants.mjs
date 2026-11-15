@@ -883,12 +883,14 @@ export const LOOP_AUTO_ACCEPTOR = "loop-auto";
 export const AUTOMATED_ACCEPTORS = Object.freeze([LOOP_ACCEPTOR, LOOP_AUTO_ACCEPTOR]);
 
 /**
- * Default cap on cards read in one pass — the loop's patrol/board read and the
- * board's workflow snapshot share it.
+ * Default cap on cards read in one pass — the loop's lane reads (question,
+ * routing, stranded todos) and the SLA patrol share it.
  *
- * It lives here rather than in `sla-patrol.mjs` because both sides read it: the
- * SLA pass caps its own read, and `workflowTick` caps the snapshot it plans
- * from. A loop-only module may not be imported by `src/core`; the foundation SDK may.
+ * It is **not** the workflow decision snapshot's cap: that read must be
+ * complete (`listWorkflowSnapshot`) or "no open review for this round" cannot
+ * be proven, and a capped read would skip every dispatch and auto-accept on a
+ * large board. A loop-only module may not be imported by `src/core`; the
+ * foundation SDK may.
  */
 export const DEFAULT_BOARD_LIMIT = 500;
 

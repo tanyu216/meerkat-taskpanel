@@ -359,10 +359,11 @@ The review card is assigned to that role. A board with `auto` or `human` cards a
 installed reviewer-lane role reports `dispatch_skipped` (reason `reviewer_not_configured`)
 once, naming the projects that are waiting — not silently.
 
-Candidates are ordered by `status_changed_at`, then ref, and sliced by the pass cap. A
-truncated board read dispatches nothing. A missing reviewer, a self-review and a capped
-dispatch are standing states, not findings an operator can act on in a single tick, so they
-are logged (or alerted once) rather than notified every period.
+Candidates are ordered by `status_changed_at`, then ref, and sliced by the pass cap. The
+decision snapshot is complete by construction (live cards, live reviews and live-epic
+children), so a partial read is not a state the planner handles. A missing reviewer, a
+self-review and a capped dispatch are standing states, not findings an operator can act on in
+a single tick, so they are logged (or alerted once) rather than notified every period.
 
 ### 4.3 The verdict
 
@@ -446,7 +447,7 @@ card in place and raises an alert; the next tick re-plans.
 | the report has no readable verdict | `verdict_unreadable`, re-dispatch (`reopen_review`) |
 | an `APPROVE` that fails coverage or anchor checks | `verdict_incomplete` / `verdict_unsupported`, same bounded re-dispatch |
 | the report's author is not the review card's assignee | `review_report_not_by_reviewer`, no write |
-| the original is not in the snapshot | `original_unseen`; on a truncated read it is marked `undecidable` |
+| the original is not in the snapshot | `original_unseen` — an invariant finding: the complete snapshot always carries a live review's original |
 | the original is `done`, the verdict is `REJECT` | `verdict_conflict`, no write |
 | the review card is not `in_review` (todo / in_progress / blocked / awaiting) past the aging threshold | `review_aging` |
 | the re-dispatch bound (`meta.review_retry`, default two) is exhausted | `review_retries_exhausted`, left for a human |
@@ -542,9 +543,11 @@ drifting.
 
 Three properties make the pass safe to run repeatedly:
 
-- **Bounded.** At most `--workflow-max-actions` (default 20) writes per pass, over a board read
-  capped by `--board-limit` (default 500). When the combined slice drops work, the plan carries
-  one `actions_capped`; dispatch-only overflow is the log-only `dispatch_capped`.
+- **Bounded.** At most `--workflow-max-actions` (default 20) writes per pass. The snapshot read
+  is complete by construction — live cards, live reviews and live-epic children, never the
+  historical archive — so board size cannot truncate the plan. Lane reads keep `--board-limit`
+  (default 500) as their cost bound. When the combined slice drops work, the plan carries one
+  `actions_capped`; dispatch-only overflow is the log-only `dispatch_capped`.
 - **Idempotent.** The dispatch key plus the partial unique index make a second card impossible;
   both `done` and `canceled` release the key. Overlapping passes are wasteful, never
   duplicating — the state machine refuses the illegal second move.
@@ -658,7 +661,7 @@ others are findings an operator can act on:
 | the review is finished, a `human` card is still `in_review` | the designed wait for its person; recorded, not alerted |
 | `awaiting`, with a question on the card | normal, in flight; the SLA row is the watcher |
 | `in_review` with no reviewer-lane role installed | `dispatch_skipped` (`reviewer_not_configured`) names the projects waiting |
-| a truncated board read | `undecidable` — "not in the snapshot" is not "gone" |
+| a live review whose original is missing | `original_unseen` — an invariant finding, not a read cut-off |
 
 The SLA patrol keeps the review states watched: an open review card suppresses the original's
 `acceptance_card_creation` row, a finished review turns it into an acceptance reminder, and a

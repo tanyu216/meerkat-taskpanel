@@ -56,12 +56,13 @@ The retired single-purpose flags are gone: `--once`, `--poll-interval`, `--ping-
 
 ```bash
 taskctl issue reconcile --workflow --assignee jobs \
-  --review-aging-ms 3600000 --rework-max-rounds 4 --max-actions 20 --board-limit 500 --json
+  --review-aging-ms 3600000 --rework-max-rounds 4 --max-actions 20 --json
 ```
 
 `--json` returns `{dry_run, scanned, actions, workflow}`, where `workflow` is
-`{alerts, actions, changes, summary}` in snake_case. `--board-limit` bounds the snapshot (a
-truncated one applies outcomes but dispatches nothing). `--rework-max-rounds` bounds the review
+`{alerts, actions, changes, summary}` in snake_case. The snapshot is complete
+(live cards, live reviews, live-epic children) and uncapped; board size cannot truncate the
+plan. `--rework-max-rounds` bounds the review
 rejections since the last hold before a `hold_card` (parked as `blocked` with a question; the loop's
 liveness bounds apply). The actions are decisions, not effects; what each means, and the
 fail-safe rules, are in

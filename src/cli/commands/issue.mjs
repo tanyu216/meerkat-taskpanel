@@ -1089,7 +1089,7 @@ export const COMMANDS = [
     summary: "Replay the epic rules and, with --workflow, return the board's workflow plan.",
     usage:
       'issue reconcile [--dry-run] [--workflow] [--assignee <agent>] ' +
-      "[--review-aging-ms <n>] [--rework-max-rounds <n>] [--max-actions <n>] [--board-limit <n>]",
+      "[--review-aging-ms <n>] [--rework-max-rounds <n>] [--max-actions <n>]",
     positionals: [],
     flags: [
       {
@@ -1139,13 +1139,6 @@ export const COMMANDS = [
         value: "<n>",
         summary: "Cap on the plan's actions.",
       },
-      {
-        flag: "board-limit",
-        key: "boardLimit",
-        as: "string",
-        value: "<n>",
-        summary: "Cap on the board snapshot read.",
-      },
     ],
     async run(ctx) {
       const integerFlag = (name, value) => {
@@ -1164,7 +1157,6 @@ export const COMMANDS = [
         review_aging_ms: integerFlag("--review-aging-ms", ctx.flags.reviewAgingMs),
         rework_max_rounds: integerFlag("--rework-max-rounds", ctx.flags.reworkMaxRounds),
         max_actions: integerFlag("--max-actions", ctx.flags.maxActions),
-        board_limit: integerFlag("--board-limit", ctx.flags.boardLimit),
       });
       const changed = payload.actions.filter((entry) => entry.action !== "none");
       // An open container the sweep could not close carries the children that

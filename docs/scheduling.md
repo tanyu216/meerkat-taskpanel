@@ -1099,17 +1099,20 @@ the container; with it, the container stays `in_progress` and names the child bl
   the reviewer is woken by the poll entry in the same tick, through the normal claim, so the
   cost gate is unchanged. A dedicated reviewer is scanned for review cards only and never claims the
   public pool; a reviewer that is also a worker keeps the ordinary lane.
-- **Bounded.** At most `--workflow-max-actions` (default 20) writes per pass. Reads are
-  bounded by `--board-limit` (default 500), which also decides whether the snapshot is
-  truncated. When the combined outcome+dispatch slice drops work, the plan carries one
-  `actions_capped` (cap / dropped / outcomes / dispatch); `dispatch_capped` remains the
-  log-only dispatch-only overflow. A cap is logged.
+- **Bounded.** At most `--workflow-max-actions` (default 20) writes per pass. The decision
+  snapshot is **complete by construction**: it reads live cards, live reviews and live-epic
+  children, never the historical archive, so board size cannot truncate the plan. A capped
+  read would make "no open review for this round" unprovable and skip every dispatch and
+  auto-accept. Lane reads keep `--board-limit` (default 500) as their cost bound. When the
+  combined outcome+dispatch slice drops work, the plan carries one `actions_capped` (cap /
+  dropped / outcomes / dispatch); `dispatch_capped` remains the log-only dispatch-only
+  overflow. A cap is logged.
 - **Fail-safe.** An unreadable verdict, an unseen original or a conflicting verdict
   (`done` + `REJECT`) produces an alert and **no write**; the review card stays put and the
   next pass retries. A round mismatch closes the review card (`close_review`, reason
-  `round_mismatch`); no configuration makes the supervisor leave it behind. A truncated board read dispatches nothing; an `original_unseen`
-  found on that partial read is marked `reason: board_truncated` / `undecidable: true` (with
-  its own ledger key), because the original may sit below the read cap.
+  `round_mismatch`); no configuration makes the supervisor leave it behind. An
+  `original_unseen` — a live review whose original is not in the snapshot — is an invariant
+  finding, not a truncated read: the snapshot is complete by construction.
 - **The verdict must come from the reviewer.** The report's author is checked against the
   review card's assignee — the reviewer recorded at dispatch — by id and display name. There
   is no deployment fallback. A report written by anybody else is
@@ -2800,7 +2803,7 @@ The flags are the same either way; a loaded unit names the runtime tree's CLI en
 | `--sla-leader <id>` | from `$MEERKAT_TASKPANEL_SLA_LEADER`, else unset | the author id the leader writes under, for the `leader_stalled` attribution set; unset ⇒ the board's own decision authority (`author_kind = "human"`). Set the **same** identity on both mechanisms |
 | `--sla-last-ok <path>` | `loop-patrol-last-ok.json` beside `--state` | where this mechanism publishes its own last-successful-run marker for the peer's watchdog |
 | `--sla-peer <path>` | from `$MEERKAT_TASKPANEL_SLA_PEER`, else unset | the peer inspector's last-ok marker; a marker older than `3 × P_peer` raises `inspector_liveness`, where `P_peer` is the cadence the marker declares (fallback 15min). Unset ⇒ the peer's half is a registered dependency and nothing alarms |
-| `--board-limit <n>` | `500` | max cards read in one patrol pass |
+| `--board-limit <n>` | `500` | max cards a lane reads in one patrol pass (question, routing, SLA); the workflow plan's decision snapshot is complete and not capped |
 | `--trail-limit <n>` | `200` | max comment trails read in one pass (a cap is always logged) |
 | `--config <path>` | `<program root>/.env.<actor-kind>` (or `MEERKAT_TASKPANEL_CONFIG_DIR`) | per-kind config: the supervisor's claim default and concurrency cap, `MEERKAT_TASKPANEL_REPO`, and — on the board path — the per-agent identity |
 | `--env-file <path>` | `$MEERKAT_TASKPANEL_ENV_FILE`, else `<repo>/.env` | the shared config file the subscriber's `taskctl` calls read (`TASKD_URL`, `TASKD_TOKEN`, …) |
