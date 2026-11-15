@@ -113,7 +113,9 @@ The mode is enforced at three layers, so a raw writer cannot bypass it:
 - **Gates.** A reviewed card owes a current-round `APPROVE` (`REVIEW_REQUIRED`). A human closing
   a `human` card while its review is still open is `REVIEW_PENDING`. An `APPROVE` must cover the
   frozen acceptance, point each `met` at an evidence anchor, and record a command the reviewer
-  ran; `ACCEPTANCE_INCOMPLETE` names what is missing. Because a person can only close after the
+  ran; `ACCEPTANCE_INCOMPLETE` names what is missing, and for an unmatched report key it also
+  names the frozen criterion it most plausibly meant (`details.mismatches`) so a one-character
+  typo is visible before a rework round. Because a person can only close after the
   review, the reviewer is also refused when it tries to APPROVE a delivery the close gate could
   never accept.
 
