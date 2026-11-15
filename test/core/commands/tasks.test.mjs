@@ -4473,6 +4473,61 @@ describe("commands/tasks — acceptance snapshot (0032)", () => {
     });
   });
 
+  it("names an unmatched report key, its normalised form and the closest frozen criterion", async () => {
+    await board(async ({ commands }) => {
+      const frozen = "the review report names .meerkat/QT-0063/plan.md";
+      const typo = "the review report names .meekat/QT-0063/plan.md";
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "typo",
+        meta: { acceptance: [frozen] },
+        // The subject is the coverage refusal, not review evidence.
+        acceptanceMode: "off",
+        actor: AGENT,
+      });
+      commands.claim({ id: task.id, actor: AGENT });
+      commands.deliver({
+        taskId: task.id,
+        report: report({
+          acceptance: [{ text: typo, status: "met", note: "ran it (evidence[1])" }],
+        }),
+        actor: AGENT,
+      });
+
+      assert.throws(
+        () => commands.moveStatus({ id: task.id, to: "done", actor: HUMAN }),
+        (err) => {
+          assert.equal(err.code, "ACCEPTANCE_INCOMPLETE");
+          // The verdict is unchanged: the frozen key is missing, the typo is extra.
+          assert.equal(err.details.missing[0].text, frozen);
+          assert.equal(err.details.extra[0].text, typo);
+          const [mismatch] = err.details.mismatches;
+          assert.equal(mismatch.report, typo);
+          assert.equal(mismatch.normalized, typo.toLowerCase());
+          assert.equal(mismatch.closest, frozen);
+          assert.equal(mismatch.distance, 1);
+          assert.match(mismatch.hint, /spelling difference/);
+          assert.match(mismatch.hint, /meekat/);
+          assert.match(mismatch.hint, /meerkat/);
+          return true;
+        },
+      );
+      assert.equal(commands.canMove({ taskId: task.id, to: "done" }).reason, "ACCEPTANCE_INCOMPLETE");
+
+      // A corrected report still matches exactly as before.
+      commands.moveStatus({ id: task.id, to: "in_progress", actor: AGENT });
+      commands.deliver({
+        taskId: task.id,
+        report: report({
+          acceptance: [{ text: frozen, status: "met", note: "ran it (evidence[1])" }],
+        }),
+        actor: AGENT,
+      });
+      commands.moveStatus({ id: task.id, to: "done", actor: HUMAN });
+      assert.equal(commands.getTask({ id: task.id }).status, "done");
+    });
+  });
+
   it("blocks partial/not_met, accepts a noted not_applicable, and refuses a bare one at delivery", async () => {
     await board(async ({ commands }) => {
       const partial = commands.createTask({

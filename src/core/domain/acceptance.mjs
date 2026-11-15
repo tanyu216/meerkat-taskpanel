@@ -129,6 +129,10 @@ const STATUS_RANK = Object.freeze({
 /**
  * Merge duplicate report items by key, keeping the worst status and the first
  * non-empty text/note.
+ *
+ * `raw` keeps the first spelling the writer used, before NFKC/whitespace
+ * normalisation; it is diagnostic only (the "which key did you actually write"
+ * half of a typo hint) and never a match key.
  * @param {object[]} reportItems
  */
 function mergeReportItems(reportItems) {
@@ -142,13 +146,90 @@ function mergeReportItems(reportItems) {
     const note = typeof item.note === "string" ? item.note.trim() : "";
     const prior = byKey.get(key);
     if (prior === undefined) {
-      byKey.set(key, { key, text, status, note });
+      byKey.set(key, { key, text, raw: String(item.text), status, note });
       continue;
     }
     if ((STATUS_RANK[status] ?? 3) > (STATUS_RANK[prior.status] ?? 3)) prior.status = status;
     if (prior.note === "" && note !== "") prior.note = note;
   }
   return byKey;
+}
+
+/** How far a report key may drift from a frozen key and still earn a hint. */
+const CLOSEST_KEY_MAX_DISTANCE = 2;
+
+/**
+ * Levenshtein distance over UTF-16 code units, abandoned once every cell of a
+ * row exceeds `max`. A hint only needs "within 2", so the bound is the point:
+ * two long prose keys never pay for the full matrix.
+ * @param {string} a
+ * @param {string} b
+ * @param {number} max
+ * @returns {number} the distance, or `max + 1` when it exceeds `max`
+ */
+function editDistanceWithin(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let previous = new Array(b.length + 1);
+  for (let j = 0; j <= b.length; j += 1) previous[j] = j;
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const value = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + cost);
+      row[j] = value;
+      if (value < rowMin) rowMin = value;
+    }
+    if (rowMin > max) return max + 1;
+    previous = row;
+  }
+  return previous[b.length];
+}
+
+/**
+ * The frozen criterion closest to an unmatched report key, or `null` when none
+ * is within the hint threshold.
+ *
+ * The first tie wins, so the answer is deterministic: the baseline is a frozen,
+ * ordered list, and a hint is advisory — it never changes which key matched.
+ *
+ * @param {string} candidateKey
+ * @param {string[]} baseline the frozen display texts
+ * @returns {{text: string, key: string, distance: number, at: number, expected: string, actual: string}|null}
+ */
+function closestAcceptanceMatch(candidateKey, baseline) {
+  let best = null;
+  for (const text of baseline) {
+    const key = acceptanceKey(text);
+    const distance = editDistanceWithin(candidateKey, key, CLOSEST_KEY_MAX_DISTANCE);
+    if (distance > CLOSEST_KEY_MAX_DISTANCE) continue;
+    if (best === null || distance < best.distance) {
+      best = { text, key, distance, at: firstDifferenceAt(candidateKey, key) };
+    }
+  }
+  if (best === null) return null;
+  const start = Math.max(0, best.at - 8);
+  const end = best.at + 8;
+  return {
+    ...best,
+    expected: best.key.slice(start, end),
+    actual: candidateKey.slice(start, end),
+  };
+}
+
+/**
+ * The index of the first code unit where two keys differ (`min` length when one
+ * is a prefix of the other). `-1` for identical keys.
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+function firstDifferenceAt(a, b) {
+  const limit = Math.min(a.length, b.length);
+  for (let i = 0; i < limit; i += 1) {
+    if (a[i] !== b[i]) return i;
+  }
+  return a.length === b.length ? -1 : limit;
 }
 
 /** `evidence[3]` in an acceptance note — the index into the report's own anchors. */
@@ -271,6 +352,11 @@ export function rollupEvidenceOf(entries) {
  * allowed when they are `met` or a noted `not_applicable`; a blocking extra is
  * still a blocking fact — the report itself says work is unfinished.
  *
+ * `mismatches` is diagnostic: for each unmatched report key, a frozen criterion
+ * the report failed to answer that it most plausibly meant (edit distance ≤ 2),
+ * and where the two spellings diverge. It is empty when `includeExtras` is
+ * false or nothing is close, and it never feeds the `ok` verdict.
+ *
  * @param {{baseline?: unknown[], reportItems?: object[], includeExtras?: boolean}} input
  * @returns {{
  *   ok: boolean,
@@ -278,6 +364,7 @@ export function rollupEvidenceOf(entries) {
  *   missing: {key: string, text: string}[],
  *   blocking: {key: string, text: string, status: string}[],
  *   extra: {key: string, text: string, status: string}[],
+ *   mismatches: {report: string, normalized: string, closest: string, closestKey: string, distance: number, at: number, expected: string, actual: string, hint: string}[],
  * }}
  */
 export function coverageOf(input = {}) {
@@ -287,12 +374,14 @@ export function coverageOf(input = {}) {
   const baselineKeys = new Set(baseline.map((text) => acceptanceKey(text)));
 
   const missing = [];
+  const missingKeys = new Set();
   const blocking = [];
   for (const text of baseline) {
     const key = acceptanceKey(text);
     const item = items.get(key);
     if (item === undefined) {
       missing.push({ key, text });
+      missingKeys.add(key);
       continue;
     }
     if (isBlockingStatus(item.status)) {
@@ -303,12 +392,35 @@ export function coverageOf(input = {}) {
   }
 
   const extra = [];
+  const mismatches = [];
   if (includeExtras) {
+    const unanswered = baseline.filter((text) => missingKeys.has(acceptanceKey(text)));
     for (const item of items.values()) {
       if (baselineKeys.has(item.key)) continue;
       extra.push({ key: item.key, text: item.text, status: item.status });
       if (isBlockingStatus(item.status) || (item.status === "not_applicable" && item.note === "")) {
         blocking.push({ key: item.key, text: item.text, status: item.status });
+      }
+      // A report key the baseline does not contain is the only place a typo can
+      // hide: the frozen side is authoritative, so the report side is the
+      // suspect. Only a criterion the report failed to answer is a candidate —
+      // suggesting one it already answered would be noise. The hint is advisory
+      // and the verdict above is already decided.
+      const match = closestAcceptanceMatch(item.key, unanswered);
+      if (match !== null) {
+        mismatches.push({
+          report: item.raw,
+          normalized: item.key,
+          closest: match.text,
+          closestKey: match.key,
+          distance: match.distance,
+          at: match.at,
+          expected: match.expected,
+          actual: match.actual,
+          hint:
+            `suspected spelling difference at character ${match.at + 1}: ` +
+            `report has "${match.actual}", frozen criterion has "${match.expected}"`,
+        });
       }
     }
   }
@@ -319,6 +431,7 @@ export function coverageOf(input = {}) {
     missing,
     blocking,
     extra,
+    mismatches,
   };
 }
 

@@ -300,6 +300,32 @@ describe("cli/errors — exit codes and rendering", () => {
     assert.match(renderErrorText(err), /acceptance\[0\]\.status: must be one of/);
   });
 
+  it("prints an unmatched acceptance key with its frozen candidate and hint", () => {
+    const err = new DomainError("ACCEPTANCE_INCOMPLETE", {
+      message: "PROJ-0001: 1 missing acceptance item(s) for delivery round 1",
+      details: {
+        mismatches: [
+          {
+            report: "names .meekat/QT-0063/plan.md",
+            normalized: "names .meekat/qt-0063/plan.md",
+            closest: "names .meerkat/QT-0063/plan.md",
+            closestKey: "names .meerkat/qt-0063/plan.md",
+            distance: 1,
+            at: 6,
+            expected: "s .meerkat/QT-0",
+            actual: "s .meekat/QT-00",
+            hint: 'suspected spelling difference at character 7: report has "s .meekat/QT-00", frozen criterion has "s .meerkat/QT-0"',
+          },
+        ],
+      },
+    });
+    const text = renderErrorText(err);
+    assert.match(text, /report key "names \.meekat\/QT-0063\/plan\.md"/);
+    assert.match(text, /normalised "names \.meekat\/qt-0063\/plan\.md"/);
+    assert.match(text, /vs frozen "names \.meerkat\/QT-0063\/plan\.md"/);
+    assert.match(text, /suspected spelling difference/);
+  });
+
   it("redacts a token that found its way into a message", () => {
     const err = ioError(`failed to call http://127.0.0.1/?token=${TOKEN}`);
     const text = renderErrorText(err);
