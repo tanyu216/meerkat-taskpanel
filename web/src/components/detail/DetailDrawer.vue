@@ -510,7 +510,10 @@ const kindValue = computed(() => detailKind(task.value?.kind));
 const isEpic = computed(() => kindValue.value === "epic");
 const relationEdges = computed(() => detail.value?.relations?.relations ?? []);
 const parentRow = computed(() => parentRowOf(relationEdges.value, task.value?.id, rosterLookup));
-const childRows = computed(() => descendantRows(detail.value?.relations?.descendants));
+// The roster is the status's live half: a child's own `task_moved` patches
+// `board.tasks`, while the relations snapshot only refetches for relation
+// events. An off-page descendant falls back to the row the server sent.
+const childRows = computed(() => descendantRows(detail.value?.relations?.descendants, rosterLookup));
 const relatedRows = computed(() => relatedRowsOf(relationEdges.value, task.value?.id, rosterLookup));
 const dependsRows = computed(() => detailDepends.value);
 const relationsEmpty = computed(() =>
@@ -1788,10 +1791,31 @@ async function submitComment() {
 
           <div v-if="isEpic" class="td-rel-group" data-rel-group="children" data-detail-children>
             <span class="td-rel-group-title" data-i18n="drawer.children">{{ $t("drawer.children") }}</span>
-            <div v-for="row in childRows" :key="row.id" class="td-rel-row" data-detail-child>
-              <span class="td-rel-id td-mono" data-detail-child-value>{{ row.identifier }}</span>
-              <span class="td-rel-title" data-detail-child-title :title="row.title">{{ row.title }}</span>
-            </div>
+            <!-- The Acceptance tab's review-card list is the shape here: each
+                 child is one `td-dv-item` and the `+` rule draws the hairline
+                 between two, so a list of subtasks reads as cards rather than
+                 one paragraph. The card row is shared with the review rows
+                 (`td-dv-card-row`), so the two cannot drift. The status chip
+                 takes the row's inline end (`ms-auto`) and `shrink-0` keeps it
+                 whole; a row the server sent without a status renders none —
+                 an empty pill would say less than no pill. -->
+            <ul class="td-dv-list">
+              <li v-for="row in childRows" :key="row.id" class="td-dv-item" data-detail-child>
+                <span class="td-dv-text td-dv-card-row">
+                  <span class="td-mono" data-detail-child-value>{{ row.identifier }}</span>
+                  <span class="td-dv-card-title" data-detail-child-title :title="row.title">{{ row.title }}</span>
+                  <span
+                    v-if="row.status"
+                    class="badge badge-sm td-chip td-chip-status ms-auto shrink-0"
+                    data-detail-child-status
+                    :data-status="row.status"
+                  >
+                    <span class="td-status-dot" aria-hidden="true"></span>
+                    <span data-detail-child-status-label>{{ $t(`status.${row.status}`) }}</span>
+                  </span>
+                </span>
+              </li>
+            </ul>
             <span v-if="childRows.length === 0" class="td-rel-empty" data-i18n="drawer.childrenEmpty">{{ $t("drawer.childrenEmpty") }}</span>
           </div>
 
@@ -2098,9 +2122,9 @@ async function submitComment() {
                      review's status reads exactly like the task's). The title
                      takes the row's slack and truncates; the full value stays
                      on its `title`. -->
-                <span class="td-dv-text td-dv-review-row">
+                <span class="td-dv-text td-dv-card-row">
                   <span class="td-mono" data-review-identifier>{{ row.identifier }}</span>
-                  <span class="td-dv-review-title" data-review-title :title="row.title">{{ row.title }}</span>
+                  <span class="td-dv-card-title" data-review-title :title="row.title">{{ row.title }}</span>
                   <span
                     v-if="row.status"
                     class="badge badge-sm td-chip td-chip-status ms-auto shrink-0"

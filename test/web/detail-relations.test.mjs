@@ -45,25 +45,37 @@ describe("web/detail-relations — the card's kind badge", () => {
 });
 
 describe("web/detail-relations — the epic's descendants", () => {
-  it("keeps the server's breadth-first order and projects id + title", () => {
+  it("keeps the server's breadth-first order and projects id, title and status", () => {
     const rows = descendantRows([
       { id: "td_15", identifier: "TD-15", title: "Child one", status: "todo", kind: "task" },
       { id: "td_16", identifier: "TD-16", title: "Child two", status: "done", kind: "task" },
       { id: "td_17", identifier: "TD-17", title: "Grandchild", status: "todo", kind: "task" },
     ]);
     assert.deepEqual(
-      rows.map((row) => [row.id, row.identifier, row.title]),
+      rows.map((row) => [row.id, row.identifier, row.title, row.status]),
       [
-        ["td_15", "TD-15", "Child one"],
-        ["td_16", "TD-16", "Child two"],
-        ["td_17", "TD-17", "Grandchild"],
+        ["td_15", "TD-15", "Child one", "todo"],
+        ["td_16", "TD-16", "Child two", "done"],
+        ["td_17", "TD-17", "Grandchild", "todo"],
       ],
     );
   });
 
-  it("falls back to the id and an empty title for a partial row, and tolerates no rows", () => {
+  it("prefers the live roster row's status and keeps the server's when the roster is silent", () => {
+    const [live, fallback] = descendantRows(
+      [
+        { id: "td_15", identifier: "TD-15", title: "Child one", status: "todo" },
+        { id: "td_17", identifier: "TD-17", title: "Grandchild", status: "blocked" },
+      ],
+      (id) => (id === "td_15" ? { status: "done" } : undefined),
+    );
+    assert.equal(live.status, "done", "a card the board already patched shows its live status");
+    assert.equal(fallback.status, "blocked", "an off-page descendant keeps the server's row");
+  });
+
+  it("falls back to the id, an empty title and no status for a partial row, and tolerates no rows", () => {
     const [row] = descendantRows([{ id: "td_18" }]);
-    assert.deepEqual(row, { id: "td_18", identifier: "td_18", title: "" });
+    assert.deepEqual(row, { id: "td_18", identifier: "td_18", title: "", status: "" });
     assert.deepEqual(descendantRows(undefined), []);
     assert.deepEqual(descendantRows(null), []);
   });
