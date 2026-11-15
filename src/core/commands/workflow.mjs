@@ -45,9 +45,10 @@ export function workflowTick(ctx, input = {}) {
   // The workflow decisions need a *complete* snapshot: dispatch and
   // auto-accept rest on "this round has no open review", and a capped read
   // cannot prove an absence. The loop's `--board-limit` stays a cap on the
-  // lanes where it is only a cost bound (question, routing, SLA); this read is
-  // not capped. `listWorkflowSnapshot` keeps it bounded by live work instead
-  // of board history, so a large archive cannot starve the decisions.
+  // lanes where it is only a cost bound (question, routing; the SLA snapshot
+  // was scoped the same way in TP-0211); this read is not capped.
+  // `listWorkflowSnapshot` keeps it bounded by live work instead of board
+  // history, so a large archive cannot starve the decisions.
   const snapshot = ctx.repos.tasks.listWorkflowSnapshot();
 
   const lookup = (kind, id) => ctx.repos.dictionary.getById(kind, id);

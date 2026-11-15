@@ -50,11 +50,10 @@ export const COMMANDS = [
   {
     name: "list",
     summary: "The board's SLA rows: every open wait, its tier and its threshold.",
-    usage: "sla list [--period <sec>] [--leader <id>] [--limit <n>] [--trail-limit <n>]",
+    usage: "sla list [--period <sec>] [--leader <id>] [--trail-limit <n>]",
     positionals: [],
     flags: [
       ...SLA_FLAGS,
-      { flag: "limit", key: "limit", as: "number", value: "<n>", summary: "The board snapshot cap." },
       {
         flag: "trail-limit",
         key: "trailLimit",
@@ -68,7 +67,6 @@ export const COMMANDS = [
         query: {
           period: ctx.flags.period,
           leader: ctx.flags.leader,
-          limit: ctx.flags.limit,
           trail_limit: ctx.flags.trailLimit,
         },
       });

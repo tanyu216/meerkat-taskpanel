@@ -107,7 +107,7 @@ The board computes the rows; the loop only delivers them.
 
 | Invocation | Keys read | Consumer |
 |---|---|---|
-| `sla list [--period <sec>] [--leader <id>] --limit <n> --trail-limit <n>` | `data.config.period_seconds`, `.peer_liveness_k`, `.peer_period_min`; `data.alerts[]`; `data.board_truncated`, `.trails_truncated`, `.warnings[]` | the SLA half of the patrol |
+| `sla list [--period <sec>] [--leader <id>] --trail-limit <n>` | `data.config.period_seconds`, `.peer_liveness_k`, `.peer_period_min`; `data.alerts[]`; `data.board_truncated`, `.trails_truncated`, `.warnings[]` | the SLA half of the patrol |
 | `sla get <ref> [--period <sec>] [--leader <id>]` | `data.alerts[]` | the pre-emit re-read before a notification |
 
 An alert carries `card_id`, `sla_row`, `severity`, `elapsed_working_min`,

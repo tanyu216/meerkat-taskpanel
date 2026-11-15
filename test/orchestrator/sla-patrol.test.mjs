@@ -604,22 +604,6 @@ describe("defect_card_creation", () => {
     assert.equal(alert.evidence.open_predicate, "no_fix_card");
   });
 
-  it("treats an incomplete board read as open but undecidable — low (F6, §6.3-B)", () => {
-    // The open predicate is a *negative* over the whole board ("no fix card
-    // exists"), so a snapshot cut off at the page cap cannot decide it. The row
-    // still fires — an unknown must not become silence — and says why.
-    const result = planSlaPatrol({
-      cards: [card({ ...origin, identifier: "T-1" })],
-      trails: { "T-1": [{ kind: "defect", created_at: "2026-10-02T04:00:00.000Z", body: "regression" }] },
-      now: NOW,
-      periodSeconds: PERIOD_SECONDS,
-      boardTruncated: true,
-    });
-    const alert = result.alerts.find((entry) => entry.sla_row === "defect_card_creation");
-    assert.equal(alert.confidence, "low");
-    assert.equal(alert.evidence.open_predicate, "no_fix_card_undecidable");
-    assert.match(alert.action, /could not be decided/);
-  });
 });
 
 describe("heartbeat_stale (the SLA channel beside the legacy alert stream, §6.5 / F4)", () => {
@@ -1056,24 +1040,15 @@ describe("acceptance_card_creation", () => {
     assert.deepEqual(result.alerts, []);
   });
 
-  it("marks a capped board read as undecidable, but still reports the wait", () => {
+  it("decides the missing review card from a complete scoped read", () => {
     const delivered = card({ status: "in_review", status_changed_at: "2026-10-01T04:00:00.000Z" });
     const exact = plan([delivered]).alerts.find((entry) => entry.sla_row === "acceptance_card_creation");
     assert.equal(exact.confidence, "high");
     assert.equal(exact.evidence.open_predicate, "no_review_card");
 
-    const capped = plan([delivered], { boardTruncated: true }).alerts
-      .find((entry) => entry.sla_row === "acceptance_card_creation");
-    assert.ok(capped, "an incomplete read must not silence the wait");
-    assert.equal(capped.confidence, "low");
-    assert.equal(capped.evidence.open_predicate, "no_review_card_undecidable");
-    assert.match(capped.action, /could not be decided/);
-
-    // Positive evidence still suppresses: a review card we did see is enough.
-    const covered = plan(
-      [delivered, card({ identifier: "T-9", status: "todo", meta: { review_of: "T-1" } })],
-      { boardTruncated: true },
-    );
+    // Positive evidence still suppresses: a review card in the snapshot is
+    // enough. The read is scoped to every review card, so an absence is real.
+    const covered = plan([delivered, card({ identifier: "T-9", status: "todo", meta: { review_of: "T-1" } })]);
     assert.deepEqual(rowsOf(covered).filter((row) => row === "acceptance_card_creation"), []);
   });
 });

@@ -97,7 +97,7 @@ it moves no card.
 
 | Command | Purpose |
 |---|---|
-| `sla list [--period <sec>] [--leader <id>] [--limit <n>] [--trail-limit <n>]` | Every open SLA row on the board. |
+| `sla list [--period <sec>] [--leader <id>] [--trail-limit <n>]` | Every open SLA row on the board. |
 | `sla get <id\|identifier> [--period <sec>] [--leader <id>]` | One card's rows — the pre-emit re-read before a notification. |
 
 `--period` sets the mechanism's measurement period for this call (`warn = L − P`); it

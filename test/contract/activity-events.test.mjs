@@ -151,7 +151,7 @@ const READERS = {
   sessions: ["list", "listByTask"],
   tasks: [
     "findByIdemActive", "findByIdentifierAnyProject", "get", "list", "listReviewsOf",
-    "listWorkflowSnapshot", "requireAnyRef", "resolve",
+    "listSlaSnapshot", "listWorkflowSnapshot", "requireAnyRef", "resolve",
   ],
 };
 

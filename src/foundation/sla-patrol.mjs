@@ -836,15 +836,10 @@ function defectDetection(card, trail, context) {
 
   // §6.3-B, "F6": the chosen origin is an exact timestamp — the frontmatter
   // `status_changed_at`, or one uniquely-identified `kind=defect` entry — so
-  // reading it verbatim is `confidence: "high"`. The **only** path that lowers
-  // it is an *undecidable* open predicate (§6's "no readable candidate"
-  // clause), and there is exactly one of those here: a board snapshot the read
-  // did not complete (`boardTruncated`), where "no fix card in the snapshot" may
-  // simply mean the fix card was past the page. That is still reported as open —
-  // fail-safe — but it says so.
-  const undecidable = context.boardTruncated === true;
-  const openPredicate = undecidable ? "no_fix_card_undecidable" : "no_fix_card";
-
+  // reading it verbatim is `confidence: "high"`. The predicate itself is
+  // decidable because the board read is scoped to every card that could close
+  // it (every bug-labelled card, whatever its status), not a capped page: an
+  // absence in that set is a real absence.
   const spec = context.rows.defect_card_creation;
   return {
     row: "defect_card_creation",
@@ -852,7 +847,7 @@ function defectDetection(card, trail, context) {
       kind: "trail_event",
       at: new Date(at).toISOString(),
       source,
-      confidence: undecidable ? "low" : "high",
+      confidence: "high",
     },
     thresholdMin: spec.limitMin,
     thresholdRef: spec.thresholdRef,
@@ -860,11 +855,9 @@ function defectDetection(card, trail, context) {
     releasable: false,
     releasableBasis: null,
     blockedReason: blockedReasonOf(card),
-    openPredicate,
-    action: undecidable
-      ? `${spec.action} — the board read was incomplete, so the fix-card check could not be decided; the wait is treated as open`
-      : spec.action,
-    evidence: evidenceOf(card, spec.thresholdRef, openPredicate),
+    openPredicate: "no_fix_card",
+    action: spec.action,
+    evidence: evidenceOf(card, spec.thresholdRef, "no_fix_card"),
   };
 }
 
@@ -902,19 +895,18 @@ function acceptanceDetection(card, context) {
 
   const changedAt = instant(card?.status_changed_at) === null ? null : card.status_changed_at;
   const spec = context.rows.acceptance_card_creation;
-  // A capped board read can hide the review card that would have closed this
-  // wait. The row is still reported — an unknown must not become silence — but
-  // it says the predicate was undecidable instead of claiming "no review card".
-  const undecidable = context.boardTruncated === true;
+  // The predicate is decidable because the board read is scoped to every
+  // review card, whatever its status: an absence in that set is a real
+  // absence, not a page cap (a done review still proves the round was
+  // reviewed, so it is read too).
   const origin = changedAt !== null
     ? {
         kind: "status_changed_at",
         at: changedAt,
         source: "frontmatter",
-        confidence: undecidable ? "low" : "high",
+        confidence: "high",
       }
     : { kind: "unverifiable", at: null, source: "missing", confidence: "low" };
-  const openPredicate = undecidable ? "no_review_card_undecidable" : "no_review_card";
 
   return {
     row: "acceptance_card_creation",
@@ -925,13 +917,11 @@ function acceptanceDetection(card, context) {
     releasable: false,
     releasableBasis: null,
     blockedReason: blockedReasonOf(card),
-    openPredicate,
-    action: undecidable
-      ? `${spec.action} — the board read was incomplete, so the review-card check could not be decided; the wait is treated as open`
-      : reviewDone
-        ? "the review is done but the original is still in_review — the leader must accept it, or reopen it for another round"
-        : spec.action,
-    evidence: evidenceOf(card, spec.thresholdRef, openPredicate),
+    openPredicate: "no_review_card",
+    action: reviewDone
+      ? "the review is done but the original is still in_review — the leader must accept it, or reopen it for another round"
+      : spec.action,
+    evidence: evidenceOf(card, spec.thresholdRef, "no_review_card"),
   };
 }
 
@@ -973,7 +963,7 @@ function leaderStalledDetection(context) {
       releasableBasis: null,
       blockedReason: null,
       openPredicate: "leader_owed_work",
-      action: `${spec.action} — no leader-attributed event is readable on this board at all`,
+      action: `${spec.action} — no leader-attributed event is readable in the lookback window`,
       cardOverride: context.anchorCard ?? null,
       evidence: evidenceOf(anchor, null, "leader_owed_work"),
     };
@@ -1298,7 +1288,6 @@ function boardContext(cards, trails, options = {}) {
   const doneReviewRefs = new Map();
   const terminalRefs = new Set();
   const leaderId = options.leaderId ?? null;
-  const truncated = options.boardTruncated === true;
   const trailsTruncated = options.trailsTruncated === true;
   const trailUnread = options.trailUnread ?? new Set();
   const questionCandidates = options.questionCandidates ?? new Set();
@@ -1401,7 +1390,6 @@ function boardContext(cards, trails, options = {}) {
     terminalRefs,
     leaderEvent,
     leaderId,
-    boardTruncated: truncated,
     trailsTruncated,
     trailUnread,
     questionCandidates,
@@ -1507,7 +1495,6 @@ export function buildSlaAlert(input) {
  *   mechanism?: string,
  *   leaderId?: string|null,
  *   lookbackDays?: number,
- *   boardTruncated?: boolean,
  *   peerLastOkAt?: string|number|null,
  *   peerRequired?: boolean,
  *   peerPeriodMinutes?: number,
@@ -1538,7 +1525,6 @@ export function planSlaPatrol(input = {}) {
   const context = boardContext(cards, trails, {
     leaderId: input.leaderId ?? null,
     lookbackDays: input.lookbackDays,
-    boardTruncated: input.boardTruncated,
     trailsTruncated: input.trailsTruncated,
     trailUnread,
     questionCandidates,

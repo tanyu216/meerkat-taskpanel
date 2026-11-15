@@ -345,11 +345,11 @@ shape of every row:
 |---|---|---|---|---|
 | `blocked_clarification` | `status == blocked` | `blocked_at`, else `status_changed_at` | no leader answer after the block | `high` from `blocked_at`; `low` from the fallback |
 | `confirmation_gate` | a confirmation request on the card | `meta.gate_at`, a `confirm_request` comment, the legacy marker, the prose shape | no later leader-authored `confirm` | `high` except the prose shape |
-| `defect_card_creation` | a `kind=defect` trail entry | the earlier of that entry and the card's entry into `blocked`/`canceled` | no bug-labelled card references this one | `high`; `low` when the board read was capped |
-| `acceptance_card_creation` | `status == in_review` on a non-review card | `status_changed_at` | no open review card for this delivery round | `high`; `low` when capped or unreadable |
+| `defect_card_creation` | a `kind=defect` trail entry | the earlier of that entry and the card's entry into `blocked`/`canceled` | no bug-labelled card references this one | `high` |
+| `acceptance_card_creation` | `status == in_review` on a non-review card | `status_changed_at` | no open review card for this delivery round | `high`; `low` when unreadable |
 | `heartbeat_stale` | `status == in_progress` and `kind != epic` | `heartbeat_at` | the card is still `in_progress` | `high`; `low` when unreadable |
 | `question_stale` | `status` is `in_progress` or `awaiting`, not a container or review card | the newest agent `question`, else `status_changed_at` on `awaiting` | no release (`in_progress`) or no human answer (`awaiting`) | `high`; `low` when unreadable or the trail was capped |
-| `leader_stalled` | at least one leader-owed row is open | the latest leader-attributed event | the leader acts | `high` inside the lookback; `low` outside it |
+| `leader_stalled` | at least one leader-owed row is open | the latest leader-attributed event | the leader acts | `high` inside the lookback; `low` outside it, or `low` with no threshold when the scope carries no event at all (still an alert) |
 | `inspector_liveness` | peer age > `k × P_peer` | the peer's `last_ok` | the peer completes a pass | `high` |
 
 **Confidence is pinned.** `high` iff the chosen origin was read verbatim from one
@@ -409,8 +409,9 @@ The wait closes only for a fix card that carries a bug label (`bug` or `category
 (`review_of`), `meta.origin` or `meta.parent`. A label without a reference back is not
 enough, and a reference without the label is not either.
 
-An incomplete board read makes "no fix card" undecidable. The row is still reported as open
-— an unknown must not become silence — at `low`, with an open predicate that says so.
+The predicate is decidable because the pass reads **every** bug-labelled card whatever its
+status, not a capped board page: an absence in that set is a real absence. A done fix card
+still closes the wait, which is why status is not part of the read's predicate.
 
 **Leader attribution is an author test, not a kind test.** A leader action is:
 
@@ -446,8 +447,9 @@ re-delivered card is a new round with no review card yet, and the rejection path
 this. A review card written before `review_round` existed carries `null`, which suppresses
 while it is open — the pre-round behaviour and the only honest reading of such a card.
 
-An incomplete board read lowers confidence to `low` and marks the predicate undecidable; the
-row is still reported.
+The predicate is decidable because the pass reads **every** review card whatever its status:
+an absence in that set is a real absence. That is also why a `done` review is read — it is
+the evidence that closes the wait.
 
 ### 6.5 `heartbeat_stale`
 
@@ -605,8 +607,12 @@ reason.
 The cost of a pass is bounded by construction, because every read is a file or an HTTP call
 on the board:
 
-- **one board snapshot** (`?limit`, default 500, hard cap 5,000), which is the same
-  projection `issue list` returns;
+- **one board snapshot, scoped to what the rows can decide on and never capped** — every
+  non-terminal card (the per-card triggers, and the only cards whose trail is read); every
+  bug-labelled card and every review card whatever its status (the two negative predicates
+  close only on those, so an absence must be a real one); and the terminal cards inside the
+  leader lookback window (the leader clock's created/done events). It is the same
+  projection `issue list` returns, bounded by live work instead of board history;
 - **the comment trails only for cards that could fire a trail-derived row** (`?trail_limit`,
   default 200 cards, hard cap 2,000; 200 comments per card, read newest-first and reversed
   for the detectors). A trail is read once the card is old enough for
@@ -621,15 +627,30 @@ on the board:
 - **one card read per surviving alert** (`sla get <ref>`), which always includes that
   card's trail.
 
+The snapshot also carries the `deps_satisfied` hint's inputs: a dependency named by a live
+card's `meta.depends_on` is read whatever its age, because the hint asks for its terminal
+status.
+
 The trade-off is stated under §13: a leader event recorded on a card young enough to be
-outside the trail read is not observable to `leader_stalled`.
+outside the trail read is not observable to `leader_stalled`. The board read's leader window
+has the mirror-image limit: a terminal card's created/done event older than the lookback is
+read only when another rule keeps that card in the scope (a review card, a bug-labelled fix
+card, a named dependency); otherwise a stall deeper than the window reports an unreadable
+origin at `low` (no threshold) instead of an old one — still an alert, and the deepest-stall
+direction is unchanged.
 
 ### 9.2 Truncation is reported
 
-A capped snapshot or capped trail reads are always reported (`board_truncated` /
-`trails_truncated`), never smoothed into a quiet board. Rows whose negative predicate then
-cannot be decided (`no_fix_card`, `no_review_card`, a `question_stale` whose trail was
-capped away) stay open at `low` and say so.
+The board snapshot is scoped and complete, so this board never truncates it:
+`board_truncated` stays on the response (the loop's payload contract and the peer's log line
+name it) and is always `false`. Capped **trail** reads are always reported
+(`trails_truncated`), never smoothed into a quiet board; a `question_stale` whose trail was
+capped away stays open at `low` and says so.
+
+A cap on the board snapshot would not be safe to add back: there is no order in which the
+scoped set can be cut without making one of the negative predicates (`no_fix_card`,
+`no_review_card`) undecidable, and the storage order drops the **newest** cards — the live
+work these rows exist for.
 
 ### 9.3 Fail-safe directions
 
@@ -649,7 +670,7 @@ board produces no notification, no model turn and no noise. The pre-emit re-chec
 ### 9.5 What the pass reports
 
 One pass logs what it did: how many alerts went out, how many were suppressed, how many were
-dropped, whether the board or the trail reads were capped, and any configuration warning.
+dropped, whether the trail reads were capped, and any configuration warning.
 Its result carries the same counts plus the emitted tuples and the updated ledger. It never
 reports an LLM turn for an SLA alert — the count is always zero.
 
@@ -813,7 +834,10 @@ Known limits, accepted:
   trail-derived row). A leader acting only on fresh cards could, in principle, read as
   stalled once older work is pending — mitigated by the read being scoped to *old* cards and
   the row requiring pending leader work.
-- A capped board read makes a negative predicate undecidable; the row stays open at `low`.
+- The board snapshot is scoped to live work plus the negative closers; a board whose *live*
+  set alone grows past what one pass can read in time is a cost limit, not a truncation —
+  there is no cap to report, and adding one back would make the negative predicates
+  undecidable.
 - Pruning can cost one duplicate notification; a peer that has never published a marker is
   indistinguishable from one that was never installed (which is why `--sla-peer` means
   "required").
@@ -840,7 +864,8 @@ Flags:
 | `--sla-peer <path>` | the peer's marker, and the switch that makes the peer a required dependency |
 | `--sla-last-ok <path>` | this mechanism's marker |
 | `--sla-ledger <path>` | the de-duplication ledger |
-| `--board-limit <n>` / `--trail-limit <n>` | the two read caps (§9.1) |
+| `--trail-limit <n>` | the trail-read budget (§9.1); the board snapshot is scoped and not capped |
+| `--board-limit <n>` | the question/routing lane read cap; it does **not** apply to `sla list` |
 
 Default files, beside the loop's state: `sla-ledger.json`, `loop-patrol-last-ok.json`. The
 peer's marker path is exactly what `--sla-peer` names; the peer may be another mechanism's

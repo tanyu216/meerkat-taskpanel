@@ -21,11 +21,13 @@ import { intOrUndefined, shape, str } from "../requests.mjs";
 const MIN_PERIOD_SECONDS = 1;
 const MAX_PERIOD_SECONDS = 86_400;
 
+// No `limit`: the SLA snapshot is the set the rows can decide on, and a cap on
+// it cannot prove a negative predicate (TP-0211). `trail_limit` remains the
+// one real budget — trail reads, whose truncation is reported and fail-safe.
 const SLA_QUERY = shape({
   card: str(),
   period: str(),
   leader: str(),
-  limit: str(),
   trail_limit: str(),
 });
 
@@ -66,13 +68,11 @@ export function registerSlaRoutes(router, surface) {
       const card = query.get("card");
       const period = query.get("period");
       const leader = query.get("leader");
-      const limit = query.get("limit");
       const trailLimit = query.get("trail_limit");
       const result = board.commands.slaSnapshot({
         card: present(card),
         periodSeconds: periodOf(period),
         leaderId: present(leader),
-        limit: intOrUndefined(limit),
         trailLimit: intOrUndefined(trailLimit),
       });
       return {

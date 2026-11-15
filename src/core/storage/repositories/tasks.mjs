@@ -121,6 +121,64 @@ export function createTasksRepository(db) {
       )
     ORDER BY sort_order ASC, created_at ASC, project_id ASC, identifier ASC`);
 
+  // The SLA read's snapshot (`commands/sla.mjs`). Every row here is one a
+  // detector can decide, or one that can *close* a negative predicate — and a
+  // capped page cannot prove an absence, so this read is not capped. The
+  // predicate bounds it by what the rules need, never by board history:
+  //
+  //   * every non-terminal card — the per-card rows' triggers, and the only
+  //     cards whose trail the pass reads (`trailReadCandidates` skips terminal);
+  //   * every review card, whatever its status — "this round has no review" is
+  //     decidable only when a done review is visible too (a done review still
+  //     proves the round was reviewed);
+  //   * every bug-labelled card, whatever its status — a done fix card still
+  //     closes the defect wait. `(^|:)bug$` is matched exactly in JS; the SQL
+  //     LIKE is a deliberate superset (it also matches "debug"), and the
+  //     detector's own `hasBugLabel` narrows it;
+  //   * terminal cards inside the leader lookback window (`since`) — the
+  //     leader clock's created/done events. An older event can only lower
+  //     `leader_stalled`'s confidence, but dropping an in-window one would
+  //     report a leader who just accepted a card as stalled;
+  //   * the `meta.depends_on` targets a live card names — the `deps_satisfied`
+  //     hint on a `blocked` card reads the dependency's terminal status, so the
+  //     ref must be in the set whatever its age (a hint never suppresses the
+  //     wait, but the read must not silently lose it). The string form
+  //     (`dependsOnOf` accepts one) holds identifiers, so it is matched by
+  //     substring on the identifier — its written form; the array form, which
+  //     may also hold an id, is matched exactly.
+  //
+  // `since === null` is an unreadable clock: the window opens to the whole
+  // board rather than narrowing, because an unreadable clock must never be
+  // able to suppress a row. Archived rows stay out, as every board read keeps
+  // them out.
+  const selectSlaSnapshot = db.prepare(`SELECT ${SELECT_LIST} FROM tasks
+    WHERE archived_at IS NULL
+      AND (
+        status NOT IN ('done', 'canceled')
+        OR review_of_id IS NOT NULL
+        OR (json_valid(meta_json) AND json_extract(meta_json, '$.review_of') IS NOT NULL)
+        OR (json_valid(tasks.labels)
+            AND EXISTS (SELECT 1 FROM json_each(tasks.labels)
+                         WHERE lower(json_each.value) LIKE '%bug'))
+        OR ? IS NULL
+        OR created_at >= ?
+        OR status_changed_at >= ?
+        OR EXISTS (
+          SELECT 1 FROM tasks blocker
+           WHERE blocker.archived_at IS NULL
+             AND blocker.status NOT IN ('done', 'canceled')
+             AND json_valid(blocker.meta_json)
+             AND instr(blocker.meta_json, 'depends_on') > 0
+             AND (
+               EXISTS (SELECT 1 FROM json_each(blocker.meta_json, '$.depends_on') dep
+                        WHERE dep.value = tasks.identifier OR dep.value = tasks.id)
+               OR (json_type(blocker.meta_json, '$.depends_on') = 'text'
+                   AND instr(json_extract(blocker.meta_json, '$.depends_on'), tasks.identifier) > 0)
+             )
+        )
+      )
+    ORDER BY sort_order ASC, created_at ASC, project_id ASC, identifier ASC`);
+
   /** Identifier across projects — an ambiguous one is refused, never guessed. */
   const findAnyByIdentifier = (identifier) => {
     const rows = db
@@ -403,6 +461,21 @@ export function createTasksRepository(db) {
      */
     listWorkflowSnapshot() {
       return selectWorkflowSnapshot.all().map(taskFromRow);
+    },
+
+    /**
+     * The SLA patrol's board snapshot: live work, every card that can close a
+     * negative predicate, and the leader clock's recent history. **Not
+     * capped** — a capped page cannot prove "no fix card" or "no review card",
+     * which is what the rows rest on (see `selectSlaSnapshot`).
+     *
+     * @param {{since?: string|null}} [input] the leader lookback cutoff;
+     *   `null` means the clock was unreadable and no window applies
+     * @returns {object[]} the Task DTOs the SLA pass reads
+     */
+    listSlaSnapshot(input = {}) {
+      const since = typeof input.since === "string" && input.since !== "" ? input.since : null;
+      return selectSlaSnapshot.all(since, since, since).map(taskFromRow);
     },
 
     /**
