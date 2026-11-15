@@ -5195,6 +5195,14 @@
           "positionals": [],
           "flags": [
             {
+              "flag": "active",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "assignee",
               "as": "string",
               "value": "<name>",
@@ -5208,6 +5216,22 @@
               "value": "<id>",
               "required": false,
               "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "counts",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "identifier",
+              "as": "string",
+              "value": "<ref>",
+              "required": false,
+              "repeat": true,
               "short": null
             },
             {

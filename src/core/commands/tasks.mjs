@@ -1678,8 +1678,18 @@ export function listTasks(ctx, filter = {}) {
  * @returns {{tasks: object[], orderDebug: object[]|null, total: number, activeTotal: number}}
  */
 export function listOrderedTasks(ctx, filter = {}) {
-  const { tasks, orderDebug, total, activeTotal } = readOrdered(ctx, filter);
-  return { tasks, orderDebug, total, activeTotal };
+  const { tasks, orderDebug, total, activeTotal, counts } = readOrdered(ctx, filter);
+  return { tasks, orderDebug, total, activeTotal, counts };
+}
+
+/** `{status: n}` over the whole scoped ranking — the list read's aggregate. */
+function countByStatus(ranked) {
+  const counts = {};
+  for (const item of ranked) {
+    const status = String(item.card.status ?? "unknown");
+    counts[status] = (counts[status] ?? 0) + 1;
+  }
+  return counts;
 }
 
 /** ISO-8601 millis sort lexicographically, but parse so an absent/blank value is 0. */
@@ -1730,10 +1740,10 @@ function compareTerminalByFinish(left, right) {
  * never one per card.
  *
  * @param {object} ctx @param {object} filter
- * @returns {{tasks: object[], orderDebug: object[]|null, total: number, activeTotal: number}}
+ * @returns {{tasks: object[], orderDebug: object[]|null, total: number, activeTotal: number, counts: Record<string, number>|null}}
  */
 function readOrdered(ctx, filter) {
-  const { orderDebug: debugFlag, board: boardFlag, ...rest } = filter;
+  const { orderDebug: debugFlag, board: boardFlag, counts: countsFlag, ...rest } = filter;
   // ADR 0014 — `kind` is the stored type, read literally: `task` returns only
   // task cards, `epic` only epics, `review` only reviews. The old translation
   // of `kind=review` into `review_of_id IS NOT NULL` is gone, and `kind=task`
@@ -1748,6 +1758,11 @@ function readOrdered(ctx, filter) {
   const counts = ctx.repos.relations.openEdgeCounts(scoped.map((task) => task.id));
   const ranked = orderTasks(withRelationCounts(scoped, counts), { now: ctx.now() });
   const activeTotal = ranked.filter((item) => !isTerminalStatus(item.card.status)).length;
+  // The per-status aggregate is counted over the **whole scoped ranking**, not
+  // the page — the same set this read already materialises to compute the order
+  // (R16), so it is exact without a second query. It is opt-in: a per-status
+  // breakdown costs nothing here, but it is one more field on every board poll.
+  const statusCounts = countsFlag === true ? countByStatus(ranked) : null;
 
   // Board mode splits the same ranking: the active half keeps the weight order,
   // the terminal half is re-sorted by finish time. `ordered` is `ranked` for the
@@ -1768,6 +1783,7 @@ function readOrdered(ctx, filter) {
     tasks: page.map((item) => item.card),
     total: ranked.length,
     activeTotal,
+    counts: statusCounts,
     // The projection is **opt-in**, even though the order it projects is not:
     // shipping a per-card diagnostic on every list read would enlarge every
     // response for a question nobody asked. When requested, it covers the whole

@@ -53,6 +53,14 @@ const LIST_QUERY = shape({
   target: str(), // meta.target, compared as text
   meta: arr(str()), // repeated `key=value`; every pair must hold
   include_archived: str(),
+  // The active scope and the aggregate-only read. `active` keeps the non-terminal
+  // half (the loop's and the doctor's working set); `counts` adds a per-status
+  // aggregate over the whole scoped set, never the page.
+  active: str(),
+  counts: str(),
+  // The batched read of refs a caller already holds (the loop's own files name
+  // cards by identifier; one call instead of one per row).
+  identifier: arr(str()),
   limit: str(),
   offset: str(),
   order_debug: str(),
@@ -259,12 +267,19 @@ export function registerTaskRoutes(router, surface) {
       ...(query.getAll("meta").length === 0 ? {} : { metaEquals: parseMetaFilters(query.getAll("meta")) }),
       ...(reviewOfRef === null ? {} : { reviewOfId: resolveTask(repos, reviewOfRef).id }),
       ...(parentRef === null ? {} : { parentId: resolveTask(repos, parentRef).id }),
+      // The non-terminal scope and the batched identifier read are pushed into
+      // SQL like every other filter (`activeOnly` / `identifier`).
+      ...(truthy(query.get("active")) ? { activeOnly: true } : {}),
+      ...(query.getAll("identifier").filter((value) => value !== "").length === 0
+        ? {}
+        : { identifier: query.getAll("identifier").filter((value) => value !== "") }),
+      ...(truthy(query.get("counts")) ? { counts: true } : {}),
       includeArchived: truthy(query.get("include_archived")),
       ...(intOrUndefined(query.get("limit")) === undefined ? {} : { limit: intOrUndefined(query.get("limit")) }),
       ...(intOrUndefined(query.get("offset")) === undefined ? {} : { offset: intOrUndefined(query.get("offset")) }),
     };
     const lookup = lookupFor(repos);
-    const { tasks, orderDebug, total, activeTotal } = commands.listOrderedTasks({
+    const { tasks, orderDebug, total, activeTotal, counts } = commands.listOrderedTasks({
       ...filter,
       orderDebug: truthy(query.get("order_debug")),
       board: truthy(query.get("board")),
@@ -282,6 +297,9 @@ export function registerTaskRoutes(router, surface) {
       // whether the active half is complete.
       total,
       active_total: activeTotal,
+      // Only present when asked for: a per-status aggregate is one more field on
+      // every board poll, and the doctor is the only reader that needs it.
+      ...(counts === null ? {} : { counts }),
       // Only present when asked for: the diagnostic is opt-in, and an always-on
       // re-derivation of every card's score would be paid by every board poll.
       ...(orderDebug === null ? {} : { order_debug: orderDebug }),

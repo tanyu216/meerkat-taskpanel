@@ -13,9 +13,11 @@
  * **It is not a pass.** It claims nothing, dispatches nothing, starts no process,
  * writes no state and opens no logger — an inspection that changed the thing it
  * inspected would be worth nothing. Every existing judgement is reused, never
- * restated: the verdict is `probeSupervisor`, the board read is `readBoard` (one
- * call, the patrol's own view), the stale-heartbeat line is `planPatrol`, and the
- * review line is the workflow's `review_aging` setting resolved once. The
+ * restated: the verdict is `probeSupervisor`, the judgement rows are the
+ * patrol's own active-scope read, the summary is the board's aggregate read, a
+ * terminal card is known only when a local file names it, the stale-heartbeat
+ * line is `planPatrol`, and the review line is the workflow's `review_aging`
+ * setting resolved once. The
  * `looping` section adds judgements no other pass owns, judged over the same
  * snapshot and the queue/ledger rows already read; the review-reopen bound is
  * mirrored from the workflow's own constant (the orchestrator may import only
@@ -43,7 +45,13 @@ import { resolveWakeTarget } from "../foundation/project-dir.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
 import { PATROL_STALE_MS, planPatrol } from "../foundation/scheduling.mjs";
 import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
-import { readBoard } from "./board.mjs";
+import {
+  collectLocalBoardRefs,
+  readBoard,
+  readBoardCounts,
+  readBoardRefs,
+  readHandoffCards,
+} from "./board.mjs";
 import {
   DEFERRAL_THRESHOLD,
   readDeferralLedger,
@@ -627,22 +635,43 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     errors.push(`patrol: ${error.message}`);
   }
 
-  // 3. One board read — the patrol's view, so "stuck" means the same thing here
-  // as it does to the pass that will act on it.
+  // 3. Three scoped board reads, none of them a page of board history.
+  //
+  //   * the active scope — the only cards the judgements below can act on
+  //     ("stuck" means the same thing here as it does to the pass that acts);
+  //   * the aggregate — the board's real size and per-status counts, so the
+  //     summary is not the size of whichever page this inspection happened to
+  //     receive;
+  //   * one batched read of the refs the loop's own files name — `knownTerminal`
+  //     answers whether a queue/ledger/deferral row belongs to a finished card.
+  //
+  // The state directory is read here, once, for both the refs and the local
+  // sections below.
+  const stateDir = dirname(String(opts.state));
   let tasks = [];
-  const board = { total: 0, truncated: false, counts: {}, error: null, code: null };
+  let namedTasks = [];
+  let handoffTasks = [];
+  const board = {
+    total: 0,
+    active_total: 0,
+    read: 0,
+    truncated: false,
+    counts: {},
+    error: null,
+    counts_error: null,
+    refs_error: null,
+    code: null,
+  };
+  const boardReadOpts = {
+    ...opts,
+    // The read is attributed to the loop's own writer identity, never to a
+    // discovered role the loop merely scans for.
+    agents: Array.isArray(opts.agents) && opts.agents.length > 0 ? [...opts.agents] : ["agent"],
+    // An inspection must never start a board as a side effect.
+    cliEnv: { ...(opts.cliEnv ?? {}), TASKD_NO_AUTOSTART: "1" },
+  };
   try {
-    const read = readBoard(
-      {
-        ...opts,
-        // The read is attributed to the loop's own writer identity, never to a
-        // discovered role the loop merely scans for.
-        agents: Array.isArray(opts.agents) && opts.agents.length > 0 ? [...opts.agents] : ["agent"],
-        // An inspection must never start a board as a side effect.
-        cliEnv: { ...(opts.cliEnv ?? {}), TASKD_NO_AUTOSTART: "1" },
-      },
-      () => {},
-    );
+    const read = readBoard(boardReadOpts, () => {});
     if (!read.ok) {
       board.error = read.error ?? "board read failed";
       // A failure that names its class (ENOBUFS, ETIMEDOUT) is what a human
@@ -651,20 +680,72 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       errors.push(`board: ${board.error}`);
     } else {
       tasks = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
-      board.total = tasks.length;
+      board.read = tasks.length;
       board.truncated = read.truncated === true;
-      board.counts = countStatuses(tasks);
+      // The active read's own `total` is exactly what the aggregate read calls
+      // `active_total`. Keeping it means a failed aggregate still prints a real
+      // denominator ("3 of 4"), never "3 of 0"; a successful one overwrites it.
+      board.active_total = Number.isFinite(read.total) ? read.total : tasks.length;
     }
   } catch (error) {
     board.error = error.message;
     errors.push(`board: ${error.message}`);
   }
 
-  // One projection of the snapshot, shared by the stuck and looping judgements.
-  // An unreadable board yields empty maps, so every card-keyed section behaves as
-  // before and the local loop halves still report.
-  const boardByRef = new Map(tasks.map((task) => [task?.identifier, task]));
-  const byId = new Map(tasks.map((task) => [task?.id, task?.identifier]));
+  if (board.error === null) {
+    try {
+      const summary = readBoardCounts(boardReadOpts, () => {});
+      if (summary.ok) {
+        board.total = summary.total ?? tasks.length;
+        board.active_total = summary.active_total ?? board.active_total;
+        board.counts = summary.counts;
+      } else {
+        board.counts_error = summary.error;
+        errors.push(`board: counts unreadable: ${summary.error}`);
+      }
+    } catch (error) {
+      board.counts_error = error.message;
+      errors.push(`board: counts unreadable: ${error.message}`);
+    }
+
+    // The local files name the refs; a live review card's mirror adds its
+    // original, so `reviewIdentityOf` still resolves a review of a done card.
+    const refs = collectLocalBoardRefs(
+      stateDir,
+      tasks.map((task) => reviewIdentityOf(task).originalRef).filter((ref) => typeof ref === "string"),
+    );
+    try {
+      const named = readBoardRefs(boardReadOpts, refs, () => {});
+      if (named.ok) namedTasks = named.tasks;
+      else {
+        board.refs_error = named.error;
+        errors.push(`board: named refs unreadable: ${named.error}`);
+      }
+    } catch (error) {
+      board.refs_error = error.message;
+      errors.push(`board: named refs unreadable: ${error.message}`);
+    }
+
+    try {
+      const handoff = readHandoffCards(boardReadOpts, () => {});
+      if (handoff.ok) handoffTasks = handoff.tasks;
+      else errors.push(`board: handoff cards unreadable: ${handoff.error}`);
+    } catch (error) {
+      errors.push(`board: handoff cards unreadable: ${error.message}`);
+    }
+  }
+
+  // One projection of the snapshot, shared by the stuck and looping judgements:
+  // the active rows plus every card a local file named. A named row is terminal
+  // in practice (that is why the file still matters); an unknown card stays
+  // unfiltered, the conservative direction for every local half.
+  const projected = [...namedTasks, ...tasks];
+  const boardByRef = new Map(
+    projected.filter((task) => task?.identifier !== undefined).map((task) => [task.identifier, task]),
+  );
+  const byId = new Map(
+    projected.filter((task) => task?.id !== undefined).map((task) => [task.id, task.identifier]),
+  );
 
   // 4a. Why the poll has nothing to dispatch, and whether a delivered review
   // verdict is sitting unapplied. Both are read-only judgements over the same
@@ -760,7 +841,6 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   }
 
   // 5. The queue and the subagent ledger, both beside the worker registry.
-  const stateDir = dirname(String(opts.state));
   let queueRows = [];
   let ledgerRows = [];
   const queue = {
@@ -1098,9 +1178,12 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       )
       .map((row) => String(row?.card ?? "")),
   );
+  // This finding is about **done** producer cards, which no local file names
+  // before the triage row exists. Its read is the scope the judgement is about
+  // (`status=done meta.stage_handoff=required`), not a page of board history.
   const handoffUnconsumed =
     board.error === null
-      ? tasks
+      ? handoffTasks
           .filter((task) => {
             if (String(task?.status ?? "") !== "done") return false;
             if (String(task?.kind ?? "") === "epic") return false;
@@ -1279,8 +1362,12 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   // the card's current `delivery_round`.
   const unlanded = { cards: [], total: 0 };
   if (board.error === null) {
+    // Only cards the loop's own files name: a lane the loop created is in the
+    // registry (or named by a queue/ledger/hold row), and a done card named
+    // nowhere locally is not one of its lanes. The exact-branch fallback still
+    // runs for those named-but-unregistered cards.
     const byProject = new Map();
-    for (const task of tasks) {
+    for (const task of namedTasks) {
       if (task?.status !== "done" || reviewIdentityOf(task).isReview) continue;
       const project = String(task?.project_id ?? task?.project ?? "").trim();
       if (project === "") continue;
@@ -1533,7 +1620,13 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   if (board.error !== null) {
     attentionReasons.push(`board: read failed${board.code === null ? "" : ` (${board.code})`}`);
   }
-  if (board.truncated) attentionReasons.push("board: read truncated");
+  // An exact finding now, not a page-cap heuristic: the board reported more
+  // active cards than the page carried. Name the gap and the lever.
+  if (board.truncated) {
+    attentionReasons.push(
+      `board: active read truncated (${board.read} of ${board.active_total} card(s); raise --board-limit)`,
+    );
+  }
   if (patrol.overdue === true) attentionReasons.push("patrol: marker overdue");
   if (errors.length > 0) attentionReasons.push(`errors: ${errors.length}`);
   if (skipped.length > 0) attentionReasons.push(`skipped: ${skipped.length}`);
@@ -1611,7 +1704,9 @@ function humanReport(report) {
     .join(", ");
   lines.push(
     `board       ${report.board.total} card(s)${counts === "" ? "" : ` — ${counts}`}` +
-      (report.board.truncated ? "  TRUNCATED (may be a lower bound)" : "") +
+      (report.board.truncated
+        ? `  ACTIVE TRUNCATED (${report.board.read} of ${report.board.active_total} card(s) read)`
+        : "") +
       (report.board.error === null ? "" : `  ERROR ${report.board.error}`),
   );
 

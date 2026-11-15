@@ -93,10 +93,13 @@ describe("route-request.mjs — the live surface", () => {
 
     const list = extractReads(byKey.get("GET /api/v1/tasks").handler);
     assert.deepEqual(list.query, [
+      "active",
       "assignee",
       "assignee_id",
       "assignee_kind",
       "board",
+      "counts",
+      "identifier",
       "include_archived",
       "kind",
       "label",

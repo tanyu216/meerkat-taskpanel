@@ -120,7 +120,11 @@ resource model — and one CLI surface. It **consumes** nothing third-party at r
   identifier/title/labels, `assignee_kind`, plus the structural filters) and answers with
   `total` / `active_total`; the web list pages it with `limit`/`offset`. The default order is
   the assignee weight order; `board=1` selects the board's working-set order (active first,
-  then done/canceled by finish time) without changing the default.
+  then done/canceled by finish time) without changing the default. Three opt-in scope reads
+  keep a caller from paying for a page of history: `active=1` narrows to the non-terminal half,
+  `identifier=<ref>` (repeated) is one batched read of refs the caller already holds, and
+  `counts=1` adds `{status: n}` over the whole scoped set (with `limit=0`, an aggregate-only
+  read). `counts` is returned only when asked, so every existing response is unchanged.
 - The canonical artifacts are **code-first**: `test/fixtures/contract/api.snapshot.json` and
   `cli.snapshot.json`, regenerated with `--update` and checked by the pre-push hook and CI. There
   is no OpenAPI document, by decision.

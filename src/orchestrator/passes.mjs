@@ -25,7 +25,9 @@ import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { candidateArgs, pruneRegistry } from "../foundation/scheduling.mjs";
 
 import {
+  collectLocalBoardRefs,
   readBoard,
+  readBoardRefs,
   readHandoffTriage,
   readOpenQuestions,
   readPendingIntake,
@@ -1236,11 +1238,31 @@ export async function runPatrolOnce(opts, env = process.env) {
   const read = readBoard(opts, log);
   if (!read.ok) return 1;
   const tasks = read.data.tasks ?? [];
+  const stateDir = dirname(String(opts.state));
+
+  // The judgements below this line are about live cards only — the read above
+  // is the active scope. Cleanup is the one exception: a workspace record, a
+  // deferral entry and a landing hold all outlive their card, so the loop's own
+  // files name the terminal cards the sweep has to judge. One batched read of
+  // exactly those refs, never a page of board history; a failed read leaves the
+  // active set in place, and an unknown card is treated as live — cleanup is
+  // skipped, never wrongly performed.
+  const cleanupTasks = [...tasks];
+  // A dry run performs no cleanup, so it has no reason to ask for the terminal
+  // cards cleanup would judge.
+  if (opts.dryRun !== true) {
+    const named = readBoardRefs(opts, collectLocalBoardRefs(stateDir), log);
+    if (named.ok) {
+      const seen = new Set(tasks.map((task) => task?.identifier));
+      for (const task of named.tasks) {
+        if (!seen.has(task?.identifier)) cleanupTasks.push(task);
+      }
+    }
+  }
 
   // Terminal cards' worktrees are removed here, not when a turn completes: the
   // reviewer may still need the tree after delivery. A path still named by a
   // queued (pending or processing) row is left alone.
-  const stateDir = dirname(String(opts.state));
   const deferrals = deferralRecorderFor(opts, stateDir, log);
   const busyPaths = new Set(
     readCards(stateDir)
@@ -1250,7 +1272,7 @@ export async function runPatrolOnce(opts, env = process.env) {
   if (opts.dryRun !== true) {
     sweepWorkspaces({
       stateDir,
-      tasks,
+      tasks: cleanupTasks,
       isBusy: (path) => busyPaths.has(path),
       entryFor: (project) => {
         const target = resolveWakeTarget({ project, projectsJson: opts.projectsJson });
@@ -1262,7 +1284,7 @@ export async function runPatrolOnce(opts, env = process.env) {
     // A deferral entry is evidence, not a queue row: terminal cards and streaks
     // past retention are the only ones dropped. An unknown card is kept.
     const ledger = readDeferralLedger(stateDir);
-    const pruned = pruneDeferrals(ledger.value, { tasks, nowMs: Date.now() });
+    const pruned = pruneDeferrals(ledger.value, { tasks: cleanupTasks, nowMs: Date.now() });
     for (const drop of pruned.dropped) {
       log(`deferral: dropping ${drop.identifier} (${drop.why})`);
     }
@@ -1271,7 +1293,7 @@ export async function runPatrolOnce(opts, env = process.env) {
     // one card on one round, so a terminal card, a reworked round or an old
     // streak is history. The clean-merge clear is the normal removal.
     const holds = readLandingHoldLedger(stateDir);
-    const prunedHolds = pruneLandingHolds(holds.value, { tasks, nowMs: Date.now() });
+    const prunedHolds = pruneLandingHolds(holds.value, { tasks: cleanupTasks, nowMs: Date.now() });
     for (const drop of prunedHolds.dropped) {
       log(`landing-hold: dropping ${drop.identifier} (${drop.why})`);
     }

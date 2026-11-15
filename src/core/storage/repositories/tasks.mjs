@@ -21,7 +21,7 @@
 import { DomainError } from "../../../foundation/errors.mjs";
 import { HEARTBEAT_FRESH_MS, TASK_LIST_DEFAULT_LIMIT } from "../../../foundation/constants.mjs";
 import { holderLabel, isUnownedContainer } from "../../domain/claim.mjs";
-import { holdsClaim } from "../../domain/status.mjs";
+import { TERMINAL_STATUSES, holdsClaim } from "../../domain/status.mjs";
 import { TASK_COLUMNS, taskFromRow, taskToRow } from "../../domain/task.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
 import { transaction } from "../unit-of-work.mjs";
@@ -290,7 +290,7 @@ export function createTasksRepository(db) {
      *
      * `kind` is the stored card type (ADR 0014), read literally.
      *
-     * @param {{projectId?: string, kind?: string, status?: string|string[], assigneeId?: string|string[], assigneeKind?: "human"|"agent", unassignedOnly?: boolean, priority?: string, q?: string, reviewOfId?: string, parentId?: string, labels?: string[], target?: string, metaEquals?: {key: string, value: string}[], includeArchived?: boolean, limit?: number|null, offset?: number}} [filter]
+     * @param {{projectId?: string, kind?: string, status?: string|string[], activeOnly?: boolean, identifier?: string|string[], assigneeId?: string|string[], assigneeKind?: "human"|"agent", unassignedOnly?: boolean, priority?: string, q?: string, reviewOfId?: string, parentId?: string, labels?: string[], target?: string, metaEquals?: {key: string, value: string}[], includeArchived?: boolean, limit?: number|null, offset?: number}} [filter]
      */
     list(filter = {}) {
       const clauses = [];
@@ -310,6 +310,26 @@ export function createTasksRepository(db) {
         const statuses = Array.isArray(filter.status) ? filter.status : [filter.status];
         clauses.push(`status IN (${statuses.map(() => "?").join(", ")})`);
         values.push(...statuses);
+      }
+      // `activeOnly` is the non-terminal scope, not a second spelling of
+      // `status`: the terminal pair is one fact ({@link TERMINAL_STATUSES}) and a
+      // caller asking for "the live half" must not enumerate the statuses that
+      // exist today. It composes with `status`, so the two are AND-ed.
+      if (filter.activeOnly === true) {
+        clauses.push(`status NOT IN (${TERMINAL_STATUSES.map(() => "?").join(", ")})`);
+        values.push(...TERMINAL_STATUSES);
+      }
+      // `identifier` (a list) is the batched read of refs a caller already holds
+      // — the loop's own files name cards by identifier, and asking for each one
+      // separately would be one board call per local row.
+      if (filter.identifier !== undefined) {
+        const identifiers = Array.isArray(filter.identifier) ? filter.identifier : [filter.identifier];
+        if (identifiers.length === 0) {
+          clauses.push("1 = 0");
+        } else {
+          clauses.push(`identifier IN (${identifiers.map(() => "?").join(", ")})`);
+          values.push(...identifiers);
+        }
       }
       if (filter.priority !== undefined) {
         clauses.push("priority = ?");
