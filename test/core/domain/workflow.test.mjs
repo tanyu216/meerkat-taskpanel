@@ -26,6 +26,7 @@ import {
   EMPTY_EPIC_GRACE_MS,
   LOOP_ACCEPTOR,
   LOOP_AUTO_ACCEPTOR,
+  MUST_FIX_MAX_CHARS,
   classifyReconcileActions,
   flowOf,
   isReviewCard,
@@ -43,6 +44,7 @@ import {
   reworkIdemKey,
   roundOf,
 } from "../../../src/core/domain/workflow.mjs";
+import { ACCEPTANCE_TRUNCATION_MARKER } from "../../../src/foundation/constants.mjs";
 
 const NOW = "2026-10-19T10:00:00.000Z";
 
@@ -175,6 +177,15 @@ describe("parseReviewVerdict", () => {
     const huge = parseReviewVerdict([{ round: 1, conclusion: `VERDICT: REJECT\n${"x".repeat(10_000)}` }], 1);
     assert.ok(huge.findings.length <= 4_000);
     assert.match(huge.findings, /…$/);
+  });
+
+  it("keeps the unbounded findings for the must-fix parse", () => {
+    // The display bound may cut a line; the frozen baseline is parsed from the
+    // full text so a straddling must-fix item is never frozen as a fragment.
+    const line = `1. ${"z".repeat(4_500)}`;
+    const parsed = parseReviewVerdict([{ round: 1, conclusion: `VERDICT: REJECT\n${line}` }], 1);
+    assert.equal(parsed.findingsFull, line);
+    assert.ok(parsed.findings.length <= 4_000, "the comment stays bounded");
   });
 
   it("uses only the report for the round under review, and the last one", () => {
@@ -811,6 +822,39 @@ describe("planReviewOutcomes", () => {
     assert.equal(prose.actions[0].mustFix.length, 1);
     assert.match(prose.actions[0].mustFix[0], /round 1/);
     assert.match(prose.actions[0].mustFix[0], /T-2/);
+  });
+
+  it("marks a shortened must-fix item, and never freezes half a code point", () => {
+    const marker = ACCEPTANCE_TRUNCATION_MARKER;
+    const plain = mustFixItems(`1. ${"x".repeat(500)}`)[0];
+    assert.ok(plain.length <= MUST_FIX_MAX_CHARS, "one item stays inside the bound");
+    assert.ok(plain.endsWith(marker), "a shortened criterion says so");
+    assert.equal(plain.isWellFormed(), true);
+
+    // A code-unit cut at the bound lands inside this pair; the frozen item must
+    // still be well-formed (it becomes a stored criterion and is compared
+    // character for character by every later report).
+    const emoji = mustFixItems(`1. x${"😀".repeat(400)}`)[0];
+    assert.ok(emoji.length <= MUST_FIX_MAX_CHARS);
+    assert.ok(emoji.endsWith(marker));
+    assert.equal(emoji.isWellFormed(), true);
+    assert.equal(Buffer.from(emoji, "utf8").toString("utf8"), emoji, "no lone surrogate survives the write");
+  });
+
+  it("freezes a must-fix line that the display bound would have cut", () => {
+    const line = `1. ${"z".repeat(4_500)}`;
+    const parsed = parseReviewVerdict([{ round: 1, conclusion: `VERDICT: REJECT\n${line}` }], 1);
+    const result = outcomes({
+      tasks: [card(), reviewCard()],
+      // `report` is the board's row (its author is how the planner verifies
+      // the verdict came from the reviewer); `findings`/`findingsFull` are the
+      // parsed text, exactly as `commands/workflow.mjs` hands them over.
+      verdicts: { "T-2": { ...parsed, report: REVIEWER_REPORT } },
+      config: CONFIG,
+    });
+    const [item] = result.actions[0].mustFix;
+    assert.ok(item.endsWith(ACCEPTANCE_TRUNCATION_MARKER), "the item is bounded and marked, not cut silently");
+    assert.ok(item.length <= MUST_FIX_MAX_CHARS);
   });
 
   it("rejects an epic by first creating a fix child, so reconcile cannot re-close it", () => {

@@ -16,8 +16,12 @@ import test, { after, describe, it } from "node:test";
 
 import { createCommands, createContext } from "../../../src/core/commands/index.mjs";
 import { advanceContainer } from "../../../src/core/commands/rollup.mjs";
+import { mustFixItems } from "../../../src/core/domain/workflow.mjs";
 import { createRepositories } from "../../../src/core/storage/repositories/index.mjs";
-import { ROLLUP_NO_EVIDENCE_NOTE } from "../../../src/foundation/constants.mjs";
+import {
+  ACCEPTANCE_TRUNCATION_MARKER,
+  ROLLUP_NO_EVIDENCE_NOTE,
+} from "../../../src/foundation/constants.mjs";
 import { DomainError } from "../../../src/foundation/errors.mjs";
 import {
   TS,
@@ -4251,6 +4255,89 @@ describe("commands/tasks — acceptance snapshot (0032)", () => {
       const plain = commands.createTask({ projectId: "proj", title: "plain", actor: AGENT });
       assert.deepEqual(plain.acceptance, []);
       assert.equal(plain.acceptanceRevision, 0);
+    });
+  });
+
+  it("freezes an over-long criterion whole at creation", async () => {
+    await board(async ({ commands }) => {
+      // The card's regression: a criterion longer than the must-fix bound and
+      // carrying an astral character is stored exactly as written. A shortened
+      // snapshot would have to be reproduced character for character later.
+      const long = `${"x".repeat(380)}😀${"y".repeat(40)}`;
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "long criterion",
+        meta: { acceptance: [long] },
+        actor: AGENT,
+      });
+      assert.deepEqual(task.acceptance, [long]);
+      assert.equal(task.acceptance[0].isWellFormed(), true);
+      assert.deepEqual(commands.getTask({ id: task.id }).acceptance, [long], "the stored snapshot is the whole text");
+    });
+  });
+
+  it("freezes a shortened reject item with a marker, and the gate names the truncation", async () => {
+    await board(async ({ db, commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "rework",
+        meta: { acceptance: ["a"] },
+        acceptanceMode: "off",
+        actor: AGENT,
+      });
+      // A reviewer's numbered finding longer than the per-item bound becomes a
+      // frozen criterion. It must carry the marker, and the report that copies
+      // the reviewer's full sentence must be refused by name.
+      const finding = `**plan deviation** — ${"x".repeat(500)}`;
+      const [frozen] = mustFixItems(`1. ${finding}`);
+      assert.ok(frozen.endsWith(ACCEPTANCE_TRUNCATION_MARKER));
+      const updated = commands.updateTask({ id: task.id, acceptance: [frozen], actor: AGENT });
+      assert.deepEqual(updated.acceptance, ["a", frozen]);
+      assert.equal(updated.acceptanceRevision, 2);
+      const raised = db
+        .prepare("SELECT changes_json FROM task_activities WHERE task_id = ? AND event = 'acceptance_changed'")
+        .get(task.id);
+      assert.match(raised.changes_json, /truncated/, "the stored criterion carries its own marker");
+
+      commands.claim({ id: task.id, actor: AGENT });
+      commands.deliver({
+        taskId: task.id,
+        report: report({
+          acceptance: [
+            { text: "a", status: "met" },
+            { text: finding, status: "met", note: "ran it (evidence[1])" },
+          ],
+        }),
+        actor: AGENT,
+      });
+      assert.throws(
+        () => commands.moveStatus({ id: task.id, to: "done", actor: HUMAN }),
+        (err) => {
+          assert.equal(err.code, "ACCEPTANCE_INCOMPLETE");
+          assert.deepEqual(err.details.truncated, [frozen]);
+          assert.equal(err.details.missing.length, 1);
+          assert.equal(err.details.missing[0].truncated, true);
+          assert.match(err.hint.fix, /truncated/i);
+          assert.match(err.hint.fix, /report template/);
+          return true;
+        },
+      );
+
+      // A new round that copies the frozen text verbatim is covered: the card
+      // can be reviewed and closed like any other.
+      commands.moveStatus({ id: task.id, to: "in_progress", actor: AGENT });
+      commands.deliver({
+        taskId: task.id,
+        report: report({
+          acceptance: [
+            { text: "a", status: "met" },
+            { text: frozen, status: "met", note: "ran it (evidence[1])" },
+          ],
+        }),
+        actor: AGENT,
+      });
+      commands.moveStatus({ id: task.id, to: "done", actor: HUMAN });
+      assert.equal(commands.getTask({ id: task.id }).status, "done");
     });
   });
 

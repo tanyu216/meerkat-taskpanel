@@ -83,7 +83,10 @@ In agent terms:
   review card.
 - **The loop applies the verdict** and closes the review card last, so an interrupted pass is
   recovered on the next one. `REJECT` puts the card back on the rework path and appends the
-  reviewer's numbered must-fix items to the frozen acceptance.
+  reviewer's numbered must-fix items to the frozen acceptance. An item long enough to be
+  shortened carries an explicit ` [truncated]` marker — it becomes a criterion every later
+  report must reproduce verbatim, so the shortening is never silent and the coverage refusal
+  names it (`details.truncated`).
 - **`off` is the one mode with no review.** The loop auto-accepts it; a `human` card never
   reaches auto-accept.
 - **The verdict line is not prose.** A review report's first line stays exactly `VERDICT:
