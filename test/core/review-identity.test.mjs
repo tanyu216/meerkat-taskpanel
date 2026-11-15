@@ -34,6 +34,7 @@ describe("reviewIdentityOf", () => {
       auditedRound: 2,
       ownRound: 1,
       legacy: false,
+      reviewScope: null,
     });
   });
 
@@ -50,6 +51,7 @@ describe("reviewIdentityOf", () => {
       auditedRound: 2,
       ownRound: 1,
       legacy: true,
+      reviewScope: null,
     });
   });
 
@@ -101,7 +103,20 @@ describe("reviewIdentityOf", () => {
       auditedRound: null,
       ownRound: 3,
       legacy: false,
+      reviewScope: null,
     });
+  });
+
+  it("reads a delta review's scope from the one reader", () => {
+    const identity = reviewIdentityOf({
+      id: "rev-2",
+      review_of_id: "orig-1",
+      review_round: 1,
+      delivery_round: 1,
+      meta: { review_scope: "merge_resolution" },
+    });
+    assert.equal(identity.reviewScope, "merge_resolution");
+    assert.equal(identity.isReview, true);
   });
 
   it("never throws on a missing card or garbage values", () => {

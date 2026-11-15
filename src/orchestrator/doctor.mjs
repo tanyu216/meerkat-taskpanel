@@ -1381,7 +1381,10 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     for (const entry of activeLandingHolds(read.value)) {
       const boardTask = board.error === null ? boardByRef.get(entry.identifier) : undefined;
       if (boardTask !== undefined) {
-        if (TERMINAL_STATUSES.includes(String(boardTask.status ?? ""))) continue;
+        // An `unlanded` hold is about the terminal card: the card is done and
+        // the lane is not merged. Every other hold is history once terminal.
+        const terminal = TERMINAL_STATUSES.includes(String(boardTask.status ?? ""));
+        if (terminal && entry.kind !== "unlanded") continue;
         if (Number(entry.round ?? 1) !== Number(boardTask.delivery_round ?? 1)) continue;
       }
       const since = entry.first_at ?? entry.last_at ?? null;

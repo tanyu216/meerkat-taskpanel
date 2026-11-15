@@ -1203,4 +1203,67 @@ describe("orchestrator/workspace — real git", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("names both tips on a merge conflict, and leaves the integration tree clean", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-land-conflict-tips-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "a.txt"), "lane\n"));
+      const laneSha = git(project, "rev-parse", "refs/heads/lane/TP-0001");
+      writeFileSync(join(project, "a.txt"), "dev\n");
+      execFileSync("git", ["-C", project, "commit", "-q", "-am", "dev side"]);
+      const devSha = git(project, "rev-parse", "dev");
+
+      const result = ws.integrateWorkspace({
+        workspace: lane,
+        entry: { merge_ref: "dev" },
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.code, "WORKSPACE_MERGE_CONFLICT");
+      assert.deepEqual(result.conflicts, ["a.txt"]);
+      assert.equal(result.lane_tip, laneSha, "the delta review's base is the delivery commit");
+      assert.equal(result.target_tip, devSha);
+      assert.equal(
+        git(project, "status", "--porcelain"),
+        "",
+        "the aborted merge left the checkout clean",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("finds the canonical lane branch after the registry lost the record", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-land-canonical-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-land-state-"));
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      const sha = git(project, "rev-parse", "refs/heads/lane/TP-0001");
+      // No upsert: exactly the lost-record shape behind QT-0018.
+      const resolved = ws.resolveLane({
+        stateDir,
+        identifier: "TP-0001",
+        round: 1,
+        project: "P",
+        projectDir: project,
+      });
+      assert.ok(resolved, "the canonical branch is found");
+      assert.equal(resolved.branch, "lane/TP-0001");
+      assert.equal(resolved.project, "P");
+      assert.equal(ws.laneTip({ projectDir: project, branch: resolved.branch }), sha);
+      assert.equal(
+        ws.resolveLane({
+          stateDir,
+          identifier: "TP-9999",
+          round: 1,
+          projectDir: project,
+        }),
+        null,
+        "a missing branch is not invented",
+      );
+      void lane;
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

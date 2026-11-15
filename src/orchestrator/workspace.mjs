@@ -74,6 +74,7 @@ export const WORKSPACE_CODES = Object.freeze({
   TARGET_IN_USE: "WORKSPACE_TARGET_IN_USE",
   LANDING_STRATEGY: "WORKSPACE_LANDING_STRATEGY",
   REVIEW_TARGET_MISSING: "WORKSPACE_REVIEW_TARGET_MISSING",
+  RESOLUTION_TARGET_MISSING: "WORKSPACE_RESOLUTION_TARGET_MISSING",
 });
 
 /** The two landing strategies. `integration` is the default (see the module doc). */
@@ -598,12 +599,18 @@ export function mergeWorkspace({ workspace, run = runGit, entry = null }) {
           .split("\n")
           .map((line) => line.trim())
           .filter((line) => line !== "");
+  // Both tips are the audit anchor of the resolution: the lane tip is what the
+  // delta review diffs from, the target tip is what the resolution merged.
+  const targetTip = headSha(projectDir, run);
+  const laneTipSha = refSha({ projectDir, ref: `refs/heads/${branch}`, run });
   run("git", ["-C", projectDir, "merge", "--abort"]);
   return {
     ok: false,
     code: WORKSPACE_CODES.MERGE_CONFLICT,
     message: `merging ${branch} into ${projectDir} conflicted: ${String(merged?.stderr ?? "").trim()}`,
     conflicts,
+    target_tip: targetTip,
+    lane_tip: laneTipSha,
   };
 }
 
@@ -631,6 +638,35 @@ function headSha(dir, run) {
   if (read === null || read.status !== 0) return null;
   const sha = String(read.stdout ?? "").trim();
   return sha === "" ? null : sha;
+}
+
+/** A commit-ish's sha, or `null` when it is absent/unreadable. */
+function refSha({ projectDir, ref, run }) {
+  const value = String(ref ?? "").trim();
+  if (value === "") return null;
+  const read = run("git", [
+    "-C",
+    String(projectDir),
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    `${value}^{commit}`,
+  ]);
+  if (read === null || read.status !== 0) return null;
+  const sha = String(read.stdout ?? "").trim();
+  return sha === "" ? null : sha;
+}
+
+/**
+ * The tip of a lane branch, or `null`. The board's delta-review create uses it
+ * to name the resolution commit the reviewer must audit.
+ *
+ * @param {{projectDir: string, branch: string, run?: Function}} input
+ */
+export function laneTip({ projectDir, branch, run = runGit }) {
+  const name = String(branch ?? "").trim();
+  if (name === "") return null;
+  return refSha({ projectDir, ref: `refs/heads/${name}`, run });
 }
 
 /**
@@ -815,12 +851,17 @@ export function integrateWorkspace(input) {
             .split("\n")
             .map((line) => line.trim())
             .filter((line) => line !== "");
+    // `oldTip` is the target the merge compared against; the lane tip is the
+    // delivery commit the delta review's base names. Both survive the abort.
+    const laneTipSha = refSha({ projectDir, ref: `refs/heads/${branch}`, run });
     run("git", ["-C", tree, "merge", "--abort"]);
     return {
       ok: false,
       code: WORKSPACE_CODES.MERGE_CONFLICT,
       message: `merging ${branch} into ${target.ref} conflicted: ${String(merged?.stderr ?? "").trim()}`,
       conflicts,
+      target_tip: oldTip,
+      lane_tip: laneTipSha,
     };
   }
 
@@ -995,6 +1036,56 @@ export function findWorkspace(stateDir, { identifier, round }) {
   return matches.reduce((latest, entry) =>
     Number(entry.round) > Number(latest.round) ? entry : latest,
   );
+}
+
+/**
+ * The lane a card's **current delivery round** should land, even when the
+ * registry lost the record.
+ *
+ * A `done` card can be unlanded because its workspace record was removed while
+ * the lane branch survived (QT-0018). The doctor already reconstructs the
+ * canonical branch name from the card (`lane/<ref>[-r<round>][-<slug>]`); the
+ * land adapter must use the same lookup instead of silently accepting the card.
+ * Only an existing **local branch** is returned — a guess that names no branch
+ * is not a lane.
+ *
+ * @param {{
+ *   stateDir: string, identifier: string, round: number, title?: string|null,
+ *   project?: string|null, projectDir: string, run?: Function,
+ * }} input
+ * @returns {object|null}
+ */
+export function resolveLane({
+  stateDir,
+  identifier,
+  round,
+  title = null,
+  project = null,
+  projectDir,
+  run = runGit,
+}) {
+  const exact = findWorkspace(stateDir, { identifier, round });
+  if (exact !== null) return exact;
+  if (typeof projectDir !== "string" || projectDir === "") return null;
+  const names = [
+    ...new Set([laneBranch(identifier, round, title), laneBranch(identifier, round)]),
+  ];
+  for (const branch of names) {
+    const probe = probeGitRef({ projectDir, ref: `refs/heads/${branch}`, run });
+    if (probe.ok === true && probe.exists === true) {
+      return {
+        identifier,
+        round,
+        branch,
+        project,
+        project_dir: projectDir,
+        // The directory is only a pointer for cleanup; landing reads the
+        // branch from the branch itself.
+        path: workspacePath(projectDir, identifier, round, title),
+      };
+    }
+  }
+  return null;
 }
 
 /**

@@ -1991,6 +1991,81 @@ describe("the resident poll dispatch", () => {
     );
   });
 
+  it("runs a landing-resolution card in the original lane, not a fresh one", async () => {
+    const f = fixture();
+    mkdirSync(join(f.app, ".git"), { recursive: true });
+    const lane = join(f.dir, "app-lane");
+    mkdirSync(join(lane, ".git"), { recursive: true });
+    upsertWorkspaceRecord(f.dir, {
+      identifier: "T-1",
+      round: 1,
+      path: lane,
+      branch: "lane/T-1",
+      project_dir: f.app,
+      created_at: "2026-01-01T00:00:00.000Z",
+    });
+    const runGit = (cmd, argv) =>
+      argv.join(" ").includes("rev-parse --verify --quiet")
+        ? { status: 0, stdout: "abc\n", stderr: "" }
+        : { status: 0, stdout: "", stderr: "" };
+    const admission = createProjectAdmission({
+      opts: f.opts,
+      projectConcurrency: f.concurrency,
+      stateDir: f.dir,
+      workspaceMode: "worktree",
+      runGit,
+      watchCards: f.watchCards,
+    });
+    const card = {
+      id: "uuid-9",
+      identifier: "T-9",
+      project: "P",
+      title: "resolve the landing conflict",
+      delivery_round: 1,
+      meta: {
+        landing_resolution_of: "T-1",
+        landing_resolution_round: "1",
+        no_land: "1",
+      },
+    };
+    assert.equal(
+      (await admission.admit({ identifier: "T-9", agent: "alice" }, card)).ok,
+      true,
+    );
+    assert.equal(
+      admission.contextFor("T-9")?.targetDir,
+      lane,
+      "the resolver edits the original's lane; a new lane would resolve nothing",
+    );
+
+    // The original lane is gone: the resolver must not silently start elsewhere.
+    const missing = createProjectAdmission({
+      opts: f.opts,
+      projectConcurrency: f.concurrency,
+      stateDir: f.dir,
+      workspaceMode: "worktree",
+      runGit,
+      watchCards: f.watchCards,
+    });
+    const orphan = await missing.admit(
+      { identifier: "T-8", agent: "alice" },
+      {
+        id: "uuid-8",
+        identifier: "T-8",
+        project: "P",
+        title: "resolve",
+        delivery_round: 1,
+        meta: {
+          landing_resolution_of: "T-404",
+          landing_resolution_round: "1",
+          no_land: "1",
+        },
+      },
+    );
+    assert.equal(orphan.ok, false);
+    assert.match(String(orphan.why), /WORKSPACE_RESOLUTION_TARGET_MISSING/);
+  });
+
   it("marks a rework round and carries the previous round", async () => {
     const f = fixture();
     const admission = createProjectAdmission({ opts: f.opts, projectConcurrency: f.concurrency, watchCards: f.watchCards });

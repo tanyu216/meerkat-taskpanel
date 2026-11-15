@@ -90,6 +90,22 @@ describe("commands/workflowTick — the board's plan", () => {
     });
   });
 
+  it("reads a delivered verdict from an in_progress review card", async () => {
+    await board(({ commands, db }) => {
+      const { original, review } = seed(commands);
+      // The crash shape behind QT-0136: the report is delivered for the card's
+      // own round, but the process died before the move out of in_progress. The
+      // status trigger bumps `delivery_round`, so the second write restores the
+      // round the report was stamped with.
+      db.prepare("UPDATE tasks SET status = 'in_progress' WHERE id = ?").run(review.id);
+      db.prepare("UPDATE tasks SET delivery_round = 1 WHERE id = ?").run(review.id);
+      const result = commands.workflowTick({ assignee: "jobs" });
+      const approve = result.workflow.actions.find((action) => action.type === "approve");
+      assert.ok(approve, "the readable verdict is applied");
+      assert.equal(approve.originalRef, original.identifier);
+    });
+  });
+
   it("applies a verdict on a review that audits a later delivery round", async () => {
     await board(({ commands }) => {
       const original = commands.createTask({

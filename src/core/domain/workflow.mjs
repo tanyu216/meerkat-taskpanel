@@ -452,6 +452,34 @@ export function reworkIdemKey(ref, round) {
 }
 
 /**
+ * The scope marker a delta review carries. A merge-resolution review audits the
+ * **resolution commit**, not the delivery: it has its own verdict and must
+ * never be applied as a second delivery review of the original.
+ */
+export const REVIEW_SCOPE_MERGE_RESOLUTION = "merge_resolution";
+
+/**
+ * The idempotency key for one landing-resolution card. `attempt` makes a second
+ * conflict cycle (the target moved again after a resolution) a new card rather
+ * than a duplicate of the first.
+ */
+export function landingResolutionIdemKey(ref, round, attempt) {
+  return `landing-resolution|${ref}|r${round}|a${attempt}`;
+}
+
+/**
+ * The idempotency key for one delta review. It is deliberately **not**
+ * `reviewIdemKey`: that key already names the delivery review of the same
+ * (original, round), and the board's idem guard would return that card instead
+ * of creating the delta review. `attempt` names the resolution cycle and
+ * `workRound` the resolution card's own round, so a reworked resolution gets a
+ * fresh review.
+ */
+export function landingReviewIdemKey(ref, round, attempt, workRound) {
+  return `landing-review|${ref}|r${round}|a${attempt}|w${workRound}`;
+}
+
+/**
  * Whether `reviewer` is one of the people/agents who produced the card — the
  * self-review guard. The board has no per-agent ACL, so this is the one place
  * the separation can be checked at all.
@@ -881,6 +909,9 @@ export function planReviewDispatch(input = {}) {
     const round = roundOf(task);
     const reviews = reviewsByOriginal.get(ref) ?? [];
     const covering = reviews.filter((review) => {
+      // A delta review audits the landing resolution, not the delivery: it must
+      // never stand in for the delivery review a card still needs.
+      if (reviewIdentityOf(review).reviewScope === REVIEW_SCOPE_MERGE_RESOLUTION) return false;
       const audited = reviewRoundOf(review);
       return audited === null || audited === round;
     });
@@ -1097,6 +1128,13 @@ export function planReviewOutcomes(input = {}) {
     Number.isFinite(input.config?.reviewReopenMax) && input.config.reviewReopenMax >= 0
       ? input.config.reviewReopenMax
       : DEFAULT_REVIEW_REOPEN_MAX;
+  // The resolution card's per-tier rework bound. The same number the loop
+  // breaker uses, read once here so a delta REJECT knows when to step the
+  // assignee → Worker → human ladder.
+  const reworkMax =
+    Number.isFinite(input.config?.reworkMaxRounds) && input.config.reworkMaxRounds > 0
+      ? input.config.reworkMaxRounds
+      : DEFAULT_REWORK_MAX_ROUNDS;
   const retriesOf = (review) => intOrNull(review?.meta?.review_retry) ?? 0;
   // A verdict the loop cannot apply is re-dispatched, not parked. The retry
   // marker is written by the runner before the two-hop move, so a crash between
@@ -1208,6 +1246,220 @@ export function planReviewOutcomes(input = {}) {
       continue;
     }
 
+    // A delta review audits the resolution commit, not the delivery. Its
+    // verdict must never reach the delivery path: an APPROVE there would land
+    // the original without recording the resolution, and a REJECT would reopen
+    // the original for a full rework — the exact round this design removes.
+    if (reviewIdentityOf(review).reviewScope === REVIEW_SCOPE_MERGE_RESOLUTION) {
+      const round = reviewRoundOf(review);
+      const resolutionRef = nonEmpty(review.meta?.landing_resolution_ref);
+      const resolution = resolutionRef === null ? null : byRef.get(resolutionRef);
+      const verdict = verdicts[reviewRef];
+
+      // Once the delta review's retry budget is spent, the hold must also
+      // dispose of the resolution card: leaving it in `in_review` would show a
+      // helper card nobody can act on beside the original the human now owns.
+      const reopenDelta = (reason, detail) => {
+        const before = actions.length;
+        reopenOrExhausted({
+          review,
+          reviewRef,
+          originalRef,
+          round,
+          reason,
+          ...(detail === undefined ? {} : { detail }),
+        });
+        for (const action of actions.slice(before)) {
+          if (action.type === "hold_card" && action.resolution_ref === undefined) {
+            action.resolution_ref = nonEmpty(resolution?.identifier);
+          }
+        }
+      };
+
+      // A reviewer may deliver before the loop moves the card out of
+      // `in_progress`; that readable verdict must be applied, not discarded as
+      // an interrupted turn. Only no verdict leaves the crash path.
+      if (review.status === "in_progress" && (verdict === undefined || verdict.ok !== true)) {
+        const marker = instant(review.meta?.review_reopen_at);
+        const beat = instant(review.heartbeat_at);
+        if (marker !== null && (beat === null || beat <= marker)) {
+          reopenDelta("reopen_interrupted");
+        }
+        continue;
+      }
+
+      if (verdict === undefined || verdict.ok !== true) {
+        if (verdict !== undefined) {
+          alerts.push({
+            type: "verdict_unreadable",
+            review: reviewRef,
+            original: originalRef,
+            reason: verdict.reason,
+            dedupKey: alertKey("verdict_unreadable", reviewRef, verdict.reason),
+          });
+          reopenDelta(verdict.reason);
+        }
+        continue;
+      }
+
+      if (resolution === null || TERMINAL_STATUSES.has(String(resolution.status ?? ""))) {
+        // The resolution card was closed/canceled before its review landed. The
+        // original is still in `in_review`; close the orphaned review and let a
+        // person decide — never approve a landing with no resolution to audit.
+        alerts.push({
+          type: "landing_resolution_missing",
+          review: reviewRef,
+          original: originalRef,
+          resolution: resolutionRef,
+          dedupKey: alertKey("landing_resolution_missing", reviewRef, resolutionRef ?? ""),
+        });
+        actions.push({
+          type: "close_review",
+          reviewStatus: review.status,
+          reviewRef,
+          originalRef,
+          round,
+          reason: "resolution_missing",
+          closeReview: true,
+        });
+        continue;
+      }
+
+      if (verdict.verdict === "APPROVE") {
+        // Crash recovery: if the original already carries this delta review's
+        // APPROVE, the action is re-emitted only to close the helper cards. The
+        // runner skips a resolution card that is already terminal.
+        // The same two gates a delivery APPROVE owes, against the delta card's
+        // own one-item baseline: an unaddressed criterion, a claim with no
+        // anchor, or a reviewer that ran nothing is not an approval.
+        const baseline = Array.isArray(review.acceptance) ? review.acceptance : [];
+        const coverage = coverageOf({
+          baseline,
+          reportItems: verdict.report?.acceptance ?? [],
+          includeExtras: true,
+        });
+        const evidence = evidenceFromJson(verdict.report?.evidence).items;
+        const unsupported = unsupportedClaimsOf({
+          reportItems: verdict.report?.acceptance ?? [],
+          evidence,
+        });
+        const commandless = !evidenceHasCommand(evidence);
+        if (!coverage.ok || unsupported.length > 0 || commandless) {
+          const reason = !coverage.ok
+            ? "acceptance_incomplete"
+            : commandless
+              ? "no_command_evidence"
+              : "evidence_missing";
+          alerts.push({
+            type: "verdict_unsupported",
+            review: reviewRef,
+            original: originalRef,
+            reason,
+            unsupported: unsupported.map((item) => item.text),
+            dedupKey: alertKey("verdict_unsupported", reviewRef, reason, "delta"),
+          });
+          reopenDelta(
+            reason,
+            detailOf({
+              missing: coverage.missing.map((item) => item.text),
+              blocking: coverage.blocking.map((item) => item.text),
+              unsupported: unsupported.map((item) => item.text),
+            }),
+          );
+          continue;
+        }
+        actions.push({
+          type: "landing_resolved",
+          originalRef,
+          reviewRef,
+          reviewStatus: review.status,
+          round,
+          resolutionRef: String(resolution.identifier ?? ""),
+          // The recovery re-emit must not move a helper card that is already
+          // terminal; the runner reads this instead of re-asking the board.
+          resolutionStatus: String(resolution.status ?? ""),
+        });
+        continue;
+      }
+
+      if (verdict.verdict === "REJECT") {
+        const resolutionRound = roundOf(resolution);
+        // The rework/escalation marker is written with the resolution card's
+        // **post-move** round. Equality therefore means the verdict was already
+        // applied and the loop died before closing the delta review; re-emitting
+        // the rework would bump the card twice. Only the close remains.
+        if (intOrNull(resolution.meta?.rework_round) === resolutionRound) {
+          actions.push({
+            type: "close_review",
+            reviewStatus: review.status,
+            reviewRef,
+            originalRef,
+            round,
+            reason: "resolution_rework_applied",
+            closeReview: true,
+          });
+          continue;
+        }
+        const tier = nonEmpty(resolution.meta?.landing_resolution_tier) ?? "assignee";
+        const applied = intOrNull(resolution.meta?.landing_resolution_rejects) ?? 0;
+        const rejects = applied + 1;
+        if (rejects < reworkMax) {
+          actions.push({
+            type: "landing_resolution_rework",
+            originalRef,
+            reviewRef,
+            reviewStatus: review.status,
+            round,
+            resolutionRef: String(resolution.identifier ?? ""),
+            resolutionRound,
+            rejects,
+            findings: verdict.findings ?? "",
+          });
+        } else if (tier !== "worker") {
+          // The assignee tier used its bound; the Worker role is the fallback.
+          // Assigning by role (not unassigning) is the board operation that
+          // exists; the Worker's ordinary claim picks it up.
+          actions.push({
+            type: "landing_resolution_escalate",
+            originalRef,
+            reviewRef,
+            reviewStatus: review.status,
+            round,
+            resolutionRef: String(resolution.identifier ?? ""),
+            resolutionRound,
+            rejects,
+            findings: verdict.findings ?? "",
+            assignee: "worker",
+          });
+        } else {
+          actions.push(
+            landingHumanHold({
+              original,
+              ref: originalRef,
+              round,
+              resolution,
+              findings: verdict.findings ?? "",
+              reason: "the Worker tier exhausted its rework bound",
+              reviewRef,
+              reviewStatus: review.status,
+            }),
+          );
+        }
+        continue;
+      }
+
+      // A scope branch never guesses a verdict it does not know.
+      alerts.push({
+        type: "verdict_unreadable",
+        review: reviewRef,
+        original: originalRef,
+        reason: "no_verdict",
+        dedupKey: alertKey("verdict_unreadable", reviewRef, "no_verdict", "delta"),
+      });
+      reopenDelta("no_verdict");
+      continue;
+    }
+
     const round = reviewRoundOf(review);
     const originalRound = roundOf(original);
     // The marker is written with the round the card is on **after** the move out
@@ -1262,20 +1514,21 @@ export function planReviewOutcomes(input = {}) {
     // `in_progress` review card whose heartbeat is not newer than that marker
     // died between the hops; a fresh heartbeat means it was re-claimed after
     // the marker, so leave it alone.
+    //
+    // The re-dispatch spends the same budget as any other unapplied verdict.
+    // Before this, a reviewer that delivered and then lost its card to
+    // `in_progress` was re-dispatched forever: `review_retry` was copied
+    // unchanged and `reopenMax` was never consulted (QT-0136). A readable
+    // verdict is applied instead of being discarded as an interrupted turn.
     if (review.status === "in_progress") {
-      const marker = instant(review.meta?.review_reopen_at);
-      const beat = instant(review.heartbeat_at);
-      if (marker !== null && (beat === null || beat <= marker)) {
-        actions.push({
-          type: "reopen_review",
-          reviewStatus: "in_progress",
-          reviewRef,
-          originalRef,
-          round,
-          retry: retriesOf(review),
-          reason: "reopen_interrupted",
-        });
-        continue;
+      const early = verdicts[reviewRef];
+      if (early === undefined || early.ok !== true) {
+        const marker = instant(review.meta?.review_reopen_at);
+        const beat = instant(review.heartbeat_at);
+        if (marker !== null && (beat === null || beat <= marker)) {
+          reopenOrExhausted({ review, reviewRef, originalRef, round, reason: "reopen_interrupted" });
+          continue;
+        }
       }
     }
 
@@ -1464,6 +1717,11 @@ export function planReviewOutcomes(input = {}) {
           //   * human — `record_verdict` writes review_verdict / review_verdict_round.
           // A marker from an earlier round is history, not a half-applied action.
           if (mode === "auto") {
+            // The landing conflict kept the original in `in_review` and the
+            // verdict intact. Re-emitting `approve` now would merge the same
+            // conflicted trees again, every tick; the resolution card owns the
+            // retry until its delta review approves. `resolved` releases it.
+            if (landingResolutionActive(original)) continue;
             const held =
               nonEmpty(original.meta?.accepted_by) !== null &&
               String(original.meta?.accepted_round ?? "") === String(originalRound);
@@ -1476,6 +1734,12 @@ export function planReviewOutcomes(input = {}) {
               closeReview,
               acceptedBy: LOOP_ACCEPTOR,
               ...(held ? { held } : {}),
+              // The land adapter resolves the current-round lane record and,
+              // when it is gone, probes the canonical lane branch. Those hints
+              // are inert on the ordinary path.
+              projectId: original.project_id ?? null,
+              title: original.title ?? null,
+              deliveryRound: originalRound,
             });
           } else {
             const held =
@@ -1710,9 +1974,19 @@ export function planAutoAccept(input = {}) {
 
     const ref = String(task.identifier ?? "");
     if (ref === "" || skip.has(ref)) continue;
+    // A landing conflict keeps the card in `in_review` while the verdict is
+    // preserved; accepting it now would land the same conflicted trees again.
+    if (landingResolutionActive(task)) continue;
+    // A resolution card is a loop artifact: it is closed by the landing-
+    // resolution branch, never auto-accepted (that would move it to `done`
+    // without landing the lane it resolved).
+    if (nonEmpty(task.meta?.no_land) === "1") continue;
 
     const round = roundOf(task);
     const reviews = (reviewsByOriginal.get(ref) ?? []).filter((review) => {
+      // A delta review is part of the landing, not a deliberate delivery
+      // review: once it is done it must not block the card's auto-accept.
+      if (reviewIdentityOf(review).reviewScope === REVIEW_SCOPE_MERGE_RESOLUTION) return false;
       const audited = reviewRoundOf(review);
       return audited === null || audited === round;
     });
@@ -1791,18 +2065,383 @@ export function planAutoAccept(input = {}) {
       a.ref.localeCompare(b.ref),
   );
 
-  const actions = candidates.slice(0, maxActions).map(({ ref, round, held }) => ({
+  const actions = candidates.slice(0, maxActions).map(({ task, ref, round, held }) => ({
     type: "auto_accept",
     originalRef: ref,
     round,
     acceptedBy: LOOP_AUTO_ACCEPTOR,
     held,
+    // The land adapter resolves the lane for the *current* delivery round and,
+    // when the record is gone, probes the canonical lane branch. `project_id`
+    // and `title` are what that fallback needs; they are inert otherwise.
+    projectId: task.project_id ?? null,
+    title: task.title ?? null,
+    deliveryRound: round,
   }));
   if (candidates.length > actions.length) {
     alerts.push({
       type: "auto_accept_capped",
       remaining: candidates.length - actions.length,
       cap: maxActions,
+    });
+  }
+  return { alerts, actions };
+}
+
+// ---------------------------------------------------------------------------
+// Landing resolutions — a semantic conflict keeps the verdict
+// ---------------------------------------------------------------------------
+//
+// A landing conflict used to be routed as rework: the original's round was
+// bumped, the review card closed and the whole delivery reviewed again. That
+// threw away an APPROVE the trees had already earned. The loop now keeps the
+// card in `in_review`, records the conflict, and creates a *resolution* card in
+// the same lane. The resolution gets a scoped **delta review** of its commit;
+// only an APPROVE there releases the original's landing retry.
+//
+// Everything below is pure: the board is the snapshot, the runner executes.
+
+/** The state the runner writes on the original when the landing conflicts. */
+export const LANDING_STATE_CONFLICT = "conflict";
+/** The state while a resolution card owns the lane. */
+export const LANDING_STATE_RESOLVING = "resolving";
+/** The state a delta APPROVE writes; the next pass may re-emit `approve`. */
+export const LANDING_STATE_RESOLVED = "resolved";
+
+/** The one criterion a delta review answers. */
+export const LANDING_DELTA_CRITERION =
+  "The resolution changes only the conflict resolution and passes the project gate";
+
+function landingStateOf(task) {
+  return nonEmpty(task?.meta?.landing_state);
+}
+
+/** Is the card mid-resolution, so an approve/auto-accept would conflict again? */
+export function landingResolutionActive(task) {
+  const state = landingStateOf(task);
+  return state === LANDING_STATE_CONFLICT || state === LANDING_STATE_RESOLVING;
+}
+
+function landingConflictsOf(task) {
+  const raw = nonEmpty(task?.meta?.landing_conflicts);
+  if (raw === null) return [];
+  try {
+    const value = JSON.parse(raw);
+    return Array.isArray(value)
+      ? value.filter((item) => typeof item === "string" && item.trim() !== "")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The original's assignee when that assignee is an agent, else `null`.
+ *
+ * The ladder is assignee → Worker → human: a human assignee (or no assignee)
+ * cannot be dispatched, so the resolution card is created unassigned and the
+ * Worker role's ordinary claim covers it.
+ */
+function agentAssigneeOf(task) {
+  const kind = nonEmpty(task?.assignee_kind);
+  if (kind === "human") return null;
+  if (kind === "agent") return nonEmpty(task?.assignee_id);
+  const assignee = task?.assignee;
+  if (assignee !== null && typeof assignee === "object") {
+    const assigneeKind = nonEmpty(assignee.kind);
+    if (assigneeKind === "human") return null;
+    if (assigneeKind === "agent") return nonEmpty(assignee.id) ?? nonEmpty(task?.assignee_id);
+  }
+  return nonEmpty(task?.assignee_id);
+}
+
+function pushTo(map, key, value) {
+  if (key === null || key === undefined) return;
+  const list = map.get(key);
+  if (list === undefined) map.set(key, [value]);
+  else list.push(value);
+}
+
+function resolutionMeta({ original, ref, round, attempt, tier }) {
+  const meta = {
+    landing_resolution_of: ref,
+    landing_resolution_round: String(round),
+    landing_resolution_attempt: String(attempt),
+    landing_resolution_tier: tier,
+    landing_resolution_project: String(original?.project_id ?? ""),
+    no_land: "1",
+  };
+  const copies = [
+    ["landing_resolution_lane", "landing_lane"],
+    ["landing_resolution_target", "landing_target"],
+    ["landing_resolution_project_dir", "landing_project_dir"],
+    ["landing_resolution_conflicts", "landing_conflicts"],
+  ];
+  for (const [to, from] of copies) {
+    const value = nonEmpty(original?.meta?.[from]);
+    if (value !== null) meta[to] = value;
+  }
+  return meta;
+}
+
+function landingResolutionBrief({ original, ref, round, conflicts }) {
+  const lane = nonEmpty(original?.meta?.landing_lane) ?? "(the card's lane)";
+  const projectDir = nonEmpty(original?.meta?.landing_project_dir) ?? "(the project directory)";
+  const target = nonEmpty(original?.meta?.landing_target) ?? "the project's integration branch";
+  const baseline = Array.isArray(original?.acceptance) ? original.acceptance : [];
+  return [
+    `Resolve the landing conflict for ${ref} (delivery round ${round}).`,
+    "",
+    "The original delivery already has an APPROVE and it is kept; this card resolves",
+    "only the merge, it is not a re-delivery of the original.",
+    `Work in the original lane: ${lane} in ${projectDir}. Do not create a new branch or worktree.`,
+    `Merge the integration branch (${target}) into the lane with \`git merge\` — never rebase —`,
+    "resolve the conflicts, run the checks, and commit the merge.",
+    "",
+    "Conflicting files:",
+    ...(conflicts.length === 0
+      ? ["(git named no files — run the merge in the lane to see what it reports)"]
+      : conflicts.map((file) => `- ${file}`)),
+    "",
+    ...(baseline.length === 0
+      ? []
+      : ["Keep the original acceptance intact:", ...baseline.map((item) => `- ${item}`), ""]),
+    "If the project declares a review gate, run it yourself and record the command and its",
+    "exit code in this card's report.",
+    "",
+    "Deliver a report on THIS card: what you resolved, what you ran, and the result.",
+    "Do not move the original card; the loop reviews the resolution and retries the landing.",
+  ].join("\n");
+}
+
+function landingDeltaBrief({ original, ref, round, resolution, workRound, baseSha, conflicts }) {
+  const lane = nonEmpty(original?.meta?.landing_lane) ?? "?";
+  const projectDir = nonEmpty(original?.meta?.landing_project_dir) ?? "?";
+  return [
+    `Review the landing resolution of ${ref} (delivery round ${round}).`,
+    "",
+    "The original delivery already has an APPROVE. This is a DELTA review: audit only the",
+    "resolution commit, not the original delivery, and do not re-litigate its acceptance.",
+    `Resolution card: ${resolution?.identifier ?? "?"} (round ${workRound}).`,
+    `Lane: ${lane} in ${projectDir}.`,
+    `Base: ${baseSha ?? "the lane tip the delivery review saw (meta.review_base_sha)"}.`,
+    "Target: the lane tip at this card's creation (meta.review_target_sha), the resolution",
+    "merge commit. Diff them in the lane.",
+    "",
+    "Conflicting files the resolution had to touch:",
+    ...(conflicts.length === 0 ? ["(none recorded)"] : conflicts.map((file) => `- ${file}`)),
+    "",
+    `Acceptance: ${LANDING_DELTA_CRITERION}.`,
+    "Run the project's review gate yourself and cite the command and exit code in the report.",
+    "",
+    "Then deliver a report on THIS card whose FIRST LINE is exactly:",
+    "  VERDICT: APPROVE",
+    "or",
+    "  VERDICT: REJECT",
+    "On REJECT, say exactly what in the resolution must change. Do not move the original",
+    "card or this card.",
+  ].join("\n");
+}
+
+function landingHumanHold({
+  original,
+  ref,
+  round,
+  resolution,
+  findings,
+  reason,
+  reviewRef = null,
+  reviewStatus = null,
+}) {
+  const lane = nonEmpty(original?.meta?.landing_lane) ?? "?";
+  const projectDir = nonEmpty(original?.meta?.landing_project_dir) ?? "?";
+  const conflicts = landingConflictsOf(original);
+  return {
+    type: "hold_card",
+    original_ref: ref,
+    round,
+    code: "landing_resolution_exhausted",
+    blocked_reason: "decision",
+    held: false,
+    resolution_ref: nonEmpty(resolution?.identifier),
+    // The delta review's verdict has been consumed; close it with the hold.
+    // (The self-review path has no delta card, so these keys are absent.)
+    ...(reviewRef === null
+      ? {}
+      : { review_ref: reviewRef, review_status: reviewStatus ?? "in_review", close_review: true }),
+    marker: {
+      landing_state: LANDING_STATE_CONFLICT,
+      landing_resolution_tier: "human",
+      loop_hold_code: "landing_resolution_exhausted",
+      loop_hold_round: String(round),
+    },
+    question:
+      `Landing ${ref} conflicted and the loop could not resolve it (${reason}).\n\n` +
+      `Lane: ${lane} in ${projectDir}.\n` +
+      `Conflicts: ${conflicts.length === 0 ? "(git named no files)" : conflicts.join(", ")}.\n\n` +
+      (findings === "" ? "" : `The last delta review found:\n${findings}\n\n`) +
+      "Resolve the conflict in the lane (merge the integration branch into it, resolve, " +
+      "commit) and release this card back to todo. The loop then creates a resolution " +
+      "card that verifies the merge and a delta review; only that APPROVE retries the " +
+      "landing. Or cancel/park the card.",
+  };
+}
+
+/**
+ * The landing-resolution decisions for one tick.
+ *
+ * For each card the runner marked `landing_state=conflict`:
+ *   * no live resolution card → create one (assignee first, Worker fallback);
+ *   * the resolution delivered → create the delta review of its commit;
+ *   * the delta review is being worked → nothing.
+ *
+ * The card's own verdict and round are never touched here.
+ *
+ * @param {{tasks?: object[], config?: object, boardTruncated?: boolean}} [input]
+ * @returns {{alerts: object[], actions: object[]}}
+ */
+export function planLandingResolutions(input = {}) {
+  const tasks = Array.isArray(input.tasks) ? input.tasks : [];
+  if (input.boardTruncated === true) return { alerts: [], actions: [] };
+  const config = input.config ?? {};
+  const byId = reviewIdentityIndex(tasks);
+  const reviewer = nonEmpty(config.assignee);
+
+  const resolutions = new Map();
+  const deltaReviews = new Map();
+  for (const task of tasks) {
+    const resolutionOf = nonEmpty(task?.meta?.landing_resolution_of);
+    if (resolutionOf !== null) pushTo(resolutions, resolutionOf, task);
+    if (!isReviewCard(task, byId)) continue;
+    if (reviewIdentityOf(task).reviewScope !== REVIEW_SCOPE_MERGE_RESOLUTION) continue;
+    pushTo(deltaReviews, reviewOf(task, byId), task);
+  }
+
+  const actions = [];
+  const alerts = [];
+  for (const original of tasks) {
+    if (isReviewCard(original, byId)) continue;
+    const ref = nonEmpty(original?.identifier);
+    if (ref === null) continue;
+    // `conflict` is the state the runner writes; `resolving` means a resolution
+    // card already exists. Both are the loop's to advance — a crash between the
+    // create and the state write is recovered by the same idempotency key.
+    if (!landingResolutionActive(original)) continue;
+    // The conflict keeps the original in `in_review`; anything else means a
+    // person (or a terminal move) already took over. Never create a resolution
+    // for a card nobody is waiting on.
+    if (String(original.status ?? "") !== "in_review") continue;
+    const round = roundOf(original);
+    const list = resolutions.get(ref) ?? [];
+    const active = list.filter((task) => !TERMINAL_STATUSES.has(String(task?.status ?? "")));
+
+    if (active.length === 0) {
+      const attempt =
+        list.reduce(
+          (max, task) => Math.max(max, intOrNull(task?.meta?.landing_resolution_attempt) ?? 0),
+          0,
+        ) + 1;
+      const assigneeId = agentAssigneeOf(original);
+      const tier = assigneeId === null ? "worker" : "assignee";
+      actions.push({
+        type: "create_resolution",
+        originalRef: ref,
+        projectId: original.project_id ?? null,
+        round,
+        attempt,
+        assigneeId,
+        tier,
+        title: `Resolve the landing conflict for ${ref}`,
+        description: landingResolutionBrief({
+          original,
+          ref,
+          round,
+          conflicts: landingConflictsOf(original),
+        }),
+        meta: resolutionMeta({ original, ref, round, attempt, tier }),
+        target: `landing-resolution:${ref}:r${round}:a${attempt}`,
+        idem: landingResolutionIdemKey(ref, round, attempt),
+      });
+      continue;
+    }
+
+    const resolution = active.reduce((latest, task) =>
+      roundOf(task) > roundOf(latest) ? task : latest,
+    );
+    if (String(resolution.status ?? "") !== "in_review") continue;
+    const workRound = roundOf(resolution);
+    const hasDelta = (deltaReviews.get(ref) ?? []).some((task) => {
+      if (TERMINAL_STATUSES.has(String(task?.status ?? ""))) return false;
+      if (nonEmpty(task?.meta?.landing_resolution_ref) !== nonEmpty(resolution.identifier)) {
+        return false;
+      }
+      return intOrNull(task?.meta?.landing_resolution_round) === workRound;
+    });
+    if (hasDelta) continue;
+
+    if (reviewer === null) {
+      alerts.push({
+        type: "landing_review_unconfigured",
+        original: ref,
+        resolution: resolution.identifier ?? null,
+        dedupKey: alertKey("landing_review_unconfigured", ref),
+      });
+      continue;
+    }
+    if (isSelfReview(resolution, reviewer)) {
+      alerts.push({
+        type: "landing_review_not_independent",
+        original: ref,
+        resolution: resolution.identifier ?? null,
+        reviewer,
+        dedupKey: alertKey("landing_review_not_independent", ref, resolution.identifier ?? ""),
+      });
+      actions.push(
+        landingHumanHold({
+          original,
+          ref,
+          round,
+          resolution,
+          findings: "",
+          reason: "the configured reviewer is the resolver",
+        }),
+      );
+      continue;
+    }
+
+    const attempt = intOrNull(resolution.meta?.landing_resolution_attempt) ?? 1;
+    const baseSha = nonEmpty(original.meta?.landing_base_sha);
+    actions.push({
+      type: "create_review",
+      originalRef: ref,
+      projectId: original.project_id ?? null,
+      reviewer,
+      round,
+      idem: landingReviewIdemKey(ref, round, attempt, workRound),
+      target: `landing-review:${ref}:r${round}:a${attempt}:w${workRound}`,
+      title: `Review the landing resolution of ${ref}`,
+      description: landingDeltaBrief({
+        original,
+        ref,
+        round,
+        resolution,
+        workRound,
+        baseSha,
+        conflicts: landingConflictsOf(original),
+      }),
+      acceptance: [LANDING_DELTA_CRITERION],
+      meta: {
+        review_scope: REVIEW_SCOPE_MERGE_RESOLUTION,
+        landing_resolution_ref: String(resolution.identifier ?? ""),
+        landing_resolution_round: String(workRound),
+        ...(baseSha === null ? {} : { review_base_sha: baseSha }),
+        ...(nonEmpty(original.meta?.landing_lane) === null
+          ? {}
+          : { review_lane: String(original.meta.landing_lane) }),
+        ...(nonEmpty(original.meta?.landing_project_dir) === null
+          ? {}
+          : { review_project_dir: String(original.meta.landing_project_dir) }),
+      },
     });
   }
   return { alerts, actions };
@@ -1866,17 +2505,40 @@ export function planWorkflowTick(input = {}) {
     (action) => !heldRefs.has(action.originalRef),
   );
 
+  // A conflict's resolution/delta cards are planned from the state the runner
+  // wrote. They come before auto-accept/dispatch so those passes skip the same
+  // cards (the outcome gate already suppresses the conflicting approve).
+  const landingPlan = planLandingResolutions({
+    tasks,
+    config,
+    boardTruncated: input.boardTruncated === true,
+  });
+  // The stop signal wins here too: a card the breaker is parking must not also
+  // get a resolution card in the same tick.
+  const landingActions = landingPlan.actions.filter(
+    (action) => !heldRefs.has(action.originalRef ?? action.original_ref),
+  );
+  const landingRefs = new Set(
+    landingActions.map((action) => action.originalRef ?? action.original_ref),
+  );
+
   const autoAcceptPlan = planAutoAccept({
     tasks,
     reportsByRef: input.reportsByRef ?? {},
     config,
     boardTruncated: input.boardTruncated === true,
-    skipRefs: new Set([...outcomeActions.map((action) => action.originalRef), ...heldRefs]),
+    skipRefs: new Set([
+      ...outcomeActions.map((action) => action.originalRef),
+      ...landingRefs,
+      ...heldRefs,
+    ]),
   });
 
-  const handled = new Set(
-    [...heldRefs, ...[...outcomeActions, ...autoAcceptPlan.actions].map((action) => action.originalRef)],
-  );
+  const handled = new Set([
+    ...heldRefs,
+    ...landingRefs,
+    ...[...outcomeActions, ...autoAcceptPlan.actions].map((action) => action.originalRef),
+  ]);
   const dispatch = planReviewDispatch({
     tasks,
     config,
@@ -1891,6 +2553,7 @@ export function planWorkflowTick(input = {}) {
   const planned = [
     ...breakers.actions,
     ...outcomeActions,
+    ...landingActions,
     ...autoAcceptPlan.actions,
     ...dispatch.actions,
   ];
@@ -1914,6 +2577,7 @@ export function planWorkflowTick(input = {}) {
   const alerts = [
     ...reconcile.alerts,
     ...outcomes.alerts,
+    ...landingPlan.alerts,
     ...autoAcceptPlan.alerts,
     ...dispatch.alerts,
   ];
@@ -1927,6 +2591,7 @@ export function planWorkflowTick(input = {}) {
       cap,
       dropped,
       outcomes: outcomeActions.length,
+      landing: landingActions.length,
       autoAccept: autoAcceptPlan.actions.length,
       dispatch: dispatch.actions.length,
       dedupKey: alertKey("actions_capped", cap),
@@ -1946,7 +2611,9 @@ export function planWorkflowTick(input = {}) {
       // hold, and both stay on the wire.
       held_recovered: actions.filter((action) => action.held === true).length,
       rejected: count("reject_task") + count("reject_task_finish") + count("reject_epic"),
-      dispatched: count("create_review"),
+      // Dispatch-only: a delta review is also a `create_review` action, but it
+      // is not a review dispatch of a newly delivered card.
+      dispatched: dispatch.actions.filter((action) => action.type === "create_review").length,
       held: count("hold_card"),
       autoAccepted: count("auto_accept"),
       closed: count("close_review") + count("cancel_review") + count("record_verdict"),
