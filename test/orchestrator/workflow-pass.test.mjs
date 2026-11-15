@@ -31,6 +31,16 @@ after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * The verification image is the runtime image and ships no git — nothing is
+ * installed with apt — so the cases that build a real repository skip there
+ * (visible in the run's skipped count; `test/foundation/worktree.test.mjs` and
+ * `test/release/prep.test.mjs` carry the same guard). The sentinel-board cases
+ * above need no git and always run.
+ */
+const hasGit = spawnSync("git", ["--version"], { encoding: "utf8" }).status === 0;
+const gitDescribe = hasGit ? describe : describe.skip;
+
 /** An `approve` action, exactly as `workflowToWire` emits it. */
 const APPROVE = {
   type: "approve",
@@ -129,7 +139,7 @@ describe("runWorkflowPass — an acceptance with no lane record", () => {
   });
 });
 
-describe("runWorkflowPass — a landing blocked on a dirty target", () => {
+gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
   function git(cwd, ...args) {
     const result = spawnSync("git", args, { cwd, encoding: "utf8" });
     assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
