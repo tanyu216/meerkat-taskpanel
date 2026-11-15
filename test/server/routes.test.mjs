@@ -417,7 +417,7 @@ describe("server/routes — the workflow plan on reconcile", () => {
 
   it("returns the plan as a snake_case wire object, and writes nothing", async () => {
     const data = dataOf(
-      await call("POST", "/api/v1/tasks/reconcile", { workflow: true, dry_run: true, board_limit: 50 }),
+      await call("POST", "/api/v1/tasks/reconcile", { workflow: true, dry_run: true }),
     );
     const plan = data.workflow;
     assert.ok(plan !== null && typeof plan === "object", JSON.stringify(data));

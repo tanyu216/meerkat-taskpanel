@@ -1728,9 +1728,6 @@
             "assignee": {
               "type": "string"
             },
-            "board_limit": {
-              "type": "integer"
-            },
             "dry_run": {
               "type": "boolean"
             },

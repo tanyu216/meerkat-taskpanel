@@ -6,12 +6,11 @@
  * dispatch); the loop owns their *execution*: it creates the review card, moves
  * the original, comments, writes the markers and closes the review card last.
  * This use-case is the seam between the two: it performs the board's own
- * container reconcile, reads the bounded board snapshot, and returns the plan
- * the loop applies. It deliberately performs **no review writes** — an action in
+ * container reconcile, reads the complete decision snapshot, and returns the
+ * plan the loop applies. It deliberately performs **no review writes** — an action in
  * the plan is a decision, not an effect.
  */
 
-import { DEFAULT_BOARD_LIMIT } from "../../foundation/constants.mjs";
 import { reportToWire, taskToWire } from "../../foundation/wire.mjs";
 import {
   isReviewCard,
@@ -30,7 +29,6 @@ import { reconcileContainers } from "./rollup.mjs";
  *   reviewAgingMs?: number,
  *   reworkMaxRounds?: number,
  *   maxActions?: number,
- *   boardLimit?: number,
  *   dryRun?: boolean,
  * }} [input]
  * @returns {{
@@ -44,16 +42,13 @@ export function workflowTick(ctx, input = {}) {
   const dryRun = input.dryRun === true;
   const reconcile = reconcileContainers(ctx, { dryRun });
 
-  // The loop's read is bounded (`--board-limit`); the board's is too, so a
-  // large board keeps the same fail-safe: a truncated snapshot still applies
-  // review outcomes, but it dispatches nothing.
-  const limit =
-    Number.isFinite(input.boardLimit) && input.boardLimit > 0
-      ? Math.trunc(input.boardLimit)
-      : DEFAULT_BOARD_LIMIT;
-  const rows = ctx.repos.tasks.list({ limit: limit + 1 });
-  const boardTruncated = rows.length > limit;
-  const snapshot = boardTruncated ? rows.slice(0, limit) : rows;
+  // The workflow decisions need a *complete* snapshot: dispatch and
+  // auto-accept rest on "this round has no open review", and a capped read
+  // cannot prove an absence. The loop's `--board-limit` stays a cap on the
+  // lanes where it is only a cost bound (question, routing, SLA); this read is
+  // not capped. `listWorkflowSnapshot` keeps it bounded by live work instead
+  // of board history, so a large archive cannot starve the decisions.
+  const snapshot = ctx.repos.tasks.listWorkflowSnapshot();
 
   const lookup = (kind, id) => ctx.repos.dictionary.getById(kind, id);
   const parents = new Map(
@@ -128,7 +123,6 @@ export function workflowTick(ctx, input = {}) {
       // 0038 — the card's own `acceptance_mode` is the whole decision; there is
       // no board-level policy and no loop-side advisory copy to merge.
     },
-    boardTruncated,
     now: ctx.now(),
   });
 

@@ -457,12 +457,6 @@ describe("planReviewDispatch", () => {
     assert.deepEqual(result.alerts.map((alert) => alert.type), ["self_review_not_independent"]);
   });
 
-  it("dispatches nothing over a truncated board read", () => {
-    const result = planReviewDispatch({ tasks: [card()], config: CONFIG, boardTruncated: true });
-    assert.deepEqual(result.actions, []);
-    assert.deepEqual(result.alerts, [{ type: "dispatch_skipped", reason: "board_truncated" }]);
-  });
-
   it("reports an unconfigured reviewer once, with the size of the backlog", () => {
     const result = planReviewDispatch({ tasks: [card()], config: { ...CONFIG, assignee: null } });
     assert.deepEqual(result.actions, []);
@@ -1093,30 +1087,6 @@ describe("planReviewOutcomes", () => {
     assert.equal(alert.dedupKey, "original_unseen|T-2|T-1");
   });
 
-  it("marks original_unseen undecidable on a truncated snapshot", () => {
-    const [alert] = outcomes({
-      tasks: [reviewCard()],
-      verdicts: { "T-2": approve },
-      config: CONFIG,
-      boardTruncated: true,
-    }).alerts;
-    assert.equal(alert.type, "original_unseen");
-    assert.equal(alert.reason, "board_truncated");
-    assert.equal(alert.undecidable, true);
-    assert.notEqual(alert.dedupKey, "original_unseen|T-2|T-1");
-  });
-
-  it("forwards boardTruncated into outcomes", () => {
-    const tick = planWorkflowTick({
-      tasks: [reviewCard()],
-      config: CONFIG,
-      boardTruncated: true,
-    });
-    const alert = tick.alerts.find((entry) => entry.type === "original_unseen");
-    assert.equal(alert.reason, "board_truncated");
-    assert.equal(alert.undecidable, true);
-  });
-
   it("alerts on a conflicting verdict instead of acting on a done card", () => {
     const result = outcomes({ tasks: [card({ status: "done" }), reviewCard()], verdicts: { "T-2": reject }, config: CONFIG });
     assert.deepEqual(result.actions, []);
@@ -1733,16 +1703,6 @@ describe("planAutoAccept — no review required", () => {
     assert.equal(result.actions[0].held, true);
   });
 
-  it("accepts nothing on a truncated board", () => {
-    const result = planAutoAccept({
-      tasks: [autoCard()],
-      config: { ...CONFIG },
-      boardTruncated: true,
-    });
-    assert.deepEqual(result.actions, []);
-    assert.deepEqual(result.alerts, [{ type: "auto_accept_skipped", reason: "board_truncated" }]);
-  });
-
   it("excludes review cards (the structural marker, not meta.flow)", () => {
     const result = planAutoAccept({
       tasks: [reviewCard({ status: "in_review", acceptance_mode: "off" })],
@@ -1982,17 +1942,6 @@ describe("loop breakers", () => {
     const [hold] = tick([interrupted]).actions;
     assert.equal(hold.type, "hold_card");
     assert.equal(hold.held, true, "the marker and the question were already written");
-  });
-
-  it("holds nothing when the board read is truncated", () => {
-    const result = planWorkflowTick({
-      tasks: [card({ status: "todo", delivery_round: 9, meta: { review_rejects: "9" } })],
-      verdicts: {},
-      reportsByRef: {},
-      config: CONFIG,
-      boardTruncated: true,
-    });
-    assert.equal(result.actions.some((action) => action.type === "hold_card"), false);
   });
 
   it("closes the open review it stops dispatching", () => {

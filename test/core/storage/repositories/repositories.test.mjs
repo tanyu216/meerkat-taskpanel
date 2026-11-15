@@ -550,6 +550,42 @@ describe("repositories/tasks", () => {
       assert.deepEqual(repos.tasks.list({ reviewOfId: "nope" }), []);
     });
   });
+
+  it("reads the workflow snapshot: live work, live reviews and live-epic children", async () => {
+    await board(({ repos }) => {
+      const live = makeTask(repos, { id: "live", title: "Live" });
+      const done = makeTask(repos, { id: "done", status: "done", title: "Done" });
+      const canceled = makeTask(repos, { id: "canceled", status: "canceled", title: "Canceled" });
+      const epic = makeTask(repos, { id: "epic", kind: "epic", status: "in_review", title: "Epic" });
+      const child = makeTask(repos, { id: "child", status: "done", title: "Child" });
+      const closedEpic = makeTask(repos, { id: "closed-epic", kind: "epic", status: "done", title: "Closed epic" });
+      const closedChild = makeTask(repos, { id: "closed-child", status: "done", title: "Closed child" });
+      repos.relations.insert({ type: "parent", source: epic.id, target: child.id, now: TS });
+      repos.relations.insert({ type: "parent", source: closedEpic.id, target: closedChild.id, now: TS });
+
+      // A done review of a live original still proves the round was reviewed.
+      makeReview(repos, { id: "review-live", status: "done", reviewOfId: live.id, reviewRound: 1 });
+      // A done review of a terminal original can never be dispatched or applied.
+      makeReview(repos, { id: "review-done", status: "done", reviewOfId: done.id, reviewRound: 1 });
+      // A live review of a canceled original is cleanup work: keep both rows.
+      makeReview(repos, { id: "review-canceled", status: "in_review", reviewOfId: canceled.id, reviewRound: 1 });
+
+      const ids = repos.tasks.listWorkflowSnapshot().map((task) => task.id).sort();
+      assert.deepEqual(ids, ["canceled", "child", "epic", "live", "review-canceled", "review-live"].sort());
+    });
+  });
+
+  it("keeps an archived row out of the workflow snapshot, like every board read", async () => {
+    await board(({ repos }) => {
+      const live = makeTask(repos, { id: "live" });
+      const done = makeTask(repos, { id: "done", status: "done" });
+      const review = makeReview(repos, { id: "review", status: "done", reviewOfId: live.id, reviewRound: 1 });
+      repos.tasks.archive({ id: done.id, now: TS2 });
+      repos.tasks.archive({ id: review.id, now: TS2 });
+
+      assert.deepEqual(repos.tasks.listWorkflowSnapshot().map((task) => task.id), ["live"]);
+    });
+  });
 });
 
 describe("repositories/relations", () => {

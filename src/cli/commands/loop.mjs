@@ -80,7 +80,7 @@ const LIMITS = [
   str("notify", "notify", "<cmd>", "Notification command; alert JSON on stdin."),
   bool("dry-run", "dryRun", "Plan only; write nothing."),
   str("sla-leader", "slaLeader", "<id>", "The actor the SLA leader writes under."),
-  num("board-limit", "boardLimit", "<n>", "Board snapshot cap."),
+  num("board-limit", "boardLimit", "<n>", "Lane read cap; the workflow decision snapshot is complete."),
   num("trail-limit", "trailLimit", "<n>", "Comment-trail read cap."),
 ];
 

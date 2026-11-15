@@ -11,7 +11,7 @@ import { after, describe, it } from "node:test";
 
 import { createCommands, createContext } from "../../../src/core/commands/index.mjs";
 import { createRepositories } from "../../../src/core/storage/repositories/index.mjs";
-import { cleanupTempDirs, withBoard } from "../../helpers/sqlite-fixture.mjs";
+import { cleanupTempDirs, insertTask, withBoard } from "../../helpers/sqlite-fixture.mjs";
 
 after(cleanupTempDirs);
 
@@ -164,17 +164,30 @@ describe("commands/workflowTick — the board's plan", () => {
     });
   });
 
-  it("dispatches nothing when the snapshot is bounded below the board", async () => {
-    await board(({ commands }) => {
-      seed(commands);
-      // Two cards on the board, a read capped at one: the planner must treat
-      // the missing rows as unknown and refuse to dispatch on a partial view.
-      const result = commands.workflowTick({ assignee: "jobs", boardLimit: 1 });
-      assert.deepEqual(result.workflow.actions, []);
+  it("plans on a board whose history is larger than the old read cap", async () => {
+    await board(({ commands, db }) => {
+      // 500 terminal cards sit *before* the seeded pair in the board's order
+      // (sort_order, then created_at). The old 500-row snapshot cap therefore
+      // dropped the newest cards — the delivered card and its review — and the
+      // fail-safe skipped every action on the board.
+      for (let i = 0; i < 500; i += 1) {
+        insertTask(db, {
+          id: `noise-${i}`,
+          identifier: `PROJ-${9000 + i}`,
+          status: "done",
+          created_at: "2026-10-08T00:00:00.000Z",
+          updated_at: "2026-10-08T00:00:00.000Z",
+        });
+      }
+      const { original, review } = seed(commands);
+
+      const result = commands.workflowTick({ assignee: "jobs" });
+      const approve = result.workflow.actions.find((action) => action.type === "approve");
+      assert.ok(approve, JSON.stringify(result.workflow));
+      assert.equal(approve.originalRef, original.identifier);
+      assert.equal(approve.reviewRef, review.identifier);
       assert.ok(
-        result.workflow.alerts.some(
-          (alert) => alert.type === "dispatch_skipped" && alert.reason === "board_truncated",
-        ),
+        !result.workflow.alerts.some((alert) => alert.reason === "board_truncated"),
         JSON.stringify(result.workflow.alerts),
       );
     });

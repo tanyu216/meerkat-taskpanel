@@ -855,7 +855,8 @@ Options:
   --sla-last-ok <path>      This mechanism's last-successful-run marker.
   --sla-peer <path>         The peer inspector's last-ok marker (a local file; the board cannot
                             see it, so this one row is computed here).
-  --board-limit <n>         Max cards per read (default: ${DEFAULT_BOARD_LIMIT}); passed to sla list.
+  --board-limit <n>         Max cards a lane reads (default: ${DEFAULT_BOARD_LIMIT}); the workflow
+                            decision snapshot is complete and not capped.
   --trail-limit <n>         Max comment trails per SLA read (default: ${DEFAULT_TRAIL_LIMIT}); passed
                             to sla list.
   --config <path>           Per-kind config (default: <program root>/.env.<actor-kind>;

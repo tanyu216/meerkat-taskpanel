@@ -270,12 +270,11 @@ export function reviewRejectEpoch(task, config = {}) {
  * moves the card back runs a fresh epoch of the same bound, never an unbounded
  * one.
  *
- * @param {{tasks?: object[], config?: object, boardTruncated?: boolean}} [input]
+ * @param {{tasks?: object[], config?: object}} [input]
  * @returns {{actions: object[]}}
  */
 export function planLoopBreakers(input = {}) {
   const tasks = Array.isArray(input.tasks) ? input.tasks : [];
-  if (input.boardTruncated === true) return { actions: [] };
   const nowIso =
     typeof input.now === "string" && input.now !== "" ? input.now : new Date().toISOString();
   const config = input.config ?? {};
@@ -824,8 +823,6 @@ export function classifyReconcileActions(actions, input = {}) {
  *
  * The guards, in the order they save the most work:
  *
- *   * a truncated board read dispatches **nothing** — "already reviewed" cannot
- *     be proven over an incomplete snapshot;
  *   * a review card of its own is never reviewed again (`flow=B`);
  *   * an active review card for the same **round** covers the card; a `done`
  *     review card whose original is still `in_review` is a finding for an
@@ -835,7 +832,7 @@ export function classifyReconcileActions(actions, input = {}) {
  *     is released by a terminal card, so recreation is the consistent move);
  *   * the reviewer must not be the card's own assignee/claimer.
  *
- * @param {{tasks?: object[], config?: object, boardTruncated?: boolean, skipRefs?: Set<string>|string[]}} input
+ * @param {{tasks?: object[], config?: object, skipRefs?: Set<string>|string[]}} input
  * @returns {{alerts: object[], actions: object[]}}
  */
 export function planReviewDispatch(input = {}) {
@@ -845,13 +842,6 @@ export function planReviewDispatch(input = {}) {
     ? config.maxActions
     : DEFAULT_WORKFLOW_MAX_ACTIONS;
   const skip = input.skipRefs instanceof Set ? input.skipRefs : new Set(input.skipRefs ?? []);
-
-  if (input.boardTruncated === true) {
-    return {
-      alerts: [{ type: "dispatch_skipped", reason: "board_truncated" }],
-      actions: [],
-    };
-  }
 
   const byId = reviewIdentityIndex(tasks);
   const reviewsByOriginal = new Map();
@@ -1097,7 +1087,6 @@ function reviewChecklist(task, ref) {
  *   tasks?: object[],
  *   verdicts?: Record<string, {ok: boolean, verdict?: string, findings?: string, findingsFull?: string, reason?: string, report?: object}>,
  *   config?: object,
- *   boardTruncated?: boolean,
  *   now?: string|number,
  * }} input
  * @returns {{alerts: object[], actions: object[]}}
@@ -1221,19 +1210,14 @@ export function planReviewOutcomes(input = {}) {
     const originalRef = reviewOf(review, byId);
     const original = byRef.get(originalRef);
     if (original === undefined) {
-      // On a truncated snapshot, "not in the snapshot" is not the same as
-      // "gone": the original may sit below the read cap. Keep the finding (an
-      // unknown must not become silence) but say it is undecidable, and use a
-      // distinct key so the exact state keeps its existing ledger entry.
-      const undecidable = input.boardTruncated === true;
+      // The snapshot is complete by construction, so a live review whose
+      // original is missing is an invariant violation, not a read cut-off.
+      // Keep the finding: an unknown must not become silence.
       alerts.push({
         type: "original_unseen",
         review: reviewRef,
         original: originalRef,
-        ...(undecidable ? { reason: "board_truncated", undecidable: true } : {}),
-        dedupKey: undecidable
-          ? alertKey("original_unseen", reviewRef, originalRef, "board_truncated")
-          : alertKey("original_unseen", reviewRef, originalRef),
+        dedupKey: alertKey("original_unseen", reviewRef, originalRef),
       });
       continue;
     }
@@ -1923,8 +1907,6 @@ export function planReviewOutcomes(input = {}) {
  *
  * Guards:
  *
- *   * a truncated board read accepts nothing — "there is no open review card"
- *     cannot be proven over an incomplete snapshot;
  *   * only flow-A, non-review, `acceptance_mode = off` cards;
  *   * a current-round review card that is **not canceled** blocks — a human or
  *     the loop put the card into review on purpose, so the review outcome owns
@@ -1934,7 +1916,6 @@ export function planReviewOutcomes(input = {}) {
  * @param {{
  *   tasks?: object[],
  *   config?: object,
- *   boardTruncated?: boolean,
  *   skipRefs?: Set<string>|string[],
  * }} input
  * @returns {{alerts: object[], actions: object[]}}
@@ -1947,13 +1928,6 @@ export function planAutoAccept(input = {}) {
       ? config.maxActions
       : DEFAULT_WORKFLOW_MAX_ACTIONS;
   const skip = input.skipRefs instanceof Set ? input.skipRefs : new Set(input.skipRefs ?? []);
-
-  if (input.boardTruncated === true) {
-    return {
-      alerts: [{ type: "auto_accept_skipped", reason: "board_truncated" }],
-      actions: [],
-    };
-  }
 
   const byId = reviewIdentityIndex(tasks);
   const reviewsByOriginal = new Map();
@@ -2297,12 +2271,11 @@ function landingHumanHold({
  *
  * The card's own verdict and round are never touched here.
  *
- * @param {{tasks?: object[], config?: object, boardTruncated?: boolean}} [input]
+ * @param {{tasks?: object[], config?: object}} [input]
  * @returns {{alerts: object[], actions: object[]}}
  */
 export function planLandingResolutions(input = {}) {
   const tasks = Array.isArray(input.tasks) ? input.tasks : [];
-  if (input.boardTruncated === true) return { alerts: [], actions: [] };
   const config = input.config ?? {};
   const byId = reviewIdentityIndex(tasks);
   const reviewer = nonEmpty(config.assignee);
@@ -2462,7 +2435,6 @@ export function planLandingResolutions(input = {}) {
  *   verdicts?: Record<string, object>,
  *   reconcileActions?: object[],
  *   config?: object,
- *   boardTruncated?: boolean,
  *   now?: string|number,
  * }} input
  * @returns {{alerts: object[], actions: object[], changes: object[], summary: object}}
@@ -2486,14 +2458,12 @@ export function planWorkflowTick(input = {}) {
     verdicts: input.verdicts ?? {},
     reportsByRef: input.reportsByRef ?? {},
     config,
-    boardTruncated: input.boardTruncated === true,
     now: input.now ?? null,
   });
 
   const breakers = planLoopBreakers({
     tasks,
     config,
-    boardTruncated: input.boardTruncated === true,
     now: input.now ?? null,
   });
   const heldRefs = new Set(breakers.actions.map((action) => action.original_ref));
@@ -2511,7 +2481,6 @@ export function planWorkflowTick(input = {}) {
   const landingPlan = planLandingResolutions({
     tasks,
     config,
-    boardTruncated: input.boardTruncated === true,
   });
   // The stop signal wins here too: a card the breaker is parking must not also
   // get a resolution card in the same tick.
@@ -2526,7 +2495,6 @@ export function planWorkflowTick(input = {}) {
     tasks,
     reportsByRef: input.reportsByRef ?? {},
     config,
-    boardTruncated: input.boardTruncated === true,
     skipRefs: new Set([
       ...outcomeActions.map((action) => action.originalRef),
       ...landingRefs,
@@ -2542,7 +2510,6 @@ export function planWorkflowTick(input = {}) {
   const dispatch = planReviewDispatch({
     tasks,
     config,
-    boardTruncated: input.boardTruncated === true,
     skipRefs: handled,
   });
 
