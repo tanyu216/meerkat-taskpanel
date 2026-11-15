@@ -177,6 +177,20 @@ describe("domain/acceptance — coverage", () => {
     assert.deepEqual(result.missing, []);
   });
 
+  it("needs the stored fragment, not the reviewer's full sentence, for a legacy cut", () => {
+    // A criterion shortened before the marker existed (QT-0050 class) is still
+    // authoritative: the report passes only by repeating the stored text.
+    const stored = "证据:evidence[12]、evid...";
+    const copied = coverageOf({ baseline: [stored], ...report([{ text: stored, status: "met" }]) });
+    assert.equal(copied.ok, true);
+    const full = coverageOf({
+      baseline: [stored],
+      ...report([{ text: "证据:evidence[12]、evidence[13]与其测试。", status: "met" }]),
+    });
+    assert.equal(full.ok, false);
+    assert.equal(full.missing.length, 1);
+  });
+
   it("reads the legacy object shape as the baseline", () => {
     const result = coverageOf({
       baseline: [{ text: "a", checked: true }],
