@@ -1318,6 +1318,8 @@ describe("taskctl doctor — looping cards", () => {
         // A terminal card and a superseded round are history, not attention.
         { id: "id-721", identifier: "T-721", title: "Canceled", status: "canceled", delivery_round: 1 },
         { id: "id-722", identifier: "T-722", title: "Old round", status: "in_review", delivery_round: 2 },
+        // The exception: a done card whose lane never merged is the hold.
+        { id: "id-723", identifier: "T-723", title: "Done but unlanded", status: "done", delivery_round: 1 },
       ],
     });
     seedState(dir);
@@ -1354,22 +1356,37 @@ describe("taskctl doctor — looping cards", () => {
           first_at: at(60 * MIN),
           last_at: at(5 * MIN),
         },
+        "T-723": {
+          identifier: "T-723",
+          round: 1,
+          kind: "unlanded",
+          code: "WORKSPACE_UNLANDED",
+          project_dir: "/repo",
+          dirty: [],
+          conflicts: [],
+          count: 1,
+          first_at: at(60 * MIN),
+          last_at: at(5 * MIN),
+        },
       },
     });
 
     const report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
 
-    assert.equal(report.landing_blocked.total, 1);
+    assert.equal(report.landing_blocked.total, 2);
     assert.deepEqual(
       report.landing_blocked.cards.map((card) => [card.ref, card.code, card.project_dir]),
-      [["T-720", "WORKSPACE_TARGET_DIRTY", "/repo"]],
-      "one live card on its own round; a terminal card and a superseded round are dropped",
+      [
+        ["T-720", "WORKSPACE_TARGET_DIRTY", "/repo"],
+        ["T-723", "WORKSPACE_UNLANDED", "/repo"],
+      ],
+      "a live card on its own round, plus the done-but-unlanded card; the terminal dirty and superseded round are dropped",
     );
     const row = report.landing_blocked.cards[0];
     assert.deepEqual(row.dirty, [" M src/a.mjs"]);
     assert.equal(row.count, 4);
     assert.equal(row.age_ms, 60 * MIN);
-    assert.ok(report.attention_reasons.includes("landing_blocked: 1"));
+    assert.ok(report.attention_reasons.includes("landing_blocked: 2"));
 
     let out = "";
     const argv = [

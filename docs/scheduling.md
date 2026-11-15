@@ -234,10 +234,9 @@ round it was held at and its age — the loop already stopped, so this is the hu
 its two attempts, with the last error and lane), **unowned** `todo` cards past the route
 window, **orphaned** rows (a processing handoff whose agent child is alive past twice the
 turn timeout — read-only, because re-dispatching under it is exactly what must not happen), and
-**landing conflicts** (two or more `landing_conflict` rounds for one live card in the workflow
-ledger — the loop already reopened it for a merge-resolution round; the fix is the worker's
-merge). A card the board snapshot knows is `done`/`canceled` is dropped from the three local
-halves;
+**landing conflicts** (an active `kind: conflict` hold in `landing-holds.json` — the loop kept
+the verdict and is resolving it; an exhausted resolution ladder is the human's). A card the
+board snapshot knows is `done`/`canceled` is dropped from the three local halves;
 when the board cannot be read those halves still report, and a truncated board
 read makes the two board-derived lists a lower bound (the board line says `TRUNCATED`).
 A `workspaces.json` record for a non-terminal card whose worktree is not a checkout **and**
@@ -733,11 +732,17 @@ of two strategies (`MEERKAT_TASKPANEL_LANDING` / `--landing`, default `integrati
 
 The failures are not alike:
 
-- **A content conflict is rework.** The merge is deterministic, so the loop comments the
-  conflicting files on the card, routes it back through the rework two-hop and closes the
-  review card (`landing_conflict`); the worker merges the integration branch into the lane and
-  delivers again. The rework cap bounds the cycle. In the integration strategy the conflict is
-  always aborted inside the loop's own worktree, so it never reaches the human's tree.
+- **A content conflict keeps the verdict; the resolution is reviewed as a delta.** The merge
+  is deterministic, so the loop does not re-land it: it comments the conflicting files, writes
+  `landing_state=conflict` with the lane, target and tip anchors, records a `conflict` hold and
+  leaves the card and its review card in `in_review`. A **resolution card** (the original
+  assignee first, the Worker role as the fallback, the human last) merges the integration
+  branch into the lane; a scoped **delta review** audits only that resolution commit. Only the
+  delta APPROVE retries the landing — the original's round and verdict never move. A project
+  can make purely mechanical files (`.gitignore`, a changelog) conflict-free with
+  `.gitattributes merge=union`; those never reach the conflict path. In the integration
+  strategy the conflict is always aborted inside the loop's own worktree, so it never reaches
+  the human's tree.
 - **An environmental failure retries — visibly when it is the human's to fix.** `WORKSPACE_TARGET_BUSY`
   (the checkout holds the integration branch and is dirty, it could not fast-forward, or the ref
   moved concurrently), `WORKSPACE_TARGET_IN_USE`, a detached checkout and an unreadable tree are
@@ -749,6 +754,12 @@ The failures are not alike:
   as external operator work and `taskctl doctor` reports it under `landing_blocked`. Nothing on
   the board moves — moving the card out of `in_review` would bump the delivery round and orphan
   the pending report. A clean checkout lands on the next tick and clears the entry.
+
+  The same ledger carries the two **state** holds that are active on sight rather than after a
+  streak: `kind: conflict` (the verdict is kept and a resolution is in progress) and
+  `kind: unlanded` (a card reached `done` with no lane branch to merge). An unlanded card is
+  terminal, so the console and the doctor's `landing_blocked` deliberately include it instead
+  of filtering it as history; the doctor's `unlanded` check remains the branch-level oracle.
 
 Cleanup (worktree first, then the merged branch) happens only when the card is terminal.
 A card a human closes directly is merged by the patrol before cleanup, under the same
@@ -1127,14 +1138,20 @@ the container; with it, the container stays `in_progress` and names the child bl
   counts it `blocked` (beside `executed` / `failed` / `skipped`), comments the refused items,
   reopens the card through the same two-hop `reject_task` uses, closes the review card and
   notifies `acceptance_blocked` once per round. `docs/lifecycle.md` §4.5 has the order.
-- **A landing conflict is rework, not a retry.** `WORKSPACE_MERGE_CONFLICT` from the landing
-  step is deterministic — the same trees, the same hunks — so the tick counts it `blocked`,
-  comments the conflicting files, writes `meta.rework_round`, reopens the card through the same
-  two-hop, closes the review card and notifies `landing_conflict` once per round. The
-  environmental codes (dirty, detached or unreadable checkout) stay on the generic failure
-  path and retry. A dirty target that reaches three consecutive failures moves to the
-  `blocked` counter and notifies `landing_blocked` once per (card, round): it is a hold the
-  human sees in `taskctl console` and `taskctl doctor`, and a clean checkout clears it.
+- **A landing conflict keeps the verdict.** `WORKSPACE_MERGE_CONFLICT` from the landing step is
+  deterministic — the same trees, the same hunks — so the tick counts it `blocked`, comments
+  the conflicting files, writes `meta.landing_state=conflict` with the lane, target and tip
+  anchors, records a `kind: conflict` hold and notifies `landing_conflict` once per round. The
+  original and its review card stay in `in_review`; no rework round is opened. The workflow
+  planner creates a **resolution card** (the assignee first, the Worker role as the fallback,
+  the human last) and then a **delta review** of the resolution commit; only the delta APPROVE
+  re-emits the original's approve. The delta review is scoped (`meta.review_scope`) and is
+  never applied to the original's delivery; its own idempotency key keeps it distinct from the
+  delivery review. The environmental codes (dirty, detached or unreadable checkout) stay on
+  the generic failure path and retry. A dirty target that reaches three consecutive failures
+  moves to the `blocked` counter and notifies `landing_blocked` once per (card, round): it is
+  a hold the human sees in `taskctl console` and `taskctl doctor`, and a clean checkout clears
+  it.
 - **Idempotent.** Deterministic `--idem` keys plus the SQLite partial unique index; both
   `done` and `canceled` release the key (the index excludes both terminal statuses). The
   planner's policy is what differs: a `canceled` review is recreated, while a `done` review
@@ -2223,8 +2240,8 @@ directory**:
 ├── cards.queue.json              runtime (claim → handoff/decision dispatch queue)
 ├── workspaces.json               runtime (per-card worktree/branch records)
 ├── deferrals.json                runtime (consecutive admission failures per card)
-├── landing-holds.json            runtime (consecutive dirty target checkout failures per card
-│                                 round; `taskctl console` and `taskctl doctor` read it)
+├── landing-holds.json            runtime (dirty-target streaks and `conflict`/`unlanded`
+│                                 state holds per card round; console and doctor read it)
 ├── pool-wedge.json               runtime (ping-owned: the wedge it signalled, `wedgedKillAt`/`wedgedSigkillAt`)
 ├── board-health.json             runtime (ping-owned: consecutive `/health` failures, last ok/failure —
 │                                 the one-shot ping's `board_unresponsive` streak)

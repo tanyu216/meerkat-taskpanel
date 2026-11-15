@@ -18,7 +18,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { planWorkflowTick } from "../../src/core/domain/workflow.mjs";
+import {
+  LANDING_DELTA_CRITERION,
+  REVIEW_SCOPE_MERGE_RESOLUTION,
+  planWorkflowTick,
+} from "../../src/core/domain/workflow.mjs";
 import { workflowToWire } from "../../src/foundation/wire.mjs";
 import { runWorkflowTick } from "../../src/orchestrator/runners.mjs";
 
@@ -61,6 +65,112 @@ function reviewCard(original, overrides = {}) {
   });
 }
 
+/** Merge an override's meta under a fixture's defaults (never replace it). */
+function withMeta(overrides = {}) {
+  const { meta = {}, ...rest } = overrides;
+  return { baseMeta: meta, rest };
+}
+
+/** The original of a landing conflict: still `in_review`, verdict intact. */
+function conflictCard(overrides = {}) {
+  const { baseMeta, rest } = withMeta(overrides);
+  return card({
+    ...rest,
+    meta: {
+      landing_state: "conflict",
+      landing_round: "1",
+      landing_lane: "lane/PROJ-0001",
+      landing_project_dir: "/proj",
+      landing_lane_path: "/proj/.worktrees/PROJ-0001",
+      landing_target: "dev",
+      landing_target_tip: "tip",
+      landing_base_sha: "base",
+      landing_conflicts: JSON.stringify(["docs/tech-spec.md"]),
+      ...baseMeta,
+    },
+  });
+}
+
+/** The helper card that resolves the conflict in the original lane. */
+function resolutionCard(overrides = {}) {
+  const { baseMeta, rest } = withMeta(overrides);
+  return card({
+    id: "T-3",
+    identifier: "PROJ-0003",
+    title: "Resolve the landing conflict for PROJ-0001",
+    status: "in_review",
+    acceptance_mode: "off",
+    ...rest,
+    meta: {
+      landing_resolution_of: "PROJ-0001",
+      landing_resolution_round: "1",
+      landing_resolution_attempt: "1",
+      landing_resolution_tier: "assignee",
+      no_land: "1",
+      ...baseMeta,
+    },
+  });
+}
+
+/** The scoped delta review of the resolution commit. */
+function deltaReview(overrides = {}) {
+  const { baseMeta, rest } = withMeta(overrides);
+  return card({
+    id: "T-4",
+    identifier: "PROJ-0004",
+    title: "Review the landing resolution of PROJ-0001",
+    status: "in_review",
+    acceptance_mode: "off",
+    delivery_round: 1,
+    review_of_id: "T-1",
+    review_round: 1,
+    acceptance: [LANDING_DELTA_CRITERION],
+    assignee: { id: "jobs", display_name: "jobs", kind: "agent" },
+    ...rest,
+    meta: {
+      review_scope: REVIEW_SCOPE_MERGE_RESOLUTION,
+      review_of: "PROJ-0001",
+      review_round: 1,
+      landing_resolution_ref: "PROJ-0003",
+      landing_resolution_round: "1",
+      ...baseMeta,
+    },
+  });
+}
+
+/** A delta verdict that answers the one delta criterion with a command. */
+function deltaVerdict(word) {
+  return {
+    ok: true,
+    verdict: word,
+    findings: word === "REJECT" ? "1. The merge dropped a cue." : "",
+    report: {
+      conclusion: `VERDICT: ${word}`,
+      acceptance: [
+        {
+          text: LANDING_DELTA_CRITERION,
+          status: word === "APPROVE" ? "met" : "partial",
+          note: "evidence[1]",
+        },
+      ],
+      evidence: [{ kind: "command", cmd: "npm test", exit_code: 0 }],
+      author: { id: "jobs", display_name: "jobs", kind: "agent" },
+    },
+  };
+}
+
+const resolvingCard = (overrides = {}) => {
+  const { meta = {}, ...rest } = overrides;
+  return conflictCard({
+    ...rest,
+    meta: {
+      landing_state: "resolving",
+      landing_resolution_ref: "PROJ-0003",
+      ...meta,
+    },
+  });
+};
+
 /** The parsed verdict the board hands the planner for a review card. */
 function verdict(word, findings = "") {
   return {
@@ -98,6 +208,14 @@ async function throughBothHalves(input, overrides = {}) {
       (async (action) => (order.push(`land:${action.original_ref}`), { ok: true })),
     createReview: async (action) => (order.push(`createReview:${action.idem}`), { ok: true, ref: "PROJ-0003" }),
     createFixChild: async (action) => (order.push(`createFixChild:${action.original_ref}`), { ok: true, ref: "PROJ-0004" }),
+    createCard: async (action) => (
+      order.push(`createCard:${action.idem}`),
+      { ok: true, ref: "PROJ-0005" }
+    ),
+    assignCard: async (ref, assignee) => (
+      order.push(`assignCard:${ref}:${assignee}`),
+      { ok: true }
+    ),
     linkFixChild: async (epic, child) => (order.push(`linkFixChild:${epic}:${child}`), { ok: true }),
     move:
       overrides.move ??
@@ -384,6 +502,139 @@ const SCENARIOS = [
       "move:PROJ-0001:blocked",
     ],
   },
+  {
+    name: "create_resolution (landing conflict)",
+    tasks: (() => {
+      const original = conflictCard();
+      const review = reviewCard(original);
+      return [original, review];
+    })(),
+    verdicts: { "PROJ-0002": verdict("APPROVE") },
+    expectedAction: "create_resolution",
+    expectedOrder: [
+      "createCard:landing-resolution|PROJ-0001|r1|a1",
+      `setMeta:PROJ-0001:${JSON.stringify({
+        landing_state: "resolving",
+        landing_resolution_ref: "PROJ-0005",
+        landing_resolution_tier: "assignee",
+        landing_resolution_round: "1",
+      })}`,
+    ],
+  },
+  {
+    name: "landing_resolved (delta APPROVE)",
+    tasks: (() => {
+      const original = resolvingCard();
+      const review = reviewCard(original);
+      return [original, review, resolutionCard(), deltaReview()];
+    })(),
+    verdicts: {
+      "PROJ-0002": verdict("APPROVE"),
+      "PROJ-0004": deltaVerdict("APPROVE"),
+    },
+    expectedAction: "landing_resolved",
+    expectedOrder: [
+      `setMeta:PROJ-0001:${JSON.stringify({
+        landing_state: "resolved",
+        landing_delta_verdict: "approve",
+        landing_delta_review: "PROJ-0004",
+      })}`,
+      "comment:PROJ-0003:note",
+      "move:PROJ-0003:done",
+      "comment:PROJ-0004:note",
+      "move:PROJ-0004:done",
+    ],
+  },
+  {
+    name: "landing_resolution_rework (delta REJECT)",
+    tasks: (() => {
+      const original = resolvingCard();
+      const review = reviewCard(original);
+      return [original, review, resolutionCard(), deltaReview()];
+    })(),
+    verdicts: {
+      "PROJ-0002": verdict("APPROVE"),
+      "PROJ-0004": deltaVerdict("REJECT"),
+    },
+    expectedAction: "landing_resolution_rework",
+    expectedOrder: [
+      `setMeta:PROJ-0003:${JSON.stringify({
+        rework_round: "2",
+        landing_resolution_rejects: "1",
+      })}`,
+      "comment:PROJ-0003:change",
+      "move:PROJ-0003:in_progress",
+      "move:PROJ-0003:todo",
+      "comment:PROJ-0004:note",
+      "move:PROJ-0004:done",
+    ],
+  },
+  {
+    name: "landing_resolution_escalate (assignee bound)",
+    tasks: (() => {
+      const original = resolvingCard();
+      const review = reviewCard(original);
+      return [
+        original,
+        review,
+        resolutionCard({ meta: { landing_resolution_rejects: "3" } }),
+        deltaReview(),
+      ];
+    })(),
+    verdicts: {
+      "PROJ-0002": verdict("APPROVE"),
+      "PROJ-0004": deltaVerdict("REJECT"),
+    },
+    expectedAction: "landing_resolution_escalate",
+    expectedOrder: [
+      `setMeta:PROJ-0003:${JSON.stringify({
+        rework_round: "2",
+        landing_resolution_rejects: "0",
+        landing_resolution_tier: "worker",
+      })}`,
+      "assignCard:PROJ-0003:worker",
+      "comment:PROJ-0003:change",
+      "move:PROJ-0003:in_progress",
+      "move:PROJ-0003:todo",
+      "comment:PROJ-0004:note",
+      "move:PROJ-0004:done",
+    ],
+  },
+  {
+    name: "hold_card (resolution ladder exhausted)",
+    tasks: (() => {
+      const original = resolvingCard();
+      const review = reviewCard(original);
+      return [
+        original,
+        review,
+        resolutionCard({
+          meta: { landing_resolution_tier: "worker", landing_resolution_rejects: "3" },
+        }),
+        deltaReview(),
+      ];
+    })(),
+    verdicts: {
+      "PROJ-0002": verdict("APPROVE"),
+      "PROJ-0004": deltaVerdict("REJECT"),
+    },
+    expectedAction: "hold_card",
+    expectedOrder: [
+      `setMeta:PROJ-0001:${JSON.stringify({
+        landing_state: "conflict",
+        landing_resolution_tier: "human",
+        loop_hold_code: "landing_resolution_exhausted",
+        loop_hold_round: "1",
+        loop_hold_at: NOW,
+      })}`,
+      "comment:PROJ-0001:question",
+      "move:PROJ-0001:blocked",
+      "comment:PROJ-0003:note",
+      "move:PROJ-0003:canceled",
+      "comment:PROJ-0004:note",
+      "move:PROJ-0004:done",
+    ],
+  },
 ];
 
 describe("workflow plan → execution", () => {
@@ -536,7 +787,7 @@ describe("workflow plan → execution", () => {
     assert.equal(hold.held, true, "only the move is retried");
   });
 
-  it("routes a landing conflict back for a merge-resolution round", async () => {
+  it("records a landing conflict without reopening the card or closing its review", async () => {
     const original = card();
     const review = reviewCard(original);
     const landing = [];
@@ -553,6 +804,8 @@ describe("workflow plan → execution", () => {
               branch: "lane/PROJ-0001",
               project_dir: "/p",
               conflicts: ["src/a.mjs", "docs/events.md"],
+              target_tip: "tip",
+              lane_tip: "base",
             },
           }
         ),
@@ -564,19 +817,23 @@ describe("workflow plan → execution", () => {
     assert.deepEqual(
       order,
       [
-        'setMeta:PROJ-0001:{"rework_round":"2"}',
+        `setMeta:PROJ-0001:${JSON.stringify({
+          landing_state: "conflict",
+          landing_round: "1",
+          landing_conflicts: JSON.stringify(["src/a.mjs", "docs/events.md"]),
+          landing_lane: "lane/PROJ-0001",
+          landing_project_dir: "/p",
+          landing_target_tip: "tip",
+          landing_base_sha: "base",
+        })}`,
         "comment:PROJ-0001:change",
-        "move:PROJ-0001:in_progress",
-        "move:PROJ-0001:todo",
-        "comment:PROJ-0002:note",
-        "move:PROJ-0002:done",
       ],
-      "the conflict reopens the card through the rework two-hop, review card last",
+      "the conflict is recorded; the verdict, the round and the review card survive",
     );
     const change = comments.find((entry) => entry.ref === "PROJ-0001" && entry.kind === "change");
     assert.match(change.body, /src\/a\.mjs/);
     assert.match(change.body, /docs\/events\.md/);
-    assert.match(change.body, /integration branch/);
+    assert.match(change.body, /APPROVE is kept/);
     assert.deepEqual(notes.map((alert) => alert.type), ["landing_conflict"]);
     assert.equal(notes[0].dedupKey, "landing_conflict|approve|PROJ-0001|r1");
   });
@@ -663,14 +920,16 @@ describe("workflow plan → execution", () => {
     });
     assert.equal(result.blocked, 1);
     assert.deepEqual(record, [
-      'setMeta:PROJ-0001:{"rework_round":"2"}',
+      `setMeta:PROJ-0001:${JSON.stringify({
+        landing_state: "conflict",
+        landing_round: "1",
+        landing_conflicts: "[]",
+      })}`,
       "comment:PROJ-0001:change",
-      "move:PROJ-0001:in_progress",
-      "move:PROJ-0001:todo",
     ]);
   });
 
-  it("does not notify the same landing conflict twice when the reopen failed", async () => {
+  it("does not notify the same landing conflict twice when the state write failed", async () => {
     const original = card();
     const review = reviewCard(original);
     const plan = planWorkflowTick({
@@ -689,14 +948,13 @@ describe("workflow plan → execution", () => {
         code: "WORKSPACE_MERGE_CONFLICT",
         details: { conflicts: ["src/a.mjs"] },
       }),
-      move: async (ref, to) => {
-        if (ref === "PROJ-0001" && to === "in_progress") {
-          return { ok: false, error: "PROJ-0001 cannot move", code: "INVALID_TRANSITION" };
-        }
-        return { ok: true };
-      },
+      move: async () => ({ ok: true }),
       comment: async () => ({ ok: true }),
-      setMeta: async () => ({ ok: true }),
+      setMeta: async () => ({
+        ok: false,
+        error: "PROJ-0001 cannot record the conflict",
+        code: "VALIDATION_FAILED",
+      }),
       createReview: async () => ({ ok: true }),
       createFixChild: async () => ({ ok: true }),
       linkFixChild: async () => ({ ok: true }),
@@ -707,9 +965,9 @@ describe("workflow plan → execution", () => {
     });
     const firstNotes = [];
     const first = await runWorkflowTick(deps(firstNotes));
-    assert.equal(first.failed, 1, "a failed reopen is a failure");
+    assert.equal(first.failed, 1, "a failed state write is a failure");
     assert.deepEqual(firstNotes.map((alert) => alert.type), ["landing_conflict"]);
-    assert.equal(firstNotes[0].route_error, "PROJ-0001 cannot move");
+    assert.equal(firstNotes[0].route_error, "PROJ-0001 cannot record the conflict");
 
     const secondNotes = [];
     await runWorkflowTick({ ...deps(secondNotes), ledger: first.ledger });
@@ -917,9 +1175,9 @@ describe("workflow plan → execution", () => {
     // grows a field the snapshot does not know is exactly the drift the
     // hand-built fixture cannot catch.
     const frozen = {
-      create_review: ["type", "original_ref", "project_id", "reviewer", "round", "idem", "target", "title", "description", "acceptance"],
-      auto_accept: ["type", "original_ref", "round", "accepted_by", "held"],
-      approve: ["type", "review_status", "review_ref", "original_ref", "round", "close_review", "accepted_by", "held"],
+      create_review: ["type", "original_ref", "project_id", "reviewer", "round", "idem", "target", "title", "description", "acceptance", "meta"],
+      auto_accept: ["type", "original_ref", "round", "accepted_by", "held", "project_id", "title", "delivery_round"],
+      approve: ["type", "review_status", "review_ref", "original_ref", "round", "close_review", "accepted_by", "held", "project_id", "title", "delivery_round"],
       record_verdict: ["type", "review_status", "review_ref", "original_ref", "round", "reason", "close_review", "held"],
       reject_task: ["type", "review_status", "review_ref", "original_ref", "round", "rework_round", "findings", "must_fix", "review_rejects", "close_review", "held"],
       reject_epic: [
@@ -932,7 +1190,23 @@ describe("workflow plan → execution", () => {
       cancel_review: ["type", "review_status", "review_ref", "original_ref", "reason"],
       hold_card: [
         "type", "original_ref", "review_ref", "review_status", "round", "code", "e_code",
-        "blocked_reason", "held", "close_review", "marker", "question",
+        "blocked_reason", "held", "close_review", "marker", "question", "resolution_ref",
+      ],
+      create_resolution: [
+        "type", "original_ref", "project_id", "round", "attempt", "assignee_id", "tier",
+        "title", "description", "meta", "target", "idem",
+      ],
+      landing_resolved: [
+        "type", "original_ref", "review_ref", "review_status", "round", "resolution_ref",
+        "resolution_status",
+      ],
+      landing_resolution_rework: [
+        "type", "original_ref", "review_ref", "review_status", "round", "resolution_ref",
+        "resolution_round", "rejects", "findings",
+      ],
+      landing_resolution_escalate: [
+        "type", "original_ref", "review_ref", "review_status", "round", "resolution_ref",
+        "resolution_round", "rejects", "findings", "assignee",
       ],
     };
     for (const scenario of SCENARIOS) {

@@ -204,14 +204,16 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     for (const entry of activeLandingHolds(read.value)) {
       const task = inReviewByRef.get(entry.identifier) ?? null;
       // A successful read is the filter: a terminal card or a superseded round
-      // is history. When the read failed, the ledger is the only evidence and
-      // the hold is shown rather than hidden.
-      if (inReview.error === null && task === null) continue;
+      // is history. The one terminal state that *is* the hold is `unlanded`: a
+      // done card whose lane never merged, which the in_review read cannot see.
+      // When the read failed, the ledger is the only evidence and the hold is
+      // shown rather than hidden.
+      if (inReview.error === null && task === null && entry.kind !== "unlanded") continue;
       const since = entry.first_at ?? entry.last_at ?? null;
       questions.push({
         ref: entry.identifier,
         title: task?.title ?? null,
-        status: task?.status ?? "in_review",
+        status: task?.status ?? (entry.kind === "unlanded" ? "done" : "in_review"),
         blocked_reason: "external",
         code: entry.code ?? null,
         project_dir: entry.project_dir ?? null,

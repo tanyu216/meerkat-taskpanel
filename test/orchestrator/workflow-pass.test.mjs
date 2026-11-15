@@ -13,7 +13,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -96,23 +96,28 @@ async function run(dir, workspace, landing = null) {
 }
 
 describe("runWorkflowPass — an acceptance with no lane record", () => {
-  it("says so, and still accepts: the record is evidence, not a gate", async () => {
-    const { result, logs } = await run(tempDir(), "worktree");
+  it("accepts but records an unlanded hold: done must not read as landed", async () => {
+    const dir = tempDir();
+    const { result, logs } = await run(dir, "worktree");
 
     assert.equal(result.executed, 1, "the acceptance still runs");
     assert.equal(result.failed, 0);
     assert.ok(
-      logs.some((line) => /PROJ-0001 has no lane record/.test(line)),
+      logs.some((line) => /PROJ-0001 is done but has no lane record/.test(line)),
       `the missing record is announced: ${JSON.stringify(logs)}`,
     );
     assert.ok(
       logs.some((line) => /done does not imply the branch was merged/.test(line)),
       "the log says what the reader should not conclude",
     );
+    const holds = JSON.parse(readFileSync(join(dir, "landing-holds.json"), "utf8"));
+    assert.equal(holds.cards["PROJ-0001"].kind, "unlanded");
+    assert.equal(holds.cards["PROJ-0001"].code, "WORKSPACE_UNLANDED");
   });
 
   it("stays quiet in shared mode, where no lane is expected", async () => {
-    const { result, logs } = await run(tempDir(), "shared");
+    const dir = tempDir();
+    const { result, logs } = await run(dir, "shared");
 
     assert.equal(result.executed, 1);
     assert.equal(
@@ -120,6 +125,7 @@ describe("runWorkflowPass — an acceptance with no lane record", () => {
       false,
       `shared mode never had a lane to land: ${JSON.stringify(logs)}`,
     );
+    assert.equal(existsSync(join(dir, "landing-holds.json")), false, "no hold in shared mode");
   });
 });
 

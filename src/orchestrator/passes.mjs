@@ -188,6 +188,29 @@ function prepareDispatchTarget({
   identifier,
   log,
 }) {
+  // A landing-resolution card is not a review card: its identity is the meta
+  // pointer at the original it resolves. It must run **in the original's lane**
+  // — creating a fresh lane would resolve a conflict nobody will land. The brief
+  // names the path too; this is the dispatch side of the same fact.
+  const resolutionOf =
+    typeof card?.meta?.landing_resolution_of === "string"
+      ? card.meta.landing_resolution_of.trim()
+      : "";
+  if (typeof stateDir === "string" && resolutionOf !== "") {
+    const round = Number(card?.meta?.landing_resolution_round ?? 1);
+    const record = findWorkspace(stateDir, { identifier: resolutionOf, round });
+    if (record !== null && isUsableWorkspaceRecord(record, { exists, projectDir })) {
+      return { ok: true, targetDir: record.path, workspace: record, created: false };
+    }
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.RESOLUTION_TARGET_MISSING,
+      why:
+        `${WORKSPACE_CODES.RESOLUTION_TARGET_MISSING}: the original lane ` +
+        `${resolutionOf} r${round} is not a usable checkout`,
+    };
+  }
+
   if (typeof stateDir === "string" && typeof card?.review_of === "string" && card.review_of !== "") {
     const record = findWorkspace(stateDir, {
       identifier: card.review_of,

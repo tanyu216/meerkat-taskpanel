@@ -73,6 +73,10 @@ function lookup(byId, id) {
  * `ownRound` is the review card's own `delivery_round` (the round its report is
  * stamped with), which is a different number from `auditedRound`.
  *
+ * `reviewScope` is `meta.review_scope`, read once here so a merge-resolution
+ * delta review is distinguishable from a delivery review without every layer
+ * inventing its own meta key. It is `null` for an ordinary delivery review.
+ *
  * @param {object|null|undefined} task a wire task or repository DTO
  * @param {{byId?: Map<string,string>|Record<string,string>|null}} [options]
  * @returns {{
@@ -82,6 +86,7 @@ function lookup(byId, id) {
  *   auditedRound: number|null,
  *   ownRound: number,
  *   legacy: boolean,
+ *   reviewScope: string|null,
  * }}
  */
 export function reviewIdentityOf(task, options = {}) {
@@ -105,6 +110,7 @@ export function reviewIdentityOf(task, options = {}) {
     auditedRound: structuralRound ?? metaRound,
     ownRound: intOrNull(fieldOf(task, "delivery_round", "deliveryRound")) ?? 0,
     legacy: isReview && originalId === null,
+    reviewScope: text(meta.review_scope),
   };
 }
 

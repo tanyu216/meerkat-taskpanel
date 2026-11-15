@@ -124,30 +124,49 @@ export function writeLandingHoldLedger(stateDir, ledger) {
 }
 
 /**
- * Record one dirty landing failure and return the updated entry.
+ * The kinds of landing hold one ledger can carry. `dirty` is the original
+ * environmental streak (a checkout with uncommitted paths); `conflict` is a
+ * semantic merge conflict the loop is resolving in a lane; `unlanded` is a
+ * card that reached `done` with no lane that could be merged. The last two are
+ * active on sight — they are not a streak a human should wait out.
+ */
+export const LANDING_HOLD_KINDS = Object.freeze(["dirty", "conflict", "unlanded"]);
+
+/** The files a conflict hold names; bounded like the dirty list. */
+export const LANDING_CONFLICT_MAX = 50;
+
+/**
+ * Record one landing failure and return the updated entry.
  *
  * The streak belongs to one card **round**: a rework starts a new round and the
  * old streak is not evidence about the new one. `first_at` anchors the hold the
- * human sees; `last_at` is when the loop last observed it.
+ * human sees; `last_at` is when the loop last observed it. `kind` defaults to
+ * `dirty` so a ledger written before the field existed keeps its meaning.
  *
  * @param {string} stateDir
- * @param {{identifier: string, round?: number, code?: string, projectDir?: string, dirty?: string[], now?: string}} input
+ * @param {{identifier: string, round?: number, code?: string, projectDir?: string,
+ *   dirty?: string[], conflicts?: string[], kind?: string, now?: string}} input
  * @returns {{ok: boolean, entry: object|null, error: string|null}}
  */
 export function recordLandingHold(
   stateDir,
-  { identifier, round, code, projectDir, dirty, now } = {},
+  { identifier, round, code, projectDir, dirty, conflicts, kind, now } = {},
 ) {
   const id = String(identifier ?? "").trim();
   if (id === "") return { ok: false, entry: null, error: "no card identifier" };
   const at = typeof now === "string" && now !== "" ? now : new Date().toISOString();
   const nextRound = Number(round ?? 1);
+  const holdKind = LANDING_HOLD_KINDS.includes(String(kind ?? "")) ? String(kind) : "dirty";
   const paths = (Array.isArray(dirty) ? dirty : [])
     // `git status --porcelain` puts the two status columns first; keep them —
     // " M x" and "?? x" tell the human different things.
     .map((line) => String(line ?? ""))
     .filter((line) => line.trim() !== "")
     .slice(0, LANDING_DIRTY_MAX);
+  const conflictPaths = (Array.isArray(conflicts) ? conflicts : [])
+    .map((line) => String(line ?? ""))
+    .filter((line) => line.trim() !== "")
+    .slice(0, LANDING_CONFLICT_MAX);
   const { value, error } = readLandingHoldLedger(stateDir);
   const previous = value.cards[id];
   const sameRound =
@@ -158,18 +177,22 @@ export function recordLandingHold(
   const entry = sameRound
     ? {
         ...previous,
+        kind: holdKind,
         code: String(code ?? previous.code ?? LANDING_HOLD_CODE),
         project_dir: String(projectDir ?? previous.project_dir ?? ""),
         dirty: paths,
+        conflicts: conflictPaths,
         count: Number(previous.count ?? 0) + 1,
         last_at: at,
       }
     : {
         identifier: id,
         round: nextRound,
+        kind: holdKind,
         code: String(code ?? LANDING_HOLD_CODE),
         project_dir: String(projectDir ?? ""),
         dirty: paths,
+        conflicts: conflictPaths,
         count: 1,
         first_at: at,
         last_at: at,
@@ -195,13 +218,18 @@ export function clearLandingHold(stateDir, identifier) {
   return { ok: written.ok, cleared: true, error: written.error };
 }
 
-/** Has this card's dirty streak become a hold the human owes an act on? */
+/**
+ * Has this card's landing become a hold the human owes an act on?
+ *
+ * A dirty streak waits for the threshold (it can clear by itself). A conflict
+ * and an unlanded card are active immediately: both are states the loop cannot
+ * clear without a resolution or a person, and hiding them behind a retry
+ * counter is what made QT-0018 invisible for hours.
+ */
 export function landingHoldActive(entry) {
-  return (
-    entry !== null &&
-    entry !== undefined &&
-    Number(entry.count ?? 0) >= LANDING_HOLD_THRESHOLD
-  );
+  if (entry === null || entry === undefined) return false;
+  if (entry.kind === "conflict" || entry.kind === "unlanded") return true;
+  return Number(entry.count ?? 0) >= LANDING_HOLD_THRESHOLD;
 }
 
 /**
@@ -225,6 +253,23 @@ export function activeLandingHolds(ledger) {
  */
 export function landingHoldText(entry) {
   const where = String(entry?.project_dir ?? "").trim() || "(unknown target)";
+  if (entry?.kind === "unlanded") {
+    return (
+      `${entry?.identifier ?? "the card"} is done but not landed: no lane branch could be ` +
+      `merged into ${where} (${entry?.code ?? "WORKSPACE_UNLANDED"}) — ` +
+      "merge the lane branch by hand, or reopen the card for a fresh lane"
+    );
+  }
+  if (entry?.kind === "conflict") {
+    const files = Array.isArray(entry?.conflicts) ? entry.conflicts : [];
+    const shown = files.slice(0, LANDING_DIRTY_DISPLAY).join(", ");
+    const rest = files.length > LANDING_DIRTY_DISPLAY ? ` (+${files.length - LANDING_DIRTY_DISPLAY} more)` : "";
+    const list = files.length === 0 ? "(git named no files)" : `${shown}${rest}`;
+    return (
+      `${entry?.identifier ?? "the card"} is landing-conflicted: merging into ${where} ` +
+      `(${entry?.code ?? "WORKSPACE_MERGE_CONFLICT"}) needs a resolution — ${list}`
+    );
+  }
   const paths = Array.isArray(entry?.dirty) ? entry.dirty : [];
   const shown = paths.slice(0, LANDING_DIRTY_DISPLAY).join(", ");
   const rest = paths.length > LANDING_DIRTY_DISPLAY ? ` (+${paths.length - LANDING_DIRTY_DISPLAY} more)` : "";
@@ -254,7 +299,15 @@ export function pruneLandingHolds(
   const cards = {};
   for (const [ref, entry] of Object.entries(ledger?.cards ?? {})) {
     const task = byRef.get(ref);
-    if (task !== undefined && TERMINAL_STATUSES.includes(String(task?.status ?? ""))) {
+    // An `unlanded` hold is *about* a terminal card: dropping it because the
+    // card is `done` is how QT-0018 stayed invisible. It is cleared by a
+    // successful land (the record is then removed) or by retention below.
+    const unlanded = String(entry?.kind ?? "") === "unlanded";
+    if (
+      task !== undefined &&
+      TERMINAL_STATUSES.includes(String(task?.status ?? "")) &&
+      !unlanded
+    ) {
       dropped.push({ identifier: ref, why: "terminal" });
       continue;
     }

@@ -2068,11 +2068,14 @@
       "fields": {
         "accepted_by": "string",
         "close_review": "boolean",
+        "delivery_round": "number",
         "held": "boolean",
         "original_ref": "string",
+        "project_id": "string",
         "review_ref": "string",
         "review_status": "string",
         "round": "number",
+        "title": "string",
         "type": "string"
       },
       "shape": "workflow_plan.action"
@@ -2080,9 +2083,12 @@
     {
       "fields": {
         "accepted_by": "string",
+        "delivery_round": "number",
         "held": "boolean",
         "original_ref": "string",
+        "project_id": "string",
         "round": "number",
+        "title": "string",
         "type": "string"
       },
       "shape": "workflow_plan.action_auto_accept"
@@ -2092,6 +2098,7 @@
         "acceptance": "array",
         "description": "string",
         "idem": "string",
+        "meta": "object",
         "original_ref": "string",
         "project_id": "string",
         "reviewer": "string",
@@ -2104,6 +2111,23 @@
     },
     {
       "fields": {
+        "assignee_id": "string",
+        "attempt": "number",
+        "description": "string",
+        "idem": "string",
+        "meta": "object",
+        "original_ref": "string",
+        "project_id": "string",
+        "round": "number",
+        "target": "string",
+        "tier": "string",
+        "title": "string",
+        "type": "string"
+      },
+      "shape": "workflow_plan.action_create_resolution"
+    },
+    {
+      "fields": {
         "blocked_reason": "string",
         "close_review": "boolean",
         "code": "string",
@@ -2112,12 +2136,54 @@
         "marker": "object",
         "original_ref": "string",
         "question": "string",
+        "resolution_ref": "string",
         "review_ref": "string",
         "review_status": "string",
         "round": "number",
         "type": "string"
       },
       "shape": "workflow_plan.action_hold"
+    },
+    {
+      "fields": {
+        "assignee": "string",
+        "findings": "string",
+        "original_ref": "string",
+        "rejects": "number",
+        "resolution_ref": "string",
+        "resolution_round": "number",
+        "review_ref": "string",
+        "review_status": "string",
+        "round": "number",
+        "type": "string"
+      },
+      "shape": "workflow_plan.action_landing_resolution_escalate"
+    },
+    {
+      "fields": {
+        "findings": "string",
+        "original_ref": "string",
+        "rejects": "number",
+        "resolution_ref": "string",
+        "resolution_round": "number",
+        "review_ref": "string",
+        "review_status": "string",
+        "round": "number",
+        "type": "string"
+      },
+      "shape": "workflow_plan.action_landing_resolution_rework"
+    },
+    {
+      "fields": {
+        "original_ref": "string",
+        "resolution_ref": "string",
+        "resolution_status": "string",
+        "review_ref": "string",
+        "review_status": "string",
+        "round": "number",
+        "type": "string"
+      },
+      "shape": "workflow_plan.action_landing_resolved"
     },
     {
       "fields": {

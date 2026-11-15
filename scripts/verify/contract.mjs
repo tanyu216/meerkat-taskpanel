@@ -417,6 +417,10 @@ export function collectWire() {
         closeReview: true,
         acceptedBy: "loop-review",
         held: false,
+        // The land adapter's current-round/canonical-lane hints.
+        projectId: "proj",
+        title: "T-1",
+        deliveryRound: 1,
       },
       {
         type: "auto_accept",
@@ -424,6 +428,9 @@ export function collectWire() {
         round: 1,
         acceptedBy: "loop-auto",
         held: false,
+        projectId: "proj",
+        title: "T-3",
+        deliveryRound: 1,
       },
       {
         type: "hold_card",
@@ -436,6 +443,8 @@ export function collectWire() {
         blocked_reason: "decision",
         held: false,
         close_review: true,
+        // The resolution ladder disposes of its helper card with the hold.
+        resolution_ref: "T-6",
         marker: {
           loop_hold_code: "rework_cap",
           loop_hold_round: "4",
@@ -492,6 +501,9 @@ export function collectWire() {
             round: 1,
             acceptedBy: "loop-auto",
             held: false,
+            projectId: "proj",
+            title: "T-3",
+            deliveryRound: 1,
           },
         ],
       }).actions[0],
@@ -513,6 +525,12 @@ export function collectWire() {
             title: "Review T-1",
             description: "…",
             acceptance: ["a"],
+            // A delta review carries its scope and audit anchors.
+            meta: {
+              review_scope: "merge_resolution",
+              landing_resolution_ref: "T-3",
+              landing_resolution_round: "1",
+            },
           },
         ],
       }).actions[0],
@@ -562,6 +580,91 @@ export function collectWire() {
             // The planner's gap line; the field is why this probe exists — the
             // `approve` action `workflow_plan.action` reflects never carries it.
             note: "Verdict could not be applied (evidence_missing); re-dispatching for review attempt 1 of 2.\nAcceptance items whose \"met\" cites no evidence anchor: \"npm run check\".",
+          },
+        ],
+      }).actions[0],
+    ),
+  });
+  // The landing-resolution actions. `workflow_plan.action` is frozen from an
+  // `approve`; the resolution family would otherwise never appear in the
+  // snapshot a client reads.
+  out.push({
+    shape: "workflow_plan.action_create_resolution",
+    fields: fieldTypes(
+      workflowToWire({
+        actions: [
+          {
+            type: "create_resolution",
+            originalRef: "T-1",
+            projectId: "proj",
+            round: 1,
+            attempt: 1,
+            assigneeId: "agent-1",
+            tier: "assignee",
+            title: "Resolve the landing conflict for T-1",
+            description: "…",
+            meta: { landing_resolution_of: "T-1", no_land: "1" },
+            target: "landing-resolution:T-1:r1:a1",
+            idem: "landing-resolution|T-1|r1|a1",
+          },
+        ],
+      }).actions[0],
+    ),
+  });
+  out.push({
+    shape: "workflow_plan.action_landing_resolved",
+    fields: fieldTypes(
+      workflowToWire({
+        actions: [
+          {
+            type: "landing_resolved",
+            originalRef: "T-1",
+            reviewRef: "T-4",
+            reviewStatus: "in_review",
+            round: 1,
+            resolutionRef: "T-3",
+            resolutionStatus: "in_review",
+          },
+        ],
+      }).actions[0],
+    ),
+  });
+  out.push({
+    shape: "workflow_plan.action_landing_resolution_rework",
+    fields: fieldTypes(
+      workflowToWire({
+        actions: [
+          {
+            type: "landing_resolution_rework",
+            originalRef: "T-1",
+            reviewRef: "T-4",
+            reviewStatus: "in_review",
+            round: 1,
+            resolutionRef: "T-3",
+            resolutionRound: 1,
+            rejects: 1,
+            findings: "…",
+          },
+        ],
+      }).actions[0],
+    ),
+  });
+  out.push({
+    shape: "workflow_plan.action_landing_resolution_escalate",
+    fields: fieldTypes(
+      workflowToWire({
+        actions: [
+          {
+            type: "landing_resolution_escalate",
+            originalRef: "T-1",
+            reviewRef: "T-4",
+            reviewStatus: "in_review",
+            round: 1,
+            resolutionRef: "T-3",
+            resolutionRound: 1,
+            rejects: 2,
+            findings: "…",
+            assignee: "worker",
           },
         ],
       }).actions[0],

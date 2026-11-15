@@ -80,12 +80,15 @@ export function workflowTick(ctx, input = {}) {
   // A verdict is the review card's report for its OWN current delivery round
   // (`delivery_round`), not the round it audits (`review_round`): every report
   // is stamped with the card's own round, and a fresh review card's own round
-  // is 1 even when it audits the original's round 2+. Only in_review review
-  // cards can carry one that matters; terminal cards are skipped by the planner.
+  // is 1 even when it audits the original's round 2+. `in_progress` is read too:
+  // a reviewer may have delivered before the loop moved the card out of review,
+  // and dropping that report re-dispatched a fresh reviewer forever (QT-0136).
+  // The report is still round-scoped, so an earlier attempt cannot leak in.
   const verdicts = {};
   for (let i = 0; i < snapshot.length; i += 1) {
     const card = tasks[i];
-    if (!isReviewCard(card) || card.status !== "in_review") continue;
+    if (!isReviewCard(card)) continue;
+    if (card.status !== "in_review" && card.status !== "in_progress") continue;
     const ref = String(card.identifier ?? "");
     if (ref === "") continue;
     const reports = ctx.repos.reports

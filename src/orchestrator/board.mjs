@@ -30,7 +30,7 @@ import {
   recordLandingHold,
 } from "./landing-holds.mjs";
 import { newestQuestion, questionOpen } from "./questions.mjs";
-import { findWorkspace, landWorkspace } from "./workspace.mjs";
+import { findWorkspace, landWorkspace, laneTip, resolveLane } from "./workspace.mjs";
 import { notifySlaAlerts, runWorkflowTick, notifyReal } from "./runners.mjs";
 import {
   loadSlaLedger,
@@ -80,11 +80,41 @@ export function reviewCreateArgs(action) {
     // 0038 — a review card is flow B and is never itself reviewed.
     "--acceptance-mode", "off",
     "--meta", "flow=B",
+    // A delta review has its own scope and audit anchors; the review identity
+    // fields (`review_of`/`review_round`) stay declared flags, never meta.
+    ...Object.entries(action.meta ?? {})
+      .filter(
+        ([key]) =>
+          !["flow", "review_of", "review_of_id", "review_round"].includes(String(key)),
+      )
+      .flatMap(([key, value]) => ["--meta", `${key}=${value}`]),
     "--review-of", action.original_ref,
     "--review-round", String(action.round),
     "--target", action.target,
     "--idem", action.idem,
     ...action.acceptance.flatMap((text) => ["--acceptance", text]),
+  ];
+}
+
+/** The `issue create` argv for one landing-resolution card. */
+export function resolutionCreateArgs(action) {
+  return [
+    "issue", "create",
+    "--project", String(action.project_id ?? ""),
+    "--kind", "task",
+    "--title", action.title,
+    "--description", action.description,
+    ...(typeof action.assignee_id === "string" && action.assignee_id !== ""
+      ? ["--assignee-id", action.assignee_id]
+      : []),
+    // A resolution is a loop artifact: no review of its own, no landing.
+    "--acceptance-mode", "off",
+    ...Object.entries(action.meta ?? {}).flatMap(([key, value]) => [
+      "--meta",
+      `${key}=${value}`,
+    ]),
+    "--target", action.target,
+    "--idem", action.idem,
   ];
 }
 
@@ -589,8 +619,30 @@ export async function runWorkflowPass(opts, config, log) {
     dryRun: opts.dryRun,
     ledger: loadSlaLedger(opts.workflowLedger),
     createReview: (action) => {
-      const read = invoke(reviewCreateArgs(action));
+      // A delta review's target is the resolution commit, which only the lane
+      // can name. Resolve it here (the planner is pure) and pass it as meta; a
+      // later resolution round simply has a newer tip.
+      const delta = action.meta?.review_scope === "merge_resolution";
+      const targetSha = delta
+        ? laneTip({
+            projectDir: String(action.meta?.review_project_dir ?? ""),
+            branch: String(action.meta?.review_lane ?? ""),
+          })
+        : null;
+      const enriched =
+        delta && typeof targetSha === "string" && targetSha !== ""
+          ? { ...action, meta: { ...(action.meta ?? {}), review_target_sha: targetSha } }
+          : action;
+      const read = invoke(reviewCreateArgs(enriched));
       return read.ok ? { ok: true, ref: read.data.task?.identifier ?? null } : boardRefusal(read);
+    },
+    createCard: (action) => {
+      const read = invoke(resolutionCreateArgs(action));
+      return read.ok ? { ok: true, ref: read.data.task?.identifier ?? null } : boardRefusal(read);
+    },
+    assignCard: (ref, assignee) => {
+      const read = invoke(["issue", "assign", ref, "--assignee", String(assignee)]);
+      return read.ok ? { ok: true } : boardRefusal(read);
     },
     createFixChild: (action) => {
       const read = invoke([
@@ -661,23 +713,67 @@ export async function runWorkflowPass(opts, config, log) {
     land: (action) => {
       if (opts.dryRun) return { ok: true };
       const stateDir = dirname(String(opts.state));
-      const record = findWorkspace(stateDir, {
-        identifier: action.original_ref,
-        round: action.round,
-      });
-      // No record: a shared-mode card, or one worked in a tree the loop did not
-      // create (a session's own `.worktrees/<slug>` is never registered). There
-      // is nothing to merge — which is not the same as "already merged", so say
-      // it: `done` would otherwise read as landed when nothing checked.
-      if (record === null) {
-        if (opts.workspace === "worktree") {
-          log(
-            `workflow: ${action.original_ref} has no lane record — accepting it does not merge ` +
-              "any branch; done does not imply the branch was merged",
-            { level: "warn" },
-          );
+      const identifier = String(action.original_ref ?? "");
+      // The record that matters is the card's **current** delivery round, not
+      // only the round the verdict audited. The planner carries it; a stale
+      // action round must not accept a lane nobody reviewed.
+      const round = Number(action.delivery_round ?? action.round ?? 1);
+      let record = findWorkspace(stateDir, { identifier, round });
+      // The registry can lose the record while the lane branch survives (the
+      // cleanup race behind QT-0018). The canonical branch name is the doctor's
+      // own fallback; probe it before declaring the card unlanded.
+      if (
+        record === null &&
+        opts.workspace === "worktree" &&
+        typeof action.project_id === "string" &&
+        action.project_id !== ""
+      ) {
+        const project = resolveWakeTarget({ project: action.project_id });
+        if (project.ok === true) {
+          record = resolveLane({
+            stateDir,
+            identifier,
+            round,
+            title: typeof action.title === "string" ? action.title : null,
+            project: action.project_id,
+            projectDir: project.dir,
+          });
+          if (record !== null) {
+            log(
+              `workflow: ${identifier} r${round} had no registry record; landing the ` +
+                `canonical lane branch ${record.branch}`,
+            );
+          }
         }
-        return { ok: true };
+      }
+      // No record: a shared-mode card, or one worked in a tree the loop did not
+      // create. In worktree mode that is an *unlanded* card — say so and hold
+      // it; silently moving to `done` is what made QT-0018 invisible.
+      if (record === null) {
+        if (opts.workspace !== "worktree") {
+          // Shared mode never had a lane to merge; silence is the honest signal.
+          return { ok: true, landed: false };
+        }
+        const project =
+          typeof action.project_id === "string" && action.project_id !== ""
+            ? resolveWakeTarget({ project: action.project_id })
+            : null;
+        const hold = recordLandingHold(stateDir, {
+          identifier,
+          round,
+          code: "WORKSPACE_UNLANDED",
+          projectDir: project?.ok === true ? project.dir : "",
+          kind: "unlanded",
+        });
+        log(
+          `workflow: ${identifier} is done but has no lane record for round ${round} — ` +
+            (hold.ok === true
+              ? "an unlanded hold was recorded"
+              : `the hold could not be recorded (${hold.error})`) +
+            "; done does not imply the branch was merged",
+          { level: "warn" },
+        );
+        return { ok: true, landed: false, code: "WORKSPACE_UNLANDED" };
       }
       // The project's own rules are read live, not frozen at admission: a
       // declared `merge_ref` names the branch acceptance must land on.
@@ -712,32 +808,45 @@ export async function runWorkflowPass(opts, config, log) {
       // the checklist the human owes — so it keeps the generic retry, as do the
       // other environmental codes.
       let hold = null;
-      if (landingHoldApplies(merged)) {
+      if (merged.code === "WORKSPACE_MERGE_CONFLICT") {
+        // The conflict is a state, not a retry counter: the planner creates a
+        // resolution card from it. Active on sight, so the console/doctor show
+        // it even before the first resolution attempt.
         hold = recordLandingHold(stateDir, {
-          identifier: action.original_ref,
-          round: action.round,
+          identifier,
+          round,
+          code: merged.code,
+          projectDir: record.project_dir,
+          conflicts: merged.conflicts ?? [],
+          kind: "conflict",
+        });
+      } else if (landingHoldApplies(merged)) {
+        hold = recordLandingHold(stateDir, {
+          identifier,
+          round,
           code: merged.code,
           projectDir: record.project_dir,
           dirty: merged.dirty ?? [],
         });
-        if (hold.ok !== true) {
-          log(
-            `workflow: could not record the landing hold for ${action.original_ref} ` +
-              `(${hold.error}) — the retry stays visible only in this log`,
-            { level: "warn" },
-          );
-        }
+      }
+      if (hold !== null && hold.ok !== true) {
+        log(
+          `workflow: could not record the landing hold for ${identifier} ` +
+            `(${hold.error}) — the retry stays visible only in this log`,
+          { level: "warn" },
+        );
       }
       const dirtyDetail =
         hold?.entry === undefined || hold?.entry === null || hold.entry.dirty.length === 0
           ? ""
           : ` — dirty: ${hold.entry.dirty.join(", ")}`;
       log(
-        `workflow: landing ${action.original_ref} blocked (${merged.code}: ${merged.message})` +
+        `workflow: landing ${identifier} blocked (${merged.code}: ${merged.message})` +
           `${dirtyDetail} — the runner decides whether this is a rework or a retry`,
       );
       // `step()` forwards `code`, `details` and `hint`; the conflicting paths
       // must travel inside `details` or the routing comment cannot name them.
+      // `target_tip`/`lane_tip` are the anchors the delta review diffs.
       return {
         ok: false,
         error: `${merged.code}: ${merged.message}`,
@@ -745,11 +854,16 @@ export async function runWorkflowPass(opts, config, log) {
         details: {
           branch: record.branch ?? null,
           project_dir: record.project_dir ?? null,
+          path: record.path ?? null,
           conflicts: merged.conflicts ?? [],
+          target_tip: merged.target_tip ?? null,
+          lane_tip: merged.lane_tip ?? null,
           ...(hold?.entry === undefined || hold?.entry === null
             ? {}
             : {
                 dirty: hold.entry.dirty,
+                conflicts: hold.entry.conflicts ?? [],
+                kind: hold.entry.kind ?? "dirty",
                 count: hold.entry.count,
                 held: landingHoldActive(hold.entry),
               }),

@@ -34,16 +34,21 @@ import {
   mustFixItems,
   parseReviewVerdict,
   planAutoAccept,
+  planLandingResolutions,
   planReviewDispatch,
   planReviewOutcomes,
   planReviewOutcomes as outcomes,
   planWorkflowTick,
+  REVIEW_SCOPE_MERGE_RESOLUTION,
+  landingResolutionIdemKey,
+  landingReviewIdemKey,
   reviewIdemKey,
   reviewOf,
   reviewRoundOf,
   reworkIdemKey,
   roundOf,
 } from "../../../src/core/domain/workflow.mjs";
+import { reviewIdentityOf } from "../../../src/foundation/review-identity.mjs";
 import { ACCEPTANCE_TRUNCATION_MARKER } from "../../../src/foundation/constants.mjs";
 
 const NOW = "2026-10-19T10:00:00.000Z";
@@ -518,7 +523,18 @@ describe("planReviewOutcomes", () => {
   it("approves the original and closes the review card", () => {
     const result = planReviewOutcomes({ tasks: [card(), reviewCard()], verdicts: { "T-2": approve }, config: CONFIG });
     assert.deepEqual(result.actions, [
-      { type: "approve", reviewStatus: "in_review", reviewRef: "T-2", originalRef: "T-1", round: 1, closeReview: true, acceptedBy: LOOP_ACCEPTOR },
+      {
+        type: "approve",
+        reviewStatus: "in_review",
+        reviewRef: "T-2",
+        originalRef: "T-1",
+        round: 1,
+        closeReview: true,
+        acceptedBy: LOOP_ACCEPTOR,
+        projectId: "proj",
+        title: "Do the thing",
+        deliveryRound: 1,
+      },
     ]);
     assert.deepEqual(result.alerts, []);
   });
@@ -1260,6 +1276,7 @@ describe("planWorkflowTick", () => {
       cap: 2,
       dropped: 1,
       outcomes: 1,
+      landing: 0,
       autoAccept: 0,
       dispatch: 2,
       dedupKey: "actions_capped|2",
@@ -1653,6 +1670,9 @@ describe("planAutoAccept — no review required", () => {
         round: 1,
         acceptedBy: LOOP_AUTO_ACCEPTOR,
         held: false,
+        projectId: "proj",
+        title: "Do the thing",
+        deliveryRound: 1,
       },
     ]);
     assert.deepEqual(result.alerts, []);
@@ -2015,5 +2035,292 @@ describe("loop breakers — a human release wins", () => {
     assert.deepEqual(tick([card({ ...released, meta: { ...released.meta, review_rejects: "7" } })]).actions, []);
     const next = tick([card({ ...released, meta: { ...released.meta, review_rejects: "8" } })]);
     assert.equal(next.actions[0].type, "hold_card");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Landing resolutions — the verdict survives a semantic conflict
+// ---------------------------------------------------------------------------
+
+describe("landing resolutions", () => {
+  const approveDelta = {
+    ok: true,
+    verdict: "APPROVE",
+    findings: "",
+    report: {
+      ...REVIEWER_REPORT,
+      acceptance: [],
+      evidence: [{ kind: "command", cmd: "node --test test/thing.test.mjs", exit_code: 0 }],
+    },
+  };
+  const rejectDelta = {
+    ok: true,
+    verdict: "REJECT",
+    findings: "1. The merge dropped the second cue.",
+    report: { ...REVIEWER_REPORT, acceptance: [] },
+  };
+
+  const conflictCard = (fields = {}) => {
+    const { meta = {}, ...rest } = fields;
+    return card({
+      ...rest,
+      meta: {
+        landing_state: "conflict",
+        landing_round: "1",
+        landing_lane: "lane/T-1",
+        landing_project_dir: "/proj",
+        landing_lane_path: "/proj/.worktrees/T-1",
+        landing_target: "dev",
+        landing_target_tip: "tip-sha",
+        landing_base_sha: "base-sha",
+        landing_conflicts: JSON.stringify(["docs/tech-spec.md"]),
+        ...meta,
+      },
+    });
+  };
+
+  const resolutionCard = (fields = {}) => {
+    const { meta = {}, ...rest } = fields;
+    return card({
+      identifier: "T-3",
+      title: "Resolve the landing conflict for T-1",
+      status: "in_review",
+      delivery_round: 1,
+      acceptance_mode: "off",
+      ...rest,
+      meta: {
+        landing_resolution_of: "T-1",
+        landing_resolution_round: "1",
+        landing_resolution_attempt: "1",
+        landing_resolution_tier: "assignee",
+        no_land: "1",
+        ...meta,
+      },
+    });
+  };
+
+  const deltaReview = (fields = {}) => {
+    const { meta = {}, ...rest } = fields;
+    return card({
+      identifier: "T-4",
+      title: "Review the landing resolution of T-1",
+      status: "in_review",
+      delivery_round: 1,
+      acceptance_mode: "off",
+      review_of_id: "id-T-1",
+      review_round: 1,
+      acceptance: [],
+      assignee: { id: "agent-jobs", display_name: "jobs", kind: "agent" },
+      ...rest,
+      meta: {
+        review_scope: REVIEW_SCOPE_MERGE_RESOLUTION,
+        review_of: "T-1",
+        review_round: 1,
+        landing_resolution_ref: "T-3",
+        landing_resolution_round: "1",
+        ...meta,
+      },
+    });
+  };
+
+  const resolving = (fields = {}) => {
+    const { meta = {}, ...rest } = fields;
+    return conflictCard({
+      ...rest,
+      meta: {
+        landing_state: "resolving",
+        landing_resolution_ref: "T-3",
+        ...meta,
+      },
+    });
+  };
+
+  it("uses distinct idempotency keys for the resolution and the delta review", () => {
+    assert.equal(landingResolutionIdemKey("T-1", 2, 3), "landing-resolution|T-1|r2|a3");
+    assert.equal(landingReviewIdemKey("T-1", 2, 3, 1), "landing-review|T-1|r2|a3|w1");
+    assert.notEqual(landingReviewIdemKey("T-1", 2, 3, 1), reviewIdemKey("T-1", 2));
+  });
+
+  it("reads the delta scope through the one identity reader", () => {
+    assert.equal(reviewIdentityOf(deltaReview()).reviewScope, REVIEW_SCOPE_MERGE_RESOLUTION);
+    assert.equal(reviewIdentityOf(reviewCard()).reviewScope, null);
+  });
+
+  it("keeps the original in review and creates the resolution instead of approving", () => {
+    const result = planWorkflowTick({
+      tasks: [conflictCard(), reviewCard()],
+      verdicts: { "T-2": { ok: true, verdict: "APPROVE", findings: "", report: REVIEWER_REPORT } },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.equal(types(result).includes("approve"), false, "the conflict must not re-land");
+    const create = result.actions.find((action) => action.type === "create_resolution");
+    assert.ok(create, "a resolution card is planned");
+    assert.equal(create.originalRef, "T-1");
+    assert.equal(create.assigneeId, "agent-1", "the assignee resolves first");
+    assert.equal(create.tier, "assignee");
+    assert.equal(create.idem, "landing-resolution|T-1|r1|a1");
+    assert.equal(create.meta.no_land, "1");
+    assert.match(create.description, /lane\/T-1/);
+    assert.match(create.description, /docs\/tech-spec\.md/);
+    assert.match(create.description, /git merge/);
+    assert.match(create.description, /never rebase/);
+  });
+
+  it("falls back to the Worker tier when the assignee is a human", () => {
+    const result = planLandingResolutions({
+      tasks: [
+        conflictCard({
+          assignee_kind: "human",
+          assignee: { id: "h-1", display_name: "terry", kind: "human" },
+        }),
+      ],
+      config: CONFIG,
+    });
+    assert.equal(result.actions.length, 1);
+    assert.equal(result.actions[0].tier, "worker");
+    assert.equal(result.actions[0].assigneeId, null);
+  });
+
+  it("creates one delta review once the resolution delivers, with its own key and scope", () => {
+    const result = planWorkflowTick({
+      tasks: [resolving(), reviewCard(), resolutionCard()],
+      verdicts: {},
+      config: CONFIG,
+      now: NOW,
+    });
+    const create = result.actions.find((action) => action.type === "create_review");
+    assert.ok(create, "the delta review is planned");
+    assert.equal(create.idem, "landing-review|T-1|r1|a1|w1");
+    assert.equal(create.meta.review_scope, REVIEW_SCOPE_MERGE_RESOLUTION);
+    assert.equal(create.meta.landing_resolution_ref, "T-3");
+    assert.equal(create.originalRef, "T-1");
+    assert.equal(create.reviewer, "jobs");
+    assert.equal(create.acceptance.length, 1);
+    assert.equal(types(result).includes("approve"), false);
+  });
+
+  it("applies a delta APPROVE to the resolution, never to the original", () => {
+    const result = planReviewOutcomes({
+      tasks: [resolving(), reviewCard(), resolutionCard(), deltaReview()],
+      verdicts: {
+        "T-2": { ok: true, verdict: "APPROVE", findings: "", report: REVIEWER_REPORT },
+        "T-4": approveDelta,
+      },
+      config: CONFIG,
+    });
+    assert.deepEqual(types(result), ["landing_resolved"]);
+    assert.equal(result.actions[0].originalRef, "T-1");
+    assert.equal(result.actions[0].resolutionRef, "T-3");
+  });
+
+  it("reworks only the resolution card on a delta REJECT", () => {
+    const result = planReviewOutcomes({
+      tasks: [resolving(), reviewCard(), resolutionCard(), deltaReview()],
+      verdicts: {
+        "T-2": { ok: true, verdict: "APPROVE", findings: "", report: REVIEWER_REPORT },
+        "T-4": rejectDelta,
+      },
+      config: { ...CONFIG, reworkMaxRounds: 2 },
+    });
+    assert.deepEqual(types(result), ["landing_resolution_rework"]);
+    assert.equal(result.actions[0].originalRef, "T-1");
+    assert.equal(result.actions[0].resolutionRef, "T-3");
+    assert.equal(result.actions[0].rejects, 1);
+    assert.equal(result.actions[0].resolutionRound, 1);
+  });
+
+  it("escalates the assignee tier at its bound, then holds for the human at the Worker bound", () => {
+    const deliveryApprove = {
+      "T-2": { ok: true, verdict: "APPROVE", findings: "", report: REVIEWER_REPORT },
+      "T-4": rejectDelta,
+    };
+    const atAssigneeBound = planReviewOutcomes({
+      tasks: [
+        resolving(),
+        reviewCard(),
+        resolutionCard({ meta: { landing_resolution_rejects: "1" } }),
+        deltaReview(),
+      ],
+      verdicts: deliveryApprove,
+      config: { ...CONFIG, reworkMaxRounds: 2 },
+    });
+    assert.deepEqual(types(atAssigneeBound), ["landing_resolution_escalate"]);
+    assert.equal(atAssigneeBound.actions[0].assignee, "worker");
+
+    const atWorkerBound = planReviewOutcomes({
+      tasks: [
+        resolving(),
+        reviewCard(),
+        resolutionCard({
+          meta: { landing_resolution_tier: "worker", landing_resolution_rejects: "1" },
+        }),
+        deltaReview(),
+      ],
+      verdicts: deliveryApprove,
+      config: { ...CONFIG, reworkMaxRounds: 2 },
+    });
+    assert.deepEqual(types(atWorkerBound), ["hold_card"]);
+    assert.equal(atWorkerBound.actions[0].code, "landing_resolution_exhausted");
+    assert.equal(atWorkerBound.actions[0].resolution_ref, "T-3");
+    assert.equal(atWorkerBound.actions[0].close_review, true);
+  });
+
+  it("parks the original and cancels the resolution when the delta review is exhausted", () => {
+    const result = planReviewOutcomes({
+      tasks: [
+        resolving(),
+        reviewCard(),
+        resolutionCard(),
+        deltaReview({ meta: { review_retry: "2" } }),
+      ],
+      verdicts: {
+        "T-2": { ok: true, verdict: "APPROVE", findings: "", report: REVIEWER_REPORT },
+        "T-4": { ok: false, reason: "evidence_missing" },
+      },
+      config: CONFIG,
+    });
+    const hold = result.actions.find((action) => action.type === "hold_card");
+    assert.ok(hold, "the exhausted delta review reaches the human");
+    assert.equal(hold.review_ref, "T-4");
+    assert.equal(hold.resolution_ref, "T-3", "the helper card is disposed with the hold");
+    assert.equal(hold.close_review, true);
+  });
+
+  it("does not let a delta review stand in for the delivery review", () => {
+    const original = card();
+    const dispatch = planReviewDispatch({
+      tasks: [original, deltaReview({ status: "in_review" })],
+      config: CONFIG,
+    });
+    assert.ok(
+      dispatch.actions.some(
+        (action) => action.type === "create_review" && action.originalRef === "T-1",
+      ),
+      "the delivery review is still owed",
+    );
+
+    const auto = planAutoAccept({
+      tasks: [card({ acceptance_mode: "off" }), deltaReview({ status: "done" })],
+      config: CONFIG,
+    });
+    assert.equal(auto.actions.length, 1, "a finished delta review does not block acceptance");
+  });
+
+  it("never auto-accepts a card whose landing is conflicted, or a resolution card", () => {
+    const autoCard = (fields = {}) =>
+      card({ acceptance_mode: "off", status: "in_review", ...fields });
+    assert.deepEqual(
+      planAutoAccept({
+        tasks: [autoCard({ meta: { landing_state: "conflict" } })],
+        config: CONFIG,
+      }).actions,
+      [],
+    );
+    assert.deepEqual(
+      planAutoAccept({ tasks: [resolutionCard()], config: CONFIG }).actions,
+      [],
+      "a resolution card has no_land and is closed by the landing branch",
+    );
   });
 });

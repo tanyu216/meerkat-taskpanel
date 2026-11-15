@@ -204,3 +204,64 @@ describe("landing-holds — the ledger", () => {
     assert.equal(landingHoldApplies(null), false);
   });
 });
+
+describe("landing-holds — conflict and unlanded hold on sight", () => {
+  it("activates a conflict hold immediately and names the conflicting files", () => {
+    const dir = tempDir();
+    const recorded = record(dir, {
+      code: "WORKSPACE_MERGE_CONFLICT",
+      kind: "conflict",
+      conflicts: ["docs/tech-spec.md", ".gitignore"],
+      dirty: [],
+    });
+    assert.equal(recorded.entry.kind, "conflict");
+    assert.equal(recorded.entry.count, 1);
+    assert.equal(landingHoldActive(recorded.entry), true, "a conflict is not a streak");
+    assert.deepEqual(recorded.entry.conflicts, ["docs/tech-spec.md", ".gitignore"]);
+    const text = landingHoldText(recorded.entry);
+    assert.match(text, /landing-conflicted/);
+    assert.match(text, /docs\/tech-spec\.md/);
+  });
+
+  it("keeps a terminal card's unlanded hold through the patrol prune", () => {
+    const dir = tempDir();
+    record(dir, {
+      code: "WORKSPACE_UNLANDED",
+      kind: "unlanded",
+      dirty: [],
+      conflicts: [],
+    });
+    const ledger = readLandingHoldLedger(dir).value;
+    const pruned = pruneLandingHolds(ledger, {
+      tasks: [{ identifier: "T-1", status: "done", delivery_round: 1 }],
+      nowMs: Date.parse(at(60)),
+    });
+    assert.deepEqual(pruned.dropped, [], "a done card is the whole point of the hold");
+    assert.ok(pruned.ledger.cards["T-1"], "the unlanded hold survives the prune");
+    assert.match(landingHoldText(pruned.ledger.cards["T-1"]), /done but not landed/);
+    assert.deepEqual(
+      activeLandingHolds(pruned.ledger).map((entry) => entry.identifier),
+      ["T-1"],
+    );
+  });
+
+  it("still prunes a dirty hold whose card is terminal", () => {
+    const dir = tempDir();
+    record(dir, { code: "WORKSPACE_TARGET_DIRTY" });
+    const pruned = pruneLandingHolds(readLandingHoldLedger(dir).value, {
+      tasks: [{ identifier: "T-1", status: "done", delivery_round: 1 }],
+      nowMs: Date.parse(at(60)),
+    });
+    assert.deepEqual(pruned.dropped, [{ identifier: "T-1", why: "terminal" }]);
+  });
+
+  it("drops an unlanded hold once retention has passed", () => {
+    const dir = tempDir();
+    record(dir, { code: "WORKSPACE_UNLANDED", kind: "unlanded" });
+    const pruned = pruneLandingHolds(readLandingHoldLedger(dir).value, {
+      tasks: [{ identifier: "T-1", status: "done", delivery_round: 1 }],
+      nowMs: Date.parse(at(0)) + LANDING_HOLD_RETENTION_MS + 1,
+    });
+    assert.deepEqual(pruned.dropped, [{ identifier: "T-1", why: "stale" }]);
+  });
+});

@@ -303,6 +303,47 @@ describe("the live-session console", () => {
     );
   });
 
+  it("shows a done-but-unlanded card even though the in_review read cannot see it", async () => {
+    const dir = tempDir();
+    const { script } = sentinelCli(dir, {
+      allTasks: [
+        { id: "id-5", identifier: "T-5", title: "Done but unlanded", status: "done" },
+      ],
+    });
+    writeFileSync(
+      join(dir, "landing-holds.json"),
+      JSON.stringify({
+        version: 1,
+        cards: {
+          "T-5": {
+            identifier: "T-5",
+            round: 1,
+            kind: "unlanded",
+            code: "WORKSPACE_UNLANDED",
+            project_dir: "/repo",
+            dirty: [],
+            conflicts: [],
+            count: 1,
+            first_at: "2025-12-31T20:00:00Z",
+            last_at: "2025-12-31T23:00:00Z",
+          },
+        },
+      }),
+    );
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    const item = result.questions.find(
+      (entry) => entry.ref === "T-5" && entry.kind === "blocked-external",
+    );
+    assert.ok(item, "a done card with an unlanded branch is operator work");
+    assert.equal(item.status, "done");
+    assert.equal(item.code, "WORKSPACE_UNLANDED");
+    assert.match(item.question, /done but not landed/);
+  });
+
   it("explains an empty dispatch queue with the root cards that hold the todo work", async () => {
     const dir = tempDir();
     // The scan set is discovery: one role skill makes "alice" claimable.

@@ -683,6 +683,11 @@ export async function runWorkflowTick(deps) {
     now = () => new Date().toISOString(),
     createReview = null,
     createFixChild = null,
+    // Landing resolutions: a generic card create (the resolution card) and the
+    // assign used by the assignee → Worker escalation. Both are unused by the
+    // ordinary review path.
+    createCard = null,
+    assignCard = null,
     linkFixChild = null,
     move = null,
     comment = null,
@@ -870,24 +875,38 @@ export async function runWorkflowTick(deps) {
   };
 
   /**
-   * The lane no longer merges into the integration branch. Unlike a refusal,
-   * nothing was written to the board: the merge was aborted before any
-   * acceptance marker. Re-planning re-runs the same two trees and the same
-   * hunks, so the conflict is a **rework** signal, not a retry — the worker
-   * merges the integration branch into the lane and delivers again.
+   * A content conflict is deterministic: the same two trees, the same hunks.
+   * The approval is already earned, so the loop does not throw it away. It keeps
+   * the card in `in_review`, records the conflict (the planner creates a
+   * resolution card from it), and never bumps the round or closes the review.
    *
-   * `meta.rework_round` is the round the card is on **after** the move out of
-   * `in_review`; writing it here is what lets the planner's `reworkApplied`
-   * crash recovery finish a half-applied route, and what makes the next round
-   * reuse the same worktree and branch. `accepted_by` is deliberately not
-   * written: no acceptance happened.
+   * The marker is written first: once `landing_state=conflict` is on the card,
+   * the planner's approve gate stops re-emitting the same landing, so a crash
+   * after the write cannot loop the merge. The conflict hold is recorded by the
+   * land adapter (it owns the registry and the target directory).
    */
-  const routeLandingConflict = async (action, err) => {
+  const recordLandingConflict = async (action, err) => {
     const ref = action.original_ref ?? action.review_ref;
     const details = err.details ?? {};
     const files = (Array.isArray(details.conflicts) ? details.conflicts : []).filter(
       (file) => typeof file === "string" && file !== "",
     );
+    const meta = {
+      landing_state: "conflict",
+      landing_round: String(action.round ?? 1),
+      landing_conflicts: JSON.stringify(files),
+    };
+    const copies = [
+      ["landing_lane", details.branch],
+      ["landing_project_dir", details.project_dir],
+      ["landing_lane_path", details.path],
+      ["landing_target_tip", details.target_tip],
+      ["landing_base_sha", details.lane_tip],
+    ];
+    for (const [key, value] of copies) {
+      if (typeof value === "string" && value !== "") meta[key] = value;
+    }
+    await step(setMeta, "setMeta", ref, meta);
     const list =
       files.length === 0
         ? "(git named no files — re-run the merge in the lane to see what it reports)"
@@ -896,25 +915,16 @@ export async function runWorkflowTick(deps) {
       typeof details.branch === "string" && typeof details.project_dir === "string"
         ? `Landing \`${details.branch}\` into \`${details.project_dir}\``
         : "Landing the lane branch into the project's integration branch";
-    const body =
-      `${where} conflicted and the merge was aborted; nothing landed.\n\n` +
-      `Conflicting files:\n${list}\n\n` +
-      "Merge the project's integration branch into this lane, resolve these conflicts, " +
-      "re-run the checks, and deliver a new round. This is rework — the next round is " +
-      "reviewed again.";
-    await step(setMeta, "setMeta", ref, { rework_round: String(Number(action.round) + 1) });
-    await step(comment, "comment", ref, { kind: "change", body });
-    // `in_review → in_progress` bumps the delivery round; the second hop frees
-    // the card for dispatch. Same order as `reject_task`.
-    await step(move, "move", ref, "in_progress");
-    await step(move, "move", ref, "todo");
-    if (action.type === "approve") {
-      await closeReviewCard(
-        action,
-        `Loop closed this review card because landing ${ref} conflicted; the card is back ` +
-          "for a merge-resolution round.",
-      );
-    }
+    await step(comment, "comment", ref, {
+      kind: "change",
+      body:
+        `${where} conflicted and the merge was aborted; nothing landed. The delivery's ` +
+        "APPROVE is kept — the card stays in review.\n\n" +
+        `Conflicting files:\n${list}\n\n` +
+        "The loop is creating a resolution card that merges the integration branch into " +
+        "this lane and resolves the conflicts. The resolution is reviewed as a delta; " +
+        "only that APPROVE retries the landing.",
+    });
   };
 
   /**
@@ -1111,6 +1121,108 @@ export async function runWorkflowTick(deps) {
           break;
         }
 
+        // The planner saw a recorded conflict and created the resolution card.
+        // The pointer and the state are written together; the card's own meta
+        // already carries the brief, so a crash here is recoverable next tick.
+        case "create_resolution": {
+          const created = await step(createCard, "create_resolution", action);
+          const resolutionRef =
+            created?.ref ?? created?.identifier ?? created?.task?.identifier ?? null;
+          if (resolutionRef === null) throw new Error("create_resolution returned no ref");
+          await step(setMeta, "setMeta", action.original_ref, {
+            landing_state: "resolving",
+            landing_resolution_ref: resolutionRef,
+            landing_resolution_tier: action.tier ?? "assignee",
+            landing_resolution_round: String(action.round ?? 1),
+          });
+          break;
+        }
+
+        // The delta review approved the resolution. Record it, close both helper
+        // cards, and let the next pass re-emit the original's approve; the
+        // original itself never moved.
+        case "landing_resolved": {
+          await step(setMeta, "setMeta", action.original_ref, {
+            landing_state: "resolved",
+            landing_delta_verdict: "approve",
+            landing_delta_review: action.review_ref ?? "",
+          });
+          const resolutionTerminal =
+            action.resolution_status === "done" || action.resolution_status === "canceled";
+          if (
+            typeof action.resolution_ref === "string" &&
+            action.resolution_ref !== "" &&
+            !resolutionTerminal
+          ) {
+            await step(comment, "comment", action.resolution_ref, {
+              kind: "note",
+              body:
+                `Delta review ${action.review_ref} approved this resolution; the original's ` +
+                "landing retries.",
+            });
+            await step(move, "move", action.resolution_ref, "done");
+          }
+          await closeReviewCard(
+            action,
+            `Loop closed this delta review after approving the landing resolution of ${action.original_ref}.`,
+          );
+          break;
+        }
+
+        // The delta review rejected the resolution; only the resolution card
+        // reworks. The original's round, verdict and review card never move.
+        case "landing_resolution_rework": {
+          await step(setMeta, "setMeta", action.resolution_ref, {
+            rework_round: String(Number(action.resolution_round ?? 1) + 1),
+            landing_resolution_rejects: String(action.rejects ?? 1),
+          });
+          await step(comment, "comment", action.resolution_ref, {
+            kind: "change",
+            body:
+              `Delta review ${action.review_ref} rejected this resolution.\n\n` +
+              (typeof action.findings === "string" && action.findings !== ""
+                ? action.findings
+                : "(the reviewer recorded no findings)"),
+          });
+          await step(move, "move", action.resolution_ref, "in_progress");
+          await step(move, "move", action.resolution_ref, "todo");
+          await closeReviewCard(
+            action,
+            `Loop closed this delta review after reopening the resolution for ${action.original_ref}.`,
+          );
+          break;
+        }
+
+        // The assignee tier spent its bound: one more rework in the Worker role.
+        // Assigning by role is the board operation that exists; the Worker's
+        // ordinary claim is the fallback that keeps the conflict out of a
+        // human's queue until the second bound is spent.
+        case "landing_resolution_escalate": {
+          await step(setMeta, "setMeta", action.resolution_ref, {
+            rework_round: String(Number(action.resolution_round ?? 1) + 1),
+            landing_resolution_rejects: "0",
+            landing_resolution_tier: "worker",
+          });
+          await step(assignCard, "assign", action.resolution_ref, action.assignee ?? "worker");
+          await step(comment, "comment", action.resolution_ref, {
+            kind: "change",
+            body:
+              `Delta review ${action.review_ref} rejected this resolution; the assignee's ` +
+              "rework bound is spent. The card is reassigned to the Worker role.\n\n" +
+              (typeof action.findings === "string" && action.findings !== ""
+                ? action.findings
+                : "(the reviewer recorded no findings)"),
+          });
+          await step(move, "move", action.resolution_ref, "in_progress");
+          await step(move, "move", action.resolution_ref, "todo");
+          await closeReviewCard(
+            action,
+            `Loop closed this delta review after escalating the resolution of ` +
+              `${action.original_ref} to the Worker role.`,
+          );
+          break;
+        }
+
         case "hold_card": {
           // The board decided; the loop parks the card. Meta first (the hold
           // epoch and the crash marker), then the question, then the move, then
@@ -1133,6 +1245,18 @@ export async function runWorkflowTick(deps) {
           await step(move, "move", action.original_ref, "blocked", {
             blockedReason: action.blocked_reason ?? "decision",
           });
+          // A landing-resolution hold disposes of the helper card too: leaving
+          // it in `in_review` would show a card no one can act on beside the
+          // original the human now owns.
+          if (typeof action.resolution_ref === "string" && action.resolution_ref !== "") {
+            await step(comment, "comment", action.resolution_ref, {
+              kind: "note",
+              body:
+                `Loop canceled this resolution card; ${action.original_ref} is parked for a ` +
+                "human, who resolves the conflict in the lane.",
+            });
+            await step(move, "move", action.resolution_ref, "canceled");
+          }
           if (
             action.close_review === true &&
             typeof action.review_ref === "string" &&
@@ -1219,12 +1343,12 @@ export async function runWorkflowTick(deps) {
           dedupKey: key,
         };
         try {
-          await routeLandingConflict(action, err);
+          await recordLandingConflict(action, err);
         } catch (routeErr) {
           failed += 1;
           log(
             `workflow: ${action.type} landing conflicted for ${ref} (${err.message}), and the ` +
-              `reopen failed (${routeErr.message}) — the next pass retries`,
+              `conflict state could not be recorded (${routeErr.message}) — the next pass retries`,
             { level: "error" },
           );
           notifyBatch([{ ...alert, route_error: routeErr.message }]);
@@ -1232,8 +1356,8 @@ export async function runWorkflowTick(deps) {
         }
         blocked += 1;
         log(
-          `workflow: ${action.type} landing conflicted for ${ref} (${err.message}) — reopened ` +
-            "for a merge-resolution round",
+          `workflow: ${action.type} landing conflicted for ${ref} (${err.message}) — the ` +
+            "verdict is kept; a resolution card will follow",
           { level: "warn" },
         );
         notifyBatch([alert]);
@@ -1393,6 +1517,12 @@ const WORKFLOW_NOTIFY_TYPES = new Set([
   // Same reason: a held dirty landing notifies directly from the failed-action
   // catch once the retry becomes a hold.
   "landing_blocked",
+  // The resolution ladder's dead ends: a missing reviewer, a reviewer that is
+  // also the resolver, a resolution card that vanished. Each needs a human or
+  // an operator config change, so each is notified once per state.
+  "landing_review_unconfigured",
+  "landing_review_not_independent",
+  "landing_resolution_missing",
 ]);
 
 function describeWorkflowAlert(alert) {
@@ -1404,6 +1534,14 @@ function describeWorkflowAction(action) {
   switch (action.type) {
     case "create_review":
       return `create review ${action.idem} for ${action.original_ref}`;
+    case "create_resolution":
+      return `create resolution ${action.idem} for ${action.original_ref} (${action.tier})`;
+    case "landing_resolved":
+      return `apply the resolution APPROVE to ${action.original_ref} (round ${action.round})`;
+    case "landing_resolution_rework":
+      return `rework the resolution of ${action.original_ref} (reject ${action.rejects})`;
+    case "landing_resolution_escalate":
+      return `escalate the resolution of ${action.original_ref} to ${action.assignee}`;
     case "auto_accept":
       return `auto-accept ${action.original_ref} (round ${action.round})`;
     case "approve":
