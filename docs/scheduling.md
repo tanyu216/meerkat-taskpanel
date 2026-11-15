@@ -1118,8 +1118,9 @@ the container; with it, the container stays `in_progress` and names the child bl
   cost gate is unchanged. A dedicated reviewer is scanned for review cards only and never claims the
   public pool; a reviewer that is also a worker keeps the ordinary lane.
 - **Bounded.** At most `--workflow-max-actions` (default 20) writes per pass. The decision
-  snapshot is **complete by construction**: it reads live cards, live reviews and live-epic
-  children, never the historical archive, so board size cannot truncate the plan. A capped
+  snapshot is **complete by construction**: it reads live cards, live reviews, a live
+  original's resolution cards and live-epic children, never the historical archive, so board
+  size cannot truncate the plan. A capped
   read would make "no open review for this round" unprovable and skip every dispatch and
   auto-accept. Lane reads keep `--board-limit` (default 500) as their cost bound. When the
   combined outcome+dispatch slice drops work, the plan carries one `actions_capped` (cap /
