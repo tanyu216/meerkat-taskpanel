@@ -19,6 +19,13 @@
  * (never claimable), or a todo with no open blocker of its own — is the root the
  * operator has to act on. Direct blockers alone would name the middle of the
  * chain (QT-0025 is held by QT-0022/0023, which are held by QT-0020/0021).
+ *
+ * The edge names its source by row id only, and the caller's snapshot is the
+ * doctor's **active** read — so a finished predecessor is normally absent from
+ * it. The walk therefore resolves an unseen source with one `issue get <id>`
+ * (memoized, inside {@link DISPATCH_EXPLAIN_MAX_READS}); without that read the
+ * `done` branch was dead and every finished blocker looked like an unknown open
+ * root. A source that cannot be read stays unknown, the conservative direction.
  */
 
 import { DEFAULT_BOARD_LIMIT } from "../foundation/constants.mjs";
@@ -27,7 +34,9 @@ import { candidateArgs } from "../foundation/scheduling.mjs";
 import { runCli } from "./runtime.mjs";
 
 /**
- * The most `relation list` reads one explanation makes.
+ * The most board reads one explanation makes — the `relation list` read per
+ * walked card plus the `issue get` read per blocker source the snapshot does not
+ * carry.
  *
  * Only the zero-candidate path walks the graph, but a board with hundreds of
  * blocked `todo` cards would otherwise spawn one `taskctl` per card before the
@@ -158,20 +167,36 @@ export function explainDispatch(input = {}) {
     return { ...base, checked: true, candidates: 0 };
   }
 
-  const byId = new Map(tasks.map((task) => [String(task?.id ?? ""), task]));
+  // The active snapshot only. A blocker source it does not carry (the usual
+  // case for a finished predecessor) is resolved by id below, never guessed.
+  const byId = new Map(
+    tasks
+      .filter((task) => String(task?.id ?? "") !== "")
+      .map((task) => [String(task.id), task]),
+  );
   const relations = new Map();
+  /** Blocker sources resolved outside the snapshot; `null` = unknown. */
+  const sources = new Map();
   let reads = 0;
   let truncated = false;
+
+  /** Spend one bounded board read; `false` when the budget is gone. */
+  const spendRead = () => {
+    if (reads >= DISPATCH_EXPLAIN_MAX_READS) {
+      truncated = true;
+      return false;
+    }
+    reads += 1;
+    return true;
+  };
 
   /** One `relation list` read, memoized; `null` when it could not be read. */
   const blockedBy = (ref) => {
     if (relations.has(ref)) return relations.get(ref);
-    if (reads >= DISPATCH_EXPLAIN_MAX_READS) {
-      truncated = true;
+    if (!spendRead()) {
       relations.set(ref, null);
       return null;
     }
-    reads += 1;
     const result = read(["relation", "list", ref]);
     if (!result.ok) {
       errors.push(`dispatch: relation ${ref}: ${result.error}`);
@@ -183,9 +208,34 @@ export function explainDispatch(input = {}) {
     return edges;
   };
 
+  /**
+   * The card one `blocks` edge points at.
+   *
+   * The edge carries the source's row id, and the snapshot is the active read —
+   * so a `done` predecessor is not in it. Ask the board for exactly that card
+   * once; an unreadable or missing source stays `null` (unknown ⇒ open), which
+   * is the pre-fix conservative answer, never a silent "closed".
+   */
   const sourceOf = (edge) => {
     const id = String(edge?.source ?? "");
-    return byId.get(id) ?? null;
+    if (id === "") return null;
+    if (byId.has(id)) return byId.get(id);
+    if (sources.has(id)) return sources.get(id);
+    if (!spendRead()) {
+      sources.set(id, null);
+      return null;
+    }
+    const result = read(["issue", "get", id]);
+    if (!result.ok) {
+      errors.push(`dispatch: source ${id}: ${result.error}`);
+      sources.set(id, null);
+      return null;
+    }
+    const task = result.data?.task;
+    const resolved = task !== null && typeof task === "object" ? task : null;
+    sources.set(id, resolved);
+    if (resolved !== null) byId.set(id, resolved);
+    return resolved;
   };
 
   /** The root cards a still-open dependency chain ends at. */

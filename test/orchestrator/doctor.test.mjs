@@ -75,7 +75,7 @@ const TASKS = [
  * scoped `total` / `active_total` / `counts` beside the page. Every other
  * command gets an empty payload, which is what the doctor treats as "nothing".
  */
-function sentinel(dir, { fail = false, tasks = TASKS } = {}) {
+function sentinel(dir, { fail = false, failCounts = false, tasks = TASKS } = {}) {
   const record = join(dir, "calls.jsonl");
   const script = join(dir, "sentinel-cli.mjs");
   writeFileSync(
@@ -106,9 +106,10 @@ function sentinel(dir, { fail = false, tasks = TASKS } = {}) {
       "  data = { tasks: list.slice(0, limit), total: list.length, active_total: list.filter(nonTerminal).length };",
       "  if (argv.includes('--counts')) data.counts = counts;",
       "}",
+      failCounts ? "if (argv.includes('--counts')) data = null;" : "",
       fail
         ? 'process.stdout.write(JSON.stringify({ ok: false, error: { message: "board down" } }));'
-        : 'process.stdout.write(JSON.stringify({ ok: true, data }));',
+        : 'process.stdout.write(JSON.stringify(data === null ? { ok: false, error: { message: "counts down" } } : { ok: true, data }));',
     ].join("\n"),
   );
   return { script, record };
@@ -2253,7 +2254,13 @@ function seedScanRole(dir, skill = "linus", agent = "alice") {
   );
 }
 
-/** A sentinel board: list/candidates/relation-list/report-list, each answering its own shape. */
+/**
+ * A sentinel board: list/candidates/relation-list/report-list/get, each answering
+ * its own shape. `issue list` is the **real** read: `--active`, `--identifier`,
+ * `--counts` and `total`/`active_total` behave as the route does, so a caller
+ * that stops asking for the whole board is tested against the board it would
+ * really see. `issue get` answers either id or identifier.
+ */
 function sentinelApi(dir, { tasks, candidates = [], relations = {}, reports = {} } = {}) {
   const record = join(dir, "api-calls.jsonl");
   const script = join(dir, "sentinel-api.mjs");
@@ -2264,19 +2271,46 @@ function sentinelApi(dir, { tasks, candidates = [], relations = {}, reports = {}
       "const argv = process.argv.slice(2);",
       "if (process.env.TP_CALLS) appendFileSync(process.env.TP_CALLS, `${JSON.stringify(argv)}\\n`);",
       "const has = (command, verb) => argv.includes(command) && argv.includes(verb);",
+      "const flagsOf = (name) => {",
+      "  const out = [];",
+      "  for (let i = 0; i < argv.length; i += 1) {",
+      "    if (argv[i] === name && i + 1 < argv.length) out.push(argv[i + 1]);",
+      "  }",
+      "  return out;",
+      "};",
+      "const nonTerminal = (task) => !['done', 'canceled'].includes(String(task.status ?? ''));",
       `const tasks = ${JSON.stringify(tasks)};`,
       `const candidates = ${JSON.stringify(candidates)};`,
       `const relations = ${JSON.stringify(relations)};`,
       `const reports = ${JSON.stringify(reports)};`,
-      "let data = { tasks };",
+      "let data = {};",
       "if (has('issue', 'candidates')) {",
       "  data = { candidates };",
+      "} else if (has('issue', 'get')) {",
+      "  const at = argv.indexOf('get');",
+      "  const ref = argv[at + 1];",
+      "  data = { task: tasks.find((task) => task.id === ref || task.identifier === ref) ?? null };",
       "} else if (has('relation', 'list')) {",
       "  const at = argv.indexOf('relation');",
       "  data = { task_id: null, relations: [], blocked_by: relations[argv[at + 2]] ?? [] };",
       "} else if (has('report', 'list')) {",
       "  const at = argv.indexOf('report');",
       "  data = { ref: argv[at + 2], reports: reports[argv[at + 2]] ?? [] };",
+      "} else {",
+      "  let list = tasks;",
+      "  const ids = flagsOf('--identifier');",
+      "  if (ids.length > 0) list = list.filter((task) => ids.includes(task.identifier));",
+      "  if (argv.includes('--active')) list = list.filter(nonTerminal);",
+      "  const counts = {};",
+      "  for (const task of list) counts[task.status] = (counts[task.status] ?? 0) + 1;",
+      "  const limitAt = argv.indexOf('--limit');",
+      "  const limit = limitAt === -1 ? list.length : Number(argv[limitAt + 1]);",
+      "  data = {",
+      "    tasks: list.slice(0, limit),",
+      "    total: list.length,",
+      "    active_total: list.filter(nonTerminal).length,",
+      "  };",
+      "  if (argv.includes('--counts')) data.counts = counts;",
       "}",
       'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
     ].join("\n"),
@@ -2365,6 +2399,11 @@ describe("taskctl doctor — dispatchability and the review watchdog", () => {
       false,
       "a done blocker does not hold a card",
     );
+    assert.equal(
+      report.dispatch.roots.some((row) => row.ref === null || row.id === "id-899"),
+      false,
+      "a done predecessor outside the active snapshot is closed, not an unknown root",
+    );
 
     assert.ok(
       report.attention_reasons.includes("dispatch: 0 of 4 todo card(s)"),
@@ -2376,6 +2415,14 @@ describe("taskctl doctor — dispatchability and the review watchdog", () => {
     assert.match(out, /held by 2 root card\(s\)/);
 
     const calls = readFileSync(record, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    assert.ok(
+      calls.some((args) => args.includes("issue") && args.includes("list") && args.includes("--active")),
+      "the judgement reads the active scope, so the fixture cannot hand it the terminal half",
+    );
+    const gets = calls.filter(
+      (args) => args.includes("issue") && args.includes("get") && args.includes("id-899"),
+    );
+    assert.ok(gets.length > 0, "the unseen blocker source is read by id, not guessed closed");
     const writes = calls.filter((args) => /\b(move|claim|deliver|add|update|create)\b/.test(args.join(" ")));
     assert.deepEqual(writes, [], "the explanation is read-only");
   });
@@ -2592,6 +2639,33 @@ describe("taskctl doctor — the board read is scoped", () => {
       ),
       "the reason names the gap and the lever, not just a page cap",
     );
+  });
+
+  it("keeps a real denominator when the aggregate read fails", () => {
+    const dir = tempDir();
+    const tasks = Array.from({ length: 4 }, (_, index) => ({
+      identifier: `T-F${index}`,
+      title: `card ${index}`,
+      status: "todo",
+    }));
+    const { script } = sentinel(dir, { tasks, failCounts: true });
+    seedState(dir);
+
+    const report = doctorReport(optsFor(dir, script, ["--board-limit", "3"]), { HOME: dir }, deps());
+
+    assert.equal(report.board.truncated, true);
+    assert.equal(
+      report.board.active_total,
+      4,
+      "the active read's total is the denominator when the aggregate is unreadable",
+    );
+    assert.ok(
+      report.attention_reasons.some((reason) =>
+        /^board: active read truncated \(3 of 4 card\(s\)/.test(reason),
+      ),
+      "never '3 of 0': the failed aggregate does not erase the read's own total",
+    );
+    assert.ok(report.errors.some((error) => error.includes("counts unreadable")));
   });
 
   it("drops local loop rows for a finished card a local file names, in one batched read", () => {

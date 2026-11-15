@@ -682,6 +682,10 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       tasks = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
       board.read = tasks.length;
       board.truncated = read.truncated === true;
+      // The active read's own `total` is exactly what the aggregate read calls
+      // `active_total`. Keeping it means a failed aggregate still prints a real
+      // denominator ("3 of 4"), never "3 of 0"; a successful one overwrites it.
+      board.active_total = Number.isFinite(read.total) ? read.total : tasks.length;
     }
   } catch (error) {
     board.error = error.message;
@@ -693,7 +697,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       const summary = readBoardCounts(boardReadOpts, () => {});
       if (summary.ok) {
         board.total = summary.total ?? tasks.length;
-        board.active_total = summary.active_total ?? tasks.length;
+        board.active_total = summary.active_total ?? board.active_total;
         board.counts = summary.counts;
       } else {
         board.counts_error = summary.error;

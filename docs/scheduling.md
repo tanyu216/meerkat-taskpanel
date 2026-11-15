@@ -216,10 +216,12 @@ A third list, `blocked_acceptance`, names the cards carrying `meta.accepted_by` 
 bump of the routed reopen otherwise turns invisible. A `dispatch` section answers
 `poll: 0 action(s)`: it performs the poll's own candidate read per scan role, and only when
 that is zero with `todo` cards present does it follow open dependency edges to the root cards
-holding them, each named with its status (the walk is bounded, and `truncated` says so). A
-`review_unapplied` list names `in_review` review cards that carry a report for their own
-delivery round past 15 minutes — a verdict delivered but never applied or re-dispatched, a
-state no other line showed. A fourth section, `looping`, names the
+holding them, each named with its status (the walk is bounded, and `truncated` says so; an
+edge's source that the active snapshot no longer carries — a finished predecessor — is read
+by id inside the same bound, so a `done` blocker closes the edge instead of reading as an
+unknown root). A `review_unapplied` list names `in_review` review cards that carry a report
+for their own delivery round past 15 minutes — a verdict delivered but never applied or
+re-dispatched, a state no other line showed. A fourth section, `looping`, names the
 cards that keep going round the same loop, from the snapshot and the rows already read:
 **rework rounds** (`delivery_round >= 4`, i.e. the work came back three times),
 **review reopens** (a review card at the workflow's re-dispatch bound — `meta.review_retry >= 2`
