@@ -69,7 +69,13 @@ const TASKS = [
   { identifier: "T-300", title: "Queued", status: "todo" },
 ];
 
-function sentinel(dir, { fail = false, tasks = TASKS } = {}) {
+/**
+ * A sentinel board that answers the list filters the route answers:
+ * `--active`, `--counts`, `--identifier`, `--status` and `--meta k=v`, with the
+ * scoped `total` / `active_total` / `counts` beside the page. Every other
+ * command gets an empty payload, which is what the doctor treats as "nothing".
+ */
+function sentinel(dir, { fail = false, failCounts = false, tasks = TASKS } = {}) {
   const record = join(dir, "calls.jsonl");
   const script = join(dir, "sentinel-cli.mjs");
   writeFileSync(
@@ -77,9 +83,33 @@ function sentinel(dir, { fail = false, tasks = TASKS } = {}) {
     [
       'import { appendFileSync } from "node:fs";',
       "if (process.env.TP_CALLS) appendFileSync(process.env.TP_CALLS, `${JSON.stringify(process.argv.slice(2))}\\n`);",
+      "const argv = process.argv.slice(2);",
+      `const tasks = ${JSON.stringify(tasks)};`,
+      "const nonTerminal = (task) => !['done', 'canceled'].includes(String(task.status ?? ''));",
+      "const flagsOf = (name) => { const out = []; for (let i = 0; i < argv.length; i += 1) { if (argv[i] === name && i + 1 < argv.length) out.push(argv[i + 1]); } return out; };",
+      "let data = { tasks: [] };",
+      "if (argv.includes('issue') && argv.includes('list')) {",
+      "  let list = tasks;",
+      "  const ids = flagsOf('--identifier');",
+      "  if (ids.length > 0) list = list.filter((task) => ids.includes(task.identifier));",
+      "  if (argv.includes('--active')) list = list.filter(nonTerminal);",
+      "  const statuses = flagsOf('--status');",
+      "  if (statuses.length > 0) list = list.filter((task) => statuses.includes(task.status));",
+      "  for (const pair of flagsOf('--meta')) {",
+      "    const [key, value] = String(pair).split('=');",
+      "    list = list.filter((task) => String(task.meta?.[key] ?? '') === value);",
+      "  }",
+      "  const counts = {};",
+      "  for (const task of list) counts[task.status] = (counts[task.status] ?? 0) + 1;",
+      "  const limitAt = argv.indexOf('--limit');",
+      "  const limit = limitAt === -1 ? list.length : Number(argv[limitAt + 1]);",
+      "  data = { tasks: list.slice(0, limit), total: list.length, active_total: list.filter(nonTerminal).length };",
+      "  if (argv.includes('--counts')) data.counts = counts;",
+      "}",
+      failCounts ? "if (argv.includes('--counts')) data = null;" : "",
       fail
         ? 'process.stdout.write(JSON.stringify({ ok: false, error: { message: "board down" } }));'
-        : `process.stdout.write(JSON.stringify({ ok: true, data: { tasks: ${JSON.stringify(tasks)} } }));`,
+        : 'process.stdout.write(JSON.stringify(data === null ? { ok: false, error: { message: "counts down" } } : { ok: true, data }));',
     ].join("\n"),
   );
   return { script, record };
@@ -631,7 +661,15 @@ describe("taskctl doctor — the report", () => {
         { identifier: "T-504", title: "Delivery round still out", status: "done", project_id: "proj" },
       ],
     });
-    seedState(dir);
+    // The unlanded check reads only the terminal cards a local file names — the
+    // board read is the active scope. The queue's own rows are that naming.
+    seedState(dir, {
+      cards: [
+        { status: "pending" },
+        { status: "done", card: "T-500" },
+        { status: "done", card: "T-504" },
+      ],
+    });
 
     const opts = optsFor(dir, script);
     opts.projectsJson = join(dir, "projects.json");
@@ -704,7 +742,9 @@ describe("taskctl doctor — the report", () => {
     const { script } = sentinel(dir, {
       tasks: [{ identifier: "T-505", title: "Fix the rail", status: "done", project_id: "proj" }],
     });
-    seedState(dir);
+    // Never registered in `workspaces.json`, but the queue row names the card,
+    // so the unlanded judge still finds its lane by the slugged branch.
+    seedState(dir, { cards: [{ status: "done", card: "T-505" }] });
     const opts = optsFor(dir, script);
     opts.projectsJson = join(dir, "projects.json");
     writeJson(opts.projectsJson, { projects: [{ project: "proj", local_path: projectDir }] });
@@ -852,7 +892,13 @@ describe("taskctl doctor — the report", () => {
         },
       ],
     });
-    seedState(dir);
+    // The unlanded check sees the terminal cards the loop's own queue names.
+    seedState(dir, {
+      cards: [
+        { status: "done", card: "T-710" },
+        { status: "done", card: "T-711" },
+      ],
+    });
 
     const opts = optsFor(dir, script);
     opts.projectsJson = join(dir, "projects.json");
@@ -915,7 +961,13 @@ describe("taskctl doctor — the report", () => {
         },
       ],
     });
-    seedState(dir);
+    // The unlanded check sees the terminal cards the loop's own queue names.
+    seedState(dir, {
+      cards: [
+        { status: "done", card: "T-712" },
+        { status: "done", card: "T-713" },
+      ],
+    });
 
     const opts = optsFor(dir, script);
     opts.projectsJson = join(dir, "projects.json");
@@ -1040,7 +1092,8 @@ describe("taskctl doctor — the report", () => {
     const { script } = sentinel(dir, {
       tasks: [{ identifier: "T-600", title: "Elsewhere", status: "done", project_id: "missing" }],
     });
-    seedState(dir);
+    // The unlanded check sees the terminal cards the loop's own queue names.
+    seedState(dir, { cards: [{ status: "done", card: "T-600" }] });
 
     const opts = optsFor(dir, script);
     opts.projectsJson = join(dir, "projects.json");
@@ -2201,7 +2254,13 @@ function seedScanRole(dir, skill = "linus", agent = "alice") {
   );
 }
 
-/** A sentinel board: list/candidates/relation-list/report-list, each answering its own shape. */
+/**
+ * A sentinel board: list/candidates/relation-list/report-list/get, each answering
+ * its own shape. `issue list` is the **real** read: `--active`, `--identifier`,
+ * `--counts` and `total`/`active_total` behave as the route does, so a caller
+ * that stops asking for the whole board is tested against the board it would
+ * really see. `issue get` answers either id or identifier.
+ */
 function sentinelApi(dir, { tasks, candidates = [], relations = {}, reports = {} } = {}) {
   const record = join(dir, "api-calls.jsonl");
   const script = join(dir, "sentinel-api.mjs");
@@ -2212,19 +2271,46 @@ function sentinelApi(dir, { tasks, candidates = [], relations = {}, reports = {}
       "const argv = process.argv.slice(2);",
       "if (process.env.TP_CALLS) appendFileSync(process.env.TP_CALLS, `${JSON.stringify(argv)}\\n`);",
       "const has = (command, verb) => argv.includes(command) && argv.includes(verb);",
+      "const flagsOf = (name) => {",
+      "  const out = [];",
+      "  for (let i = 0; i < argv.length; i += 1) {",
+      "    if (argv[i] === name && i + 1 < argv.length) out.push(argv[i + 1]);",
+      "  }",
+      "  return out;",
+      "};",
+      "const nonTerminal = (task) => !['done', 'canceled'].includes(String(task.status ?? ''));",
       `const tasks = ${JSON.stringify(tasks)};`,
       `const candidates = ${JSON.stringify(candidates)};`,
       `const relations = ${JSON.stringify(relations)};`,
       `const reports = ${JSON.stringify(reports)};`,
-      "let data = { tasks };",
+      "let data = {};",
       "if (has('issue', 'candidates')) {",
       "  data = { candidates };",
+      "} else if (has('issue', 'get')) {",
+      "  const at = argv.indexOf('get');",
+      "  const ref = argv[at + 1];",
+      "  data = { task: tasks.find((task) => task.id === ref || task.identifier === ref) ?? null };",
       "} else if (has('relation', 'list')) {",
       "  const at = argv.indexOf('relation');",
       "  data = { task_id: null, relations: [], blocked_by: relations[argv[at + 2]] ?? [] };",
       "} else if (has('report', 'list')) {",
       "  const at = argv.indexOf('report');",
       "  data = { ref: argv[at + 2], reports: reports[argv[at + 2]] ?? [] };",
+      "} else {",
+      "  let list = tasks;",
+      "  const ids = flagsOf('--identifier');",
+      "  if (ids.length > 0) list = list.filter((task) => ids.includes(task.identifier));",
+      "  if (argv.includes('--active')) list = list.filter(nonTerminal);",
+      "  const counts = {};",
+      "  for (const task of list) counts[task.status] = (counts[task.status] ?? 0) + 1;",
+      "  const limitAt = argv.indexOf('--limit');",
+      "  const limit = limitAt === -1 ? list.length : Number(argv[limitAt + 1]);",
+      "  data = {",
+      "    tasks: list.slice(0, limit),",
+      "    total: list.length,",
+      "    active_total: list.filter(nonTerminal).length,",
+      "  };",
+      "  if (argv.includes('--counts')) data.counts = counts;",
       "}",
       'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
     ].join("\n"),
@@ -2313,6 +2399,11 @@ describe("taskctl doctor — dispatchability and the review watchdog", () => {
       false,
       "a done blocker does not hold a card",
     );
+    assert.equal(
+      report.dispatch.roots.some((row) => row.ref === null || row.id === "id-899"),
+      false,
+      "a done predecessor outside the active snapshot is closed, not an unknown root",
+    );
 
     assert.ok(
       report.attention_reasons.includes("dispatch: 0 of 4 todo card(s)"),
@@ -2324,6 +2415,14 @@ describe("taskctl doctor — dispatchability and the review watchdog", () => {
     assert.match(out, /held by 2 root card\(s\)/);
 
     const calls = readFileSync(record, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    assert.ok(
+      calls.some((args) => args.includes("issue") && args.includes("list") && args.includes("--active")),
+      "the judgement reads the active scope, so the fixture cannot hand it the terminal half",
+    );
+    const gets = calls.filter(
+      (args) => args.includes("issue") && args.includes("get") && args.includes("id-899"),
+    );
+    assert.ok(gets.length > 0, "the unseen blocker source is read by id, not guessed closed");
     const writes = calls.filter((args) => /\b(move|claim|deliver|add|update|create)\b/.test(args.join(" ")));
     assert.deepEqual(writes, [], "the explanation is read-only");
   });
@@ -2444,5 +2543,166 @@ describe("taskctl doctor — dispatchability and the review watchdog", () => {
     assert.ok(report.attention_reasons.includes("review_unapplied: 1"));
     assert.match(out, /unapplied\s+1 review card/);
     assert.match(out, /R-1\s+in_review\s+round 1/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// TP-0212 — the board read is scoped: aggregates for the summary, the active
+// set for the judgements, and one batched read of the refs local files name.
+// ---------------------------------------------------------------------------
+
+describe("taskctl doctor — the board read is scoped", () => {
+  /** 520 terminal cards, past the retired 500-card page cap. */
+  const BIG_BOARD = [
+    ...Array.from({ length: 520 }, (_, index) => ({
+      identifier: `T-D${String(index).padStart(3, "0")}`,
+      title: `finished ${index}`,
+      status: "done",
+      project_id: "P",
+    })),
+    { identifier: "T-A1", title: "active todo", status: "todo", project_id: "P" },
+    {
+      identifier: "T-A2",
+      title: "active claim",
+      status: "in_progress",
+      heartbeat_at: at(5 * MIN),
+      project_id: "P",
+    },
+    {
+      identifier: "T-A3",
+      title: "active review",
+      status: "in_review",
+      status_changed_at: at(5 * MIN),
+      project_id: "P",
+    },
+  ];
+
+  it("reports the board's real size and per-status counts from the aggregate", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: BIG_BOARD });
+    seedState(dir);
+    writeLog(dir, 2);
+
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+
+    assert.equal(report.board.total, 523, "the whole board, not the page of rows the doctor read");
+    assert.equal(report.board.active_total, 3);
+    assert.deepEqual(report.board.counts, {
+      done: 520,
+      todo: 1,
+      in_progress: 1,
+      in_review: 1,
+    });
+    assert.equal(report.board.truncated, false, "the terminal half never fills the active page");
+    assert.equal(report.dispatch.todo, 1, "dispatch is judged over the active scope only");
+    assert.equal(report.stuck_cards.total, 0, "a fresh heartbeat is not stuck");
+    assert.deepEqual(report.errors, []);
+  });
+
+  it("does not call an active page truncated when it is the whole active scope", () => {
+    const dir = tempDir();
+    const tasks = Array.from({ length: 3 }, (_, index) => ({
+      identifier: `T-C${index}`,
+      title: `card ${index}`,
+      status: "todo",
+    }));
+    const { script } = sentinel(dir, { tasks });
+    seedState(dir);
+
+    const report = doctorReport(optsFor(dir, script, ["--board-limit", "3"]), { HOME: dir }, deps());
+
+    assert.equal(report.board.truncated, false, "a page that fills the cap is not a finding");
+    assert.equal(
+      report.attention_reasons.some((reason) => reason.includes("truncated")),
+      false,
+    );
+  });
+
+  it("makes a genuinely truncated active read actionable", () => {
+    const dir = tempDir();
+    const tasks = Array.from({ length: 4 }, (_, index) => ({
+      identifier: `T-T${index}`,
+      title: `card ${index}`,
+      status: "todo",
+    }));
+    const { script } = sentinel(dir, { tasks });
+    seedState(dir);
+
+    const report = doctorReport(optsFor(dir, script, ["--board-limit", "3"]), { HOME: dir }, deps());
+
+    assert.equal(report.board.truncated, true);
+    assert.equal(report.board.read, 3);
+    assert.equal(report.board.active_total, 4);
+    assert.ok(
+      report.attention_reasons.some((reason) =>
+        /^board: active read truncated \(3 of 4 card\(s\)/.test(reason),
+      ),
+      "the reason names the gap and the lever, not just a page cap",
+    );
+  });
+
+  it("keeps a real denominator when the aggregate read fails", () => {
+    const dir = tempDir();
+    const tasks = Array.from({ length: 4 }, (_, index) => ({
+      identifier: `T-F${index}`,
+      title: `card ${index}`,
+      status: "todo",
+    }));
+    const { script } = sentinel(dir, { tasks, failCounts: true });
+    seedState(dir);
+
+    const report = doctorReport(optsFor(dir, script, ["--board-limit", "3"]), { HOME: dir }, deps());
+
+    assert.equal(report.board.truncated, true);
+    assert.equal(
+      report.board.active_total,
+      4,
+      "the active read's total is the denominator when the aggregate is unreadable",
+    );
+    assert.ok(
+      report.attention_reasons.some((reason) =>
+        /^board: active read truncated \(3 of 4 card\(s\)/.test(reason),
+      ),
+      "never '3 of 0': the failed aggregate does not erase the read's own total",
+    );
+    assert.ok(report.errors.some((error) => error.includes("counts unreadable")));
+  });
+
+  it("drops local loop rows for a finished card a local file names, in one batched read", () => {
+    const dir = tempDir();
+    const { script, record } = sentinel(dir, {
+      tasks: [
+        { identifier: "T-1", title: "live", status: "in_progress", heartbeat_at: at(5 * MIN) },
+        { identifier: "T-DONE", title: "finished", status: "done" },
+      ],
+    });
+    seedState(dir, {
+      cards: Array.from({ length: LOOP_DISPATCH_ROWS_MIN }, () => ({
+        card: "T-DONE",
+        status: "done",
+      })),
+    });
+
+    process.env.TP_CALLS = record;
+    let report;
+    try {
+      report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+    } finally {
+      delete process.env.TP_CALLS;
+    }
+
+    assert.deepEqual(report.looping.dispatch_retries, [], "a finished card's rows are history");
+    assert.equal(report.looping.total, 0);
+
+    const calls = readFileSync(record, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const named = calls.filter((args) => args.includes("--identifier"));
+    assert.equal(named.length, 1, "exactly one batched read of the locally named refs");
+    assert.ok(named[0].includes("T-DONE"));
+    for (const args of calls) {
+      assert.equal(args.includes("issue") && args.includes("list"), true, args.join(" "));
+    }
   });
 });

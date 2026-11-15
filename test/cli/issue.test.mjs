@@ -2232,3 +2232,32 @@ describe("cli/issue — the assignee range is the local role catalog", () => {
     });
   });
 });
+
+describe("cli/issue list — the scoped read's totals (TP-0212)", () => {
+  it("forwards total/active_total and the aggregate opt-ins", async () => {
+    await board(async ({ run }) => {
+      const first = createIssue(run, ["--title", "one"]);
+      const second = createIssue(run, ["--title", "two"]);
+      dataOf(run(["issue", "move", first.task.identifier, "canceled", "--json"]));
+
+      const list = dataOf(run(["issue", "list", "--project", "demo", "--limit", "1", "--json"]));
+      assert.equal(list.total, 2, "the route's whole-scoped-set total reaches the caller");
+      assert.equal(list.active_total, 1);
+      assert.equal(list.tasks.length, 1);
+
+      const counts = dataOf(
+        run(["issue", "list", "--project", "demo", "--counts", "--limit", "0", "--json"]),
+      );
+      assert.deepEqual(counts.counts, { canceled: 1, todo: 1 }, "the aggregate, not the page");
+      assert.deepEqual(counts.tasks, []);
+
+      const active = dataOf(run(["issue", "list", "--project", "demo", "--active", "--json"]));
+      assert.deepEqual(active.tasks.map((task) => task.identifier), [second.task.identifier]);
+
+      const named = dataOf(
+        run(["issue", "list", "--identifier", first.task.identifier, "--json"]),
+      );
+      assert.deepEqual(named.tasks.map((task) => task.identifier), [first.task.identifier]);
+    });
+  });
+});

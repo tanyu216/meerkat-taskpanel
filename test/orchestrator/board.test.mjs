@@ -13,14 +13,17 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import {
   boardRefusal,
+  collectLocalBoardRefs,
   readBoard,
+  readBoardCounts,
+  readBoardRefs,
   readHandoffTriage,
   readUnownedTodos,
 } from "../../src/orchestrator/board.mjs";
@@ -42,12 +45,18 @@ const noopLog = () => {};
  * A stand-in `taskctl` that records what it was called with and answers the
  * read with `tasks` (or with a failure envelope).
  */
-function sentinel(dir, { tasks = [], fail = false } = {}) {
+function sentinel(dir, { tasks = [], total, activeTotal, counts, fail = false } = {}) {
   const record = join(dir, "record.json");
   const script = join(dir, "sentinel-cli.mjs");
+  const data = {
+    tasks,
+    ...(total === undefined ? {} : { total }),
+    ...(activeTotal === undefined ? {} : { active_total: activeTotal }),
+    ...(counts === undefined ? {} : { counts }),
+  };
   const answer = fail
     ? 'process.stdout.write(JSON.stringify({ ok: false, error: { message: "board down" } }));'
-    : `process.stdout.write(JSON.stringify({ ok: true, data: { tasks: ${JSON.stringify(tasks)} } }));`;
+    : `process.stdout.write(JSON.stringify({ ok: true, data: ${JSON.stringify(data)} }));`;
   writeFileSync(
     script,
     [
@@ -77,13 +86,15 @@ function optsFor(script, overrides = {}) {
 }
 
 describe("loop/readBoard — one read, and the shape callers rely on", () => {
-  it("returns the tasks and reads the whole board in one call", () => {
+  it("returns the tasks and reads the active scope in one call", () => {
     const dir = tempDir();
     const { script, record } = sentinel(dir, {
       tasks: [
         { identifier: "T-1", status: "in_progress" },
         { identifier: "T-2", status: "in_review" },
       ],
+      total: 2,
+      activeTotal: 2,
     });
 
     const result = readBoard(optsFor(script), noopLog);
@@ -97,24 +108,44 @@ describe("loop/readBoard — one read, and the shape callers rely on", () => {
     const calls = JSON.parse(readFileSync(record, "utf8")).argv;
     assert.deepEqual(
       calls.slice(calls.indexOf("issue")),
-      ["issue", "list", "--limit", "50"],
-      "one read, no status filter: the caller filters the same snapshot",
+      ["issue", "list", "--active", "--limit", "50"],
+      "one read, the non-terminal scope: no judgement below it can speak about a terminal card",
     );
   });
 
-  it("marks a read that filled the limit as truncated", () => {
+  it("does not call a full page truncated when the board's own total says otherwise", () => {
     const dir = tempDir();
     const { script } = sentinel(dir, {
       tasks: [
         { identifier: "T-1", status: "todo" },
         { identifier: "T-2", status: "todo" },
       ],
+      total: 2,
+      activeTotal: 2,
     });
 
     const result = readBoard(optsFor(script, { boardLimit: 2 }), noopLog);
 
     assert.equal(result.ok, true);
-    assert.equal(result.truncated, true, "a full page may have cut cards off");
+    assert.equal(result.truncated, false, "a page that exactly fills the cap is the whole scope");
+  });
+
+  it("marks the read truncated only when the scope has more cards than the page", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, {
+      tasks: [
+        { identifier: "T-1", status: "todo" },
+        { identifier: "T-2", status: "todo" },
+      ],
+      total: 3,
+      activeTotal: 3,
+    });
+
+    const result = readBoard(optsFor(script, { boardLimit: 2 }), noopLog);
+
+    assert.equal(result.ok, true);
+    assert.equal(result.truncated, true);
+    assert.equal(result.total, 3, "the exact scoped total rides on the result");
   });
 
   it("carries the failure message on the result, not only into the log", () => {
@@ -298,5 +329,132 @@ describe("director lanes — read the wire projection the board actually sends",
     assert.equal(result.rows[0].project_id, "P");
     assert.equal(result.rows[0].round, 2);
     assert.equal(result.truncated, false);
+  });
+});
+
+describe("loop/readBoardCounts — the aggregate read behind the summary", () => {
+  it("asks for the scoped aggregate and no page", () => {
+    const dir = tempDir();
+    const { script, record } = sentinel(dir, {
+      tasks: [],
+      total: 508,
+      activeTotal: 3,
+      counts: { canceled: 505, todo: 3 },
+    });
+
+    const result = readBoardCounts(optsFor(script), noopLog);
+
+    assert.deepEqual(result, {
+      ok: true,
+      total: 508,
+      active_total: 3,
+      counts: { canceled: 505, todo: 3 },
+      error: null,
+    });
+    const calls = JSON.parse(readFileSync(record, "utf8")).argv;
+    assert.deepEqual(
+      calls.slice(calls.indexOf("issue")),
+      ["issue", "list", "--counts", "--limit", "0"],
+      "the aggregate is opt-in and the read carries no rows",
+    );
+  });
+
+  it("carries a failure so the caller can report it", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { fail: true });
+
+    const result = readBoardCounts(optsFor(script), noopLog);
+
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "board down");
+    assert.deepEqual(result.counts, {});
+  });
+});
+
+describe("loop/readBoardRefs — one batched read of locally named cards", () => {
+  it("reads the named refs in a single call, deduped and sorted", () => {
+    const dir = tempDir();
+    const { script, record } = sentinel(dir, {
+      tasks: [
+        { identifier: "T-1", status: "done" },
+        { identifier: "T-2", status: "canceled" },
+      ],
+      total: 2,
+    });
+
+    const result = readBoardRefs(optsFor(script), ["T-2", " T-1 ", "T-2", ""], noopLog);
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.tasks.map((task) => task.identifier), ["T-1", "T-2"]);
+    assert.equal(result.requested, 2);
+    assert.equal(result.capped, false);
+    const calls = JSON.parse(readFileSync(record, "utf8")).argv;
+    assert.deepEqual(calls.slice(calls.indexOf("issue")), [
+      "issue",
+      "list",
+      "--identifier", "T-1",
+      "--identifier", "T-2",
+      "--limit", "2",
+    ]);
+  });
+
+  it("makes no board call when no local file names a card", () => {
+    const dir = tempDir();
+    const { script, record } = sentinel(dir, { tasks: [] });
+
+    const result = readBoardRefs(optsFor(script), [], noopLog);
+
+    assert.deepEqual(result, { ok: true, tasks: [], requested: 0, capped: false, error: null });
+    assert.equal(existsSync(record), false, "nothing to ask, no call");
+  });
+});
+
+describe("loop/collectLocalBoardRefs — the loop's own files name the cards", () => {
+  it("collects the queue, ledger, deferrals, holds, registry and landing conflicts", () => {
+    const dir = tempDir();
+    const writeJson = (name, value) =>
+      writeFileSync(join(dir, name), `${JSON.stringify(value)}\n`);
+    writeJson("cards.queue.json", {
+      version: 1,
+      cards: [
+        { card: "T-Q", status: "pending" },
+        { card: "T-OPEN", status: "processing" },
+        { card: "", status: "failed" },
+      ],
+    });
+    writeJson("subagents.state.json", {
+      version: 1,
+      subagents: [{ card: "T-L", status: "failed" }],
+    });
+    writeJson("deferrals.json", {
+      version: 1,
+      cards: { "T-D": { identifier: "T-D", count: 3 } },
+    });
+    writeJson("landing-holds.json", {
+      version: 1,
+      cards: { "T-H": { identifier: "T-H", count: 3, kind: "dirty" } },
+    });
+    writeJson("workspaces.json", {
+      version: 1,
+      workspaces: [{ identifier: "T-W", round: 1, branch: "lane/T-W" }],
+    });
+    writeJson("workflow-ledger.json", {
+      version: 1,
+      seen: {
+        "landing_conflict|land|T-C|r2": { first_seen: "2026-01-01T00:00:00Z" },
+        "workflow_action_failed|land|T-X": { first_seen: "2026-01-01T00:00:00Z" },
+      },
+    });
+
+    assert.deepEqual(collectLocalBoardRefs(dir, ["T-R", "T-Q"]), [
+      "T-C",
+      "T-D",
+      "T-H",
+      "T-L",
+      "T-OPEN",
+      "T-Q",
+      "T-R",
+      "T-W",
+    ]);
   });
 });

@@ -260,11 +260,11 @@ announces waiting cards only; health stays a one-shot read or an answer to a dir
 | `handoff_unconsumed` | an accepted producer's required handoff has no decision for its round | report; the director creates the proposed card, or the human records that none is needed |
 | `looping` | rework rounds, review reopens, dispatch retries, failed subagents, landing conflicts, and `held` cards the loop already parked | explain the loop; the fix is a decision (reject, cut scope, reassign), not a retry — a held card is released only by an explicit human move; a landing conflict is already back in the worker's hands |
 | `landing_blocked` | `in_review` cards whose acceptance landing is held by a dirty project checkout | name the checkout and the dirty files; never move the card |
-| `unlanded` | a `done` card whose lane branch is not in the project's integration branch (`merge_ref`, else the checkout's current branch) | report it; the fix is a git merge, not a board write |
+| `unlanded` | a locally named `done` card whose lane branch is not in the project's integration branch (`merge_ref`, else the checkout's current branch) | report it; the fix is a git merge, not a board write |
 | `workers` | blocked, stale or missing-worktree worker records | report; do not restart daemons |
 | `queue` | failed dispatch rows | report; the loop retries within its own budget |
 | `waiting.in_review` | delivered cards awaiting acceptance | feed the waiting register |
-| `board.truncated` | the read is a lower bound | say so; do not present it as the whole board |
+| `board.truncated` | the **active** page is short of the board's `active_total` (exact, not a page cap) | say "at least `board.read` of `board.active_total`" and suggest `--board-limit` |
 
 A `blocked` card is a board read: `issue list --status blocked --json` and `issue get <ref>
 --json` give its `blocked_reason`, age and assignee. A `blocked_reason=decision` hold is also a

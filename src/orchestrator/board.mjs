@@ -10,6 +10,7 @@ import { dirname } from "node:path";
 
 import { BOARD_ACTOR_ID, ROUTE_UNASSIGNED_MS, SYSTEM_KIND } from "../foundation/constants.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
+import { statePathsForDir } from "../foundation/loop-state.mjs";
 import { resolveWakeTarget } from "../foundation/project-dir.mjs";
 import { loadRoles } from "../foundation/roles.mjs";
 import { planStrandedTodoAlerts } from "../foundation/scheduling.mjs";
@@ -22,7 +23,11 @@ import {
   pruneSlaLedger,
 } from "../foundation/sla-patrol.mjs";
 
+import { readDeferralLedger } from "./deferrals.mjs";
 import { requestInterrupt } from "./interrupts.mjs";
+import { readLandingHoldLedger } from "./landing-holds.mjs";
+import { readLedger } from "./ledger.mjs";
+import { readCards, readJsonFile } from "./queue.mjs";
 import {
   landingHoldActive,
   landingHoldApplies,
@@ -30,7 +35,13 @@ import {
   recordLandingHold,
 } from "./landing-holds.mjs";
 import { newestQuestion, questionOpen } from "./questions.mjs";
-import { findWorkspace, landWorkspace, laneTip, resolveLane } from "./workspace.mjs";
+import {
+  findWorkspace,
+  landWorkspace,
+  laneTip,
+  readWorkspaceRegistry,
+  resolveLane,
+} from "./workspace.mjs";
 import { notifySlaAlerts, runWorkflowTick, notifyReal } from "./runners.mjs";
 import {
   loadSlaLedger,
@@ -282,6 +293,59 @@ export function readPendingIntake(opts, log, run = runCli) {
 const HANDOFF_TRIAGE_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
+ * The accepted producer cards a required handoff is judged over: `done`
+ * non-archived by default, carrying `meta.stage_handoff=required`.
+ *
+ * This is the scoped terminal read both readers need — the director's triage
+ * lane and the doctor's `handoff_unconsumed` finding. It is not a whole-board
+ * terminal page: the `meta` filter names the only cards the judgement can be
+ * about, so the set is bounded by work that asked for a decision.
+ *
+ * @param {object} opts
+ * @param {(message: string) => void} log
+ * @param {{includeArchived?: boolean}} [options]
+ * @param {Function} [run] the `runCli` seam, injectable for tests
+ * @returns {{ok: boolean, tasks: object[], total: number|null, truncated: boolean, error: string|null, code?: string}}
+ */
+export function readHandoffCards(opts, log, options = {}, run = runCli) {
+  const agent = Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents[0] : null;
+  if (agent === null) {
+    return { ok: false, tasks: [], total: null, truncated: false, error: "no agent configured" };
+  }
+  const read = run(opts, agent, [
+    "issue",
+    "list",
+    "--status",
+    "done",
+    "--meta",
+    "stage_handoff=required",
+    ...(options.includeArchived === true ? ["--include-archived"] : []),
+    "--limit",
+    String(opts.boardLimit),
+  ]);
+  if (!read.ok) {
+    return {
+      ok: false,
+      tasks: [],
+      total: null,
+      truncated: false,
+      error: read.error,
+      ...(read.code ? { code: read.code } : {}),
+    };
+  }
+  const tasks = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
+  const total = Number(read.data?.total);
+  const known = Number.isFinite(total) ? total : null;
+  return {
+    ok: true,
+    tasks,
+    total: known,
+    truncated: known === null ? tasks.length >= Number(opts.boardLimit) : tasks.length < known,
+    error: null,
+  };
+}
+
+/**
  * The triage lane's input: accepted producer cards whose required handoff has
  * no decision for the current delivery round.
  *
@@ -297,24 +361,12 @@ const HANDOFF_TRIAGE_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
  * @returns {{ok: boolean, rows: object[], truncated: boolean, error: string|null}}
  */
 export function readHandoffTriage(opts, log, run = runCli, now = Date.now) {
-  const agent = Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents[0] : null;
-  if (agent === null) return { ok: false, rows: [], truncated: false, error: "no agent configured" };
-  const read = run(opts, agent, [
-    "issue",
-    "list",
-    "--status",
-    "done",
-    "--meta",
-    "stage_handoff=required",
-    "--include-archived",
-    "--limit",
-    String(opts.boardLimit),
-  ]);
+  const read = readHandoffCards(opts, log, { includeArchived: true }, run);
   if (!read.ok) {
     log(`triage lane: issue list failed: ${read.error}`);
     return { ok: false, rows: [], truncated: false, error: read.error };
   }
-  const tasks = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
+  const tasks = read.tasks;
   const rows = [];
   for (const task of tasks) {
     if (textOf(task?.kind) === "epic") continue;
@@ -338,19 +390,33 @@ export function readHandoffTriage(opts, log, run = runCli, now = Date.now) {
       updated_at: textOf(task?.updated_at) ?? textOf(task?.status_changed_at),
     });
   }
-  const truncated = tasks.length >= Number(opts.boardLimit);
+  const truncated = read.truncated;
   if (truncated) log("triage lane: the accepted-card read is capped; the next pass reads again");
   return { ok: true, rows, truncated, error: null };
 }
 
 /**
- * Read the board — the legacy stale-heartbeat patrol's input. The SLA rows come
- * from `sla list` (the board computes them); this one read is what the older
- * per-card heartbeat alert stream (`{type: "stale" | "heartbeat-unreadable", …}`)
- * still uses, and its shape is a published consumer contract.
+ * The active-scope board read — the legacy stale-heartbeat patrol's input.
+ *
+ * The SLA rows come from `sla list` (the board computes them); this one read is
+ * what the older per-card heartbeat alert stream (`{type: "stale" |
+ * "heartbeat-unreadable", …}`) still uses, and its shape is a published
+ * consumer contract.
+ *
+ * `--active` is the non-terminal scope: every judgement below it (heartbeats,
+ * dispatch, review, looping) can only speak about live cards, so reading board
+ * history is work nobody uses. `truncated` is exact — the board forwards the
+ * scoped `total`, so a page that merely fills the cap is not a finding. A board
+ * that does not answer `total` (an older one) keeps the old heuristic.
  */
 export function readBoard(opts, log) {
-  const read = runCli(opts, opts.agents[0], ["issue", "list", "--limit", String(opts.boardLimit)]);
+  const read = runCli(opts, opts.agents[0], [
+    "issue",
+    "list",
+    "--active",
+    "--limit",
+    String(opts.boardLimit),
+  ]);
   if (!read.ok) {
     // A failed read is the patrol's whole signal, so it must not hide at info:
     // an operator looking at the log has to see that the board was unreadable.
@@ -360,7 +426,189 @@ export function readBoard(opts, log) {
     return { ok: false, error: read.error, ...(read.code ? { code: read.code } : {}) };
   }
   const tasks = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
-  return { ...read, truncated: tasks.length >= opts.boardLimit };
+  const total = Number(read.data?.total);
+  const known = Number.isFinite(total) ? total : null;
+  return {
+    ...read,
+    total: known,
+    truncated: known === null ? tasks.length >= opts.boardLimit : tasks.length < known,
+  };
+}
+
+/**
+ * The aggregate-only board read: the whole scoped set's `total`,
+ * `active_total` and per-status `counts`, with no card rows in the payload.
+ *
+ * `--limit 0` is the honest spelling of "I want the aggregate, not a page": the
+ * route computes the totals over the scope before it slices, so an inspection
+ * can report the board's real size instead of the size of the page it happened
+ * to receive.
+ *
+ * @param {object} opts
+ * @param {(message: string, meta?: object) => void} log
+ * @param {Function} [run] the `runCli` seam, injectable for tests
+ * @returns {{ok: boolean, total: number|null, active_total: number|null, counts: Record<string, number>, error: string|null, code?: string}}
+ */
+export function readBoardCounts(opts, log, run = runCli) {
+  const read = run(opts, opts.agents[0], ["issue", "list", "--counts", "--limit", "0"]);
+  if (!read.ok) {
+    log(`board counts: issue list failed: ${read.error}`, { level: "error" });
+    return {
+      ok: false,
+      total: null,
+      active_total: null,
+      counts: {},
+      error: read.error,
+      ...(read.code ? { code: read.code } : {}),
+    };
+  }
+  const total = Number(read.data?.total);
+  const activeTotal = Number(read.data?.active_total);
+  const counts = read.data?.counts;
+  return {
+    ok: true,
+    total: Number.isFinite(total) ? total : null,
+    active_total: Number.isFinite(activeTotal) ? activeTotal : null,
+    counts:
+      counts !== null && typeof counts === "object" && !Array.isArray(counts) ? { ...counts } : {},
+    error: null,
+  };
+}
+
+/**
+ * How many locally named refs one batched read may carry.
+ *
+ * The refs come from files with retention windows (queue 24 h, ledger 7 days),
+ * not from the board, so the list is bounded in practice — but it is shipped as
+ * `--identifier` argv, and an unbounded list is an `E2BIG` waiting for a busy
+ * team. Past the bound the read keeps the first refs and says so; a dropped ref
+ * is simply "unknown", which a caller treats as "not terminal" — cleanup is
+ * skipped, never wrongly performed.
+ */
+export const MAX_LOCAL_BOARD_REFS = 4096;
+
+/**
+ * One batched board read of the refs local files name.
+ *
+ * `knownTerminal` used to answer from a whole-board snapshot: the doctor read
+ * every card so it could say whether a queue/ledger row belonged to a finished
+ * card. The refs are already in the loop's own files, so asking the board about
+ * exactly those cards is one call and no page of history.
+ *
+ * @param {object} opts
+ * @param {string[]} refs
+ * @param {(message: string, meta?: object) => void} log
+ * @param {Function} [run] the `runCli` seam, injectable for tests
+ * @returns {{ok: boolean, tasks: object[], requested: number, capped: boolean, error: string|null, code?: string}}
+ */
+export function readBoardRefs(opts, refs, log, run = runCli) {
+  const unique = [...new Set(
+    (Array.isArray(refs) ? refs : [])
+      .map((ref) => (typeof ref === "string" ? ref.trim() : ""))
+      .filter((ref) => ref !== ""),
+  )].sort();
+  if (unique.length === 0) {
+    return { ok: true, tasks: [], requested: 0, capped: false, error: null };
+  }
+  const queried = unique.slice(0, MAX_LOCAL_BOARD_REFS);
+  const capped = queried.length < unique.length;
+  if (capped) {
+    log(
+      `board refs: ${unique.length} local ref(s), reading the first ${queried.length} — ` +
+        "the rest stay unknown (treated as live)",
+      { level: "warn" },
+    );
+  }
+  const read = run(opts, opts.agents[0], [
+    "issue",
+    "list",
+    ...queried.flatMap((ref) => ["--identifier", ref]),
+    "--limit",
+    String(queried.length),
+  ]);
+  if (!read.ok) {
+    log(`board refs: issue list failed: ${read.error}`, { level: "error" });
+    return {
+      ok: false,
+      tasks: [],
+      requested: unique.length,
+      capped,
+      error: read.error,
+      ...(read.code ? { code: read.code } : {}),
+    };
+  }
+  return {
+    ok: true,
+    tasks: Array.isArray(read.data?.tasks) ? read.data.tasks : [],
+    requested: unique.length,
+    capped,
+    error: null,
+  };
+}
+
+/**
+ * The refs the loop's own files name — the input to {@link readBoardRefs}.
+ *
+ * Every local record that can outlive a card names it by identifier: the handoff
+ * queue (including its terminal rows, which are the cycle history the doctor
+ * judges), the subagent ledger, the admission-deferral ledger, the landing-hold
+ * ledger, the workspace registry, and the workflow ledger's landing-conflict
+ * keys. `extraRefs` lets a caller add refs it read itself (the doctor adds the
+ * `meta.review_of` mirrors of live review cards, so a review still resolves a
+ * done original).
+ *
+ * A malformed local file yields no refs here rather than an error: the caller
+ * reads the same file for its own report and is the one that surfaces the
+ * problem. No refs is the conservative direction — unknown cards stay unfiltered.
+ *
+ * @param {string} stateDir
+ * @param {string[]} [extraRefs]
+ * @returns {string[]} sorted, deduped identifiers
+ */
+export function collectLocalBoardRefs(stateDir, extraRefs = []) {
+  const refs = new Set();
+  const add = (value) => {
+    if (typeof value === "string" && value.trim() !== "") refs.add(value.trim());
+  };
+  try {
+    for (const row of readCards(stateDir).value?.cards ?? []) add(row?.card);
+  } catch {
+    // Reported by the caller that owns the queue read.
+  }
+  try {
+    for (const row of readLedger(stateDir).value?.subagents ?? []) add(row?.card);
+  } catch {
+    // Reported by the caller that owns the ledger read.
+  }
+  try {
+    // The ledger's key is the card ref (`pruneDeferrals` judges by it); the
+    // entry's own `identifier` is a mirror, and an older entry may lack it.
+    for (const ref of Object.keys(readDeferralLedger(stateDir).value?.cards ?? {})) add(ref);
+  } catch {
+    // Reported by the caller that owns the deferral read.
+  }
+  try {
+    for (const ref of Object.keys(readLandingHoldLedger(stateDir).value?.cards ?? {})) add(ref);
+  } catch {
+    // Reported by the caller that owns the hold read.
+  }
+  try {
+    for (const record of readWorkspaceRegistry(stateDir).workspaces ?? []) add(record?.identifier);
+  } catch {
+    // Reported by the caller that owns the registry read.
+  }
+  try {
+    const seen = readJsonFile(statePathsForDir(stateDir).workflowLedger, null).value?.seen;
+    for (const key of Object.keys(seen ?? {})) {
+      if (!key.startsWith("landing_conflict|")) continue;
+      const parts = String(key).split("|");
+      if (parts.length === 4) add(parts[2]);
+    }
+  } catch {
+    // Reported by the caller that owns the workflow-ledger read.
+  }
+  for (const ref of extraRefs) add(ref);
+  return [...refs].sort();
 }
 
 /** The shared flag projection for the two SLA reads. */

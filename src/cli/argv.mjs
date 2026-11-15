@@ -40,6 +40,8 @@ export const BOOLEAN_FLAGS = Object.freeze(
     "include-archived",
     "include-unassigned",
     "order-debug",
+    "active",
+    "counts",
     "stale",
     "failed",
     "check-blockers",

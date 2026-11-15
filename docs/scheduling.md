@@ -216,10 +216,12 @@ A third list, `blocked_acceptance`, names the cards carrying `meta.accepted_by` 
 bump of the routed reopen otherwise turns invisible. A `dispatch` section answers
 `poll: 0 action(s)`: it performs the poll's own candidate read per scan role, and only when
 that is zero with `todo` cards present does it follow open dependency edges to the root cards
-holding them, each named with its status (the walk is bounded, and `truncated` says so). A
-`review_unapplied` list names `in_review` review cards that carry a report for their own
-delivery round past 15 minutes — a verdict delivered but never applied or re-dispatched, a
-state no other line showed. A fourth section, `looping`, names the
+holding them, each named with its status (the walk is bounded, and `truncated` says so; an
+edge's source that the active snapshot no longer carries — a finished predecessor — is read
+by id inside the same bound, so a `done` blocker closes the edge instead of reading as an
+unknown root). A `review_unapplied` list names `in_review` review cards that carry a report
+for their own delivery round past 15 minutes — a verdict delivered but never applied or
+re-dispatched, a state no other line showed. A fourth section, `looping`, names the
 cards that keep going round the same loop, from the snapshot and the rows already read:
 **rework rounds** (`delivery_round >= 4`, i.e. the work came back three times),
 **review reopens** (a review card at the workflow's re-dispatch bound — `meta.review_retry >= 2`
@@ -236,9 +238,21 @@ window, **orphaned** rows (a processing handoff whose agent child is alive past 
 turn timeout — read-only, because re-dispatching under it is exactly what must not happen), and
 **landing conflicts** (an active `kind: conflict` hold in `landing-holds.json` — the loop kept
 the verdict and is resolving it; an exhausted resolution ladder is the human's). A card the
-board snapshot knows is `done`/`canceled` is dropped from the three local halves;
-when the board cannot be read those halves still report, and a truncated board
-read makes the two board-derived lists a lower bound (the board line says `TRUNCATED`).
+board knows is `done`/`canceled` is dropped from the three local halves;
+when the board cannot be read those halves still report. The inspection's board
+read is **scoped by need**, never a page of board history: the judgement rows
+come from the **active** (non-terminal) scope, the board line's `total` /
+`active_total` / per-status `counts` come from an **aggregate-only** read
+(`issue list --counts --limit 0`), and a terminal card is known only when one of
+the loop's own files (queue, subagent ledger, deferral/hold ledger, workspace
+registry, landing-conflict ledger) names it — resolved in **one batched
+`--identifier` read**. A card named nowhere locally is outside the snapshot, the
+conservative direction for every local half. The active read's truncation is
+**exact** (`read < active_total`), so a page that merely fills `--board-limit` is
+not a finding; only a genuinely short read says `ACTIVE TRUNCATED (<n> of <m>)`
+and points at `--board-limit`. (The one terminal read that remains is the
+handoff finding's `status=done meta.stage_handoff=required` scope: its subject is
+a done producer card that no local file names before the triage row exists.)
 A `workspaces.json` record for a non-terminal card whose worktree is not a checkout **and**
 whose branch no longer resolves is reported separately as `stale_workspaces`; it can no longer
 be landed and must not seed a rework.
@@ -774,7 +788,11 @@ means *accepted*, not *merged*. `taskctl doctor` judges only each card's **deliv
 round's own registry record, else the exact
 `lane/<ref>[-r<N>][-<slug>]` branch a loop lane would use (the pre-slug `lane/<ref>[-r<N>]` name
 is also accepted, for a lane created before the rule). A session worktree outside that lane
-naming is not surfaced by the `unlanded` check.
+naming is not surfaced by the `unlanded` check. The check runs over the **terminal cards the
+loop's own files name** (queue, ledgers, holds, workspace registry, landing conflicts), because
+the inspection no longer reads board history: a done card named nowhere locally is not one of
+the loop's lanes. `runWorkflowPass#land` still recovers a lost registry record for a named card
+by probing the canonical branch.
 
 ### Session worktrees: the human half
 
@@ -1100,8 +1118,9 @@ the container; with it, the container stays `in_progress` and names the child bl
   cost gate is unchanged. A dedicated reviewer is scanned for review cards only and never claims the
   public pool; a reviewer that is also a worker keeps the ordinary lane.
 - **Bounded.** At most `--workflow-max-actions` (default 20) writes per pass. The decision
-  snapshot is **complete by construction**: it reads live cards, live reviews and live-epic
-  children, never the historical archive, so board size cannot truncate the plan. A capped
+  snapshot is **complete by construction**: it reads live cards, live reviews, a live
+  original's resolution cards and live-epic children, never the historical archive, so board
+  size cannot truncate the plan. A capped
   read would make "no open review for this round" unprovable and skip every dispatch and
   auto-accept. The SLA snapshot is scoped the same way (live work, negative closers, recent
   history), so neither decision read has a cap to lose work to. The question and routing lane

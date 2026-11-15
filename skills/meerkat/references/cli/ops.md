@@ -61,8 +61,8 @@ taskctl issue reconcile --workflow --assignee jobs \
 
 `--json` returns `{dry_run, scanned, actions, workflow}`, where `workflow` is
 `{alerts, actions, changes, summary}` in snake_case. The snapshot is complete
-(live cards, live reviews, live-epic children) and uncapped; board size cannot truncate the
-plan. `--rework-max-rounds` bounds the review
+(live cards, live reviews, a live original's resolution cards, live-epic children) and
+uncapped; board size cannot truncate the plan. `--rework-max-rounds` bounds the review
 rejections since the last hold before a `hold_card` (parked as `blocked` with a question; the loop's
 liveness bounds apply). The actions are decisions, not effects; what each means, and the
 fail-safe rules, are in

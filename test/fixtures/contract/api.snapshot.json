@@ -874,6 +874,9 @@
         "query": {
           "additionalProperties": true,
           "properties": {
+            "active": {
+              "type": "string"
+            },
             "assignee": {
               "type": "string"
             },
@@ -885,6 +888,15 @@
             },
             "board": {
               "type": "string"
+            },
+            "counts": {
+              "type": "string"
+            },
+            "identifier": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "include_archived": {
               "type": "string"

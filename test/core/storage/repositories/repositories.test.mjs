@@ -576,6 +576,33 @@ describe("repositories/tasks", () => {
     });
   });
 
+  it("keeps a terminal resolution card whose original is still live", async () => {
+    await board(({ repos }) => {
+      const original = makeTask(repos, { id: "original", status: "in_review", title: "Conflicted" });
+      const closed = makeTask(repos, { id: "closed", status: "done", title: "Closed" });
+      // The attempt counter in `planLandingResolutions` reads every resolution
+      // card of a live original, terminal ones included — the old done attempts
+      // are what make the next one `a2`. Dropping them resets the count and
+      // reuses a finished attempt's idem/target.
+      makeTask(repos, {
+        id: "resolution-live",
+        status: "done",
+        title: "Resolve the landing conflict",
+        meta: { landing_resolution_of: original.identifier, landing_resolution_attempt: "1" },
+      });
+      // A terminal resolution of a terminal original can never be planned again.
+      makeTask(repos, {
+        id: "resolution-closed",
+        status: "done",
+        title: "Resolve a closed conflict",
+        meta: { landing_resolution_of: closed.identifier, landing_resolution_attempt: "1" },
+      });
+
+      const ids = repos.tasks.listWorkflowSnapshot().map((task) => task.id).sort();
+      assert.deepEqual(ids, ["original", "resolution-live"]);
+    });
+  });
+
   it("keeps an archived row out of the workflow snapshot, like every board read", async () => {
     await board(({ repos }) => {
       const live = makeTask(repos, { id: "live" });

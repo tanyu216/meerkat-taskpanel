@@ -354,7 +354,7 @@ export const COMMANDS = [
   {
     name: "list",
     summary: "List tasks.",
-    usage: "issue list [--project <id>] [--status <status>]… [--assignee <name>|--assignee-id <id>] [--parent <ref>] [--kind <kind>] [--label <label>]… [--target <value>] [--meta <key>=<value>]… [--review-of <ref>] [--limit <n>] [--order-debug]",
+    usage: "issue list [--project <id>] [--status <status>]… [--assignee <name>|--assignee-id <id>] [--parent <ref>] [--kind <kind>] [--label <label>]… [--target <value>] [--meta <key>=<value>]… [--review-of <ref>] [--identifier <ref>]… [--active] [--counts] [--limit <n>] [--order-debug]",
     positionals: [],
     flags: [
       { flag: "project", key: "project", as: "string", value: "<id>" },
@@ -367,12 +367,21 @@ export const COMMANDS = [
       { flag: "target", key: "target", as: "string", value: "<value>", summary: "The card's `meta.target`, compared as text." },
       { flag: "meta", key: "meta", as: "string", value: "<key>=<value>", repeat: true, summary: "Filter on the card's meta; repeatable, every pair must hold. The key must match [A-Za-z0-9_.-]+." },
       { flag: "review-of", key: "reviewOf", as: "string", value: "<ref>", summary: "Only the cards that review this task (id or identifier), across every round." },
+      { flag: "identifier", key: "identifiers", as: "string", value: "<ref>", repeat: true, summary: "Only these identifiers — one batched read of the refs a caller already holds." },
+      { flag: "active", key: "active", as: "boolean", summary: "Only the non-terminal cards (the loop's working set); the statuses that count as terminal stay one domain fact." },
+      { flag: "counts", key: "counts", as: "boolean", summary: "Also return the scoped set's per-status counts; combine with `--limit 0` for an aggregate-only read." },
       { flag: "limit", key: "limit", as: "number", value: "<n>" },
       { flag: "include-archived", key: "includeArchived", as: "boolean" },
       { flag: "order-debug", key: "orderDebug", as: "boolean", summary: "Also return the weight order's per-card projection (the order itself is always the weight order)." },
     ],
     async run(ctx) {
-      const { tasks, order_debug: orderDebug } = await ctx.client.get("/api/v1/tasks", {
+      const {
+        tasks,
+        total,
+        active_total: activeTotal,
+        counts,
+        order_debug: orderDebug,
+      } = await ctx.client.get("/api/v1/tasks", {
         query: {
           project_id: ctx.flags.project,
           status: ctx.flags.statuses,
@@ -384,6 +393,9 @@ export const COMMANDS = [
           target: ctx.flags.target,
           meta: ctx.flags.meta,
           review_of: ctx.flags.reviewOf,
+          identifier: ctx.flags.identifiers,
+          active: ctx.flags.active === true ? "1" : undefined,
+          counts: ctx.flags.counts === true ? "1" : undefined,
           limit: ctx.flags.limit,
           include_archived: ctx.flags.includeArchived === true ? "1" : undefined,
           order_debug: ctx.flags.orderDebug === true ? "1" : undefined,
@@ -398,9 +410,20 @@ export const COMMANDS = [
             task.assignee === null ? "-" : `${task.assignee.display_name}#${task.assignee.id}`,
             task.reporter === null ? "-" : `${task.reporter.display_name}#${task.reporter.id}`,
           ]));
+      // The route computed the aggregate over the whole scoped set; forwarding
+      // it is the difference between "count the page" and "count the board".
       // `--order-debug` rides through untouched: it is the weight order's
       // projection, and re-shaping it here would be a second implementation.
-      return { data: { tasks, ...(orderDebug === undefined ? {} : { order_debug: orderDebug }) }, human };
+      return {
+        data: {
+          tasks,
+          total,
+          active_total: activeTotal,
+          ...(counts === undefined ? {} : { counts }),
+          ...(orderDebug === undefined ? {} : { order_debug: orderDebug }),
+        },
+        human,
+      };
     },
   },
 

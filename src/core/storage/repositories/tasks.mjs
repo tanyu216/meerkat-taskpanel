@@ -21,7 +21,7 @@
 import { DomainError } from "../../../foundation/errors.mjs";
 import { HEARTBEAT_FRESH_MS, TASK_LIST_DEFAULT_LIMIT } from "../../../foundation/constants.mjs";
 import { holderLabel, isUnownedContainer } from "../../domain/claim.mjs";
-import { holdsClaim } from "../../domain/status.mjs";
+import { TERMINAL_STATUSES, holdsClaim } from "../../domain/status.mjs";
 import { TASK_COLUMNS, taskFromRow, taskToRow } from "../../domain/task.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
 import { transaction } from "../unit-of-work.mjs";
@@ -92,6 +92,9 @@ export function createTasksRepository(db) {
   //     auto-accept must be able to prove this round already has a review;
   //   * the original of a live review — a review whose original was canceled
   //     is cleanup the planner decides from both rows;
+  //   * every resolution card of a live original, whatever its status — the
+  //     landing attempt counter is history, so the done attempts are what make
+  //     the next one `a2` (dropping them reuses a finished attempt's identity);
   //   * every child of a live epic — an epic's rollup must describe all of
   //     its children, including the done ones.
   //
@@ -109,6 +112,13 @@ export function createTasksRepository(db) {
           SELECT review_of_id FROM tasks
            WHERE archived_at IS NULL AND review_of_id IS NOT NULL
              AND status NOT IN ('done', 'canceled')
+        )
+        OR (
+          json_valid(meta_json)
+          AND trim(CAST(json_extract(meta_json, '$.landing_resolution_of') AS TEXT)) IN (
+            SELECT identifier FROM tasks
+             WHERE archived_at IS NULL AND status NOT IN ('done', 'canceled')
+          )
         )
         OR id IN (
           SELECT rel.target_task_id FROM task_relations rel
@@ -338,7 +348,7 @@ export function createTasksRepository(db) {
      *
      * `kind` is the stored card type (ADR 0014), read literally.
      *
-     * @param {{projectId?: string, kind?: string, status?: string|string[], assigneeId?: string|string[], assigneeKind?: "human"|"agent", unassignedOnly?: boolean, priority?: string, q?: string, reviewOfId?: string, parentId?: string, labels?: string[], target?: string, metaEquals?: {key: string, value: string}[], includeArchived?: boolean, limit?: number|null, offset?: number}} [filter]
+     * @param {{projectId?: string, kind?: string, status?: string|string[], activeOnly?: boolean, identifier?: string|string[], assigneeId?: string|string[], assigneeKind?: "human"|"agent", unassignedOnly?: boolean, priority?: string, q?: string, reviewOfId?: string, parentId?: string, labels?: string[], target?: string, metaEquals?: {key: string, value: string}[], includeArchived?: boolean, limit?: number|null, offset?: number}} [filter]
      */
     list(filter = {}) {
       const clauses = [];
@@ -358,6 +368,26 @@ export function createTasksRepository(db) {
         const statuses = Array.isArray(filter.status) ? filter.status : [filter.status];
         clauses.push(`status IN (${statuses.map(() => "?").join(", ")})`);
         values.push(...statuses);
+      }
+      // `activeOnly` is the non-terminal scope, not a second spelling of
+      // `status`: the terminal pair is one fact ({@link TERMINAL_STATUSES}) and a
+      // caller asking for "the live half" must not enumerate the statuses that
+      // exist today. It composes with `status`, so the two are AND-ed.
+      if (filter.activeOnly === true) {
+        clauses.push(`status NOT IN (${TERMINAL_STATUSES.map(() => "?").join(", ")})`);
+        values.push(...TERMINAL_STATUSES);
+      }
+      // `identifier` (a list) is the batched read of refs a caller already holds
+      // — the loop's own files name cards by identifier, and asking for each one
+      // separately would be one board call per local row.
+      if (filter.identifier !== undefined) {
+        const identifiers = Array.isArray(filter.identifier) ? filter.identifier : [filter.identifier];
+        if (identifiers.length === 0) {
+          clauses.push("1 = 0");
+        } else {
+          clauses.push(`identifier IN (${identifiers.map(() => "?").join(", ")})`);
+          values.push(...identifiers);
+        }
       }
       if (filter.priority !== undefined) {
         clauses.push("priority = ?");

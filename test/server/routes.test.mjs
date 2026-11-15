@@ -1981,6 +1981,60 @@ describe("server/routes — the board read's totals (GET /api/v1/tasks)", () => 
     assert.equal(after.active_total, 1);
     assert.ok(after.tasks.some((task) => task.id === second.id));
   });
+
+  it("answers the scoped counts and the active scope past the old page cap", async () => {
+    // TP-0212 — the read a caller needs without the page: `counts` is counted over
+    // the whole scoped set (505 terminal cards here, past the retired 500-card
+    // cap), `active` narrows to the non-terminal half, and `identifier` is one
+    // batched read of the refs a local file names. Everything is pushed into SQL;
+    // none of it is page arithmetic.
+    const commands = taskd.board.commands;
+    const actor = { kind: "agent", id: "fixture" };
+    const DONE = 505;
+    dataOf(await call("POST", "/api/v1/projects", { id: "agg", name: "Aggregate" }));
+    for (let index = 0; index < DONE; index += 1) {
+      const task = commands.createTask({
+        projectId: "agg",
+        title: `finished ${index}`,
+        actor,
+        allowDup: true,
+      });
+      commands.moveStatus({ id: task.id, to: "canceled", actor });
+    }
+    const active = [0, 1, 2].map((index) =>
+      commands.createTask({ projectId: "agg", title: `active ${index}`, actor, allowDup: true }),
+    );
+
+    const aggregate = dataOf(await call("GET", "/api/v1/tasks?project_id=agg&counts=1&limit=0"));
+    assert.equal(aggregate.total, DONE + active.length, "the whole scoped set, not the page");
+    assert.equal(aggregate.active_total, active.length);
+    assert.deepEqual(aggregate.counts, { canceled: DONE, todo: active.length });
+    assert.deepEqual(aggregate.tasks, [], "`limit=0` is the aggregate-only read");
+
+    const activePage = dataOf(await call("GET", "/api/v1/tasks?project_id=agg&active=1&limit=2"));
+    assert.equal(activePage.total, active.length, "the active scope, not the whole board");
+    assert.equal(activePage.active_total, active.length);
+    assert.equal(activePage.tasks.length, 2);
+    assert.ok(
+      activePage.tasks.every((task) => task.status !== "canceled"),
+      "a terminal card never enters the active scope",
+    );
+
+    const named = dataOf(
+      await call(
+        "GET",
+        `/api/v1/tasks?project_id=agg&identifier=${active[0].identifier}&identifier=${active[1].identifier}`,
+      ),
+    );
+    assert.deepEqual(
+      named.tasks.map((task) => task.identifier).sort(),
+      [active[0].identifier, active[1].identifier].sort(),
+      "one batched read of the named refs",
+    );
+
+    const plain = dataOf(await call("GET", "/api/v1/tasks?project_id=agg&limit=1"));
+    assert.equal("counts" in plain, false, "the aggregate is opt-in, so every old response is unchanged");
+  });
 });
 
 describe("actorFromRequest — the configured human default", () => {

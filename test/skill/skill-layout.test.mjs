@@ -219,9 +219,12 @@ describe("board skill: the scenario layout", () => {
     // trimmed to 233,416 B. Raised once more, 234 -> 235 KB, for TP-0175: the
     // landing hold had to name itself in the two consumer maps it made stale
     // (`references/capabilities.md` alert inventory, `references/cli/ops.md`
-    // doctor row), which added 315 B to a tree already 17 B under the cap. The
-    // cap still bounds growth; it is not a target.
-    assert.ok(total <= 235_000, `the skill's markdown totals ${total} B (≤ 235 KB)`);
+    // doctor row), which added 315 B to a tree already 17 B under the cap.
+    // Raised 235 -> 236 KB for TP-0212: `issue list` gained the scoped reads
+    // (`--active`, `--counts`, `--identifier`), whose usage string and one
+    // sentence of semantics are the only growth; the skill was already at the
+    // cap. The cap still bounds growth; it is not a target.
+    assert.ok(total <= 236_000, `the skill's markdown totals ${total} B (≤ 236 KB)`);
   });
 
   it("keeps the scenario pages self-contained for their operation", () => {
