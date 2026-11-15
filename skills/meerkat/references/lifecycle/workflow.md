@@ -26,7 +26,8 @@ taskctl issue reconcile --workflow [--dry-run]
 
 Without `--workflow`, the command only reconciles containers. With it, the board performs the
 reconcile (unless `--dry-run`), reads the complete decision snapshot (live cards, live
-reviews, live-epic children), and returns `{alerts, actions, changes, summary}`.
+reviews, a live original's resolution cards, live-epic children), and returns
+`{alerts, actions, changes, summary}`.
 
 Actions are decisions, not effects. The **loop** executes `create_review`, `approve`,
 `record_verdict`, `reject_task`, `reject_epic`, `reject_task_finish`, `close_review` and
