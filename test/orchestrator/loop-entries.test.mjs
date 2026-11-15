@@ -1562,6 +1562,167 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
 });
 
 // ---------------------------------------------------------------------------
+// TP-0212 — cleanup is the one patrol judgement that needs a terminal card: the
+// board read is the active scope, and the loop's own files name the finished
+// cards whose worktree / deferral entry / hold the sweep has to judge.
+// ---------------------------------------------------------------------------
+
+describe("the patrol's cleanup sees the terminal cards local files name", () => {
+  const DONE = {
+    identifier: "T-DONE",
+    title: "finished",
+    status: "done",
+    project: "P",
+    project_id: "P",
+    delivery_round: 1,
+  };
+
+  function cleanupSentinel(dir) {
+    const record = join(dir, "calls.jsonl");
+    const script = join(dir, "cleanup-cli.mjs");
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const argv = process.argv.slice(2);",
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        `const named = ${JSON.stringify({ "T-DONE": DONE })};`,
+        "const ids = [];",
+        "for (let i = 0; i < argv.length; i += 1) if (argv[i] === '--identifier') ids.push(argv[i + 1]);",
+        "const at = argv.indexOf('issue');",
+        "let data = { candidates: [], tasks: [], alerts: [], config: {} };",
+        "if (at !== -1 && argv[at + 1] === 'list') {",
+        "  if (ids.length > 0) data = { tasks: ids.map((id) => named[id]).filter(Boolean), total: ids.length };",
+        "  else if (argv.includes('--active')) data = { tasks: [], total: 0 };",
+        "  else data = { tasks: Object.values(named), total: Object.keys(named).length };",
+        "} else if (at !== -1 && argv[at + 1] === 'sla') {",
+        "  data = { alerts: [], config: {} };",
+        "}",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
+      ].join("\n"),
+      "utf8",
+    );
+    return { script, record };
+  }
+
+  it("drops a terminal deferral, prunes a terminal hold and judges a terminal workspace, all from one batched read", () => {
+    const dir = tempDir("tp-patrol-cleanup-");
+    const { script, record } = cleanupSentinel(dir);
+    const recent = new Date().toISOString();
+    // Every record below names T-DONE and none of them is readable from the
+    // active scope: only the loop's own files point at the finished card.
+    writeFileSync(
+      join(dir, "deferrals.json"),
+      JSON.stringify({
+        version: 1,
+        cards: { "T-DONE": { count: 1, round: 1, last_at: recent } },
+      }),
+    );
+    writeFileSync(
+      join(dir, "landing-holds.json"),
+      JSON.stringify({
+        version: 1,
+        cards: { "T-DONE": { kind: "approve", round: 1, first_seen: recent, last_seen: recent } },
+      }),
+    );
+    const workspacePath = join(dir, ".worktrees", "T-DONE");
+    mkdirSync(workspacePath, { recursive: true });
+    writeFileSync(
+      join(dir, "workspaces.json"),
+      JSON.stringify({
+        version: 1,
+        workspaces: [
+          {
+            identifier: "T-DONE",
+            round: 1,
+            path: workspacePath,
+            branch: "lane/T-DONE",
+            project: "P",
+            project_dir: dir,
+          },
+        ],
+      }),
+    );
+
+    const run = runEntry(
+      "passes.mjs",
+      [
+        "--actor-kind", "claude", "--agent", "alice",
+        "--cli", script, "--repo", dir,
+        "--state", join(dir, "state.json"), "--log", join(dir, "log"),
+      ],
+      { TP_SENTINEL: record },
+      "patrol",
+    );
+    assert.equal(run.status, 0, run.stderr);
+
+    const ledger = JSON.parse(readFileSync(join(dir, "deferrals.json"), "utf8"));
+    assert.deepEqual(ledger.cards, {}, "a terminal card's deferral entry is history");
+    const holds = JSON.parse(readFileSync(join(dir, "landing-holds.json"), "utf8"));
+    assert.deepEqual(holds.cards, {}, "a terminal card's hold is history");
+    assert.match(
+      run.stderr,
+      /workspace: T-DONE is done but project P has no registered merge target/,
+      "the sweep judged T-DONE terminal, not merely absent",
+    );
+
+    const listCalls = calls(record).filter((call) => call.includes("issue") && call.includes("list"));
+    assert.ok(listCalls.length >= 2, "the active read and the named-ref read");
+    for (const call of listCalls) {
+      assert.ok(
+        call.includes("--active") || call.includes("--identifier"),
+        `no whole-board page read: ${call.join(" ")}`,
+      );
+    }
+    assert.equal(
+      listCalls.filter((call) => call.includes("--identifier")).length,
+      1,
+      "one batched read of the locally named refs",
+    );
+  });
+
+  it("keeps a deferral entry when the ref read fails — unknown is not terminal", () => {
+    const dir = tempDir("tp-patrol-cleanup-fail-");
+    const script = join(dir, "half-cli.mjs");
+    writeFileSync(
+      script,
+      [
+        "const argv = process.argv.slice(2);",
+        "// The active read answers; only the batched named-ref read is down.",
+        "if (argv.includes('--identifier')) { process.stderr.write('board down\\n'); process.exit(1); }",
+        "const at = argv.indexOf('issue');",
+        "let data = { candidates: [], tasks: [], alerts: [], config: {} };",
+        "if (at !== -1 && argv[at + 1] === 'sla') data = { alerts: [], config: {} };",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "deferrals.json"),
+      JSON.stringify({
+        version: 1,
+        cards: { "T-DONE": { count: 1, round: 1, last_at: new Date().toISOString() } },
+      }),
+    );
+
+    const run = runEntry(
+      "passes.mjs",
+      [
+        "--actor-kind", "claude", "--agent", "alice",
+        "--cli", script, "--repo", dir,
+        "--state", join(dir, "state.json"), "--log", join(dir, "log"),
+      ],
+      {},
+      "patrol",
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stderr, /board refs: issue list failed/, "the failed read is named");
+    const ledger = JSON.parse(readFileSync(join(dir, "deferrals.json"), "utf8"));
+    assert.ok(ledger.cards["T-DONE"], "no terminal verdict without a board answer");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Continue — the spawn path
 // ---------------------------------------------------------------------------
 

@@ -147,8 +147,9 @@ Report the key, card and last error. Do not stop, start or restart the pool from
 **Queue (`queue.failed`).** Handoffs that exhausted their attempts. Report the card and the
 error; the loop's budget owns the retry.
 
-**Truncated board.** `board.truncated: true` means the snapshot is capped. Say "at least N";
-never present a truncated read as the complete board.
+**Truncated board.** `board.truncated: true` means the **active** page is short of the board's
+`active_total` — an exact reading, not a page-cap heuristic. Say "at least `board.read` of
+`board.active_total`" and name `--board-limit`; never present the page as the complete board.
 
 ## Presentation
 
