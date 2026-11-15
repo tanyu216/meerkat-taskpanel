@@ -360,10 +360,11 @@ installed reviewer-lane role reports `dispatch_skipped` (reason `reviewer_not_co
 once, naming the projects that are waiting — not silently.
 
 Candidates are ordered by `status_changed_at`, then ref, and sliced by the pass cap. The
-decision snapshot is complete by construction (live cards, live reviews and live-epic
-children), so a partial read is not a state the planner handles. A missing reviewer, a
-self-review and a capped dispatch are standing states, not findings an operator can act on in
-a single tick, so they are logged (or alerted once) rather than notified every period.
+decision snapshot is complete by construction (live cards, live reviews, live-epic children
+and a live original's resolution cards), so a partial read is not a state the planner handles.
+A missing reviewer, a self-review and a capped dispatch are standing states, not findings an
+operator can act on in a single tick, so they are logged (or alerted once) rather than notified
+every period.
 
 ### 4.3 The verdict
 
@@ -532,8 +533,10 @@ that order:
 2. **outcomes** — one action per readable verdict (the table in §4.4).
 3. **auto-accept** — every flow-A, `off` card in `in_review` with no non-canceled
    current-round review. The loop writes `meta.accepted_by=loop-auto` and
-   `meta.accepted_round`, then moves the card to `done`. Guards: a truncated read accepts
-   nothing; the baseline must be covered (or empty); an epic needs a current-round rollup.
+   `meta.accepted_round`, then moves the card to `done`. Guards: the decision read is a
+   complete snapshot of live work, never a capped read (see *Bounded* below), so the absence
+   of a current-round review is provable; the baseline must be covered (or empty); an epic
+   needs a current-round rollup.
 4. **dispatch** — §4.2, told which originals outcomes and auto-accept already handled, so a
    card approved in this pass is not immediately re-dispatched.
 
@@ -544,10 +547,11 @@ drifting.
 Three properties make the pass safe to run repeatedly:
 
 - **Bounded.** At most `--workflow-max-actions` (default 20) writes per pass. The snapshot read
-  is complete by construction — live cards, live reviews and live-epic children, never the
-  historical archive — so board size cannot truncate the plan. Lane reads keep `--board-limit`
-  (default 500) as their cost bound. When the combined slice drops work, the plan carries one
-  `actions_capped`; dispatch-only overflow is the log-only `dispatch_capped`.
+  is complete by construction — live cards, live reviews, a live original's resolution cards
+  and live-epic children, never the historical archive — so board size cannot truncate the
+  plan. Lane reads keep `--board-limit` (default 500) as their cost bound. When the combined
+  slice drops work, the plan carries one `actions_capped`; dispatch-only overflow is the
+  log-only `dispatch_capped`.
 - **Idempotent.** The dispatch key plus the partial unique index make a second card impossible;
   both `done` and `canceled` release the key. Overlapping passes are wasteful, never
   duplicating — the state machine refuses the illegal second move.
