@@ -672,7 +672,15 @@ prototype.
    descendant list** served by `GET /api/v1/tasks/:ref/relations` →
    `descendants` (card rows `{id, identifier, title, status, kind}`,
    breadth-first), rendered `[data-detail-children]` →
-   `[data-detail-child]` / `-value` / `-title`, epic-only. Parent is
+   `[data-detail-child]` / `-value` / `-title` / `-status` →
+   `[data-detail-child-status-label]`, epic-only. Each child is one
+   `td-dv-item` in a `td-dv-list`, the Acceptance tab's review-card list: the
+   `+` rule draws the hairline between two cards, and the row is the shared
+   `td-dv-card-row` (identifier, then title, then the stage at the inline end
+   with `ms-auto`). The stage wears the head's own chip (`badge badge-sm
+   td-chip td-chip-status`), dot **and** word, so the list is readable
+   without opening every child; `[data-detail-child-status]` carries the raw
+   status and the label is the catalogue's `status.*` word. Parent is
    `[data-detail-parent-row]` / `-value` / `-title`.
 3. **Depends is add-only.** The multi-chip control became a row list
    `[data-detail-depends-list]` → `[data-detail-depends-row]` / `-value` /

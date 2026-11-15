@@ -1641,7 +1641,9 @@ const BLOCKS = [
       // TP-0075 ②③ — the Relations area's four group containers and their card
       // rows. Parent/Children/Related exist only when the card has one, so they
       // are `states`, not `required`. Each row states the identifier (`-value`)
-      // and the title (`-title`).
+      // and the title (`-title`); a child row also states its stage in the head's
+      // own status chip (`-status` → `-status-label`), so an epic's list is
+      // readable without opening every child.
       "[data-rel-group]",
       "[data-detail-parent-row]",
       "[data-detail-parent-value]",
@@ -1650,6 +1652,8 @@ const BLOCKS = [
       "[data-detail-child]",
       "[data-detail-child-value]",
       "[data-detail-child-title]",
+      "[data-detail-child-status]",
+      "[data-detail-child-status-label]",
       // M2 · data-driven rows. They exist only while a task is open, so they are
       // asserted in the driven pass (`when: "drawer open"`) below.
       "[data-attachment-row]",

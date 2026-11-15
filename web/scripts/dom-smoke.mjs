@@ -2705,7 +2705,22 @@ export async function run() {
       rows: [...document.querySelectorAll("[data-detail-children] [data-detail-child]")].map((row) => [
         (row.querySelector("[data-detail-child-value]")?.textContent ?? "").trim(),
         (row.querySelector("[data-detail-child-title]")?.textContent ?? "").trim(),
+        row.querySelector("[data-detail-child-status]")?.getAttribute("data-status") ?? null,
+        (row.querySelector("[data-detail-child-status-label]")?.textContent ?? "").trim(),
       ]),
+      // The user's shape: one card per subtask, a hairline between two (the
+      // Acceptance tab's own `td-dv-item + td-dv-item` rule), and the stage
+      // pinned to the card's inline end. Both are measurements, not class
+      // names: a later stylesheet change cannot quietly drop either.
+      dividers: [...document.querySelectorAll("[data-detail-children] [data-detail-child]")].map(
+        (row) => getComputedStyle(row).borderTopWidth,
+      ),
+      chipRightGap: (() => {
+        const row = document.querySelector("[data-detail-children] [data-detail-child]");
+        const chip = row?.querySelector("[data-detail-child-status]");
+        if (!row || !chip) return null;
+        return Math.abs(row.getBoundingClientRect().right - chip.getBoundingClientRect().right);
+      })(),
     }));
     r14Check(r14Epic.identifier === "TD-14", `the epic leg opened ${JSON.stringify(r14Epic.identifier)}, expected TD-14`);
     r14Check(r14Epic.kind === "epic", `an epic's kind badge says data-kind=${JSON.stringify(r14Epic.kind)}, expected "epic"`);
@@ -2713,11 +2728,19 @@ export async function run() {
     r14Check(
       JSON.stringify(r14Epic.rows) ===
         JSON.stringify([
-          ["TD-15", "Child: kind badge"],
-          ["TD-16", "Child: relations rows"],
-          ["TD-17", "Grandchild: descendant walk"],
+          ["TD-15", "Child: kind badge", "todo", "To Do"],
+          ["TD-16", "Child: relations rows", "in_progress", "In Progress"],
+          ["TD-17", "Grandchild: descendant walk", "backlog", "Backlog"],
         ]),
-      `the epic's Children group reads ${JSON.stringify(r14Epic.rows)}, expected its children breadth-first, including the grandchild`,
+      `the epic's Children group reads ${JSON.stringify(r14Epic.rows)}, expected its children breadth-first (with their stage in the head's chip), including the grandchild`,
+    );
+    r14Check(
+      JSON.stringify(r14Epic.dividers) === JSON.stringify(["0px", "1px", "1px"]),
+      `the Children cards draw a hairline only *between* two cards, got ${JSON.stringify(r14Epic.dividers)}`,
+    );
+    r14Check(
+      r14Epic.chipRightGap !== null && r14Epic.chipRightGap <= 0.5,
+      `the Children stage chip is not pinned to the card's inline end (gap ${JSON.stringify(r14Epic.chipRightGap)}px)`,
     );
 
     await page.keyboard.press("Escape");

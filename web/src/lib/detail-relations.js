@@ -44,15 +44,28 @@ function cardRow(id, lookup) {
  * falls back to its id; a missing title is `""` — the identifier still names the
  * card, which is the half that never disappears.
  *
+ * **The status is read from the live roster when it knows the card.** The
+ * relations read is the drawer's snapshot, refetched only for relation events;
+ * a child's own `task_moved` patches `board.tasks` instead, so the roster's row
+ * is the fresh half and the server's row the fallback for an off-page
+ * descendant. Identity and title stay the server's — the status is the one
+ * field the board keeps current.
+ *
  * @param {unknown} rows the `descendants` half of the relations read
- * @returns {{id: string, identifier: string, title: string}[]}
+ * @param {(id: string) => {status?: string}|undefined} [lookup] the board roster
+ * @returns {{id: string, identifier: string, title: string, status: string}[]}
  */
-export function descendantRows(rows) {
-  return (Array.isArray(rows) ? rows : []).map((row) => ({
-    id: String(row?.id ?? ""),
-    identifier: String(row?.identifier ?? row?.id ?? ""),
-    title: String(row?.title ?? ""),
-  }));
+export function descendantRows(rows, lookup) {
+  return (Array.isArray(rows) ? rows : []).map((row) => {
+    const id = String(row?.id ?? "");
+    const card = typeof lookup === "function" ? lookup(id) : null;
+    return {
+      id,
+      identifier: String(row?.identifier ?? row?.id ?? ""),
+      title: String(row?.title ?? ""),
+      status: String(card?.status ?? row?.status ?? ""),
+    };
+  });
 }
 
 /**
