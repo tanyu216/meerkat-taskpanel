@@ -154,16 +154,19 @@ export const EXTRA = {
     // history (comments cap at 200; a report may be gone). The tab still lands;
     // this is the one info toast that says why the entry is not focused.
     "detail.focusMiss": "That entry is older than the loaded history.",
-    // v4 — the drawer's six-tab shell. The prototype's tab labels are
-    // literals, but the shipped board is localised, so the same six words live
-    // here (the prototype has no copy for a live session trail or a reports
-    // panel at all).
+    // v4 — the drawer's tab shell. The prototype's tab labels are literals,
+    // but the shipped board is localised, so the same words live here (the
+    // prototype has no copy for a live session trail or a reports panel at
+    // all). `relations` is the implementation's own tab — the prototype keeps
+    // those groups inside Details — and reuses the catalogue's word for the
+    // section it holds (`drawer.relations`).
     "drawer.tabs.label": "Task detail sections",
     // The panel's accessible name while its card is being read. The real title is
     // not available yet, so the loading branch names the dialog by what it is
     // doing; the skeleton itself is decorative.
     "drawer.loading": "Loading card",
     "drawer.tab.details": "Details",
+    "drawer.tab.relations": "Relations",
     "drawer.tab.activity": "Activity",
     "drawer.tab.reports": "Reports",
     "drawer.tab.acceptance": "Acceptance",
@@ -337,6 +340,7 @@ export const EXTRA = {
     "drawer.tabs.label": "任务详情分区",
     "drawer.loading": "正在加载卡片",
     "drawer.tab.details": "详情",
+    "drawer.tab.relations": "关联",
     "drawer.tab.activity": "活动",
     "drawer.tab.reports": "报告",
     "drawer.tab.acceptance": "验收",

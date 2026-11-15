@@ -2078,12 +2078,15 @@ const BLOCKS = [
       // stream hooks are on a `div`, and the session hook is on the `section`
       // itself. A tag in a probe is part of the grammar (PROBE GRAMMAR), so the
       // element kind is declarable even though the hook is not.
-      // v4 — the six-tab shell. All six panels stay in the DOM (`hidden`, not
+      // v4 — the tab shell. All seven panels stay in the DOM (`hidden`, not
       // `v-if`), so the hook counts hold while the drawer is closed; the
-      // Sessions tab itself is hidden by data, not removed.
+      // Sessions tab itself is hidden by data, not removed. The seventh is the
+      // implementation's own Relations tab (the prototype keeps the four
+      // relation groups inside Details); it is a domain-fixed seat, not a demo
+      // fixture.
       { kind: "computed", probe: "[data-detail-tabs]", count: 1 },
-      { kind: "computed", probe: "[data-detail-tab]", count: 6 },
-      { kind: "computed", probe: "[data-detail-panel]", count: 6 },
+      { kind: "computed", probe: "[data-detail-tab]", count: 7 },
+      { kind: "computed", probe: "[data-detail-panel]", count: 7 },
       { kind: "computed", probe: "div.td-gfm[data-detail-description]", count: 1 },
       { kind: "computed", probe: "div[data-detail-relations]", count: 1 },
       { kind: "computed", probe: "div[data-detail-attachments]", count: 1 },
