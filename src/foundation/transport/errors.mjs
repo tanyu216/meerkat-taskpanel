@@ -69,6 +69,20 @@ export function renderErrorText(err) {
     }
   }
 
+  // An unmatched acceptance key, the frozen criterion it probably meant, and
+  // the slip. One line each, the same shape as `issues`: a typo must be visible
+  // in the human rendering, not only in `--json`.
+  const mismatches = payload.details?.mismatches;
+  if (Array.isArray(mismatches)) {
+    for (const mismatch of mismatches) {
+      lines.push(
+        `  - report key "${mismatch?.report ?? ""}" (normalised "${mismatch?.normalized ?? ""}")` +
+          ` vs frozen "${mismatch?.closest ?? ""}"` +
+          (typeof mismatch?.hint === "string" ? ` — ${mismatch.hint}` : ""),
+      );
+    }
+  }
+
   const hint = payload.hint ?? {};
   if (typeof hint.command === "string") lines.push(`try: ${hint.command}`);
   if (typeof hint.alternative === "string") lines.push(`  or: ${hint.alternative}`);

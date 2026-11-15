@@ -172,6 +172,78 @@ describe("domain/acceptance — coverage", () => {
   });
 });
 
+describe("domain/acceptance — unmatched-key diagnostics", () => {
+  const report = (items) => ({ reportItems: items });
+  const frozen = "the review report names .meerkat/QT-0063/plan.md";
+
+  it("names the unmatched report key, its normalised form and the closest frozen key", () => {
+    const typo = "the review report names .meekat/QT-0063/plan.md";
+    const result = coverageOf({
+      baseline: [frozen],
+      ...report([{ text: typo, status: "met", note: "evidence[1]" }]),
+    });
+
+    // The verdict itself is unchanged: still a missing criterion.
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.missing.map((item) => item.text), [frozen]);
+
+    assert.equal(result.mismatches.length, 1);
+    const [mismatch] = result.mismatches;
+    assert.equal(mismatch.report, typo, "the report's own spelling");
+    assert.equal(mismatch.normalized, acceptanceKey(typo));
+    assert.equal(mismatch.closest, frozen);
+    assert.equal(mismatch.closestKey, acceptanceKey(frozen));
+    assert.equal(mismatch.distance, 1);
+    assert.equal(mismatch.at, typo.indexOf(".meekat") + ".mee".length);
+    assert.match(mismatch.hint, /spelling difference/);
+    assert.match(mismatch.hint, /meekat/);
+    assert.match(mismatch.hint, /meerkat/);
+  });
+
+  it("adds no mismatch for a key that matches after normalisation", () => {
+    const result = coverageOf({
+      baseline: ["A Criterion"],
+      ...report([{ text: "  a   criterion ", status: "met" }]),
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.mismatches, []);
+  });
+
+  it("adds no mismatch for an unrelated extra item", () => {
+    const result = coverageOf({
+      baseline: ["alpha"],
+      ...report([
+        { text: "alpha", status: "met" },
+        { text: "something else entirely", status: "met" },
+      ]),
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.mismatches, []);
+  });
+
+  it("never suggests a criterion the report already answered", () => {
+    const result = coverageOf({
+      baseline: ["alpha", "beta"],
+      ...report([
+        { text: "alpha", status: "met" },
+        { text: "alph", status: "met" },
+      ]),
+    });
+    // "alph" is one character from the answered "alpha" and four from the
+    // missing "beta" — a hint here would point at the wrong criterion.
+    assert.deepEqual(result.mismatches, []);
+  });
+
+  it("keeps a two-character difference inside the hint threshold", () => {
+    const result = coverageOf({
+      baseline: ["criterion one"],
+      ...report([{ text: "criteriom ohe", status: "met" }]),
+    });
+    assert.equal(result.mismatches[0].distance, 2);
+    assert.equal(result.mismatches[0].closest, "criterion one");
+  });
+});
+
 describe("domain/acceptance — the rollup gap (0033)", () => {
   const children = [
     { identifier: "P-1", status: "done" },

@@ -376,6 +376,11 @@ function assertCoverageOrThrow({
       blocking: coverage.blocking,
       unsupported,
       extra: coverage.extra,
+      // Per unmatched report key: its own spelling, the folded key, and the
+      // frozen criterion it most plausibly meant. Diagnostic only — the verdict
+      // is `missing`/`blocking` above; this is what makes a one-character slip
+      // visible without a second rework round.
+      mismatches: coverage.mismatches,
     },
     hint: {
       fix:
