@@ -617,11 +617,14 @@ export const COMMANDS = [
         acceptance_revision: flags.acceptanceRevision,
         acceptance_mode: flags.acceptanceMode,
         reason: flags.reason,
-        // ADR 0027 — the evolution edits. `aim`/`criterion` are human-only in
-        // the service; `slice_rounds` is the director's checkpoint cadence.
+        // ADR 0027 — the evolution edits. `aim`/`criterion`/`max_rounds` are
+        // human-only in the service; `slice_rounds` is the director's checkpoint
+        // cadence; `evolution_freeze` writes the person's confirmation.
         aim: flags.aim,
         criterion: flags.criterion,
         slice_rounds: flags.sliceRounds,
+        max_rounds: flags.maxRounds,
+        evolution_freeze: flags.evolutionFreeze,
         // A global the CLI accepts is either forwarded or refused — never
         // silently dropped, so a caller cannot believe it holds a CAS it does
         // not have.
@@ -635,7 +638,7 @@ export const COMMANDS = [
         return {
           data: null,
           human: "",
-          warnings: ["nothing to update: pass at least one of --title/--description/--priority/--kind/--label/--meta/--acceptance/--drop-acceptance/--acceptance-mode/--aim/--criterion/--evolution-slice-rounds"],
+          warnings: ["nothing to update: pass at least one of --title/--description/--priority/--kind/--label/--meta/--acceptance/--drop-acceptance/--acceptance-mode/--aim/--criterion/--evolution-slice-rounds/--evolution-max-rounds/--evolution-freeze"],
         };
       }
       const payload = await ctx.client.patch(`/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}`, body);

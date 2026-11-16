@@ -131,6 +131,17 @@ export const SPELLING = Object.freeze({
       value: "<n>",
       summary: "The director checkpoint cadence (1..12); recorded at a checkpoint.",
     },
+    max_rounds: {
+      flag: "evolution-max-rounds",
+      value: "<n>",
+      summary: "The evolution's safety cap (1..64, hard bound 64); a human decision.",
+    },
+    evolution_freeze: {
+      flag: "evolution-freeze",
+      as: "boolean",
+      summary:
+        "Freeze an intake draft's criteria: a person, or a director after a human --kind confirm.",
+    },
     acceptance: { value: "<text>", summary: "Append a criterion; the baseline is frozen and only grows." },
     acceptance_drop: {
       flag: "drop-acceptance",

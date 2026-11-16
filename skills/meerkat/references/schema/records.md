@@ -111,10 +111,13 @@ The card does **not** carry the activity trail: the full audit trail is a separa
 - frozen_at: <ts>
 ```
 Present only on an `evolution` card (ADR 0027), from `tasks.evolution_json`: one `criterion`
-and one `evaluation` line per frozen criterion, in list order. `aim`, `criteria` and
-`max_rounds` are a human's decision; `slice_rounds` is the director's cadence. The criteria are
-also the baseline just below — `issue create --aim/--criterion` writes both, and only a human
-may append.
+and one `evaluation` line per criterion, in list order. `aim`, `criteria`, `max_rounds` and the
+freeze are a human's decision; `slice_rounds` is the director's cadence. The criteria are also
+the baseline just below — `issue create --aim/--criterion` writes both, and only a human may
+append. An **intake draft** (a `backlog` evolution created by an agent from a
+`meta.intake_request`) carries no `frozen_by`/`frozen_at`: a person's `confirm` after the
+`confirm_request` is what lets the director freeze it, and the card cannot leave `backlog`
+before then (0010).
 
 ```
 ## Acceptance

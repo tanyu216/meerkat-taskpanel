@@ -110,6 +110,183 @@ describe("core/commands/evolution — create", () => {
   });
 });
 
+describe("core/commands/evolution — the intake draft and the freeze", () => {
+  const draftInput = (overrides = {}) => ({
+    projectId: "proj",
+    title: "An outcome from intake",
+    kind: "evolution",
+    status: "backlog",
+    meta: { intake_request: "IN-1" },
+    aim: "the outcome the person asked for",
+    criterion: ["the person's own criterion"],
+    actor: AGENT,
+    ...overrides,
+  });
+
+  it("lets an agent file an unfrozen backlog draft from an intake request", async () => {
+    await board(({ commands, repos }) => {
+      const draft = commands.createTask(draftInput());
+      assert.equal(draft.kind, "evolution");
+      assert.equal(draft.status, "backlog");
+      assert.equal(draft.meta.intake_request, "IN-1");
+      assert.equal(draft.evolution.frozen_at, undefined, "nothing is frozen before a person confirms");
+      assert.equal(draft.evolution.frozen_by, undefined);
+      assert.deepEqual(draft.acceptance, ["the person's own criterion"]);
+      assert.equal(repos.tasks.get(draft.id).status, "backlog");
+    });
+  });
+
+  it("refuses every agent path that would skip the person's freeze", async () => {
+    await board(({ commands }) => {
+      // A card that can run: an agent may not create one.
+      assert.throws(
+        () => commands.createTask(draftInput({ status: "todo", meta: {} })),
+        { code: "VALIDATION_FAILED" },
+      );
+      // A draft outside intake is not a proposal to anybody.
+      assert.throws(
+        () => commands.createTask(draftInput({ meta: {} })),
+        { code: "VALIDATION_FAILED" },
+      );
+      // The safety cap is the person's; a draft cannot propose it.
+      assert.throws(
+        () => commands.createTask(draftInput({ maxRounds: 40 })),
+        { code: "VALIDATION_FAILED" },
+      );
+    });
+  });
+
+  it("refuses the move to todo until the criteria are frozen", async () => {
+    await board(({ commands }) => {
+      const draft = commands.createTask(draftInput());
+      assert.throws(
+        () => commands.moveStatus({ id: draft.id, to: "todo", actor: AGENT }),
+        { code: "VALIDATION_FAILED" },
+      );
+    });
+  });
+
+  it("freezes an intake draft only after a human confirms, then releases it", async () => {
+    await board(({ commands, repos }) => {
+      const draft = commands.createTask(draftInput());
+      commands.addComment({
+        taskId: draft.id,
+        kind: "confirm_request",
+        body: "please confirm these criteria",
+        actor: AGENT,
+      });
+      // A confirm_request is not a confirmation.
+      assert.throws(
+        () => commands.updateTask({ id: draft.id, evolutionFreeze: true, actor: AGENT }),
+        { code: "VALIDATION_FAILED" },
+      );
+
+      commands.addComment({
+        taskId: draft.id,
+        kind: "confirm",
+        body: "confirmed",
+        actor: HUMAN,
+      });
+      const frozen = commands.updateTask({ id: draft.id, evolutionFreeze: true, actor: AGENT });
+      assert.equal(frozen.evolution.frozen_by, HUMAN.id, "the person's decision is recorded");
+      assert.ok(typeof frozen.evolution.frozen_at === "string" && frozen.evolution.frozen_at !== "");
+
+      const released = commands.moveStatus({
+        id: draft.id,
+        to: "todo",
+        actor: AGENT,
+        ifVersion: frozen.version,
+      });
+      assert.equal(released.status, "todo");
+      assert.equal(repos.tasks.get(draft.id).evolution.frozen_at, frozen.evolution.frozen_at);
+
+      // Freezing is a one-time decision.
+      assert.throws(
+        () => commands.updateTask({ id: draft.id, evolutionFreeze: true, actor: HUMAN }),
+        { code: "VALIDATION_FAILED" },
+      );
+    });
+  });
+
+  it("lets a human freeze a draft directly, without a separate confirmation", async () => {
+    await board(({ commands }) => {
+      const draft = commands.createTask(draftInput({ actor: HUMAN }));
+      const frozen = commands.updateTask({ id: draft.id, evolutionFreeze: true, actor: HUMAN });
+      assert.equal(frozen.evolution.frozen_by, HUMAN.id);
+      assert.equal(
+        commands.moveStatus({ id: draft.id, to: "todo", actor: HUMAN, ifVersion: frozen.version }).status,
+        "todo",
+      );
+    });
+  });
+
+  it("refuses a freeze with no confirm_request to answer", async () => {
+    await board(({ commands }) => {
+      const draft = commands.createTask(draftInput());
+      commands.addComment({ taskId: draft.id, kind: "confirm", body: "ok", actor: HUMAN });
+      assert.throws(
+        () => commands.updateTask({ id: draft.id, evolutionFreeze: true, actor: AGENT }),
+        { code: "VALIDATION_FAILED" },
+      );
+    });
+  });
+});
+
+describe("core/commands/evolution — the safety cap", () => {
+  it("lets a human raise the cap on a frozen card — the escalation path", async () => {
+    await board(({ commands, repos }) => {
+      const created = createEvolution(commands);
+      assert.equal(created.evolution.max_rounds, 12);
+      const raised = commands.updateTask({
+        id: created.id,
+        maxRounds: 40,
+        actor: HUMAN,
+        ifVersion: created.version,
+      });
+      assert.equal(raised.evolution.max_rounds, 40);
+      assert.equal(repos.tasks.get(created.id).evolution.max_rounds, 40);
+      // The write is audited like every other update.
+      const audit = repos.activities.list({ taskId: created.id }).at(-1);
+      assert.equal(audit.event, "task_updated");
+      assert.deepEqual(audit.changes.fields, ["evolution"]);
+    });
+  });
+
+  it("refuses an agent, out-of-range values and a stale version", async () => {
+    await board(({ commands }) => {
+      const created = createEvolution(commands);
+      assert.throws(
+        () => commands.updateTask({ id: created.id, maxRounds: 40, actor: AGENT }),
+        { code: "VALIDATION_FAILED" },
+      );
+      assert.throws(
+        () => commands.updateTask({ id: created.id, maxRounds: 65, actor: HUMAN }),
+        { code: "VALIDATION_FAILED" },
+      );
+      assert.throws(
+        () =>
+          commands.updateTask({
+            id: created.id,
+            maxRounds: 40,
+            actor: HUMAN,
+            ifVersion: created.version + 1,
+          }),
+        { code: "VERSION_CONFLICT" },
+      );
+    });
+  });
+
+  it("refuses a cap edit on a non-evolution card", async () => {
+    await board(({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "plain", actor: AGENT });
+      assert.throws(
+        () => commands.updateTask({ id: task.id, maxRounds: 40, actor: HUMAN }),
+        { code: "VALIDATION_FAILED" },
+      );
+    });
+  });
+});
+
 describe("core/commands/evolution — update", () => {
   it("lets a human append a criterion to both the brief and the baseline", async () => {
     await board(({ commands, repos }) => {

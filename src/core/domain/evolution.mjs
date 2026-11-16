@@ -128,9 +128,11 @@ export function normalizeBoundedInteger(value, options) {
  * Build the `evolution` object for a create.
  *
  * The caller has already decided the aim/criteria are the human's; this function
- * only shapes and bounds them.
+ * only shapes and bounds them. A call without `frozenBy`/`frozenAt` is an
+ * **intake draft**: the brief is a proposal until a person confirms it (ADR
+ * 0027 §5.1), and the card cannot leave `backlog` (0010).
  *
- * @param {{aim: unknown, criteria: unknown[], sliceRounds?: unknown, maxRounds?: unknown, frozenBy: string, frozenAt: string}} input
+ * @param {{aim: unknown, criteria: unknown[], sliceRounds?: unknown, maxRounds?: unknown, frozenBy?: string|null, frozenAt?: string|null}} input
  * @returns {object}
  */
 export function buildEvolution(input) {
@@ -157,21 +159,70 @@ export function buildEvolution(input) {
   /** @type {Record<string, string>} */
   const evaluation = {};
   for (const criterion of criteria) evaluation[criterion] = EVOLUTION_EVALUATION_REVIEW;
-  return {
+  const evolution = {
     aim,
     criteria,
     evaluation,
     slice_rounds: sliceRounds,
     max_rounds: maxRounds,
-    frozen_by: input.frozenBy,
-    frozen_at: input.frozenAt,
   };
+  if (input.frozenBy !== undefined && input.frozenBy !== null && input.frozenAt !== undefined && input.frozenAt !== null) {
+    evolution.frozen_by = input.frozenBy;
+    evolution.frozen_at = input.frozenAt;
+  }
+  return evolution;
 }
 
 /** Has this evolution's criteria list been frozen by a person? */
 export function evolutionIsFrozen(evolution) {
   const frozenAt = evolution?.frozen_at;
   return typeof frozenAt === "string" && frozenAt.trim() !== "";
+}
+
+/**
+ * Stamp the person's freeze on a draft (ADR 0027 §5.1).
+ *
+ * The service has already established the human's authority — a human actor, or
+ * a director holding a human `confirm` after the `confirm_request` — so this is
+ * only the shape write. Once frozen, the criteria list becomes append-only
+ * (0009's trigger) and the migration 0010 gate lets the card leave `backlog`.
+ *
+ * @param {object} evolution
+ * @param {{frozenBy: unknown, frozenAt: string}} input
+ * @returns {object}
+ */
+export function freezeEvolution(evolution, input) {
+  if (evolutionIsFrozen(evolution)) {
+    throw validationFailed("an evolution's criteria are already frozen", {
+      field: "frozen_at",
+      frozenAt: evolution.frozen_at,
+    });
+  }
+  const frozenBy = normalizeAcceptanceText(input.frozenBy);
+  if (frozenBy === "") {
+    throw validationFailed("a freeze must name the person who decided it", {
+      field: "frozen_by",
+      received: input.frozenBy,
+    });
+  }
+  return { ...evolution, frozen_by: frozenBy, frozen_at: input.frozenAt };
+}
+
+/**
+ * Raise (or lower) the safety cap. A person's escalation decision (ADR 0027
+ * §3.4); the hard bound is the same 64 every other writer sees.
+ *
+ * @param {object} evolution
+ * @param {unknown} maxRounds
+ */
+export function withEvolutionMaxRounds(evolution, maxRounds) {
+  const max = normalizeBoundedInteger(maxRounds, {
+    field: "max_rounds",
+    min: 1,
+    max: EVOLUTION_MAX_ROUNDS_CAP,
+    fallback: EVOLUTION_MAX_ROUNDS_DEFAULT,
+  });
+  return { ...evolution, max_rounds: max };
 }
 
 /**

@@ -980,6 +980,70 @@ describe("cli/issue — the evolution kind (ADR 0027)", () => {
     });
   });
 
+  it("carries an agent's intake draft to a frozen, released evolution", async () => {
+    await board(async ({ run }) => {
+      const draft = dataOf(
+        run(
+          [
+            "issue", "create", "--project", "demo", "--title", "An outcome",
+            "--kind", "evolution", "--status", "backlog",
+            "--meta", "intake_request=IN-1",
+            "--aim", "the outcome", "--criterion", "the person's criterion", "--json",
+          ],
+          { actorKind: "agent" },
+        ),
+      );
+      assert.equal(draft.task.status, "backlog");
+      assert.equal(draft.task.evolution.frozen_at, undefined);
+
+      run(["comment", "add", draft.task.identifier, "--kind", "confirm_request", "--body", "confirm?", "--json"], {
+        actorKind: "agent",
+      });
+      const early = run(
+        ["issue", "update", draft.task.identifier, "--evolution-freeze", "--json"],
+        { actorKind: "agent" },
+      );
+      assert.equal(errorOf(early).code, "VALIDATION_FAILED");
+
+      run(["comment", "add", draft.task.identifier, "--kind", "confirm", "--body", "confirmed", "--json"]);
+      const frozen = dataOf(
+        run(["issue", "update", draft.task.identifier, "--evolution-freeze", "--json"], {
+          actorKind: "agent",
+        }),
+      );
+      assert.ok(frozen.task.evolution.frozen_at);
+      assert.ok(
+        typeof frozen.task.evolution.frozen_by === "string" && frozen.task.evolution.frozen_by !== "",
+        "the freeze names the person who confirmed",
+      );
+
+      const released = dataOf(
+        run(
+          ["issue", "move", draft.task.identifier, "todo", "--if-version", String(frozen.task.version), "--json"],
+          { actorKind: "agent" },
+        ),
+      );
+      assert.equal(released.task.status, "todo");
+    });
+  });
+
+  it("lets a human raise the safety cap but not an agent", async () => {
+    await board(async ({ run }) => {
+      const created = createIssue(run, [
+        "--kind", "evolution", "--aim", "a goal", "--criterion", "one",
+      ]);
+      const raised = dataOf(
+        run(["issue", "update", created.task.identifier, "--evolution-max-rounds", "40", "--json"]),
+      );
+      assert.equal(raised.task.evolution.max_rounds, 40);
+      const refused = run(
+        ["issue", "update", created.task.identifier, "--evolution-max-rounds", "40", "--json"],
+        { actorKind: "agent" },
+      );
+      assert.equal(errorOf(refused).code, "VALIDATION_FAILED");
+    });
+  });
+
   it("refuses an agent the human's brief, and every kind change", async () => {
     await board(async ({ run }) => {
       const refused = run(

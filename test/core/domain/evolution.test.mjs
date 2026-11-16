@@ -20,9 +20,11 @@ import {
   evolutionCriteriaOf,
   evolutionFromJson,
   evolutionIsFrozen,
+  freezeEvolution,
   normalizeBoundedInteger,
   normalizeEvolutionCriteria,
   withEvolutionAim,
+  withEvolutionMaxRounds,
   withEvolutionSliceRounds,
 } from "../../../src/core/domain/evolution.mjs";
 
@@ -80,6 +82,17 @@ describe("core/domain/evolution — buildEvolution", () => {
     assert.equal(evolution.max_rounds, EVOLUTION_MAX_ROUNDS_DEFAULT);
     assert.equal(evolution.frozen_by, "Terry");
     assert.equal(evolutionIsFrozen(evolution), true);
+  });
+
+  it("builds an unfrozen intake draft when no person has frozen it", () => {
+    const draft = buildEvolution({
+      aim: "the goal",
+      criteria: ["one"],
+    });
+    assert.equal(evolutionIsFrozen(draft), false);
+    assert.equal(Object.hasOwn(draft, "frozen_by"), false, "a draft carries no freeze stamp");
+    assert.equal(Object.hasOwn(draft, "frozen_at"), false, "a draft carries no freeze stamp");
+    assert.equal(draft.max_rounds, EVOLUTION_MAX_ROUNDS_DEFAULT);
   });
 
   it("refuses a missing aim", () => {
@@ -161,6 +174,32 @@ describe("core/domain/evolution — edits", () => {
     assert.deepEqual(sliced.criteria, base.criteria);
     assert.throws(() => withEvolutionAim(base, ""), { code: "VALIDATION_FAILED" });
     assert.throws(() => withEvolutionSliceRounds(base, 13), { code: "VALIDATION_FAILED" });
+  });
+
+  it("raises the safety cap only within the same hard bound", () => {
+    const raised = withEvolutionMaxRounds(base, "40");
+    assert.equal(raised.max_rounds, 40);
+    assert.deepEqual(raised.criteria, base.criteria, "the cap is the only field that moves");
+    assert.equal(withEvolutionMaxRounds(base, EVOLUTION_MAX_ROUNDS_CAP).max_rounds, EVOLUTION_MAX_ROUNDS_CAP);
+    for (const value of [0, EVOLUTION_MAX_ROUNDS_CAP + 1, 1.5, "x"]) {
+      assert.throws(() => withEvolutionMaxRounds(base, value), { code: "VALIDATION_FAILED" }, String(value));
+    }
+  });
+
+  it("stamps the freeze once and refuses a second one", () => {
+    const draft = buildEvolution({ aim: "goal", criteria: ["one"] });
+    const frozen = freezeEvolution(draft, { frozenBy: "Terry", frozenAt: "2026-11-17T00:00:00.000Z" });
+    assert.equal(evolutionIsFrozen(frozen), true);
+    assert.equal(frozen.frozen_by, "Terry");
+    assert.deepEqual(frozen.criteria, draft.criteria);
+    assert.throws(
+      () => freezeEvolution(frozen, { frozenBy: "Terry", frozenAt: "2026-11-18T00:00:00.000Z" }),
+      { code: "VALIDATION_FAILED" },
+    );
+    assert.throws(
+      () => freezeEvolution(draft, { frozenBy: "  ", frozenAt: "2026-11-17T00:00:00.000Z" }),
+      { code: "VALIDATION_FAILED" },
+    );
   });
 
   it("reads a stored brief defensively", () => {

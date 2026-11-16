@@ -426,6 +426,65 @@ describe("server/routes — the evolution kind (ADR 0027)", () => {
     assert.equal(refused.status, 400, JSON.stringify(refused.body));
     assert.equal(refused.body.error.code, "VALIDATION_FAILED");
   });
+
+  it("lets a human raise the safety cap and refuses an agent", async () => {
+    const raised = dataOf(
+      await call("PATCH", `/api/v1/tasks/${ref}`, { max_rounds: 40 }, HUMAN_HEADERS),
+    );
+    assert.equal(raised.task.evolution.max_rounds, 40);
+    const refused = await call("PATCH", `/api/v1/tasks/${ref}`, { max_rounds: 40 }, AGENT_HEADERS);
+    assert.equal(refused.status, 400, JSON.stringify(refused.body));
+    assert.equal(refused.body.error.code, "VALIDATION_FAILED");
+  });
+
+  it("carries an intake draft to a frozen, released evolution", async () => {
+    const created = dataOf(
+      await call(
+        "POST",
+        "/api/v1/tasks",
+        {
+          project_id: PROJECT,
+          title: "Intake outcome",
+          kind: "evolution",
+          status: "backlog",
+          meta: { intake_request: "IN-1" },
+          aim: "the outcome",
+          criterion: ["the person's criterion"],
+        },
+        AGENT_HEADERS,
+      ),
+    );
+    const draft = created.task;
+    assert.equal(draft.status, "backlog");
+    assert.equal(draft.evolution.frozen_at, undefined);
+
+    await call("POST", `/api/v1/tasks/${draft.identifier}/comments`, {
+      body: "please confirm",
+      kind: "confirm_request",
+    }, AGENT_HEADERS);
+    const early = await call("PATCH", `/api/v1/tasks/${draft.identifier}`, { evolution_freeze: true }, AGENT_HEADERS);
+    assert.equal(early.status, 400, JSON.stringify(early.body));
+    assert.equal(early.body.error.code, "VALIDATION_FAILED");
+
+    await call("POST", `/api/v1/tasks/${draft.identifier}/comments`, {
+      body: "confirmed",
+      kind: "confirm",
+    }, HUMAN_HEADERS);
+    const frozen = dataOf(
+      await call("PATCH", `/api/v1/tasks/${draft.identifier}`, { evolution_freeze: true }, AGENT_HEADERS),
+    );
+    assert.equal(frozen.task.evolution.frozen_by, "Terry");
+
+    const released = dataOf(
+      await call(
+        "POST",
+        `/api/v1/tasks/${draft.identifier}/move`,
+        { to: "todo", if_version: frozen.task.version },
+        AGENT_HEADERS,
+      ),
+    );
+    assert.equal(released.task.status, "todo");
+  });
 });
 
 describe("server/routes — the workflow plan on reconcile", () => {

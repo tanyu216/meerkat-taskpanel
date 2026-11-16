@@ -444,11 +444,14 @@ export function registerTaskRoutes(router, surface) {
       acceptance: body.acceptance,
       acceptanceDrop: body.acceptance_drop,
       acceptanceRevision: body.acceptance_revision,
-      // ADR 0027 — the evolution edits (aim/criterion are human-only in the
-      // command layer; slice_rounds is the director's checkpoint cadence).
+      // ADR 0027 — the evolution edits (aim/criterion/max_rounds are human-only
+      // in the command layer; slice_rounds is the director's checkpoint
+      // cadence; evolution_freeze writes the person's confirmation).
       aim: body.aim,
       criterion: body.criterion,
       sliceRounds: body.slice_rounds,
+      maxRounds: body.max_rounds,
+      evolutionFreeze: body.evolution_freeze === true,
       actor,
     });
     return taskPayload(repos, task);

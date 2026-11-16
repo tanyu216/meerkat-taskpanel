@@ -38,10 +38,13 @@ Rules that are enforced, not just documented:
 * an **evolution** is the fourth kind (ADR 0027): a non-executable container whose
   frozen brief lives in `tasks.evolution_json` — `aim`, `criteria[]`,
   `evaluation{}` keyed by criterion text, `slice_rounds`, `max_rounds`,
-  `frozen_by`, `frozen_at`; every other kind carries `'{}'`. The criteria are also
+  `frozen_by`, `frozen_at` (absent on an intake draft until a person confirms);
+  every other kind carries `'{}'`. The criteria are also
   the acceptance baseline's key list and `commands/tasks.mjs` writes one string to
-  both. The aim, criteria and safety cap are human-only; `slice_rounds` is the
-  director's checkpoint cadence; the cap is bounded at 64 and criteria at 20. The
+  both. The aim, criteria, safety cap and the freeze are human-only; `slice_rounds`
+  is the director's checkpoint cadence and a director writes the freeze only
+  holding the person's `confirm`; the cap is bounded at 64 and criteria at 20, and
+  0010 refuses to release an unfrozen draft from `backlog`. The
   kind is **create-only** — `UPDATABLE_KINDS` stays `task|epic` — and the parent
   matrix is `epic → task|epic|evolution`, `evolution → task` (a review card is
   neither end). P1 is the shape: the claim/route skip, rollup and replan phases

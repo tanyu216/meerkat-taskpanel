@@ -1152,6 +1152,9 @@
             "description": {
               "type": "string"
             },
+            "evolution_freeze": {
+              "type": "boolean"
+            },
             "force_create": {
               "type": "boolean"
             },
@@ -1170,6 +1173,9 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "max_rounds": {
+              "type": "integer"
             },
             "meta": {
               "type": "object"

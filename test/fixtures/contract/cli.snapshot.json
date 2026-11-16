@@ -5577,6 +5577,22 @@
               "short": null
             },
             {
+              "flag": "evolution-freeze",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "evolution-max-rounds",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "evolution-slice-rounds",
               "as": "number",
               "value": "<n>",

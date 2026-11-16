@@ -223,12 +223,17 @@ export function insertTask(db, overrides = {}) {
   // also its acceptance baseline (two triggers check both). A fixture that
   // seeds `kind='evolution'` without saying otherwise gets the smallest legal
   // card; a test that wants different criteria passes both lists in step.
+  // Frozen, because a card the fixture marks `todo` must be executable: 0010
+  // refuses to release an unfrozen draft. A test that wants the draft passes
+  // its own brief and `status: "backlog"`.
   const evolutionDefault = {
     aim: "the goal",
     criteria: ["criterion"],
     evaluation: { criterion: "review" },
     slice_rounds: 12,
     max_rounds: 12,
+    frozen_by: "Terry",
+    frozen_at: TS,
   };
   const evolutionJson =
     row.evolution_json ?? (derivedKind === "evolution" ? JSON.stringify(evolutionDefault) : "{}");

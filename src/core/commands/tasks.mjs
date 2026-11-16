@@ -53,7 +53,10 @@ import {
   appendEvolutionCriteria,
   buildEvolution,
   evolutionCriteriaOf,
+  evolutionIsFrozen,
+  freezeEvolution,
   withEvolutionAim,
+  withEvolutionMaxRounds,
   withEvolutionSliceRounds,
 } from "../domain/evolution.mjs";
 import { hasIdemDiscriminator, idemKey, idemSource, normalizeIdem } from "../domain/idem.mjs";
@@ -84,11 +87,17 @@ const EVOLUTION_CREATE_FIELDS = Object.freeze(["aim", "criterion", "maxRounds"])
  * supplies any of it is refused here, before the builder trims or bounds it —
  * the refusal names the field and the repair, because "propose it to a person"
  * is the whole rule.
+ *
+ * The one agent-written shape is the **intake draft** (§5.1): a `backlog` card
+ * carrying `meta.intake_request`, whose aim and criteria are the person's own
+ * words and whose safety cap stays unwritten. It cannot execute until a person
+ * confirms and the freeze is stamped, so G1 is still the person's to give.
  */
-function assertHumanEvolutionDecision(actor, input) {
+function assertHumanEvolutionDecision(actor, input, { intakeDraft = false } = {}) {
   const given = EVOLUTION_CREATE_FIELDS.filter((key) => input[key] !== undefined);
   if (given.length === 0) return; // `buildEvolution` then refuses the missing aim
   if (actor.kind === HUMAN_KIND) return;
+  if (intakeDraft && !given.includes("maxRounds")) return;
   throw new DomainError("VALIDATION_FAILED", {
     message: "an evolution's aim, criteria and safety cap are a human decision",
     details: { field: given[0], actorKind: actor.kind, actorId: actor.id },
@@ -96,6 +105,51 @@ function assertHumanEvolutionDecision(actor, input) {
       fix: "ask a person to create the card with --aim/--criterion/--max-rounds, or file an intake request",
     },
   });
+}
+
+/** The one agent-writable evolution create: an unfrozen draft from an intake. */
+function intakeRequestOf(input) {
+  const value = input.meta?.intake_request;
+  return value === undefined || value === null ? "" : String(value).trim();
+}
+
+/**
+ * Who freezes a draft, and on what authority (ADR 0027 §5.1).
+ *
+ * A person's own act is the decision. A director writes the stamp the person
+ * already gave on the card: the newest human `confirm` that follows the newest
+ * `confirm_request`. Anything else — no request, no confirm, a confirm before
+ * the request — is refused, so an unconfirmed draft can never be frozen by an
+ * agent.
+ */
+function freezeStampFor(ctx, task, actor, now) {
+  if (actor.kind === HUMAN_KIND) return { frozenBy: actor.id, frozenAt: now };
+  const trail = ctx.repos.comments.list({ taskId: task.id, limit: 10_000 });
+  const requestAt = trail.findLastIndex((comment) => comment.kind === "confirm_request");
+  const confirm =
+    requestAt < 0
+      ? undefined
+      : trail
+          .slice(requestAt + 1)
+          .findLast((comment) => comment.kind === "confirm" && comment.authorKind === HUMAN_KIND);
+  if (confirm === undefined) {
+    throw new DomainError("VALIDATION_FAILED", {
+      message: `${task.identifier}: an evolution draft is frozen only after a person confirms it`,
+      details: {
+        taskId: task.id,
+        identifier: task.identifier,
+        field: "frozen_at",
+        hasRequest: requestAt >= 0,
+      },
+      hint: {
+        fix:
+          "post a --kind confirm_request comment, then ask a person to confirm; " +
+          "the freeze is written after their confirm",
+      },
+    });
+  }
+  const person = ctx.repos.dictionary.getById("actor", confirm.authorId);
+  return { frozenBy: person?.displayName ?? confirm.authorId, frozenAt: now };
 }
 
 /** A non-evolution card carries no brief: refuse the fields rather than drop them. */
@@ -295,13 +349,39 @@ export function createTask(ctx, input) {
       // The criteria are also the acceptance baseline, written from the same
       // strings, and the database keeps the two in step.
       if (candidate.kind === TASK_KIND.EVOLUTION) {
-        assertHumanEvolutionDecision(actor, input);
+        // ADR 0027 §5.1 — a `backlog` evolution is a draft: nothing has frozen
+        // its criteria, so it cannot leave `backlog` (0010). A human may open
+        // one directly; an agent may only file one from an intake request.
+        const draft = candidate.status === STATUS.BACKLOG;
+        const intakeRequest = intakeRequestOf(input);
+        const intakeDraft = draft && intakeRequest !== "";
+        assertHumanEvolutionDecision(actor, input, { intakeDraft });
+        if (actor.kind !== HUMAN_KIND && !intakeDraft) {
+          throw new DomainError("VALIDATION_FAILED", {
+            message:
+              "an agent may only file an unfrozen backlog evolution draft from an intake request",
+            details: {
+              field: "kind",
+              actorKind: actor.kind,
+              actorId: actor.id,
+              status: candidate.status,
+              intakeRequest: intakeRequest === "" ? null : intakeRequest,
+            },
+            hint: {
+              fix:
+                "a person creates the card with --kind evolution --aim/--criterion; " +
+                "an intake draft needs --status backlog and --meta intake_request=<id>",
+            },
+          });
+        }
         const evolution = buildEvolution({
           aim: input.aim,
           criteria: input.criterion ?? [],
           maxRounds: input.maxRounds,
-          frozenBy: actor.id,
-          frozenAt: now,
+          // A draft carries no freeze stamp; a direct create is frozen by its
+          // author, who must be the person (the agent path above is refused).
+          frozenBy: draft ? undefined : actor.id,
+          frozenAt: draft ? undefined : now,
         });
         candidate.evolution = evolution;
         candidate.acceptance = [...evolution.criteria];
@@ -874,18 +954,26 @@ export function updateTask(ctx, input) {
         }
       }
 
-      // ADR 0027 — the evolution edits. The aim and criteria are the human's
-      // goal (G1), the slice cadence is the director's checkpoint decision.
-      // The write rides `updateCas`'s `ifVersion`, so a stale caller cannot
-      // rewrite the brief; a criterion append also grows the acceptance
+      // ADR 0027 — the evolution edits. The aim, criteria and safety cap are
+      // the human's goal (G1), the slice cadence is the director's checkpoint
+      // decision, and the freeze is the person's confirmation written by the
+      // director. The write rides `updateCas`'s `ifVersion`, so a stale caller
+      // cannot rewrite the brief; a criterion append also grows the acceptance
       // baseline in the same transaction, from the same strings.
       let evolutionApplied = false;
+      const willFreeze = input.evolutionFreeze === true;
       const wantsEvolution =
-        input.aim !== undefined || input.criterion !== undefined || input.sliceRounds !== undefined;
+        input.aim !== undefined ||
+        input.criterion !== undefined ||
+        input.sliceRounds !== undefined ||
+        input.maxRounds !== undefined ||
+        willFreeze;
       if (wantsEvolution) {
         if (current.kind !== TASK_KIND.EVOLUTION) {
           throw new DomainError("VALIDATION_FAILED", {
-            message: "--aim, --criterion and --evolution-slice-rounds belong to an evolution card",
+            message:
+              "--aim, --criterion, --evolution-slice-rounds, --evolution-max-rounds and " +
+              "--evolution-freeze belong to an evolution card",
             details: { field: "kind", taskId: current.id, kind: current.kind },
             hint: { fix: "create the card with --kind evolution" },
           });
@@ -897,9 +985,20 @@ export function updateTask(ctx, input) {
             hint: { fix: "ask a person to change the aim or append a criterion" },
           });
         }
+        // The safety cap is the person's escalation decision (§3.4): only a
+        // human raises or lowers it, and the hard bound stays 64 for everyone.
+        if (input.maxRounds !== undefined && actor.kind !== HUMAN_KIND) {
+          throw new DomainError("VALIDATION_FAILED", {
+            message: "an evolution's safety cap is a human decision",
+            details: { field: "max_rounds", actorKind: actor.kind, actorId: actor.id },
+            hint: { fix: "ask a person to raise the cap with --evolution-max-rounds" },
+          });
+        }
         let next = current.evolution ?? {};
         if (input.aim !== undefined) next = withEvolutionAim(next, input.aim);
         if (input.sliceRounds !== undefined) next = withEvolutionSliceRounds(next, input.sliceRounds);
+        if (input.maxRounds !== undefined) next = withEvolutionMaxRounds(next, input.maxRounds);
+        if (willFreeze) next = freezeEvolution(next, freezeStampFor(ctx, current, actor, now));
         if (input.criterion !== undefined) {
           const before = new Set(evolutionCriteriaOf(next).map(acceptanceKey));
           next = appendEvolutionCriteria(next, input.criterion);
@@ -953,6 +1052,8 @@ export function updateTask(ctx, input) {
               "aim",
               "criterion",
               "slice_rounds",
+              "max_rounds",
+              "evolution_freeze",
             ],
           },
         });
@@ -1497,6 +1598,22 @@ export function moveStatus(ctx, input) {
       }
 
       transitionPolicyFor(current).assert(input.to);
+
+      // ADR 0027 §5.1 — an intake draft is released only after a person freezes
+      // its criteria. The machine guarantee is migration 0010; this is the
+      // friendly refusal that names the missing step before the write.
+      if (
+        current.kind === TASK_KIND.EVOLUTION &&
+        input.to === STATUS.TODO &&
+        current.status !== STATUS.TODO &&
+        !evolutionIsFrozen(current.evolution)
+      ) {
+        throw new DomainError("VALIDATION_FAILED", {
+          message: `${current.identifier}: an evolution cannot leave backlog before its criteria are frozen`,
+          details: { taskId: current.id, identifier: current.identifier, field: "evolution.frozen_at" },
+          hint: { fix: "a person confirms the draft, then the freeze is written (--evolution-freeze)" },
+        });
+      }
 
       // 0034 — an agent entering `awaiting` must say what it is waiting for.
       // The question is stored as a `question` comment in this same transaction,

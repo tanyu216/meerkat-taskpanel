@@ -313,6 +313,93 @@ describe("contract/evolution-shape — the parent matrix", () => {
   });
 });
 
+describe("contract/evolution-shape — an unfrozen draft never leaves backlog", () => {
+  /** The same legal brief, with no person's freeze stamp. */
+  const draft = (overrides = {}) => {
+    const { frozen_by: _by, frozen_at: _at, ...rest } = brief(overrides);
+    return rest;
+  };
+
+  /** Insert the draft raw; `insertTask` would otherwise fill a frozen default. */
+  const seedDraft = (db, { id = "draft", status = "backlog" } = {}) =>
+    insertTask(db, {
+      id,
+      identifier: `PROJ-${id.toUpperCase()}`,
+      kind: "evolution",
+      status,
+      evolution_json: JSON.stringify(draft()),
+      acceptance_json: JSON.stringify([CRITERION]),
+    });
+
+  it("accepts a backlog draft and refuses a draft that would run", async () => {
+    const board = await createTempBoard();
+    try {
+      insertProject(board.db);
+      assert.equal(
+        reasonCode(() => seedDraft(board.db)),
+        "NO_ERROR",
+        "backlog is the draft state",
+      );
+      assert.equal(
+        reasonCode(() => seedDraft(board.db, { id: "running", status: "todo" })),
+        "VALIDATION_FAILED",
+        "an execution status needs the person's freeze",
+      );
+      assert.equal(
+        reasonCode(() => seedDraft(board.db, { id: "abandoned", status: "canceled" })),
+        "NO_ERROR",
+        "a draft may still be abandoned",
+      );
+    } finally {
+      board.close();
+    }
+  });
+
+  it("refuses releasing the draft until frozen_at is written", async () => {
+    const board = await createTempBoard();
+    try {
+      insertProject(board.db);
+      seedDraft(board.db);
+      const move = (to) =>
+        reasonCode(() =>
+          board.db.prepare("UPDATE tasks SET status = ? WHERE id = 'draft'").run(to),
+        );
+      assert.equal(move("todo"), "VALIDATION_FAILED");
+      assert.equal(move("canceled"), "NO_ERROR");
+
+      // Freezing is an ordinary brief update; the release then follows.
+      assert.equal(
+        reasonCode(() =>
+          board.db
+            .prepare("UPDATE tasks SET evolution_json = ? WHERE id = 'draft'")
+            .run(JSON.stringify(brief())),
+        ),
+        "NO_ERROR",
+      );
+      assert.equal(move("todo"), "NO_ERROR");
+    } finally {
+      board.close();
+    }
+  });
+
+  it("refuses clearing the freeze on a card that is no longer a draft", async () => {
+    const board = await createTempBoard();
+    try {
+      seedEvolution(board.db);
+      assert.equal(
+        reasonCode(() =>
+          board.db
+            .prepare("UPDATE tasks SET evolution_json = ? WHERE id = 'evo'")
+            .run(JSON.stringify(draft())),
+        ),
+        "VALIDATION_FAILED",
+      );
+    } finally {
+      board.close();
+    }
+  });
+});
+
 describe("contract/evolution-shape — the criteria only grow after the freeze", () => {
   it("refuses removing a frozen criterion, and allows appending one", async () => {
     const board = await createTempBoard();

@@ -160,11 +160,16 @@ const UPDATE = Object.freeze([
   both("kind", { vocab: UPDATABLE_KINDS }),
   both("labels", { repeat: true }),
   both("meta", { type: OBJECT }),
-  // ADR 0027 — the evolution edits. `aim` and `criterion` are human-only in the
-  // service; `slice_rounds` is the director's checkpoint decision.
+  // ADR 0027 — the evolution edits. `aim`, `criterion` and `max_rounds` are
+  // human-only in the service; `slice_rounds` is the director's checkpoint
+  // decision; `evolution_freeze` writes the person's confirmation, which the
+  // director may perform only after a human `confirm` (or a human may do it
+  // directly).
   both("aim"),
   both("criterion", { repeat: true }),
   both("slice_rounds", { type: INTEGER }),
+  both("max_rounds", { type: INTEGER }),
+  both("evolution_freeze", { type: BOOLEAN }),
   both("acceptance", { repeat: true }),
   // 0032 — a human's audited prune of the frozen baseline. `acceptance_revision`
   // is the optimistic lock; `reason` is the audit row the DB trigger reads.
