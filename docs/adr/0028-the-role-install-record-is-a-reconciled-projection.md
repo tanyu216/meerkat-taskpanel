@@ -1,4 +1,4 @@
-# 0027 — The role install record is a reconciled projection
+# 0028 — The role install record is a reconciled projection
 
 ## Context
 

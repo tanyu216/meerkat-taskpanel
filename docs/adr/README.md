@@ -45,7 +45,7 @@ what a change must comply with.
 | [0024](0024-a-rollup-cites-one-anchor-per-done-child.md) | A rollup carries one representative anchor per `done` child, cited by that child's item; the gap check rejects an uncited child | Proposed — amended by ADR 0026 (fan-in 32) |
 | [0025](0025-acceptance-lands-in-an-integration-worktree.md) | Acceptance merges in the project's own `.worktrees/.integration` worktree and advances `merge_ref`; the human's checkout is only fast-forwarded or not written at all. `--landing=checkout` restores the old in-checkout merge | Proposed |
 | [0026](0026-relation-fan-in-32.md) | Parent fan-in is 32 (chain depth stays 8); a rollup has at most 32 evidence anchors | Accepted |
-| [0027](0027-the-role-install-record-is-a-reconciled-projection.md) | The role install record (`recorded_on`, `record.orphans`) lives in `roles.json` as a reconciled projection; disk stays the routing truth, drift is reported | Accepted |
+| [0028](0028-the-role-install-record-is-a-reconciled-projection.md) | The role install record (`recorded_on`, `record.orphans`) lives in `roles.json` as a reconciled projection; disk stays the routing truth, drift is reported | Accepted |
 
 ## Writing one
 
