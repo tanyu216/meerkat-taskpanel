@@ -70,14 +70,19 @@ fail-safe rules, are in
 
 ### `role`
 
-The **local role catalog** — a host-local projection of the roles the supervisor discovered
-(`<config root>/roles.json`), never board state. Both verbs are local: no board, token or
-`--actor-kind`.
+The **local role catalog and install record** — a host-local projection of the roles the
+supervisor discovered (`<config root>/roles.json`), never board state. Every verb is local:
+no board, token or `--actor-kind`.
 
 | Command | What it does |
 |---|---|
-| `role list [--json]` | Print `data.roles[]` (`agent`, `id`, `title`, `lanes`, `installed_on`) — the valid `--assignee` range for `issue create`/`issue assign`. JSON is the routing projection only (`docs/roles.md`); the prose stays in `skills/<id>/role.json`. An absent or malformed file reads as no roles (warned), never partial. |
-| `role sync --file <path\|->` | **Supervisor-only.** Replace the catalog with a discovered set (stdin `-`). Identical content is a no-op; a legacy file is not rewritten while unchanged. A removed role disappears. |
+| `role list [--json]` | Print `data.roles[]` (`agent`, `id`, `title`, `lanes`, `installed_on`, `recorded_on`, `drift`) — the valid `--assignee` range for `issue create`/`issue assign` — plus `data.record` (the record metadata, orphans and drift). JSON is the routing projection only (`docs/roles.md`); the prose stays in `skills/<id>/role.json`. An absent or malformed file reads as no roles (warned), never partial. |
+| `role sync --file <path\|->` | **Supervisor-only.** Replace the discovered set with a discovery result (stdin `-`). Preserves the record (`recorded_on`, `record.orphans`) and moves a vanished recorded role to orphans. Identical content is a no-op; a legacy file is not rewritten while unchanged. |
+| `role record --file <path\|-> [--home <dir>] [--updated-by <name>] [--dry-run]` | Patch the record from a `{schema:"meerkat-role-record/1", roles:[{id, recorded_on}], forget:[…]}` payload. Only listed roles change; `installed_on` is recomputed from the disk scan. An unknown role is `CLI_USAGE`; `--dry-run` writes nothing. |
+| `role migrate <id> --to <kind> [--from <kind>] [--home <dir>] [--force] [--confirm-remove] [--dry-run]` | Move one role skill to another kind. With more than one carrier, `--from` is required. `--confirm-remove` deletes the source skill and its **generated** native definition after the copy; the target's native definition is the installer's job (`install.sh --target <kind>`). Updates the record; prints the follow-up. |
+
+`installed_on` is the disk discovery and the routing truth; `recorded_on` is intent. Drift
+(`missing`, `unrecorded`, `orphaned`) is reported, never obeyed.
 
 A non-empty catalog checks a card's assignee (`ASSIGNEE_NOT_IN_CATALOG`, exit 1) — a **CLI
 guard**, not a board invariant: an HTTP write bypasses it; the writer (`Board`) is never

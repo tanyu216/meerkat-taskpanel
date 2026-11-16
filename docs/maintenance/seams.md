@@ -15,7 +15,9 @@ a value the caller can assert on:
 - `src/core/domain/workflow.mjs` — `planReviewDispatch`, `planReviewOutcomes`,
   `planWorkflowTick` (the domain's own pure plans).
 - `src/foundation/role-platforms.mjs`, `role-prompt.mjs`, `role-catalog.mjs` — role
-  resolution and prompt assembly.
+  resolution, prompt assembly and the install record's merge/drift rules.
+- `src/foundation/role-migrate.mjs` — moving one role skill between agent kinds (copy,
+  confirmed source removal, generated native-definition pruning).
 - `src/foundation/loop-state.mjs` — `poolVerdict`, `wedgeKillAction`.
 - `src/foundation/cycle-status.mjs` — `cycleVerdict`, `CYCLE_LEVELS`.
 - `src/foundation/role-tools.mjs` — the lane → tools table.

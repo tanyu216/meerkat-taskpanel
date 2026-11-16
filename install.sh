@@ -814,9 +814,55 @@ fi
 [ -n "$PRIMARY_KIND" ] || PRIMARY_KIND="$(primary_agent_kind "$TARGETS")"
 ROLE_ASSIGNMENTS="" # "role:kind" pairs, one per (role, carrying kind) in --target
 ROLE_SUMMARY=""
+RECORD_STATE=""
+RECORD_TSV=""
 if [ -n "$PRIMARY_KIND" ]; then
   echo "install.sh: primary agent kind: $PRIMARY_KIND"
-  for role in $(role_skill_names); do
+  ROLE_NAMES="$(role_skill_names)"
+  # The install record (`<config root>/roles.json`) is a projection, never the
+  # routing truth: disk wins. The installer only reads it, to restore a recorded
+  # carrier that vanished from disk and to report drift. `|| true` keeps a
+  # missing/garbage helper — or the node-check suite's fake `node` — from
+  # aborting the run; an unreadable record falls back to disk discovery.
+  RECORD_FILE="$(config_root)/roles.json"
+  ROLE_CSV=""
+  for name in $ROLE_NAMES; do
+    ROLE_CSV="${ROLE_CSV:+$ROLE_CSV,}$name"
+  done
+  RECORD_TSV="$(node "$ROOT/scripts/install/lib/role-record.mjs" --file "$RECORD_FILE" --roles "$ROLE_CSV" 2>/dev/null || true)"
+  # Parse the tab-separated stream with builtins only: the node-check suite runs
+  # install.sh with a PATH that has no awk/grep/sed/tr.
+  RECORD_STATE=""
+  while IFS=$(printf '\t') read -r tag value _rest; do
+    if [ "$tag" = "record" ]; then
+      RECORD_STATE="$value"
+      break
+    fi
+  done <<EOF
+$RECORD_TSV
+EOF
+  case "$RECORD_STATE" in
+    present|absent|malformed) ;;
+    *) RECORD_STATE="" ;;
+  esac
+  [ "$RECORD_STATE" = "malformed" ] && echo "install.sh: note: the role record at $RECORD_FILE is unreadable — falling back to disk discovery" >&2
+
+  for role in $ROLE_NAMES; do
+    recorded=""
+    if [ "$RECORD_STATE" = "present" ]; then
+      while IFS=$(printf '\t') read -r tag rid value _rest; do
+        if [ "$tag" = "role" ] && [ "$rid" = "$role" ]; then
+          recorded="$value"
+          break
+        fi
+      done <<EOF
+$RECORD_TSV
+EOF
+    fi
+    recorded_kinds=()
+    if [ -n "$recorded" ]; then
+      IFS=',' read -r -a recorded_kinds <<< "$recorded"
+    fi
     carriers=""
     for kind in claude codex pi; do
       case "$kind" in
@@ -828,12 +874,55 @@ if [ -n "$PRIMARY_KIND" ]; then
     done
     carriers="${carriers# }"
     if [ -z "$carriers" ]; then
-      # A newly added role defaults to the primary kind.
-      carriers="$PRIMARY_KIND"
-      assigned="$carriers"
-      ROLE_SUMMARY="$ROLE_SUMMARY $role->$carriers(new)"
+      if [ -n "$recorded" ]; then
+        # Zero disk carriers: only the record can say where the role was meant to
+        # live. Restore the recorded kinds that are in --target; report the rest.
+        assigned=""
+        for kind in "${recorded_kinds[@]}"; do
+          case " $TARGETS " in
+            *" $kind "*) assigned="$assigned $kind" ;;
+            *)
+              echo "install.sh: note: role $role is recorded on $kind, which is not in --target — left alone" >&2
+              ;;
+          esac
+        done
+        assigned="${assigned# }"
+        if [ -n "$assigned" ]; then
+          carriers="$assigned"
+          ROLE_SUMMARY="$ROLE_SUMMARY $role->$carriers(restored)"
+        else
+          ROLE_SUMMARY="$ROLE_SUMMARY $role->record-only"
+        fi
+      else
+        # A newly added, unrecorded role defaults to the primary kind.
+        carriers="$PRIMARY_KIND"
+        assigned="$carriers"
+        ROLE_SUMMARY="$ROLE_SUMMARY $role->$carriers(new)"
+      fi
     else
       ROLE_SUMMARY="$ROLE_SUMMARY $role->$carriers"
+      # Drift is reported, never obeyed: disk is the routing truth. A present
+      # record with an empty recorded_on is still a record: every disk carrier
+      # is "not recorded". The helper emits recorded_on comma-joined, so compare
+      # whole kinds rather than space-delimited tokens.
+      if [ "$RECORD_STATE" = "present" ]; then
+        if [ -n "$recorded" ]; then
+          for kind in "${recorded_kinds[@]}"; do
+            case " $carriers " in
+              *" $kind "*) ;;
+              *)
+                echo "install.sh: note: role $role is recorded on $kind but not on disk — disk wins (re-add it with /setup-meerkat)" >&2
+                ;;
+            esac
+          done
+        fi
+        for kind in $carriers; do
+          case ",$recorded," in
+            *",$kind,"*) ;;
+            *) echo "install.sh: note: role $role is installed on $kind but not recorded — disk wins" >&2 ;;
+          esac
+        done
+      fi
       assigned=""
       for kind in $carriers; do
         case " $TARGETS " in

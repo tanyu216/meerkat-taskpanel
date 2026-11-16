@@ -186,18 +186,23 @@ The review card names the reviewer role its reconcile plan carried — the role 
 assignee and needs no `--force-create`. The rework child is assigned with `--assignee-id`,
 which is exempt from the catalog guard.
 
-## 7a. Local role catalog — `role sync`
+## 7a. Local role catalog and install record — `role sync|record|migrate`
 
 | Capability | Invocation | Keys read |
 |---|---|---|
 | publish the discovered roles | `role sync --file -` (payload on stdin) | `data.changed`, `data.roles` |
-| read the assignee range | `role list --json` | `data.roles[].agent`, `.id`, `.lanes` |
+| read the assignee range and the record | `role list --json` | `data.roles[].agent`, `.id`, `.lanes`, `.drift`, `data.record` |
+| record the approved placement | `role record --file -` (payload on stdin) | `data.changed`, `data.record`, `data.roles[].recorded_on` |
+| move one role between kinds | `role migrate <id> --from <kind> --to <kind> [--confirm-remove]` | `data.changed/removed/nativeRemoved/record/follow_up` |
 
-The payload is the discovery result the poll already holds
+The sync payload is the discovery result the poll already holds
 (`{schema:"meerkat-role-catalog/1", source, primary_kind, updated_at, roles:[…]}`); `taskctl`
-writes `<config root>/roles.json` atomically. This is **local state, never board state**: no
-route, no table, no event. Identical content is a no-op (the stored `updated_at` is kept), so
-the poll can call it every tick; a failure is logged and never blocks a claim.
+writes `<config root>/roles.json` atomically. The record payload is
+`{schema:"meerkat-role-record/1", roles:[{id, recorded_on}], forget:[…]}`. This is **local
+state, never board state**: no route, no table, no event. Identical content is a no-op (the
+stored `updated_at` is kept), so the poll can call it every tick; a failure is logged and never
+blocks a claim. `installed_on` is the routing truth; `recorded_on` is intent, and drift is
+reported but never obeyed.
 
 ## Questions — the `awaiting` protocol
 

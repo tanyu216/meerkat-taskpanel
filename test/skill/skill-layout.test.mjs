@@ -226,8 +226,13 @@ describe("board skill: the scenario layout", () => {
     // cap. Raised 236 -> 239 KB for TP-0229: the fourth card kind (ADR 0027)
     // documents itself across four pages — the kind/role/`evolution` wire
     // fields, the card's `## Evolution` brief, the CLI create/update fields and
-    // the parent matrix. The cap still bounds growth; it is not a target.
-    assert.ok(total <= 239_000, `the skill's markdown totals ${total} B (≤ 239 KB)`);
+    // the parent matrix. Raised 236 -> 237.5 KB in parallel for `role record`/
+    // `role migrate`: the two verbs, their payload and the record/drift
+    // semantics must be named in the CLI reference the agent reads. Neither
+    // lane crossed the other's cap, but the merge union is 240,879 B, so the
+    // cap is raised once more to 241 KB for the union. The cap still bounds
+    // growth; it is not a target.
+    assert.ok(total <= 241_000, `the skill's markdown totals ${total} B (≤ 241 KB)`);
   });
 
   it("keeps the scenario pages self-contained for their operation", () => {

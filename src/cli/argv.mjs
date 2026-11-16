@@ -45,6 +45,7 @@ export const BOOLEAN_FLAGS = Object.freeze(
     "stale",
     "failed",
     "check-blockers",
+    "confirm-remove",
     "once",
     "detach",
     "watch-status",

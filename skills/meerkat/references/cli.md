@@ -227,6 +227,9 @@ complete, not capped. `--trail-limit` bounds the comment-trail reads.
 |---|---|
 | `role list [--json]` | See [cli/ops.md](cli/ops.md). |
 | `role sync --file <path\|->` | See [cli/ops.md](cli/ops.md). |
+| `role record --file <path\|-> [--home <dir>] [--updated-by <name>] [--dry-run]` | See [cli/ops.md](cli/ops.md). |
+| `role migrate <id> --to <kind> [--from <kind>] [--home <dir>] [--force] [--confirm-remove] [--dry-run]` | See [cli/ops.md](cli/ops.md). |
+
 ### `worktree`
 
 | Command | Purpose |
