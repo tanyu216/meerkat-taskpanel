@@ -15,9 +15,9 @@
 
 import { PRIORITIES, TASK_KINDS, TASK_OPS } from "../../core/index.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
-import { attachmentToWire, reportToWire, taskToWire, workflowToWire } from "../../foundation/wire.mjs";
+import { attachmentToWire, reportToWire, workflowToWire } from "../../foundation/wire.mjs";
 import { arr, bool, int, intOrUndefined, project, REQUEST, shape, str, truthy } from "../requests.mjs";
-import { lookupFor, resolveTask, taskPayload } from "../task-view.mjs";
+import { lookupFor, resolveTask, taskPayload, taskWire } from "../task-view.mjs";
 
 // Declared request schemas — what the contract snapshot freezes
 // (`routes[].request`); `src/server/requests.mjs` owns the vocabulary and the
@@ -278,7 +278,6 @@ export function registerTaskRoutes(router, surface) {
       ...(intOrUndefined(query.get("limit")) === undefined ? {} : { limit: intOrUndefined(query.get("limit")) }),
       ...(intOrUndefined(query.get("offset")) === undefined ? {} : { offset: intOrUndefined(query.get("offset")) }),
     };
-    const lookup = lookupFor(repos);
     const { tasks, orderDebug, total, activeTotal, counts } = commands.listOrderedTasks({
       ...filter,
       orderDebug: truthy(query.get("order_debug")),
@@ -291,7 +290,7 @@ export function registerTaskRoutes(router, surface) {
       repos.relations.listParentEdges(filter.projectId).map((edge) => [edge.target, edge.source]),
     );
     return {
-      tasks: tasks.map((task) => taskToWire(task, { lookup, parentId: parents.get(task.id) ?? null })),
+      tasks: tasks.map((task) => taskWire(repos, task, parents.get(task.id) ?? null)),
       // The scoped set's size and its non-terminal slice: a client that reads a
       // 500-card page can say how many cards the project really holds, and
       // whether the active half is complete.

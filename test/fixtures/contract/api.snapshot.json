@@ -2014,6 +2014,7 @@
       "fields": {
         "acceptance": "array",
         "acceptance_mode": "string",
+        "acceptance_ready": "boolean",
         "acceptance_revision": "number",
         "agent_session": "string",
         "archived_at": "string",

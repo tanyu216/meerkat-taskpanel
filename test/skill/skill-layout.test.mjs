@@ -230,9 +230,12 @@ describe("board skill: the scenario layout", () => {
     // `role migrate`: the two verbs, their payload and the record/drift
     // semantics must be named in the CLI reference the agent reads. Neither
     // lane crossed the other's cap, but the merge union is 240,879 B, so the
-    // cap is raised once more to 241 KB for the union. The cap still bounds
+    // cap is raised once more to 241 KB for the union. Raised 241 -> 242 KB
+    // after TP-0242 (dev) documented `acceptance_ready` on the wire and CLI
+    // pages: the evolution lane was 240,879 B and the merge union is 241,411 B,
+    // 411 B over, so the cap follows the measured union. The cap still bounds
     // growth; it is not a target.
-    assert.ok(total <= 241_000, `the skill's markdown totals ${total} B (≤ 241 KB)`);
+    assert.ok(total <= 242_000, `the skill's markdown totals ${total} B (≤ 242 KB)`);
   });
 
   it("keeps the scenario pages self-contained for their operation", () => {

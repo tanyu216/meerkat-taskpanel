@@ -103,7 +103,7 @@ const COPY_TASK_FIELDS = Object.freeze({
  * A task, as the CLI/HTTP surface shows it.
  *
  * @param {object} task a core Task DTO
- * @param {{lookup?: (kind: string, id: string) => object|null, parentId?: string|null}} [options]
+ * @param {{lookup?: (kind: string, id: string) => object|null, parentId?: string|null, acceptanceReady?: boolean}} [options]
  */
 export function taskToWire(task, options = {}) {
   const lookup = options.lookup ?? NO_LOOKUP;
@@ -139,6 +139,13 @@ export function taskToWire(task, options = {}) {
   out.acceptance_revision = Number(task.acceptanceRevision ?? 0);
   // 0038/0002 — the single acceptance decision. The card stores a concrete mode.
   out.acceptance_mode = task.acceptanceMode ?? "auto";
+  // The board's own answer to "may a person close this now". A projection cannot
+  // compute it (it reads review cards, reports and children), so the caller that
+  // holds the repositories passes it; the default is the honest "not ready" for
+  // a projection with nothing behind it. `core/commands/acceptance.mjs`
+  // (`acceptanceReady`) is the one derivation — the same predicate the close
+  // gate enforces.
+  out.acceptance_ready = options.acceptanceReady === true;
   out.assignee = actorRef(task.assigneeId, task.assigneeKind, lookup);
   out.reporter = actorRef(task.reporterId, task.reporterKind, lookup);
   // `claimed_by` is an actor **id** since 0020 (the execution lock's holder),

@@ -33,6 +33,11 @@ The question protocol (0034) adds `question` to the `comments.kind` enum, `quest
 MOVE request body, and `QUESTION_REQUIRED` to `errors`. Both snapshots change exactly when
 `node scripts/verify/contract.mjs --update` says they do.
 
+The acceptance readiness (TP-0242) adds `task.acceptance_ready` to the `task` wire shape — a
+derived boolean (the board's own `in_review → done` judgement for a person), not a stored
+column. The projection takes the value from its caller, so the snapshot freezes the field and
+its type like every other projection output.
+
 The list read (TP-0094) adds three server-side filters to `GET /api/v1/tasks` — `priority`
 (the domain's four values), `q` (free text over identifier / title / labels) and
 `assignee_kind` (`human|agent`, the board's two-valued category) — and its response carries

@@ -591,6 +591,50 @@ describe("web/board — the live stream drives the revision", () => {
     assert.deepEqual(calls.map((c) => c.url), ["/api/v1/tasks/td_1"]);
   });
 
+  it("re-reads a card's original when its review card changes (TP-0242)", async () => {
+    const { board, startEvents } = await freshBoard();
+    // `acceptance_ready` is derived from the card's own review cards, so a
+    // change on the review end moves the original's field. The old client
+    // derivation saw this for free in `board.tasks`; the board-derived field
+    // needs the original re-read.
+    board.tasks = [
+      { id: "td_1", identifier: "TD-1", status: "in_review", version: 3, title: "delivered", labels: [], review_of_id: null, parent_id: null, acceptance_ready: false },
+      { id: "td_r", identifier: "TD-R1", status: "in_review", version: 2, title: "review", labels: [], review_of_id: "td_1", parent_id: null, acceptance_mode: "off", acceptance_ready: false },
+    ];
+    const calls = installFetch({
+      "GET /api/v1/tasks/td_r": () => ok({ task: { id: "td_r", identifier: "TD-R1", status: "done", version: 3, review_of_id: "td_1", acceptance_ready: false } }),
+      "GET /api/v1/tasks/td_1": () => ok({ task: { id: "td_1", identifier: "TD-1", status: "in_review", version: 4, acceptance_ready: true } }),
+    });
+
+    startEvents();
+    FakeEventSource.instances.at(-1).emit(17, { event: "task_moved", task_id: "td_r" });
+    mock.timers.tick(100);
+    await settle();
+
+    assert.deepEqual(calls.map((call) => call.url).sort(), ["/api/v1/tasks/td_1", "/api/v1/tasks/td_r"]);
+    assert.equal(board.tasks.find((task) => task.id === "td_1").acceptance_ready, true);
+  });
+
+  it("re-reads a card's parent when a child changes", async () => {
+    const { board, startEvents } = await freshBoard();
+    board.tasks = [
+      { id: "td_p", identifier: "TD-P", status: "in_review", version: 3, title: "container", labels: [], review_of_id: null, parent_id: null, acceptance_ready: false },
+      { id: "td_c", identifier: "TD-C", status: "in_progress", version: 2, title: "child", labels: [], review_of_id: null, parent_id: "td_p", acceptance_ready: false },
+    ];
+    const calls = installFetch({
+      "GET /api/v1/tasks/td_c": () => ok({ task: { id: "td_c", identifier: "TD-C", status: "done", version: 3, parent_id: "td_p", acceptance_ready: false } }),
+      "GET /api/v1/tasks/td_p": () => ok({ task: { id: "td_p", identifier: "TD-P", status: "in_review", version: 4, acceptance_ready: true } }),
+    });
+
+    startEvents();
+    FakeEventSource.instances.at(-1).emit(18, { event: "task_moved", task_id: "td_c" });
+    mock.timers.tick(100);
+    await settle();
+
+    assert.deepEqual(calls.map((call) => call.url).sort(), ["/api/v1/tasks/td_c", "/api/v1/tasks/td_p"]);
+    assert.equal(board.tasks.find((task) => task.id === "td_p").acceptance_ready, true);
+  });
+
   it("a project-level event reloads projects and tasks (a full refresh)", async () => {
     const { board, startEvents } = await freshBoard();
     board.currentProjectId = "p1"; // a board that already has a project selected
@@ -1787,25 +1831,14 @@ describe("board store — the acceptance half of the waiting queue", () => {
     review_round: null,
     // 0038 — only a `human` card is the human's to accept.
     acceptance_mode: "human",
-    version: 1,
-    labels: [],
-    ...over,
-  });
-  const review = (status, over = {}) => ({
-    id: "r1",
-    identifier: "TD-R",
-    title: "Review TD-1",
-    status,
-    delivery_round: 1,
-    parent_id: null,
-    review_of_id: "o1",
-    review_round: 1,
+    // TP-0242 — the board's derived answer. The store only reads it.
+    acceptance_ready: true,
     version: 1,
     labels: [],
     ...over,
   });
 
-  it("derives from the whole board reading, and the count adds both halves", async () => {
+  it("reads the board's field from the whole board reading, and the count adds both halves", async () => {
     const mod = await freshBoard();
     mod.board.currentProjectId = "p1";
     mod.board.loaded = true;
@@ -1824,35 +1857,19 @@ describe("board store — the acceptance half of the waiting queue", () => {
     mod.writeStatusFilter(["all"]);
   });
 
-  it("holds the card while its review is open, and updates when the review's own event arrives", async () => {
+  it("reads the board's answer instead of re-deriving it from the review cards", async () => {
     const mod = await freshBoard();
     mod.board.currentProjectId = "p1";
     mod.board.loaded = true;
-    mod.board.tasks = [original(), review("todo")];
-    assert.deepEqual(mod.acceptanceTasks.value, [], "a todo review holds it");
+    // The board says not ready while its review card is still open, and ready
+    // once the round is cleared. The store must follow the field in both
+    // directions — including the case the old client twin got wrong (an empty
+    // review set is not an approval, TP-0242).
+    const review = { id: "r1", identifier: "TD-R", status: "in_review", review_of_id: "o1", review_round: 1, version: 1, labels: [] };
+    mod.board.tasks = [original({ acceptance_ready: false }), review];
+    assert.deepEqual(mod.acceptanceTasks.value, [], "the board has not cleared the card");
 
-    // Only the review card is re-read — the original's row must appear anyway.
-    const calls = installFetch({
-      "GET /api/v1/tasks/TD-R": () => ok({ task: review("done"), report_waivers: [] }),
-    });
-    await mod.refreshTask(review("done").identifier);
-    assert.equal(calls.length, 1, "one card re-read, not a whole-board reload");
-    assert.equal(mod.board.tasks.find((task) => task.id === "r1").status, "done");
-    assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"]);
-  });
-
-  it("waits for children, and a child's own event releases it", async () => {
-    const mod = await freshBoard();
-    mod.board.currentProjectId = "p1";
-    mod.board.loaded = true;
-    const child = { ...original({ id: "c1", identifier: "TD-C", status: "todo", parent_id: "o1" }) };
-    mod.board.tasks = [original(), child];
-    assert.deepEqual(mod.acceptanceTasks.value, [], "an open child holds the container");
-
-    installFetch({
-      "GET /api/v1/tasks/TD-C": () => ok({ task: { ...child, status: "canceled" }, report_waivers: [] }),
-    });
-    await mod.refreshTask("TD-C");
+    mod.board.tasks = [original({ acceptance_ready: true }), { ...review, status: "done" }];
     assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"]);
   });
 
@@ -1884,26 +1901,25 @@ describe("board store — the acceptance half of the waiting queue", () => {
     assert.deepEqual(mod.visibleAcceptanceTasks.value.map((task) => task.id), ["o1"]);
   });
 
-  it("narrows the acceptance result, never its input", async () => {
+  it("narrows the board's answer after the derivation, never its input", async () => {
     const mod = await freshBoard();
     mod.board.currentProjectId = "p1";
     mod.board.loaded = true;
-    const child = original({
-      id: "c1",
-      identifier: "TD-C",
-      status: "todo",
-      parent_id: "o1",
-      assignee: { display_name: "jobs", kind: "claude" },
-    });
-    mod.board.tasks = [original({ assignee: { display_name: "elon", kind: "claude" } }), child];
+    // The derivation is the board's field, so it cannot be changed by which
+    // cards the sidebar's assignee narrowing chooses to show. `o2` is not ready,
+    // and must stay out of the queue whatever the narrowing.
+    mod.board.tasks = [
+      original({ assignee: { display_name: "elon", kind: "claude" } }),
+      original({ id: "o2", identifier: "TD-2", acceptance_ready: false, assignee: { display_name: "jobs", kind: "claude" } }),
+    ];
 
-    // The parent is held by an open child assigned to another agent. A
-    // narrowing applied *before* the acceptance derivation would drop that
-    // child and wrongly release the parent.
     mod.writeAssigneeFilter("elon");
-    assert.deepEqual(mod.acceptanceTasks.value, [], "the whole reading still sees the child");
-    assert.deepEqual(mod.visibleAcceptanceTasks.value, []);
+    assert.deepEqual(mod.visibleAcceptanceTasks.value.map((task) => task.id), ["o1"]);
+    mod.writeAssigneeFilter("jobs");
+    assert.deepEqual(mod.visibleAcceptanceTasks.value, [], "not ready is not this human's, whatever the name");
+    assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"], "the field is the derivation");
     assert.equal(mod.waitingCount.value, 0);
+    mod.writeAssigneeFilter("all");
   });
 });
 
@@ -1944,6 +1960,8 @@ describe("board store — the waiting queue is not narrowed by board filters", (
     review_of_id: null,
     review_round: null,
     acceptance_mode: "human",
+    // TP-0242 — the board's derived answer; the queue reads it.
+    acceptance_ready: true,
     version: 1,
     labels: [],
     assignee: { display_name: "elon", kind: "claude" },

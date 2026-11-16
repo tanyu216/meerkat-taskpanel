@@ -89,7 +89,7 @@ describe("wire.md — the wire object", () => {
     // An empty stub still yields every copied field (the projection writes
     // `null` for an absent source), so the list is the projection, not the stub.
     const wireFields = Object.keys(taskToWire({})).sort();
-    assert.equal(wireFields.length, 46, "the projection changed — update the page and this count");
+    assert.equal(wireFields.length, 47, "the projection changed — update the page and this count");
 
     const documented = tableKeys("wire-card-fields", WIRE).sort();
     assert.deepEqual(documented, wireFields);

@@ -62,10 +62,11 @@ When any of these appears, push an IM message:
 | Blocked decision | `questions[]` with `kind: blocked-decision` | ref, title, question; answering does not resume the card — release it `blocked → todo` |
 | Pending acceptance | `pending_acceptance[]` | ref, title, accept/reject hint |
 
-`taskctl console --json` is the projection. `pending_acceptance[]` is **mode-agnostic**, so the
-host MUST enrich `in_review` refs with `issue list --status in_review --json` and filter by
-`acceptance_mode`: only a `human` card awaits a person, while an `auto` card is reviewed and
-closed by the loop. If enrichment fails, acceptance pushes fail closed.
+`taskctl console --json` is the projection. `pending_acceptance[]` is already **the human's
+set**: the console lists only a card whose `acceptance_mode` is `human` and whose server-derived
+`acceptance_ready` is true, so `auto`/`off` deliveries and a `human` card whose review round is
+still open are not pushed. The host needs no second filter — and none should be added, because
+a host-side derivation is how the queue drifted from the board's close gate (TP-0242).
 
 ### R2 — Decide in IM
 
