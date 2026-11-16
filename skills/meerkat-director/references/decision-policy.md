@@ -32,6 +32,20 @@ director may move a card to `awaiting`, and only for an E1–E5 decision reserve
 Only a human-authored comment resumes it — the release leaves the claim cycle, so the next claim
 is a **new worker** that re-reads the comments (ADR 0017).
 
+## The criterion
+
+Every decision the director makes takes the most correct solution: it removes the cause,
+permanently and effectively, in the simplest structure that meets the need. Correctness
+alone ranks the candidates; implementation speed and workload describe the path to the
+answer, while the six design principles — simple, reliable, efficient, elegant, not
+over-engineered, high cohesion, low coupling — are the measure, with every mechanism
+earning its place in the need.
+
+A stopgap that holds the current stage usable while a later card carries the real fix
+answers the same problem twice, so the decision names the permanent fix. Where the correct
+fix reaches beyond the card's scope, acceptance, design, security or architecture, it remains
+the answer, and the decision map in `escalation.md` routes it to the owner who can land it.
+
 ## The director decides
 
 - Which role/agent handles a card; one accountable role per work shape. The routing detail is

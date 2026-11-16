@@ -122,6 +122,15 @@ describe("director skill: SKILL.md", () => {
       "the board contract is a call, not a passive reference",
     );
   });
+
+  it("carries the criterion at charter level and points at the shared core", () => {
+    const opening = text.slice(0, text.indexOf("## What you receive"));
+    assert.match(opening, /most correct solution/i);
+    assert.match(opening, /permanent fix/i);
+    assert.match(opening, /six design principles/i);
+    assert.match(opening, /implementation speed and\s+workload/i);
+    assert.match(opening, /references\/decision-policy\.md/);
+  });
 });
 
 describe("director skill: references", () => {
@@ -146,6 +155,33 @@ describe("director skill: references", () => {
     assert.match(core, /awaiting/);
     assert.doesNotMatch(core, /## Decision rounds/);
     assert.doesNotMatch(core, /## The human decides/);
+  });
+
+  it("puts the criterion between the ladder and the director's authority", () => {
+    const core = ref("decision-policy.md");
+    const ladder = core.indexOf("## The ladder");
+    const criterion = core.indexOf("## The criterion");
+    const decides = core.indexOf("## The director decides");
+    assert.ok(ladder >= 0 && criterion > ladder && decides > criterion);
+    assert.equal((core.match(/^## The criterion$/gm) ?? []).length, 1);
+
+    const section = core.slice(criterion, decides);
+    assert.match(section, /most correct solution/i);
+    assert.match(section, /removes the cause[\s\S]{0,40}permanently and effectively/i);
+    assert.match(section, /Correctness\s+alone ranks/i);
+    assert.match(section, /implementation speed and workload/i);
+    assert.match(section, /stopgap[\s\S]{0,200}permanent fix/i);
+    for (const principle of [
+      /simple/i,
+      /reliable/i,
+      /efficient/i,
+      /elegant/i,
+      /not\s+over-engineered/i,
+      /high\s+cohesion,\s+low\s+coupling/i,
+    ]) {
+      assert.match(section, principle, "the six design principles measure the decision");
+    }
+    assert.match(section, /decision map in `escalation\.md`/i);
   });
 
   it("puts the worker boundary and the question rule in question.md", () => {
