@@ -37,6 +37,7 @@ const catalog = {
   source: "skills",
   primary_kind: "claude",
   updated_at: "2026-01-01T00:00:00.000Z",
+  record: null,
   roles: [
     {
       id: "jobs",
@@ -46,6 +47,7 @@ const catalog = {
       lanes: ["worker"],
       shapes: ["product brief"],
       installed_on: ["claude"],
+      recorded_on: [],
       default_reviewer: false,
     },
   ],

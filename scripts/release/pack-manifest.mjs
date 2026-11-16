@@ -72,6 +72,7 @@ export const REQUIRED = Object.freeze([
   "src/server/main.mjs",
   "scripts/install/cli.mjs",
   "scripts/install/lib/role-skills.mjs",
+  "scripts/install/lib/role-record.mjs",
   "scripts/install/templates/server/taskd",
   "scripts/install/templates/server/taskctl",
   "web/dist/index.html",

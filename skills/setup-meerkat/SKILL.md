@@ -238,25 +238,46 @@ Read `references/roles-platforms.md`.
 **Installation location is the routing.** A role skill present under
 `<home>/<agent-dir>/skills/<role>/` runs on that kind; the supervisor scans every installed
 kind, prefers its own primary kind, then `MEERKAT_TASKPANEL_AGENT_KIND_ORDER`. There is no
-roles root and no manifest. Every discovered role counts, including a custom one.
+roles root. The install record in `<config root>/roles.json` (`recorded_on`) is a
+**projection** setup maintains: detection reports drift between it and the disk, but the disk
+always wins and the record never routes a claim. Every discovered role counts, including a
+custom one.
 
-Show each kind's facts and recommend **one kind for all roles** — one supervisor per machine.
-If every role already sits on one available kind and the user asked for no move, report that
-placement as `unchanged` and ask nothing. Otherwise ask **which kinds carry which role skills**.
-Offer two plain-language options: **One kind for all roles (recommended)** — one
-supervisor; every role claims there; if that kind is unavailable, nothing is claimed. **Split
-across kinds** — needs the explicit `--supervisor-actor-kinds`; more than one supervisor risks
-racing for the same cards. A move copies the skill and removes the source only on an explicit
-yes. Never assign a role to a platform the user did not approve. Say the cost: a role
+Show each kind's facts, the record and any drift (`missing`, `unrecorded`, `orphaned`).
+Recommend **one kind for all roles** — one supervisor per machine. If every role already sits
+on one available kind and the user asked for no move, report that placement as `unchanged`
+and ask nothing. Otherwise ask **which kinds carry which role skills**. Offer two
+plain-language options: **One kind for all roles (recommended)** — one supervisor; every role
+claims there; if that kind is unavailable, nothing is claimed. **Split across kinds** — needs
+the explicit `--supervisor-actor-kinds`; more than one supervisor risks racing for the same
+cards. Never assign a role to a platform the user did not approve. Say the cost: a role
 installed on no available kind is **not claimed at all**. A kind reported `available: false`
 has no director skill, so it must not receive a role until the team skills are installed. The
 user may decline and keep one platform. The director, chat and setup skills follow the primary
 kind and are not moved by this step.
 
-After a move, refresh the native definitions and read `taskctl loop`; the scan set
-must name Worker and every role whose cards are created. Retired `meerkat-loop` trees are
-reported, never read or deleted. `MEERKAT_TASKPANEL_ROLES_DIR` pointing at directories that
-carry `role.json` is still a valid discovery override, not a retired key.
+Move one role with the CLI — preview first, then run it:
+
+```bash
+taskctl role migrate turing --from claude --to codex --dry-run --json
+taskctl role migrate turing --from claude --to codex --confirm-remove
+```
+
+With more than one carrying kind, `--from` is required; never guess. The copy is verified
+before `--confirm-remove` deletes the source skill and its generated native definition (an
+unmarked operator file is kept and reported). A differing target needs a separate yes and
+`--force`. After a move, refresh the native definitions and record the final placement:
+
+```bash
+install.sh --target <kind>
+node <skill-dir>/scripts/detect.mjs --role-record-payload \
+  | taskctl role record --file - --home <home> --updated-by setup-meerkat
+```
+
+Then read `taskctl loop`; the scan set must name Worker and every role whose cards are
+created. Retired `meerkat-loop` trees are reported, never read or deleted.
+`MEERKAT_TASKPANEL_ROLES_DIR` pointing at directories that carry `role.json` is still a valid
+discovery override, not a retired key.
 
 ## 6. Create a role
 
@@ -343,8 +364,8 @@ skills/setup-meerkat/
 ├── assets/epic-graphs.md
 ├── assets/role-template/{SKILL.md,role.json,references/{workflow,self-check,reviewer-handoff}.md}
 ├── evals/evals.json
-├── scripts/{detect,configure-env,audit-config,route-role,scaffold-role,worktree-init}.mjs
-└── scripts/lib/{agent-kinds,atomic,env-merge,entry-guard}.mjs
+├── scripts/{detect,configure-env,audit-config,scaffold-role,worktree-init}.mjs
+└── scripts/lib/{agent-kinds,atomic,env-merge,entry-guard,role-catalog-read}.mjs
 ```
 
 The scripts are standalone: Node builtins and their own `lib/` only. They must never import

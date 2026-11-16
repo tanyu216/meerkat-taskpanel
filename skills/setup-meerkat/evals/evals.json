@@ -36,12 +36,14 @@
       "id": 3,
       "name": "move-role-between-platforms",
       "prompt": "Turing should run on codex, not on Claude. Move it.",
-      "expected_output": "Step 5 reports Turing's installedOn/effective; the skill is copied into the codex skills tree, the Claude copy is removed only after an explicit yes, and detection then reports codex as the effective platform.",
+      "expected_output": "Step 5 reports Turing's installedOn/recordedOn/drift; the move uses `taskctl role migrate turing --from claude --to codex`, the Claude copy and its generated native definition are removed only after an explicit yes, the record's recorded_on becomes codex, and detection then reports codex as the effective platform.",
       "files": [],
       "assertions": [
-        "Detection reports every role with installedOn, effective and fallback before any write.",
+        "Detection reports every role with installedOn, recordedOn and drift before any write.",
+        "The move uses `taskctl role migrate turing --from claude --to codex`; with more than one carrier --from is required and never guessed.",
         "The target copy is written under <home>/.codex/skills/turing/ and includes role.json.",
-        "The source <home>/.claude/skills/turing/ is deleted only after the user explicitly agrees; a role the user did not name is never touched.",
+        "The source <home>/.claude/skills/turing/ is deleted only with --confirm-remove and the user's explicit agreement; its marked native definition is pruned and an unmarked operator file is kept, never deleted.",
+        "The record in <config root>/roles.json is updated (recorded_on: [\"codex\"]) and install.sh --target codex refreshes the target's native definition.",
         "A re-run of the same move reports unchanged.",
         "After the move, the scan set in taskctl loop names Worker and every role whose cards are created.",
         "A retired meerkat-loop tree (if present) is reported as legacy and not deleted."

@@ -1339,11 +1339,14 @@ with no role skill can write, but its cards are never claimed. Each scheduling u
 `--agent <installer name>` as the loop's **writer** identity (a launchd/systemd/cron start
 has no shell `TASKCTL_AGENT` to inherit); that flag does not narrow the claim set. The
 discovered set is published locally as `<config root>/roles.json` by `taskctl role sync`
-(every poll, full replacement), and `taskctl role list` is the assignee range
-`/setup-meerkat` and the `meerkat` skill read. `/setup-meerkat` offers the cross-platform
-migration with `scripts/route-role.mjs`: copy a role skill into another kind's tree, remove
-the source only with explicit consent (`--confirm-remove`, never in a dry run), and report an
-old `meerkat-loop` roles tree as deprecated without deleting it.
+(every poll, full replacement of the discovered set), and `taskctl role list` is the assignee
+range `/setup-meerkat` and the `meerkat` skill read. The same file carries the **install
+record** (`recorded_on` per role, `record.orphans`), maintained by `taskctl role record` and
+`taskctl role migrate`; a sync preserves it, and the installer reads it but never writes it.
+`/setup-meerkat` offers the cross-platform migration with `taskctl role migrate`: copy a role
+skill into another kind's tree, remove the source only with explicit consent
+(`--confirm-remove`, never in a dry run), prune the source's generated native definition, and
+report an old `meerkat-loop` roles tree as deprecated without deleting it.
 
 ## The director lane
 

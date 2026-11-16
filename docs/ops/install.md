@@ -224,7 +224,14 @@ for each role. Every kind that already carries the role **and is in `--target`**
 the primary kind is not given a second copy. A role whose only home is outside `--target` is
 named on stderr and left alone — the write scope is exactly the declared targets. A role the
 repository adds later has no installed home, so it defaults to the primary kind. Roles are
-never deleted; move one between kinds with `/setup-meerkat` (`route-role.mjs`).
+never deleted; move one between kinds with `/setup-meerkat` (`taskctl role migrate`).
+
+**The install record.** The installer also reads `<config root>/roles.json` (read-only) and
+reconciles it with the disk scan: `recorded_on` says where setup approved a role. Disk wins;
+a recorded carrier that vanished from disk is restored only when the role has **zero** carriers
+and that kind is in `--target`; every disagreement is reported (`recorded on X but not on disk`,
+`installed on X but not recorded`). The installer never writes the record — `taskctl role
+record` and `taskctl role migrate` do, and `taskctl role sync` preserves it.
 
 `install.sh` ships no roles root and never creates, writes or deletes one; a forced reinstall
 carries an existing `roles/` across untouched. A copy of the director, chat console or setup
@@ -315,15 +322,20 @@ place with a warning; repair it with `taskctl project map set`.
 ### The local `roles.json` (one per install, at the config root)
 
 The role **catalog** is the host-local projection of the roles the supervisor discovered:
-`<config root>/roles.json`, beside `projects.json` and the per-kind configs. It is written only by
-`taskctl role sync --file <path|->` (the supervisor's poll publishes the discovered set on every
-tick, a full replacement) and read by `taskctl role list` (the valid `assignee` range). Both are
-local commands: no board request, no token. Identical content is a no-op; a malformed file is
-reported and treated as absent, and the next sync repairs it.
+`<config root>/roles.json`, beside `projects.json` and the per-kind configs. `taskctl role sync
+--file <path|->` publishes the discovered set on every poll (a full replacement of the discovered
+roles that preserves the install record); `taskctl role record --file -` patches the record and
+`taskctl role migrate` moves a role and updates it. `taskctl role list` reads it (the valid
+`assignee` range). Every role command is local: no board request, no token. Identical content is
+a no-op; a malformed file is reported and treated as absent, and the next sync repairs it.
+
+`install.sh` reads the record but never writes it: a recorded carrier missing from disk is
+restored only when the role has zero carriers and the kind is in `--target`; drift is reported
+and disk wins.
 
 It is **not board state**: there is no table, route or event, and no cross-machine sync. It is
-git- and docker-ignored at the root. `install.sh` ships none and never writes one; the first
-supervisor tick creates it. The loop's own writer identity is separate — `--agent` in the
+git- and docker-ignored at the root. `install.sh` ships none and never writes it; the first
+supervisor tick or `role record` creates it. The loop's own writer identity is separate — `--agent` in the
 scheduling units / `TASKCTL_AGENT` in the shim — and a name with no role skill is not
 claimable.
 
