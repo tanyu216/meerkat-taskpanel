@@ -49,9 +49,16 @@ import {
 } from "../domain/awaiting.mjs";
 import { normalizeBlockedReason } from "../domain/blocked-reason.mjs";
 import { CREATABLE_KINDS, STATUS, TASK_KIND } from "../domain/enums.mjs";
+import {
+  appendEvolutionCriteria,
+  buildEvolution,
+  evolutionCriteriaOf,
+  withEvolutionAim,
+  withEvolutionSliceRounds,
+} from "../domain/evolution.mjs";
 import { hasIdemDiscriminator, idemKey, idemSource, normalizeIdem } from "../domain/idem.mjs";
 import { isArchivable, normalizeTaskCreate, normalizeTaskUpdate } from "../domain/task.mjs";
-import { assertEpicDowngradeAllowed } from "../domain/relation.mjs";
+import { assertContainerChildPromotionAllowed, assertEpicDowngradeAllowed } from "../domain/relation.mjs";
 import { normalizeLabelName } from "../domain/labels.mjs";
 import { normalizeName } from "../domain/dictionary.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
@@ -69,9 +76,42 @@ import { resolveActorId, resolveAssignment } from "./dictionary.mjs";
 import { resolveLabels } from "./labels.mjs";
 import { advanceContainerForChild, hasChildStarted, startContainerForChild } from "./rollup.mjs";
 
+/** The create fields that carry an evolution's frozen brief. */
+const EVOLUTION_CREATE_FIELDS = Object.freeze(["aim", "criterion", "maxRounds"]);
+
+/**
+ * The evolution brief is the human's decision (ADR 0027, G1). An agent that
+ * supplies any of it is refused here, before the builder trims or bounds it —
+ * the refusal names the field and the repair, because "propose it to a person"
+ * is the whole rule.
+ */
+function assertHumanEvolutionDecision(actor, input) {
+  const given = EVOLUTION_CREATE_FIELDS.filter((key) => input[key] !== undefined);
+  if (given.length === 0) return; // `buildEvolution` then refuses the missing aim
+  if (actor.kind === HUMAN_KIND) return;
+  throw new DomainError("VALIDATION_FAILED", {
+    message: "an evolution's aim, criteria and safety cap are a human decision",
+    details: { field: given[0], actorKind: actor.kind, actorId: actor.id },
+    hint: {
+      fix: "ask a person to create the card with --aim/--criterion/--max-rounds, or file an intake request",
+    },
+  });
+}
+
+/** A non-evolution card carries no brief: refuse the fields rather than drop them. */
+function assertNoEvolutionFields(input) {
+  const given = EVOLUTION_CREATE_FIELDS.filter((key) => input[key] !== undefined);
+  if (given.length === 0) return;
+  throw new DomainError("VALIDATION_FAILED", {
+    message: "aim, criterion and max-rounds belong to an evolution card",
+    details: { field: given[0], kind: input.kind ?? TASK_KIND.TASK },
+    hint: { fix: "create the card with --kind evolution" },
+  });
+}
+
 /**
  * @param {object} ctx
- * @param {{projectId: string, title: string, actor: object, assignee?: string, assigneeKind?: string, reporter?: string, reporterKind?: string, forceCreate?: boolean, idem?: string, allowDup?: boolean, reviewOf?: string, reviewRound?: number, parent?: string, [key: string]: unknown}} input
+ * @param {{projectId: string, title: string, actor: object, assignee?: string, assigneeKind?: string, reporter?: string, reporterKind?: string, forceCreate?: boolean, idem?: string, allowDup?: boolean, reviewOf?: string, reviewRound?: number, parent?: string, aim?: string, criterion?: string[], maxRounds?: number, [key: string]: unknown}} input
  */
 export function createTask(ctx, input) {
   const actor = actorOf(input.actor);
@@ -249,6 +289,27 @@ export function createTask(ctx, input) {
         { maxItems: marker.reviewOfId !== null ? 64 : 60 },
       );
       candidate.acceptanceRevision = candidate.acceptance.length > 0 ? 1 : 0;
+
+      // ADR 0027 — the evolution brief. The aim, criteria and safety cap are
+      // the human's decision (G1): an agent may propose them, never write them.
+      // The criteria are also the acceptance baseline, written from the same
+      // strings, and the database keeps the two in step.
+      if (candidate.kind === TASK_KIND.EVOLUTION) {
+        assertHumanEvolutionDecision(actor, input);
+        const evolution = buildEvolution({
+          aim: input.aim,
+          criteria: input.criterion ?? [],
+          maxRounds: input.maxRounds,
+          frozenBy: actor.id,
+          frozenAt: now,
+        });
+        candidate.evolution = evolution;
+        candidate.acceptance = [...evolution.criteria];
+        candidate.acceptanceRevision = candidate.acceptance.length > 0 ? 1 : 0;
+      } else {
+        assertNoEvolutionFields(input);
+        candidate.evolution = {};
+      }
 
       let task;
       try {
@@ -813,10 +874,70 @@ export function updateTask(ctx, input) {
         }
       }
 
-      if (Object.keys(patch).length === 0 && acceptanceTarget === undefined && !acceptanceApplied) {
+      // ADR 0027 — the evolution edits. The aim and criteria are the human's
+      // goal (G1), the slice cadence is the director's checkpoint decision.
+      // The write rides `updateCas`'s `ifVersion`, so a stale caller cannot
+      // rewrite the brief; a criterion append also grows the acceptance
+      // baseline in the same transaction, from the same strings.
+      let evolutionApplied = false;
+      const wantsEvolution =
+        input.aim !== undefined || input.criterion !== undefined || input.sliceRounds !== undefined;
+      if (wantsEvolution) {
+        if (current.kind !== TASK_KIND.EVOLUTION) {
+          throw new DomainError("VALIDATION_FAILED", {
+            message: "--aim, --criterion and --evolution-slice-rounds belong to an evolution card",
+            details: { field: "kind", taskId: current.id, kind: current.kind },
+            hint: { fix: "create the card with --kind evolution" },
+          });
+        }
+        if ((input.aim !== undefined || input.criterion !== undefined) && actor.kind !== HUMAN_KIND) {
+          throw new DomainError("VALIDATION_FAILED", {
+            message: "an evolution's aim and criteria are a human decision",
+            details: { field: input.aim !== undefined ? "aim" : "criterion", actorKind: actor.kind, actorId: actor.id },
+            hint: { fix: "ask a person to change the aim or append a criterion" },
+          });
+        }
+        let next = current.evolution ?? {};
+        if (input.aim !== undefined) next = withEvolutionAim(next, input.aim);
+        if (input.sliceRounds !== undefined) next = withEvolutionSliceRounds(next, input.sliceRounds);
+        if (input.criterion !== undefined) {
+          const before = new Set(evolutionCriteriaOf(next).map(acceptanceKey));
+          next = appendEvolutionCriteria(next, input.criterion);
+          const added = evolutionCriteriaOf(next).filter((text) => !before.has(acceptanceKey(text)));
+          const baseline = new Set(current.acceptance.map(acceptanceKey));
+          const fresh = added.filter((text) => !baseline.has(acceptanceKey(text)));
+          if (fresh.length > 0) {
+            const grown = normalizeAcceptanceList([...current.acceptance, ...fresh], { maxItems: 64 });
+            task = ctx.repos.tasks.setAcceptance({
+              id: current.id,
+              acceptance: grown,
+              expectedRevision: current.acceptanceRevision,
+              now,
+            });
+            ctx.repos.activities.append({
+              taskId: current.id,
+              actorKind: actor.kind,
+              actorId: actor.id,
+              event: "acceptance_changed",
+              changes: { added: fresh, revision: task.acceptanceRevision },
+              createdAt: now,
+            });
+            acceptanceApplied = true;
+          }
+        }
+        patch.evolution = next;
+        evolutionApplied = true;
+      }
+
+      if (
+        Object.keys(patch).length === 0 &&
+        acceptanceTarget === undefined &&
+        !acceptanceApplied &&
+        !evolutionApplied
+      ) {
         throw new DomainError("VALIDATION_FAILED", {
           message:
-            "nothing to update: pass a patch, an assignee/reporter, --acceptance-mode, or an acceptance change",
+            "nothing to update: pass a patch, an assignee/reporter, --acceptance-mode, an acceptance change, or an evolution edit",
           details: {
             allowed: [
               "title",
@@ -829,6 +950,9 @@ export function updateTask(ctx, input) {
               "acceptance_mode",
               "acceptance",
               "acceptance_drop",
+              "aim",
+              "criterion",
+              "slice_rounds",
             ],
           },
         });
@@ -844,6 +968,16 @@ export function updateTask(ctx, input) {
         // friendly refusal that names the repair.
         const currentIsReview = current.kind === TASK_KIND.REVIEW;
         const nextIsReview = patch.kind === TASK_KIND.REVIEW;
+        // ADR 0027 — the evolution kind is create-only and immutable. The
+        // patch vocabulary already refuses `--kind evolution`; this is the
+        // other direction: an evolution card may not be demoted to task/epic.
+        if (current.kind === TASK_KIND.EVOLUTION) {
+          throw new DomainError("VALIDATION_FAILED", {
+            message: "an evolution card's kind cannot be changed",
+            details: { field: "kind", taskId: current.id, kind: current.kind },
+            hint: { fix: "an evolution starts as --kind evolution and stays one" },
+          });
+        }
         if (currentIsReview !== nextIsReview) {
           if (nextIsReview) {
             throw new DomainError("VALIDATION_FAILED", {
@@ -863,6 +997,11 @@ export function updateTask(ctx, input) {
           });
         }
         assertEpicDowngradeAllowed(current, patch.kind, ctx.repos.relations.listChildren(input.id));
+        // ADR 0027 — an evolution's child is a task and stays one. The DB
+        // trigger (0009) is the machine guarantee; this is the friendly read.
+        const parentEdge = ctx.repos.relations.getParent(input.id);
+        const parentTask = parentEdge === null ? null : ctx.repos.tasks.get(parentEdge.source);
+        assertContainerChildPromotionAllowed(current, patch.kind, parentTask);
       }
 
       // The controlled review decision is a separate write with its own audit

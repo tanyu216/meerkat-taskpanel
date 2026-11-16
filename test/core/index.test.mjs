@@ -41,6 +41,8 @@ const PLANNED = [
   "domain/workflow.mjs",
   // 0038 — the single acceptance vocabulary and the card/project resolvers.
   "domain/acceptance-mode.mjs",
+  // ADR 0027 — the evolution container's frozen brief.
+  "domain/evolution.mjs",
   "domain/index.mjs",
   "storage/paths.mjs",
   "storage/driver.mjs",

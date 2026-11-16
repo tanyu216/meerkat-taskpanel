@@ -31,6 +31,7 @@ import {
   renderAcceptanceList,
   renderAttachmentsBlock,
   renderCommentsBlock,
+  renderEvolutionBlock,
   renderReportBlock,
   renderSessionsBlock,
 } from "./sections.mjs";
@@ -257,6 +258,12 @@ export function renderCard(task, context) {
 
   const sections = new Map();
   sections.set("Background", task.description ?? "");
+  // ADR 0027 — the evolution brief. Only an evolution card carries one (the
+  // shape trigger refuses a brief on any other kind), so every other card keeps
+  // its six-section shape unchanged.
+  if (task.kind === "evolution") {
+    sections.set("Evolution", renderEvolutionBlock(task.evolution ?? {}));
+  }
   // 0032 — the frozen snapshot is the authority. `meta.acceptance` is the seed
   // (and the visible fallback for a grandfathered card whose snapshot is still
   // empty); the imported checkbox list is the last resort and keeps its

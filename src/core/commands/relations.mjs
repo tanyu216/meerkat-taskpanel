@@ -60,6 +60,9 @@ export function addRelation(ctx, input) {
           blockEdges: ctx.repos.relations.listBlockEdges(),
           projectOf,
           parent: source,
+          // The matrix is directional (ADR 0027): the parent's kind bounds the
+          // child's, so the target is handed to the same rule.
+          child: target,
         });
       }
 

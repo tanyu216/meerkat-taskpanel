@@ -18,7 +18,7 @@
 import { RELATION_ANCESTOR_CAP, RELATION_CHAIN_MAX, RELATION_FANIN_MAX } from "../../foundation/constants.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
-import { RELATION_TYPES, RELATION_TYPE, TASK_KIND } from "./enums.mjs";
+import { isContainerKind, RELATION_TYPES, RELATION_TYPE, TASK_KIND } from "./enums.mjs";
 
 /**
  * Normalise an edge so storage never has to think about direction.
@@ -61,15 +61,52 @@ function assertTaskRef(value, field) {
   }
 }
 
-/** `parent` edges must point at an epic (ARCHITECTURE §4.1). */
-export function assertParentIsEpic(parentTask) {
+/**
+ * The parent matrix (ADR 0027), stated as a **widening** of the epic rule:
+ *
+ *   epic      → task | epic | evolution   (task/epic unchanged; evolution new)
+ *   evolution → task                      (only tasks; no nested containers)
+ *
+ * A review card is neither end (it is refused before this, by identity). A
+ * `task` is never a parent, and an evolution nests neither under a task nor
+ * under another evolution — grouping an increment uses `blocks` edges and
+ * `meta.plan_round`, not a second container level. The epic→epic edge is the
+ * pre-0027 behaviour and stays: ADR 0027 calls this rule "a widening … not a
+ * new relation", and narrowing it would orphan existing nested epics.
+ *
+ * @param {object} parentTask the edge's source
+ * @param {object} [childTask] the edge's target, when the caller has it
+ */
+export function assertParentIsContainer(parentTask, childTask) {
   if (parentTask === null || parentTask === undefined) {
     throw new DomainError("NOT_FOUND", { message: "parent task does not exist", details: { field: "source" } });
   }
-  if (parentTask.kind !== TASK_KIND.EPIC) {
+  if (!isContainerKind(parentTask.kind)) {
     throw new DomainError("VALIDATION_FAILED", {
-      message: `task ${parentTask.identifier ?? parentTask.id} is a ${parentTask.kind}; only an epic can be a parent`,
+      message: `task ${parentTask.identifier ?? parentTask.id} is a ${parentTask.kind}; only a container (epic or evolution) can be a parent`,
       details: { field: "kind", taskId: parentTask.id, kind: parentTask.kind },
+    });
+  }
+  if (childTask === null || childTask === undefined) return parentTask;
+  const allowed =
+    parentTask.kind === TASK_KIND.EPIC
+      ? [TASK_KIND.TASK, TASK_KIND.EPIC, TASK_KIND.EVOLUTION]
+      : [TASK_KIND.TASK];
+  if (!allowed.includes(childTask.kind)) {
+    throw new DomainError("VALIDATION_FAILED", {
+      message: `a ${parentTask.kind} cannot parent a ${childTask.kind} card`,
+      details: {
+        field: "kind",
+        parentId: parentTask.id,
+        parentKind: parentTask.kind,
+        childId: childTask.id,
+        childKind: childTask.kind,
+        allowed,
+      },
+      hint:
+        parentTask.kind === TASK_KIND.EVOLUTION
+          ? { fix: "an evolution's children are task cards only; group an increment with blocks edges" }
+          : { fix: "an epic may parent tasks and evolutions" },
     });
   }
   return parentTask;
@@ -96,6 +133,30 @@ export function assertEpicDowngradeAllowed(current, nextKind, children) {
       details: { field: "kind", taskId: current.id, kind: nextKind, children: children.length },
     });
   }
+}
+
+/**
+ * Promoting a `task` that already sits under an `evolution` to an `epic` would
+ * leave a `evolution → epic` edge the matrix refuses to *insert*. This is the
+ * service-level half of `tr_tasks_evolution_child_kind` (0009): the command
+ * reads the parent and hands it here so the decision stays a pure rule that
+ * raises the same `VALIDATION_FAILED` code the trigger does.
+ *
+ * @param {object} current a Task DTO
+ * @param {string} nextKind the patched kind
+ * @param {object|null} parentTask the current parent, when the card has one
+ */
+export function assertContainerChildPromotionAllowed(current, nextKind, parentTask) {
+  if (current.kind !== TASK_KIND.TASK) return;
+  if (nextKind !== TASK_KIND.EPIC) return;
+  if (parentTask?.kind !== TASK_KIND.EVOLUTION) return;
+  throw new DomainError("VALIDATION_FAILED", {
+    message:
+      `task ${current.identifier ?? current.id} is a child of evolution ` +
+      `${parentTask.identifier ?? parentTask.id}; a task under an evolution cannot become an epic`,
+    details: { field: "kind", taskId: current.id, parentId: parentTask.id, kind: nextKind },
+    hint: { fix: "an evolution's children are task cards only; create a new epic instead" },
+  });
 }
 
 /**
@@ -220,9 +281,9 @@ export function assertParentEdgeHasNoReviewCard({ source, target }) {
 }
 
 export function assertParentEdgeAllowed(edge, context) {
-  const { edges, projectOf, parent } = context;
+  const { edges, projectOf, parent, child } = context;
 
-  if (parent !== undefined) assertParentIsEpic(parent);
+  if (parent !== undefined) assertParentIsContainer(parent, child);
 
   if (wouldCreateCycle(edges, edge.source, edge.target)) {
     throw new DomainError("RELATION_CYCLE", {

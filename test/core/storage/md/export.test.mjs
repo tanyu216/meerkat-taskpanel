@@ -272,6 +272,45 @@ describe("md/export — 0038 acceptance mode", () => {
   });
 });
 
+describe("md/export — the evolution brief (ADR 0027)", () => {
+  it("renders the ## Evolution section on an evolution card only", async () => {
+    const board = await createTempBoard();
+    const repos = createRepositories(board.db);
+    try {
+      const ctx = createContext({ db: board.db, repos, clock: () => TS });
+      const commands = createCommands(ctx);
+      commands.createProject({ id: "proj", name: "P", actor: { kind: "human", id: "T" } });
+      const evolution = commands.createTask({
+        projectId: "proj",
+        title: "Reach the goal",
+        kind: "evolution",
+        aim: "the goal is reached",
+        criterion: ["one", "two"],
+        maxRounds: 20,
+        actor: { kind: "human", id: "T" },
+      });
+      const card = renderCard(evolution, { repos });
+      assert.match(card, /^## Evolution$/m);
+      assert.match(card, /^- aim: the goal is reached$/m);
+      assert.match(card, /^- criterion: one$/m);
+      assert.match(card, /^- criterion: two$/m);
+      assert.match(card, /^- evaluation: one → review$/m);
+      assert.match(card, /^- evaluation: two → review$/m);
+      assert.match(card, /^- slice_rounds: 12$/m);
+      assert.match(card, /^- max_rounds: 20$/m);
+
+      const plain = commands.createTask({
+        projectId: "proj",
+        title: "Plain",
+        actor: { kind: "agent", id: "linus" },
+      });
+      assert.doesNotMatch(renderCard(plain, { repos }), /^## Evolution$/m);
+    } finally {
+      board.close();
+    }
+  });
+});
+
 describe("md/export — 0032 snapshot and workflow facts", () => {
   async function withBoard(fn) {
     const board = await createTempBoard();

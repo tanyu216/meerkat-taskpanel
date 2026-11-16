@@ -339,6 +339,10 @@ export function registerTaskRoutes(router, surface) {
       reviewOf: body.review_of,
       reviewRound: body.review_round,
       parent: body.parent,
+      // ADR 0027 — the evolution brief (human-only in the command layer).
+      aim: body.aim,
+      criterion: body.criterion,
+      maxRounds: body.max_rounds,
       actor,
     });
     return taskPayload(repos, task);
@@ -440,6 +444,11 @@ export function registerTaskRoutes(router, surface) {
       acceptance: body.acceptance,
       acceptanceDrop: body.acceptance_drop,
       acceptanceRevision: body.acceptance_revision,
+      // ADR 0027 — the evolution edits (aim/criterion are human-only in the
+      // command layer; slice_rounds is the director's checkpoint cadence).
+      aim: body.aim,
+      criterion: body.criterion,
+      sliceRounds: body.slice_rounds,
       actor,
     });
     return taskPayload(repos, task);

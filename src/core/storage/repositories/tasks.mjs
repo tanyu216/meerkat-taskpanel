@@ -50,6 +50,9 @@ const PATCHABLE = [
   // 0016 — carried onto the row by a re-import (`md/import.mjs#patchFrom`), so
   // a card whose reason changed is corrected rather than silently skipped.
   "blockedReason",
+  // ADR 0027 — the evolution brief. The command layer builds the next object;
+  // the repository maps it to `evolution_json` like every other JSON column.
+  "evolution",
 ];
 
 const SELECT_LIST = TASK_COLUMNS.join(", ");

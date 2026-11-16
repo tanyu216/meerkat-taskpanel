@@ -60,7 +60,7 @@
 import { DomainError } from "../../foundation/errors.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
 import { normalizeCardAcceptance } from "./acceptance-mode.mjs";
-import { STATUS, STATUSES, TASK_KIND } from "./enums.mjs";
+import { isContainerKind, STATUS, STATUSES, TASK_KIND } from "./enums.mjs";
 
 /**
  * `from` → allowed `to` values. Every pair *not* listed here is rejected with
@@ -121,8 +121,8 @@ export const ALLOWED_TRANSITIONS = Object.freeze({
 });
 
 /**
- * The **epic overlay** (0024): the pairs that are legal for an `epic` and for no
- * other kind.
+ * The **container overlay** (0024; ADR 0027 generalises it): the pairs that are
+ * legal for a container (`epic` or `evolution`) and for no other kind.
  *
  * An `epic` is a container — never claimed, never `in_progress` (that refusal is
  * `domain/claim.mjs#decideClaim`, and it is product semantics: `GLOSSARY.md`
@@ -308,7 +308,7 @@ export function allowedTargets(from, kind = null, acceptanceMode = null, reviewC
   // The terminal trigger (`tr_tasks_review_no_reopen`) enforces the same rule.
   if (isReview && isTerminalStatus(from)) return Object.freeze([]);
   const extra = [];
-  if (kind === TASK_KIND.EPIC) extra.push(...(EPIC_ONLY_TRANSITIONS[from] ?? []));
+  if (isContainerKind(kind)) extra.push(...(EPIC_ONLY_TRANSITIONS[from] ?? []));
   // 0038 — only an explicit `off` gains the direct edge. A missing mode keeps
   // the base table rather than the column default, so a caller that has not
   // read the card cannot widen the transitions it may offer. A review card is flow B: it must

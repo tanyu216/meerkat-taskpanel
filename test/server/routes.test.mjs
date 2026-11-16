@@ -348,6 +348,86 @@ describe("server/routes — tasks, the gate and deliver", () => {
   });
 });
 
+describe("server/routes — the evolution kind (ADR 0027)", () => {
+  const HUMAN_HEADERS = { "x-taskctl-actor": JSON.stringify({ kind: "human", id: "Terry" }) };
+  const AGENT_HEADERS = { "x-taskctl-actor": JSON.stringify({ kind: "agent", id: "linus" }) };
+  let ref;
+  const PROJECT = "evo";
+
+  it("creates an evolution, reads it back and lists it by kind", async () => {
+    await call("POST", "/api/v1/projects", { id: PROJECT, name: "Evolution" });
+    const created = dataOf(
+      await call(
+        "POST",
+        "/api/v1/tasks",
+        {
+          project_id: PROJECT,
+          title: "Reach the goal",
+          kind: "evolution",
+          aim: "the goal is reached",
+          criterion: ["first criterion", "second criterion"],
+          max_rounds: 20,
+        },
+        HUMAN_HEADERS,
+      ),
+    );
+    ref = created.task.identifier;
+    assert.equal(created.task.kind, "evolution");
+    assert.equal(created.task.role, "evolution");
+    assert.equal(created.task.status, "todo");
+    assert.equal(created.task.evolution.aim, "the goal is reached");
+    assert.deepEqual(created.task.evolution.criteria, ["first criterion", "second criterion"]);
+    assert.equal(created.task.evolution.max_rounds, 20);
+    assert.deepEqual(created.task.acceptance, created.task.evolution.criteria);
+
+    const byRef = dataOf(await call("GET", `/api/v1/tasks/${ref}`));
+    assert.equal(byRef.task.role, "evolution");
+    assert.equal(byRef.task.evolution.aim, "the goal is reached");
+
+    const listed = dataOf(await call("GET", "/api/v1/tasks?project_id=" + PROJECT + "&kind=evolution"));
+    assert.deepEqual(listed.tasks.map((task) => task.identifier), [ref]);
+  });
+
+  it("appends a criterion and keeps the baseline in step", async () => {
+    const updated = dataOf(
+      await call(
+        "PATCH",
+        `/api/v1/tasks/${ref}`,
+        { criterion: ["third criterion"] },
+        HUMAN_HEADERS,
+      ),
+    );
+    assert.deepEqual(updated.task.evolution.criteria, [
+      "first criterion",
+      "second criterion",
+      "third criterion",
+    ]);
+    assert.deepEqual(updated.task.acceptance, updated.task.evolution.criteria);
+  });
+
+  it("lets a director record the slice cadence but refuses an agent's aim", async () => {
+    const sliced = dataOf(
+      await call("PATCH", `/api/v1/tasks/${ref}`, { slice_rounds: 6 }, AGENT_HEADERS),
+    );
+    assert.equal(sliced.task.evolution.slice_rounds, 6);
+
+    const refused = await call("PATCH", `/api/v1/tasks/${ref}`, { aim: "an agent's goal" }, AGENT_HEADERS);
+    assert.equal(refused.status, 400, JSON.stringify(refused.body));
+    assert.equal(refused.body.error.code, "VALIDATION_FAILED");
+  });
+
+  it("refuses an agent creating the human's brief", async () => {
+    const refused = await call(
+      "POST",
+      "/api/v1/tasks",
+      { project_id: PROJECT, title: "agent draft", kind: "evolution", aim: "x", criterion: ["c"] },
+      AGENT_HEADERS,
+    );
+    assert.equal(refused.status, 400, JSON.stringify(refused.body));
+    assert.equal(refused.body.error.code, "VALIDATION_FAILED");
+  });
+});
+
 describe("server/routes — the workflow plan on reconcile", () => {
   let originalRef;
   let reviewRef;

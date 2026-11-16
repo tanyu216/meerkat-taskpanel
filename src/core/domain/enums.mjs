@@ -117,18 +117,25 @@ export const PRIORITY = Object.freeze({
 });
 
 /**
- * Task kinds (ADR 0014). `review` is the card *type*; the immutable marker
- * `review_of_id` / `review_round` remains its identity, and the database CHECK
- * `(kind='review') = (review_of_id IS NOT NULL)` keeps the two in lockstep.
- * Only `epic` may be a parent (see `domain/relation.mjs`) and only `epic` is
- * withheld from the automatic candidate read (see
- * `domain/claim.mjs#AUTO_CLAIM_EXCLUDED_KINDS`); a review is a claimable unit.
+ * Task kinds (ADR 0014, ADR 0027). `review` is the card *type*; the immutable
+ * marker `review_of_id` / `review_round` remains its identity, and the database
+ * CHECK `(kind='review') = (review_of_id IS NOT NULL)` keeps the two in
+ * lockstep. A container kind (`epic`, `evolution`) may be a parent (see
+ * `domain/relation.mjs`); `epic` is withheld from the automatic candidate read
+ * (`domain/claim.mjs#AUTO_CLAIM_EXCLUDED_KINDS`), and the evolution's claim and
+ * route skip lands with the container-behaviour card. A review is a claimable
+ * unit.
+ *
+ * ADR 0027 adds the fourth kind: `evolution` is a self-iterating container
+ * carrying an aim, frozen criteria, their evaluation and a safety cap. It is
+ * created through `issue create --kind evolution` only — an update never moves
+ * a card into or out of it (`UPDATABLE_KINDS`).
  *
  * 0038 retired `deploy` from the card model. Whether a card belongs to a
  * release line — and what confirming that means — is the loop's own decision;
  * a card that needs an independent gate says so with `acceptance_mode: auto`.
  */
-export const TASK_KINDS = Object.freeze(["task", "epic", "review"]);
+export const TASK_KINDS = Object.freeze(["task", "epic", "review", "evolution"]);
 
 /**
  * What a caller may store as a kind **without a review marker**. `review` is
@@ -137,7 +144,16 @@ export const TASK_KINDS = Object.freeze(["task", "epic", "review"]);
  * `VALIDATION_FAILED`, and a marker without the review kind is refused by the
  * database CHECK.
  */
-export const CREATABLE_KINDS = Object.freeze(["task", "epic"]);
+export const CREATABLE_KINDS = Object.freeze(["task", "epic", "evolution"]);
+
+/**
+ * What `issue update --kind` may move between. `review` is create-only (its
+ * marker is the identity), and `evolution` is create-only (ADR 0027 — the kind
+ * is immutable, so a card can neither be promoted into nor demoted out of it).
+ * The two vocabularies are deliberately separate: widening creation must not
+ * widen the patch surface.
+ */
+export const UPDATABLE_KINDS = Object.freeze(["task", "epic"]);
 
 /**
  * Named access to the kinds. Callers that mean "the grouping card" say
@@ -148,7 +164,24 @@ export const TASK_KIND = Object.freeze({
   TASK: "task",
   EPIC: "epic",
   REVIEW: "review",
+  EVOLUTION: "evolution",
 });
+
+/**
+ * The container kinds (ADR 0027): a card that aggregates work instead of
+ * executing it. `epic` aggregates children it already has; `evolution` plans
+ * its next increment from an evaluation. Both are non-claimable, may parent
+ * cards, and share the `todo → in_review` delivery overlay.
+ *
+ * One predicate, so every container branch (state machine now; claim, rollup,
+ * review dispatch and the scan skips in the container card) reads one fact.
+ *
+ * @param {unknown} kind a stored kind
+ * @returns {boolean}
+ */
+export function isContainerKind(kind) {
+  return kind === TASK_KIND.EPIC || kind === TASK_KIND.EVOLUTION;
+}
 
 /** Relation types. */
 export const RELATION_TYPES = Object.freeze(["parent", "blocks", "related"]);

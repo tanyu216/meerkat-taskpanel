@@ -32,9 +32,20 @@ Rules that are enforced, not just documented:
   is refused. A review card cannot be reopened, cannot be a parent or a child, and
   cannot itself be reviewed — the command layer refuses first, and the migration's
   triggers refuse a raw writer. The wire reports the readable `role`
-  (`task|epic|review`), and `kind` is the stored type read literally: `kind=task` no
-  longer returns review cards, and create/update cannot move a card between review and
-  non-review;
+  (`task|epic|review|evolution`), and `kind` is the stored type read literally:
+  `kind=task` no longer returns review cards, and create/update cannot move a card
+  between review and non-review;
+* an **evolution** is the fourth kind (ADR 0027): a non-executable container whose
+  frozen brief lives in `tasks.evolution_json` — `aim`, `criteria[]`,
+  `evaluation{}` keyed by criterion text, `slice_rounds`, `max_rounds`,
+  `frozen_by`, `frozen_at`; every other kind carries `'{}'`. The criteria are also
+  the acceptance baseline's key list and `commands/tasks.mjs` writes one string to
+  both. The aim, criteria and safety cap are human-only; `slice_rounds` is the
+  director's checkpoint cadence; the cap is bounded at 64 and criteria at 20. The
+  kind is **create-only** — `UPDATABLE_KINDS` stays `task|epic` — and the parent
+  matrix is `epic → task|epic|evolution`, `evolution → task` (a review card is
+  neither end). P1 is the shape: the claim/route skip, rollup and replan phases
+  are the container-behaviour cards;
 * the **acceptance baseline** is a column, not writable meta: `tasks.acceptance_json` +
   `acceptance_revision` (0032) are seeded once from `meta.acceptance` / the imported
   checkboxes, can only be appended to (a human may prune an item with an audited reason),

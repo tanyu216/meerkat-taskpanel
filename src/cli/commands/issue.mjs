@@ -287,6 +287,8 @@ function taskHuman(task, extra) {
         ? "none (vacuous)"
         : acceptance.map((text, index) => `${index + 1}) ${text}`).join("; "),
     ],
+    // ADR 0027 — the evolution brief, printed only when the card carries one.
+    ...(task.kind === "evolution" ? [["evolution", JSON.stringify(task.evolution ?? {})]] : []),
     ["meta", JSON.stringify(task.meta ?? {})],
     ["description", task.description ?? ""],
     ["version", task.version],
@@ -346,6 +348,12 @@ export const COMMANDS = [
         review_of: flags.reviewOf,
         review_round: flags.reviewRound,
         parent: flags.parent,
+        // ADR 0027 — the evolution brief. The service refuses an agent that
+        // supplies any of these: the aim, criteria and safety cap are the
+        // human's decision (G1).
+        aim: flags.aim,
+        criterion: flags.criterion,
+        max_rounds: flags.maxRounds,
       }));
       return { data: payload, human: `created ${payload.task.identifier}  ${payload.task.title}` };
     },
@@ -362,7 +370,7 @@ export const COMMANDS = [
       { flag: "assignee", key: "assignee", as: "string", value: "<name>", summary: "Resolved against the dictionary; an unknown name matches nothing (not everything)." },
       { flag: "assignee-id", key: "assigneeId", as: "string", value: "<id>", summary: "The structural spelling of --assignee; the two are refused together." },
       { flag: "parent", key: "parent", as: "string", value: "<ref>", summary: "Only the child cards of that parent (id or identifier)." },
-      { flag: "kind", key: "kind", as: "string", value: "<kind>", summary: "task|epic|review (review = the cards that audit another card; kind is the stored type, read literally); an unknown kind is a VALIDATION_FAILED, not an empty page." },
+      { flag: "kind", key: "kind", as: "string", value: "<kind>", summary: "task|epic|review|evolution (review = the cards that audit another card, evolution = the self-iterating container; kind is the stored type, read literally); an unknown kind is a VALIDATION_FAILED, not an empty page." },
       { flag: "label", key: "labels", as: "string", value: "<label>", repeat: true, summary: "Exact display name; repeatable, every label must be present." },
       { flag: "target", key: "target", as: "string", value: "<value>", summary: "The card's `meta.target`, compared as text." },
       { flag: "meta", key: "meta", as: "string", value: "<key>=<value>", repeat: true, summary: "Filter on the card's meta; repeatable, every pair must hold. The key must match [A-Za-z0-9_.-]+." },
@@ -609,6 +617,11 @@ export const COMMANDS = [
         acceptance_revision: flags.acceptanceRevision,
         acceptance_mode: flags.acceptanceMode,
         reason: flags.reason,
+        // ADR 0027 — the evolution edits. `aim`/`criterion` are human-only in
+        // the service; `slice_rounds` is the director's checkpoint cadence.
+        aim: flags.aim,
+        criterion: flags.criterion,
+        slice_rounds: flags.sliceRounds,
         // A global the CLI accepts is either forwarded or refused — never
         // silently dropped, so a caller cannot believe it holds a CAS it does
         // not have.
@@ -622,7 +635,7 @@ export const COMMANDS = [
         return {
           data: null,
           human: "",
-          warnings: ["nothing to update: pass at least one of --title/--description/--priority/--kind/--label/--meta/--acceptance/--drop-acceptance/--acceptance-mode"],
+          warnings: ["nothing to update: pass at least one of --title/--description/--priority/--kind/--label/--meta/--acceptance/--drop-acceptance/--acceptance-mode/--aim/--criterion/--evolution-slice-rounds"],
         };
       }
       const payload = await ctx.client.patch(`/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}`, body);

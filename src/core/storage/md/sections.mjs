@@ -22,6 +22,9 @@ import { ACCEPTANCE_STATUSES, EVIDENCE_KINDS } from "../../domain/enums.mjs";
 /** The section order every card is written in. */
 export const SECTION_ORDER = Object.freeze([
   "Background",
+  // ADR 0027 — present only on an evolution card: the frozen brief the
+  // acceptance section mirrors.
+  "Evolution",
   "Acceptance",
   "Comments",
   "Sessions",
@@ -128,6 +131,31 @@ export function parseAcceptanceBlock(text, options = {}) {
     items.push({ text: match[2].trim(), checked: match[1].toLowerCase() === "x" });
   }
   return items;
+}
+
+/**
+ * An evolution's frozen brief → the `## Evolution` body.
+ *
+ * One `- key: value` line per fact, and one line per criterion / evaluation so
+ * a long list stays readable in a diff. The acceptance section right below is
+ * the same strings: `criteria` is the frozen key list, `acceptance` the
+ * coverage authority.
+ *
+ * @param {object} evolution a Task DTO's `evolution` object
+ */
+export function renderEvolutionBlock(evolution) {
+  const criteria = Array.isArray(evolution.criteria) ? evolution.criteria : [];
+  const evaluation = evolution.evaluation ?? {};
+  const lines = [`- aim: ${escapeInline(evolution.aim ?? "")}`];
+  for (const criterion of criteria) lines.push(`- criterion: ${escapeInline(criterion)}`);
+  for (const criterion of criteria) {
+    lines.push(`- evaluation: ${escapeInline(criterion)} → ${escapeInline(evaluation[criterion] ?? "review")}`);
+  }
+  lines.push(`- slice_rounds: ${evolution.slice_rounds}`);
+  lines.push(`- max_rounds: ${evolution.max_rounds}`);
+  lines.push(`- frozen_by: ${escapeInline(evolution.frozen_by ?? "")}`);
+  lines.push(`- frozen_at: ${escapeInline(evolution.frozen_at ?? "")}`);
+  return lines.join("\n");
 }
 
 /** @param {{text: string, checked: boolean}[]} items */

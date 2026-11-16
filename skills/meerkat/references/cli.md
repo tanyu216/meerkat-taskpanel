@@ -54,7 +54,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | `issue list [--project] [--status <s>]… [--assignee <name>\|--assignee-id <id>] [--parent <ref>] [--kind <kind>] [--label <label>]… [--target <value>] [--meta <key>=<value>]… [--review-of <ref>] [--identifier <ref>]… [--active] [--counts] [--limit] [--include-archived] [--order-debug]` | See [cli/issue.md](cli/issue.md). |
 | `issue candidates --assignee <name> [--stale] [--include-unassigned] [--order-debug]` | See [cli/issue.md](cli/issue.md). Each row carries `assignee`/`assignee_id`/`assignee_kind`. |
 | `issue get <id\|identifier> [--include comments\|reports\|relations\|sessions]… [--limit <n>]` | See [cli/issue.md](cli/issue.md). |
-| `issue update <ref> [--title] [--description] [--priority] [--kind] [--label]… [--meta k=v]… [--acceptance <text>]… [--drop-acceptance <text>]… [--acceptance-revision <n>] [--acceptance-mode off\|auto\|human [--reason "<why>"]]` | See [cli/issue.md](cli/issue.md). |
+| `issue update <ref> [--title] [--description] [--priority] [--kind] [--label]… [--meta k=v]… [--aim <text>] [--criterion <text>]… [--evolution-slice-rounds <n>] [--acceptance <text>]… [--drop-acceptance <text>]… [--acceptance-revision <n>] [--acceptance-mode off\|auto\|human [--reason "<why>"]]` | See [cli/issue.md](cli/issue.md). |
 | `issue move <ref> <status> [--allow-steal --reason "<why>"] [--no-report --reason "<why>"] [--awaiting-reason E1..E5] [--question "<text>"] [--blocked-reason <word>]` | See [cli/issue.md](cli/issue.md). |
 | `issue reopen <ref> --reason "<why>"` | See [cli/issue.md](cli/issue.md). |
 | `issue claim <ref> [--check-blockers] [--allow-steal --reason "<why>"]` | See [cli/issue.md](cli/issue.md). |
@@ -77,7 +77,10 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | `--reporter <text>` / `--reporter-id <id>` / `--reporter-kind <agent\|human>` | See [cli/issue.md](cli/issue.md). |
 | `--description <md>` | See [cli/issue.md](cli/issue.md). |
 | `--priority <low\|medium\|high\|urgent>` | See [cli/issue.md](cli/issue.md). |
-| `--kind task\|epic\|review` | See [cli/issue.md](cli/issue.md). |
+| `--kind task\|epic\|review\|evolution` | See [cli/issue.md](cli/issue.md). |
+| `--aim <text>` | See [cli/issue.md](cli/issue.md). |
+| `--criterion <text>` | See [cli/issue.md](cli/issue.md). |
+| `--max-rounds <n>` | See [cli/issue.md](cli/issue.md). |
 | `--label <l>` / `--meta k=v` | See [cli/issue.md](cli/issue.md). |
 | `--target <t>` | See [cli/issue.md](cli/issue.md). |
 | `--parent <ref>` | See [cli/issue.md](cli/issue.md). |

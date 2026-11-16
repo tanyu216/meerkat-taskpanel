@@ -127,11 +127,13 @@ behaviour behind it:
   (`VALIDATION_FAILED`) — the schema is never run. The declaration tells a client
   what the route means; it does not make the route check it. `kind` is the stored
   type and reads literally (ADR 0014): `kind=task` no longer returns review
-  cards, and `kind=review` returns only them. Create declares `task|epic|review`
-  but the service refuses a markerless `review` (`VALIDATION_FAILED`); update
-  declares `task|epic` only, because a card becomes a review at creation through
-  `review_of`. Each card's wire carries `role` (`task|epic|review`) for the
-  readable word.
+  cards, and `kind=review` returns only them. Create declares
+  `task|epic|review|evolution` but the service refuses a markerless `review`
+  (`VALIDATION_FAILED`); update declares `task|epic` only, because a card becomes
+  a review at creation through `review_of` and an `evolution` kind is create-only
+  (ADR 0027). Each card's wire carries `role` (`task|epic|review|evolution`) for
+  the readable word, and an `evolution` card also carries the `evolution` brief
+  object (`{}` on every other kind).
 - **A declared field does not imply the check on every path.**
   `POST /api/v1/tasks/:ref/claim` declares `check_blockers`, but only
   `issue claim --check-blockers` re-reads the dependency graph

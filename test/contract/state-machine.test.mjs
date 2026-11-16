@@ -116,7 +116,16 @@ function boardWith(db, from, to, suffix = "", kind = "task", mode = "off", revie
   // that the row exists, not that it covers the children — the command layer
   // owns coverage), so an empty rollup is the right fixture here.
   const needsEpicRollup = kind === "epic" && (to === "in_review" || to === "done");
-  if (canTransition(from, to, kind, mode, reviewCard) && (to === "in_review" || needsEpicRollup)) {
+  // ADR 0027 — an evolution always carries a non-empty acceptance baseline (its
+  // criteria), so the `off` direct done edge owes a current-round report under
+  // `tr_deliver_gate_done` — unlike a bare task, whose `'[]'` baseline the
+  // trigger skips.
+  const needsEvolutionReport =
+    kind === "evolution" && from === "in_progress" && to === "done" && mode === "off";
+  if (
+    canTransition(from, to, kind, mode, reviewCard) &&
+    (to === "in_review" || needsEpicRollup || needsEvolutionReport)
+  ) {
     insertReport(db, { task_id: id, round: 1, is_rollup: needsEpicRollup ? 1 : 0 });
   }
   // 0038/0002 — a reviewed card reaching done owes a current-round review. The
@@ -290,18 +299,21 @@ describe("contract/state-machine — every pair, two paths", () => {
     });
   });
 
-  it("grants the epic exactly one pair, and grants nothing to the other kinds", async () => {
+  it("grants the container overlay to epic and evolution, and nothing to task", async () => {
     await withBoard(({ db }) => {
       // Stated as a difference rather than as a list, so the walk above is what
       // pins the pair and this is the sentence a reader can check by eye.
-      const extra = [];
-      for (const [from, to] of PAIRS) {
-        if (canTransition(from, to, "epic") && !canTransition(from, to)) extra.push(`${from} → ${to}`);
+      // ADR 0027 — the overlay is the container's, so both containers gain it.
+      for (const kind of ["epic", "evolution"]) {
+        const extra = [];
+        for (const [from, to] of PAIRS) {
+          if (canTransition(from, to, kind) && !canTransition(from, to)) extra.push(`${from} → ${to}`);
+        }
+        assert.deepEqual(extra, ["todo → in_review"], `the ${kind} overlay is exactly one pair`);
       }
-      assert.deepEqual(extra, ["todo → in_review"], "the epic overlay is exactly one pair");
       assert.deepEqual([...EPIC_ONLY_TRANSITIONS.todo], ["in_review"]);
-      // ...and it is the *only* kind that gained anything: the DB walk above
-      // would have caught a wider trigger, and this catches a wider table.
+      // ...and no other kind gained anything: the DB walk above would have
+      // caught a wider trigger, and this catches a wider table.
       // 0038 — `deploy` is retired; `task` is the only kind without an overlay.
       for (const kind of ["task"]) {
         for (const [from, to] of PAIRS) {

@@ -50,12 +50,13 @@ A card has three independent axes:
 
 - **`status`** — the stage. Seven are stages on the board; `awaiting` is an eighth literal that
   is an *overlay* on an in-progress card, displayed under `in_progress`.
-- **`kind`** — `task`, `epic` or `review` (ADR 0014). Kind changes one edge (`todo → in_review`
-  for an `epic`) and the claim rule (an epic is never claimable); `review` is tied to the review
-  marker below. Nothing else.
-- **`role`** — the readable word on the wire: `task`, `epic`, or `review`. Since ADR 0014 it
-  equals the stored `kind` for every new row; only an unresolvable legacy `meta.review_of` row
-  keeps `kind=task` while `role` reads `review`.
+- **`kind`** — `task`, `epic`, `review` or `evolution` (ADR 0014, ADR 0027). A container kind
+  (`epic`, `evolution`) changes one edge (`todo → in_review`) and the claim rule (a container is
+  never claimable); `review` is tied to the review marker below, and `evolution` carries a frozen
+  brief and is create-only. Nothing else.
+- **`role`** — the readable word on the wire: `task`, `epic`, `review` or `evolution`. Since
+  ADR 0014 it equals the stored `kind` for every new row; only an unresolvable legacy
+  `meta.review_of` row keeps `kind=task` while `role` reads `review`.
 
 | Stage | Meaning |
 |---|---|
@@ -82,7 +83,7 @@ The whitelist is the whole state machine:
 
 ```text
 backlog     → todo, canceled
-todo        → backlog, in_progress, blocked, canceled        (an epic also → in_review)
+todo        → backlog, in_progress, blocked, canceled        (a container also → in_review)
 in_progress → in_review, blocked, todo, backlog, canceled, awaiting
 awaiting    → in_progress, todo, canceled
 in_review   → done, in_progress, blocked, canceled
@@ -104,8 +105,9 @@ Three rules outside the table are load-bearing:
   transcript — the next claim is a **fresh** conversation (ADR 0017). `in_progress → backlog` is
   a direct edge for the same reason: the `todo` hop would re-enter dispatch on the way out.
 
-The two overlays are additive, never replacements: the **epic overlay** adds one pair, and the
-**`off`-mode overlay** adds `in_progress → done`. Both are keyed on an explicitly supplied
+The two overlays are additive, never replacements: the **container overlay** (`epic` or
+`evolution`) adds one pair, and the **`off`-mode overlay** adds `in_progress → done`. Both are
+keyed on an explicitly supplied
 `kind`/mode, so a caller that has not read the card gets the base table. That is the
 fail-closed direction: an unstated kind or mode is never *more* permissive.
 

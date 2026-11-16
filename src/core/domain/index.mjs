@@ -10,6 +10,7 @@
 export * from "./enums.mjs";
 export * from "./status.mjs";
 export * from "./acceptance-mode.mjs";
+export * from "./evolution.mjs";
 export * from "./awaiting.mjs";
 export * from "./blocked-reason.mjs";
 export * from "./priority.mjs";

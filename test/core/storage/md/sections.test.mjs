@@ -63,6 +63,7 @@ describe("md/sections — splitting", () => {
     assert.equal(body, "## Background\n\ntext\n\n## Comments\n\n## Report\n");
     assert.deepEqual(SECTION_ORDER, [
       "Background",
+      "Evolution",
       "Acceptance",
       "Comments",
       "Sessions",

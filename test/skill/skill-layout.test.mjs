@@ -223,8 +223,11 @@ describe("board skill: the scenario layout", () => {
     // Raised 235 -> 236 KB for TP-0212: `issue list` gained the scoped reads
     // (`--active`, `--counts`, `--identifier`), whose usage string and one
     // sentence of semantics are the only growth; the skill was already at the
-    // cap. The cap still bounds growth; it is not a target.
-    assert.ok(total <= 236_000, `the skill's markdown totals ${total} B (≤ 236 KB)`);
+    // cap. Raised 236 -> 239 KB for TP-0229: the fourth card kind (ADR 0027)
+    // documents itself across four pages — the kind/role/`evolution` wire
+    // fields, the card's `## Evolution` brief, the CLI create/update fields and
+    // the parent matrix. The cap still bounds growth; it is not a target.
+    assert.ok(total <= 239_000, `the skill's markdown totals ${total} B (≤ 239 KB)`);
   });
 
   it("keeps the scenario pages self-contained for their operation", () => {
