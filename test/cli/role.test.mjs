@@ -83,8 +83,8 @@ describe("cli/role — list", () => {
     const human = run(dir, ["role", "list"]);
     assert.equal(human.status, 0, human.stderr);
     assert.match(human.stdout, /role catalog: .*roles\.json \(source: skills/);
-    assert.match(human.stdout, /^agent +id +title +lanes +installed_on$/m);
-    assert.match(human.stdout, /^Jobs +jobs +Product design +worker +claude$/m);
+    assert.match(human.stdout, /^agent +id +title +lanes +installed_on +recorded_on +drift$/m);
+    assert.match(human.stdout, /^Jobs +jobs +Product design +worker +claude +- +unrecorded$/m);
   });
 
   it("projects a legacy catalog on read and never rewrites the file", () => {
@@ -253,5 +253,61 @@ describe("cli/role — sync", () => {
     });
     assert.equal(wrongSchema.status, 2, wrongSchema.stderr);
     assert.equal(codeOf(wrongSchema), "CLI_USAGE");
+  });
+
+  it("preserves the record setup-meerkat wrote", () => {
+    const dir = configDir();
+    const file = join(dir, "roles.json");
+    const seeded = {
+      ...payload([role("jobs", "Jobs")]),
+      record: { updated_at: "2026-01-02T00:00:00.000Z", updated_by: "setup-meerkat", orphans: [] },
+    };
+    seeded.roles[0].recorded_on = ["claude"];
+    writeFileSync(file, JSON.stringify(seeded), "utf8");
+
+    const synced = run(dir, ["role", "sync", "--file", "-", "--json"], {
+      input: JSON.stringify(payload([role("jobs", "Jobs")])),
+    });
+    assert.equal(synced.status, 0, synced.stderr);
+    assert.equal(dataOf(synced).changed, false, "an unchanged poll does not rewrite the file");
+
+    const after = JSON.parse(readFileSync(file, "utf8"));
+    assert.deepEqual(after.roles[0].recorded_on, ["claude"]);
+    assert.equal(after.record.updated_by, "setup-meerkat");
+  });
+
+  it("moves a vanished recorded role to orphans instead of erasing it", () => {
+    const dir = configDir();
+    const file = join(dir, "roles.json");
+    const seeded = {
+      ...payload([role("jobs", "Jobs"), role("old", "Old")]),
+      record: { updated_at: null, updated_by: "setup-meerkat", orphans: [] },
+    };
+    seeded.roles.find((entry) => entry.id === "jobs").recorded_on = ["claude"];
+    const old = seeded.roles.find((entry) => entry.id === "old");
+    old.installed_on = ["codex"];
+    old.recorded_on = ["codex"];
+    writeFileSync(file, JSON.stringify(seeded), "utf8");
+
+    const synced = run(dir, ["role", "sync", "--file", "-", "--json"], {
+      input: JSON.stringify(payload([role("jobs", "Jobs")])),
+    });
+    assert.equal(synced.status, 0, synced.stderr);
+
+    const after = JSON.parse(readFileSync(file, "utf8"));
+    assert.deepEqual(after.roles.map((entry) => entry.id), ["jobs"]);
+    assert.deepEqual(after.record.orphans, [{ id: "old", agent: "Old", recorded_on: ["codex"] }]);
+  });
+
+  it("does not auto-record a newly discovered role", () => {
+    const dir = configDir();
+    const synced = run(dir, ["role", "sync", "--file", "-"], {
+      input: JSON.stringify(payload([role("jobs", "Jobs")])),
+    });
+    assert.equal(synced.status, 0, synced.stderr);
+
+    const after = JSON.parse(readFileSync(join(dir, "roles.json"), "utf8"));
+    assert.deepEqual(after.roles[0].recorded_on, []);
+    assert.equal(after.record, null);
   });
 });

@@ -181,6 +181,7 @@ const ENTRY_POINTS = [
   ["scripts/verify/version.mjs", []],
   ["scripts/verify/paths.mjs", []],
   ["scripts/verify/signposts.mjs", []],
+  ["scripts/install/lib/role-record.mjs", ["--help"]],
 ];
 
 /**
@@ -275,10 +276,10 @@ describe("no entry point reverts to a symlink-fragile guard", () => {
     "monitoring/exporter.mjs",
     "skills/setup-meerkat/scripts/detect.mjs",
     "skills/setup-meerkat/scripts/configure-env.mjs",
-    "skills/setup-meerkat/scripts/route-role.mjs",
     "skills/setup-meerkat/scripts/audit-config.mjs",
     "skills/setup-meerkat/scripts/scaffold-role.mjs",
     "scripts/install/lib/native-agents.mjs",
+    "scripts/install/lib/role-record.mjs",
     "skills/linus/scripts/security-tools.mjs",
     "web/scripts/dom-smoke.mjs",
   ];

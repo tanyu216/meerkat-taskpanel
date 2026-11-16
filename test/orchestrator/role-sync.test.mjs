@@ -246,4 +246,46 @@ describe("role-sync — through poll", () => {
     assert.equal(again.updated_at, first.updated_at);
     assert.deepEqual(again.roles, first.roles);
   });
+
+  it("preserves a recorded placement across a real poll, and orphans a vanished role", () => {
+    const dir = tempDir("tp-role-sync-record-");
+    const role = (id, agent, installedOn, recordedOn) => ({
+      id,
+      agent,
+      title: "",
+      summary: "",
+      lanes: ["worker"],
+      shapes: [],
+      installed_on: installedOn,
+      recorded_on: recordedOn,
+      default_reviewer: false,
+    });
+    writeFileSync(
+      join(dir, "roles.json"),
+      JSON.stringify({
+        schema: ROLE_CATALOG_SCHEMA,
+        source: "skills",
+        primary_kind: "claude",
+        updated_at: "2026-01-01T00:00:00.000Z",
+        record: {
+          updated_at: "2026-01-01T00:00:00.000Z",
+          updated_by: "setup-meerkat",
+          orphans: [],
+        },
+        roles: [
+          role("jobs", "Jobs", ["claude"], ["claude"]),
+          role("old", "Old", ["codex"], ["codex"]),
+        ],
+      }),
+      "utf8",
+    );
+
+    const { run, catalog } = runPoll(dir, { livePool: false });
+    assert.equal(run.status, 0, run.stderr);
+    const data = JSON.parse(readFileSync(catalog, "utf8"));
+    assert.deepEqual(data.roles.map((entry) => entry.id), ["jobs"]);
+    assert.deepEqual(data.roles[0].recorded_on, ["claude"], "the poll keeps the record");
+    assert.equal(data.record.updated_by, "setup-meerkat");
+    assert.deepEqual(data.record.orphans, [{ id: "old", agent: "Old", recorded_on: ["codex"] }]);
+  });
 });

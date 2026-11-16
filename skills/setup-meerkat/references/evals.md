@@ -25,9 +25,11 @@ and shim landed. A second run reports `unchanged` via the fast path.
 
 > Turing should run on codex, not on Claude. Move it.
 
-Step 5 reports Turing's `installedOn`, `effective` and `fallback`; the skill is copied into
-the codex tree; the Claude copy is deleted only after an explicit yes; the scan set names the
-roles that can be claimed; a retired `meerkat-loop` tree is reported and kept.
+Step 5 reports Turing's `installedOn`, `recordedOn` and `drift`; the move uses
+`taskctl role migrate turing --from claude --to codex`; the Claude copy and its generated
+native definition are removed only with `--confirm-remove` and an explicit yes; the record's
+`recorded_on` becomes codex; the scan set names the roles that can be claimed; a retired
+`meerkat-loop` tree is reported and kept.
 
 ## 4. Existing tracker
 

@@ -223,8 +223,11 @@ describe("board skill: the scenario layout", () => {
     // Raised 235 -> 236 KB for TP-0212: `issue list` gained the scoped reads
     // (`--active`, `--counts`, `--identifier`), whose usage string and one
     // sentence of semantics are the only growth; the skill was already at the
-    // cap. The cap still bounds growth; it is not a target.
-    assert.ok(total <= 236_000, `the skill's markdown totals ${total} B (≤ 236 KB)`);
+    // cap. Raised 236 -> 237.5 KB for `role record`/`role migrate`: the two
+    // verbs, their payload and the record/drift semantics must be named in the
+    // CLI reference the agent reads, and the inventory was already at the cap.
+    // The cap still bounds growth; it is not a target.
+    assert.ok(total <= 237_500, `the skill's markdown totals ${total} B (≤ 237.5 KB)`);
   });
 
   it("keeps the scenario pages self-contained for their operation", () => {

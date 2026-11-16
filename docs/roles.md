@@ -73,12 +73,13 @@ identity with no role skill — exactly the case the model says is not a claim i
 
 The supervisor publishes the discovered set through `taskctl role sync --file -` (payload on
 stdin, full replacement) to `<config root>/roles.json` (`MEERKAT_TASKPANEL_CONFIG_DIR`
-relocates it). `taskctl role list` reads it; both commands are local — no board, no token, no
-`--actor-kind`.
+relocates it). `taskctl role list`, `role record` and `role migrate` read or patch it; every
+role command is local — no board, no token, no `--actor-kind`.
 
-- **Shape:** `{schema:"meerkat-role-catalog/1", source, primary_kind, updated_at, roles:[…]}`.
-  A role carries `id`, `agent`, `native_agent`, `title`, `summary`, `lanes`, `shapes`,
-  `installed_on`, `default_reviewer`. Host paths (`skillDir`, the per-kind files) are
+- **Shape:** `{schema:"meerkat-role-catalog/1", source, primary_kind, updated_at, record,
+  roles:[…]}`. A role carries `id`, `agent`, `native_agent`, `title`, `summary`, `lanes`,
+  `shapes`, `installed_on`, `recorded_on`, `default_reviewer`. Host paths (`skillDir`, the
+  per-kind files) are
   deliberately not projected, and neither is the role contract's prose (`responsibilities`,
   `boundaries`, `system_prompt`): that body lives only in `skills/<id>/role.json`, and a caller
   that needs it reads the role skill. A catalog written before this shape shrank keeps those
@@ -96,6 +97,24 @@ relocates it). `taskctl role list` reads it; both commands are local — no boar
 
 The catalog is a **projection**, never the routing source: the running supervisor routes by the
 set it discovered, and the file exists for humans and the skills.
+
+## The install record
+
+`roles.json` also carries the **install record**: `recorded_on` per role (the placement
+setup-meerkat approved) and `record.orphans` (recorded roles with no disk carrier). It is a
+projection, not a second routing source:
+
+- `installed_on` is the disk discovery and the only routing/assignee input;
+- `recorded_on` is intent. It may be empty (`unrecorded`) or disagree with disk (`drift`, with
+  the `missing` and `unrecorded` kinds named); detection and `taskctl role list` report the
+  difference, nothing obeys it;
+- a recorded role with no disk carrier is an **orphan**: remembered, never assignable;
+- `taskctl role record --file -` patches the record from a `meerkat-role-record/1` payload;
+  `taskctl role migrate` moves a role between kinds and updates it; `taskctl role sync`
+  preserves it across every supervisor poll.
+
+The installer reads the record but never writes it. A malformed record is reported and treated
+as absent; the next setup run rebuilds it.
 
 ## The assignee check
 

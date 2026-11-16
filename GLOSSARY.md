@@ -477,7 +477,8 @@ A standalone skill that is a complete role (`SKILL.md`, `role.json`, `references
 standard team is `jobs`, `linus`, `turing`, `reviewer` and `worker`, but discovery does not
 name them: any directory carrying `role.json` with the `meerkat-role` marker is a role.
 **Installation location is the routing**: a role present under a kind's `skills/` runs on
-that kind. There is no roles root and no team manifest.
+that kind. There is no roles root; the install record in `<config root>/roles.json` is a
+reconciled projection, never a routing manifest.
 _中文_: 角色技能
 _Avoid_: team manifest, role prompt, subagent definition
 
@@ -485,9 +486,20 @@ _Avoid_: team manifest, role prompt, subagent definition
 The **local** projection of the discovered roles at `<config root>/roles.json`, written by
 `taskctl role sync` and read by `taskctl role list`. It is the assignee range humans and the
 `meerkat` skill use; it is never board state and never the routing source (the supervisor
-routes by the set it discovered). `MEERKAT_TASKPANEL_CONFIG_DIR` relocates it.
+routes by the set it discovered). Besides `installed_on` it carries the install record
+(`recorded_on`, `record.orphans`), preserved by every sync and maintained by
+`taskctl role record` / `taskctl role migrate`. `MEERKAT_TASKPANEL_CONFIG_DIR` relocates it.
 _中文_: 角色目录
 _Avoid_: team manifest, role registry (that word also names board identities)
+
+**Install record**:
+The placement projection inside `<config root>/roles.json`: `recorded_on` per role and
+`record.orphans` for a recorded role with no disk carrier. It records intent only; the disk
+discovery (`installed_on`) remains the routing truth, and drift between the two is reported,
+never obeyed. The installer reads it; `taskctl role record`, `taskctl role migrate` and
+`taskctl role sync` keep it.
+_中文_: 安装记录
+_Avoid_: manifest, platform mapping, routing table
 
 **Kind order**:
 The install-time preference when several agent kinds carry the same role:

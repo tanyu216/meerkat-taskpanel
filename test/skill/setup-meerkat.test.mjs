@@ -26,8 +26,13 @@ import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
 import { AGENT_DIRS } from "../../src/orchestrator/options.mjs";
+import { normalizeRoleRecordPayload, roleRecordDrift } from "../../src/foundation/role-catalog.mjs";
 import { baseEnv } from "../helpers/base-env.mjs";
 import { LOOP_KINDS } from "../../skills/setup-meerkat/scripts/lib/agent-kinds.mjs";
+import {
+  buildRecordPayload,
+  roleDrift,
+} from "../../skills/setup-meerkat/scripts/lib/role-catalog-read.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SKILL = join(ROOT, "skills", "setup-meerkat");
@@ -648,6 +653,140 @@ describe("detect.mjs — read-only discovery", () => {
     assert.equal(result.body.mattPocock.tracker.unrelated, false);
   });
 
+});
+
+describe("detect.mjs — the install record", () => {
+  function roleAt(home, id) {
+    const dir = join(home, ".claude", "skills", id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "role.json"),
+      JSON.stringify({ schema: "meerkat-role", id, agent: id, lanes: ["worker"] }),
+    );
+  }
+
+  it("reports the record, the per-role drift, an orphan and a missing recorded role", (t) => {
+    const home = temp(t);
+    const project = temp(t);
+    const configDir = temp(t);
+    roleAt(home, "jobs");
+    writeFileSync(
+      join(configDir, "roles.json"),
+      JSON.stringify({
+        schema: "meerkat-role-catalog/1",
+        source: "skills",
+        primary_kind: "claude",
+        updated_at: null,
+        record: {
+          updated_at: "2026-01-01T00:00:00.000Z",
+          updated_by: "setup-meerkat",
+          orphans: [{ id: "old", agent: "Old", recorded_on: ["pi"] }],
+        },
+        roles: [
+          { id: "jobs", agent: "Jobs", installed_on: ["claude"], recorded_on: ["codex"] },
+          { id: "gone", agent: "Gone", installed_on: [], recorded_on: ["codex"] },
+        ],
+      }),
+      "utf8",
+    );
+
+    const result = runJson(
+      t,
+      DETECT,
+      ["--home", home, "--project", project, "--actor-kind", "claude", "--no-network"],
+      { cwd: project, env: { HOME: home, PATH: temp(t), MEERKAT_TASKPANEL_CONFIG_DIR: configDir } },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.body.record.present, true);
+    assert.equal(result.body.record.usable, true);
+    assert.equal(result.body.record.updated_by, "setup-meerkat");
+    assert.deepEqual(result.body.roles.list[0].recordedOn, ["codex"]);
+    assert.deepEqual(result.body.roles.list[0].drift, {
+      state: "drift",
+      missing: ["codex"],
+      unrecorded: ["claude"],
+    });
+    const states = Object.fromEntries(result.body.record.drift.map((entry) => [entry.id, entry.state]));
+    assert.equal(states.jobs, "drift");
+    assert.equal(states.gone, "missing");
+    assert.equal(states.old, "orphaned");
+    assert.ok(result.body.actions.includes("resolve-role-drift"));
+  });
+
+  it("reports an absent record as unrecorded, not a failure", (t) => {
+    const home = temp(t);
+    const project = temp(t);
+    const configDir = temp(t);
+    roleAt(home, "jobs");
+    const result = runJson(
+      t,
+      DETECT,
+      ["--home", home, "--project", project, "--actor-kind", "claude", "--no-network"],
+      { cwd: project, env: { HOME: home, PATH: temp(t), MEERKAT_TASKPANEL_CONFIG_DIR: configDir } },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.body.record.present, false);
+    assert.equal(result.body.roles.list[0].drift.state, "unrecorded");
+    assert.ok(result.body.actions.includes("record-role-placements"));
+  });
+
+  it("builds the record payload without a network probe or a write", (t) => {
+    const home = temp(t);
+    const project = temp(t);
+    const configDir = temp(t);
+    roleAt(home, "jobs");
+    const result = spawnSync(
+      process.execPath,
+      [
+        DETECT,
+        "--home", home,
+        "--project", project,
+        "--actor-kind", "claude",
+        "--role-record-payload",
+        "--url", "http://127.0.0.1:1",
+      ],
+      {
+        cwd: project,
+        encoding: "utf8",
+        env: baseEnv({ HOME: home, PATH: temp(t), MEERKAT_TASKPANEL_CONFIG_DIR: configDir }),
+        timeout: 10_000,
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.schema, "meerkat-role-record/1");
+    assert.equal(payload.updated_by, "setup-meerkat");
+    assert.deepEqual(payload.roles, [{ id: "jobs", recorded_on: ["claude"] }]);
+    assert.equal(result.stdout.includes("reachable"), false, "no detection report and no probe");
+    assert.equal(existsSync(join(configDir, "roles.json")), false, "the payload is read-only");
+  });
+});
+
+describe("setup-meerkat role record reader — parity with the toolkit", () => {
+  it("mirrors the toolkit's drift for the same fixtures", () => {
+    for (const fixture of [
+      { installed_on: ["claude"], recorded_on: ["claude"] },
+      { installed_on: ["claude"], recorded_on: [] },
+      { installed_on: ["codex"], recorded_on: ["claude", "codex"] },
+      { installed_on: ["claude", "codex"], recorded_on: ["codex"] },
+      { installed_on: [], recorded_on: ["pi"] },
+    ]) {
+      assert.deepEqual(roleDrift(fixture), roleRecordDrift(fixture), JSON.stringify(fixture));
+    }
+  });
+
+  it("builds a payload the toolkit accepts", () => {
+    const payload = buildRecordPayload([
+      { id: "jobs", installedOn: ["claude"] },
+      { id: "turing", installedOn: ["codex", "claude"] },
+    ]);
+    const normalized = normalizeRoleRecordPayload(payload);
+    assert.equal(normalized.ok, true, normalized.message);
+    assert.deepEqual(normalized.payload.roles, [
+      { id: "jobs", recorded_on: ["claude"] },
+      { id: "turing", recorded_on: ["claude", "codex"] },
+    ]);
+  });
 });
 
 describe("detect.mjs — platforms and the role→platform proposal", () => {

@@ -4,6 +4,11 @@
 `taskctl` only with `--version` (`--help`/`--version` are answered before identity and
 board resolution). All other probes use `TASKD_NO_AUTOSTART=1`.
 
+`--role-record-payload` is a read-only early return: it prints the
+`meerkat-role-record/1` payload for the current discovery (roles with their `installed_on`)
+and exits before any network probe or board lookup. It writes nothing; pipe it into
+`taskctl role record --file -`.
+
 `scripts/audit-config.mjs` is the other read-only probe: it reads the env layers, the shim
 and the host kind's identity settings, and reports conflicts. It never writes and never
 prints a secret value. Its contract is in `config.md`.
@@ -97,9 +102,13 @@ the per-kind config `TASKCTL_HUMAN` / `MEERKAT_TASKPANEL_HUMAN_NAME`, the render
                     "byPlatform": {"claude": ["Jobs", "Linus", "Reviewer"], "codex": ["Turing"]},
                     "singlePlatform": "claude", "singlePlatformAgents": ["Jobs", "Linus", "Turing", "Reviewer"],
                     "assignments": [{"roleId": "turing", "agent": "Turing", "platform": "codex", "tags": ["tests"]}]},
+  "record": {"path": "…/roles.json", "present": true, "usable": true, "error": null,
+             "updated_at": "…", "updated_by": "setup-meerkat",
+             "orphans": [{"id": "old", "agent": "Old", "recorded_on": ["pi"]}],
+             "drift": [{"id": "jobs", "state": "drift", "missing": ["codex"], "unrecorded": ["claude"]}]},
   "loopState": {"installed": true, "path": "…"},
   "supervisor": {"installed": true, "body": "…", "units": [], "running": false, "poolPid": null, "reason": "…"},
-  "roles": {"source": "skills", "installedOn": {"claude": ["Jobs"]}, "list": [{"id": "jobs", "agent": "Jobs", "installedOn": ["claude"], "effective": "claude", "fallback": null}]},
+  "roles": {"source": "skills", "installedOn": {"claude": ["Jobs"]}, "list": [{"id": "jobs", "agent": "Jobs", "installedOn": ["claude"], "recordedOn": ["claude"], "drift": {"state": "in-sync", "missing": [], "unrecorded": []}, "effective": "claude", "fallback": null}]},
   "legacy": [],
   "mattPocock": {"skill": {}, "tracker": {"path": null, "exists": false, "mentionsTaskpanel": false, "unrelated": false}},
   "missing": [],
@@ -110,7 +119,12 @@ the per-kind config `TASKCTL_HUMAN` / `MEERKAT_TASKPANEL_HUMAN_NAME`, the render
 
 `roles` is the discovery report: `source` is `skills` (or `null`), `installedOn` lists the
 roles found per kind, and `list` carries each role's `id`, `agent`, `lanes`, `installedOn`,
-`effective` and `fallback`. `legacy` names any retired `meerkat-loop` skill, roles tree or
+`recordedOn`, `drift`, `effective` and `fallback`. `record` is the install record at
+`<config root>/roles.json`, narrowed read-only: `present`/`usable`, its `updated_at` and
+`updated_by`, its `orphans` (recorded roles with no disk carrier, never assignable), and the
+derived `drift` list (`missing`, `unrecorded`, `orphaned`). The record never overrides
+`installedOn`; a malformed file is reported as unusable, never half-read. `legacy` names any
+retired `meerkat-loop` skill, roles tree or
 old-shape `MEERKAT_TASKPANEL_ROLES_DIR` value — reported, never read or deleted. An explicit
 `MEERKAT_TASKPANEL_ROLES_DIR` that names a directory of `role.json` directories is still
 honored by the supervisor as a discovery override; only a tree without those markers is

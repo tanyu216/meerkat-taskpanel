@@ -11,11 +11,16 @@ import { describe, it } from "node:test";
 
 import {
   ROLE_CATALOG_SCHEMA,
+  ROLE_RECORD_SCHEMA,
+  applyRoleRecord,
   buildRoleCatalog,
   catalogAgentNames,
   catalogHasAssignee,
+  mergeDiscoveredCatalog,
   normalizeRoleCatalog,
+  normalizeRoleRecordPayload,
   projectRole,
+  roleRecordDrift,
   sameCatalog,
 } from "../../src/foundation/role-catalog.mjs";
 
@@ -60,6 +65,7 @@ describe("role-catalog — validation", () => {
     assert.equal(result.ok, true);
     assert.equal(result.catalog.source, "skills");
     assert.equal(result.catalog.primary_kind, "claude");
+    assert.equal(result.catalog.record, null);
     assert.deepEqual(result.catalog.roles, [
       {
         id: "worker",
@@ -69,6 +75,7 @@ describe("role-catalog — validation", () => {
         lanes: [],
         shapes: [],
         installed_on: [],
+        recorded_on: [],
         default_reviewer: false,
       },
     ]);
@@ -228,5 +235,203 @@ describe("role-catalog — idempotent comparison", () => {
     assert.equal(sameCatalog(first, added), false);
     assert.equal(sameCatalog(null, null), true);
     assert.equal(sameCatalog(null, first), false);
+  });
+
+  it("ignores record metadata but notices an orphan change", () => {
+    const first = normalizeRoleCatalog({
+      schema: ROLE_CATALOG_SCHEMA,
+      source: "skills",
+      primary_kind: "claude",
+      updated_at: null,
+      record: { updated_at: "2026-01-01T00:00:00.000Z", updated_by: "setup", orphans: [] },
+      roles: [{ id: "jobs", agent: "Jobs", installed_on: ["claude"], recorded_on: ["claude"] }],
+    }).catalog;
+    const later = { ...first, record: { ...first.record, updated_at: "2026-02-02T00:00:00.000Z" } };
+    assert.equal(sameCatalog(first, later), true);
+
+    const orphaned = {
+      ...first,
+      record: { ...first.record, orphans: [{ id: "old", agent: "Old", recorded_on: ["codex"] }] },
+    };
+    assert.equal(sameCatalog(first, orphaned), false);
+  });
+});
+
+/** A normalized catalog document, the shape every record function consumes. */
+function catalogOf(roles, record = null) {
+  const result = normalizeRoleCatalog({
+    schema: ROLE_CATALOG_SCHEMA,
+    source: "skills",
+    primary_kind: "claude",
+    updated_at: "2026-01-01T00:00:00.000Z",
+    ...(record === null ? {} : { record }),
+    roles,
+  });
+  assert.equal(result.ok, true, result.message);
+  return result.catalog;
+}
+
+const catalogRole = (id, agent, installedOn, recordedOn = null) => ({
+  id,
+  agent,
+  lanes: ["worker"],
+  installed_on: installedOn,
+  ...(recordedOn === null ? {} : { recorded_on: recordedOn }),
+});
+
+describe("role-catalog — the install record", () => {
+  it("normalizes recorded_on and filters unknown kinds without rejecting the role", () => {
+    const catalog = catalogOf([
+      { id: "jobs", agent: "Jobs", installed_on: ["claude"], recorded_on: ["codex", "vim", "codex"] },
+    ]);
+    assert.deepEqual(catalog.roles[0].recorded_on, ["codex"]);
+    assert.deepEqual(catalog.roles[0].installed_on, ["claude"]);
+  });
+
+  it("normalizes record metadata, drops empty orphans and keeps the rest", () => {
+    const catalog = catalogOf([], {
+      updated_at: "2026-01-01T00:00:00.000Z",
+      updated_by: "setup-meerkat",
+      orphans: [
+        { id: "old", agent: "Old", recorded_on: ["codex"] },
+        { id: "empty", agent: "Empty", recorded_on: [] },
+        { id: "../escape", agent: "Bad", recorded_on: ["claude"] },
+      ],
+    });
+    assert.equal(catalog.record.updated_at, "2026-01-01T00:00:00.000Z");
+    assert.equal(catalog.record.updated_by, "setup-meerkat");
+    assert.deepEqual(catalog.record.orphans, [{ id: "old", agent: "Old", recorded_on: ["codex"] }]);
+  });
+
+  it("a sync preserves the record and moves a vanished role to orphans", () => {
+    const existing = catalogOf(
+      [
+        catalogRole("jobs", "Jobs", ["claude"], ["claude"]),
+        catalogRole("old", "Old", ["codex"], ["codex"]),
+      ],
+      { updated_at: "2026-01-01T00:00:00.000Z", updated_by: "setup-meerkat", orphans: [] },
+    );
+    const discovered = catalogOf([catalogRole("jobs", "Jobs", ["claude"])]);
+    const merged = mergeDiscoveredCatalog({
+      discovered,
+      existing,
+      now: new Date("2026-02-02T00:00:00.000Z"),
+    });
+    assert.deepEqual(merged.roles[0].recorded_on, ["claude"]);
+    assert.deepEqual(merged.record.orphans, [{ id: "old", agent: "Old", recorded_on: ["codex"] }]);
+    assert.equal(merged.record.updated_by, "setup-meerkat");
+    assert.equal(merged.updated_at, "2026-02-02T00:00:00.000Z");
+  });
+
+  it("a sync does not auto-record a newly discovered role", () => {
+    const discovered = catalogOf([catalogRole("jobs", "Jobs", ["claude"])]);
+    const merged = mergeDiscoveredCatalog({ discovered });
+    assert.deepEqual(merged.roles[0].recorded_on, []);
+    assert.equal(merged.record, null);
+  });
+
+  it("patches one role and leaves the others alone", () => {
+    const catalog = catalogOf([
+      catalogRole("jobs", "Jobs", ["claude"], ["claude"]),
+      catalogRole("linus", "Linus", ["claude"], ["claude"]),
+    ]);
+    const diskRoles = new Map([
+      ["jobs", { ...projectRole(role()), installed_on: ["codex"] }],
+    ]);
+    const result = applyRoleRecord({
+      catalog,
+      entries: [{ id: "jobs", recorded_on: ["codex"] }],
+      diskRoles,
+      now: new Date("2026-02-02T00:00:00.000Z"),
+      updatedBy: "setup-meerkat",
+    });
+    assert.equal(result.changed, true);
+    assert.deepEqual(result.unknown, []);
+    const jobs = result.catalog.roles.find((entry) => entry.id === "jobs");
+    const linus = result.catalog.roles.find((entry) => entry.id === "linus");
+    assert.deepEqual(jobs.installed_on, ["codex"]);
+    assert.deepEqual(jobs.recorded_on, ["codex"]);
+    assert.deepEqual(linus.recorded_on, ["claude"]);
+    assert.equal(result.catalog.record.updated_by, "setup-meerkat");
+  });
+
+  it("records a role with no disk carrier as an orphan, and forget clears it", () => {
+    const catalog = catalogOf([catalogRole("old", "Old", ["codex"], ["codex"])]);
+    const moved = applyRoleRecord({
+      catalog,
+      entries: [{ id: "old", recorded_on: ["codex"] }],
+      diskRoles: new Map(),
+      updatedBy: "setup-meerkat",
+    });
+    assert.equal(moved.catalog.roles.length, 0);
+    assert.deepEqual(moved.catalog.record.orphans, [{ id: "old", agent: "Old", recorded_on: ["codex"] }]);
+
+    const forgotten = applyRoleRecord({
+      catalog: moved.catalog,
+      forget: ["old"],
+      diskRoles: new Map(),
+      updatedBy: "setup-meerkat",
+    });
+    assert.deepEqual(forgotten.catalog.record.orphans, []);
+  });
+
+  it("is idempotent: an unchanged patch keeps the record timestamp", () => {
+    const catalog = catalogOf(
+      [catalogRole("jobs", "Jobs", ["claude"], ["claude"])],
+      { updated_at: "2026-01-01T00:00:00.000Z", updated_by: "setup-meerkat", orphans: [] },
+    );
+    const diskRoles = new Map([["jobs", { ...projectRole(role()), installed_on: ["claude"] }]]);
+    const result = applyRoleRecord({
+      catalog,
+      entries: [{ id: "jobs", recorded_on: ["claude"] }],
+      diskRoles,
+      now: new Date("2026-02-02T00:00:00.000Z"),
+      updatedBy: "setup-meerkat",
+    });
+    assert.equal(result.changed, false);
+    assert.equal(result.catalog.record.updated_at, "2026-01-01T00:00:00.000Z");
+  });
+
+  it("reports in-sync, unrecorded and drift", () => {
+    assert.deepEqual(roleRecordDrift({ installed_on: ["claude"], recorded_on: ["claude"] }), {
+      state: "in-sync",
+      missing: [],
+      unrecorded: [],
+    });
+    assert.deepEqual(roleRecordDrift({ installed_on: ["claude"], recorded_on: [] }), {
+      state: "unrecorded",
+      missing: [],
+      unrecorded: ["claude"],
+    });
+    assert.deepEqual(roleRecordDrift({ installed_on: ["codex"], recorded_on: ["claude", "codex"] }), {
+      state: "drift",
+      missing: ["claude"],
+      unrecorded: [],
+    });
+  });
+
+  it("validates the role record payload strictly", () => {
+    const ok = normalizeRoleRecordPayload({
+      schema: ROLE_RECORD_SCHEMA,
+      updated_by: "setup-meerkat",
+      roles: [{ id: "jobs", recorded_on: ["claude"] }],
+      forget: ["old"],
+    });
+    assert.equal(ok.ok, true);
+    assert.deepEqual(ok.payload.roles, [{ id: "jobs", recorded_on: ["claude"] }]);
+    assert.deepEqual(ok.payload.forget, ["old"]);
+
+    assert.equal(normalizeRoleRecordPayload({ schema: "wrong" }).ok, false);
+    const badKind = normalizeRoleRecordPayload({
+      schema: ROLE_RECORD_SCHEMA,
+      roles: [{ id: "jobs", recorded_on: ["vim"] }],
+    });
+    assert.equal(badKind.ok, false);
+    assert.match(badKind.message, /recorded_on/);
+    const badId = normalizeRoleRecordPayload({
+      schema: ROLE_RECORD_SCHEMA,
+      roles: [{ id: "../escape", recorded_on: [] }],
+    });
+    assert.equal(badId.ok, false);
   });
 });

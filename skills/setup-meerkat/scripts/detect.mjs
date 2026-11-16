@@ -18,6 +18,12 @@ import { spawnSync } from "node:child_process";
 import { isEntryPoint } from "./lib/entry-guard.mjs";
 import { parseEnvText } from "./lib/env-merge.mjs";
 import {
+  ROLE_CATALOG_FILENAME,
+  buildRecordPayload,
+  readInstallRecord,
+  roleDrift,
+} from "./lib/role-catalog-read.mjs";
+import {
   AGENT_KINDS,
   LOOP_KINDS,
   PLATFORM_CAPABILITIES,
@@ -44,7 +50,7 @@ const USAGE = `detect — read-only Meerkat TaskPanel discovery
                   [--actor-kind <kind|all>] [--checkout <dir>]
                   [--url <url>] [--env-file <path>] [--timeout-ms <n>]
                   [--roles-dir <dir>] [--no-network] [--taskctl <path>]
-                  [--fail-on-missing]
+                  [--role-record-payload] [--fail-on-missing]
 
 Exit: 0 detection ran, 1 with --fail-on-missing, 2 usage.`;
 
@@ -61,6 +67,7 @@ function parse(argv) {
     network: true,
     taskctl: null,
     rolesDir: null,
+    roleRecordPayload: false,
     failOnMissing: false,
     help: false,
   };
@@ -83,6 +90,7 @@ function parse(argv) {
       case "--no-network": opts.network = false; break;
       case "--taskctl": opts.taskctl = resolve(take()); break;
       case "--roles-dir": opts.rolesDir = resolve(take()); break;
+      case "--role-record-payload": opts.roleRecordPayload = true; break;
       case "--fail-on-missing": opts.failOnMissing = true; break;
       case "-h":
       case "--help": opts.help = true; break;
@@ -599,7 +607,7 @@ function humanReport(report) {
   lines.push(`  supervisor: ${report.supervisor.running ? "running" : "not running"}${report.supervisor.reason ? ` (${report.supervisor.reason})` : ""}`);
   const roleLines = report.roles.list.map(
     (role) =>
-      `${role.agent}@${role.installedOn.join(",")}${role.fallback ? `→${role.effective}` : ""}`,
+      `${role.agent}@${role.installedOn.join(",")}${role.fallback ? `→${role.effective}` : ""}${role.drift !== undefined && role.drift.state !== "in-sync" ? ` [${role.drift.state}]` : ""}`,
   );
   lines.push(`  roles:     ${roleLines.length > 0 ? roleLines.join("; ") : "none discovered"}`);
   lines.push(`  human:     ${report.human.name}${report.human.configured ? ` (${report.human.source})` : " (fallback; confirm)"}`);
@@ -614,6 +622,15 @@ function humanReport(report) {
         .map(([kind, agents]) => `${kind}=${agents.join(",")}`)
         .join("; ");
       lines.push(`  split:     ${split} (proposed; one platform for all roles is the default)`);
+    }
+  }
+  if (report.record) {
+    const record = report.record;
+    lines.push(
+      `  record:    ${record.present ? (record.usable ? `usable${record.updated_by === "" ? "" : ` (${record.updated_by})`}` : "unusable") : "absent"}`,
+    );
+    if (record.drift.length > 0) {
+      lines.push(`  drift:     ${record.drift.map((entry) => `${entry.id}=${entry.state}`).join("; ")}`);
     }
   }
   if (report.missing.length > 0) lines.push(`  missing:   ${report.missing.join(", ")}`);
@@ -642,6 +659,35 @@ async function main(argv) {
   }
 
   const env = process.env;
+
+  // The record payload is a read-only projection of the placement detection
+  // just observed. Build it before any network probe or board lookup, so
+  // `detect --role-record-payload` is safe to pipe into `taskctl role record`.
+  if (opts.roleRecordPayload) {
+    const payloadKind = LOOP_KINDS.includes(kind) ? kind : LOOP_KINDS[0];
+    const payloadRoot = resolveKindConfigDir(opts, opts.home, payloadKind, env);
+    const payloadConfig = parseEnvText(
+      readText(payloadRoot.dir === null ? null : kindConfigFile(payloadRoot.dir, payloadKind)) ?? "",
+    );
+    const payloadOrder = normalizeKindOrder(payloadConfig.get("MEERKAT_TASKPANEL_AGENT_KIND_ORDER"));
+    let payloadRoles = discoverRoles(opts.home, payloadKind, payloadOrder).list;
+    // The explicit custom team, when one is configured, is the discovered set —
+    // the same override the full report applies below.
+    const payloadExplicit = typeof opts.rolesDir === "string"
+      ? opts.rolesDir
+      : typeof env.MEERKAT_TASKPANEL_ROLES_DIR === "string" && env.MEERKAT_TASKPANEL_ROLES_DIR.trim() !== ""
+        ? resolve(env.MEERKAT_TASKPANEL_ROLES_DIR.trim())
+        : null;
+    if (payloadExplicit !== null && existsSync(payloadExplicit)) {
+      const explicit = roleSkillsIn(payloadExplicit, payloadKind);
+      if (explicit.length > 0) {
+        payloadRoles = explicit.map((role) => ({ ...role, installedOn: [payloadKind] }));
+      }
+    }
+    console.log(JSON.stringify(buildRecordPayload(payloadRoles), null, 2));
+    return 0;
+  }
+
   const programRoot = resolveKindConfigDir(opts, opts.home, kind, env);
   const configPath = programRoot.dir === null ? null : kindConfigFile(programRoot.dir, kind);
   const config = parseEnvText(readText(configPath) ?? "");
@@ -708,6 +754,42 @@ async function main(argv) {
     }
   }
   roles.kindOrder = kindOrder;
+  // The install record is a projection setup-meerkat maintains. Detection never
+  // lets it override the disk discovery; it only reports how far the intent has
+  // drifted, and which recorded roles no longer exist (orphans).
+  const catalogPath = join(primaryConfigRoot.dir ?? serverRoot(opts.home), ROLE_CATALOG_FILENAME);
+  const installRecord = readInstallRecord(catalogPath);
+  const recordedById = new Map(installRecord.roles.map((role) => [role.id, role]));
+  for (const role of roles.list) {
+    const recorded = recordedById.get(role.id);
+    role.recordedOn = recorded === undefined ? [] : recorded.recorded_on;
+    role.drift = roleDrift({ installed_on: role.installedOn, recorded_on: role.recordedOn });
+  }
+  const missingRecorded = installRecord.roles
+    .filter((recorded) => recorded.recorded_on.length > 0 && !roles.list.some((role) => role.id === recorded.id));
+  const roleDriftEntries = roles.list
+    .filter((role) => role.drift.state !== "in-sync")
+    .map((role) => ({
+      id: role.id,
+      state: role.drift.state,
+      missing: role.drift.missing,
+      unrecorded: role.drift.unrecorded,
+    }));
+  const recordDriftEntries = [
+    ...roleDriftEntries,
+    ...installRecord.orphans.map((orphan) => ({
+      id: orphan.id,
+      state: "orphaned",
+      missing: [],
+      unrecorded: orphan.recorded_on,
+    })),
+    ...missingRecorded.map((recorded) => ({
+      id: recorded.id,
+      state: "missing",
+      missing: recorded.recorded_on,
+      unrecorded: [],
+    })),
+  ];
   const human = detectHuman(opts, opts.home, kind, env, envFile, config);
   const mattPocock = detectMatt(opts.project, opts.home);
   // Per platform: what a role→platform decision needs before it is offered. `available` is
@@ -782,6 +864,24 @@ async function main(argv) {
       );
     }
   }
+  if (installRecord.present && !installRecord.usable) {
+    warnings.push(`the role record at ${catalogPath} is unusable: ${installRecord.error} (nothing was changed)`);
+  }
+  const drifted = roleDriftEntries.filter((entry) => entry.state === "drift");
+  if (drifted.length > 0) {
+    warnings.push(
+      `role record drift: ${drifted
+        .map((entry) => `${entry.id} missing=${entry.missing.join(",") || "-"} unrecorded=${entry.unrecorded.join(",") || "-"}`)
+        .join("; ")}`,
+    );
+  }
+  if (installRecord.orphans.length > 0) {
+    warnings.push(
+      `role record orphans: ${installRecord.orphans
+        .map((orphan) => `${orphan.id} (${orphan.recorded_on.join(",")})`)
+        .join(", ")}`,
+    );
+  }
 
   const actions = [];
   if (!taskctl.found || !skills.board.installed || !skills.director.installed) actions.push("install-or-repair");
@@ -789,6 +889,12 @@ async function main(argv) {
   if (opts.network && !health.reachable && !loopback) actions.push("ask-remote-url");
   if (!human.configured) actions.push("configure-human-name");
   if (roles.list.length === 0) actions.push("install-role-skills");
+  if (!installRecord.present || roleDriftEntries.some((entry) => entry.state === "unrecorded")) {
+    actions.push("record-role-placements");
+  }
+  if (recordDriftEntries.length > 0 || (installRecord.present && !installRecord.usable)) {
+    actions.push("resolve-role-drift");
+  }
   if (legacy.length > 0) actions.push("report-retired-role-trees");
   if (mattPocock.skill.installed && !mattPocock.tracker.exists) actions.push("offer-matt-integration");
   if (mattPocock.tracker.exists && mattPocock.tracker.unrelated) actions.push("ask-tracker-overwrite");
@@ -827,6 +933,16 @@ async function main(argv) {
     skillsByKind,
     platforms,
     rolePlatforms,
+    record: {
+      path: catalogPath,
+      present: installRecord.present,
+      usable: installRecord.usable,
+      error: installRecord.error,
+      updated_at: installRecord.updated_at,
+      updated_by: installRecord.updated_by,
+      orphans: installRecord.orphans,
+      drift: recordDriftEntries,
+    },
     loopState,
     supervisor,
     roles,

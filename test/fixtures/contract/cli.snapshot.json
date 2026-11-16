@@ -6088,6 +6088,103 @@
           "flags": []
         },
         {
+          "name": "migrate",
+          "positionals": [
+            {
+              "name": "id",
+              "summary": "The role id to move (jobs, linus, turing, reviewer, worker, …)."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "confirm-remove",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "dry-run",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "force",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "from",
+              "as": "string",
+              "value": "<claude|codex|pi>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "home",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "to",
+              "as": "string",
+              "value": "<claude|codex|pi>",
+              "required": true,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
+          "name": "record",
+          "positionals": [],
+          "flags": [
+            {
+              "flag": "dry-run",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "home",
+              "as": "string",
+              "value": "<dir>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "updated-by",
+              "as": "string",
+              "value": "<name>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
           "name": "sync",
           "positionals": [],
           "flags": [
