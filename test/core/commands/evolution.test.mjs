@@ -46,6 +46,18 @@ const createEvolution = (commands, overrides = {}) =>
     ...overrides,
   });
 
+/** A delivery report that covers the helper's two criteria. */
+const report = (overrides = {}) => ({
+  conclusion: "the evolution shape is in place.",
+  acceptance: [
+    { text: "first criterion", status: "met", note: "evidence[1] — the shape test" },
+    { text: "second criterion", status: "met", note: "evidence[1] — the shape test" },
+  ],
+  evidence: [{ kind: "commit", sha: "aa84948a" }],
+  author: AGENT,
+  ...overrides,
+});
+
 describe("core/commands/evolution — create", () => {
   it("freezes the brief and writes the criteria as the acceptance baseline", async () => {
     await board(({ commands, repos }) => {
@@ -305,6 +317,85 @@ describe("core/commands/evolution — update", () => {
       assert.deepEqual(updated.acceptance, updated.evolution.criteria);
       assert.equal(updated.acceptanceRevision, 2, "the baseline grew once");
       assert.equal(repos.tasks.get(created.id).evolution.criteria.length, 3);
+    });
+  });
+
+  it("refuses a criterion append while the acceptance baseline is locked", async () => {
+    const lockedAppend = (commands, id) =>
+      assert.throws(
+        () => commands.updateTask({ id, criterion: ["a late criterion"], actor: HUMAN }),
+        { code: "ACCEPTANCE_LOCKED" },
+      );
+
+    // in_review — the delivered card's baseline is frozen for the round.
+    await board(({ commands }) => {
+      const created = createEvolution(commands);
+      commands.deliver({ taskId: created.id, report: report(), actor: AGENT });
+      lockedAppend(commands, created.id);
+    });
+
+    // done — terminal re-opens only through a rework.
+    await board(({ commands }) => {
+      const created = createEvolution(commands, { acceptanceMode: "off" });
+      commands.deliver({ taskId: created.id, report: report(), actor: AGENT });
+      commands.moveStatus({ id: created.id, to: "done", actor: HUMAN });
+      lockedAppend(commands, created.id);
+    });
+
+    // canceled — same lock, same repair.
+    await board(({ commands }) => {
+      const created = createEvolution(commands);
+      commands.moveStatus({ id: created.id, to: "canceled", actor: HUMAN });
+      lockedAppend(commands, created.id);
+    });
+  });
+
+  it("applies --acceptance and --criterion in one update", async () => {
+    await board(({ commands }) => {
+      const created = createEvolution(commands);
+      const updated = commands.updateTask({
+        id: created.id,
+        acceptance: ["a human-added criterion"],
+        criterion: ["third criterion"],
+        actor: HUMAN,
+        ifVersion: created.version,
+      });
+      assert.deepEqual(updated.evolution.criteria, [
+        "first criterion",
+        "second criterion",
+        "third criterion",
+      ]);
+      assert.deepEqual(updated.acceptance, [
+        "first criterion",
+        "second criterion",
+        "a human-added criterion",
+        "third criterion",
+      ]);
+      assert.equal(updated.acceptanceRevision, 3, "each append bumped the baseline once");
+    });
+  });
+
+  it("writes a criterion that --acceptance already added only once", async () => {
+    await board(({ commands }) => {
+      const created = createEvolution(commands);
+      const updated = commands.updateTask({
+        id: created.id,
+        acceptance: ["third criterion"],
+        criterion: ["third criterion"],
+        actor: HUMAN,
+        ifVersion: created.version,
+      });
+      assert.deepEqual(updated.evolution.criteria, [
+        "first criterion",
+        "second criterion",
+        "third criterion",
+      ]);
+      assert.deepEqual(updated.acceptance, [
+        "first criterion",
+        "second criterion",
+        "third criterion",
+      ]);
+      assert.equal(updated.acceptanceRevision, 2, "one append, not two");
     });
   });
 

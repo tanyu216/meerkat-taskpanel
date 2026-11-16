@@ -994,6 +994,19 @@ export function updateTask(ctx, input) {
             hint: { fix: "ask a person to raise the cap with --evolution-max-rounds" },
           });
         }
+        // A criterion append grows the acceptance baseline, so it reuses the
+        // baseline's own lock: once the card is in review or terminal the
+        // criteria are frozen for the round, exactly as `--acceptance` is.
+        if (
+          input.criterion !== undefined &&
+          (current.status === STATUS.IN_REVIEW || isTerminalStatus(current.status))
+        ) {
+          throw new DomainError("ACCEPTANCE_LOCKED", {
+            message: `the acceptance baseline is frozen while ${current.identifier} is ${current.status}`,
+            details: { taskId: current.id, status: current.status, field: "criterion" },
+            hint: { fix: "rework the card first; the new delivery round re-opens the baseline" },
+          });
+        }
         let next = current.evolution ?? {};
         if (input.aim !== undefined) next = withEvolutionAim(next, input.aim);
         if (input.sliceRounds !== undefined) next = withEvolutionSliceRounds(next, input.sliceRounds);
@@ -1003,14 +1016,17 @@ export function updateTask(ctx, input) {
           const before = new Set(evolutionCriteriaOf(next).map(acceptanceKey));
           next = appendEvolutionCriteria(next, input.criterion);
           const added = evolutionCriteriaOf(next).filter((text) => !before.has(acceptanceKey(text)));
-          const baseline = new Set(current.acceptance.map(acceptanceKey));
+          // `task` carries any baseline write already applied by `--acceptance`
+          // in this same update; reading `current` here would build the append
+          // on a revision that write has already bumped.
+          const baseline = new Set(task.acceptance.map(acceptanceKey));
           const fresh = added.filter((text) => !baseline.has(acceptanceKey(text)));
           if (fresh.length > 0) {
-            const grown = normalizeAcceptanceList([...current.acceptance, ...fresh], { maxItems: 64 });
+            const grown = normalizeAcceptanceList([...task.acceptance, ...fresh], { maxItems: 64 });
             task = ctx.repos.tasks.setAcceptance({
               id: current.id,
               acceptance: grown,
-              expectedRevision: current.acceptanceRevision,
+              expectedRevision: task.acceptanceRevision,
               now,
             });
             ctx.repos.activities.append({
