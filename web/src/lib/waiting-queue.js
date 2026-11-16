@@ -59,46 +59,29 @@ import { identifierText } from "./identifier.js";
  */
 export const WAITING_REASON_KINDS = Object.freeze(["question", "blocked", "acceptance"]);
 
-const TERMINAL = new Set(["done", "canceled"]);
-
-/** Is this card terminal? */
-export function isTerminalTask(task) {
-  return TERMINAL.has(task?.status);
-}
-
 /**
  * Does this card still have acceptance work for a human?
  *
- * 0038 — the card's own `acceptance_mode` is the answer: only `human` waits for
- * a person. The predicate is the client-side twin of the board's gates
- * (`commands/acceptance.mjs`), deliberately: the board refuses the human's
- * accept when these are false, so listing the card would be offering an action
- * that cannot succeed. It is derived from the **whole task list** rather than a
- * server-computed flag because the live stream refreshes one card at a time —
- * when a review card or a child lands, only *that* card arrives, and the
- * original's derived value must change with it.
+ * Two claims, both read from the wire and neither re-derived here:
+ *
+ *   * the card's own `acceptance_mode` is `human` — only that mode waits for a
+ *     person (0038);
+ *   * the board says it is **ready** — `acceptance_ready` is derived server-side
+ *     by `core/commands/acceptance.mjs#acceptanceReady` from the same gates the
+ *     `in_review → done` move enforces (terminal children, current-round review
+ *     evidence, finished review for `human`).
+ *
+ * Keeping the derivation on the board is the point: the old client twin read
+ * "no open review card" as "ready", so a card delivered before the loop created
+ * its review card — or whose review was canceled — was listed as acceptable and
+ * refused on the click (TP-0242). A client that only reads the field cannot
+ * disagree with the gate.
  *
  * @param {object} task a wire task
- * @param {object[]} tasks the whole board reading
  * @returns {boolean}
  */
-export function isAcceptanceWaiting(task, tasks) {
-  if (task?.acceptance_mode !== "human") return false;
-  if (task?.status !== "in_review") return false;
-  // A review card is the loop's/human's bookkeeping, never an acceptance item.
-  if (task.review_of_id !== null && task.review_of_id !== undefined) return false;
-
-  const others = Array.isArray(tasks) ? tasks : [];
-  const children = others.filter((other) => other?.parent_id === task.id);
-  if (children.some((child) => !isTerminalTask(child))) return false;
-
-  const round = Number.isInteger(task.delivery_round) ? task.delivery_round : 0;
-  const currentReviews = others.filter(
-    (other) =>
-      other?.review_of_id === task.id &&
-      (other.review_round === null || other.review_round === undefined || other.review_round === round),
-  );
-  return currentReviews.every(isTerminalTask);
+export function isAcceptanceWaiting(task) {
+  return task?.acceptance_mode === "human" && task?.acceptance_ready === true;
 }
 
 /**
@@ -109,7 +92,7 @@ export function isAcceptanceWaiting(task, tasks) {
  * @returns {object[]}
  */
 export function acceptanceWaitingTasks(tasks) {
-  return (Array.isArray(tasks) ? tasks : []).filter((task) => isAcceptanceWaiting(task, tasks));
+  return (Array.isArray(tasks) ? tasks : []).filter(isAcceptanceWaiting);
 }
 
 /** The instant an acceptance wait began: the delivery that put it in review. */

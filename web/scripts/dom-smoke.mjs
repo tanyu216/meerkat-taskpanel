@@ -91,15 +91,19 @@ function fixture(projectId, status, overrides = {}) {
     // `acceptance_mode === "human"`. An absent field would read as `auto`; the
     // fixture states `off` for the cards that deliberately need no review.
     acceptance_mode: overrides.acceptance_mode ?? "off",
+    // TP-0242 — the board's derived "may a person close this now". The server
+    // always serves it, so the fixture does too; a card offering an acceptance
+    // act must say `true` (an absent field would read as not ready).
+    acceptance_ready: overrides.acceptance_ready ?? false,
     // 0032 — the card's frozen acceptance baseline (`task.acceptance` on the
     // wire). Present on every card: a card with no list answers `[]`, which is
     // the Acceptance tab's genuinely-empty case, distinct from "no verdict yet".
     acceptance: overrides.acceptance ?? [],
     acceptance_revision: overrides.acceptance_revision ?? 0,
     // The relations and round fields the wire always carries. The drawer's
-    // acceptance acts read them (`isAcceptanceWaiting` walks children and
-    // reviews), so a fixture without them would hand the client a shape the
-    // route never serves — and `delivery_round` is what the move handler bumps.
+    // review-rounds list and the board's own routing read them, so a fixture
+    // without them would hand the client a shape the route never serves — and
+    // `delivery_round` is what the move handler bumps.
     parent_id: overrides.parent_id ?? null,
     review_of_id: overrides.review_of_id ?? null,
     review_round: overrides.review_round ?? null,
@@ -274,9 +278,15 @@ export function fixtureApi() {
       labels: ["security"],
       assignee: AGENT.openclaw,
       acceptance_mode: "human",
+      acceptance_ready: true,
       acceptance: ["Audit the token store end to end", "Report the findings"],
     }),
-    fixture("p1", "in_review", { identifier: "TD-8", title: "Redesign the sidebar rail", priority: "low", labels: ["design", "ui"], assignee: AGENT.pi, acceptance_mode: "human" }),
+    fixture("p1", "in_review", { identifier: "TD-8", title: "Redesign the sidebar rail", priority: "low", labels: ["design", "ui"], assignee: AGENT.pi, acceptance_mode: "human", acceptance_ready: true }),
+    // TP-0242 — a `human` card in review the board has NOT cleared (this round's
+    // review is still open). The drawer must withhold both acceptance acts and
+    // say why; the acceptance leg flips the field and re-reads to show them
+    // appear. Not cleared, so it adds no row to the Waiting queue.
+    fixture("p1", "in_review", { identifier: "TD-18", title: "Delivered, review pending", priority: "medium", labels: [], assignee: AGENT.claude, acceptance_mode: "human" }),
     fixture("p1", "blocked", { identifier: "TD-9", title: "Waiting on review", priority: "high", labels: ["bug"], assignee: AGENT.claude }),
     // M1 · the 「等你回复」card. Its status is the overlay, so it is *listed* under
     // in_progress (the seventh column count does not change) and it wears the
@@ -841,6 +851,12 @@ export function startServer() {
         task.status = body.to;
         task.version = (task.version ?? 1) + 1;
         task.status_changed_at = new Date().toISOString();
+        // TP-0242 — `acceptance_ready` is a server-derived field, so the
+        // fixture's move emulation keeps the invariant the real board keeps:
+        // only an `in_review` card can be ready. Without this, a card moved to
+        // `done`/`in_progress` would still offer the acceptance acts the board
+        // would no longer perform.
+        if (task.status !== "in_review") task.acceptance_ready = false;
         // 0034 — `in_review → in_progress` starts a new delivery round. The probe
         // reads the round back, so it is the state machine's fact, not the
         // client's optimism, that the check records.
@@ -1663,7 +1679,7 @@ export async function run() {
       await waitForList("TD-");
       await page.waitForTimeout(150);
       const backOnP1 = await listSnapshot();
-      listPagingCheck(backOnP1.rows === 17, `p1's list holds ${backOnP1.rows} rows, expected 17`);
+      listPagingCheck(backOnP1.rows === 18, `p1's list holds ${backOnP1.rows} rows, expected 18`);
     } catch (err) {
       listPagingFailures.push(`the paging leg could not run: ${err.message}`);
     }
@@ -8073,9 +8089,9 @@ export async function run() {
       acceptanceActCheck(accepted.chip === "done", `the drawer still shows ${accepted.chip} after accepting`);
       acceptanceActCheck(accepted.card === "done", `the card still reads ${accepted.card} after accepting`);
 
-      // Absent when the client-side twin is false: a backlog card on `off`
-      // mode. Its delivery summary still renders (that is report data, not an
-      // action state).
+      // Absent when the board's answer is false: a backlog card on `off` mode.
+      // Its delivery summary still renders (that is report data, not an action
+      // state).
       await openAcceptanceTab("TD-1");
       const notWaiting = await page.evaluate(() => ({
         summary: document.querySelector("[data-detail-acceptance-summary]") !== null && document.querySelector("[data-detail-acceptance-summary]") !== undefined,
@@ -8244,6 +8260,35 @@ export async function run() {
           drawerCancelWrites[0]?.to === "canceled",
         `the drawer's confirmed cancel wrote ${JSON.stringify(drawerCancelWrites)}, expected one in_progress → canceled move`,
       );
+      await closeDrawer();
+
+      // TP-0242 — the acceptance gate is the board's, and the drawer follows it
+      // in both directions. TD-18 is a `human` card in review that the board has
+      // not cleared (`acceptance_ready: false`): no act, and a reason line. Flip
+      // the board's answer and re-read: the controls appear, the reason goes.
+      await openAcceptanceTab("TD-18");
+      const notCleared = await page.evaluate(() => ({
+        accept: document.querySelector("[data-detail-accept]") !== null,
+        sendBack: document.querySelector("[data-detail-send-back]") !== null,
+        reason: document.querySelector("[data-detail-acceptance-blocked]")?.textContent?.trim() ?? "",
+      }));
+      acceptanceActCheck(notCleared.accept === false, "a card the board has not cleared offers Accept and close");
+      acceptanceActCheck(notCleared.sendBack === false, "a card the board has not cleared offers Send back");
+      acceptanceActCheck(notCleared.reason.length > 0, "a card the board has not cleared does not say why");
+      await closeDrawer();
+
+      data.tasks.find((task) => task.identifier === "TD-18").acceptance_ready = true;
+      await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(400);
+      await openAcceptanceTab("TD-18");
+      const cleared = await page.evaluate(() => ({
+        accept: document.querySelector("[data-detail-accept]") !== null,
+        sendBack: document.querySelector("[data-detail-send-back]") !== null,
+        reason: document.querySelector("[data-detail-acceptance-blocked]")?.textContent?.trim() ?? "",
+      }));
+      acceptanceActCheck(cleared.accept === true, "a card the board cleared still offers no Accept and close");
+      acceptanceActCheck(cleared.sendBack === true, "a card the board cleared still offers no Send back");
+      acceptanceActCheck(cleared.reason === "", "a card the board cleared still shows the not-ready reason");
       await closeDrawer();
     } catch (err) {
       acceptanceActFailures.push(`the acceptance-acts probe could not run: ${err.message}`);

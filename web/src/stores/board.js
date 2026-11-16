@@ -501,15 +501,16 @@ export const waitingTasks = computed(() =>
 
 /**
  * The cards whose **delivery** waits on this human: an `in_review` card whose
- * own `acceptance_mode` is `human`, with its current-round reviews and
- * children resolved.
+ * own `acceptance_mode` is `human` **and** whose server-derived
+ * `acceptance_ready` is true.
  *
- * Derived from `board.tasks` — the whole reading, unfiltered — rather than
+ * Read from `board.tasks` — the whole reading, unfiltered — rather than
  * `visibleTasks`: an acceptance is not a board column, so a status filter must
- * not make it disappear, and the derivation needs the children and review cards
- * that no filter was asked to show. It is a computed value, so when the live
- * stream replaces a review card or a child, the original's row appears without
- * re-reading the original.
+ * not make it disappear. The readiness itself is the board's:
+ * `core/commands/acceptance.mjs#acceptanceReady` derives it from the close
+ * gates, so this list cannot offer an act the server would refuse. The live
+ * stream keeps the original's field honest by re-reading it when its review card
+ * or a child changes (`handleActivity`).
  */
 export const acceptanceTasks = computed(() => acceptanceWaitingTasks(board.tasks));
 
@@ -1580,7 +1581,18 @@ function handleActivity(activity, revision) {
   const target = activity?.task_id;
   if (typeof target === "string" && target !== "") {
     if (invalidatesWaitingPayload(event)) invalidateWaitingPayload(target);
-    if (taskEventNeedsRefresh(event) || !isKnownEvent(event)) scheduleTaskRefresh(target);
+    if (taskEventNeedsRefresh(event) || !isKnownEvent(event)) {
+      scheduleTaskRefresh(target);
+      // TP-0242 — `acceptance_ready` is derived from a card's own review cards
+      // and children, so a change on either end moves the *other* card's field.
+      // The old client derivation read the whole `board.tasks` and got this for
+      // free; with the board as the one derivation, both ends are re-read
+      // (signals, not payloads — the timer dedupes a burst).
+      const self = board.tasks.find((item) => item.id === target);
+      for (const id of [self?.review_of_id, self?.parent_id]) {
+        if (typeof id === "string" && id !== "") scheduleTaskRefresh(id);
+      }
+    }
 
     // A relation names both ends; refreshing only the target would leave the
     // source card's drawer stale.

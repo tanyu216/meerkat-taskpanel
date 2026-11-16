@@ -39,7 +39,14 @@ const TASKS = {
     { identifier: "T-4", title: "Still asking", status: "in_progress", status_changed_at: "2025-12-31T23:00:00Z" },
     { identifier: "T-6", title: "Note, not released", status: "in_progress", status_changed_at: "2025-12-31T23:00:00Z" },
   ],
-  in_review: [{ identifier: "T-3", title: "Awaiting acceptance", status: "in_review" }],
+  in_review: [
+    // TP-0242 — only a `human` card the board has cleared asks the person for
+    // an acceptance. T-3 is that card; T-11 is `auto` and T-12 has an open
+    // review round, so neither belongs in `pending_acceptance`.
+    { identifier: "T-3", title: "Awaiting acceptance", status: "in_review", acceptance_mode: "human", acceptance_ready: true },
+    { identifier: "T-11", title: "The agent closes this", status: "in_review", acceptance_mode: "auto", acceptance_ready: true },
+    { identifier: "T-12", title: "Review still open", status: "in_review", acceptance_mode: "human", acceptance_ready: false },
+  ],
   blocked: [
     {
       identifier: "T-7",
@@ -222,7 +229,11 @@ describe("the live-session console", () => {
     assert.equal(external.status, "blocked");
     assert.equal(typeof external.age_ms, "number");
     assert.equal(typeof result.questions.find((entry) => entry.ref === "T-4").age_ms, "number");
-    assert.deepEqual(result.pending_acceptance.map((entry) => entry.ref), ["T-3"]);
+    assert.deepEqual(
+      result.pending_acceptance.map((entry) => entry.ref),
+      ["T-3"],
+      "only a human card the board marked ready is the person's: T-11 is auto and T-12 is not ready",
+    );
     assert.equal(result.pending_intake.length, 1, "a pending request has no card, so the console is its only list");
     assert.equal(result.pending_intake[0].id, "r-1");
     assert.equal(result.pending_intake[0].project, "P");

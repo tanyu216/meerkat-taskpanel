@@ -22,8 +22,8 @@
  * delivery gate.
  */
 
-import { ACCEPTANCE_TRUNCATION_MARKER } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { ACCEPTANCE_TRUNCATION_MARKER, HUMAN_KIND } from "../../foundation/constants.mjs";
+import { DomainError, isDomainError } from "../../foundation/errors.mjs";
 import { isTerminalStatus } from "../domain/status.mjs";
 import { acceptanceAuthorityFor, assertAcceptanceAuthority, cardAcceptanceOf } from "../domain/acceptance-mode.mjs";
 import { parseReviewVerdict } from "../domain/workflow.mjs";
@@ -564,14 +564,59 @@ export function assertReviewEvidence(ctx, task) {
  * @param {{kind?: string, id?: string}} actor
  */
 export function assertReviewReady(ctx, task, actor) {
-  const mode = cardAcceptanceOf(task.acceptanceMode);
-  if (mode === "off") return true;
-  assertReviewEvidence(ctx, task);
-  if (mode !== "human") return true;
-  if (String(actor?.kind ?? "") !== "human") return true;
+  const readiness = reviewReadiness(ctx, task, actor);
+  if (readiness.ready) return true;
+  throw readiness.error;
+}
 
-  const reviews = currentRoundReviews(ctx, task);
-  const pending = reviews.filter((review) => !isTerminalStatus(review.status));
+/**
+ * The **non-throwing** form of {@link assertReviewReady}: does this writer's
+ * `→ done` pass the review gate yet?
+ *
+ * One predicate, two readers. The command path throws the refusal (unchanged
+ * code, message, details and hint); the wire path needs the same judgement as a
+ * boolean so a client can stop offering an act the board will refuse
+ * (`acceptanceReady`). A second spelling of "the review is done" is exactly the
+ * drift this extraction removes.
+ *
+ * Pure read: repositories only, no clock, no writes.
+ *
+ * @param {object} ctx
+ * @param {object} task
+ * @param {{kind?: string, id?: string}} actor
+ * @returns {{ready: boolean, error: DomainError|null}}
+ */
+export function reviewReadiness(ctx, task, actor) {
+  const mode = cardAcceptanceOf(task.acceptanceMode);
+  if (mode === "off") return { ready: true, error: null };
+
+  const evidenceProblem = refusalOf(() => assertReviewEvidence(ctx, task));
+  if (evidenceProblem !== null) return { ready: false, error: evidenceProblem };
+
+  if (mode !== "human") return { ready: true, error: null };
+  if (String(actor?.kind ?? "") !== "human") return { ready: true, error: null };
+
+  const pendingProblem = refusalOf(() => assertHumanReviewFinished(ctx, task));
+  if (pendingProblem !== null) return { ready: false, error: pendingProblem };
+  return { ready: true, error: null };
+}
+
+/**
+ * The human-mode half of the review gate: every current-round review card must
+ * be closed before a person closes the original.
+ *
+ * Split out so {@link reviewReadiness} can report it without throwing; the
+ * refusal is unchanged from the one `assertReviewReady` raised inline.
+ *
+ * @param {object} ctx
+ * @param {object} task
+ * @returns {true}
+ * @throws {DomainError} REVIEW_PENDING
+ */
+function assertHumanReviewFinished(ctx, task) {
+  const pending = currentRoundReviews(ctx, task).filter(
+    (review) => !isTerminalStatus(review.status),
+  );
   if (pending.length === 0) return true;
 
   throw new DomainError("REVIEW_PENDING", {
@@ -590,6 +635,59 @@ export function assertReviewReady(ctx, task, actor) {
         "(`taskctl issue move <review> canceled` — the loop's own cancel is one move, TP-0125)",
     },
   });
+}
+
+/**
+ * The board's answer to "may a person close this now", as the wire serves it.
+ *
+ * `acceptance_ready` is that answer: **a human's `in_review → done` would pass
+ * the gates the board itself applies** — terminal children
+ * (`assertChildrenTerminal`), review evidence and, for a `human` card, a
+ * finished review (`assertReviewReady`). It is derived from those same
+ * predicates, never from a second rule.
+ *
+ * Two answers are deliberately structural:
+ *
+ *   * a card outside `in_review` is `false` — there is no such move;
+ *   * a review card is `false` — its closure is flow B's bookkeeping, not an
+ *     acceptance a person is being asked to judge. It is also always `off`, so a
+ *     consumer's `acceptance_mode === "human"` condition already excludes it.
+ *
+ * The report-coverage gate (`assertAcceptanceCoverage`) is not re-run here: a
+ * `human` card owes a current-round `APPROVE`, and `assertReviewEvidence` /
+ * `assertOriginalDeliverable` already refuse that verdict over a delivery that
+ * cannot be accepted. The move still enforces coverage as its final word.
+ *
+ * Only `in_review` cards reach the repository reads, so a board listing pays
+ * this per card in review — not per card on the board.
+ *
+ * @param {{repos: object}} ctx a context whose repositories are the only reads
+ * @param {object} task a core task DTO
+ * @returns {boolean}
+ */
+export function acceptanceReady(ctx, task) {
+  if (task === null || task === undefined) return false;
+  if (task.status !== STATUS.IN_REVIEW) return false;
+  if (task.reviewOfId !== null && task.reviewOfId !== undefined) return false;
+  if (refusalOf(() => assertChildrenTerminal(ctx, task, STATUS.DONE)) !== null) return false;
+  return reviewReadiness(ctx, task, { kind: HUMAN_KIND, id: null }).ready;
+}
+
+/**
+ * Run a guard and return its domain refusal, or `null` when it passes. A
+ * non-domain throw is a bug and propagates.
+ *
+ * @param {() => unknown} guard
+ * @returns {DomainError|null}
+ */
+function refusalOf(guard) {
+  try {
+    guard();
+    return null;
+  } catch (err) {
+    if (isDomainError(err)) return err;
+    throw err;
+  }
 }
 
 /**
