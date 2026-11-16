@@ -103,9 +103,12 @@ _中文_: 重开
 _Avoid_: un-cancel, restore, retry
 
 **Kind**:
-What a card *is* — `task` or `epic` — as opposed to where it currently sits. Only an epic
-may be a parent, and only an epic is withheld from automatic claiming. `deploy` was a kind
-until 0039; whether a card belongs to a release line is the loop's decision, not a card kind.
+What a card *is* — `task`, `epic`, `review` or `evolution` — as opposed to where it currently
+sits. A review is its own kind (ADR 0014); `evolution` (ADR 0027, proposed) is a second
+container kind, so the parent and no-claim rules read "a container kind may be a parent and is
+withheld from automatic claiming" — `isContainerKind(kind)` is `epic | evolution`. The kind is
+immutable through `issue update`. `deploy` was a kind until 0039; whether a card belongs to a
+release line is the loop's decision, not a card kind.
 _Avoid_: type, category
 
 **Priority**:
@@ -313,8 +316,9 @@ _中文_: 关系
 _Avoid_: link, edge, association
 
 **Parent / child**:
-The containment edge. Only an epic may be a parent, and a parent may not be moved into its
-own subtree.
+The containment edge. Only a container kind may be a parent — an `epic`, or the proposed
+`evolution` (ADR 0027), whose children are `task` cards — and a parent may not be moved into
+its own subtree.
 _中文_: 父子
 _Avoid_: master/detail, super/sub
 
@@ -326,7 +330,8 @@ _Avoid_: depends, prerequisite, wait
 
 **Epic**:
 A card of kind `epic` that groups children and rolls their results up. An epic is never
-claimable — it is a container, not a unit of work.
+claimable — it is a container, not a unit of work. It is one of two container kinds; the
+proposed `evolution` (ADR 0027) is the other.
 _中文_: epic（中文镜像沿用英文）
 _Avoid_: 史诗, milestone, theme, umbrella
 
@@ -415,6 +420,71 @@ It derives from the card's kind, assignee, source and target — a mechanical ba
 agent's own judgement, not a substitute for it.
 _中文_: 幂等
 _Avoid_: dedupe key, hash, unique key
+
+### Evolution
+
+The vocabulary of the proposed Evolution container ([ADR 0027](docs/adr/0027-evolution-is-a-card-kind.md),
+[design](docs/evolutions.md)). It is a design until the ADR is accepted and the P1–P7 cards
+land; the terms are recorded now so code and prose use one word for each.
+
+**Evolution**:
+A card of kind `evolution` (proposed, ADR 0027): a self-iterating container carrying an aim, a
+frozen criterion list, how each criterion is evaluated, and a safety cap. It is never claimed
+and never executes work itself: the director plans its children, workers do them, a reviewer
+evaluates the round and the loop writes. It is a second container kind beside `epic` — an epic
+aggregates cards that already exist; an evolution replans the next set of cards from an
+evaluation.
+_中文_: 演化
+_Avoid_: objective, goal, loop (all three are taken — see *Aim* and *Evolution round*),
+sprint, iteration
+
+**Aim**:
+The one sentence saying what an evolution is trying to reach. Every card has a goal; the aim
+is recorded on the evolution container, which is why the kind is not named `objective`. It is
+human-only: an agent may propose one, never amend it.
+_中文_: 意图（目标）
+_Avoid_: objective, goal (the card's own aim is not the container), description
+
+**Evolution round**:
+One `plan → execute → evaluate → decide` pass of an evolution. It is the evolution card's own
+`delivery_round`, and one round is one increment, one synthesis review and one decision. It is
+not a **delivery round** (that is the storage counter one card's evidence is keyed to), not a
+**decision round** (the director's question frontier) and not an **Iteration** (time-boxed
+grouping, which does not exist).
+_中文_: 演化轮
+_Avoid_: iteration, cycle, sprint, delivery round (the counter, not the meaning)
+
+**Increment**:
+The 1..N child `task` cards one evolution round produces, planned by the director from the
+previous round's evaluation. Only the current increment stays attached to the evolution (at
+most the parent fan-in, 32); an earlier increment is detached, and its cards, reports and
+reviews are found by `meta.evolution_of` and `meta.plan_round`.
+_中文_: 增量
+_Avoid_: batch, sprint backlog, milestone
+
+**Slice**:
+The number of consecutive evolution rounds between two director checkpoints
+(`slice_rounds`, default 12, range 1..12). At the boundary the director decides whether to
+continue, stop or adjust; a slice is a decision cadence, not a budget and not a guessed total.
+_中文_: 切片
+_Avoid_: budget, batch, sprint
+
+**Evaluation**:
+The independent review's judgement of each frozen criterion — `met`, `partial` or `not_met` —
+with its evidence and the result of every declared evaluation command. It is one synthesis
+review per evolution round; a child's own review never substitutes for it, and in `auto`/
+`human` the producer never evaluates its own evolution. `off` is the explicit trust opt-out
+and declares the result instead.
+_中文_: 评估
+_Avoid_: acceptance review (that is the child's), self-assessment, score
+
+**Evolution epoch**:
+The rounds between a hold (or creation) and the next stop; an epoch is a sequence of slices,
+and the safety cap (`max_rounds`, default 12, hard 64) is never reset by a release. A person
+moving the card out of a hold starts a new epoch; an epoch is never renewed automatically
+(ADR 0009).
+_中文_: 演化纪元
+_Avoid_: cycle, attempt, grace period
 
 ## The loop
 
@@ -780,7 +850,8 @@ is a term that reads as if it must exist, and does not.
 **Iteration**:
 Does not exist. Grouping cards into iterations is a roadmap item; no card, table, command or
 wire field carries one. Sprint is not a synonym here — it is another name for the thing that
-is not built.
+is not built. It is also not an **Evolution round** (proposed, ADR 0027): that is a
+plan-evaluate pass bounded by frozen criteria and a safety cap, not a time box.
 _中文_: 迭代（规划中，尚未实现）
 _Avoid_: sprint, cycle, milestone
 
@@ -803,15 +874,17 @@ report.
 _Avoid_: digest, report summary, report hash
 
 **Rollup**:
-An epic's delivery report: the one report whose acceptance items name each child (`ref`) and
-say whether that child's terminal state is acceptable. It is a behaviour *and* a marker —
-`task_reports.is_rollup` (`report.is_rollup` on the wire, 0033) — and it is the epic's
-acceptance evidence: `done` and an `APPROVE` refuse a missing (`ROLLUP_REQUIRED`) or stale
-(`ROLLUP_STALE`) one. Its evidence is one representative anchor per `done` child, cited by that
-child's item (ADR 0024); a child with no report says so explicitly. A stale rollup is repaired
-by reworking the epic to a new round.
+A container's delivery report: the one report whose acceptance items name each child (`ref`)
+and say whether that child's terminal state is acceptable. An `epic` rolls up its children; the
+proposed `evolution` (ADR 0027) rolls up its **current** children *and* adds one pointer line
+per frozen criterion, without a `ref` — the verdict on those criteria stays in the review
+report. It is a behaviour *and* a marker — `task_reports.is_rollup` (`report.is_rollup` on the
+wire, 0033) — and it is the container's acceptance evidence: `done` and an `APPROVE` refuse a
+missing (`ROLLUP_REQUIRED`) or stale (`ROLLUP_STALE`) one. Its evidence is one representative
+anchor per `done` child, cited by that child's item (ADR 0024); a child with no report says so
+explicitly. A stale rollup is repaired by reworking the container to a new round.
 _中文_: 汇总报告（rollup）
-_Avoid_: summary, aggregate, container report
+_Avoid_: summary, aggregate
 
 **State**:
 Not a synonym for status. A card's status is where it sits in its lifecycle; its execution

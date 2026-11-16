@@ -1,0 +1,633 @@
+# Evolutions: a container that iterates on a goal
+
+**Status**: proposed design — not implemented. The decision is
+[ADR 0027](adr/0027-evolution-is-a-card-kind.md); the code, contract and UI land in the P1–P7
+cards. Until then this page describes intended behaviour, never current behaviour.
+
+An **evolution** is a fourth card kind (`kind='evolution'`): a non-claimable container that
+carries an aim, a frozen criterion list, how each criterion is evaluated, and a safety cap. It
+exists because a human's goal can take more than one deliverable to reach, and the
+board needs an object that keeps planning, evaluating and improving until the goal is met —
+without becoming a second loop or a second source of truth.
+
+An evolution is not a bigger card. It never executes work itself:
+
+| Dimension | `task` | `epic` | `evolution` |
+|---|---|---|---|
+| Claim | yes — claiming is executing | no | no |
+| Worker session / lane | yes | no | no |
+| Where its work comes from | the worker delivers it | a human, the director or triage creates children | **the director plans an increment from the last evaluation** |
+| Children | none | `task` or `evolution` | **`task` only, and only the current increment (≤32)** |
+| `in_progress` | written by the claim | the board, when the first child starts | the board, when the first child starts |
+| Delivery evidence | the worker's report | a rollup written by the board | a rollup written by the board (current children + criterion pointers) |
+| Review gate | acceptance coverage | rollup completeness + acceptance | **every criterion `met`, evaluation commands run, no `n/a`**; `off` is the producer's declaration |
+| After `REJECT` | same-card rework (must-fix, cap 4) | one fix child, then reopen | **detach the current increment, then plan the next (1..32 cards) + a no-progress guard** |
+| Stopping point | rework / attempts caps | rework cap | **safety `max_rounds`, slice checkpoints and no-progress; the increment's 32 is structural** |
+| Round counter | `delivery_round` | `delivery_round` | `delivery_round` (the same counter) |
+| Waiting for a human | `awaiting` or `blocked` | `blocked` | **standard rules — `awaiting` is neither forced nor forbidden** |
+
+The one sentence: **an epic aggregates cards that already exist; an evolution replans the next
+set of cards from an evaluation.**
+
+## Vocabulary
+
+| Term | Meaning |
+|---|---|
+| **Evolution** | A `kind='evolution'` card: a self-iterating container carrying an aim, frozen criteria, their evaluation methods and a safety cap. |
+| **Aim** | The one sentence saying what the evolution is trying to reach. It is not the kind name and does not collide with a task's own goal. |
+| **Evolution round** | One `plan → execute → evaluate → decide` pass; it **is** the evolution card's `delivery_round`. |
+| **Increment** | The 1..N child cards one evolution round produces, planned by the director. It is the *current* set only; earlier increments are detached. |
+| **Slice** | The number of consecutive rounds between two director checkpoints (`slice_rounds`, default 12). A decision cadence, not a budget. |
+| **Evaluation** | The independent review's `met \| partial \| not_met` judgement per criterion, with evidence and the result of each declared evaluation command. |
+| **Evolution epoch** | The rounds between a hold (or creation) and the next stop; one epoch is a sequence of slices. A person moving the card out of a hold starts a new epoch; the epoch is never renewed automatically (ADR 0009). |
+
+What these are not:
+
+- An **Aim** is not a new field on every card. Every card has a goal; the evolution is the
+  container *around* an aim, which is why the kind is not called `objective` or `goal`.
+- An **Evolution round** is not a **delivery round**. A delivery round is one card's evidence
+  counter; a decision round is the director's question frontier; an evolution round is the
+  plan-evaluate loop above both. The evolution round reuses `delivery_round` as its storage,
+  not its meaning.
+- An **Evolution round** is not an **Iteration**. `Iteration` in the glossary names time-boxed
+  grouping, a roadmap item that does not exist; an evolution round is bounded by frozen
+  criteria and a safety cap, not by a calendar.
+- A **Slice** is not a rework budget. It schedules a checkpoint; the director decides there
+  whether the next slice starts at all.
+- `loop` is not a synonym for `evolution`. `taskctl loop` is a command, `loop/` is the loop's
+  runtime state directory, and "the loop" is the supervisor in every other page. The word is
+  not reused for the card kind.
+
+## Card kind and data model
+
+### The kind and its invariants
+
+- `TASK_KINDS` becomes `task | epic | review | evolution`. The creation vocabulary
+  (`CREATABLE_KINDS`) becomes `task | epic | evolution`; **the update vocabulary stays
+  `task | epic`**. `review` remains marker-derived and is not creatable directly.
+- **`kind` is immutable.** `issue create --kind evolution` is the only entry.
+  `issue update --kind` refuses `evolution` as a source or a target; the database
+  `tr_tasks_kind_downgrade` is only the backstop.
+- `isContainerKind(kind)` is `epic | evolution`. Every container rule reads it: the claim
+  gate, auto-start, `CHILDREN_OPEN`, rollup, review dispatch and the scan skips.
+- **A container is never claimable.** The claim gate refuses one by kind, and a database
+  trigger keeps `kind IN ('epic','evolution') ⇒ claimed_by IS NULL`.
+- **The parent matrix is directional**: `epic → task`, `epic → evolution`, `evolution → task`.
+  An evolution may have an epic parent and may not have a `task` or `evolution` parent; an
+  evolution's children are only `task` cards; a `task` already attached to an evolution may
+  not be upgraded to an epic. A review card remains neither parent nor child.
+- **`role` is derived from the kind.** `taskToWire` gains `evolution`; otherwise an evolution
+  card reads as `task` on the wire, in `issue get`, in `card.md` and in every consumer.
+- **`acceptance_mode` follows the standard creation rules** — an explicit value, the
+  project's `docs/agents/create-card.md`, or the epic graph's mode; `auto` is the fallback,
+  `off` is an explicit trust opt-out, `human` needs an explicit rule. There is no
+  evolution-specific mode rule. A review card is still `off`.
+- **`awaiting` follows the standard state machine.** It is the attention overlay on an
+  in-progress card; the evolution is a container and gets neither a special rule nor a
+  prohibition. It is neither forced nor forbidden.
+- **No new children once delivered or in review** — for an evolution only. A parent edge added
+  while the evolution is `in_review`/terminal is refused; the new card belongs to the next
+  round. An epic keeps today's behaviour: an `in_review` epic may receive a child and return
+  to `in_progress` to roll up again.
+- **Cancelling does not cascade.** An evolution with a non-terminal child refuses `canceled`;
+  a person disposes of the children first. An evolution is `canceled` as abandonment, never as
+  achievement.
+- **Detaching is not deleting.** A replan removes the terminal children's parent edges; the
+  cards, reports and reviews stay, carrying `meta.evolution_of` and `meta.plan_round`.
+
+### `evolution_json`
+
+```json
+{
+  "aim": "one sentence",
+  "criteria": ["criterion 1 verbatim", "criterion 2 verbatim"],
+  "evaluation": {
+    "criterion 1 verbatim": "command: npm test",
+    "criterion 2 verbatim": "review"
+  },
+  "slice_rounds": 12,
+  "max_rounds": 12,
+  "frozen_by": "Terry",
+  "frozen_at": "2026-11-16T…"
+}
+```
+
+- `acceptance_json` stays the **coverage authority** for the delivery gate and the review
+  baseline, and reuses the existing freeze/append/prune rules. `evolution_json.criteria` is
+  the **frozen key list**; it is what separates an evolution criterion from a review must-fix
+  item. The service writes one string to both places and a trigger keeps them in step.
+- **At most 20 criteria.** Acceptance totals 64 and `reviewAcceptance` truncates the original
+  acceptance to `64 - checklist`; a longer criterion list would silently drop items. Creation
+  and freeze fail fast above 20.
+- `evaluation` is keyed by `acceptanceKey(criterion)` — NFKC, whitespace collapsed, lowercased
+  — so a criterion and its evaluation cannot drift by spelling. Only two forms exist:
+  `command:<command>` (the command's result is the evidence) and `review` (the reviewer's
+  judgement, the default).
+- `frozen_by` / `frozen_at` are written when a human freezes the criteria. An intake-created
+  draft carries none: the criteria are a `confirm_request` until a person confirms, and the
+  director writes the freeze and releases the card. Before the freeze an evolution may be
+  rewritten (the service updates both `criteria` and `acceptance_json`); afterwards criteria
+  are **append-only**, enforced by a trigger. Changing an existing criterion is appending a new
+  one, never editing the old text — this holds for humans too.
+- **The shape carries no card-count, batch or wall-clock field.** There is no
+  `max_plan_cards`, `max_total_cards` or `max_wall_clock_ms`. `slice_rounds ∈ [1,12]` and
+  `max_rounds ∈ [1,64]` are the only two numbers; both fail fast out of range, never clamp.
+- A non-evolution card carries `evolution_json = '{}'`.
+- **No evolution counters.** The round, the hold, the plan, the slice origin and the result all
+  live on the existing state; see the next section.
+
+### One round / hold state
+
+| Concern | The one source | How an evolution uses it |
+|---|---|---|
+| Round | `tasks.delivery_round` | the evolution round; a rollup → review is one round, a `REJECT` bumps it twice |
+| Hold epoch | `meta.loop_hold_round` | the same key as a work card; a human move back starts the epoch from here |
+| Slice origin | `meta.checkpoint_round` | `delivery_round - 1` as of the last checkpoint/release; the slice budget counts from here |
+| Hold reason | `meta.loop_hold_code` / `meta.loop_hold_e_code` | new values `evolution_cap`, `no_progress`, `no_plan`; no new key |
+| Plan record | `meta.round_plan {round, refs, hash}` + `round_digest.plan_hash` | the current round's plan; the previous hash sits in the digest so the guard does not depend on archived cards |
+| Current increment | each child's `meta.evolution_of` / `meta.plan_round`; the parent edge is removed after the round closes | the parent holds only the current increment (≤32); earlier cards, reports and reviews survive |
+| Evaluation history | the previous round's review report + `meta.round_digest` (counts, optional metric, plan hash, refs, must-fix) | no full `evolution_last` summary is stored; the digest is a bounded cache, the report is the semantic truth |
+| Outcome | `meta.accepted_by` + `delivery_round` + the review report | no `evolution_result` field |
+
+`meta.checkpoint` has the fixed shape
+`{round, decision, slice_rounds?, metric?, rationale?}` with
+`decision ∈ continue | stop | escalate`. `readCheckpointOutcome` treats it as settled only when
+`meta.checkpoint.round === round` and the decision is valid. Like `meta.round_plan`, it is the
+loop's record of a decision, not a second round source.
+
+The budgets use different formulas per kind but the same keys:
+
+- a work card: `meta.review_rejects - meta.loop_hold_retry_base`, capped by
+  `--rework-max-rounds`;
+- an evolution, **safety** (absolute): `delivery_round - 1 >= evolution_json.max_rounds`. It is
+  a total cap; no checkpoint or release resets it. At the bound the card holds
+  `evolution_cap`;
+- an evolution, **slice** (relative):
+  `(delivery_round - 1) - meta.checkpoint_round >= evolution_json.slice_rounds`. At the bound
+  the loop enqueues a director checkpoint row; a `continue` writes
+  `meta.checkpoint_round = delivery_round - 1` and starts the next slice.
+
+A release and a reopen also write `meta.checkpoint_round = delivery_round - 1` and
+`meta.loop_hold_round = delivery_round`, opening a new epoch; **the safety cap is never
+reset**. An evolution round includes the round bumps a failed acceptance causes. That is
+deliberate: the evolution round is a **planning** round, not a rework patch round.
+`in_review → blocked` is a round-bumping edge, so safety and slice count the bumped
+`delivery_round`; do not subtract again before the hold.
+
+## Lifecycle
+
+An evolution uses the ordinary task state machine with container semantics:
+
+| Evolution status | Meaning |
+|---|---|
+| `backlog` | A draft: criteria or evaluation not frozen; a `confirm_request` waits for a person. |
+| `todo` | Active: waiting for the next increment's plan. |
+| `in_progress` | An increment is executing (the board writes this when the first child starts; no claim produced it). |
+| `in_review` | Every child is terminal, the rollup is delivered, and the synthesis review is in flight. |
+| `blocked` | Parked: a decision (safety cap, no progress, criterion change) or a resource/external stop. |
+| `done` | Reached: every criterion `met` and `APPROVE` (at the card's acceptance mode). |
+| `canceled` | Abandoned (never achievement). |
+
+```text
+backlog ── a person freezes the criteria ──▶ todo ── director plans ──▶ in_progress (children run)
+                                                                          │
+                                            every child terminal ─────────┘
+                                                                          ▼
+                                                                     in_review (rollup + synthesis review)
+                                              ├─ APPROVE: done (auto) / record verdict (human) / auto-accept (off)
+                                              ├─ REJECT, inside safety, with progress: detach increment → replan → todo
+                                              ├─ slice boundary reached: director checkpoint (not a stop)
+                                              ├─ max_rounds reached: blocked(decision) / evolution_cap
+                                              ├─ plan and evaluation both unchanged: blocked(decision) / no_progress
+                                              └─ a child blocked(decision) or awaiting: evolution waits
+```
+
+- The container overlay is the epic's: `todo → in_review`, `in_review → in_progress` for a
+  replan (bumping the round), `in_review → blocked` for a hold, `blocked → todo|backlog` for a
+  person's release. `blocked → in_progress` stays on the existing transition whitelist — it is
+  not a new evolution entry, and an `in_progress` with no plan does not start a round.
+- **Release and reopen start a new epoch.** A release and a terminal reopen write
+  `meta.loop_hold_round = delivery_round` and `meta.checkpoint_round = delivery_round - 1`.
+  The criteria stay frozen; the safety cap does not reset.
+- **A hold is never lifted automatically** (ADR 0009). Only a person moves the card out.
+- **A hold survives reconcile.** `reconcileContainers` re-rolls a blocked container whose
+  children are all terminal into `in_review`. A blocked evolution carrying `evolution_cap`,
+  `no_progress` or `no_plan` is `held`: `assessClose` skips it, so the stop stays visible until
+  a person acts.
+- **An empty round does not enter review.** When every child is terminal but none is `done`
+  (all cancelled), the evolution holds `no_progress` instead of rolling up.
+- **A child that stops stops the round.** A child in `blocked(decision)` or `awaiting` pauses
+  automatic progress; the console and the SLA rows make it visible, and the loop never routes
+  around it.
+- **The per-card rework breaker is off.** The generic `review_rejects` cap and the looping
+  thresholds in `planLoopBreakers`/`doctor` do not hold an evolution; only its slice/safety
+  checkpoint and no-progress guard stop it.
+- **Auto-start propagates up the parent chain**: a task starts → its evolution parent starts →
+  its epic parent starts. `reconcile` handles the chain bottom-up, or checks each container's
+  first child.
+
+## The workflow pass
+
+The evolution is a **planning phase inside the existing workflow pass**, not a controller:
+
+1. **reconcile** — the container rules replay; an evolution rolls up exactly like an epic when
+   its children are all terminal.
+2. **evolutions** — for every evolution card:
+   - `backlog`: leave it alone (waiting for the criteria freeze);
+   - `todo` with no plan for this round (`meta.round_plan.round !== delivery_round`): at the
+     safety cap → `hold_card(evolution_cap)`; at a slice boundary → enqueue a **checkpoint**
+     row; otherwise → enqueue a director `replan` row;
+   - `todo` with a plan pending or in flight: leave it;
+   - `in_progress`: children are running, leave it;
+   - `in_review`: `outcomes` owns it;
+   - no progress: `hold_card(no_progress)`.
+3. **outcomes** — `APPROVE` closes or records the verdict at the evolution's acceptance mode;
+   `REJECT` detaches and replans inside the safety cap, holds `evolution_cap` at the bound, or
+   checkpoints first when the slice boundary is also due.
+4. **auto-accept** — an `off` evolution uses the existing trust semantics: the rollup's
+   criterion lines are declared `met` (with evidence pointers), the coverage gate runs, and the
+   loop accepts. `auto`/`human` rollups carry `partial` + evidence pointers and the reviewer
+   judges them.
+5. **dispatch** — the review-dispatch predicate moves from `kind === 'epic'` to the container
+   predicate.
+
+**One decision row per round**, in priority order: safety → checkpoint → replan. The loop
+enqueues exactly one, so two rows never write the same card. The **two actions** are
+`dispatch_evolution_plan` (a `todo` evolution with no plan → enqueue a replan/checkpoint row)
+and `replan_evolution` (a rejected round → detach, bump, enqueue, close the review last).
+Both join `planWorkflowTick`'s summary and the contract tests.
+
+One tick, one pass, no new LLM control turn and no new dispatch source. The evolution does not
+participate in claim, assignment or question scanning: the candidate/claim path, the route
+lane and the question lane all skip container kinds, or the route would assign a `todo`
+evolution to a role and the question lane would scan an `in_progress` container that has no
+worker.
+
+### Decision rows and their probes
+
+A `replan` or `checkpoint` row is a director turn like the intake and triage rows, but it
+settles by its **own** probe:
+
+- `readReplanOutcome`: the round's old children are detached, `meta.round_plan.round === round`,
+  and at least one new child exists;
+- `readCheckpointOutcome`: `meta.checkpoint.round === round` with a valid decision.
+
+The generic question rule — "not in `in_progress` is settled" — must not be used: these rows
+run while the card is `todo`, so a generic rule would settle the row the instant it started and
+the director could idle without a plan. A row that fails twice fails, and the evolution holds
+`no_plan`.
+
+### Entry points
+
+- **A person creates the card directly.** `issue create --kind evolution --aim … --criterion …`
+  freezes the criteria at creation, writes `frozen_by`/`frozen_at`, and lands the card in
+  `todo`; the evolution phase plans round 1.
+- **Intake creates a draft.** When the director reads a description as an outcome (multiple
+  rounds, criteria spanning several deliverables), it creates a `backlog` evolution carrying
+  `meta.intake_request` and the verbatim criteria; derived criteria are only a
+  `confirm_request` proposal. A person confirms; the director writes the freeze and moves the
+  card to `todo`. An unconfirmed evolution stays in `backlog`, visible through the confirmation
+  SLA row and the console, and never enters `todo` on its own.
+- **A single-deliverable description keeps today's intake behaviour**: task cards, no
+  evolution.
+- A replan/checkpoint row follows the intake row's admission: it is a project session turn,
+  does not spend a worker concurrency slot, and is consumed serially by the project's director
+  lane.
+
+### Decision authority
+
+| Decision | Who | When | Record |
+|---|---|---|---|
+| Continue/stop, next slice length, metric, each round's plan | **director** | every checkpoint / round | `decision` comment + `meta.checkpoint` + `meta.round_plan` |
+| Aim / criteria / safety (`max_rounds`, default 12, cap 64) | **human** | creation, freeze, escalation | `evolution_json` + audit |
+| `acceptance_mode` | the standard creation rules | creation | the card column; no evolution rule |
+| Whether the goal is reached | the card's `acceptance_mode` (`auto`: loop applying `APPROVE`; `human`: a person; `off`: the deliverer) | card close | the standard acceptance rules |
+| Each round's criteria verdicts | **reviewer** | every round | the review verdict |
+| Cap reached / no new plan / no-progress with no new plan | **loop** | automatic | `hold_card` + a question for a person |
+| The hard cap of 64 | architecture/product | a new decision | ADR + code |
+| Loop defaults (slice/safety) | the operator | install/run | `.env` / flags |
+
+The director's limits: it may not amend the aim or criteria, may not exceed the safety cap,
+and may not perform the card's final acceptance. It decides iteration on evidence — review
+verdicts, criterion coverage, plan diffs and, when present, a metric trend — and escalates a
+goal change, the cap or its own inability to plan.
+
+**Project E2 carve-out.** The project's `docs/agents/decision-policy.md` assigns general E2 to
+the director. An evolution's aim and criteria are the human's goal and are human-only: an
+agent may propose, never amend.
+
+## Evaluation gate
+
+The criteria are frozen by a person; the evaluation is independent where the mode is not `off`.
+There is one **synthesis review** per evolution round:
+
+- The review card is created for `(evolution, delivery_round)` as usual. The reviewer reads the
+  evolution brief, the rollup, the children's reports and each declared evaluation command's
+  result. It does **not** re-review the children's diffs — each child has its own review at its
+  own height.
+- The report shape is unchanged: answer the acceptance items; a `met` needs an evidence
+  anchor; at least one command anchor is required. Three evolution-specific refusals apply:
+  1. a frozen criterion may not be `not_applicable` — cancelling a hard child is not
+     achievement;
+  2. a `command:` criterion must appear, normalised, among the report's command anchors, **and
+     the note must record the exit code/output actually observed** — a failed `grep` appearing
+     in an anchor is not evidence;
+  3. `APPROVE` requires every criterion `met` (the existing coverage check already refuses
+     `partial` and `not_met`).
+- **No new error code.** These reuse `ACCEPTANCE_INCOMPLETE` with
+  `details.reason = "evolution_criterion_na" | "evolution_evaluation_missing"`.
+- **The evaluation must be observable.** The evolution has no lane, so the review's working
+  directory is the project's, after the children have landed where the project's gate can see
+  them. A command that needs an unmerged child worktree is unobservable: the reviewer records
+  `n/a — gate unobservable`, may not `APPROVE`, and either `REJECT`s or escalates. The
+  project's own `review_gate` still applies; a criterion's `command:` is an additional
+  required run.
+- **The evolution rollup answers two sections**: one line per **current** child (with `ref` —
+  the existing rollup completeness check; detached historical children are not listed) and one
+  line per frozen criterion **without `ref`** (a criterion line must not look like a child to
+  `rollupGapOf` or an epic parent reports `unexpectedChildren`). Under `auto`/`human` a
+  criterion line is `partial` plus a pointer to the children's evidence; under `off` it is the
+  producer's declared `met`. The board never writes the verdict; the review report is the
+  verdict.
+- **`off` is a standard explicit trust opt-out, not an evolution default.** With no synthesis
+  review, the deliverer's declaration is the only statement that the goal was reached, and a
+  `command:` criterion is not independently executed. The rollup/acceptance coverage gate still
+  runs. Creation surfaces this cost; `auto` (independent review) remains the default.
+- **Nesting.** Under an epic, the epic's rollup cites the evolution's rollup as that child's
+  evidence and the epic's reviewer reads the evolution's review. The two reviews judge their
+  own height's criteria; they are not duplicate acceptance.
+
+### The metric is optional evidence, not a gate
+
+- If a round has a metric, the reviewer may write `meta.metric` (a number),
+  `meta.metric_command` (the command text) and `meta.metric_round` on **that round's review
+  card**. `replan_evolution` copies it into `meta.round_digest.metric`; `doctor`/`console`
+  show the trend.
+- It is **not** an `APPROVE` gate and **not** a renewal licence. A round without a metric can be
+  approved, checkpointed and renewed; the director decides on the review verdict, criterion
+  coverage and the plan diff.
+- A metric command may only come from a human-frozen `command:` criterion. The director may
+  **select** it; it may not add or rewrite a command, and gains no new command-execution
+  authority.
+
+### Command execution
+
+A command string is card data, not something an agent writes at review time. The reviewer runs
+it verbatim in the project directory, under the reviewer turn timeout (60 minutes by default),
+and records the exit code and output. A container-only gate that cannot run there is
+unobservable and cannot be approved.
+
+### must-fix items
+
+A review's numbered must-fix items live for **this round only**: they are written to
+`meta.round_digest.must_fix` (bounded, at most 8), to the review's `kind=change` comment and to
+the replan ledger. They are **never appended to the evolution's permanent acceptance**, which
+holds only the criteria (≤20) — otherwise a long run would exhaust the 64-item acceptance. The
+next round's reviewer reads the previous review and ledger, not a permanent baseline.
+
+## Replan
+
+Trigger: an evolution in `in_review` receives `REJECT`, is inside the safety cap, and passes
+the no-progress check. The executor (`replan_evolution`) runs in this order, crash-safe:
+
+1. **Detach the round's children.** For every terminal child of the evolution, remove the
+   parent edge (`relation remove <evolution> <relation-id>`), idempotently — a re-run after a
+   crash finds the remaining edges and skips the rest. The children, reports and reviews stay.
+   This must happen **before** the next increment is created, or the old and new children
+   together exceed the parent fan-in of 32. Round 1 has no children; skip.
+2. **Write the markers**: `meta.rework_round`, `meta.review_rejects` (the existing rework
+   audit) and `meta.round_digest` (this round's counts, optional metric, plan hash, refs,
+   must-fix). The round then moves with the two-hop bump; no counter is written.
+3. **Post the review findings** as a `change` comment (the existing behaviour).
+4. **Two-hop** `in_review → in_progress → todo`, which bumps `delivery_round`.
+5. **Enqueue one director `replan` row**, idempotent on `(ref, round)`; no placeholder card is
+   created.
+6. **Close the review card last.**
+
+**The director's replan programme** (a `replan` reference in the director skill) reads the
+evolution card and brief, the frozen acceptance, the previous review report and verdict, the
+children's states and reports, the previous round plan, and the current fan-in bound, then:
+
+- produces a **ledger**: every `partial`/`not_met` criterion is covered by at least one new
+  card, and every open item from the previous round's handoff or must-fix list has one
+  disposition (owned, created, declined, escalated);
+- creates 1..`RELATION_FANIN_MAX` (currently 32) child `task` cards (role, target, acceptance,
+  `blocks` edges), each carrying `meta.evolution_of=<ref>` and `meta.plan_round=<round>`, with
+  the idempotency key `evolution|<ref>|r<round>|<n>`;
+- gives each child `status=todo`, the evolution's reporter, and `acceptance_mode` from the
+  project's `docs/agents/create-card.md` (default `auto`, not `off`);
+- attaches each child with `relation add <evolution> --type parent --target <child>` —
+  `--parent` only contributes to the idempotency key and creates no edge;
+- records the plan with `issue meta --if-version` (the CAS path; `issue update --if-version` is
+  a no-op), writing `meta.round_plan {round, refs, hash}`, and leaves a `decision` comment with
+  the rationale, the change from the previous plan, and how each unmet criterion is covered;
+- settles by `readReplanOutcome`; two failures fail the row and the evolution holds `no_plan`;
+- **may not amend a criterion** — a criterion that must change is escalated to a person (E2).
+
+**The no-progress guard** is a pure function in the domain layer:
+
+- round 1 has no previous round; the guard is skipped;
+- before planning round N>1: when the review report's counts/digest/metric are identical to
+  `meta.round_digest` and `meta.round_plan.hash` equals `round_digest.plan_hash` → do not
+  replan; hold `no_progress`;
+- after planning: a new `plan.hash` computed from **content** — role + normalised title +
+  acceptance keys + relative `blocks` structure, **never a child `ref`** — equal to the
+  digest's hash with an unchanged evaluation → refuse to execute and hold. Without that
+  normalisation every round's new refs change the hash and the guard never fires.
+- **No new information, no next round.**
+
+`meta.round_digest` is a bounded cache, not a second truth: its semantics live in the review
+report, and a lost digest can be recomputed. It exists so the guard does not depend on an
+archived review card.
+
+## Budget and stopping
+
+- **Safety (`max_rounds`) is the only evolution budget.** Default **12**, `[1,64]`; **64 is a
+  hard code constant** that needs an ADR to change. The default of 12 is one slice, i.e. "run
+  one slice and then check"; a human who raises it (≤64) authorizes the director to renew
+  within the cap. At the cap the card holds `evolution_cap` and a person decides. It is not a
+  total the human must predict up front.
+- **A slice is the checkpoint cadence.** `slice_rounds` default **12**, `[1,12]`. When the
+  slice boundary is reached, the loop enqueues a director **checkpoint** row carrying the
+  metric trend (when present), the rounds used, the plans tried, the unmet criteria and gaps,
+  and the remaining cap. The **director** decides continue / stop / adjust the plan / adjust
+  the metric or slice, writing `meta.checkpoint` + a `decision` comment. A normal checkpoint
+  does not block the card and does not interrupt a person; only a director escalation does.
+- **52 rounds is five slices** (12/12/12/12/4): the director renews at each checkpoint and the
+  safety cap is 64. No metric is required at any of them; when there is one it is shown as a
+  trend.
+- **There is no wall-clock budget.** A stalled or dead process is the supervisor's concern:
+  agent turn timeout (60 min), worker heartbeat (≤10 min), loop card heartbeat (5 min), patrol
+  stale (30 min), stale-claim takeover, attempts/timeouts/recoveries bounds, and pool
+  heartbeat/`isProcessAlive`/`recoverStaleCards`. An evolution-level clock would duplicate
+  those checks and could stop a slow but legal run.
+- **There is no card-count or batch budget.** The current increment's ≤32 is the parent fan-in
+  (ADR 0026), a structural limit the planner pre-checks; `doctor`/`console` show increment
+  counts for observation only. They never stop a card.
+- **`max_rounds` and the slice are checked before every new round.** Safety wins if both are
+  due: hold first, and if a person raises the cap the next tick runs the checkpoint.
+- **No hold is released automatically** (ADR 0009). Only a person moves the card out.
+- **The per-card rework breaker (cap 4) and the generic looping thresholds are switched off
+  for evolution cards.** The evolution stops only on its own safety/slice checkpoint and
+  no-progress guard; otherwise a 12-round budget would really be four.
+
+| State | Action |
+|---|---|
+| every criterion `met` + `APPROVE` | `auto`: → `done`, writing `meta.accepted_by` / `accepted_round`; `human`: record the verdict, leave `in_review`; `off`: the loop auto-accepts through the coverage gate |
+| `REJECT` + inside safety + progress | detach the increment → replan → the next increment |
+| slice boundary reached | director checkpoint; continue/stop/adjust, without interrupting a person |
+| `max_rounds` reached | hold `evolution_cap`; escalate to a person |
+| plan and evaluation both unchanged | director checkpoint; no new plan → `no_progress` hold |
+| replan produces no plan / fails twice | hold `no_plan` |
+| a child `blocked(decision)` / `awaiting` | the evolution waits; visible to a person; never routed around |
+| a criterion needs changing | a person decides; an agent may only propose |
+| a person cancels | `canceled` (not acceptance) |
+| the director continues | the next slice, no human needed |
+| a person releases a hold / reopens | a new epoch; the criteria stay frozen |
+
+## Invariants
+
+- **G1 — a person freezes the goal.** Aim, criteria and the safety cap are human decisions; an
+  agent may only propose. Without a human freeze an evolution never enters an automatic round.
+- **G2 — evaluation is independent.** In `auto`/`human` the reviewer lane evaluates and the
+  producer never evaluates its own evolution. `off` is the standard explicit trust opt-out and
+  its cost is recorded at creation; it is not the default.
+- **G3 — one plan, one evaluation, one decision per round.** No evaluation, no next round.
+- **G4 — a bounded epoch.** Each epoch is a sequence of slices (default 12 rounds); the
+  director renews inside the human's safety cap (≤64). **Safety is the only evolution budget**;
+  slices are the decision cadence; the metric is optional evidence, never a renewal threshold.
+  No card-count or time budget exists; process liveness is the supervisor's.
+- **G5 — no progress, no spend.** The same plan (content hash) with the same evaluation holds.
+- **G6 — the board decides, the loop writes.** The pure planner lives in `core/domain`, the
+  executor in `orchestrator`, and the director only reads, comments, creates cards and releases
+  through `taskctl`. `meta.checkpoint`, `meta.round_plan` and detaching are the loop's writes;
+  the director's decision stays in the `decision` comment.
+- **G7 — storage first.** An evolution may have an epic parent, never a `task`/`evolution`
+  parent; a child is a `task` and may not be upgraded to `epic`; criteria are append-only after
+  the freeze; the container is never claimable; `kind` never moves into or out of `evolution`
+  through an update.
+- **G8 — observable.** `doctor` and `console` answer: which round, which criteria are unmet,
+  what the last evaluation was, and why it stopped.
+- **G9 — one synthesis review per evolution round.** A child's review never substitutes for
+  it, and the per-card rework breaker does not apply.
+- **G10 — container boundaries.** No new children while the evolution is `in_review`/terminal;
+  no `canceled` with a non-terminal child; a release goes to `todo|backlog`. `awaiting`
+  follows the standard state machine.
+- **G11 — the current increment is bounded.** The evolution holds only the current round's
+  ≤32 children; a replan detaches terminal children first. History lives in
+  `meta.evolution_of` + `meta.plan_round` + reports/reviews/digest, not in parent edges.
+- **G12 — `off` is declarative.** An `off` evolution's rollup criterion lines are the
+  producer's declared `met`, and `command:` criteria are not independently executed. That is
+  the trust cost, surfaced at creation.
+- **G13 — decision rows settle by their own probes.** `replan` and `checkpoint` rows never use
+  the generic question rule; one decision row per round, safety → checkpoint → replan.
+
+## Failure modes
+
+| Dependency / situation | Behaviour |
+|---|---|
+| evaluation command missing or unobservable | the reviewer cannot `APPROVE`; `REJECT` or escalate; `ACCEPTANCE_INCOMPLETE` names it |
+| a criterion is not measurable (ambiguous wording) | the card stays in `backlog` with a `confirm_request` until a person confirms the evaluation method |
+| director lane not installed / two failures | the replan row fails, the evolution holds `no_plan`, `doctor` reports it |
+| reviewer not configured | the existing `reviewer_not_configured` finding; the evolution waits in `in_review`, visible to the SLA patrol |
+| a round's plan exceeds 32 children | the planner pre-check refuses; the board's relation edge is the backstop; a larger scope is a person's decision |
+| the slice boundary is reached | a director checkpoint; continue/stop/adjust, without interrupting a person |
+| the director has no new plan / escalates | a hold; a person decides |
+| the safety cap (default 12, cap 64) is reached | `evolution_cap`, escalated to a person; they may raise it to ≤64 or start a new card/ADR |
+| a high round count with no metric | allowed; the director decides on review/criteria/plan diff; a metric is optional |
+| a long run with no progress | a checkpoint; no new plan → `no_progress`, escalated |
+| the same plan repeats | `no_progress` hold |
+| a child is cancelled to "bypass" a criterion | a frozen criterion may not be `not_applicable`; cancellation is not achievement |
+| the old increment is not detached before the new cards | the old + new children exceed fan-in 32 and the relation write refuses; `replan_evolution` detaches first |
+| a crash after detaching but before the new cards | idempotent: the relation list shows the remaining edges; children, reports and reviews are already preserved; the next tick recomputes |
+| a crash between writing markers and creating cards | idempotency keys + settle-by-board-state (`readReplanOutcome`); the next tick recomputes |
+| a replan/checkpoint row idles | its dedicated probe reports unsettled; the generic question rule would treat the `todo` card as settled |
+| reconcile re-closes a hold | `assessClose` returns `held` for the evolution hold codes |
+| a worker turn exits without delivering | P7 aligns the worker turn with the review turn's board re-read: still `in_progress` with no open question → requeue |
+| a child process stalls or dies | the existing supervisor machinery (turn timeout, heartbeats, patrol stale, stale claim, attempts/recoveries, pool liveness); no evolution clock |
+| the evolution waits for a person | the existing `blocked_clarification` / `question_stale` SLA rows and the console |
+| concurrent replans for one evolution | one row per `(ref, round)` + idempotency keys; the workflow pass holds one single-flight lock |
+| an old plan is reused after a person releases the hold | a new epoch may reuse a plan, but the no-progress guard still applies |
+| every child is terminal but none is `done` | `hold_card(no_progress)`; no `in_review` |
+| a person releases `blocked → in_progress` | stays on the existing whitelist; a planless `in_progress` does not start a round — progress goes through `todo` |
+| cancelling an evolution with open children | refused; dispose of the children first (`doctor` reports an orphan) |
+| triage creates a child while the evolution is `in_review` | `tr_rel_parent_guard` refuses (evolution only); the card belongs to the next round |
+| the per-card rework cap would fire first | the evolution branch turns the generic breaker off; only its own checkpoint and guard stop it |
+| the previous review or plan is archived | `meta.round_digest` carries the counts, refs and hashes, and they can be recomputed |
+| the evolution is scanned as a question/route/candidate | container kinds are skipped; it is neither assigned nor claimed |
+| an evaluation command only runs in a child worktree | the review's cwd is the project directory; unobservable → `REJECT`/escalate |
+| an epic has an evolution child | allowed: `epic → evolution → task`; the epic rollup cites the evolution's rollup |
+| an epic or evolution is placed under an evolution, or a task becomes a parent | refused: the matrix allows only `epic → task\|evolution` and `evolution → task` |
+| the director creates an epic child under an evolution | the trigger/service refuses; use `task` plus `blocks` edges |
+| `issue update --kind` moves into or out of `evolution` | refused; creation is the only entry; the kind-downgrade trigger is the DB backstop |
+| an `off` evolution has no independent evaluation | its criterion lines are the deliverer's declared `met`; commands are not run; creation warned about the trust cost |
+| a `command:` criterion cites a failing command | the gate requires the observed result in the note; a failing command is not evidence |
+| a hold is entered from `in_review` | the two-hop edge bumps `delivery_round`; safety and slice count the bumped value; do not subtract again |
+| a closed-enum surface misses the fourth kind | the TS-12 enum tests and the API/CLI snapshots fail |
+
+## Observability
+
+An evolution must answer four questions without opening its children: **which round, which
+criteria are unmet, what the last evaluation said, and why it stopped.**
+
+- `taskctl doctor` reports an evolution's round, its hold code (`evolution_cap`,
+  `no_progress`, `no_plan`), a `backlog` draft waiting for confirmation, a delivered evolution
+  with no `done`, an orphaned child, and the current vs historical increment counts.
+- `taskctl console` shows the confirmation request, the checkpoint decision and the hold in
+  the waiting queue.
+- The metric trend, when present, comes from `meta.round_digest.metric`; a round without one
+  shows no trend, which is not an error.
+- Historical increments are queried by `issue list --meta evolution_of=<ref>` (including
+  archived cards); detaching a parent edge does not delete or hide the card.
+- The SLA rows that already cover `blocked` and unanswered questions cover an evolution's
+  wait; no new timer is added.
+
+## Non-goals
+
+- A separate `evolutions` table, a separate controller process, or a second state source.
+- An evolution-specific `awaiting` rule (the standard state machine applies; neither forced nor
+  forbidden).
+- Nested evolutions (an evolution as another evolution's child).
+- An epic as an evolution child (measure nested rollup/review cost first; a new ADR would be
+  needed).
+- Time-boxed sprints or iteration planning.
+- An agent proposing and grading its own criteria, or amending a criterion automatically.
+- Multiple reviewers, quorum, or a separate per-round snapshot (possible later).
+- A metric-required threshold for long runs (a metric is evidence, not a licence).
+- A card-count or wall-clock evolution budget.
+- The evolution views in the web UI (a separate design round; P1 ships only unknown-kind
+  compatibility).
+- `taskctl closeout` / top-level `sweep` (these commands do not exist).
+
+## Where it will be implemented
+
+The design is staged so each card is separately reviewable:
+
+1. **P0** — this page, ADR 0027, the glossary terms, the cross-links and the E2 carve-out
+   (documentation only).
+2. **P1** — the shape: enum, `evolution_json`, the migration and its triggers, the parent
+   matrix, wire (`role=evolution`), CLI, the contract snapshots, `kind` immutability, the
+   human-only aim/criteria/cap and the CAS write path, minimal web compatibility.
+3. **P2** — container behaviour: rollup (two sections), review dispatch, auto-start up the
+   parent chain, scan skips, `epic → evolution → task`, current increment ≤32, detach after a
+   round, detach-history queries.
+4. **P3** — the evaluation gate: the synthesis review, criterion/command rules, the reviewer
+   protocol, the error-text details, the optional metric, must-fix per round.
+5. **P4** — replan: the evolution phase, its two actions, the director's replan programme, the
+   content-only plan hash, the digest, the dedicated probes and the breaker switch-off.
+6. **P5** — budget, stopping and observability: the slice/checkpoint and safety cap, hold codes,
+   cancel guard, `assessClose` hold, `doctor`/`console`/SLA rows, the two configuration keys and
+   the CLI flags, detach retention/archive.
+7. **P6/P7** — the web design round and implementation; reliability and self-check.
+
+## See also
+
+- [ADR 0027](adr/0027-evolution-is-a-card-kind.md) — the decision: the fourth kind, the
+  evolution round, replan, the budget and the naming. [ADR 0026](adr/0026-relation-fan-in-32.md)
+  is the fan-in bound on one increment.
+- [lifecycle.md](lifecycle.md) — the card state machine, the delivery round and containers.
+- [acceptance.md](acceptance.md) — who closes a card, and what `off` means for an evolution.
+- [scheduling.md](scheduling.md) — the workflow pass, the director lane and the replan/
+  checkpoint rows that plan an increment.
+- [../GLOSSARY.md](../GLOSSARY.md) — Evolution, Aim, Evolution round, Increment, Slice,
+  Evaluation, Evolution epoch.

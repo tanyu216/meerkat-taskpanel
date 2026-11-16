@@ -50,12 +50,17 @@ A card has three independent axes:
 
 - **`status`** — the stage. Seven are stages on the board; `awaiting` is an eighth literal that
   is an *overlay* on an in-progress card, displayed under `in_progress`.
-- **`kind`** — `task`, `epic` or `review` (ADR 0014). Kind changes one edge (`todo → in_review`
-  for an `epic`) and the claim rule (an epic is never claimable); `review` is tied to the review
-  marker below. Nothing else.
-- **`role`** — the readable word on the wire: `task`, `epic`, or `review`. Since ADR 0014 it
-  equals the stored `kind` for every new row; only an unresolvable legacy `meta.review_of` row
-  keeps `kind=task` while `role` reads `review`.
+- **`kind`** — `task`, `epic`, `review` or `evolution` (ADR 0014; ADR 0027 for the fourth
+  kind). Kind changes one edge (`todo → in_review` for a container) and the claim rule (a
+  container is never claimable); `review` is tied to the review marker below. A fourth kind,
+  `evolution` — a second container kind with a synthesis evaluation gate, a replan loop and a
+  safety cap — is proposed in [ADR 0027](adr/0027-evolution-is-a-card-kind.md); its behaviour is
+  designed in [evolutions.md](evolutions.md) and is not part of the tree yet. `kind` is
+  immutable through `issue update`; only creation sets it.
+- **`role`** — the readable word on the wire: `task`, `epic`, `review` or, once the proposed
+  fourth kind lands, `evolution`. Since ADR 0014 it equals the stored `kind` for every new
+  row; only an unresolvable legacy `meta.review_of` row keeps `kind=task` while `role` reads
+  `review`. The wire derivation must gain `evolution` or the card would read as `task` there.
 
 | Stage | Meaning |
 |---|---|
@@ -292,6 +297,15 @@ has reached the rework threshold is reported (never moved). The round is also th
 lock boundary: the acceptance snapshot is append-only and
 frozen in `in_review`/terminal; a rework re-opens it, which is how a rejection's must-fix
 items can be appended before the card is re-queued.
+
+An evolution (proposed, [ADR 0027](adr/0027-evolution-is-a-card-kind.md)) reuses this counter
+as its **evolution round** — one `plan → execute → evaluate → decide` pass — rather than adding
+a second counter. Its **safety** cap counts `delivery_round - 1` against `max_rounds` (default
+12, hard 64) and never resets; its **slice** counts the rounds since `meta.checkpoint_round`
+and only schedules a director checkpoint. Unlike a work card, its per-card rework breaker is
+switched off, so only that checkpoint and the no-progress guard stop it
+([evolutions.md](evolutions.md)). A review's must-fix items stay in that round's digest and
+ledger; they are not appended to an evolution's permanent acceptance.
 
 ## 4. Flow B: the review card
 
@@ -568,7 +582,7 @@ Alerts split into two channels: findings an operator can act on are notified, st
 (no reviewer-lane role installed, a dispatch cap, a `human` card waiting for its person) is logged.
 The ledger de-duplicates by state, so a standing condition does not re-notify every period.
 
-## 6. Containers (`epic`)
+## 6. Containers (`epic`, and the proposed `evolution`)
 
 An epic is a card whose job is to aggregate other cards. It is never claimed and never
 `in_progress` by a claim; its `in_progress` is written by the board itself when its first child
@@ -601,6 +615,31 @@ The rules that make that safe:
 - **A terminal container never rolls up.** The sweep scans non-terminal epics only; a card
   promoted to an epic after it was delivered will not close over children attached later.
   Start a new container instead.
+
+### The proposed second container kind
+
+[ADR 0027](adr/0027-evolution-is-a-card-kind.md) proposes `kind='evolution'` as a second
+container kind that reuses every rule above: it is never claimed, the board writes its
+`in_progress` when the first child starts, it rolls up when the children are terminal, it is
+reviewed and closed by its acceptance mode, and it may not close over an open child. Four
+rules differ:
+
+1. **Its children are `task` cards only** (an epic is a sibling container, never an evolution
+   child), and an evolution may itself hang under an epic (`epic → evolution → task`). A task
+   already attached to an evolution may not be upgraded to an epic.
+2. **One synthesis review per round evaluates frozen criteria**, not only the children's
+   terminal states. `off` remains a standard explicit trust opt-out; under it the rollup's
+   criterion lines are the deliverer's declaration.
+3. **A `REJECT` detaches the current increment and plans the next one** instead of reworking
+   one card. Only the current increment (at most the parent fan-in, 32) stays attached; the
+   detached cards, reports and reviews are kept and found by `meta.evolution_of`.
+4. **The round is bounded by a safety cap plus a slice checkpoint**, not the per-card rework
+   breaker: `max_rounds` (default 12, hard 64) is the only budget and the director renews at
+   each slice; a no-progress guard stops a repeated plan. A blocked evolution whose hold code
+   is `evolution_cap`/`no_progress`/`no_plan` is not re-rolled by `reconcile`.
+
+The full design — lifecycle, gate, replan and budgets — is [evolutions.md](evolutions.md).
+It is proposed, not implemented: the code lands in later cards.
 
 ## 7. Enforcement: layers and order
 
@@ -766,6 +805,8 @@ while identity stays in the marker so every claim/heartbeat/report path remains 
   review card.
 - [`../skills/meerkat/SKILL.md`](../skills/meerkat/SKILL.md) — the board rules an agent follows.
 - [acceptance.md](acceptance.md) — who closes a card, and the known limits.
+- [evolutions.md](evolutions.md) — the proposed `evolution` container: its round, gate, replan
+  and budget.
 - [scheduling.md](scheduling.md) — the clocks and passes that run this channel.
 - [sla.md](sla.md) — the wait-time inspector and the acceptance row.
 - [events.md](events.md) — the activity log, the revision cursor and the consumers.
