@@ -200,6 +200,34 @@ describe("cli/role record", () => {
     assert.deepEqual(catalog.roles.map((role) => role.id), ["jobs"]);
   });
 
+  it("adds a role that is on disk but not yet in the catalog", () => {
+    const dir = tempDir("tp-role-record-cfg-");
+    const home = tempDir("tp-role-record-home-");
+    writeRole(home, ".claude", "jobs", "Jobs");
+    writeFileSync(
+      join(dir, "roles.json"),
+      JSON.stringify({
+        schema: ROLE_CATALOG_SCHEMA,
+        source: "skills",
+        primary_kind: "claude",
+        updated_at: null,
+        record: null,
+        roles: [],
+      }),
+      "utf8",
+    );
+
+    const result = run(dir, home, ["role", "record", "--file", "-", "--json"], {
+      input: JSON.stringify(payload([{ id: "jobs", recorded_on: ["claude"] }])),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(dataOf(result).changed, true);
+    const catalog = readCatalog(dir);
+    assert.deepEqual(catalog.roles.map((role) => role.id), ["jobs"]);
+    assert.deepEqual(catalog.roles[0].installed_on, ["claude"]);
+    assert.deepEqual(catalog.roles[0].recorded_on, ["claude"]);
+  });
+
   it("refuses a missing --file", () => {
     const dir = tempDir("tp-role-record-cfg-");
     const home = tempDir("tp-role-record-home-");

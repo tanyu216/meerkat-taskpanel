@@ -113,4 +113,40 @@ describe("install.sh: the install record", () => {
     assert.ok(run.stdout.includes(join(home, ".codex", "skills", "jobs")), "the restore is previewed");
     assert.equal(existsSync(join(home, ".codex")), false);
   });
+
+  it("does not call a recorded multi-kind carrier unrecorded", () => {
+    const home = makeTempDir();
+    assert.equal(
+      runInstall(["--target", "all", "--no-server", "--prefix", home]).status,
+      0,
+    );
+    // A role copied (not removed) onto two kinds is recorded on both.
+    seedRecord(home, [role("jobs", "Jobs", ["claude", "codex"], ["claude", "codex"])]);
+
+    const run = runInstall(["--target", "all", "--no-server", "--prefix", home]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.doesNotMatch(
+      run.stderr,
+      /jobs is installed on claude but not recorded/,
+      "claude is recorded; the comma list must be split into kinds",
+    );
+    assert.match(
+      run.stderr,
+      /jobs is recorded on codex but not on disk/,
+      "codex has no disk carrier and is still reported",
+    );
+  });
+
+  it("reports an unrecorded disk carrier when the record is present but empty", () => {
+    const home = makeTempDir();
+    assert.equal(
+      runInstall(["--target", "claude", "--no-server", "--prefix", home]).status,
+      0,
+    );
+    seedRecord(home, [role("jobs", "Jobs", ["claude"], [])]);
+
+    const run = runInstall(["--target", "claude", "--no-server", "--prefix", home]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stderr, /jobs is installed on claude but not recorded — disk wins/);
+  });
 });

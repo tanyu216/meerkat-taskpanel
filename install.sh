@@ -901,19 +901,24 @@ EOF
       fi
     else
       ROLE_SUMMARY="$ROLE_SUMMARY $role->$carriers"
-      # Drift is reported, never obeyed: disk is the routing truth.
-      if [ -n "$recorded" ]; then
-        for kind in "${recorded_kinds[@]}"; do
-          case " $carriers " in
-            *" $kind "*) ;;
-            *)
-              echo "install.sh: note: role $role is recorded on $kind but not on disk — disk wins (re-add it with /setup-meerkat)" >&2
-              ;;
-          esac
-        done
+      # Drift is reported, never obeyed: disk is the routing truth. A present
+      # record with an empty recorded_on is still a record: every disk carrier
+      # is "not recorded". The helper emits recorded_on comma-joined, so compare
+      # whole kinds rather than space-delimited tokens.
+      if [ "$RECORD_STATE" = "present" ]; then
+        if [ -n "$recorded" ]; then
+          for kind in "${recorded_kinds[@]}"; do
+            case " $carriers " in
+              *" $kind "*) ;;
+              *)
+                echo "install.sh: note: role $role is recorded on $kind but not on disk — disk wins (re-add it with /setup-meerkat)" >&2
+                ;;
+            esac
+          done
+        fi
         for kind in $carriers; do
-          case " $recorded " in
-            *" $kind "*) ;;
+          case ",$recorded," in
+            *",$kind,"*) ;;
             *) echo "install.sh: note: role $role is installed on $kind but not recorded — disk wins" >&2 ;;
           esac
         done

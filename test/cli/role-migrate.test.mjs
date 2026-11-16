@@ -201,4 +201,57 @@ describe("cli/role migrate", () => {
     );
     assert.equal(result.status, 0, result.stderr);
   });
+
+  it("keeps the move and reports a record write failure as a warning", () => {
+    const home = tempDir("tp-role-migrate-home-");
+    const base = tempDir("tp-role-migrate-cfg-");
+    // A file where the config root should be: the catalog write cannot succeed.
+    const configFile = join(base, "config-is-a-file");
+    writeFileSync(configFile, "not a directory\n");
+    writeRole(home, ".claude", "turing");
+
+    const result = runCli(
+      [
+        "role", "migrate", "turing", "--from", "claude", "--to", "codex",
+        "--confirm-remove", "--home", home, "--json",
+      ],
+      { noIdentity: true, noUrl: true, env: { MEERKAT_TASKPANEL_CONFIG_DIR: configFile } },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const data = dataOf(result);
+    assert.equal(data.ok, true);
+    assert.ok(data.record.error, "the record failure is reported");
+    assert.equal(existsSync(join(home, ".codex", "skills", "turing", "SKILL.md")), true);
+    assert.equal(existsSync(join(home, ".claude", "skills", "turing")), false);
+  });
+
+  it("preserves an unrelated pre-existing orphan", () => {
+    const dir = tempDir("tp-role-migrate-cfg-");
+    const home = tempDir("tp-role-migrate-home-");
+    writeRole(home, ".claude", "turing");
+    writeFileSync(
+      join(dir, "roles.json"),
+      JSON.stringify({
+        schema: "meerkat-role-catalog/1",
+        source: "skills",
+        primary_kind: "claude",
+        updated_at: null,
+        record: {
+          updated_at: null,
+          updated_by: "setup-meerkat",
+          orphans: [{ id: "old", agent: "Old", recorded_on: ["pi"] }],
+        },
+        roles: [],
+      }),
+      "utf8",
+    );
+
+    const result = run(dir, home, [
+      "role", "migrate", "turing", "--from", "claude", "--to", "codex", "--confirm-remove", "--json",
+    ]);
+    assert.equal(result.status, 0, result.stderr);
+    const catalog = readCatalog(dir);
+    assert.deepEqual(catalog.record.orphans, [{ id: "old", agent: "Old", recorded_on: ["pi"] }]);
+    assert.deepEqual(catalog.roles.find((role) => role.id === "turing").recorded_on, ["codex"]);
+  });
 });
