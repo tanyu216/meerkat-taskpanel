@@ -264,7 +264,12 @@ describe("TP-0019 · a row states the action and the ask", () => {
 });
 
 describe("M6 · acceptance waiting (who still owes an acceptance)", () => {
-  /** A top-level delivered card, with the wire fields the derivation reads. */
+  /**
+   * A top-level delivered card, with the wire fields the filter reads.
+   *
+   * `acceptance_ready` is the **board's** answer (TP-0242); the default here is
+   * a round the board has cleared, and a case that cares sets it explicitly.
+   */
   function delivered(id, overrides = {}) {
     return {
       id,
@@ -279,14 +284,10 @@ describe("M6 · acceptance waiting (who still owes an acceptance)", () => {
       updated_at: at(30),
       // 0038 — only a `human` card waits for a person.
       acceptance_mode: "human",
+      acceptance_ready: true,
       assignee: { id: "a1", display_name: "linus", kind: "agent" },
       ...overrides,
     };
-  }
-
-  /** A review card for `original`, on `round`. */
-  function review(id, original, status, round = 1) {
-    return delivered(id, { review_of_id: original.id, review_round: round, status, identifier: `TD-R${id}` });
   }
 
   const waitIds = (tasks) => {
@@ -294,58 +295,44 @@ describe("M6 · acceptance waiting (who still owes an acceptance)", () => {
     return acceptanceWaitingTasksFor(tasks).map((task) => task.id);
   };
 
-  it("lists only a human-accepted delivered card", () => {
+  it("lists only a human-accepted delivered card the board marks ready", () => {
     assert.deepEqual(waitIds([delivered("1")]), ["1"]);
-    assert.deepEqual(waitIds([delivered("2", { acceptance_mode: "auto" })]), []);
-    assert.deepEqual(waitIds([delivered("3", { acceptance_mode: "off" })]), []);
+    assert.deepEqual(waitIds([delivered("2", { acceptance_ready: false })]), [], "not ready is not this human's");
+    assert.deepEqual(waitIds([delivered("3", { acceptance_mode: "auto" })]), [], "auto never waits for a person");
+    assert.deepEqual(waitIds([delivered("4", { acceptance_mode: "off" })]), []);
   });
 
-  it("hides a card whose current-round review is still open, and shows it once resolved", () => {
-    for (const status of ["todo", "in_progress", "in_review", "blocked", "awaiting"]) {
-      const original = delivered("1");
-      const tasks = [original, review("2", original, status)];
-      assert.deepEqual(waitIds(tasks), [], `a ${status} review holds it back`);
-    }
-    for (const status of ["done", "canceled"]) {
-      const original = delivered("1");
-      const tasks = [original, review("2", original, status)];
-      assert.deepEqual(waitIds(tasks), ["1"], `a ${status} review releases it`);
-    }
+  it("reads the field instead of re-deriving it from the review cards", () => {
+    // The two states the old client twin got wrong (TP-0242): the loop has not
+    // created the review card yet, and the review was canceled. Both leave an
+    // empty or terminal review set, which `every()` read as "ready"; the board
+    // says false and the client must not second-guess it.
+    const original = delivered("1", { acceptance_ready: false });
+    const review = delivered("2", {
+      review_of_id: original.id,
+      review_round: 1,
+      status: "in_review",
+      acceptance_mode: "off",
+      acceptance_ready: false,
+      identifier: "TD-R2",
+    });
+    assert.deepEqual(waitIds([original, review]), [], "an open review, and the field, both say not yet");
+    review.status = "canceled";
+    assert.deepEqual(waitIds([original, review]), [], "a canceled review is still not an approval");
+    original.acceptance_ready = true;
+    assert.deepEqual(waitIds([original, review]), ["1"], "only the board's word releases the card");
   });
 
-  it("ignores an old round, and treats a NULL round as covering every round", () => {
-    const original = delivered("1");
-    assert.deepEqual(waitIds([original, review("2", original, "todo", 2)]), ["1"], "round 2 is history on round 1");
-    const unrounded = delivered("2", { review_of_id: original.id, review_round: null, status: "todo", identifier: "TD-2" });
-    assert.deepEqual(waitIds([original, unrounded]), [], "a NULL round is conservative");
-  });
-
-  it("hides review cards, accepts a child on its own mode, and waits for every child", () => {
-    const original = delivered("1");
-    const child = delivered("2", { parent_id: "1", status: "todo", identifier: "TD-2" });
-    assert.deepEqual(waitIds([original, child]), [], "an open child holds the container");
-    child.status = "canceled";
-    assert.deepEqual(waitIds([original, child]), ["1"], "a canceled child counts as finished");
-
-    // 0038 — a child is accepted on its own mode: a `human` child waits like
-    // any other card, an `off`/`agent` child does not. There is no scope matrix.
-    assert.deepEqual(waitIds([delivered("3", { parent_id: "1" })]), ["3"]);
-    assert.deepEqual(waitIds([delivered("4", { parent_id: "1", acceptance_mode: "off" })]), []);
-    // A review card is never an acceptance item.
-    assert.deepEqual(waitIds([original, review("5", original, "in_review")]), []);
-  });
-
-  it("does not list anything that is not in_review", () => {
+  it("does not list a card the board did not mark ready outside in_review", () => {
     for (const status of ["todo", "blocked", "awaiting", "in_progress", "done", "canceled"]) {
-      assert.deepEqual(waitIds([delivered("1", { status })]), [], status);
+      assert.deepEqual(waitIds([delivered("1", { status, acceptance_ready: false })]), [], status);
     }
   });
 
   it("turns an already-narrowed acceptance set into rows without re-deriving it", () => {
-    // The view narrows the *result* of `acceptanceWaitingTasks` by assignee.
-    // Re-running the predicate on that narrowed list would judge the card
-    // against a subset (its child assigned elsewhere would vanish and the
-    // parent would be released), so the mapper must take the derived set as-is.
+    // The view narrows the *result* of `acceptanceWaitingTasks` by assignee, so
+    // the mapper must take the derived set as-is rather than re-run the filter
+    // on the narrowed list.
     const derived = acceptanceWaitingTasksFor([delivered("1", { status_changed_at: at(10) })]);
     const rows = acceptanceRowsFrom(derived, NOW);
     assert.deepEqual(rows.map((row) => row.identifier), ["TD-1"]);

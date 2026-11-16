@@ -471,16 +471,21 @@ const reviewRounds = computed(() => reviewRoundsFor(task.value, board.tasks));
 /**
  * Does this card still owe a human the acceptance act?
  *
- * The client-side twin of the board's gate (`lib/waiting-queue.js`, the same
- * predicate the Waiting queue lists by): only a `human` card in `in_review`
- * with no open child and no current-round review owes one. The server stays the
- * authority — a refusal renders through the standard error path — but offering
- * an act the board will certainly refuse would be a lie, so the control is
- * gated here too. Derived from the **whole** board reading, not the open card
- * alone, because a child or review landing on another card is what changes the
- * answer.
+ * Read from the wire, not derived here: `acceptance_ready` is the board's own
+ * answer to "would a person's `in_review → done` pass", computed by
+ * `core/commands/acceptance.mjs#acceptanceReady` from the gates the move
+ * enforces. The drawer only adds the mode condition (`human`). Offering an act
+ * the board would refuse was the TP-0242 bug, so the control is gated on the
+ * board's word and nothing else.
  */
-const acceptanceWaiting = computed(() => (task.value ? isAcceptanceWaiting(task.value, board.tasks) : false));
+const acceptanceWaiting = computed(() => (task.value ? isAcceptanceWaiting(task.value) : false));
+/** A `human` card in review whose round is not finished yet — the drawer says why. */
+const acceptanceNotReady = computed(
+  () =>
+    task.value?.acceptance_mode === "human" &&
+    task.value?.status === "in_review" &&
+    task.value?.acceptance_ready !== true,
+);
 /** The send-back note is required: the worker has to know what to fix. */
 const sendBackReady = computed(() => sendBackReason.value.trim().length > 0);
 const leftoverRows = computed(() =>
@@ -2168,8 +2173,12 @@ async function submitComment() {
           <!-- The act the card's own `acceptance_mode` assigns to the human,
                promoted to where the criteria are. The generic status menu in
                Details stays; this is the same write, made visible. Gated on the
-               client twin of the board's gate, so no card is offered an act the
-               server would refuse. -->
+               board's own `acceptance_ready` (TP-0242), so no card is offered an
+               act the server would refuse — and a card whose round is not
+               finished says so instead of silently losing its controls. -->
+          <p v-if="acceptanceNotReady" class="td-dv-empty" data-detail-acceptance-blocked>
+            {{ $t("drawer.acceptance.notReady") }}
+          </p>
           <div v-if="acceptanceWaiting" class="flex gap-2 mb-3" data-detail-acceptance-actions>
             <button type="button" class="btn btn-primary btn-sm" data-detail-accept @click="acceptCard">{{ $t("drawer.accept") }}</button>
             <button type="button" class="btn btn-sm" data-detail-send-back @click="openSendBack">{{ $t("drawer.sendBack") }}</button>

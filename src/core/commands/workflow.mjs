@@ -12,6 +12,7 @@
  */
 
 import { reportToWire, taskToWire } from "../../foundation/wire.mjs";
+import { acceptanceReady } from "./acceptance.mjs";
 import {
   isReviewCard,
   parseReviewVerdict,
@@ -56,7 +57,11 @@ export function workflowTick(ctx, input = {}) {
     ctx.repos.relations.listParentEdges().map((edge) => [edge.target, edge.source]),
   );
   const tasks = snapshot.map((task) =>
-    taskToWire(task, { lookup, parentId: parents.get(task.id) ?? null }),
+    taskToWire(task, {
+      lookup,
+      parentId: parents.get(task.id) ?? null,
+      acceptanceReady: acceptanceReady(ctx, task),
+    }),
   );
 
   // 0032 — the current-round delivery report for every in_review non-review

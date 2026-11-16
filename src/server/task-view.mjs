@@ -16,6 +16,7 @@
  */
 
 import { taskToWire, waiversFromActivities } from "../foundation/wire.mjs";
+import { acceptanceReady } from "../core/commands/acceptance.mjs";
 
 /**
  * `PROJ-0007` or a UUID — whichever the caller has.
@@ -43,9 +44,30 @@ export function parentIdOf(repos, taskId) {
   return repos.relations.getParent(taskId)?.source ?? null;
 }
 
+/**
+ * One card, as every task-answering route serves it.
+ *
+ * The one server-side call site for `taskToWire`: the two derived values a
+ * projection cannot compute itself are resolved here — the parent edge, and
+ * `acceptance_ready`, which `core/commands/acceptance.mjs#acceptanceReady`
+ * derives from the board's own close gates. Keeping both here is what stops the
+ * list and the single-card read from drifting apart.
+ *
+ * @param {object} repos
+ * @param {object} task
+ * @param {string|null} [parentId] the batched edge read, when the caller has one
+ */
+export function taskWire(repos, task, parentId = undefined) {
+  return taskToWire(task, {
+    lookup: lookupFor(repos),
+    parentId: parentId === undefined ? parentIdOf(repos, task.id) : parentId,
+    acceptanceReady: acceptanceReady({ repos }, task),
+  });
+}
+
 /** A task plus the audit trail a reviewer needs: who waived delivery, and why. */
 export function taskPayload(repos, task) {
-  const wire = taskToWire(task, { lookup: lookupFor(repos), parentId: parentIdOf(repos, task.id) });
+  const wire = taskWire(repos, task);
   // The review card's readable target, resolved from the structural column.
   // `meta.review_of` is only a mirror; a column-only row must still display the
   // original's identifier rather than its internal id.

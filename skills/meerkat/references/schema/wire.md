@@ -84,6 +84,7 @@ Without `--include` the payload is byte-identical to what it always was.
 | `acceptance` | string[] | derived — the **frozen baseline**, the delivery contract |
 | `acceptance_revision` | number | derived — the baseline's revision (the prune's CAS) |
 | `acceptance_mode` | string | derived — `off` · `auto` · `human` |
+| `acceptance_ready` | boolean | derived — would a human's `in_review → done` pass the board's close gates now (the move's own review and children predicates; `false` outside `in_review` and on a review card) |
 | `assignee` | object \| null | derived — `{id, display_name, kind}` |
 | `reporter` | object \| null | derived — `{id, display_name, kind}` |
 | `claimed_by_actor` | object \| null | derived — `{id, display_name, kind}` beside `claimed_by` |

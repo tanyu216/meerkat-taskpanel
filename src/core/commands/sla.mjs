@@ -26,6 +26,7 @@ import {
   trailReadCandidates,
 } from "../../foundation/sla-patrol.mjs";
 import { commentToWire, taskToWire } from "../../foundation/wire.mjs";
+import { acceptanceReady } from "./acceptance.mjs";
 
 /** How many comments of one card a trail read asks for (the loop's old cap). */
 const COMMENTS_PER_CARD = 200;
@@ -89,7 +90,7 @@ export function slaSnapshot(ctx, input = {}) {
   }
 
   const cards = tasks.map((task) =>
-    taskToWire(task, { lookup, parentId: null }),
+    taskToWire(task, { lookup, parentId: null, acceptanceReady: acceptanceReady(ctx, task) }),
   );
   /** identifier → the repository task whose comments the trail read needs. */
   const taskByIdentifier = new Map();

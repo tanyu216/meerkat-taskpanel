@@ -227,11 +227,19 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       });
     }
   }
-  const pendingAcceptance = inReview.tasks.map((task) => ({
-    ref: task.identifier,
-    title: task.title ?? null,
-    priority: task.priority ?? null,
-  }));
+  // TP-0242 — the console asks the same question the Web drawer does: a person
+  // owes an acceptance only on a `human` card the board has cleared. The list
+  // read used to be every `in_review` card, so `auto`/`off` deliveries (and a
+  // `human` card whose review round is still open) were presented as work for
+  // the human. `acceptance_ready` is the board's own close gate, so the filter
+  // cannot disagree with the move.
+  const pendingAcceptance = inReview.tasks
+    .filter((task) => task.acceptance_mode === "human" && task.acceptance_ready === true)
+    .map((task) => ({
+      ref: task.identifier,
+      title: task.title ?? null,
+      priority: task.priority ?? null,
+    }));
 
   // 0007 — a submitted description the decision lane has not answered yet. It
   // has no card, so this list is the only place a human can see it; the age is

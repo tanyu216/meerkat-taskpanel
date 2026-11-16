@@ -104,6 +104,29 @@ In agent terms:
 The SLA patrol keeps the last state as an acceptance reminder: a finished review does not
 silence the card's only watcher.
 
+## The readiness field: `acceptance_ready`
+
+A client that offers the human's Accept acts must ask the board, not re-derive the answer.
+The wire's `task.acceptance_ready` (boolean) is that answer: **would a human's
+`in_review → done` pass the board's close gates right now?**
+
+It is derived by `core/commands/acceptance.mjs#acceptanceReady` from the same predicates the
+move enforces — the current-round review evidence and, for `human`, a finished review
+(`assertReviewReady`), plus terminal children (`assertChildrenTerminal`) — so the field and the
+refusal cannot disagree. It is `false` for a card outside `in_review` and for a review card
+itself: there is no acceptance act to be ready for.
+
+Two clients read it and nothing else:
+
+- the Web drawer offers Accept / Send-back only for `acceptance_mode === "human"` **and**
+  `acceptance_ready === true`; otherwise it says the round's review is not finished;
+- `taskctl console --json`'s `pending_acceptance[]` lists exactly that set, so `auto` and `off`
+  deliveries — and a `human` card whose round is not finished — are not presented as human work.
+
+Report coverage (`assertAcceptanceCoverage`) is not re-checked by the field: a reviewed card
+owes an `APPROVE`, and an `APPROVE` over a delivery that can never be accepted is already
+refused, so the review evidence implies it. The move still enforces coverage as its last word.
+
 ## Enforcement: three layers
 
 The mode is enforced at three layers, so a raw writer cannot bypass it:

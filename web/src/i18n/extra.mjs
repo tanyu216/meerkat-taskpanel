@@ -209,6 +209,10 @@ export const EXTRA = {
     "drawer.acceptance.summary": "Delivery",
     "drawer.acceptance.author": "Reported by %s",
     "drawer.acceptance.reviews": "Review rounds",
+    // TP-0242 — a `human` card in review whose round is not finished: the
+    // accept controls are withheld and this says why (the board's own
+    // `acceptance_ready` is the gate).
+    "drawer.acceptance.notReady": "The review for this round is not finished, so the card cannot be accepted yet.",
     "drawer.accept": "Accept and close",
     "drawer.sendBack": "Send back for rework",
     "drawer.sendBackReason": "What should the worker fix before resubmitting?",
@@ -372,6 +376,8 @@ export const EXTRA = {
     "drawer.acceptance.summary": "本次交付",
     "drawer.acceptance.author": "提交人：%s",
     "drawer.acceptance.reviews": "评审轮次",
+    // TP-0242 — 人审卡本轮评审未完成：不展示验收控件，并说明原因。
+    "drawer.acceptance.notReady": "本轮评审尚未完成，暂时无法验收。",
     "drawer.accept": "验收并关闭",
     "drawer.sendBack": "退回重做",
     "drawer.sendBackReason": "说明需要返工的地方，让执行者知道改什么。",

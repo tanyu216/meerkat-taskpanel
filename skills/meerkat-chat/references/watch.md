@@ -128,13 +128,14 @@ When `asked_at` is absent, key on the question text itself; do not compute a has
 
 - Invalidate on `task_resumed`, `task_delivered` and `report_written`.
 - Re-read on `comment_added`, `task_created`, `task_moved` and any status-change event.
-- `pending_acceptance[]` carries only `ref`, `title` and `priority`. On first sight of a card,
-  read `taskctl issue get <ref> --json` once to learn `acceptance_mode` and `delivery_round`.
+- `pending_acceptance[]` carries only `ref`, `title` and `priority`, and it already lists only
+  a `human` card the board marks `acceptance_ready`. On first sight of a card, read
+  `taskctl issue get <ref> --json` once to learn `delivery_round`.
   `report_written` and `task_delivered` carry `deliveryRound`; use it to refresh the key instead
   of re-reading every hold.
-- When you announce a delivered card, say whose act it is: `human` is the human's; `auto`
-  closes on the loop's current-round `APPROVE`; `off` is the deliverer's. Only a `human` card
-  waits on them.
+- A listed acceptance is the human's act — announce it as theirs. An `auto` card closes on the
+  loop's current-round `APPROVE` and an `off` card is the deliverer's; neither reaches this
+  list.
 - `answered_pending_release: true` means the human already answered and the director owes the
   release. It is not waiting on the human: remove it from the queue, and if it was announced
   before, say once that it no longer waits on them.

@@ -1674,8 +1674,8 @@ const BLOCKS = [
       "[data-detail-focus]",
       // M6 — the Acceptance tab's delivery summary and its two acts. They exist
       // only on a card that still owes a human the decision (a `human` card in
-      // `in_review`, no open child, no current-round review — the client twin
-      // `isAcceptanceWaiting`), so they are `states`, not `required`: the
+      // `in_review` that the board marks `acceptance_ready`), so they are
+      // `states`, not `required`: the
       // resting document has no card open and no card waiting. The driven
       // presence/absence pairs are measured in `web/scripts/dom-smoke.mjs`;
       // their copy is the implementation-only `drawer.accept*` / `drawer.sendBack*`
