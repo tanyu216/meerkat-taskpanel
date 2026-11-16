@@ -709,7 +709,7 @@ describe("board skill: the container decision", () => {
       join(ROOT, "skills/meerkat/references/schema/records.md"),
       "utf8",
     );
-    assert.match(schema, /\*\*8\*\*\s+children/);
+    assert.match(schema, /\*\*32\*\*\s+children/);
     assert.match(schema, /\*\*8\*\*\s+deep/);
   });
 

@@ -20,6 +20,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, describe, it } from "node:test";
 
+import { RELATION_FANIN_MAX } from "../../src/foundation/constants.mjs";
 import { openDatabase } from "../../src/core/storage/driver.mjs";
 import { createContext } from "../../src/core/commands/index.mjs";
 import { addRelation, listRelations } from "../../src/core/commands/relations.mjs";
@@ -380,16 +381,16 @@ describe("contract/invariants — relations", () => {
     });
   });
 
-  it("caps fan-in at 8 children", async () => {
+  it(`caps fan-in at ${RELATION_FANIN_MAX} children`, async () => {
     await withBoard(({ db }) => {
       seedRelationalBoard(db);
-      for (let i = 1; i <= 9; i += 1) {
+      for (let i = 1; i <= RELATION_FANIN_MAX + 1; i += 1) {
         insertTask(db, { id: `kid${i}`, identifier: `PROJ-KID${i}` });
       }
-      for (let i = 1; i <= 8; i += 1) {
+      for (let i = 1; i <= RELATION_FANIN_MAX; i += 1) {
         assert.equal(addParent(db, "a", `kid${i}`), "NO_ERROR", `child ${i}`);
       }
-      assert.equal(addParent(db, "a", "kid9"), "FANIN_TOO_HIGH");
+      assert.equal(addParent(db, "a", `kid${RELATION_FANIN_MAX + 1}`), "FANIN_TOO_HIGH");
     });
   });
 
