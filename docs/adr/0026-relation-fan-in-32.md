@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-11-16)
 - **Context:** `RELATION_FANIN_MAX` was 8, so a ninth child forced a nested container. The
-  evolution design (ADR 0026) reuses the existing container and rollup model; 8 is smaller than
+  evolution design (ADR 0027) reuses the existing container and rollup model; 8 is smaller than
   the review/rollup budget can safely carry, and the human chose 32 so a container can hold a
   realistic increment without a sub-container. The cap is still a **structural** bound on one
   parent's direct children, not a budget on total cards or rounds.

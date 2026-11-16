@@ -7,11 +7,11 @@
 - **Relates to**: ADR 0026 (parent fan-in 32) — the structural bound on one increment; ADR 0009
   (a cycle stops at a human decision); ADR 0017 (a claim-cycle exit interrupts the turn);
   ADR 0023 (the director is read-only).
-- **Replaces**: the three-value `kind` rule in `docs/lifecycle.md` §1 and `GLOSSARY.md`
-  (`Kind`), the epic-only container rule in `docs/lifecycle.md` §6 and `GLOSSARY.md`
-  (`Rollup`), and the "an epic is the only container" statements in `docs/scheduling.md` and
-  `docs/acceptance.md`. The replacement is a **design** until this ADR is accepted; the
-  implementation lands in the P1–P7 cards and is described in
+- **Replaces**: the three-value `kind` rule in `docs/lifecycle.md` §1 and the stale two-value
+  `GLOSSARY.md` (`Kind`) entry, the epic-only container rule in `docs/lifecycle.md` §6 and
+  `GLOSSARY.md` (`Rollup`), and the "an epic is the only container" statements in
+  `docs/scheduling.md` and `docs/acceptance.md`. The replacement is a **design** until this
+  ADR is accepted; the implementation lands in the P1–P7 cards and is described in
   [`docs/evolutions.md`](../evolutions.md).
 
 ## Context
