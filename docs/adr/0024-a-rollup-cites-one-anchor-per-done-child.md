@@ -1,6 +1,6 @@
 # 0024 — A rollup cites one anchor per done child
 
-**Status:** Proposed
+**Status:** Proposed — amended by [ADR 0026](0026-relation-fan-in-32.md) (fan-in is 32)
 
 ## Context
 
@@ -17,7 +17,7 @@ Two problems followed from that shape:
    and the gate (`rollupGapOf`) only joined `ref` and status. Epics were also exempt
    from the delivery gate's `evidence[n]` rule, so no layer asked the question.
 
-The fan-in cap (`RELATION_FANIN_MAX = 8`) already bounds what a rollup *needs*: one
+The fan-in cap (`RELATION_FANIN_MAX = 32`, ADR 0026) already bounds what a rollup *needs*: one
 pointer per delivered child. The union was the only reason a report could outgrow
 its own limits.
 

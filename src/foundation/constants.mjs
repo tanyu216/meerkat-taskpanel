@@ -476,7 +476,7 @@ export const LABEL_MAX_LEN = 64;
 /** Maximum parent/child chain length, counting both endpoints. */
 export const RELATION_CHAIN_MAX = 8;
 /** Maximum number of children a single parent may have. */
-export const RELATION_FANIN_MAX = 8;
+export const RELATION_FANIN_MAX = 32;
 /** Recursion guard for the ancestor CTE in SQL and in `domain/relation.mjs`. */
 export const RELATION_ANCESTOR_CAP = 64;
 
@@ -753,7 +753,7 @@ export const TASK_ORDER_SEVERITY_ENABLED = false;
  * everybody else. `dwell`/`age` are hours; `unblocks` is a count of open
  * downstream cards, capped at 3 by `TASK_ORDER_CAPS.unblocks` below because
  * `0/1/2/3+` are the only meaningful buckets (the relation graph itself caps
- * parent fan-in and chain length at 8 — `RELATION_FANIN_MAX` /
+ * parent fan-in at 32 and chain length at 8 — `RELATION_FANIN_MAX` /
  * `RELATION_CHAIN_MAX`).
  */
 export const TASK_ORDER_CAPS = Object.freeze({ dwellHours: 72, ageHours: 720, unblocks: 3 });

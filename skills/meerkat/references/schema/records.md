@@ -74,7 +74,7 @@ plain card does not grow a line.
 ### Relation caps
 
 `depends_on` is not a column: it is a `blocks` relation whose **source is the blocker**. The
-parent/child graph is bounded — a card has at most one parent, a parent holds at most **8**
+parent/child graph is bounded — a card has at most one parent, a parent holds at most **32**
 children (`RELATION_FANIN_MAX`), and a parent/child chain is at most **8** deep
 (`RELATION_CHAIN_MAX`). Cycles are refused, and an ancestor and its descendant may not also
 carry a `blocks` edge. A `blocks` edge itself has **no degree cap**.
