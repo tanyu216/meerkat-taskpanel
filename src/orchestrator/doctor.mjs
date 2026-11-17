@@ -43,6 +43,7 @@ import { markerMatches } from "../foundation/handoff-round.mjs";
 import { QUEUE_FILES, SESSION_DEFAULTS, statePathsForDir } from "../foundation/loop-state.mjs";
 import { resolveWakeTarget } from "../foundation/project-dir.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
+import { isContainer } from "../foundation/task-kind.mjs";
 import { PATROL_STALE_MS, planPatrol } from "../foundation/scheduling.mjs";
 import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
 import {
@@ -1186,7 +1187,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       ? handoffTasks
           .filter((task) => {
             if (String(task?.status ?? "") !== "done") return false;
-            if (String(task?.kind ?? "") === "epic") return false;
+            if (isContainer(task)) return false;
             if (reviewIdentityOf(task).isReview) return false;
             const meta = task?.meta ?? {};
             if (String(meta.stage_handoff ?? "") !== "required") return false;
@@ -1218,7 +1219,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
           .filter(
             (task) =>
               String(task?.status ?? "") === "todo" &&
-              String(task?.kind ?? "") !== "epic" &&
+              !isContainer(task) &&
               (() => {
                 const assignee = task?.assignee ?? {};
                 const id = typeof assignee.id === "string" ? assignee.id : "";
@@ -1834,7 +1835,7 @@ function humanReport(report) {
     const age = card.age_ms === null ? "?" : minutes(card.age_ms);
     lines.push(
       `  ${card.ref}  rework  round ${card.round}  ${card.status ?? "?"}  ${age}` +
-        `${card.kind === "epic" ? "  [epic]" : ""}  ${card.title ?? ""}`.trimEnd(),
+        `${isContainer(card) ? `  [${card.kind}]` : ""}  ${card.title ?? ""}`.trimEnd(),
     );
   }
   for (const card of report.looping.review_reopens) {

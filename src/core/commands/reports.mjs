@@ -11,7 +11,7 @@
 
 import { DomainError } from "../../foundation/errors.mjs";
 import { assertWaiverRequest } from "../domain/delivery-gate.mjs";
-import { STATUS, TASK_KIND } from "../domain/enums.mjs";
+import { isContainerKind, STATUS } from "../domain/enums.mjs";
 import { evidenceFromJson, normalizeReportCreate } from "../domain/report.mjs";
 import { isTerminalStatus, transitionPolicyFor } from "../domain/status.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
@@ -81,9 +81,11 @@ export function writeReport(ctx, input) {
         },
       );
 
-      // 0033 — a report on an epic *is* its rollup: it must describe every live
-      // child, and it is marked as such. A plain `task` report is never a rollup.
-      const isRollup = task.kind === TASK_KIND.EPIC;
+      // 0033 / ADR 0027 — a report on a container *is* its rollup: it must
+      // describe every live child (and, for an evolution, every frozen
+      // criterion), and it is marked as such. A plain `task` report is never a
+      // rollup.
+      const isRollup = isContainerKind(task.kind);
       if (isRollup) {
         assertRollupCoverage(ctx, task, prepared.acceptance, evidenceFromJson(prepared.evidence).items);
       }
@@ -187,18 +189,18 @@ export function deliver(ctx, input) {
       if (to === STATUS.DONE) assertReviewReady(ctx, task, actor);
 
       if (waived) {
-        // 0033 — a container has no report of its own to waive: its evidence is
-        // the rollup over its children. The deliberate exit is to roll up (or
-        // cancel the epic), never to skip the evidence.
-        if (task.kind === TASK_KIND.EPIC) {
+        // 0033 / ADR 0027 — a container has no report of its own to waive: its
+        // evidence is the rollup over its children. The deliberate exit is to
+        // roll up (or cancel the container), never to skip the evidence.
+        if (isContainerKind(task.kind)) {
           throw new DomainError("ROLLUP_REQUIRED", {
             message:
-              `${task.identifier}: an epic cannot be delivered under a report waiver — ` +
+              `${task.identifier}: a ${task.kind} cannot be delivered under a report waiver — ` +
               "its delivery evidence is the rollup over its children",
             details: { taskId: task.id, identifier: task.identifier, round: task.deliveryRound },
             hint: {
               command: `taskctl report template ${task.identifier}`,
-              note: "fill the child list, then deliver it on the epic",
+              note: `fill the child list, then deliver it on the ${task.kind}`,
             },
           });
         }
@@ -258,7 +260,7 @@ export function deliver(ctx, input) {
       // A verdict is judged where it is written, not only where it is applied:
       // an APPROVE over a delivery the close gate refuses has no exit.
       assertOriginalDeliverable(ctx, task, prepared);
-      const isRollup = task.kind === TASK_KIND.EPIC;
+      const isRollup = isContainerKind(task.kind);
       if (isRollup) {
         assertRollupCoverage(ctx, task, prepared.acceptance, evidenceFromJson(prepared.evidence).items);
       }

@@ -15,6 +15,7 @@ import { resolveWakeTarget } from "../foundation/project-dir.mjs";
 import { loadRoles } from "../foundation/roles.mjs";
 import { planStrandedTodoAlerts } from "../foundation/scheduling.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
+import { isContainer } from "../foundation/task-kind.mjs";
 import {
   BOARD_CARD_ID,
   MECHANISM,
@@ -165,7 +166,7 @@ export function readOpenQuestions(opts, log, run = runCli) {
   const tasks = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
   const rows = [];
   for (const task of tasks) {
-    if (textOf(task?.kind) === "epic") continue;
+    if (isContainer(task)) continue;
     // A review card has no question lane of its own; the one identity reader
     // agrees with the workflow and the SLA patrol on what "is a review" means.
     if (reviewIdentityOf(task).isReview) continue;
@@ -226,7 +227,7 @@ export function readUnownedTodos(opts, log, run = runCli, now = Date.now) {
   const tasks = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
   const rows = [];
   for (const task of tasks) {
-    if (textOf(task?.kind) === "epic") continue;
+    if (isContainer(task)) continue;
     const assignee = task?.assignee;
     const assigned = textOf(assignee?.id) ?? textOf(assignee?.display_name);
     if (assigned !== null) continue;
@@ -369,7 +370,7 @@ export function readHandoffTriage(opts, log, run = runCli, now = Date.now) {
   const tasks = read.tasks;
   const rows = [];
   for (const task of tasks) {
-    if (textOf(task?.kind) === "epic") continue;
+    if (isContainer(task)) continue;
     if (reviewIdentityOf(task).isReview) continue;
     const meta = task?.meta ?? {};
     if (textOf(meta.stage_handoff) !== "required") continue;

@@ -98,8 +98,9 @@ export function createTasksRepository(db) {
   //   * every resolution card of a live original, whatever its status — the
   //     landing attempt counter is history, so the done attempts are what make
   //     the next one `a2` (dropping them reuses a finished attempt's identity);
-  //   * every child of a live epic — an epic's rollup must describe all of
-  //     its children, including the done ones.
+  //   * every child of a live container (`epic` or `evolution`) — a
+  //     container's rollup must describe all of its children, including the
+  //     done ones.
   //
   // Archived rows stay out, exactly as `list` keeps them out. The terminal
   // pair mirrors the idempotency read above and the domain's status set.
@@ -127,7 +128,7 @@ export function createTasksRepository(db) {
           SELECT rel.target_task_id FROM task_relations rel
             JOIN tasks parent ON parent.id = rel.source_task_id
            WHERE rel.relation_type = 'parent'
-             AND parent.kind = 'epic'
+             AND parent.kind IN ('epic', 'evolution')
              AND parent.archived_at IS NULL
              AND parent.status NOT IN ('done', 'canceled')
         )
@@ -863,7 +864,7 @@ export function createTasksRepository(db) {
             // that lost its holder (T-20261018-060214).
             if (isUnownedContainer(current)) {
               throw new DomainError("INVALID_TRANSITION", {
-                message: `task ${current.identifier} is an epic; a container carries no claim — nothing to pulse`,
+                message: `task ${current.identifier} is a ${current.kind}; a container carries no claim — nothing to pulse`,
                 details,
               });
             }

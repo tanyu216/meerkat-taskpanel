@@ -26,7 +26,7 @@
 
 import { DomainError } from "../../foundation/errors.mjs";
 import { deliverCommandHint } from "../../foundation/deliver-hint.mjs";
-import { STATUS, TASK_KIND } from "./enums.mjs";
+import { isContainerKind, STATUS } from "./enums.mjs";
 import { requiresReport } from "./status.mjs";
 
 /** Shortest reason that counts as a reason (`--no-report --reason <why>`). */
@@ -43,16 +43,19 @@ export const WAIVER_MIN_REASON_CHARS = 8;
 export const CREATION_GATE_STATUSES = Object.freeze([STATUS.IN_REVIEW, STATUS.DONE]);
 
 /**
- * The statuses an `epic` may be **born** in (S3).
+ * The statuses a container (`epic` or `evolution`) may be **born** in (S3).
  *
  * A container's `in_progress` is written by the board itself when its first
  * child starts (a system move, no claim — see `commands/rollup.mjs`), so a
- * caller creating an epic directly in `in_progress` would produce a live
+ * caller creating a container directly in `in_progress` would produce a live
  * container with no child behind it and no system record explaining the state.
  * `backlog` and `todo` are the two honest starting points: unreleased, or
  * released but not yet started.
  */
 export const EPIC_INITIAL_STATUSES = Object.freeze([STATUS.BACKLOG, STATUS.TODO]);
+/** The container name for the same list; {@link EPIC_INITIAL_STATUSES} is kept
+ *  as the exported spelling the create path already imports. */
+export const CONTAINER_INITIAL_STATUSES = EPIC_INITIAL_STATUSES;
 
 /**
  * Refuse an *initial* status a task may not start in.
@@ -85,12 +88,12 @@ export function assertCreationGate(input) {
     });
   }
 
-  // S3 — an epic's initial status is `backlog` or `todo`. Anything else either
-  // presupposes a delivery (`in_review`/`done`, refused below with the gate's
-  // own error) or a system transition the board has not performed.
-  if (task.kind === TASK_KIND.EPIC && !EPIC_INITIAL_STATUSES.includes(status)) {
+  // S3 — a container's initial status is `backlog` or `todo`. Anything else
+  // either presupposes a delivery (`in_review`/`done`, refused below with the
+  // gate's own error) or a system transition the board has not performed.
+  if (isContainerKind(task.kind) && !EPIC_INITIAL_STATUSES.includes(status)) {
     throw new DomainError("VALIDATION_FAILED", {
-      message: `an epic cannot be created in ${status} — its initial status is backlog or todo`,
+      message: `a ${task.kind} cannot be created in ${status} — its initial status is backlog or todo`,
       details: { field: "status", received: status, allowed: [...EPIC_INITIAL_STATUSES] },
       hint: { fix: "create the container in todo; the board starts it when its first child starts" },
     });
@@ -175,21 +178,21 @@ export function checkDeliveryGate(input) {
 
   if (!requiresReport(to)) return { ok: true };
 
-  // 0033 — an epic's delivery evidence is its rollup. An unmarked report for the
-  // round is not the container's evidence, and a waiver cannot stand in: the
+  // 0033 — a container's delivery evidence is its rollup. An unmarked report for
+  // the round is not the container's evidence, and a waiver cannot stand in: the
   // container has nothing to deliver but its children's work.
-  const isEpic = task.kind === TASK_KIND.EPIC;
+  const isContainer = isContainerKind(task.kind);
   const round = task.deliveryRound;
   const rounds = (Array.isArray(reports) ? reports : [])
     .filter((report) => report !== null && typeof report === "object")
-    .filter((report) => !isEpic || report.isRollup === true)
+    .filter((report) => !isContainer || report.isRollup === true)
     .map((report) => report.round);
   if (rounds.includes(round)) return { ok: true };
-  if (!isEpic && waiverCovers(input.waiver, round)) return { ok: true, waived: true };
+  if (!isContainer && waiverCovers(input.waiver, round)) return { ok: true, waived: true };
 
   const existingRounds = [...new Set(rounds)].sort((a, b) => a - b);
   const ref = task.identifier ?? task.id;
-  if (isEpic) {
+  if (isContainer) {
     return {
       ok: false,
       reason: "ROLLUP_REQUIRED",
@@ -197,7 +200,7 @@ export function checkDeliveryGate(input) {
       existingRounds,
       hint: {
         command: `taskctl report template ${ref}`,
-        note: "an epic template lists every child; fill it, then deliver it on the epic",
+        note: `a ${task.kind} template lists every child; fill it, then deliver it on the ${task.kind}`,
         deliver: `taskctl issue deliver ${ref} --report-file -`,
       },
     };

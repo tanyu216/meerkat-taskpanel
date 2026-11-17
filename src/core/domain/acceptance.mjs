@@ -531,3 +531,94 @@ export function rollupGapOf(input = {}) {
     uncitedChildren,
   };
 }
+
+/**
+ * ADR 0027 — does an evolution rollup answer its **frozen criteria**?
+ *
+ * An evolution's rollup carries two groups of lines: one per child of the
+ * current increment (judged by {@link rollupGapOf}, joined by `ref`), and one
+ * per frozen criterion (judged here, **joined by text and carrying no `ref`**).
+ * The second group exists because the criteria are the evolution's own
+ * acceptance baseline; without it the rollup would describe the increment and
+ * never the aim.
+ *
+ * The status rule follows the card's acceptance mode:
+ *
+ *   * `off` — the deliverer declares each criterion `met` (explicit trust);
+ *   * `auto` / `human` — the line is `partial` (or `met` if the author already
+ *     believes it) with a pointer to the round's evidence; the independent
+ *     reviewer decides `met`.
+ *
+ * A criterion line must not carry a `ref`: a ref makes it read as a child line
+ * to {@link rollupGapOf}, and an epic parent would then report an
+ * `unexpectedChildren` mismatch. Every line must carry a note, because a bare
+ * status is not a pointer to anything.
+ *
+ * Pure: callers pass the criteria (the frozen brief) and the report's items.
+ *
+ * @param {{criteria?: unknown[], items?: unknown[], requireMet?: boolean}} input
+ * @returns {{
+ *   ok: boolean,
+ *   criterionCount: number,
+ *   missingCriteria: string[],
+ *   statusMismatches: {text: string, verdict: string|null, expected: string}[],
+ *   uncitedCriteria: string[],
+ *   reffedCriteria: string[],
+ *   duplicates: string[],
+ * }}
+ */
+export function evolutionRollupGapOf(input = {}) {
+  const criteria = normalizeAcceptanceList(input.criteria ?? [], { maxItems: 64 });
+  const requireMet = input.requireMet === true;
+  const allowed = requireMet ? ["met"] : ["met", "partial"];
+  const expected = requireMet ? "met" : "partial or met";
+
+  const byKey = new Map();
+  const duplicates = [];
+  for (const item of Array.isArray(input.items) ? input.items : []) {
+    if (item === null || typeof item !== "object") continue;
+    const text = typeof item.text === "string" ? item.text : "";
+    if (text.trim() === "") continue;
+    const key = acceptanceKey(text);
+    if (byKey.has(key)) duplicates.push(text);
+    else byKey.set(key, item);
+  }
+
+  const missingCriteria = [];
+  const statusMismatches = [];
+  const uncitedCriteria = [];
+  const reffedCriteria = [];
+  for (const criterion of criteria) {
+    const key = acceptanceKey(criterion);
+    const item = byKey.get(key);
+    if (item === undefined) {
+      missingCriteria.push(criterion);
+      continue;
+    }
+    if (typeof item.ref === "string" && item.ref.trim() !== "") reffedCriteria.push(criterion);
+    if (!allowed.includes(item.status)) {
+      statusMismatches.push({
+        text: criterion,
+        verdict: item.status ?? null,
+        expected,
+      });
+    }
+    if (typeof item.note !== "string" || item.note.trim() === "") uncitedCriteria.push(criterion);
+  }
+
+  return {
+    ok:
+      criteria.length > 0 &&
+      missingCriteria.length === 0 &&
+      statusMismatches.length === 0 &&
+      uncitedCriteria.length === 0 &&
+      reffedCriteria.length === 0 &&
+      duplicates.length === 0,
+    criterionCount: criteria.length,
+    missingCriteria,
+    statusMismatches,
+    uncitedCriteria,
+    reffedCriteria,
+    duplicates,
+  };
+}

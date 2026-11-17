@@ -29,6 +29,7 @@
  */
 
 import { DEFAULT_BOARD_LIMIT } from "../foundation/constants.mjs";
+import { isContainer } from "../foundation/task-kind.mjs";
 import { candidateArgs } from "../foundation/scheduling.mjs";
 
 import { runCli } from "./runtime.mjs";
@@ -131,7 +132,7 @@ export function explainDispatch(input = {}) {
   }
 
   const todoCards = tasks.filter(
-    (task) => task?.status === "todo" && task?.kind !== "epic" && typeof task?.identifier === "string",
+    (task) => task?.status === "todo" && !isContainer(task) && typeof task?.identifier === "string",
   );
   base.todo = todoCards.length;
 
@@ -249,7 +250,7 @@ export function explainDispatch(input = {}) {
       if (
         source !== null &&
         source.status === "todo" &&
-        source.kind !== "epic" &&
+        !isContainer(source) &&
         !seen.has(String(source.identifier))
       ) {
         seen.add(String(source.identifier));

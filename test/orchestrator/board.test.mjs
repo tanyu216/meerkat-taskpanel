@@ -25,6 +25,7 @@ import {
   readBoardCounts,
   readBoardRefs,
   readHandoffTriage,
+  readOpenQuestions,
   readUnownedTodos,
 } from "../../src/orchestrator/board.mjs";
 import { taskToWire } from "../../src/foundation/wire.mjs";
@@ -280,6 +281,64 @@ describe("director lanes — read the wire projection the board actually sends",
     assert.equal(result.ok, true);
     assert.equal(result.rows.length, 1, "a real wire row is routed, not skipped");
     assert.equal(result.rows[0].project, "P");
+  });
+
+  it("keeps a container out of the route and question lanes (ADR 0027)", () => {
+    const dir = tempDir();
+    const script = join(dir, "sentinel-status-cli.mjs");
+    const card = (identifier, status, kind) =>
+      taskToWire({
+        id: identifier,
+        identifier,
+        projectId: "P",
+        title: identifier,
+        status,
+        kind,
+        priority: "P2",
+        assigneeId: null,
+        assigneeKind: null,
+        createdAt: "2020-01-01T00:00:00Z",
+        updatedAt: "2020-01-01T00:00:00Z",
+        statusChangedAt: "2020-01-01T00:00:00Z",
+        deliveryRound: 1,
+        version: 1,
+        meta: {},
+      });
+    const cards = [
+      card("T-ROUTE", "todo", "task"),
+      card("E-ROUTE", "todo", "evolution"),
+      card("T-ASK", "in_progress", "task"),
+      card("E-ASK", "in_progress", "evolution"),
+    ];
+    writeFileSync(
+      script,
+      [
+        'const argv = process.argv.slice(2);',
+        `const cards = ${JSON.stringify(cards)};`,
+        'if (argv.includes("comment")) {',
+        '  process.stdout.write(JSON.stringify({ ok: true, data: { comments: [{ id: "q1", kind: "question", body: "why?", created_at: "2020-06-01T00:00:00Z" }] } }));',
+        "} else {",
+        '  const at = argv.indexOf("--status");',
+        "  const status = at === -1 ? null : argv[at + 1];",
+        '  process.stdout.write(JSON.stringify({ ok: true, data: { tasks: cards.filter((row) => status === null || row.status === status) } }));',
+        "}",
+      ].join("\n"),
+    );
+
+    const routed = readUnownedTodos(
+      optsFor(script),
+      noopLog,
+      undefined,
+      () => Date.parse("2026-01-02T00:00:00Z"),
+    );
+    assert.deepEqual(routed.rows.map((row) => row.ref), ["T-ROUTE"], "the evolution is not routed");
+
+    const questions = readOpenQuestions(optsFor(script), noopLog);
+    assert.deepEqual(
+      questions.rows.map((row) => row.ref),
+      ["T-ASK"],
+      "the question lane never scans a container's designed in_progress",
+    );
   });
 
   it("reads the triage markers with the wire's numeric delivery round", () => {

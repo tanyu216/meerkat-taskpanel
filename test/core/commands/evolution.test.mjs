@@ -327,20 +327,32 @@ describe("core/commands/evolution — update", () => {
         { code: "ACCEPTANCE_LOCKED" },
       );
 
+    // `in_review` and `done` are seeded through the repository: this test is
+    // about the append lock, and a childless container cannot roll up by design
+    // (a real evolution reaches review through its increment's rollup).
+    const seedStatus = async (overrides, path) =>
+      board(({ commands, repos }) => {
+        const created = createEvolution(commands, overrides);
+        repos.reports.insert({
+          taskId: created.id,
+          round: 1,
+          conclusion: "seeded",
+          acceptance: [],
+          evidence: [],
+          isRollup: true,
+          authorKind: "human",
+          authorId: created.reporterId,
+          createdAt: TS,
+        });
+        for (const to of path) repos.tasks.moveCas({ id: created.id, to, now: TS });
+        lockedAppend(commands, created.id);
+      });
+
     // in_review — the delivered card's baseline is frozen for the round.
-    await board(({ commands }) => {
-      const created = createEvolution(commands);
-      commands.deliver({ taskId: created.id, report: report(), actor: AGENT });
-      lockedAppend(commands, created.id);
-    });
+    await seedStatus({}, ["in_review"]);
 
     // done — terminal re-opens only through a rework.
-    await board(({ commands }) => {
-      const created = createEvolution(commands, { acceptanceMode: "off" });
-      commands.deliver({ taskId: created.id, report: report(), actor: AGENT });
-      commands.moveStatus({ id: created.id, to: "done", actor: HUMAN });
-      lockedAppend(commands, created.id);
-    });
+    await seedStatus({ acceptanceMode: "off" }, ["in_progress", "done"]);
 
     // canceled — same lock, same repair.
     await board(({ commands }) => {

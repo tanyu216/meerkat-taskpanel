@@ -30,7 +30,7 @@ import { parseReviewVerdict } from "../domain/workflow.mjs";
 import { coverageOf, unsupportedClaimsOf } from "../domain/acceptance.mjs";
 import { normalizeName } from "../domain/dictionary.mjs";
 import { COMMIT_SHA_PATTERN, evidenceFromJson, evidenceHasCommand } from "../domain/report.mjs";
-import { STATUS, TASK_KIND } from "../domain/enums.mjs";
+import { isContainerKind, STATUS, TASK_KIND } from "../domain/enums.mjs";
 import { assertEpicRollupReady, assertRollupCoverage } from "./rollup.mjs";
 
 /**
@@ -125,7 +125,7 @@ function verdictAuthorIdFor(ctx, task) {
  */
 export function assertDeliveryCommitAnchor(task, report) {
   if (task?.reviewOfId !== null && task?.reviewOfId !== undefined) return true;
-  if (task?.kind === TASK_KIND.EPIC) return true;
+  if (isContainerKind(task?.kind)) return true;
 
   const items = evidenceFromJson(report?.evidence).items;
   const pathAnchors = items
@@ -178,7 +178,7 @@ export function assertDeliveryCommitAnchor(task, report) {
  */
 export function assertDeliveryEvidenceAnchors(task, report) {
   if (task?.reviewOfId !== null && task?.reviewOfId !== undefined) return true;
-  if (task?.kind === TASK_KIND.EPIC) return true;
+  if (isContainerKind(task?.kind)) return true;
   if (cardAcceptanceOf(task?.acceptanceMode) === "off") return true;
 
   const evidence = evidenceFromJson(report?.evidence).items;
@@ -276,10 +276,11 @@ export function assertOriginalDeliverable(ctx, reviewCard, report) {
  */
 export function assertAcceptanceCoverage(ctx, task, options = {}) {
   if (task.reviewOfId !== null && task.reviewOfId !== undefined) return true;
-  // 0033 — an epic's acceptance facts are its children's, not its own
+  // 0033 — a container's acceptance facts are its children's, not its own
   // `acceptance_json` (which stays informational). The container owes a
-  // current-round rollup that covers every child.
-  if (task.kind === TASK_KIND.EPIC) {
+  // current-round rollup that covers every child; an evolution's rollup must
+  // also answer each frozen criterion (ADR 0027).
+  if (isContainerKind(task.kind)) {
     // A `deliver` call passes the report it is about to insert; any other caller
     // reads the current round from the repository.
     if (options.report !== undefined && options.report !== null) {

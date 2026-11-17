@@ -1507,7 +1507,7 @@ export function heartbeat(ctx, input) {
         // corruption, which is about a work card that lost its holder.
         if (isUnownedContainer(existing)) {
           throw new DomainError("INVALID_TRANSITION", {
-            message: `${existing.identifier} is an epic; a container carries no claim — nothing to pulse`,
+            message: `${existing.identifier} is a ${existing.kind}; a container carries no claim — nothing to pulse`,
             details: { taskId: existing.id, status: existing.status, kind: existing.kind },
           });
         }

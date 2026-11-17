@@ -241,9 +241,12 @@ describe("handoffs without a role stay byte-identical", () => {
     // Re-pinned for TP-0137: the role catalog left the prompt, so the handoff
     // opens with the review card instead of an identity line and repeats neither
     // the board rules nor the audit prose the system prompt and skill already own.
+    // Re-pinned for ADR 0027: the child-cards line says "a container's children
+    // (an evolution's increment)" — the old "an epic's children" misreads for
+    // the second container kind.
     assert.equal(
       hash(buildReviewHandoff(REVIEW_INPUT)),
-      "87846570e12a4ec60301ddfa4e50bf1cbce1f3d75653e5379be8ca2fa805a42b",
+      "5a067d93ac4f73951f46df2325557b421ed56e0b83e7992ec850574ab1953c4c",
     );
   });
 });
