@@ -94,6 +94,7 @@ import {
   namedAssignee,
   PRIORITIES,
   priorityFilterValue,
+  resetFilters,
   STATUS_FILTER_KEYS,
   statusFilterValues,
   totalVisible,
@@ -331,12 +332,9 @@ function toggleStatus(key) {
 }
 
 function clearFilters() {
-  board.filters.search = "";
-  writeAssigneeFilter("all");
-  writePriorityFilter("all");
-  writeStatusFilter([]);
-  writeKindFilter("all");
-  board.filters.label = "all";
+  // The state is the store's one reset — the no-results block calls the same
+  // function (TP-0235 round 2), so the two Clear buttons cannot drift.
+  resetFilters();
   // The two search panels are filters too: Clear leaves no typed query behind
   // (and a closed panel would clear it anyway; this is the same state, stated).
   assigneeQuery.value = "";

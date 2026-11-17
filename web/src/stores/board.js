@@ -383,6 +383,24 @@ export function writeKindFilter(value) {
 }
 
 /**
+ * The one reset behind **both** Clear buttons — the bar's (B04) and the
+ * no-results block's (B12). Every field the bar can set goes back to its
+ * resting value here, so a new filter cannot be cleared by one surface and left
+ * standing by the other (TP-0235 round 2: the no-results Clear was the bar's
+ * reset minus Kind, so a board filtered to a kind that matched nothing could
+ * not be cleared). Surfaces add their own effects — the bar clears its two
+ * search panels and raises the toast; this function states only the state.
+ */
+export function resetFilters() {
+  board.filters.search = "";
+  writeAssigneeFilter("all");
+  writePriorityFilter("all");
+  writeStatusFilter([]);
+  writeKindFilter("all");
+  board.filters.label = "all";
+}
+
+/**
  * Does this card pass the Kind condition?
  *
  * The card's own `kind` decides; a row with no kind (or an unknown one) reads as

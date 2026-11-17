@@ -1822,6 +1822,36 @@ describe("web/board — filtered board (visible branches)", () => {
     assert.equal(activeFilterCount.value, 0);
   });
 
+  it("clears every field from one reset, Kind included", async () => {
+    // TP-0235 round 2 — the bar's Clear and the no-results block's Clear are the
+    // same reset. The block's copy omitted Kind, so an only-Kind filter could
+    // not be cleared from the empty board. Both call this one function now.
+    const {
+      board,
+      activeFilterCount,
+      resetFilters,
+      writeAssigneeFilter,
+      writeKindFilter,
+      writePriorityFilter,
+      writeStatusFilter,
+    } = await freshBoard();
+    board.filters.search = "alpha";
+    writeAssigneeFilter("jobs");
+    writePriorityFilter("high");
+    writeStatusFilter(["todo"]);
+    writeKindFilter("epic");
+    board.filters.label = "ops";
+    assert.equal(activeFilterCount.value, 6);
+
+    resetFilters();
+
+    assert.deepEqual(
+      { ...board.filters },
+      { search: "", assignee: "all", priority: "all", status: "all", kind: "all", label: "all" },
+    );
+    assert.equal(activeFilterCount.value, 0);
+  });
+
   it("groups the visible tasks into the seven board columns", async () => {
     const { board, columns } = await freshBoard();
     board.tasks = tasks;

@@ -820,6 +820,10 @@ export function startServer() {
       // wrong page; `q` mirrors the route's `instr` over identifier/title/labels.
       const priority = url.searchParams.get("priority");
       const label = url.searchParams.get("label");
+      // TP-0235 round 2 — `kind=` narrows the stored kind, exactly as
+      // `src/server/routes/tasks.mjs` does; the list's Kind reload is read from
+      // the wire, so the fixture must answer the request it is handed.
+      const kind = url.searchParams.get("kind");
       const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
       const assigneeKind = url.searchParams.get("assignee_kind");
       const matchesQ = (task) =>
@@ -843,6 +847,7 @@ export function startServer() {
           (statuses.length === 0 || statuses.includes(task.status)) &&
           (priority === null || task.priority === priority) &&
           (label === null || (task.labels ?? []).includes(label)) &&
+          (kind === null || task.kind === kind) &&
           matchesQ(task) &&
           matchesAssigneeKind(task),
       );
@@ -1784,6 +1789,49 @@ export async function run() {
       await page.waitForTimeout(150);
       const backOnP1 = await listSnapshot();
       listPagingCheck(backOnP1.rows === 19, `p1's list holds ${backOnP1.rows} rows, expected 19`);
+
+      // TP-0235 round 2 — a Kind press is a **server** read on the list: the
+      // view's watcher used to carry its own filter list without Kind, so
+      // `queryFor()` changed and no GET was issued. The fixture applies `kind=`,
+      // so the new first page is asserted on the wire and the rows are the
+      // narrowed set.
+      await page.click("[data-filter-kind] > summary");
+      await page.waitForTimeout(80);
+      await page.click('[data-filter-kind-option][data-kind-value="evolution"]');
+      await page.waitForTimeout(500);
+      const kindListRead = [...taskListRequests]
+        .reverse()
+        .map((raw) => new URL(raw))
+        .find((url) => url.searchParams.get("kind") === "evolution");
+      const kindRows = await page.evaluate(() =>
+        [...document.querySelectorAll("[data-list-rows] [data-list-row]")].map((row) =>
+          row.getAttribute("data-identifier"),
+        ),
+      );
+      listPagingCheck(kindListRead !== undefined, "a Kind press issued no /api/v1/tasks read");
+      listPagingCheck(
+        kindListRead?.searchParams.get("offset") === "0" && kindListRead?.searchParams.get("project_id") === "p1",
+        `the Kind read is ${kindListRead ? kindListRead.search : "(none)"}, expected p1's first page`,
+      );
+      listPagingCheck(
+        JSON.stringify(kindRows) === JSON.stringify(["TD-EVO"]),
+        `Kind → Evolution left ${kindRows.join(",")} in the list`,
+      );
+
+      // …and the bar Clear is a read too, without the Kind: a Kind-only filter
+      // must not leave the rows narrowed.
+      await page.click("[data-filters] [data-filter-clear]");
+      await page.waitForTimeout(500);
+      const clearedByKind = await listSnapshot();
+      listPagingCheck(clearedByKind.rows === 19, `the bar Clear left ${clearedByKind.rows} rows, expected 19`);
+      const clearListRead = [...taskListRequests]
+        .reverse()
+        .map((raw) => new URL(raw))
+        .find((url) => url.searchParams.get("project_id") === "p1" && url.searchParams.get("limit") === "200");
+      listPagingCheck(
+        clearListRead !== undefined && clearListRead.searchParams.get("kind") === null,
+        "the Clear reload still carried a Kind",
+      );
     } catch (err) {
       listPagingFailures.push(`the paging leg could not run: ${err.message}`);
     }
@@ -4872,6 +4920,39 @@ export async function run() {
     evoCheck(kindCleared.value === "all", `Clear left the Kind value at ${JSON.stringify(kindCleared.value)}`);
     evoCheck(kindCleared.ids.includes("TD-EVO") && kindCleared.ids.includes("TD-1"), "Clear must restore both kinds");
     await page.waitForTimeout(2900); // the Clear toast retires before the later legs read the region
+
+    // ②b — the board's no-results Clear is the **same reset** as the bar's
+    //    (TP-0235 round 2: its own copy omitted Kind, so a board filtered to a
+    //    kind that matched nothing could not be cleared from that block).
+    await page.click("[data-filter-kind] > summary");
+    await page.waitForTimeout(80);
+    await page.click('[data-filter-kind-option][data-kind-value="epic"]');
+    await page.fill("[data-search-input]", "no-such-card-xyz");
+    await page.waitForTimeout(200);
+    const noResults = await page.evaluate(() => ({
+      state: document.querySelector("[data-board-view]")?.getAttribute("data-board-state") ?? null,
+      blockVisible: document.querySelector('[data-empty][data-empty-kind="no-results"]')?.hidden === false,
+    }));
+    evoCheck(
+      noResults.state === "empty" && noResults.blockVisible,
+      `the filtered board did not show the no-results block: ${JSON.stringify(noResults)}`,
+    );
+    await page.click('[data-empty][data-empty-kind="no-results"] [data-i18n="noResults.clear"]');
+    await page.waitForTimeout(250);
+    const noResultsCleared = await kindVisible();
+    evoCheck(
+      noResultsCleared.value === "all",
+      `the no-results Clear left the Kind value at ${JSON.stringify(noResultsCleared.value)}`,
+    );
+    evoCheck(
+      JSON.stringify([...noResultsCleared.ids].sort()) === JSON.stringify([...kindRest.ids].sort()),
+      `the no-results Clear left ${noResultsCleared.ids.length} cards of ${kindRest.ids.length}`,
+    );
+
+    // (The list view's Kind reload is asserted on the wire in the TP-0094
+    // paging leg above, where the app is already in the list view: a view press
+    // here would spend a session-history entry R16's `history.length` check
+    // counts.)
 
     // ③ the drawer: the brief and its progress for an evolution card, hidden
     //    whole for an ordinary one; the Assignee row leaves with the container.
