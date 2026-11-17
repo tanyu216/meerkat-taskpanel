@@ -291,12 +291,12 @@ project, so every row is filled at all times.
 | | |
 |---|---|
 | Root | `section#td-filters[data-filters]` |
-| Controls | `[data-filter-assignee]` (all/me/human/agent + a given name on demand, R13 — the removal path for the name is this control's own `all` row) · `[data-filter-priority]` (all/urgent/high/medium/low/none) · `[data-filter-status]` (all + the seven statuses, R11) · `[data-filter-kind]` (all/task/epic/evolution, TP-0234) · `[data-filter-label]` (all + 16 labels) — **all five are `dropdown` panels, R15 ②** |
+| Controls | `[data-filter-assignee]` (all/me/human/agent + a given name on demand, R13 — the removal path for the name is this control's own `all` row) · `[data-filter-priority]` (all/urgent/high/medium/low/none) · `[data-filter-status]` (all + the seven statuses, R11) · `[data-filter-kind]` (all/epic/evolution/task/review, TP-0234 · TP-0261) · `[data-filter-label]` (all + 16 labels) — **all five are `dropdown` panels, R15 ②** |
 | Assignee selector | `[data-filter-assignee]` on a `<details class="dropdown" data-dismiss-on-outside>`; the chosen value lives on `data-filter-assignee-value`, the trigger states it via `[data-filter-assignee-text]`, and the menu holds `[data-assignee-filter-option]` × 4 (all/me/human/agent) plus at most one given name (R13), `aria-current` on the chosen one. TP-0074 adds `[data-filter-assignee-search]` as the menu's first row: a typed query ranks the actor roster into further rows, while the four fixed rows stay pinned and unfiltered; a given name's copy is `Assignee: <name>` |
 | Priority selector | `[data-filter-priority]` on its own `<details class="dropdown" data-dismiss-on-outside>`; the chosen value lives on `data-filter-priority-value`, the trigger states it via `[data-filter-priority-text]`, and the menu holds `[data-filter-priority-option]` × 6 (all + the five priorities), each with `data-priority-value` and `data-priority` (the dot's own binding), `aria-current` on the chosen one |
 | Label selector | `[data-filter-label]` on a `<details class="dropdown" data-dismiss-on-outside>`; the chosen value lives on `data-filter-label-value`, the trigger states it via `[data-filter-label-summary]`, and the menu holds `[data-filter-label-option]` × 17, each with `data-label-value` and `aria-current` on the chosen one. TP-0074 adds `[data-filter-label-search]` as the menu's first row: a typed query ranks the existing labels, `All` stays pinned, and there is **no** `· new` row — this control filters, it never manages |
 | Status selector | `[data-filter-status]` on its own `<details class="dropdown" data-dismiss-on-outside>`; the chosen set lives on `data-filter-status-value` (`all`, or a comma-joined subset of the seven keys), the trigger states it via `[data-filter-status-summary]` → `[data-filter-status-text]`, and the menu holds `[data-filter-status-option]` × 8, each with `data-status-value` and its own `aria-pressed` (R11) |
-| Kind selector | `[data-filter-kind]` on a `<details class="dropdown" data-dismiss-on-outside>` (TP-0234); the chosen value lives on `data-filter-kind-value` (`all` / `task` / `epic` / `evolution`), the trigger states it via `[data-filter-kind-text]`, and the menu holds `[data-filter-kind-option]` × 4, each with `data-kind-value` and its own `aria-pressed`. Single-select: a card has one kind, and `all` is the unfiltered resting value |
+| Kind selector | `[data-filter-kind]` on a `<details class="dropdown" data-dismiss-on-outside>` (TP-0234); the chosen value lives on `data-filter-kind-value` (`all` / `epic` / `evolution` / `task` / `review`, TP-0261), the trigger states it via `[data-filter-kind-text]`, and the menu holds `[data-filter-kind-option]` × 5, each with `data-kind-value` and its own `aria-pressed`. Single-select: a card has one kind, and `all` is the unfiltered resting value |
 | Actions | `[data-filter-clear]` · `[data-filter-count]` (`aria-live="polite"`) |
 
 **The bar's order is the fields' order: Assignee · Priority · Status · Kind · Label ·
@@ -305,22 +305,17 @@ first-class scalars; Kind follows them as the third scalar (what the card *is*, 
 Label is the list-valued one and follows (R11).
 
 **TP-0234 — Kind is the board's other axis.** `kind` says what a card *is*
-(`task | epic | evolution`), while the columns say where it is; the filter therefore
+(`task | epic | evolution | review`), while the columns say where it is; the filter therefore
 narrows by identity without touching the status axis. `task` is the default word and is a
-real row, so `all` and `task` are not the same value. Review cards are deliberately
-**not** a Kind row: ADR 0014 hides them behind the bar's own review switch, and a second
-control must not become a second way to un-hide them. A card that predates the
+real row, so `all` and `task` are not the same value. A card that predates the
 `data-kind` attribute is read as `task`, so the filter never makes older markup vanish.
 
-**Implementation supplement — the review switch (ADR 0014).** 〔原型无 review 卡；
-这是记录在案的扩展〕 `[data-filter-reviews]` → `[data-filter-reviews-switch]` is an
-implementation-only control. Since a review is a stored kind, the board and list
-hide it by default, and this switch is the one way to show it. It sits between
-the label control and Clear, so the four filters keep the order above; the
-switch is **not** a filter (no `filters` entry, no `activeFilterCount`, Clear
-filters leaves it alone). The count's denominator is the switch-filtered
-reading (`boardTaskTotal` in `web/src/stores/board.js`), so a hidden review
-never inflates “N tasks”.
+**TP-0261 — Kind is the board's only kind dimension.** The domain is the five values in the
+row order `All | Epic | Evolution | Task | Review`, and the resting `All` is what it says: the
+whole reading, **review cards included**. There is no second, hidden control — the ADR 0014
+implementation supplement that used to sit between the Label control and Clear is gone, so the
+bar holds five filters and no switch. `review` is an ordinary row because a review card is an
+ordinary stored kind; the drawer still names it with the `kind.review` badge word.
 
 **The label selector is a dropdown, not a `<select>`** (R3). Its hook name did not move:
 `[data-filter-label]` is still the element the interaction layer reads, but it now reads

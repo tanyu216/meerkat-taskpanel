@@ -233,9 +233,9 @@ export function fixtureApi() {
         ],
       },
     }),
-    // ADR 0014 — the review card that audits TD-1. It is hidden from the board
-    // and list by default (the review switch shows it), and it is what the
-    // drawer's Acceptance tab lists as a review round.
+    // ADR 0014 — the review card that audits TD-1. Since TP-0261 it is an
+    // ordinary board row (the resting All includes it) and one Kind value of
+    // its own; it is what the drawer's Acceptance tab lists as a review round.
     fixture("p1", "done", {
       identifier: "TD-REV",
       title: "Review the onboarding copy",
@@ -1607,8 +1607,9 @@ export async function run() {
 
     // TP-0092 — the board reads a working set: `board=1&limit=500`, the active
     // cards first, then done/canceled by finish time (TD-11 10-05 → TD-12 10-03
-    // → TD-10 09-28). The fixture's p1 is smaller than the page, so every card
-    // loads and the banner stays down.
+    // → TD-REV 10-01 → TD-10 09-28). The fixture's p1 is smaller than the page,
+    // so every card loads and the banner stays down. Since TP-0261 the done
+    // review card TD-REV is an ordinary row, so it is in the done column's order.
     const boardWorkingSet = await page.evaluate(() => {
       const columnIds = (status) =>
         [...document.querySelectorAll(`[data-column][data-status="${status}"] [data-card]`)].map((card) =>
@@ -1639,9 +1640,9 @@ export async function run() {
       ...(boardWorkingSet.firstStatus !== null && !["done", "canceled"].includes(boardWorkingSet.firstStatus)
         ? []
         : [`the first card's status is ${boardWorkingSet.firstStatus}, expected an active one`]),
-      ...(JSON.stringify(boardWorkingSet.done) === JSON.stringify(["TD-12", "TD-10"])
+      ...(JSON.stringify(boardWorkingSet.done) === JSON.stringify(["TD-12", "TD-REV", "TD-10"])
         ? []
-        : [`the done column is [${boardWorkingSet.done.join(", ")}], expected [TD-12, TD-10]`]),
+        : [`the done column is [${boardWorkingSet.done.join(", ")}], expected [TD-12, TD-REV, TD-10]`]),
       ...(JSON.stringify(boardWorkingSet.canceled) === JSON.stringify(["TD-11"])
         ? []
         : [`the canceled column is [${boardWorkingSet.canceled.join(", ")}], expected [TD-11]`]),
@@ -1788,7 +1789,7 @@ export async function run() {
       await waitForList("TD-");
       await page.waitForTimeout(150);
       const backOnP1 = await listSnapshot();
-      listPagingCheck(backOnP1.rows === 19, `p1's list holds ${backOnP1.rows} rows, expected 19`);
+      listPagingCheck(backOnP1.rows === 20, `p1's list holds ${backOnP1.rows} rows, expected 20`);
 
       // TP-0235 round 2 — a Kind press is a **server** read on the list: the
       // view's watcher used to carry its own filter list without Kind, so
@@ -1823,7 +1824,7 @@ export async function run() {
       await page.click("[data-filters] [data-filter-clear]");
       await page.waitForTimeout(500);
       const clearedByKind = await listSnapshot();
-      listPagingCheck(clearedByKind.rows === 19, `the bar Clear left ${clearedByKind.rows} rows, expected 19`);
+      listPagingCheck(clearedByKind.rows === 20, `the bar Clear left ${clearedByKind.rows} rows, expected 20`);
       const clearListRead = [...taskListRequests]
         .reverse()
         .map((raw) => new URL(raw))
@@ -5143,9 +5144,6 @@ export async function run() {
         // TP-0234 — the bar's fifth field, Kind.
         "[data-filter-kind]",
         "[data-filter-label]",
-        // ADR 0014 — implementation-only review switch; it is a bar control,
-        // not a filter, but it belongs to the closed set all the same.
-        "[data-filter-reviews]",
         "[data-filter-clear]",
         "[data-filter-count]",
       ];
@@ -5512,7 +5510,7 @@ export async function run() {
       const bar = document.querySelector("[data-filters]");
       const childHook = (el) => {
         for (const hook of ["data-filter-assignee", "data-filter-priority",
-          "data-filter-status", "data-filter-kind", "data-filter-label", "data-filter-reviews",
+          "data-filter-status", "data-filter-kind", "data-filter-label",
           "data-filter-clear", "data-filter-count"]) {
           if (el.hasAttribute(hook)) return hook;
         }
@@ -5818,7 +5816,7 @@ export async function run() {
     r11Check(restR11.pressedOptions.length === 1 && restR11.pressedOptions[0] === "all", `at rest aria-pressed=${restR11.pressedOptions.join(",")}`);
     r11Check(restR11.statusDismiss === true, "[data-filter-status] must join the light-dismiss membership");
     r11Check(
-      JSON.stringify(restR11.barOrder) === JSON.stringify(["data-filter-assignee", "data-filter-priority", "data-filter-status", "data-filter-kind", "data-filter-label", "data-filter-reviews", "data-filter-clear", "data-filter-count"]),
+      JSON.stringify(restR11.barOrder) === JSON.stringify(["data-filter-assignee", "data-filter-priority", "data-filter-status", "data-filter-kind", "data-filter-label", "data-filter-clear", "data-filter-count"]),
       `bar order ${restR11.barOrder.join(" · ")}`,
     );
     // R13 修订 A1/A2 — the roster items, one name button each, no `x` at all.
@@ -8589,18 +8587,47 @@ export async function run() {
 
       await closeDrawer();
 
-      // ADR 0014 — the board hides the review kind by default and the bar's
-      // switch is the one way to show it. The fixture's TD-REV audits TD-1.
-      const reviewHidden = await page.evaluate(
-        () => document.querySelector('[data-card][data-identifier="TD-REV"]') === null,
+      // TP-0261 — the board no longer hides the review kind: the resting All
+      // renders it, the separate review switch is gone, and Kind=Review is the
+      // one way to isolate it. The fixture's TD-REV audits TD-1.
+      const reviewAtRest = await page.evaluate(() => ({
+        card: document.querySelector('[data-card][data-identifier="TD-REV"]') !== null,
+        switchNodes: document.querySelectorAll(
+          "[data-filter-reviews], [data-filter-reviews-switch]",
+        ).length,
+      }));
+      acceptanceActCheck(
+        reviewAtRest.card,
+        "the resting board must render the review card — All includes review",
       );
-      await page.evaluate(() => document.querySelector("[data-filter-reviews-switch]")?.click());
+      acceptanceActCheck(
+        reviewAtRest.switchNodes === 0,
+        `the review switch is still rendered (${reviewAtRest.switchNodes} nodes)`,
+      );
+
+      // Kind → Review isolates it; the count takes the filtered form.
+      await page.click("[data-filter-kind] > summary");
       await page.waitForTimeout(80);
-      const reviewShown = await page.evaluate(
-        () => document.querySelector('[data-card][data-identifier="TD-REV"]') !== null,
+      await page.click('[data-filter-kind-option][data-kind-value="review"]');
+      await page.waitForTimeout(150);
+      const reviewNarrowed = await page.evaluate(() => ({
+        ids: [...document.querySelectorAll("[data-card]")].map((el) =>
+          el.getAttribute("data-identifier"),
+        ),
+        value: document.querySelector("[data-filter-kind]")?.getAttribute("data-filter-kind-value") ?? null,
+        text: document.querySelector("[data-filter-kind-text]")?.textContent.trim() ?? null,
+      }));
+      acceptanceActCheck(
+        JSON.stringify(reviewNarrowed.ids) === JSON.stringify(["TD-REV"]),
+        `Kind → Review left ${reviewNarrowed.ids.join(",")} on the board, expected TD-REV alone`,
       );
-      // ADR 0014 — the drawer speaks the same discriminant word as the board
-      // and the list: a review card's badge reads Review, never Task.
+      acceptanceActCheck(
+        reviewNarrowed.value === "review" && ["Kind: Review", "类型：Review"].includes(reviewNarrowed.text),
+        `the Kind trigger says ${JSON.stringify(reviewNarrowed.value)} / ${JSON.stringify(reviewNarrowed.text)}`,
+      );
+
+      // The drawer speaks the same discriminant word as the board and the
+      // list: a review card's badge reads Review, never Task.
       await page.evaluate(() => {
         document.querySelector('[data-card][data-identifier="TD-REV"]')?.click();
       });
@@ -8618,14 +8645,24 @@ export async function run() {
         `a review card's kind badge reads ${JSON.stringify(reviewKind.label)}, expected Review`,
       );
       await closeDrawer();
-      await page.evaluate(() => document.querySelector("[data-filter-reviews-switch]")?.click());
+
+      // …and having a row of its own does not merge it into `task`: a Task
+      // filter drops it, and the bar's Clear restores the resting All.
+      await page.click("[data-filter-kind] > summary");
       await page.waitForTimeout(80);
-      const reviewHiddenAgain = await page.evaluate(
-        () => document.querySelector('[data-card][data-identifier="TD-REV"]') === null,
+      await page.click('[data-filter-kind-option][data-kind-value="task"]');
+      await page.waitForTimeout(150);
+      const reviewUnderTask = await page.evaluate(
+        () => document.querySelector('[data-card][data-identifier="TD-REV"]') !== null,
       );
-      acceptanceActCheck(reviewHidden, "a review card is rendered on the board by default");
-      acceptanceActCheck(reviewShown, "the review switch did not show the review card");
-      acceptanceActCheck(reviewHiddenAgain, "the review switch did not hide the review card again");
+      acceptanceActCheck(reviewUnderTask === false, "a Task filter still shows the review card");
+
+      await page.click("[data-filters] [data-filter-clear]");
+      await page.waitForTimeout(150);
+      const reviewRestored = await page.evaluate(
+        () => document.querySelector('[data-card][data-identifier="TD-REV"]') !== null,
+      );
+      acceptanceActCheck(reviewRestored, "Clear did not restore the review card");
 
       // TP-0125 — the cancel confirmation, on both faces the board offers it:
       // a claimed card's move menu, and the drawer's status combo. Dismissing

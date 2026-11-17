@@ -235,8 +235,8 @@ describe("web/review — the Acceptance tab's review rounds", () => {
     assert.deepEqual(reviewRoundsFor(card, undefined), []);
   });
 
-  it("names its section and the switch in both languages", () => {
-    for (const key of ["drawer.acceptance.reviews", "filters.reviews"]) {
+  it("names its section in both languages", () => {
+    for (const key of ["drawer.acceptance.reviews"]) {
       assert.ok(EXTRA.en[key], `en is missing ${key}`);
       assert.ok(EXTRA.zh[key], `zh is missing ${key}`);
     }

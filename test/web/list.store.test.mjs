@@ -81,7 +81,6 @@ beforeEach(() => {
   boardModule.board.filters.status = "all";
   boardModule.board.filters.kind = "all";
   boardModule.board.filters.label = "all";
-  boardModule.board.showReviews = false;
   uiModule.view.value = "list";
 });
 
@@ -406,10 +405,12 @@ describe("web/list — failure isolation", () => {
   });
 });
 
-describe("web/list — ADR 0014 review kind", () => {
-  it("hides review rows by default and shows them with the switch", async () => {
-    const list = await freshList();
-    installFetch({
+describe("web/list — the review kind is an ordinary row", () => {
+  it("renders review rows under the resting All, and Kind=review asks the server for them", async () => {
+    // TP-0261 — one filtering dimension. `All` is what it says: the server's
+    // whole filtered set, review cards included. `review` is one more Kind
+    // value on the wire, not a client-side hiding rule.
+    const calls = installFetch({
       "GET /api/v1/tasks": ok({
         tasks: [
           { id: "td_1", identifier: "P-1", status: "todo", kind: "task" },
@@ -419,21 +420,19 @@ describe("web/list — ADR 0014 review kind", () => {
       }),
     });
 
+    const list = await freshList();
     await list.loadFirst();
     assert.deepEqual(
-      list.visibleListTasks.value.map((task) => task.id),
-      ["td_1"],
-      "a review card is not rendered while the switch is off",
-    );
-    assert.equal(list.list.tasks.length, 2, "the raw page keeps the cursor honest");
-    assert.equal(list.listTotal.value, 1, "the count denominator drops the hidden row");
-
-    boardModule.board.showReviews = true;
-    assert.deepEqual(
-      list.visibleListTasks.value.map((task) => task.id),
+      list.list.tasks.map((task) => task.id),
       ["td_1", "td_2"],
+      "the resting page renders every kind",
     );
-    assert.equal(list.listTotal.value, 2);
+    assert.equal(list.list.total, 2, "the count is the server's total");
+    assert.equal(queryOf(calls.at(-1)).kind, undefined, "All sends no kind");
+
+    boardModule.board.filters.kind = "review";
+    await list.loadFirst();
+    assert.equal(queryOf(calls.at(-1)).kind, "review", "Kind=Review is a server read");
   });
 });
 

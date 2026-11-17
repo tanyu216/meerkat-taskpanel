@@ -204,14 +204,6 @@ export const board = reactive({
   revision: 0,
   connection: "closed",
   filters: { search: "", assignee: "all", priority: "all", status: "all", kind: "all", label: "all" },
-  /**
-   * ADR 0014 — show the cards that audit another card. A review is a stored
-   * kind, but it is the loop's (or a reviewer's) bookkeeping rather than board
-   * work, so the board and list hide it at rest. Deliberately **not** in
-   * `filters`: it changes what the board is, not what is narrowed, so it has no
-   * place in `activeFilterCount` and Clear filters does not reset it.
-   */
-  showReviews: false,
   selectedRef: null,
   drawerState: "closed",
   detail: null,
@@ -357,13 +349,14 @@ export function writePriorityFilter(value) {
 }
 
 /**
- * TP-0234 — the Kind filter's closed value domain, in the control's row order.
+ * TP-0234 / TP-0261 — the Kind filter's closed value domain, in the control's
+ * row order: All | Epic | Evolution | Task | Review.
  *
  * `all` and `task` are two different values: `task` is the default kind and a
- * real row. `review` is deliberately absent — ADR 0014's switch already governs
- * review cards, and a second control must not become a second way to show them.
+ * real row. `review` is an ordinary fifth row since TP-0261 removed ADR 0014's
+ * separate review switch — the resting `all` includes review cards.
  */
-export const KIND_FILTER_VALUES = Object.freeze(["all", "task", "epic", "evolution"]);
+export const KIND_FILTER_VALUES = Object.freeze(["all", "epic", "evolution", "task", "review"]);
 
 /** The Kind control's current value, with anything unknown read as `all`. */
 export function kindFilterValue() {
@@ -404,9 +397,8 @@ export function resetFilters() {
  * Does this card pass the Kind condition?
  *
  * The card's own `kind` decides; a row with no kind (or an unknown one) reads as
- * `task`, so older cards never vanish. A review card is `review`, which no Kind
- * row names: it appears only under `all`, with ADR 0014's switch deciding
- * whether it is visible at all.
+ * `task`, so older cards never vanish. `review` is one of the five values, so
+ * the control can show review cards on their own or alongside every other kind.
  *
  * @param {{kind?: string}} task
  */
@@ -448,29 +440,16 @@ function passesAssignee(task) {
   return actorMatches(assigneeFilterValue(), task?.assignee?.display_name ?? "", task?.assignee?.kind, ME);
 }
 
-/** Is this card the review kind? @param {{kind?: string}} [task] */
-export function isReviewTask(task) {
-  return task?.kind === "review";
-}
-
 /**
- * The cards the board and list may show at all: the whole reading minus the
- * review kind while the switch is off. This is the denominator the filter
- * count's "filtered" form divides by — a visible "3 of 8" must not count cards
- * the reader cannot see.
+ * The cards the board shows: the whole reading narrowed by the bar's conditions.
+ * There is no second, hidden dimension — the Kind control's `all` is the whole
+ * reading, review cards included (TP-0261).
  */
-export const boardTaskTotal = computed(() =>
-  board.showReviews ? board.tasks.length : board.tasks.filter((task) => !isReviewTask(task)).length,
-);
-
 export const visibleTasks = computed(() => {
   const { search, priority, label } = board.filters;
   const needle = search.trim().toLowerCase();
   const byStatus = statusFilterValues();
   return board.tasks.filter((task) => {
-    // ADR 0014 — a review is hidden by default; the switch (FiltersBar) shows
-    // it. `board.tasks` keeps the row for the waiting queue and the drawer.
-    if (!board.showReviews && isReviewTask(task)) return false;
     if (!matchesSearch(task, needle)) return false;
     // One predicate for the board, the activity feed and the waiting queue
     // (`lib/assignee-filter.js`): an **unassigned** card is in neither the human

@@ -31,9 +31,10 @@ export const EXTRA = {
     "access.envManaged": "Managed by TASKD_ALLOW_CIDRS on the host — edit the service environment to change it.",
     "access.cidr.empty": "Every range needs a value before it can be saved.",
     "access.cidr.none": "No ranges — every remote address will be refused.",
-    // ADR 0014 — implementation-only: the prototype has no review cards, so
-    // neither this switch nor the drawer's rounds section exists there.
-    "filters.reviews": "Show reviews",
+    // TP-0261 — the fifth Kind row. Implementation-only: the prototype's Kind
+    // filter predates review cards, so its catalogue stops at the four kinds.
+    // The separate ADR 0014 review switch is gone; `review` is a value here.
+    "filters.kind.review": "Kind: Review",
     "conflict.title": "This task changed elsewhere",
     "conflict.hint": "Your change was not applied. Reload the task to see the current version, then try again.",
     "conflict.reload": "Reload task",
@@ -283,8 +284,9 @@ export const EXTRA = {
     "access.envManaged": "由主机上的 TASKD_ALLOW_CIDRS 管理；请修改服务环境变量。",
     "access.cidr.empty": "每个网段都需要填写内容后才能保存。",
     "access.cidr.none": "列表为空 —— 所有远程地址都将被拒绝。",
-    // ADR 0014 —— 仅供界面：原型没有 review 卡，这个开关与抽屉的评审轮次区都不存在。
-    "filters.reviews": "显示 review 卡",
+    // TP-0261 —— Kind 的第五行；仅供界面：原型的 Kind 过滤器早于 review 卡，
+    // 它的文案止于四种 kind。ADR 0014 的独立 review 开关已删除，`review` 是一个取值。
+    "filters.kind.review": "类型：Review",
     "conflict.title": "此任务已在别处被修改",
     "conflict.hint": "你的修改未生效。请重新载入该任务以获取最新版本，然后再试一次。",
     "conflict.reload": "重新载入任务",

@@ -87,7 +87,6 @@ import {
   ASSIGNEE_STATIC_VALUES,
   assigneeFilterValue,
   board,
-  boardTaskTotal,
   KIND_FILTER_VALUES,
   kindFilterValue,
   labelRoster,
@@ -103,7 +102,7 @@ import {
   writePriorityFilter,
   writeStatusFilter,
 } from "../../stores/board.js";
-import { list, listTotal, visibleListTasks } from "../../stores/list.js";
+import { list } from "../../stores/list.js";
 import { boardArea, filtersOpen, pushToast, view } from "../../stores/ui.js";
 import { t } from "../../i18n/index.js";
 
@@ -118,15 +117,14 @@ const countText = computed(() => {
   // TP-0094 — the list is server-paged: its count is the loaded page against
   // the server's filtered total, whether or not a filter is active. The board
   // keeps its working-set reading (unfiltered: the project's real size;
-  // filtered: how much of the loaded working set matched). ADR 0014 — the board
-  // denominator is what it may show, not the raw reading: a hidden review card
-  // must not make the unfiltered count say "8 tasks" over seven rendered ones.
+  // filtered: how much of the loaded working set matched). TP-0261 — there is
+  // no hidden dimension: the denominator is the whole reading, review included.
   if (view.value === "list") {
     return list.loaded
-      ? t("filters.count.filtered", visibleListTasks.value.length, listTotal.value)
+      ? t("filters.count.filtered", list.tasks.length, list.total)
       : t("filters.count.initial");
   }
-  const total = boardTaskTotal.value;
+  const total = board.tasks.length;
   if (activeFilterCount.value > 0) return t("filters.count.filtered", totalVisible.value, total);
   return total === 1 ? t("filters.count.one") : t("filters.count.many", total);
 });
@@ -220,8 +218,8 @@ function choosePriority(value, event) {
 /* --------------------------------------------------- TP-0234 · the Kind field --
  * The bar's fifth field and the third scalar: Assignee · Priority · Status ·
  * **Kind** · Label (`design/BLOCKS.md` B04). Single-select because a card has
- * exactly one kind, and `all` and `task` are different values. Review is not a
- * row: ADR 0014's switch beside this bar already governs it.
+ * exactly one kind, and `all` and `task` are different values. TP-0261 made
+ * `review` the fifth row and removed the separate review switch beside the bar.
  */
 const kindValue = computed(() => kindFilterValue());
 const kindRows = computed(() =>
@@ -598,28 +596,6 @@ function chooseLabel(value, event) {
         </li>
       </ul>
     </details>
-
-    <!-- ADR 0014 — an implementation-only control: the prototype predates the
-         third kind and has no review work at all. The board/list hide
-         `kind='review'` by default (it is the loop's bookkeeping card), and
-         this switch is the one way to show it. It sits beside the filters but
-         is **not** one: it changes what the board is, so it does not enter
-         `activeFilterCount` and Clear filters leaves it alone. -->
-    <label
-      class="flex shrink-0 cursor-pointer items-center gap-2 text-[12px] text-(--brand-text-2)"
-      data-filter-reviews
-      :data-filter-reviews-value="board.showReviews ? 'true' : 'false'"
-    >
-      <input
-        type="checkbox"
-        class="toggle toggle-sm"
-        data-filter-reviews-switch
-        :checked="board.showReviews"
-        :aria-label="$t('filters.reviews')"
-        @change="board.showReviews = $event.target.checked"
-      />
-      <span data-i18n="filters.reviews">{{ $t("filters.reviews") }}</span>
-    </label>
 
     <button type="button" class="btn btn-ghost btn-sm shrink-0" data-filter-clear :data-i18n="'filters.clear'" @click="clearFilters">
       {{ $t("filters.clear") }}
