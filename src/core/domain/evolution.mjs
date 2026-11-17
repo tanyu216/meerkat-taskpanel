@@ -32,7 +32,7 @@
  */
 
 import { DomainError } from "../../foundation/errors.mjs";
-import { acceptanceKey, normalizeAcceptanceText } from "./acceptance.mjs";
+import { acceptanceKey, mergeReportItems, normalizeAcceptanceText } from "./acceptance.mjs";
 
 /** The most criteria one evolution may freeze. */
 export const EVOLUTION_CRITERIA_MAX = 20;
@@ -189,10 +189,12 @@ export function applyCriterionCommands(evaluation, criteria, pairs) {
  *      failed run in the anchors is not evidence;
  *   3. every criterion is answered exactly once, `met`.
  *
- * Duplicate answers are reported but do not block: the coverage arithmetic
- * already merges a duplicate by its worst status, and a repeated line changes no
- * verdict. `ok` is the rule above the report — every criterion answered `met`
- * with its command, where it has one, run successfully.
+ * Duplicate answers are reported but do not block on their own: the items are
+ * merged by the canonical report merge (`acceptance.mjs#mergeReportItems`), the
+ * same one the coverage arithmetic reads, so the worst status of a repeated
+ * line is the answer and the gate is not line-order dependent. `ok` is the rule
+ * above the report — every criterion answered `met` with its command, where it
+ * has one, run successfully.
  *
  * @param {{criteria?: string[], evaluation?: Record<string, string>, items?: unknown[], evidence?: unknown[]}} input
  * @returns {{
@@ -217,18 +219,19 @@ export function evolutionVerdictGapOf(input = {}) {
     evaluationByKey.set(acceptanceKey(text), value);
   }
 
-  /** @type {Map<string, object>} */
-  const itemByKey = new Map();
+  // The canonical merge: one answer per criterion, the worst status wins.
+  const itemByKey = mergeReportItems(items);
   const duplicateCriteria = [];
+  const seenKeys = new Set();
   for (const item of items) {
     const text = normalizeAcceptanceText(item?.text);
     if (text === "") continue;
     const key = acceptanceKey(text);
-    if (itemByKey.has(key)) {
+    if (seenKeys.has(key)) {
       if (!duplicateCriteria.some((seen) => acceptanceKey(seen) === key)) duplicateCriteria.push(text);
       continue;
     }
-    itemByKey.set(key, item);
+    seenKeys.add(key);
   }
 
   const missingCriteria = [];
@@ -244,7 +247,8 @@ export function evolutionVerdictGapOf(input = {}) {
       missingCriteria.push(criterion);
       continue;
     }
-    const status = typeof item.status === "string" ? item.status : "not_met";
+    // The merge has already coerced an unknown status to `not_met`.
+    const status = item.status;
     if (status === "not_applicable") {
       notApplicableCriteria.push(criterion);
       continue;

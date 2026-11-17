@@ -359,6 +359,39 @@ describe("core/domain/evolution — the verdict gate", () => {
     assert.equal(gap.ok, true);
   });
 
+  it("merges a repeated line by its worst status, in either order", () => {
+    const metThenNa = [
+      ...items(),
+      { text: "tests pass", status: "not_applicable", note: "a later duplicate" },
+    ];
+    let gap = evolutionVerdictGapOf({
+      criteria,
+      evaluation,
+      items: metThenNa,
+      evidence: evidence(),
+    });
+    assert.equal(gap.ok, false);
+    assert.deepEqual(gap.notApplicableCriteria, ["tests pass"]);
+    assert.deepEqual(gap.duplicateCriteria, ["tests pass"]);
+
+    const naThenMet = [
+      { text: "tests pass", status: "not_applicable", note: "the first line" },
+      ...items(),
+    ];
+    gap = evolutionVerdictGapOf({ criteria, evaluation, items: naThenMet, evidence: evidence() });
+    assert.equal(gap.ok, false);
+    assert.deepEqual(gap.notApplicableCriteria, ["tests pass"]);
+
+    const metThenNotMet = [...items(), { text: "tests pass", status: "not_met", note: "a later duplicate" }];
+    gap = evolutionVerdictGapOf({
+      criteria,
+      evaluation,
+      items: metThenNotMet,
+      evidence: evidence(),
+    });
+    assert.deepEqual(gap.unmetCriteria, [{ text: "tests pass", status: "not_met" }]);
+  });
+
   it("refuses a missing criterion and reports a duplicate line", () => {
     const missing = items().slice(0, 1);
     assert.deepEqual(

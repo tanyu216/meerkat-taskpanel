@@ -154,6 +154,59 @@ describe("contract/evolution-gate — a criterion is never not_applicable", () =
   });
 });
 
+describe("contract/evolution-gate — a repeated answer merges by its worst status", () => {
+  // The board reads a report's duplicate lines through one canonical merge
+  // (`domain/acceptance.mjs#mergeReportItems`): the worst status wins, so a
+  // `met` line followed by `not_applicable` answers the criterion
+  // not_applicable. The verdict gate must read the same merge, or the refusal
+  // depends on which line the reviewer happened to write first.
+  it("refuses met followed by not_applicable", async () => {
+    await board(({ commands }) => {
+      const { review } = inReview(commands);
+      const report = synthesisReport();
+      report.acceptance.splice(1, 0, {
+        text: CRITERIA[0],
+        status: "not_applicable",
+        note: "the child that would prove it was cancelled",
+      });
+      const err = refusalOf(commands, review, report);
+      assert.equal(err.code, "ACCEPTANCE_INCOMPLETE");
+      assert.equal(err.details.reason, "evolution_criterion_na");
+      assert.deepEqual(err.details.notApplicable, [CRITERIA[0]]);
+    });
+  });
+
+  it("refuses not_applicable followed by met — the verdict is not line-order dependent", async () => {
+    await board(({ commands }) => {
+      const { review } = inReview(commands);
+      const report = synthesisReport();
+      report.acceptance.splice(0, 0, {
+        text: CRITERIA[0],
+        status: "not_applicable",
+        note: "the child that would prove it was cancelled",
+      });
+      const err = refusalOf(commands, review, report);
+      assert.equal(err.code, "ACCEPTANCE_INCOMPLETE");
+      assert.equal(err.details.reason, "evolution_criterion_na");
+      assert.deepEqual(err.details.notApplicable, [CRITERIA[0]]);
+    });
+  });
+
+  it("still passes when the repeated answer is met both times", async () => {
+    await board(({ commands }) => {
+      const { review } = inReview(commands);
+      const report = synthesisReport();
+      report.acceptance.splice(1, 0, {
+        text: CRITERIA[0],
+        status: "met",
+        note: "evidence[1] — the same run, restated",
+      });
+      commands.deliver({ taskId: review.id, report, actor: AGENT });
+      assert.equal(commands.getTask({ id: review.id }).status, "in_review");
+    });
+  });
+});
+
 describe("contract/evolution-gate — a command criterion needs a successful run", () => {
   it("refuses a command criterion with no command anchor", async () => {
     await board(({ commands }) => {
