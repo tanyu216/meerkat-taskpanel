@@ -1067,6 +1067,28 @@ function reviewAction(task, ref, round, reviewer, gate = null) {
       "If plan.md does not exist, say so and fall back to the description and",
       "acceptance snapshot; absence alone is not a reject.",
       "",
+      // ADR 0027 §6.1 — an evolution's review is a synthesis, not a re-review of
+      // its children. The card states the height, the working directory and the
+      // command/verdict rules, so the reviewer does not have to infer them.
+      ...(task.kind === "evolution"
+        ? [
+            "This is an evolution SYNTHESIS review: judge the frozen criteria at this height.",
+            "Do NOT re-review the children's diffs — read each current child's report and",
+            "verdict, the rollup, and the child evidence they cite.",
+            "A criterion evaluated as `command:<cmd>` is proven only by running that command",
+            "verbatim in the PROJECT directory (not a child's worktree), inside this review",
+            "turn's timeout, and recording {kind:\"command\", cmd, exit_code} plus what you",
+            "observed. A failed or missing run is not evidence.",
+            "A frozen criterion can never be answered not_applicable. APPROVE requires every",
+            "criterion met and every command exit 0.",
+            "A metric is optional observation, never a gate: if a metric command was used,",
+            "write meta.metric / meta.metric_command / meta.metric_round on THIS review card;",
+            "no APPROVE or next round depends on it.",
+            "A REJECT's must-fix items belong to this round (the replan's round_digest); they",
+            "are not appended to the evolution's frozen criteria.",
+            "",
+          ]
+        : []),
       gate === null
         ? "No gate is declared for this project: record `n/a — none declared` and do the"
         : `Declared gate: ${gate}`,
@@ -1541,7 +1563,9 @@ export function planReviewOutcomes(input = {}) {
             // baseline append. Re-reading the verdict here would apply findings
             // that have not been author-checked, so only the pointer item is
             // re-proposed; the board's dedupe makes a completed append a no-op.
-            mustFix: pendingMustFix(original, mustFixPlan("", reviewRef, round)),
+            // An evolution's baseline is its frozen criteria: a must-fix is the
+            // round's, never a new permanent criterion (ADR 0027 §6.2).
+            mustFix: original.kind === "evolution" ? [] : pendingMustFix(original, mustFixPlan("", reviewRef, round)),
             closeReview: true,
           });
         } else {
@@ -1844,7 +1868,25 @@ export function planReviewOutcomes(input = {}) {
       // with no numbered list still leaves a pointer item — silence is the one
       // outcome a rejection may not have.
       const mustFix = pendingMustFix(original, mustFixPlan(mustFixSource, reviewRef, originalRound));
-      if (original.kind === "epic") {
+      if (original.kind === "evolution") {
+        // ADR 0027 §6.2 — an evolution's round is replanned, not reworked: the
+        // must-fix list rides the action for the replan (TP-0232) to fold into
+        // `meta.round_digest`, and is deliberately **not** appended to the
+        // frozen criteria. The rest of the reopen is the task's two-hop.
+        actions.push({
+          type: "reject_evolution",
+          reviewStatus: review.status,
+          reviewRef,
+          originalRef,
+          round: originalRound,
+          reworkRound,
+          findings,
+          mustFix,
+          reviewRejects: writtenRejects,
+          closeReview,
+          ...(reworkHeld ? { held: reworkHeld } : {}),
+        });
+      } else if (original.kind === "epic") {
         actions.push({
           type: "reject_epic",
           reviewStatus: review.status,
@@ -2720,7 +2762,11 @@ export function planWorkflowTick(input = {}) {
       // so only land/move/close remain. It is a different count from a new
       // hold, and both stay on the wire.
       held_recovered: actions.filter((action) => action.held === true).length,
-      rejected: count("reject_task") + count("reject_task_finish") + count("reject_epic"),
+      rejected:
+        count("reject_task") +
+        count("reject_task_finish") +
+        count("reject_epic") +
+        count("reject_evolution"),
       // Dispatch-only: a delta review is also a `create_review` action, but it
       // is not a review dispatch of a newly delivered card.
       dispatched: dispatch.actions.filter((action) => action.type === "create_review").length,

@@ -51,10 +51,12 @@ import { normalizeBlockedReason } from "../domain/blocked-reason.mjs";
 import { CREATABLE_KINDS, STATUS, TASK_KIND } from "../domain/enums.mjs";
 import {
   appendEvolutionCriteria,
+  applyCriterionCommands,
   buildEvolution,
   evolutionCriteriaOf,
   evolutionIsFrozen,
   freezeEvolution,
+  normalizeCriterionCommands,
   withEvolutionAim,
   withEvolutionMaxRounds,
   withEvolutionSliceRounds,
@@ -80,7 +82,12 @@ import { resolveLabels } from "./labels.mjs";
 import { advanceContainerForChild, hasChildStarted, startContainerForChild } from "./rollup.mjs";
 
 /** The create fields that carry an evolution's frozen brief. */
-const EVOLUTION_CREATE_FIELDS = Object.freeze(["aim", "criterion", "maxRounds"]);
+const EVOLUTION_CREATE_FIELDS = Object.freeze([
+  "aim",
+  "criterion",
+  "criterionCommands",
+  "maxRounds",
+]);
 
 /**
  * The evolution brief is the human's decision (ADR 0027, G1). An agent that
@@ -97,12 +104,17 @@ function assertHumanEvolutionDecision(actor, input, { intakeDraft = false } = {}
   const given = EVOLUTION_CREATE_FIELDS.filter((key) => input[key] !== undefined);
   if (given.length === 0) return; // `buildEvolution` then refuses the missing aim
   if (actor.kind === HUMAN_KIND) return;
-  if (intakeDraft && !given.includes("maxRounds")) return;
+  // An intake draft may carry the person's own aim and criteria, never the
+  // safety cap or a command: those are not words a draft can quote, and a
+  // command is frozen by a person or not at all.
+  if (intakeDraft && !given.includes("maxRounds") && !given.includes("criterionCommands")) return;
   throw new DomainError("VALIDATION_FAILED", {
-    message: "an evolution's aim, criteria and safety cap are a human decision",
+    message: "an evolution's aim, criteria, evaluation commands and safety cap are a human decision",
     details: { field: given[0], actorKind: actor.kind, actorId: actor.id },
     hint: {
-      fix: "ask a person to create the card with --aim/--criterion/--max-rounds, or file an intake request",
+      fix:
+        "ask a person to create the card with --aim/--criterion/--criterion-command/--max-rounds, " +
+        "or file an intake request",
     },
   });
 }
@@ -157,7 +169,7 @@ function assertNoEvolutionFields(input) {
   const given = EVOLUTION_CREATE_FIELDS.filter((key) => input[key] !== undefined);
   if (given.length === 0) return;
   throw new DomainError("VALIDATION_FAILED", {
-    message: "aim, criterion and max-rounds belong to an evolution card",
+    message: "aim, criterion, criterion-command and max-rounds belong to an evolution card",
     details: { field: given[0], kind: input.kind ?? TASK_KIND.TASK },
     hint: { fix: "create the card with --kind evolution" },
   });
@@ -377,6 +389,7 @@ export function createTask(ctx, input) {
         const evolution = buildEvolution({
           aim: input.aim,
           criteria: input.criterion ?? [],
+          criterionCommands: input.criterionCommands,
           maxRounds: input.maxRounds,
           // A draft carries no freeze stamp; a direct create is frozen by its
           // author, who must be the person (the agent path above is refused).
@@ -965,6 +978,7 @@ export function updateTask(ctx, input) {
       const wantsEvolution =
         input.aim !== undefined ||
         input.criterion !== undefined ||
+        input.criterionCommands !== undefined ||
         input.sliceRounds !== undefined ||
         input.maxRounds !== undefined ||
         willFreeze;
@@ -972,17 +986,28 @@ export function updateTask(ctx, input) {
         if (current.kind !== TASK_KIND.EVOLUTION) {
           throw new DomainError("VALIDATION_FAILED", {
             message:
-              "--aim, --criterion, --evolution-slice-rounds, --evolution-max-rounds and " +
-              "--evolution-freeze belong to an evolution card",
+              "--aim, --criterion, --criterion-command, --evolution-slice-rounds, " +
+              "--evolution-max-rounds and --evolution-freeze belong to an evolution card",
             details: { field: "kind", taskId: current.id, kind: current.kind },
             hint: { fix: "create the card with --kind evolution" },
           });
         }
-        if ((input.aim !== undefined || input.criterion !== undefined) && actor.kind !== HUMAN_KIND) {
+        if (
+          (input.aim !== undefined ||
+            input.criterion !== undefined ||
+            input.criterionCommands !== undefined) &&
+          actor.kind !== HUMAN_KIND
+        ) {
+          const field =
+            input.aim !== undefined
+              ? "aim"
+              : input.criterion !== undefined
+                ? "criterion"
+                : "criterion_command";
           throw new DomainError("VALIDATION_FAILED", {
-            message: "an evolution's aim and criteria are a human decision",
-            details: { field: input.aim !== undefined ? "aim" : "criterion", actorKind: actor.kind, actorId: actor.id },
-            hint: { fix: "ask a person to change the aim or append a criterion" },
+            message: "an evolution's aim, criteria and evaluation commands are a human decision",
+            details: { field, actorKind: actor.kind, actorId: actor.id },
+            hint: { fix: "ask a person to change the aim, append a criterion or set a command" },
           });
         }
         // The safety cap is the person's escalation decision (§3.4): only a
@@ -996,14 +1021,20 @@ export function updateTask(ctx, input) {
         }
         // A criterion append grows the acceptance baseline, so it reuses the
         // baseline's own lock: once the card is in review or terminal the
-        // criteria are frozen for the round, exactly as `--acceptance` is.
+        // criteria are frozen for the round, exactly as `--acceptance` is. The
+        // evaluation commands ride the same lock: the report a verdict is being
+        // written over must not gain a command after the reviewer read it.
         if (
-          input.criterion !== undefined &&
+          (input.criterion !== undefined || input.criterionCommands !== undefined) &&
           (current.status === STATUS.IN_REVIEW || isTerminalStatus(current.status))
         ) {
           throw new DomainError("ACCEPTANCE_LOCKED", {
             message: `the acceptance baseline is frozen while ${current.identifier} is ${current.status}`,
-            details: { taskId: current.id, status: current.status, field: "criterion" },
+            details: {
+              taskId: current.id,
+              status: current.status,
+              field: input.criterion !== undefined ? "criterion" : "criterion_command",
+            },
             hint: { fix: "rework the card first; the new delivery round re-opens the baseline" },
           });
         }
@@ -1040,6 +1071,18 @@ export function updateTask(ctx, input) {
             acceptanceApplied = true;
           }
         }
+        // The command evaluations are applied after any append, so one update
+        // can add a criterion and give it a command in the same write.
+        if (input.criterionCommands !== undefined) {
+          next = {
+            ...next,
+            evaluation: applyCriterionCommands(
+              next.evaluation ?? {},
+              evolutionCriteriaOf(next),
+              normalizeCriterionCommands(input.criterionCommands),
+            ),
+          };
+        }
         patch.evolution = next;
         evolutionApplied = true;
       }
@@ -1067,6 +1110,7 @@ export function updateTask(ctx, input) {
               "acceptance_drop",
               "aim",
               "criterion",
+              "criterion_commands",
               "slice_rounds",
               "max_rounds",
               "evolution_freeze",

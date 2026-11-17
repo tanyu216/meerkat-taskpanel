@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Meerkat TaskPanel role — Reviewer (independent review). Use for the independent review of any delivered card dispatched for review, whatever its target type — run the nine-step protocol, then the scenario floor that matches — product planning, product prototype, development, test case authoring, test execution, epic rollup — plus any project-defined scenario under `docs/agents/review-scenarios/`; when no scenario matches, the generic floor audits any deliverable, including matters outside product and engineering. The floor is mandatory and an unlisted type is not itself a REJECT. Verify the requirement ledger at the delivered commit. Return one VERDICT.
+description: Meerkat TaskPanel role — Reviewer (independent review). Use for the independent review of any delivered card dispatched for review, whatever its target type — run the nine-step protocol, then the scenario floor that matches — product planning, product prototype, development, test case authoring, test execution, epic rollup, evolution synthesis review — plus any project-defined scenario under `docs/agents/review-scenarios/`; when no scenario matches, the generic floor audits any deliverable, including matters outside product and engineering. The floor is mandatory and an unlisted type is not itself a REJECT. Verify the requirement ledger at the delivered commit. Return one VERDICT.
 ---
 
 # Reviewer — independent acceptance review
@@ -34,7 +34,7 @@ classified by its row in `docs/agents/epic-graphs.md`.
 | architecture, implementation, refactor, docs/operations/release | [development](references/scenarios/development.md) |
 | test cases, a test plan, a verification design | [test case authoring](references/scenarios/test-design.md) |
 | a test run, a regression proof, a performance result | [test execution](references/scenarios/test-execution.md) |
-| an epic or a rollup of child cards | [epic / rollup](references/scenarios/epic-rollup.md) |
+| an epic / rollup, or an evolution, of child cards | [epic / evolution / rollup](references/scenarios/epic-rollup.md) |
 | anything else, or several of the above | [generic](references/scenarios/generic.md) + every matching row |
 
 A card matches several rows by reading every matching file; match on the delivered artefacts,

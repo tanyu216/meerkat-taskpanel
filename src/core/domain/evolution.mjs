@@ -6,7 +6,9 @@
  *   {
  *     aim: "one sentence",
  *     criteria: ["criterion 1", ...],          // 1..20, verbatim
- *     evaluation: { "criterion 1": "review" }, // keyed by the criterion text
+ *     evaluation: { "criterion 1": "review" }, // keyed by the criterion text:
+ *                                             // "review" (the reviewer judges it) or
+ *                                             // "command:<cmd>" (the reviewer runs it)
  *     slice_rounds: 12,                        // [1,12]
  *     max_rounds: 12,                          // [1,64] — the safety cap
  *     frozen_by: "Terry",
@@ -43,12 +45,255 @@ export const EVOLUTION_SLICE_ROUNDS_MAX = 12;
 export const EVOLUTION_MAX_ROUNDS_DEFAULT = 12;
 export const EVOLUTION_MAX_ROUNDS_CAP = 64;
 
-/** The one evaluation form P1 stores; P3 adds `command:<cmd>`. */
+/** The evaluation value that hands a criterion to the independent reviewer. */
 export const EVOLUTION_EVALUATION_REVIEW = "review";
+
+/**
+ * The evaluation value that names the command an evaluator runs (P3).
+ *
+ * The command is stored **verbatim** (trimmed) after the prefix, because the
+ * reviewer runs it as written; it is a frozen human decision, never a value an
+ * agent or the director may substitute.
+ */
+export const EVOLUTION_EVALUATION_COMMAND_PREFIX = "command:";
 
 /** @param {unknown} value */
 function validationFailed(message, details) {
   return new DomainError("VALIDATION_FAILED", { message, details });
+}
+
+/**
+ * The command's match key: NFKC and white-space folded, **case preserved**.
+ *
+ * A command is a shell string, not a criterion: `grep -q A` and `grep -q a`
+ * are different runs, so only spelling differences that do not change what the
+ * shell executes may be folded. The stored text keeps its own spelling; this is
+ * only how an evidence anchor is compared against it.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function normalizeCommandText(value) {
+  if (typeof value !== "string") return "";
+  return value.toWellFormed().normalize("NFKC").replace(/\s+/gu, " ").trim();
+}
+
+/**
+ * The command an evaluation value names, or `null` when it names none.
+ *
+ * `""` is a distinct answer on purpose: an evaluation of `"command:"` with no
+ * command is *a command evaluation with nothing to run*, never a `review`
+ * evaluation. The write side refuses it, but a stored row may predate a writer
+ * fix, so the reader must not silently treat it as review.
+ *
+ * @param {unknown} value
+ * @returns {string|null}
+ */
+export function evolutionCommandOf(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text.startsWith(EVOLUTION_EVALUATION_COMMAND_PREFIX)) return null;
+  return text.slice(EVOLUTION_EVALUATION_COMMAND_PREFIX.length).trim();
+}
+
+/**
+ * Normalise the human's `"<criterion>=<command>"` pairs.
+ *
+ * The first `=` separates; the command keeps everything after it **verbatim**
+ * (only trimmed), because the reviewer runs it as written and a command may
+ * itself contain `=`. The criterion is matched by acceptance key, so the same
+ * criterion cannot carry two commands.
+ *
+ * @param {unknown[]} values
+ * @returns {{criterion: string, command: string}[]}
+ */
+export function normalizeCriterionCommands(values) {
+  if (values === undefined || values === null) return [];
+  if (!Array.isArray(values)) {
+    throw validationFailed('criterion commands must be an array of "<criterion>=<command>"', {
+      field: "criterion_command",
+      received: typeof values,
+    });
+  }
+  /** @type {{criterion: string, command: string}[]} */
+  const out = [];
+  const seen = new Set();
+  for (const value of values) {
+    const raw = typeof value === "string" ? value : "";
+    const at = raw.indexOf("=");
+    if (at < 0) {
+      throw validationFailed('a criterion command is "<criterion>=<command>"', {
+        field: "criterion_command",
+        received: raw,
+      });
+    }
+    const criterion = normalizeAcceptanceText(raw.slice(0, at));
+    const command = raw.slice(at + 1).trim();
+    if (criterion === "" || command === "") {
+      throw validationFailed("a criterion command needs both a criterion and a command", {
+        field: "criterion_command",
+        received: raw,
+      });
+    }
+    const key = acceptanceKey(criterion);
+    if (seen.has(key)) {
+      throw validationFailed("a criterion may name at most one command", {
+        field: "criterion_command",
+        criterion,
+      });
+    }
+    seen.add(key);
+    out.push({ criterion, command });
+  }
+  return out;
+}
+
+/**
+ * Write the command evaluations onto an object whose keys are the frozen
+ * criterion texts.
+ *
+ * A pair naming a criterion the brief does not carry is a caller error: silently
+ * dropping it would let a person believe a criterion is executed when it is not.
+ *
+ * @param {Record<string, string>} evaluation
+ * @param {string[]} criteria
+ * @param {{criterion: string, command: string}[]} pairs
+ * @returns {Record<string, string>}
+ */
+export function applyCriterionCommands(evaluation, criteria, pairs) {
+  const byKey = new Map();
+  for (const text of criteria) byKey.set(acceptanceKey(text), text);
+  const next = { ...evaluation };
+  for (const pair of pairs) {
+    const criterion = byKey.get(acceptanceKey(pair.criterion));
+    if (criterion === undefined) {
+      throw validationFailed("a criterion command names a criterion the brief does not carry", {
+        field: "criterion_command",
+        criterion: pair.criterion,
+      });
+    }
+    next[criterion] = `${EVOLUTION_EVALUATION_COMMAND_PREFIX}${pair.command}`;
+  }
+  return next;
+}
+
+/**
+ * What an evolution's APPROVE is missing, criterion by criterion.
+ *
+ * Three rules the generic acceptance coverage cannot express:
+ *
+ *   1. a frozen criterion is never `not_applicable` — cancelling the child that
+ *      would prove it is not proof;
+ *   2. a `command:<cmd>` criterion is met only by a report **command anchor**
+ *      whose `cmd` is that command (normalised) and whose `exit_code` is 0 — a
+ *      failed run in the anchors is not evidence;
+ *   3. every criterion is answered exactly once, `met`.
+ *
+ * Duplicate answers are reported but do not block: the coverage arithmetic
+ * already merges a duplicate by its worst status, and a repeated line changes no
+ * verdict. `ok` is the rule above the report — every criterion answered `met`
+ * with its command, where it has one, run successfully.
+ *
+ * @param {{criteria?: string[], evaluation?: Record<string, string>, items?: unknown[], evidence?: unknown[]}} input
+ * @returns {{
+ *   ok: boolean,
+ *   criterionCount: number,
+ *   missingCriteria: string[],
+ *   duplicateCriteria: string[],
+ *   notApplicableCriteria: string[],
+ *   unmetCriteria: {text: string, status: string}[],
+ *   missingCommandCriteria: {text: string, command: string}[],
+ *   failedCommandCriteria: {text: string, command: string, exitCodes: unknown[]}[],
+ * }}
+ */
+export function evolutionVerdictGapOf(input = {}) {
+  const criteria = evolutionCriteriaOf({ criteria: input.criteria });
+  const items = Array.isArray(input.items) ? input.items : [];
+  const evidence = Array.isArray(input.evidence) ? input.evidence : [];
+  const evaluation = input.evaluation !== null && typeof input.evaluation === "object" ? input.evaluation : {};
+
+  const evaluationByKey = new Map();
+  for (const [text, value] of Object.entries(evaluation)) {
+    evaluationByKey.set(acceptanceKey(text), value);
+  }
+
+  /** @type {Map<string, object>} */
+  const itemByKey = new Map();
+  const duplicateCriteria = [];
+  for (const item of items) {
+    const text = normalizeAcceptanceText(item?.text);
+    if (text === "") continue;
+    const key = acceptanceKey(text);
+    if (itemByKey.has(key)) {
+      if (!duplicateCriteria.some((seen) => acceptanceKey(seen) === key)) duplicateCriteria.push(text);
+      continue;
+    }
+    itemByKey.set(key, item);
+  }
+
+  const missingCriteria = [];
+  const notApplicableCriteria = [];
+  const unmetCriteria = [];
+  const missingCommandCriteria = [];
+  const failedCommandCriteria = [];
+
+  for (const criterion of criteria) {
+    const key = acceptanceKey(criterion);
+    const item = itemByKey.get(key);
+    if (item === undefined) {
+      missingCriteria.push(criterion);
+      continue;
+    }
+    const status = typeof item.status === "string" ? item.status : "not_met";
+    if (status === "not_applicable") {
+      notApplicableCriteria.push(criterion);
+      continue;
+    }
+    if (status !== "met") {
+      unmetCriteria.push({ text: criterion, status });
+      continue;
+    }
+
+    const value = evaluationByKey.has(key) ? evaluationByKey.get(key) : EVOLUTION_EVALUATION_REVIEW;
+    const command = evolutionCommandOf(value);
+    if (command === null) continue; // a `review` criterion: the verdict is the proof
+    if (command === "") {
+      missingCommandCriteria.push({ text: criterion, command });
+      continue;
+    }
+    const wanted = normalizeCommandText(command);
+    const anchors = evidence.filter(
+      (anchor) =>
+        anchor?.kind === "command" &&
+        typeof anchor.cmd === "string" &&
+        normalizeCommandText(anchor.cmd) === wanted,
+    );
+    if (anchors.length === 0) {
+      missingCommandCriteria.push({ text: criterion, command });
+    } else if (!anchors.some((anchor) => anchor.exit_code === 0)) {
+      failedCommandCriteria.push({
+        text: criterion,
+        command,
+        exitCodes: anchors.map((anchor) => anchor.exit_code ?? null),
+      });
+    }
+  }
+
+  return {
+    ok:
+      missingCriteria.length === 0 &&
+      notApplicableCriteria.length === 0 &&
+      unmetCriteria.length === 0 &&
+      missingCommandCriteria.length === 0 &&
+      failedCommandCriteria.length === 0,
+    criterionCount: criteria.length,
+    missingCriteria,
+    duplicateCriteria,
+    notApplicableCriteria,
+    unmetCriteria,
+    missingCommandCriteria,
+    failedCommandCriteria,
+  };
 }
 
 /**
@@ -132,7 +377,11 @@ export function normalizeBoundedInteger(value, options) {
  * **intake draft**: the brief is a proposal until a person confirms it (ADR
  * 0027 §5.1), and the card cannot leave `backlog` (0010).
  *
- * @param {{aim: unknown, criteria: unknown[], sliceRounds?: unknown, maxRounds?: unknown, frozenBy?: string|null, frozenAt?: string|null}} input
+ * `criterionCommands` is the human's `"<criterion>=<command>"` list: each named
+ * criterion is evaluated by running that command in the project directory, while
+ * every other criterion stays `review` (the independent reviewer's judgement).
+ *
+ * @param {{aim: unknown, criteria: unknown[], criterionCommands?: unknown[], sliceRounds?: unknown, maxRounds?: unknown, frozenBy?: string|null, frozenAt?: string|null}} input
  * @returns {object}
  */
 export function buildEvolution(input) {
@@ -159,10 +408,15 @@ export function buildEvolution(input) {
   /** @type {Record<string, string>} */
   const evaluation = {};
   for (const criterion of criteria) evaluation[criterion] = EVOLUTION_EVALUATION_REVIEW;
+  const withCommands = applyCriterionCommands(
+    evaluation,
+    criteria,
+    normalizeCriterionCommands(input.criterionCommands),
+  );
   const evolution = {
     aim,
     criteria,
-    evaluation,
+    evaluation: withCommands,
     slice_rounds: sliceRounds,
     max_rounds: maxRounds,
   };

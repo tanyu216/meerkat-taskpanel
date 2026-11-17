@@ -144,6 +144,14 @@ The mode is enforced at three layers, so a raw writer cannot bypass it:
   typo is visible before a rework round. Because a person can only close after the
   review, the reviewer is also refused when it tries to APPROVE a delivery the close gate could
   never accept.
+- **An evolution's criteria.** The same code carries the evolution gate (ADR 0027 §6.1): a
+  frozen criterion is never `not_applicable` (`details.reason = "evolution_criterion_na"`), and
+  a criterion evaluated as `command:<cmd>` is met only by a report command anchor with that
+  command (NFKC and white-space folded, case preserved) and `exit_code: 0`
+  (`details.reason = "evolution_evaluation_missing"`). APPROVE requires every criterion `met`;
+  the web mapper renders both reasons as their own sentence. A metric
+  (`meta.metric`/`metric_command`/`metric_round`) is an optional observation on the review card,
+  never a condition of the verdict.
 
 ## Known limits
 
