@@ -1322,6 +1322,60 @@ describe("session pool", () => {
     await pool.stop();
   });
 
+  it("stamps loop_hold_at when a spent replan row parks the evolution no_plan", async (t) => {
+    const f = fixture(t);
+    const calls = join(f.dir, "calls.jsonl");
+    writeFileSync(
+      join(f.dir, "cli.mjs"),
+      [
+        'import { appendFileSync } from "node:fs";',
+        `appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+        'process.stdout.write(JSON.stringify({ ok: true, data: {} }));',
+      ].join("\n"),
+    );
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      replanOutcome: async () => ({ ok: true, settled: false, stale: false, planned: false, status: "todo" }),
+      now: () => Date.parse("2026-11-18T00:00:00.000Z"),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), {
+      id: "replan:E-4:r1",
+      queue_kind: "question",
+      role: "replan",
+      card: "E-4",
+      project: "P",
+      agent: "alice",
+      target_dir: f.app,
+      replan: true,
+      round: 1,
+      dispatch_key: "replan|E-4|r1",
+      question_id: "replan|E-4|r1",
+    });
+    await pool.routeQuestionsNow();
+    const queueFile = join(f.dir, "cards.queue.json");
+    const raw = JSON.parse(readFileSync(queueFile, "utf8"));
+    raw.cards[0].retry_at = null;
+    writeFileSync(queueFile, `${JSON.stringify(raw, null, 2)}\n`);
+    await pool.routeQuestionsNow();
+
+    const recorded = existsSync(calls)
+      ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+      : [];
+    const marker = recorded.find(
+      (argv) => argv.includes("issue") && argv.includes("meta") && argv.includes("E-4"),
+    );
+    assert.ok(marker, `the no_plan marker is written; calls: ${JSON.stringify(recorded)}`);
+    assert.ok(marker.includes("loop_hold_code=no_plan"));
+    assert.ok(
+      marker.includes("loop_hold_at=2026-11-18T00:00:00.000Z"),
+      "the marker carries the hold clock the phase's crash replay compares against",
+    );
+    await pool.stop();
+  });
+
   it("settles a checkpoint row on its decision, and a stale row without a retry", async (t) => {
     const f = fixture(t);
     const fake = fakePool();

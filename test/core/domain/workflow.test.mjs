@@ -2429,8 +2429,34 @@ describe("workflow — the evolution phase", () => {
     assert.deepEqual(types(changed), [], "a new plan is allowed to run");
   });
 
-  it("does not re-raise a card already parked at this round", () => {
-    const result = planWorkflowTick({
+  it("replays the hold move when the marker landed but the move did not", () => {
+    // The crash window: `setMeta` succeeded, the move to `blocked` did not, so
+    // the card is still `todo` with its marker. The replay is the move only —
+    // the same `held: true` recovery planLoopBreakers plans.
+    const stamped = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 13,
+          evolution: brief({ max_rounds: 12 }),
+          meta: {
+            loop_hold_code: "evolution_cap",
+            loop_hold_round: "13",
+            loop_hold_at: "2026-10-19T09:30:00.000Z",
+          },
+          status_changed_at: "2026-10-19T09:00:00.000Z",
+        }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(stamped), ["hold_card"]);
+    assert.equal(stamped.actions[0].held, true, "a crash re-emit retries only the move");
+    assert.equal(stamped.actions[0].code, "evolution_cap", "the stored code is kept");
+    assert.equal(stamped.actions[0].round, 13);
+
+    // A legacy marker carries no hold clock. It is read as un-moved-after-the-
+    // hold, so the same replay runs rather than leaving the card dead in `todo`.
+    const legacy = planWorkflowTick({
       tasks: [
         evolutionCard({
           meta: { loop_hold_code: "no_progress", loop_hold_round: "1" },
@@ -2439,7 +2465,57 @@ describe("workflow — the evolution phase", () => {
       config: CONFIG,
       now: NOW,
     });
-    assert.deepEqual(types(result), []);
+    assert.deepEqual(types(legacy), ["hold_card"]);
+    assert.equal(legacy.actions[0].held, true);
+    assert.equal(legacy.actions[0].code, "no_progress");
+  });
+
+  it("replays a no_child_done hold whose move never landed", () => {
+    // The reconcile-driven hold reads the same marker, so the same crash window
+    // must not leave an in-flight evolution unparked.
+    const result = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          status: "in_progress",
+          meta: {
+            loop_hold_code: "no_progress",
+            loop_hold_round: "1",
+            loop_hold_at: "2026-10-19T09:30:00.000Z",
+          },
+          status_changed_at: "2026-10-19T09:00:00.000Z",
+        }),
+      ],
+      reconcileActions: [
+        { epic: "E-1", status: "in_progress", action: "none", reason: "no_child_done" },
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(result), ["hold_card"]);
+    assert.equal(result.actions[0].held, true, "the marker landed; retry the move");
+    assert.equal(result.actions[0].code, "no_progress");
+  });
+
+  it("does not re-raise a hold a person released after the marker", () => {
+    // A move newer than the hold marker is the person's: the release/epoch
+    // decision belongs to P5, so the phase leaves the card alone.
+    const released = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 13,
+          evolution: brief({ max_rounds: 12 }),
+          meta: {
+            loop_hold_code: "evolution_cap",
+            loop_hold_round: "13",
+            loop_hold_at: "2026-10-19T09:30:00.000Z",
+          },
+          status_changed_at: "2026-10-19T09:35:00.000Z",
+        }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(released), []);
   });
 });
 

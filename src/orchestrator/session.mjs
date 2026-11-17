@@ -2982,9 +2982,11 @@ export function createSessionPool(input = {}) {
    *
    * The marker is written before the move (the same order every hold uses): it
    * is what stops the evolution phase from enqueueing the same round again, and
-   * what tells the person which round stopped. A failed marker write does not
-   * stop the park — the question is the human's, and the phase's own marker
-   * check is a second guard.
+   * what tells the person which round stopped. `loop_hold_at` is the crash
+   * witness: without it the phase cannot tell a marker whose move never landed
+   * (replay the move) from a hold the person released (leave it to them). A
+   * failed marker write does not stop the park — the question is the human's,
+   * and the phase's own marker check is a second guard.
    */
   function holdEvolutionNoPlan(row, reason) {
     const ref = String(row?.card ?? "");
@@ -2997,6 +2999,7 @@ export function createSessionPool(input = {}) {
         "issue", "meta", ref,
         "--meta", "loop_hold_code=no_plan",
         "--meta", `loop_hold_round=${Number.isFinite(round) ? round : 1}`,
+        "--meta", `loop_hold_at=${nowIso(now)}`,
       ],
       { actorKind: SYSTEM_KIND },
     );

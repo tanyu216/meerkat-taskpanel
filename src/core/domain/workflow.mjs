@@ -2620,11 +2620,20 @@ function planEvolutionNoProgress(input = {}) {
     if (card?.kind !== "evolution") continue;
     if (card.status === "blocked" || TERMINAL_STATUSES.has(card.status)) continue;
     const round = roundOf(card);
+    // The same crash witness the evolution phase reads: a marker at this round
+    // with no move after it is a hold whose move never landed (replay it); a
+    // move newer than the marker is the person's release, and P5 owns it.
+    let alreadyHeld = false;
     if (
       nonEmpty(card.meta?.loop_hold_code) === "no_progress" &&
       intOrNull(card.meta?.loop_hold_round) === round
     ) {
-      continue;
+      const heldAt = Date.parse(String(card.meta?.loop_hold_at ?? ""));
+      const changedAt = Date.parse(String(card.status_changed_at ?? ""));
+      const releasedByHuman =
+        Number.isFinite(heldAt) && Number.isFinite(changedAt) && changedAt > heldAt;
+      if (releasedByHuman) continue;
+      alreadyHeld = true;
     }
     actions.push({
       type: "hold_card",
@@ -2635,7 +2644,7 @@ function planEvolutionNoProgress(input = {}) {
       code: "no_progress",
       e_code: "E2",
       blocked_reason: "decision",
-      held: false,
+      held: alreadyHeld,
       close_review: false,
       marker: {
         loop_hold_code: "no_progress",
@@ -2799,8 +2808,12 @@ function evolutionHoldQuestionFor({ ref, code, round, maxRounds }) {
 /**
  * A `hold_card` for an evolution stop, with its marker.
  *
+ * `held: true` is a crash replay: the marker is already on the card and only
+ * the move to `blocked` is retried, exactly as `planLoopBreakers` plans it.
+ *
  * @param {{card: object, ref: string, round: number, code: string,
- *   reviewRef?: string|null, reviewStatus?: string|null, closeReview?: boolean}} input
+ *   held?: boolean, reviewRef?: string|null, reviewStatus?: string|null,
+ *   closeReview?: boolean}} input
  */
 function evolutionHoldAction(input) {
   const { card, ref, round, code } = input;
@@ -2813,7 +2826,7 @@ function evolutionHoldAction(input) {
     code,
     e_code: "E2",
     blocked_reason: "decision",
-    held: false,
+    held: input.held === true,
     close_review: input.closeReview === true,
     marker: {
       loop_hold_code: code,
@@ -2856,11 +2869,24 @@ function planEvolutionPhase(input = {}) {
     if (ref === "") continue;
     const round = roundOf(card);
     const meta = card.meta ?? {};
-    // A card parked at this round is a person's; the loop does not re-raise it.
-    if (
-      nonEmpty(meta.loop_hold_code) !== null &&
-      intOrNull(meta.loop_hold_round) === round
-    ) {
+    // A marker at this exact round means the card was already held here. The
+    // card still being `todo` is either the crash window between the meta write
+    // and the move (replay only the move) or a **human release**. The executor
+    // stamps `loop_hold_at` after the reject's move to `todo`, so a move newer
+    // than that stamp is the person's — the release/epoch case P5 owns, and the
+    // loop leaves it alone. A card not moved after the stamp replays the hold
+    // with `held: true`, the same recovery `planLoopBreakers` plans. A legacy
+    // marker without the stamp was written by an older hold: it has no move
+    // after it either, so it takes the replay path.
+    const heldCode = nonEmpty(meta.loop_hold_code);
+    if (heldCode !== null && intOrNull(meta.loop_hold_round) === round) {
+      const heldAt = Date.parse(String(meta.loop_hold_at ?? ""));
+      const changedAt = Date.parse(String(card.status_changed_at ?? ""));
+      const releasedByHuman =
+        Number.isFinite(heldAt) && Number.isFinite(changedAt) && changedAt > heldAt;
+      if (!releasedByHuman) {
+        actions.push(evolutionHoldAction({ card, ref, round, code: heldCode, held: true }));
+      }
       continue;
     }
     // Safety is a crash fallback here: the reject path already refuses a round
