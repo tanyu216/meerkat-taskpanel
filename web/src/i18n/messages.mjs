@@ -8,7 +8,7 @@
  *      (`extra.mjs`) first, then the frozen prototype catalogue. `i18n/index.js`
  *      binds it to a reactive language ref and nothing else re-implements it.
  *   2. `errorTextKey` is **the one place a failure code becomes words** — from
- *      the code, and from `details` for the one code that covers more than one
+ *      the code, and from `details` for a code that covers more than one
  *      refusal shape (`SHAPE_TEXT_KEYS`).
  *
  * Why a code, and never a message: the `message` half of an error is written for
@@ -48,6 +48,10 @@ export const ERROR_TEXT_KEYS = Object.freeze({
   REVIEW_PENDING: "error.reviewPending",
   REVIEW_REQUIRED: "error.reviewRequired",
   CHILDREN_OPEN: "error.childrenOpen",
+  // ADR 0027 §6.1 — an evolution APPROVE whose frozen criteria are not all met.
+  // The two shapes that have their own sentence answer from `SHAPE_TEXT_KEYS`;
+  // this entry is every other shape (unmet/partial) and a wire with no details.
+  ACCEPTANCE_INCOMPLETE: "error.acceptanceIncomplete",
   // The routing lock and the two states a claim can be refused from.
   not_assignee: "error.notAssignee",
   EXECUTION_ACTIVE: "error.executionActive",
@@ -86,6 +90,11 @@ export const ERROR_TEXT_KEYS = Object.freeze({
  * third is **not** a loop at all: no edge closes a cycle and nothing waits on
  * itself, so the loop's sentence is simply wrong for it.
  *
+ * `ACCEPTANCE_INCOMPLETE` is the other: an evolution APPROVE can be refused for
+ * an N/A criterion (a cancelled child is not proof) or for a command criterion
+ * with no successful run. Both name a repair the generic "does not cover every
+ * criterion" sentence cannot; any other shape keeps that generic sentence.
+ *
  * That shape is already distinct on the wire. `domain/relation.mjs`
  * (`assertBlockEdgeAllowed`) sets `details.chain = "ancestor"` for it, and
  * `test/contract/invariants.test.mjs` asserts the chain reason is
@@ -106,6 +115,18 @@ export const SHAPE_TEXT_KEYS = Object.freeze([
     field: "chain",
     value: "ancestor",
     key: "error.relationAncestor",
+  }),
+  Object.freeze({
+    code: "ACCEPTANCE_INCOMPLETE",
+    field: "reason",
+    value: "evolution_criterion_na",
+    key: "error.evolutionCriterionNa",
+  }),
+  Object.freeze({
+    code: "ACCEPTANCE_INCOMPLETE",
+    field: "reason",
+    value: "evolution_evaluation_missing",
+    key: "error.evolutionEvaluationMissing",
   }),
 ]);
 
