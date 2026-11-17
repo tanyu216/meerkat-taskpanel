@@ -360,4 +360,39 @@ describe("commands/slaSnapshot — the single-card read decides the same negativ
       );
     });
   });
+
+  it("still answers a terminal card the scoped snapshot excludes, so `sla get` keeps its old surface", async () => {
+    await board(({ db, commands }) => {
+      // A canceled card older than the leader lookback, with no bug label and no
+      // review marker: the board's scope drops it, so the single-card read must
+      // union it back in. Before TP-0213 this was decided from the one-card set;
+      // reading the board set must not silently turn `sla get <terminal>` into
+      // "no rows".
+      const card = commands.createTask({
+        projectId: "proj",
+        title: "Canceled defect",
+        actor: WORKER,
+        allowDup: true,
+      });
+      commands.moveStatus({ id: card.id, to: "canceled", actor: HUMAN });
+      stamp(db, card.id, OLD);
+      insertComment(db, {
+        id: "c-canceled-defect",
+        task_id: card.id,
+        kind: "defect",
+        author_kind: "agent",
+        author_id: "linus",
+        created_at: OLD,
+      });
+
+      const one = commands.slaSnapshot({ now: NOW, card: card.identifier });
+      const rows = one.alerts.filter((alert) => alert.sla_row === "defect_card_creation");
+      assert.deepEqual(
+        rows.map((alert) => alert.card_id),
+        [card.identifier],
+        "the target is unioned into the read set when the scope excludes it",
+      );
+      assert.equal(rows[0].evidence.open_predicate, "no_fix_card");
+    });
+  });
 });
