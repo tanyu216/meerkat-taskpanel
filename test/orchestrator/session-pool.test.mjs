@@ -1252,6 +1252,116 @@ describe("session pool", () => {
     await pool.stop();
   });
 
+  it("settles a replan row by the round marker, not the turn's exit", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool();
+    const seen = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      replanOutcome: async (input) => {
+        seen.push(input);
+        return { ok: true, settled: true, stale: false, planned: true, children: 1, status: "todo" };
+      },
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), {
+      id: "replan:E-1:r2",
+      queue_kind: "question",
+      role: "replan",
+      card: "E-1",
+      project: "P",
+      agent: "alice",
+      target_dir: f.app,
+      replan: true,
+      round: 2,
+      dispatch_key: "replan|E-1|r2",
+      question_id: "replan|E-1|r2",
+    });
+    await pool.routeQuestionsNow();
+
+    assert.deepEqual(
+      seen.map((input) => ({ card: input.card, round: input.round })),
+      [{ card: "E-1", round: 2 }],
+      "the probe is asked about the row's card and round",
+    );
+    assert.equal(readCards(f.dir).value.cards[0].status, "done");
+    await pool.stop();
+  });
+
+  it("requeues a replan row while the director planned nothing", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool();
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      replanOutcome: async () => ({ ok: true, settled: false, stale: false, planned: false, status: "todo" }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), {
+      id: "replan:E-2:r1",
+      queue_kind: "question",
+      role: "replan",
+      card: "E-2",
+      project: "P",
+      agent: "alice",
+      target_dir: f.app,
+      replan: true,
+      round: 1,
+      dispatch_key: "replan|E-2|r1",
+      question_id: "replan|E-2|r1",
+    });
+    await pool.routeQuestionsNow();
+
+    const row = readCards(f.dir).value.cards.find((card) => card.id === "replan:E-2:r1");
+    assert.equal(row.status, "pending", "a turn that wrote nothing is retried, not believed");
+    assert.equal(row.attempts, 1);
+    assert.match(row.lastError, /did not settle/);
+    await pool.stop();
+  });
+
+  it("settles a checkpoint row on its decision, and a stale row without a retry", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool();
+    let answer = { ok: true, settled: false, stale: false, decision: null, status: "todo" };
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      checkpointOutcome: async () => answer,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), {
+      id: "checkpoint:E-3:r1",
+      queue_kind: "question",
+      role: "checkpoint",
+      card: "E-3",
+      project: "P",
+      agent: "alice",
+      target_dir: f.app,
+      checkpoint: true,
+      round: 1,
+      dispatch_key: "checkpoint|E-3|r1",
+      question_id: "checkpoint|E-3|r1",
+    });
+    await pool.routeQuestionsNow();
+    let row = readCards(f.dir).value.cards.find((card) => card.id === "checkpoint:E-3:r1");
+    assert.equal(row.status, "pending", "a checkpoint with no decision is unsettled");
+
+    // The card moved past the round: the row is stale, not retried.
+    answer = { ok: true, settled: false, stale: true, decision: null, status: "todo" };
+    const file = join(f.dir, "cards.queue.json");
+    const value = JSON.parse(readFileSync(file, "utf8"));
+    value.cards.find((card) => card.id === "checkpoint:E-3:r1").retry_at = null;
+    writeFileSync(file, JSON.stringify(value), "utf8");
+    await pool.routeQuestionsNow();
+    row = readCards(f.dir).value.cards.find((card) => card.id === "checkpoint:E-3:r1");
+    assert.equal(row.status, "done", "a newer delivery owns the decision");
+    await pool.stop();
+  });
+
   it("ends an intake row after two unsettled turns without parking a card", async (t) => {
     const f = fixture(t);
     const fake = fakePool();

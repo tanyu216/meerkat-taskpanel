@@ -27,6 +27,26 @@ Each card carries:
 - the submitting human as reporter;
 - the request's id in its metadata, so a later pass finds the card again.
 
+## When the description is an evolution
+
+A description that names an **outcome reached over several deliveries**, with acceptance the
+person will judge on the result rather than on one card's diff, is an evolution, not a task
+(ADR 0027). Create one `backlog` evolution card instead of task cards:
+
+- the aim in the human's words (`--aim`), the criteria they state **verbatim** as
+  `--criterion …` entries (kept exactly as stated — they are frozen text);
+- a criterion the report only implies is **derived**: propose it in a `confirm_request`
+  comment, and the frozen list carries only what the person stated;
+- `--meta intake_request=<id>` and `--idem "intake|<id>|0"`;
+- no acceptance mode of your own: the standard create rule resolves it.
+
+The card is a **draft** until a person confirms it: the freeze stamps `frozen_by` / `frozen_at`
+and the move to `todo` is the person's (the intake lane records their `confirm`; you write only
+what they confirmed). A `backlog` evolution is then planned by a replan row, exactly like a
+task card's work — `replan.md` is the program. A single-deliverable description keeps the task
+behavior above: an evolution is for an outcome reached over several deliveries, and one card's
+work is a task.
+
 ## Record the outcome
 
 When the cards exist, record the request as consumed with their identifiers. The

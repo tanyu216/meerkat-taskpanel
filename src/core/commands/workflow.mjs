@@ -115,10 +115,16 @@ export function workflowTick(ctx, input = {}) {
     }),
   );
 
+  // ADR 0027 — an increment's content hash includes the `blocks` structure by
+  // relative index, so the planner reads the whole dependency graph. It is the
+  // same read the cycle guard uses, and it is small: relations, not cards.
+  const blockEdges = ctx.repos.relations.listBlockEdges();
+
   const workflow = planWorkflowTick({
     tasks,
     verdicts,
     reportsByRef,
+    blockEdges,
     reconcileActions: reconcile.actions,
     config: {
       assignee,

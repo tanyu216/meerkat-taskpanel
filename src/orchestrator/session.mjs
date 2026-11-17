@@ -50,7 +50,7 @@ import {
 } from "./interrupts.mjs";
 import { createKindPool } from "./kind-session.mjs";
 import { agentPaths } from "./options.mjs";
-import { drainInFlight, readCardForRedispatch, readIntakeOutcome, readQuestionOutcome, readRedispatchContext, readRouteOutcome, readTriageOutcome, runCli, runCliAsync, settleIntakeExhausted } from "./runtime.mjs";
+import { drainInFlight, readCardForRedispatch, readCheckpointOutcome, readIntakeOutcome, readQuestionOutcome, readRedispatchContext, readReplanOutcome, readRouteOutcome, readTriageOutcome, runCli, runCliAsync, settleIntakeExhausted } from "./runtime.mjs";
 import { createBoardSession } from "./board-session.mjs";
 import { isTurnTimeoutError } from "./turn-errors.mjs";
 import {
@@ -394,6 +394,14 @@ export function createSessionPool(input = {}) {
   // exit code: the decision lane may have created the cards and stopped early.
   const intakeOutcome =
     typeof input.intakeOutcome === "function" ? input.intakeOutcome : null;
+  // ADR 0027 — a replan/checkpoint row is a decision row with its own proof:
+  // the round marker and the increment (or the checkpoint decision), never "the
+  // card is not in_progress". A director turn that writes nothing stays
+  // unsettled and is retried once; the second failure parks the evolution.
+  const replanOutcome =
+    typeof input.replanOutcome === "function" ? input.replanOutcome : null;
+  const checkpointOutcome =
+    typeof input.checkpointOutcome === "function" ? input.checkpointOutcome : null;
   const stateDir = dirname(String(opts.state));
   const reapGraceMs = Number.isFinite(input.reapGraceMs) && input.reapGraceMs >= 0
     ? Number(input.reapGraceMs)
@@ -1773,6 +1781,23 @@ export function createSessionPool(input = {}) {
             else settled.push(row);
             continue;
           }
+          if (row.replan === true || row.checkpoint === true) {
+            // The row is settled by the round's own marker, not by the turn. A
+            // stale row (the card already moved past this round) is done — a
+            // newer delivery owns the decision — and must not be retried.
+            const probe = row.checkpoint === true ? checkpointOutcome : replanOutcome;
+            if (probe === null) {
+              settled.push(row);
+              continue;
+            }
+            const live = await probe({ card: row.card, round: row.round, row });
+            if (live?.ok === true && live.settled !== true && live.stale !== true) {
+              unsettled.push(row);
+            } else {
+              settled.push(row);
+            }
+            continue;
+          }
           if (questionOutcome === null) {
             settled.push(row);
             continue;
@@ -1814,6 +1839,14 @@ export function createSessionPool(input = {}) {
               );
               continue;
             }
+            if (row.replan === true || row.checkpoint === true) {
+              // ADR 0027 §6.3 — an evolution whose decision row failed twice is
+              // parked `no_plan`: the automatic path is spent, and the person
+              // who owns the aim decides. The marker is what keeps the phase
+              // from enqueueing the same row every tick.
+              holdEvolutionNoPlan(row, "the director never settled the decision row");
+              continue;
+            }
             parkCard(
               row.card,
               row.route === true
@@ -1843,9 +1876,16 @@ export function createSessionPool(input = {}) {
       // An intake row whose turn kept crashing has no card to park: adopt what
       // the lane created or record the refusal, then let the row go.
       for (const row of claimed.cards) {
-        if (row.intake !== true) continue;
         if (!(retried.failedIds ?? []).includes(String(row.id))) continue;
-        settleIntakeExhausted(opts, row, log);
+        if (row.intake === true) {
+          settleIntakeExhausted(opts, row, log);
+          continue;
+        }
+        // A replan/checkpoint row whose turn never ran is the same dead end as
+        // one that ran and wrote nothing: the evolution waits for a person.
+        if (row.replan === true || row.checkpoint === true) {
+          holdEvolutionNoPlan(row, outcome?.error ?? "the director turn never ran");
+        }
       }
       log(`session: question turn for ${dir} failed: ${outcome?.error ?? "unknown error"} — retry scheduled`);
       if (/closed|exited|spawn error|timed out/.test(String(outcome?.error ?? ""))) {
@@ -2937,6 +2977,48 @@ export function createSessionPool(input = {}) {
     return { terminal: true };
   }
 
+  /**
+   * Park an evolution whose decision row spent its two attempts, `no_plan`.
+   *
+   * The marker is written before the move (the same order every hold uses): it
+   * is what stops the evolution phase from enqueueing the same round again, and
+   * what tells the person which round stopped. A failed marker write does not
+   * stop the park — the question is the human's, and the phase's own marker
+   * check is a second guard.
+   */
+  function holdEvolutionNoPlan(row, reason) {
+    const ref = String(row?.card ?? "");
+    if (ref === "") return;
+    const round = Number(row?.round ?? row?.delivery_round ?? 1);
+    const marked = runCli(
+      opts,
+      BOARD_ACTOR_ID,
+      [
+        "issue", "meta", ref,
+        "--meta", "loop_hold_code=no_plan",
+        "--meta", `loop_hold_round=${Number.isFinite(round) ? round : 1}`,
+      ],
+      { actorKind: SYSTEM_KIND },
+    );
+    if (!marked.ok) {
+      log(`hold ${ref}: the no_plan marker could not be written (${marked.error})`, { level: "warn" });
+    }
+    const what = row.checkpoint === true ? "checkpoint" : "replan";
+    const body = [
+      `The loop could not get a ${what} for this evolution (${reason}).`,
+      "",
+      "Its decision row ended the automatic path. The evolution's aim and its next increment are a",
+      "person's to decide: repair the director lane or plan by hand, then move this card back to",
+      "`todo` (or `in_progress`), or cancel the evolution.",
+    ].join("\n");
+    holdCard(opts, log, ref, {
+      code: "no_plan",
+      reason,
+      blockedReason: "decision",
+      body,
+    });
+  }
+
   function parkCard(ref, reason, blockedReason = "resource", code = "WORKER_SESSION_UNRESTORABLE") {
     const card = String(ref ?? "");
     if (card === "") return;
@@ -3306,6 +3388,8 @@ export async function runSession(opts, deps = {}) {
     routeOutcome: (input) => readRouteOutcome(opts, input.card, log),
     triageOutcome: (input) => readTriageOutcome(opts, input.card, input.round, log),
     intakeOutcome: (input) => readIntakeOutcome(opts, input.requestId, log),
+    replanOutcome: (input) => readReplanOutcome(opts, input, log),
+    checkpointOutcome: (input) => readCheckpointOutcome(opts, input, log),
   });
   let started;
   try {

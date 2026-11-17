@@ -159,6 +159,42 @@ function deltaVerdict(word) {
   };
 }
 
+/** An evolution card with a frozen brief (ADR 0027). */
+function evolutionCard(overrides = {}) {
+  return card({
+    id: "T-9",
+    identifier: "PROJ-0009",
+    title: "Evolve the product",
+    kind: "evolution",
+    status: "todo",
+    assignee: null,
+    evolution: {
+      aim: "reach the goal",
+      criteria: ["the gate is green", "the docs match"],
+      evaluation: { "the gate is green": "review", "the docs match": "review" },
+      slice_rounds: 12,
+      max_rounds: 12,
+      frozen_by: "Terry",
+      frozen_at: "2026-11-17T00:00:00.000Z",
+    },
+    ...overrides,
+  });
+}
+
+/** One child of the evolution's current increment. */
+function incrementChild(evolution, overrides = {}) {
+  return card({
+    id: "T-10",
+    identifier: "PROJ-0010",
+    title: "Build the increment",
+    status: "done",
+    parent_id: evolution.id,
+    acceptance: ["it works"],
+    meta: { evolution_of: evolution.identifier, plan_round: "1" },
+    ...overrides,
+  });
+}
+
 const resolvingCard = (overrides = {}) => {
   const { meta = {}, ...rest } = overrides;
   return conflictCard({
@@ -217,6 +253,16 @@ async function throughBothHalves(input, overrides = {}) {
       { ok: true }
     ),
     linkFixChild: async (epic, child) => (order.push(`linkFixChild:${epic}:${child}`), { ok: true }),
+    // ADR 0027 — the evolution's two decisions. Detaching is idempotent; the
+    // decision row is keyed by `(card, dispatch_key)` at the queue.
+    detachChildren: async (action) => (
+      order.push(`detachChildren:${action.original_ref}`),
+      { ok: true, removed: 1 }
+    ),
+    dispatchEvolution: async (action) => (
+      order.push(`dispatchEvolution:${action.dispatch_key}`),
+      { ok: true }
+    ),
     move:
       overrides.move ??
       (async (ref, to) => (order.push(`move:${ref}:${to}`), { ok: true })),
@@ -601,6 +647,48 @@ const SCENARIOS = [
     ],
   },
   {
+    name: "replan_evolution (REJECT detaches, moves, enqueues, closes last)",
+    tasks: (() => {
+      const evolution = evolutionCard({ status: "in_review" });
+      return [evolution, incrementChild(evolution), reviewCard(evolution)];
+    })(),
+    verdicts: {
+      "PROJ-0002": {
+        ...verdict("REJECT", "1. the gate is red\n2. the docs disagree"),
+        report: {
+          ...verdict("REJECT", "1. the gate is red\n2. the docs disagree").report,
+          acceptance: [
+            { text: "the gate is green", status: "not_met" },
+            { text: "the docs match", status: "partial" },
+          ],
+        },
+      },
+    },
+    expectedAction: "replan_evolution",
+    expectedOrder: (plan) => {
+      const action = plan.actions[0];
+      return [
+        "detachChildren:PROJ-0009",
+        `setMeta:PROJ-0009:${JSON.stringify({
+          rework_round: "2",
+          round_digest: JSON.stringify(action.digest),
+        })}`,
+        "comment:PROJ-0009:change",
+        "move:PROJ-0009:in_progress",
+        "move:PROJ-0009:todo",
+        "dispatchEvolution:replan|PROJ-0009|r2",
+        "comment:PROJ-0002:note",
+        "move:PROJ-0002:done",
+      ];
+    },
+  },
+  {
+    name: "dispatch_evolution_plan (a round with no plan yet)",
+    tasks: [evolutionCard()],
+    expectedAction: "dispatch_evolution_plan",
+    expectedOrder: ["dispatchEvolution:replan|PROJ-0009|r1"],
+  },
+  {
     name: "hold_card (resolution ladder exhausted)",
     tasks: (() => {
       const original = resolvingCard();
@@ -659,9 +747,49 @@ describe("workflow plan → execution", () => {
       );
       assert.equal(result.failed, 0, `the executor must recognize the action: ${JSON.stringify(result)}`);
       assert.equal(result.executed, 1);
-      assert.deepEqual(order, scenario.expectedOrder, "the executor's write order is the review-card-last protocol");
+      const expected =
+        typeof scenario.expectedOrder === "function"
+          ? scenario.expectedOrder(plan)
+          : scenario.expectedOrder;
+      assert.deepEqual(order, expected, "the executor's write order is the review-card-last protocol");
     });
   }
+
+  it("replays a crashed evolution replan without detaching twice or re-sending the row", async () => {
+    // The first pass died after writing the marker and the comment but before
+    // the two hops (or the enqueue): the planner sees `rework_round` already at
+    // the new round and re-emits the same action with `held`.
+    const evolution = evolutionCard({ status: "in_review", meta: { rework_round: "2" } });
+    const rejected = verdict("REJECT", "1. the gate is red");
+    rejected.report.acceptance = [{ text: "the gate is green", status: "not_met" }];
+    const { plan, order, result } = await throughBothHalves({
+      tasks: [evolution, incrementChild(evolution), reviewCard(evolution)],
+      verdicts: { "PROJ-0002": rejected },
+    });
+    assert.deepEqual(plan.actions.map((action) => action.type), ["replan_evolution"]);
+    assert.equal(plan.actions[0].held, true, "the marker says the writes already landed");
+    assert.deepEqual(order, [
+      "move:PROJ-0009:in_progress",
+      "move:PROJ-0009:todo",
+      "comment:PROJ-0002:note",
+      "move:PROJ-0002:done",
+    ], "no detach, no marker rewrite, no duplicate decision row");
+    assert.equal(result.failed, 0);
+  });
+
+  it("never appends an evolution's must-fix to its permanent acceptance", async () => {
+    const evolution = evolutionCard({ status: "in_review" });
+    const rejected = verdict("REJECT", "1. the gate is red");
+    rejected.report.acceptance = [{ text: "the gate is green", status: "not_met" }];
+    const { appends, comments } = await throughBothHalves({
+      tasks: [evolution, incrementChild(evolution), reviewCard(evolution)],
+      verdicts: { "PROJ-0002": rejected },
+    });
+    assert.deepEqual(appends, [], "the digest carries must-fix; the baseline does not");
+    const change = comments.find((entry) => entry.ref === "PROJ-0009" && entry.kind === "change");
+    assert.ok(change.body.includes("Must fix next round:"), "the round's change comment carries it");
+    assert.ok(change.body.includes("Round digest:"), "and the counts the next review answers");
+  });
 
   it("tells the reviewer which acceptance items the verdict left uncovered", async () => {
     const original = card({ acceptance: ["a", "b"] });
@@ -1186,6 +1314,14 @@ describe("workflow plan → execution", () => {
       ],
       reject_task_finish: ["type", "review_status", "review_ref", "original_ref", "round", "must_fix", "close_review"],
       reopen_review: ["type", "review_status", "review_ref", "original_ref", "round", "retry", "reason", "note"],
+      replan_evolution: [
+        "type", "review_status", "review_ref", "original_ref", "round", "rework_round",
+        "findings", "must_fix", "digest", "decision", "dispatch_key", "project_id",
+        "close_review", "held",
+      ],
+      dispatch_evolution_plan: [
+        "type", "original_ref", "round", "decision", "project_id", "dispatch_key",
+      ],
       close_review: ["type", "review_status", "review_ref", "original_ref", "round", "reason", "close_review"],
       cancel_review: ["type", "review_status", "review_ref", "original_ref", "reason"],
       hold_card: [

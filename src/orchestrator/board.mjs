@@ -28,7 +28,7 @@ import { readDeferralLedger } from "./deferrals.mjs";
 import { requestInterrupt } from "./interrupts.mjs";
 import { readLandingHoldLedger } from "./landing-holds.mjs";
 import { readLedger } from "./ledger.mjs";
-import { readCards, readJsonFile } from "./queue.mjs";
+import { enqueueCard, readCards, readJsonFile } from "./queue.mjs";
 import {
   landingHoldActive,
   landingHoldApplies,
@@ -922,6 +922,73 @@ export async function runWorkflowPass(opts, config, log) {
       }
       const added = invoke(["relation", "add", epicRef, "--type", "parent", "--target", childRef]);
       return added.ok ? { ok: true } : boardRefusal(added);
+    },
+    // ADR 0027 §6.2 — detach the finished increment before the next one is
+    // created. A terminal child keeps its card, report and review; only the
+    // parent edge goes, so the current increment stays ≤ fan-in and the old
+    // work stays readable through `meta.evolution_of`.
+    //
+    // Idempotent by construction: a replayed action finds the edges already
+    // gone. A read failure or a refused removal throws, and the action is
+    // retried next tick — detaching twice is harmless, skipping it is not.
+    detachChildren: (action) => {
+      const ref = String(action.original_ref ?? "");
+      const listed = invoke(["issue", "list", "--parent", ref, "--json", "--limit", "100"]);
+      if (!listed.ok) return boardRefusal(listed);
+      const children = Array.isArray(listed.data?.tasks) ? listed.data.tasks : [];
+      const terminal = new Set(
+        children
+          .filter((child) => child?.status === "done" || child?.status === "canceled")
+          .map((child) => String(child.id ?? ""))
+          .filter((id) => id !== ""),
+      );
+      const edges = invoke(["relation", "list", ref, "--json"]);
+      if (!edges.ok) return boardRefusal(edges);
+      const rows = Array.isArray(edges.data?.children) ? edges.data.children : [];
+      let removed = 0;
+      for (const edge of rows) {
+        if (!terminal.has(String(edge?.target ?? ""))) continue;
+        const gone = invoke(["relation", "remove", ref, String(edge.id)]);
+        if (!gone.ok) return boardRefusal(gone);
+        removed += 1;
+      }
+      return { ok: true, removed };
+    },
+    // The director's decision row for an evolution round. `(card, dispatch_key)`
+    // is the queue's own idempotency key, so a replayed action coalesces onto
+    // the row it already wrote, and `(ref, round)` is never planned twice.
+    dispatchEvolution: (action) => {
+      const stateDir = dirname(String(opts.state));
+      const decision = action.decision === "checkpoint" ? "checkpoint" : "replan";
+      const ref = String(action.original_ref ?? "");
+      const round = Number(action.rework_round ?? action.round ?? 1);
+      const key = String(action.dispatch_key ?? `${decision}|${ref}|r${round}`);
+      const resolved = resolveWakeTarget({
+        project: String(action.project_id ?? ""),
+        projectsJson: opts.projectsJson,
+      });
+      if (resolved?.ok !== true) {
+        return { ok: false, error: resolved?.code ?? `no project directory for ${action.project_id}` };
+      }
+      const queued = enqueueCard(stateDir, {
+        id: `${decision}:${ref}:r${round}`,
+        queue_kind: "question",
+        role: decision,
+        card: ref,
+        project: action.project_id,
+        // Row provenance only; the Director signs every board write as
+        // `Director`, never as the first discovered role the loop scans for.
+        agent: opts.agents?.[0] ?? "agent",
+        target_dir: resolved.dir,
+        replan: decision === "replan",
+        checkpoint: decision === "checkpoint",
+        round,
+        dispatch_key: key,
+        question_id: key,
+      });
+      return queued?.ok === true
+        ? { ok: true, coalesced: queued.coalesced === true }
+        : { ok: false, error: queued?.error ?? "enqueue failed" };
     },
     move: (ref, to, options = {}) => {
       const args = ["issue", "move", ref, to];

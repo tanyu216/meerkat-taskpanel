@@ -41,6 +41,7 @@ describe("director skill: docs only", () => {
       "question.md",
       "route.md",
       "triage.md",
+      "replan.md",
       "escalation.md",
       "rounds.md",
     ]) {
@@ -85,6 +86,9 @@ describe("director skill: SKILL.md", () => {
     assert.match(text, /`question`/);
     assert.match(text, /`route`/);
     assert.match(text, /`triage`/);
+    assert.match(text, /`replan`/);
+    assert.match(text, /`checkpoint`/);
+    assert.match(text, /references\/replan\.md/, "the replan program has its own file");
     assert.match(text, /escalation/i);
     assert.match(text, /note/i);
     assert.match(text, /assign/i);
@@ -142,7 +146,7 @@ describe("director skill: references", () => {
       readdirSync(refsDir)
         .filter((name) => name.endsWith(".md"))
         .sort(),
-      ["decision-policy.md", "escalation.md", "intake.md", "question.md", "rounds.md", "route.md", "triage.md"],
+      ["decision-policy.md", "escalation.md", "intake.md", "question.md", "replan.md", "rounds.md", "route.md", "triage.md"],
     );
   });
 
@@ -313,6 +317,7 @@ describe("director skill: references", () => {
       "question.md",
       "route.md",
       "triage.md",
+      "replan.md",
       "escalation.md",
       "rounds.md",
     ]) {

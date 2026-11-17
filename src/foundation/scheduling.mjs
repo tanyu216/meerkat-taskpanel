@@ -1335,6 +1335,51 @@ export function buildQuestionPrompt(rows, input = {}) {
       );
       return;
     }
+    if (row.replan === true || row.checkpoint === true) {
+      // ADR 0027 §6.2/§6.3 — the evolution's two decision rows. The row is
+      // settled by its marker, so the prompt names the marker the loop reads.
+      const round = Number(row.round ?? row.delivery_round ?? 1);
+      const projectId = String(row.project ?? project);
+      const checkpoint = row.checkpoint === true;
+      lines.push(
+        `${index + 1}) ${row.card} — evolution ${checkpoint ? "checkpoint" : "replan"} (round ${round}):`,
+        `   The evolution card is \`todo\` at round ${round} with no increment planned. Read it:`,
+        `   taskctl issue get ${row.card} --json --include relations --include reports ${flags}`,
+        "   Read the `## Evolution` brief: aim, frozen criteria, slice_rounds, max_rounds. The",
+        "   criteria are a person's and are append-only — propose changes, never make them.",
+        `   The current increment: taskctl issue list --parent ${row.card} --json ${flags}`,
+        `   The previous increments keep meta.evolution_of=${row.card}:`,
+        `   taskctl issue list --project ${projectId} --meta evolution_of=${row.card} --json ${flags}`,
+        `   The last review's verdict and the card's meta.round_digest (counts, eval_digest,`,
+        "   metric, plan_hash, must_fix) are what the next increment answers; every must-fix item",
+        "   and every partial/not_met criterion needs a disposition (covered, declined, escalated).",
+        ...(checkpoint
+          ? [
+              "   Record the checkpoint decision first:",
+              `   taskctl issue meta ${row.card} --if-version <v> --meta 'checkpoint={"round":${round},"decision":"continue","note":"..."}' ${flags}`,
+              "   decision is continue | stop | adjust | escalate. `continue` plans the next slice",
+              "   in this same turn (below); stop/escalate leaves a decision comment for the person.",
+            ]
+          : []),
+        "   Plan the smallest increment that moves at least one unmet criterion — 1..32 child cards:",
+        `   taskctl issue create --project ${projectId} --title "..." --assignee <role>`,
+        `     --target <scope-slug> --acceptance "..." --description "..." --reporter "<evolution reporter>"`,
+        `     --meta evolution_of=${row.card} --meta plan_round=${round}`,
+        `     --idem "evolution|${row.card}|r${round}|<n>" ${flags}`,
+        "   Children are created released (\`todo\`); \`acceptance_mode\` follows the project's",
+        "   create-card rules (default auto). --parent only enters the idempotency key — the",
+        "   parent edge is a relation:",
+        `   taskctl relation add ${row.card} --type parent --target <child> ${flags}`,
+        "   and a dependency is `taskctl relation add <blocker> --type blocks --target <child>`.",
+        "   When the increment exists, record the plan and one decision comment:",
+        `   taskctl issue meta ${row.card} --if-version <v> --meta 'round_plan={"round":${round},"refs":["<refs>"]}' ${flags}`,
+        `   taskctl comment add ${row.card} --kind note --body "decision: <rationale, plan diff, criterion coverage>" ${flags}`,
+        "   Never append must-fix to the card's acceptance, never edit aim/criteria/max_rounds,",
+        "   never move the evolution, and never create placeholder cards.",
+        "",
+      );
+      return;
+    }
     if (row.route === true) {
       const title = row.title ? ` — ${row.title}` : "";
       const since = row.updated_at ? ` (unowned since ${row.updated_at})` : "";

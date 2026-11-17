@@ -48,6 +48,7 @@ import {
   reworkIdemKey,
   roundOf,
 } from "../../../src/core/domain/workflow.mjs";
+import { evolutionPlanHash } from "../../../src/core/domain/evolution.mjs";
 import { reviewIdentityOf } from "../../../src/foundation/review-identity.mjs";
 import { ACCEPTANCE_TRUNCATION_MARKER } from "../../../src/foundation/constants.mjs";
 
@@ -1194,6 +1195,9 @@ describe("planWorkflowTick", () => {
       approved: 1,
       held_recovered: 0,
       held: 0,
+      evolutionPlanned: 0,
+      evolutionReplanned: 0,
+      checkpointed: 0,
       rejected: 0,
       dispatched: 0,
       autoAccepted: 0,
@@ -2271,5 +2275,360 @@ describe("landing resolutions", () => {
       [],
       "a resolution card has no_land and is closed by the landing branch",
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The evolution phase and the replan (ADR 0027 §5, §6.2)
+// ---------------------------------------------------------------------------
+
+describe("workflow — the evolution phase", () => {
+  /** The frozen brief every fixture evolution carries. */
+  const brief = (fields = {}) => ({
+    aim: "reach the goal",
+    criteria: ["the gate is green", "the docs match"],
+    evaluation: { "the gate is green": "review", "the docs match": "review" },
+    slice_rounds: 12,
+    max_rounds: 12,
+    frozen_by: "Terry",
+    frozen_at: "2026-11-17T00:00:00.000Z",
+    ...fields,
+  });
+
+  const evolutionCard = (fields = {}) =>
+    card({
+      id: "id-E-1",
+      identifier: "E-1",
+      title: "Evolve the thing",
+      status: "todo",
+      kind: "evolution",
+      assignee_id: null,
+      assignee: null,
+      evolution: brief(),
+      ...fields,
+    });
+
+  /** One child of the evolution's current increment. */
+  const child = (fields = {}) =>
+    card({
+      id: "id-T-10",
+      identifier: "T-10",
+      status: "done",
+      parent_id: "id-E-1",
+      acceptance: ["it works"],
+      meta: { evolution_of: "E-1", plan_round: "1" },
+      ...fields,
+    });
+
+  const evolutionReview = (round, fields = {}) =>
+    reviewCard({
+      meta: { review_of: "E-1", review_round: round, flow: "B" },
+      ...fields,
+    });
+
+  const rejectVerdict = (acceptance = [], findings = "1. fix the gate") => ({
+    ok: true,
+    verdict: "REJECT",
+    findings,
+    report: { ...REVIEWER_REPORT, acceptance },
+  });
+
+  it("asks for a replan row when a todo evolution has no plan for its round", () => {
+    const result = planWorkflowTick({
+      tasks: [evolutionCard()],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(result), ["dispatch_evolution_plan"]);
+    const action = result.actions[0];
+    assert.equal(action.decision, "replan");
+    assert.equal(action.round, 1);
+    assert.equal(action.dispatchKey, "replan|E-1|r1");
+    assert.equal(action.projectId, "proj");
+    assert.equal(result.summary.evolutionPlanned, 1);
+    assert.equal(result.summary.evolutionReplanned, 0);
+    assert.equal(result.summary.checkpointed, 0);
+  });
+
+  it("checkpoints instead of replanning once a slice is spent", () => {
+    const due = planWorkflowTick({
+      tasks: [evolutionCard({ delivery_round: 2, evolution: brief({ slice_rounds: 1 }) })],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(due), ["dispatch_evolution_plan"]);
+    assert.equal(due.actions[0].decision, "checkpoint");
+    assert.equal(due.actions[0].dispatchKey, "checkpoint|E-1|r2");
+    assert.equal(due.summary.checkpointed, 1);
+
+    const settled = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 2,
+          evolution: brief({ slice_rounds: 1 }),
+          meta: { checkpoint: JSON.stringify({ round: 2, decision: "continue" }) },
+        }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(settled), ["dispatch_evolution_plan"]);
+    assert.equal(settled.actions[0].decision, "replan", "a settled checkpoint advances the baseline");
+  });
+
+  it("holds at the safety cap instead of planning another round", () => {
+    const result = planWorkflowTick({
+      tasks: [evolutionCard({ delivery_round: 13, evolution: brief({ max_rounds: 12 }) })],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(result), ["hold_card"]);
+    assert.equal(result.actions[0].code, "evolution_cap");
+    assert.equal(result.actions[0].round, 13);
+    assert.equal(result.summary.evolutionPlanned, 0);
+  });
+
+  it("holds when the planned increment repeats the plan the last round rejected", () => {
+    const hash = evolutionPlanHash([child()]);
+    const parked = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 2,
+          meta: {
+            round_plan: JSON.stringify({ round: 2, refs: ["T-10"] }),
+            round_digest: JSON.stringify({ round: 1, plan_hash: hash, eval_digest: "abc", metric: null }),
+          },
+        }),
+        child({ status: "todo", meta: { evolution_of: "E-1", plan_round: "2" } }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(parked), ["hold_card"]);
+    assert.equal(parked.actions[0].code, "no_progress");
+    assert.equal(parked.actions[0].round, 2);
+
+    const changed = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 2,
+          meta: {
+            round_plan: JSON.stringify({ round: 2, refs: ["T-10"] }),
+            round_digest: JSON.stringify({ round: 1, plan_hash: hash, eval_digest: "abc", metric: null }),
+          },
+        }),
+        child({
+          status: "todo",
+          title: "a different increment",
+          meta: { evolution_of: "E-1", plan_round: "2" },
+        }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(changed), [], "a new plan is allowed to run");
+  });
+
+  it("does not re-raise a card already parked at this round", () => {
+    const result = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          meta: { loop_hold_code: "no_progress", loop_hold_round: "1" },
+        }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(result), []);
+  });
+});
+
+describe("workflow — an evolution REJECT is a replan", () => {
+  const brief = {
+    aim: "reach the goal",
+    criteria: ["the gate is green", "the docs match"],
+    evaluation: { "the gate is green": "review", "the docs match": "review" },
+    slice_rounds: 12,
+    max_rounds: 12,
+    frozen_by: "Terry",
+    frozen_at: "2026-11-17T00:00:00.000Z",
+  };
+  const evolutionCard = (fields = {}) =>
+    card({
+      id: "id-E-1",
+      identifier: "E-1",
+      title: "Evolve the thing",
+      status: "in_review",
+      kind: "evolution",
+      assignee_id: null,
+      assignee: null,
+      evolution: brief,
+      ...fields,
+    });
+  const child = (fields = {}) =>
+    card({
+      id: "id-T-10",
+      identifier: "T-10",
+      status: "done",
+      parent_id: "id-E-1",
+      acceptance: ["it works"],
+      meta: { evolution_of: "E-1" },
+      ...fields,
+    });
+  const review = (round) =>
+    reviewCard({ meta: { review_of: "E-1", review_round: round, flow: "B" } });
+  const reject = (acceptance, findings = "1. the gate is red\n2. the docs disagree") => ({
+    ok: true,
+    verdict: "REJECT",
+    findings,
+    report: { ...REVIEWER_REPORT, acceptance },
+  });
+
+  it("plans replan_evolution, with a content plan hash and a bounded must-fix list", () => {
+    const result = planWorkflowTick({
+      tasks: [evolutionCard(), child(), review(1)],
+      verdicts: {
+        "T-2": reject([
+          { text: "the gate is green", status: "not_met" },
+          { text: "the docs match", status: "partial" },
+        ]),
+      },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(result), ["replan_evolution"]);
+    const action = result.actions[0];
+    assert.equal(action.round, 1);
+    assert.equal(action.reworkRound, 2);
+    assert.equal(action.decision, "replan");
+    assert.equal(action.dispatchKey, "replan|E-1|r2");
+    assert.deepEqual(action.digest.refs, ["T-10"]);
+    assert.equal(action.digest.met, 0);
+    assert.equal(action.digest.partial, 1);
+    assert.equal(action.digest.not_met, 1);
+    assert.equal(typeof action.digest.plan_hash, "string");
+    assert.equal(action.digest.plan_hash, evolutionPlanHash([child()]));
+    assert.deepEqual(action.mustFix, ["the gate is red", "the docs disagree"]);
+    assert.equal(result.summary.evolutionReplanned, 1);
+    assert.equal(result.summary.held, 0);
+  });
+
+  it("bounds the digest's must-fix list to eight items", () => {
+    const findings = Array.from({ length: 12 }, (_, i) => `${i + 1}. item ${i}`).join("\n");
+    const result = planWorkflowTick({
+      tasks: [evolutionCard(), child(), review(1)],
+      verdicts: { "T-2": reject([], findings) },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.equal(result.actions[0].digest.must_fix.length, 8);
+  });
+
+  it("keeps replanning past the four-round rework cap, and stops at max_rounds", () => {
+    const fifth = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 5,
+          meta: { review_rejects: "4" },
+        }),
+        child({ meta: { evolution_of: "E-1", plan_round: "5" } }),
+        review(5),
+      ],
+      verdicts: { "T-2": reject([{ text: "the gate is green", status: "not_met" }]) },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(fifth), ["replan_evolution"], "the per-card cap of four does not apply");
+
+    const capped = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 12,
+          evolution: { ...brief, max_rounds: 12 },
+        }),
+        child({ meta: { evolution_of: "E-1", plan_round: "12" } }),
+        review(12),
+      ],
+      verdicts: { "T-2": reject([{ text: "the gate is green", status: "not_met" }]) },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(capped), ["hold_card"]);
+    assert.equal(capped.actions[0].code, "evolution_cap");
+  });
+
+  it("holds no_progress when the same plan is rejected with the same evaluation", () => {
+    const hash = evolutionPlanHash([child()]);
+    const acceptance = [
+      { text: "the gate is green", status: "not_met" },
+      { text: "the docs match", status: "met" },
+    ];
+    const first = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 2,
+          meta: { round_digest: JSON.stringify({ round: 1, plan_hash: hash }) },
+        }),
+        child({ meta: { evolution_of: "E-1", plan_round: "2" } }),
+        review(2),
+      ],
+      verdicts: { "T-2": reject(acceptance) },
+      config: CONFIG,
+      now: NOW,
+    });
+    // The first pass has no evaluation digest to compare against — it replans
+    // and records the digest.
+    assert.deepEqual(types(first), ["replan_evolution"]);
+
+    const digest = first.actions[0].digest;
+    const second = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 3,
+          meta: { round_digest: JSON.stringify(digest) },
+        }),
+        child({ meta: { evolution_of: "E-1", plan_round: "3" } }),
+        review(3),
+      ],
+      verdicts: { "T-2": reject(acceptance) },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(second), ["hold_card"]);
+    assert.equal(second.actions[0].code, "no_progress");
+  });
+
+  it("chooses the checkpoint row when the new round crosses a slice", () => {
+    const result = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 2,
+          evolution: { ...brief, slice_rounds: 1 },
+        }),
+        child({ meta: { evolution_of: "E-1", plan_round: "2" } }),
+        review(2),
+      ],
+      verdicts: { "T-2": reject([{ text: "the gate is green", status: "not_met" }]) },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(result), ["replan_evolution"]);
+    assert.equal(result.actions[0].decision, "checkpoint");
+    assert.equal(result.actions[0].dispatchKey, "checkpoint|E-1|r3");
+    assert.equal(result.summary.checkpointed, 1);
+  });
+
+  it("never plans a hold for the rework cap on an evolution", () => {
+    const result = planWorkflowTick({
+      tasks: [
+        evolutionCard({ meta: { review_rejects: "8", loop_hold_round: "0" } }),
+        child(),
+        review(1),
+      ],
+      verdicts: { "T-2": reject([{ text: "the gate is green", status: "not_met" }]) },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(result), ["replan_evolution"]);
   });
 });

@@ -689,6 +689,13 @@ export async function runWorkflowTick(deps) {
     createCard = null,
     assignCard = null,
     linkFixChild = null,
+    // ADR 0027 — the evolution's two decisions. `detachChildren` removes the
+    // finished increment's parent edges (idempotent: nothing to detach is not a
+    // failure); `dispatchEvolution` writes the director's decision row for the
+    // round. Both are board-side because they read the relation graph and the
+    // loop's queue.
+    detachChildren = null,
+    dispatchEvolution = null,
     move = null,
     comment = null,
     setMeta = null,
@@ -1093,6 +1100,67 @@ export async function runWorkflowTick(deps) {
           await appendMustFix(action);
           await step(move, "move", action.original_ref, "todo");
           await closeReviewCard(action, `Loop closed this review card after completing the rework move.`);
+          break;
+
+        // ADR 0027 §6.2 — a rejected evolution is **replanned**, not reworked.
+        //
+        // The order is the crash-safe one, and each step is idempotent on its
+        // own: detach the finished increment (nothing to detach is fine), write
+        // the round marker + digest, post the rejection, two-hop the card (the
+        // move that bumps the round), enqueue the director's decision row, and
+        // close the review card **last**. No placeholder card is created: the
+        // director plans the increment and the evolution phase re-enqueues a
+        // lost row, so a crash between the hops recovers without a duplicate.
+        //
+        // `held` means the writes before the hops already landed (the planner
+        // read `meta.rework_round === reworkRound`): replay only the moves and
+        // the close. The decision row is not re-sent on a replay — a late
+        // director must not see the same round twice — and the phase enqueues it
+        // if the crash landed before the enqueue.
+        case "replan_evolution": {
+          const ref = action.original_ref;
+          const reworkRound = Number(action.rework_round);
+          const digest = action.digest ?? {};
+          const mustFix = Array.isArray(action.must_fix) ? action.must_fix : [];
+          const body = [
+            `VERDICT: REJECT (review ${action.review_ref}, round ${action.round}).`,
+            "",
+            action.findings === "" ? "(the reviewer recorded no findings)" : action.findings,
+            "",
+            `The current increment is detached; round ${reworkRound} is planned from the round digest.`,
+            ...(mustFix.length === 0
+              ? []
+              : ["", "Must fix next round:", ...mustFix.map((item) => `- ${item}`)]),
+            "",
+            `Round digest: ${digest.met ?? 0} met, ${digest.partial ?? 0} partial, ` +
+              `${digest.not_met ?? 0} not met; plan ${digest.plan_hash ?? "unknown"}.`,
+          ].join("\n");
+          if (action.held !== true) {
+            await step(detachChildren, "detach_children", action);
+            await step(setMeta, "setMeta", ref, {
+              rework_round: String(reworkRound),
+              round_digest: JSON.stringify(digest),
+            });
+            await step(comment, "comment", ref, { kind: "change", body });
+          }
+          await step(move, "move", ref, "in_progress");
+          await step(move, "move", ref, "todo");
+          if (action.held !== true) {
+            await step(dispatchEvolution, "dispatch_evolution", action);
+          }
+          await closeReviewCard(
+            action,
+            `Loop closed this review card after sending ${ref} to the round ${reworkRound} ` +
+              `${action.decision === "checkpoint" ? "checkpoint" : "replan"}.`,
+          );
+          break;
+        }
+
+        // The evolution phase's row for a round with no plan yet: a replan (or
+        // a checkpoint when the slice is spent). The row is a decision row, not
+        // a handoff; its settlement is `readReplanOutcome`/`readCheckpointOutcome`.
+        case "dispatch_evolution_plan":
+          await step(dispatchEvolution, "dispatch_evolution", action);
           break;
 
         case "reopen_review": {
@@ -1553,6 +1621,11 @@ function describeWorkflowAction(action) {
       return `${action.type} ${action.original_ref} (round ${action.round})`;
     case "reject_task_finish":
       return `finish the rework move for ${action.original_ref}`;
+    case "replan_evolution":
+      return `replan ${action.original_ref} (round ${action.round} → ${action.rework_round}, ` +
+        `${action.decision ?? "replan"}${action.held === true ? ", replay" : ""})`;
+    case "dispatch_evolution_plan":
+      return `dispatch the ${action.decision ?? "replan"} row for ${action.original_ref} (round ${action.round})`;
     case "reopen_review":
       return `reopen review ${action.review_ref} for attempt ${action.retry} (${action.reason})`;
     case "close_review":
