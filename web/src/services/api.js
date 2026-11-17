@@ -164,6 +164,9 @@ export const api = {
   // 0007 — the create surface submits a description, not a card. The request is
   // read back by id when its terminal event arrives.
   createIntake: (body) => post("/intake", body),
+  // TP-0235 — the evolution face is the one create the human completes: the
+  // frozen brief rides the same route the CLI's `issue create` uses.
+  createTask: (body) => post("/tasks", body),
   intake: (id) => get(`/intake/${encodeURIComponent(id)}`),
   patchTask: (ref, body) => patch(`/tasks/${encodeURIComponent(ref)}`, body),
   moveTask: (ref, body) => post(`/tasks/${encodeURIComponent(ref)}/move`, body),

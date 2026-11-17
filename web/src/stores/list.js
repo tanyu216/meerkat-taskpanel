@@ -34,6 +34,7 @@ import {
   assigneeFilterValue,
   board,
   isReviewTask,
+  kindFilterValue,
   ME,
   statusFilterValues,
 } from "./board.js";
@@ -126,12 +127,39 @@ export function queryFor() {
   const statuses = serverStatuses();
   if (statuses.length > 0) query.status = statuses;
 
+  // TP-0234 — the Kind condition is the same value the board's client-side
+  // predicate reads; `/api/v1/tasks?kind=` filters the stored kind, so the two
+  // views narrow to the same cards.
+  const kind = kindFilterValue();
+  if (kind !== "all") query.kind = kind;
+
   const assignee = assigneeFilterValue();
   if (assignee === "me") query.assignee = ME;
   else if (assignee === "human" || assignee === "agent") query.assignee_kind = assignee;
   else if (assignee !== "all") query.assignee = assignee;
 
   return query;
+}
+
+/**
+ * The list's reload key: the project and every filter `queryFor()` turns into a
+ * request, as one comparable value. The list view watches **this**, so a server
+ * filter is covered by adding it to `queryFor()` — the watcher no longer keeps a
+ * second, hand-written list of filter names (TP-0235 round 2: `kind` reached the
+ * query but not the watcher, so a Kind press issued no read and left the old
+ * page on screen).
+ *
+ * Two exclusions, both deliberate:
+ *   * the search — it has its own 250 ms reload (`scheduleSearchLoad`), and an
+ *     immediate reload per keystroke would defeat the debounce;
+ *   * `priority: "none"` — a display band `loadFirst()` short-circuits to an
+ *     empty page, so it changes the read while carrying no query value.
+ *
+ * @returns {string}
+ */
+export function filterReloadKey() {
+  const { q, ...filters } = queryFor();
+  return JSON.stringify([board.currentProjectId ?? null, filters, board.filters.priority === "none"]);
 }
 
 /** Which read owns the store; a newer read (or a reset) invalidates an older one. */
