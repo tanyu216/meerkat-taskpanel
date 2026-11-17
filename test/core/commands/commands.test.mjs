@@ -152,7 +152,7 @@ describe("commands/relations", () => {
     });
   };
 
-  it("adds a parent edge, checking the epic rule first", async () => {
+  it("adds a parent edge, checking the container rule first", async () => {
     await board(({ db, commands }) => {
       const epic = commands.createTask({ projectId: "proj", title: "Epic", kind: "epic", actor: AGENT });
       const child = commands.createTask({ projectId: "proj", title: "Child", actor: AGENT });
@@ -162,7 +162,7 @@ describe("commands/relations", () => {
         () => commands.addRelation({ type: "parent", source: plain.id, target: child.id, actor: AGENT }),
         (err) => {
           assert.equal(err.code, "VALIDATION_FAILED");
-          assert.match(err.message, /only an epic can be a parent/);
+          assert.match(err.message, /only a container \(epic or evolution\) can be a parent/);
           return true;
         },
       );

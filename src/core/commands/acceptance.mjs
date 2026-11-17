@@ -702,7 +702,11 @@ function refusalOf(guard) {
  * @param {string} to
  */
 export function assertChildrenTerminal(ctx, task, to) {
-  if (to !== STATUS.IN_REVIEW && to !== STATUS.DONE) return true;
+  // ADR 0027 — cancelling is not achievement, and it does not cascade: an
+  // evolution with a non-terminal child refuses `canceled` until a person
+  // disposes of the children. Every other kind keeps today's cancel semantics.
+  const cancelGuard = to === STATUS.CANCELED && task.kind === TASK_KIND.EVOLUTION;
+  if (to !== STATUS.IN_REVIEW && to !== STATUS.DONE && !cancelGuard) return true;
   const children = ctx.repos.relations
     .listChildren(task.id)
     .map((edge) => ctx.repos.tasks.get(edge.target))
@@ -722,7 +726,11 @@ export function assertChildrenTerminal(ctx, task, to) {
       to,
       blocking: open.map((child) => ({ identifier: child.identifier, status: child.status })),
     },
-    hint: { fix: "finish (done) or cancel each child before closing the container" },
+    hint: {
+      fix: cancelGuard
+        ? "finish (done) or cancel each child, then cancel the evolution"
+        : "finish (done) or cancel each child before closing the container",
+    },
   });
 }
 

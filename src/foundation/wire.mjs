@@ -116,10 +116,19 @@ export function taskToWire(task, options = {}) {
   out.meta = task.meta ?? {};
   const identity = reviewIdentityOf(task);
   // The readable word for what a card is *for*. ADR 0014 made `review` a stored
-  // kind; `role` stays the external discriminant, so a review still reports
-  // `review` even when a caller hands over a legacy row that carries only the
-  // meta mirror. `?kind=` now filters on the stored kind.
-  out.role = task.kind === "review" || identity.isReview ? "review" : task.kind === "epic" ? "epic" : "task";
+  // kind; ADR 0027 adds `evolution`. `role` stays the external discriminant, so
+  // a review still reports `review` even when a caller hands over a legacy row
+  // that carries only the meta mirror. `?kind=` now filters on the stored kind.
+  out.role =
+    task.kind === "review" || identity.isReview
+      ? "review"
+      : task.kind === "epic" || task.kind === "evolution"
+        ? task.kind
+        : "task";
+  // ADR 0027 — the evolution brief. Every card carries the field so a reader
+  // never has to branch on the kind to know whether the shape exists; a
+  // non-evolution card carries `{}`.
+  out.evolution = task.evolution ?? {};
   // The readable review target. The reader prefers the structural column; a
   // caller that holds the repository (the HTTP payload) replaces this with the
   // resolved identifier when only the id is stored. `null` for an ordinary card.

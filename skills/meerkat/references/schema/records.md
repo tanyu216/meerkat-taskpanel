@@ -31,7 +31,7 @@ plain card does not grow a line.
 | `title` | One-line summary. | Non-empty string. |
 | `status` | Where the card sits in the lifecycle. | One of the canonical words (`backlog`, `todo`, `in_progress`, `in_review`, `blocked`, `done`, `canceled`, plus the `awaiting` overlay). |
 | `priority` | Urgency. | `low` · `medium` · `high` · `urgent`. |
-| `kind` | The card's stored type. | `task` · `epic` · `review`; `review` requires `review_of_id` (the database CHECK ties the two). |
+| `kind` | The card's stored type. | `task` · `epic` · `review` · `evolution`; `review` requires `review_of_id` (the database CHECK ties the two). `evolution` is create-only (ADR 0027): it is written by `issue create --kind evolution` and no update moves a card into or out of it. |
 | `acceptance_mode` | Who closes the card. | `off` · `auto` · `human`; a created card always carries a concrete value (`auto` when nothing was declared — task or epic; a product planning or design card is declared `off`). A raw write that omits it takes the column default, `auto`, and the wire always carries the column value. Any card, at any depth, may be `human` where a rule declares it; there is no project default. A review card (flow B) is always `off`. |
 | `labels` | Free-form tags, shown in order. | Inline array. |
 | `project` | The board project. | Its id. |
@@ -68,7 +68,7 @@ plain card does not grow a line.
 | `rework_round` | The original round a rework child targets. | Integer. |
 | `flow` | The workflow lane the card belongs to. | `A` (dispatch/review) · `B`; passed through, not validated, so a team may write its own word. |
 | `depends_on` | Blockers that must finish first. | Inline array of card ids; direction is `blocks` with **source = the blocker**. |
-| `parent` | This card's parent. | A single card id; the parent is an `epic`. |
+| `parent` | This card's parent. | A single card id; the parent is a container — `epic → task|epic|evolution`, `evolution → task` (ADR 0027). A `task` is never a parent, an evolution's child is a `task` only, and a review card is neither end. |
 | `notify_leader` | Tell the leader this card needs attention. | Kept verbatim in `meta_json`; the board preserves it and does not act on it. |
 
 ### Relation caps
@@ -92,12 +92,32 @@ recognise.**
 
 ## Body sections
 
-The body is `##` sections, canonical order **Background · Acceptance · Comments · Sessions ·
-Attachments (only when the card has files) · Report**. The exporter always writes the other
-five; `## Attachments` appears only when the card carries attachments. Prose in
-`## Background` becomes the card's description. The card does **not** carry the activity
-trail: the full audit trail is a separate board read (`GET /api/v1/tasks/:ref/activities`
-for one card, `GET /api/v1/activities` across the board).
+The body is `##` sections, canonical order **Background · Evolution · Acceptance · Comments ·
+Sessions · Attachments (only when the card has files) · Report**. The exporter always writes
+the other five; `## Evolution` appears only on an `evolution` card, and `## Attachments` only
+when the card carries attachments. Prose in `## Background` becomes the card's description.
+The card does **not** carry the activity trail: the full audit trail is a separate board read
+(`GET /api/v1/tasks/:ref/activities` for one card, `GET /api/v1/activities` across the board).
+
+```
+## Evolution
+- aim: <one sentence>
+- criterion: <text>
+- criterion: <text>
+- evaluation: <criterion text> → <review|command: …>
+- slice_rounds: <n>
+- max_rounds: <n>
+- frozen_by: <person>
+- frozen_at: <ts>
+```
+Present only on an `evolution` card (ADR 0027), from `tasks.evolution_json`: one `criterion`
+and one `evaluation` line per criterion, in list order. `aim`, `criteria`, `max_rounds` and the
+freeze are a human's decision; `slice_rounds` is the director's cadence. The criteria are also
+the baseline just below — `issue create --aim/--criterion` writes both, and only a human may
+append. An **intake draft** (a `backlog` evolution created by an agent from a
+`meta.intake_request`) carries no `frozen_by`/`frozen_at`: a person's `confirm` after the
+`confirm_request` is what lets the director freeze it, and the card cannot leave `backlog`
+before then (0010).
 
 ```
 ## Acceptance

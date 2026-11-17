@@ -51,7 +51,7 @@ Without `--include` the payload is byte-identical to what it always was.
 | `description` | string | copied — opaque markdown; the export writes it under `## Background` |
 | `status` | string | copied — the eight lifecycle words |
 | `priority` | string | copied — `low` · `medium` · `high` · `urgent` |
-| `kind` | string | copied — `task` · `epic` · `review`; a review row carries `review` with its marker |
+| `kind` | string | copied — `task` · `epic` · `review` · `evolution`; a review row carries `review` with its marker, an evolution is a container with a brief (ADR 0027) |
 | `sort_order` | number | copied — the repository's stored order key (always `0` in practice) |
 | `assignee_id` | string \| null | copied |
 | `assignee_kind` | string \| null | copied — the kind recorded with the reference |
@@ -79,7 +79,8 @@ Without `--include` the payload is byte-identical to what it always was.
 | `review_round` | number \| null | copied — the audited delivery round; `null` = legacy round-agnostic |
 | `labels` | string[] | derived — always an array |
 | `meta` | object | derived — always an object; carries `target` and a team's own keys |
-| `role` | string | derived — `task` · `epic` · `review`; equals the stored `kind` for a current row, and a legacy `meta.review_of`-only row whose mirror cannot be resolved still reads `review` while `kind` stays `task` |
+| `role` | string | derived — `task` · `epic` · `review` · `evolution`; equals the stored `kind` for a current row, and a legacy `meta.review_of`-only row whose mirror cannot be resolved still reads `review` while `kind` stays `task` |
+| `evolution` | object | derived — always an object. On an `evolution` card the brief (`aim`, `criteria[]`, `evaluation{}` keyed by criterion text, `slice_rounds`, `max_rounds`), plus `frozen_by`/`frozen_at` once a person has frozen the criteria; an intake draft in `backlog` carries neither until then. `{}` on every other kind (ADR 0027) |
 | `review_of` | string \| null | derived — the audited card's **identifier** |
 | `acceptance` | string[] | derived — the **frozen baseline**, the delivery contract |
 | `acceptance_revision` | number | derived — the baseline's revision (the prune's CAS) |

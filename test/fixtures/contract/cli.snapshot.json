@@ -4933,6 +4933,14 @@
               "short": null
             },
             {
+              "flag": "aim",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "allow-dup",
               "as": "boolean",
               "value": null,
@@ -4965,6 +4973,14 @@
               "short": null
             },
             {
+              "flag": "criterion",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": true,
+              "short": null
+            },
+            {
               "flag": "description",
               "as": "string",
               "value": "<text>",
@@ -4991,7 +5007,7 @@
             {
               "flag": "kind",
               "as": "string",
-              "value": "<task|epic|review>",
+              "value": "<task|epic|review|evolution>",
               "required": false,
               "repeat": false,
               "short": null
@@ -5002,6 +5018,14 @@
               "value": "<label>",
               "required": false,
               "repeat": true,
+              "short": null
+            },
+            {
+              "flag": "max-rounds",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
               "short": null
             },
             {
@@ -5521,6 +5545,22 @@
               "short": null
             },
             {
+              "flag": "aim",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "criterion",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": true,
+              "short": null
+            },
+            {
               "flag": "description",
               "as": "string",
               "value": "<text>",
@@ -5534,6 +5574,30 @@
               "value": "<text>",
               "required": false,
               "repeat": true,
+              "short": null
+            },
+            {
+              "flag": "evolution-freeze",
+              "as": "boolean",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "evolution-max-rounds",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "evolution-slice-rounds",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
               "short": null
             },
             {

@@ -42,7 +42,7 @@
 
 import { DomainError } from "../../foundation/errors.mjs";
 import { CARD_ACCEPTANCE_MODES } from "../domain/acceptance-mode.mjs";
-import { CREATABLE_KINDS, PRIORITIES, STATUSES, TASK_KINDS } from "../domain/enums.mjs";
+import { PRIORITIES, STATUSES, TASK_KINDS, UPDATABLE_KINDS } from "../domain/enums.mjs";
 
 /** The nine operations this module covers. */
 export const TASK_OPS = Object.freeze({
@@ -132,6 +132,12 @@ const CREATE = Object.freeze([
   both("review_of"),
   both("review_round", { type: INTEGER }),
   both("parent"),
+  // ADR 0027 — the evolution brief. `aim`, `criterion` and `max_rounds` are the
+  // human's decisions at creation (the service refuses an agent that supplies
+  // them); `slice_rounds` is the director's cadence and is not a create field.
+  both("aim"),
+  both("criterion", { repeat: true }),
+  both("max_rounds", { type: INTEGER }),
   wireOnly("identifier"),
   wireOnly("source_path"),
   wireOnly("target"),
@@ -148,10 +154,22 @@ const UPDATE = Object.freeze([
   both("description"),
   both("priority", { vocab: PRIORITIES }),
   // ADR 0014 — an update cannot promote a card into a review: `review` is the
-  // create-time result of `review_of`, not a patchable word.
-  both("kind", { vocab: CREATABLE_KINDS }),
+  // create-time result of `review_of`, not a patchable word. ADR 0027 — the
+  // evolution kind is create-only too, so the patch vocabulary is narrower than
+  // the create one.
+  both("kind", { vocab: UPDATABLE_KINDS }),
   both("labels", { repeat: true }),
   both("meta", { type: OBJECT }),
+  // ADR 0027 — the evolution edits. `aim`, `criterion` and `max_rounds` are
+  // human-only in the service; `slice_rounds` is the director's checkpoint
+  // decision; `evolution_freeze` writes the person's confirmation, which the
+  // director may perform only after a human `confirm` (or a human may do it
+  // directly).
+  both("aim"),
+  both("criterion", { repeat: true }),
+  both("slice_rounds", { type: INTEGER }),
+  both("max_rounds", { type: INTEGER }),
+  both("evolution_freeze", { type: BOOLEAN }),
   both("acceptance", { repeat: true }),
   // 0032 — a human's audited prune of the frozen baseline. `acceptance_revision`
   // is the optimistic lock; `reason` is the audit row the DB trigger reads.

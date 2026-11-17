@@ -68,8 +68,20 @@ export const SPELLING = Object.freeze({
     description: { value: "<text>" },
     status: { value: "<status>" },
     priority: { value: "<low|medium|high|urgent>" },
-    kind: { value: "<task|epic|review>" },
+    kind: { value: "<task|epic|review|evolution>" },
     labels: { flag: "label", value: "<label>" },
+    aim: {
+      value: "<text>",
+      summary: "An evolution's aim — one sentence; a human decision written at creation.",
+    },
+    criterion: {
+      value: "<text>",
+      summary: "An evolution criterion (repeatable, at most 20); a human freezes it at creation.",
+    },
+    max_rounds: {
+      value: "<n>",
+      summary: "The evolution's safety cap (1..64, default 12); a human decision.",
+    },
     meta: { as: "kv" },
     acceptance: { value: "<text>", summary: "Acceptance criterion; repeatable." },
     assignee: { value: "<text>", summary: "Free text; resolved against the dictionary." },
@@ -106,6 +118,30 @@ export const SPELLING = Object.freeze({
     kind: { value: "<task|epic>" },
     labels: { flag: "label", value: "<label>" },
     meta: { as: "kv" },
+    aim: {
+      value: "<text>",
+      summary: "An evolution's aim (human only; the aim is the person's goal).",
+    },
+    criterion: {
+      value: "<text>",
+      summary: "Append an evolution criterion (human only; after the freeze the list only grows).",
+    },
+    slice_rounds: {
+      flag: "evolution-slice-rounds",
+      value: "<n>",
+      summary: "The director checkpoint cadence (1..12); recorded at a checkpoint.",
+    },
+    max_rounds: {
+      flag: "evolution-max-rounds",
+      value: "<n>",
+      summary: "The evolution's safety cap (1..64, hard bound 64); a human decision.",
+    },
+    evolution_freeze: {
+      flag: "evolution-freeze",
+      as: "boolean",
+      summary:
+        "Freeze an intake draft's criteria: a person, or a director after a human --kind confirm.",
+    },
     acceptance: { value: "<text>", summary: "Append a criterion; the baseline is frozen and only grows." },
     acceptance_drop: {
       flag: "drop-acceptance",

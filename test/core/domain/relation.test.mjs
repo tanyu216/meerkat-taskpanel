@@ -8,10 +8,11 @@ import test, { describe, it } from "node:test";
 import { RELATION_CHAIN_MAX, RELATION_FANIN_MAX } from "../../../src/foundation/constants.mjs";
 import {
   ancestorsOf,
+  assertContainerChildPromotionAllowed,
   assertEpicDowngradeAllowed,
   assertParentEdgeAllowed,
   assertParentEdgeHasNoReviewCard,
-  assertParentIsEpic,
+  assertParentIsContainer,
   chainDepthOf,
   normalizeRelation,
   wouldCreateCycle,
@@ -148,15 +149,48 @@ describe("domain/relation — shape rules", () => {
     });
   });
 
-  it("only an epic may be a parent", () => {
-    assert.equal(assertParentIsEpic({ id: "a", kind: "epic" }).id, "a");
-    assert.throws(() => assertParentIsEpic({ id: "a", kind: "task", identifier: "PROJ-0001" }), (err) => {
+  it("only a container may be a parent, and an evolution's child is a task", () => {
+    assert.equal(assertParentIsContainer({ id: "a", kind: "epic" }).id, "a");
+    assert.equal(assertParentIsContainer({ id: "a", kind: "evolution" }).id, "a");
+    assert.throws(() => assertParentIsContainer({ id: "a", kind: "task", identifier: "PROJ-0001" }), (err) => {
       assert.equal(err.code, "VALIDATION_FAILED");
       assert.equal(err.http, 400);
       assert.match(err.message, /PROJ-0001/);
       return true;
     });
-    assert.throws(() => assertParentIsEpic(null), (err) => err.code === "NOT_FOUND");
+    assert.throws(() => assertParentIsContainer(null), (err) => err.code === "NOT_FOUND");
+
+    // The direction matrix (ADR 0027): epic → task|epic|evolution, evolution → task.
+    const epic = { id: "a", kind: "epic" };
+    const evo = { id: "e", kind: "evolution" };
+    assert.doesNotThrow(() => assertParentIsContainer(epic, { id: "b", kind: "task" }));
+    assert.doesNotThrow(() => assertParentIsContainer(epic, { id: "b", kind: "epic" }));
+    assert.doesNotThrow(() => assertParentIsContainer(epic, { id: "b", kind: "evolution" }));
+    assert.doesNotThrow(() => assertParentIsContainer(evo, { id: "b", kind: "task" }));
+    for (const child of ["epic", "evolution"]) {
+      assert.throws(() => assertParentIsContainer(evo, { id: "b", kind: child }), (err) => {
+        assert.equal(err.code, "VALIDATION_FAILED");
+        assert.equal(err.details.field, "kind");
+        assert.equal(err.details.childKind, child);
+        return true;
+      });
+    }
+  });
+
+  it("refuses promoting an evolution's child into an epic", () => {
+    const child = { id: "b", kind: "task", identifier: "PROJ-0002" };
+    const evolution = { id: "e", kind: "evolution", identifier: "PROJ-EVO" };
+    assert.doesNotThrow(() => assertContainerChildPromotionAllowed(child, "epic", null));
+    assert.doesNotThrow(() => assertContainerChildPromotionAllowed(child, "task", evolution));
+    assert.doesNotThrow(() =>
+      assertContainerChildPromotionAllowed(child, "epic", { id: "p", kind: "epic" }),
+    );
+    assert.throws(() => assertContainerChildPromotionAllowed(child, "epic", evolution), (err) => {
+      assert.equal(err.code, "VALIDATION_FAILED");
+      assert.equal(err.details.field, "kind");
+      assert.equal(err.details.parentId, "e");
+      return true;
+    });
   });
 });
 

@@ -47,10 +47,11 @@ is `meta.flow`.
 The `review` label is a discovery aid; it is **never** the predicate. A card is a review card
 when `issue get <ref> --json` carries `review_of_id` (or, for a legacy row, `meta.review_of`),
 and the envelope also carries the resolved `review_of` identifier for display. `kind` is
-`task | epic | review`; `review_of_id` forces `kind='review'`, and the database CHECK
+`task | epic | review | evolution` (ADR 0027 added the container kind); `review_of_id` forces
+`kind='review'`, and the database CHECK
 `(kind='review') = (review_of_id IS NOT NULL)` keeps the two in lockstep. The wire's `role`
-(`task|epic|review`) stays the readable word. `issue list --kind task|epic|review` reads the
-stored type literally — `--kind task` does **not** return review cards — and
+(`task|epic|review|evolution`) stays the readable word. `issue list --kind task|epic|review|evolution`
+reads the stored type literally — `--kind task` does **not** return review cards — and
 `issue create --kind review` is accepted only together with `--review-of`.
 
 ### Two rounds, deliberately different

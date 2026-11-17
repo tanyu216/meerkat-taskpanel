@@ -919,6 +919,154 @@ describe("cli/issue — every flag the command declares", () => {
   });
 });
 
+describe("cli/issue — the evolution kind (ADR 0027)", () => {
+  it("creates a human's evolution, reads the brief back and lists it by kind", async () => {
+    await board(async ({ run }) => {
+      const created = createIssue(run, [
+        "--kind", "evolution",
+        "--aim", "the goal is reached",
+        "--criterion", "first criterion",
+        "--criterion", "second criterion",
+        "--max-rounds", "20",
+      ]);
+      assert.equal(created.task.kind, "evolution");
+      assert.equal(created.task.role, "evolution");
+      assert.equal(created.task.evolution.aim, "the goal is reached");
+      assert.deepEqual(created.task.evolution.criteria, ["first criterion", "second criterion"]);
+      assert.equal(created.task.evolution.max_rounds, 20);
+      assert.ok(
+        typeof created.task.evolution.frozen_by === "string" && created.task.evolution.frozen_by !== "",
+        "the freeze names the person",
+      );
+      assert.deepEqual(created.task.acceptance, created.task.evolution.criteria);
+
+      const got = dataOf(run(["issue", "get", created.task.identifier, "--json"]));
+      assert.equal(got.task.evolution.aim, "the goal is reached");
+      assert.match(
+        run(["issue", "get", created.task.identifier]).stdout,
+        /the goal is reached/,
+        "the human view prints the brief",
+      );
+
+      const listed = dataOf(run(["issue", "list", "--kind", "evolution", "--json"]));
+      assert.deepEqual(listed.tasks.map((task) => task.identifier), [created.task.identifier]);
+    });
+  });
+
+  it("updates the brief — a director's slice cadence, a human's aim and criterion", async () => {
+    await board(async ({ run }) => {
+      const created = createIssue(run, [
+        "--kind", "evolution", "--aim", "the goal", "--criterion", "one",
+      ]);
+      const sliced = dataOf(
+        run(
+          ["issue", "update", created.task.identifier, "--evolution-slice-rounds", "6", "--json"],
+          { actorKind: "agent" },
+        ),
+      );
+      assert.equal(sliced.task.evolution.slice_rounds, 6);
+
+      const appended = dataOf(
+        run(["issue", "update", created.task.identifier, "--criterion", "two", "--json"]),
+      );
+      assert.deepEqual(appended.task.evolution.criteria, ["one", "two"]);
+      assert.deepEqual(appended.task.acceptance, ["one", "two"], "the baseline grows with the brief");
+
+      const agentAim = run(
+        ["issue", "update", created.task.identifier, "--aim", "an agent's goal", "--json"],
+        { actorKind: "agent" },
+      );
+      assert.equal(errorOf(agentAim).code, "VALIDATION_FAILED");
+    });
+  });
+
+  it("carries an agent's intake draft to a frozen, released evolution", async () => {
+    await board(async ({ run }) => {
+      const draft = dataOf(
+        run(
+          [
+            "issue", "create", "--project", "demo", "--title", "An outcome",
+            "--kind", "evolution", "--status", "backlog",
+            "--meta", "intake_request=IN-1",
+            "--aim", "the outcome", "--criterion", "the person's criterion", "--json",
+          ],
+          { actorKind: "agent" },
+        ),
+      );
+      assert.equal(draft.task.status, "backlog");
+      assert.equal(draft.task.evolution.frozen_at, undefined);
+
+      run(["comment", "add", draft.task.identifier, "--kind", "confirm_request", "--body", "confirm?", "--json"], {
+        actorKind: "agent",
+      });
+      const early = run(
+        ["issue", "update", draft.task.identifier, "--evolution-freeze", "--json"],
+        { actorKind: "agent" },
+      );
+      assert.equal(errorOf(early).code, "VALIDATION_FAILED");
+
+      run(["comment", "add", draft.task.identifier, "--kind", "confirm", "--body", "confirmed", "--json"]);
+      const frozen = dataOf(
+        run(["issue", "update", draft.task.identifier, "--evolution-freeze", "--json"], {
+          actorKind: "agent",
+        }),
+      );
+      assert.ok(frozen.task.evolution.frozen_at);
+      assert.ok(
+        typeof frozen.task.evolution.frozen_by === "string" && frozen.task.evolution.frozen_by !== "",
+        "the freeze names the person who confirmed",
+      );
+
+      const released = dataOf(
+        run(
+          ["issue", "move", draft.task.identifier, "todo", "--if-version", String(frozen.task.version), "--json"],
+          { actorKind: "agent" },
+        ),
+      );
+      assert.equal(released.task.status, "todo");
+    });
+  });
+
+  it("lets a human raise the safety cap but not an agent", async () => {
+    await board(async ({ run }) => {
+      const created = createIssue(run, [
+        "--kind", "evolution", "--aim", "a goal", "--criterion", "one",
+      ]);
+      const raised = dataOf(
+        run(["issue", "update", created.task.identifier, "--evolution-max-rounds", "40", "--json"]),
+      );
+      assert.equal(raised.task.evolution.max_rounds, 40);
+      const refused = run(
+        ["issue", "update", created.task.identifier, "--evolution-max-rounds", "40", "--json"],
+        { actorKind: "agent" },
+      );
+      assert.equal(errorOf(refused).code, "VALIDATION_FAILED");
+    });
+  });
+
+  it("refuses an agent the human's brief, and every kind change", async () => {
+    await board(async ({ run }) => {
+      const refused = run(
+        [
+          "issue", "create", "--project", "demo", "--title", "draft",
+          "--kind", "evolution", "--aim", "x", "--criterion", "c", "--json",
+        ],
+        { actorKind: "agent" },
+      );
+      assert.equal(errorOf(refused).code, "VALIDATION_FAILED");
+
+      const evolution = createIssue(run, [
+        "--kind", "evolution", "--aim", "a goal", "--criterion", "one",
+      ]);
+      const intoEvolution = run([
+        "issue", "update", evolution.task.identifier, "--kind", "evolution", "--json",
+      ]);
+      assert.equal(errorOf(intoEvolution).code, "VALIDATION_FAILED");
+      assert.equal(errorOf(intoEvolution).details.field, "kind");
+    });
+  });
+});
+
 describe("cli/issue — an empty board reads as 'no tasks'", () => {
   it("says so instead of printing an empty table", async () => {
     await board(async ({ run }) => {

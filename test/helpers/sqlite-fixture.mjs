@@ -219,6 +219,27 @@ export function insertTask(db, overrides = {}) {
     );
   const derivedKind =
     row.kind ?? (supportsReviewKind && row.review_of_id ? "review" : "task");
+  // ADR 0027 — an evolution row needs a well-formed brief, and its criteria are
+  // also its acceptance baseline (two triggers check both). A fixture that
+  // seeds `kind='evolution'` without saying otherwise gets the smallest legal
+  // card; a test that wants different criteria passes both lists in step.
+  // Frozen, because a card the fixture marks `todo` must be executable: 0010
+  // refuses to release an unfrozen draft. A test that wants the draft passes
+  // its own brief and `status: "backlog"`.
+  const evolutionDefault = {
+    aim: "the goal",
+    criteria: ["criterion"],
+    evaluation: { criterion: "review" },
+    slice_rounds: 12,
+    max_rounds: 12,
+    frozen_by: "Terry",
+    frozen_at: TS,
+  };
+  const evolutionJson =
+    row.evolution_json ?? (derivedKind === "evolution" ? JSON.stringify(evolutionDefault) : "{}");
+  const acceptanceJson =
+    row.acceptance_json ??
+    (derivedKind === "evolution" ? JSON.stringify(evolutionDefault.criteria) : "[]");
   const pairs = [
     ["id", row.id],
     ["identifier", row.identifier],
@@ -267,6 +288,12 @@ export function insertTask(db, overrides = {}) {
     // 0005 — carried explicitly so a migration test can seed the JSON a
     // backfill reads. Absent before 0005, hence the schema probe.
     ["meta_json", row.meta_json ?? "{}"],
+    // 0032 — the frozen baseline. Absent before 0032, hence the schema probe.
+    // An evolution's criteria are its baseline (ADR 0027).
+    ["acceptance_json", acceptanceJson],
+    ["acceptance_revision", row.acceptance_revision ?? (derivedKind === "evolution" ? 1 : 0)],
+    // ADR 0027 — the evolution brief. Absent before 0009, hence the probe.
+    ["evolution_json", evolutionJson],
   ];
   for (const [column, value] of optional) {
     if (columns.has(column)) pairs.push([column, value]);

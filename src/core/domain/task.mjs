@@ -12,8 +12,9 @@
 import { ARCHIVE_AFTER_DAYS, HEARTBEAT_FRESH_MS, IDENTIFIER_PATTERN, LABEL_MAX_LEN } from "../../foundation/constants.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { identifierPrefix } from "../../foundation/ids.mjs";
-import { AWAITING_REASONS, STATUS, STATUSES, TASK_KINDS } from "./enums.mjs";
+import { AWAITING_REASONS, STATUS, STATUSES, TASK_KINDS, UPDATABLE_KINDS } from "./enums.mjs";
 import { acceptanceFromJson } from "./acceptance.mjs";
+import { evolutionFromJson } from "./evolution.mjs";
 import { normalizeBlockedReason } from "./blocked-reason.mjs";
 import { normalizeIdem } from "./idem.mjs";
 import { parsePriority } from "./priority.mjs";
@@ -77,6 +78,10 @@ export const TASK_COLUMNS = Object.freeze([
   "acceptance_revision",
   // 0038/0002 — the single acceptance decision (`off | auto | human`).
   "acceptance_mode",
+  // ADR 0027 — the evolution brief: aim, criteria, evaluation, slice and
+  // safety. `'{}'` on every non-evolution card; appended last like every other
+  // post-baseline column.
+  "evolution_json",
 ]);
 
 const ISO_MILLIS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -350,6 +355,10 @@ export function normalizeTaskCreate(input, context) {
     // meta (or the review action's list); a direct write starts empty.
     acceptance: [],
     acceptanceRevision: 0,
+    // ADR 0027 — the evolution brief. `createTask` builds it for
+    // `kind='evolution'`; every other card carries `{}` (the shape trigger
+    // refuses anything else).
+    evolution: input.evolution ?? {},
     version: 1,
     idem: normalizeIdem(input.idem),
     createdAt: now,
@@ -374,6 +383,10 @@ export const UPDATABLE_TASK_FIELDS = Object.freeze([
   "threadSource",
   "sourceHash",
   "meta",
+  // ADR 0027 — the evolution brief. The command layer builds the next object
+  // (append criteria, replace the aim or the slice cadence) and hands it here,
+  // so the write rides the same `ifVersion` CAS as every other patch.
+  "evolution",
 ]);
 
 /**
@@ -410,10 +423,17 @@ export function normalizeTaskUpdate(input, context) {
   if (input.description !== undefined) patch.description = String(input.description);
   if (input.priority !== undefined) patch.priority = parsePriority(input.priority);
   if (input.kind !== undefined) {
-    if (!TASK_KINDS.includes(input.kind)) {
+    // ADR 0027 — the patch vocabulary is narrower than the create vocabulary:
+    // `review` (marker-derived) and `evolution` (create-only) never move here.
+    if (!UPDATABLE_KINDS.includes(input.kind)) {
       throw new DomainError("VALIDATION_FAILED", {
         message: `unknown kind ${JSON.stringify(input.kind)}`,
-        details: { field: "kind", allowed: TASK_KINDS },
+        details: { field: "kind", received: input.kind, allowed: UPDATABLE_KINDS },
+        hint: {
+          fix:
+            "review cards are created with --review-of; an evolution is created with " +
+            "--kind evolution and its kind never changes",
+        },
       });
     }
     patch.kind = input.kind;
@@ -432,6 +452,18 @@ export function normalizeTaskUpdate(input, context) {
       });
     }
     patch.meta = input.meta;
+  }
+  if (input.evolution !== undefined) {
+    if (input.evolution === null || typeof input.evolution !== "object" || Array.isArray(input.evolution)) {
+      throw new DomainError("VALIDATION_FAILED", {
+        message: "evolution must be an object",
+        details: {
+          field: "evolution",
+          received: Array.isArray(input.evolution) ? "array" : typeof input.evolution,
+        },
+      });
+    }
+    patch.evolution = input.evolution;
   }
   // The kind travels with its reference (0023): a caller that patches the
   // assignee may state what that assignee *is* in the same call, and one that
@@ -508,6 +540,8 @@ const CAMEL = {
   // 0032 — the frozen acceptance baseline and its revision.
   acceptance_json: "acceptance",
   acceptance_revision: "acceptanceRevision",
+  // ADR 0027 — the evolution brief (decoded below, like `meta_json`).
+  evolution_json: "evolution",
 };
 
 /**
@@ -527,6 +561,9 @@ export function taskFromRow(row) {
   // is the frozen baseline, never `meta.acceptance`.
   task.acceptance = acceptanceFromJson(row.acceptance_json);
   task.acceptanceRevision = Number(row.acceptance_revision ?? 0);
+  // ADR 0027 — the evolution brief is JSON text in the column and an object on
+  // the DTO; a non-evolution card reads `{}`.
+  task.evolution = evolutionFromJson(row.evolution_json);
   return task;
 }
 

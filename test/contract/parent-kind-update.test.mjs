@@ -113,6 +113,37 @@ describe("contract/parent-kind-update — the epic-downgrade guard (0011)", () =
     }
   });
 
+  it("guards an evolution with children too (ADR 0027 container backstop)", async () => {
+    const board = await createTempBoard();
+    try {
+      insertProject(board.db);
+      insertTask(board.db, { id: "evo", identifier: "PROJ-EVO", kind: "evolution" });
+      insertTask(board.db, { id: "child", identifier: "PROJ-CHILD" });
+      addParent(board.db, "evo", "child");
+
+      assert.equal(setKind(board.db, "evo", "epic"), "VALIDATION_FAILED");
+      assert.equal(setKind(board.db, "evo", "task"), "VALIDATION_FAILED");
+      assert.equal(kindOf(board.db, "evo"), "evolution", "the kind was not changed");
+    } finally {
+      board.close();
+    }
+  });
+
+  it("refuses to upgrade a task already under an evolution into an epic", async () => {
+    const board = await createTempBoard();
+    try {
+      insertProject(board.db);
+      insertTask(board.db, { id: "evo", identifier: "PROJ-EVO", kind: "evolution" });
+      insertTask(board.db, { id: "child", identifier: "PROJ-CHILD" });
+      addParent(board.db, "evo", "child");
+
+      assert.equal(setKind(board.db, "child", "epic"), "VALIDATION_FAILED");
+      assert.equal(kindOf(board.db, "child"), "task");
+    } finally {
+      board.close();
+    }
+  });
+
   it("only counts parent edges: blocks/related neighbours do not block a downgrade", async () => {
     const board = await createTempBoard();
     try {

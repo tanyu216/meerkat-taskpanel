@@ -434,7 +434,7 @@ describe("commands/tasks — the review kind (ADR 0014)", () => {
         (err) => {
           assert.equal(err.code, "VALIDATION_FAILED");
           assert.equal(err.details.field, "kind");
-          assert.deepEqual(err.details.allowed, ["task", "epic"]);
+          assert.deepEqual(err.details.allowed, ["task", "epic", "evolution"]);
           return true;
         },
       );

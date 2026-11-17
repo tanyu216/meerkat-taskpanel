@@ -47,11 +47,11 @@ describe("cli/relation", () => {
 
   it("refuses a parent edge that the shape rules forbid", async () => {
     await board(async ({ run }) => {
-      // A `task` may not be a parent — only an epic (I: parent kind).
+      // A `task` may not be a parent — only a container (I: parent kind).
       const bad = run(["relation", "add", "DEMO-0002", "--type", "parent", "--target", "DEMO-0001", "--json"]);
       assert.equal(bad.status, 1);
       assert.equal(errorOf(bad).code, "VALIDATION_FAILED");
-      assert.match(errorOf(bad).message, /only an epic can be a parent/);
+      assert.match(errorOf(bad).message, /only a container \(epic or evolution\) can be a parent/);
 
       // A self-reference is its own reason code, straight from the database.
       const self = run(["relation", "add", "DEMO-0001", "--type", "related", "--target", "DEMO-0001", "--json"]);
