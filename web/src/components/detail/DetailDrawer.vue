@@ -60,9 +60,16 @@ import {
   relationsEmptyOf,
 } from "../../lib/detail-relations.js";
 import { assigneeEditable } from "../../lib/detail-edit.js";
+import {
+  evolutionCriteriaRows,
+  evolutionHistoryOf,
+  evolutionOf,
+  evolutionProgressOf,
+  isReviewEvaluation,
+} from "../../lib/evolution.js";
 import { api, ApiError } from "../../services/api.js";
 import { pushToast } from "../../stores/ui.js";
-import { t } from "../../i18n/index.js";
+import { t, unit } from "../../i18n/index.js";
 
 import ComboField from "../combo/ComboField.vue";
 import MarkdownEditor from "../create/MarkdownEditor.vue";
@@ -455,6 +462,56 @@ const latestReport = computed(() => {
 const acceptanceRows = computed(() =>
   acceptanceRowsFor(task.value?.acceptance ?? [], latestReport.value?.acceptance ?? []),
 );
+/* ------------------------------------------------- TP-0234 · evolution brief */
+/**
+ * The evolution container's brief and progress, projected by `lib/evolution.js`.
+ *
+ * The section is **card data**, so it renders only for the evolution kind — an
+ * ordinary task has no aim, criteria ledger or round budget, and an empty
+ * section would be a lie. The drawer already reads the card's reports, so the
+ * ledger's verdicts and the criteria `met / total` come from `latestReport`
+ * (the Acceptance tab's own reading), never from a second request.
+ *
+ * The section is resident in the document (`:hidden`, not `v-if`) so the
+ * contract can count its hooks while the drawer is closed, like every other
+ * block of this window; only the data-bearing rows are conditional.
+ */
+const isEvolution = computed(() => kindValue.value === "evolution");
+/**
+ * A container is never claimable, so the Assignee row is not a property the
+ * drawer can state: both its label and its value leave together (B09). `epic`
+ * is the other container kind; `evolution` is this card's.
+ */
+const isContainer = computed(() => isEvolution.value || isEpic.value);
+const evolutionChildren = computed(() => {
+  const current = task.value;
+  if (!current || !isEvolution.value) return [];
+  return board.tasks.filter((item) => item.parent_id === current.id);
+});
+const evolutionProgress = computed(() =>
+  evolutionProgressOf(task.value, { report: latestReport.value, children: evolutionChildren.value }),
+);
+const evolutionRows = computed(() => evolutionCriteriaRows(task.value, latestReport.value));
+const evolutionHistory = computed(() => evolutionHistoryOf(task.value, board.tasks));
+const evolutionAim = computed(() => {
+  const aim = evolutionOf(task.value).aim;
+  return typeof aim === "string" ? aim : "";
+});
+/** `Terry · 2026-11-16` — who froze the brief and when; empty when unsaid. */
+const evolutionFrozen = computed(() => {
+  const evolution = evolutionOf(task.value);
+  const by = typeof evolution.frozen_by === "string" ? evolution.frozen_by : "";
+  const at = typeof evolution.frozen_at === "string" ? evolution.frozen_at.slice(0, 10) : "";
+  return [by, at].filter(Boolean).join(" · ");
+});
+/** The ledger's closed status vocabulary → the mark's accessible name. */
+const EVOLUTION_STATUS_KEYS = Object.freeze({
+  met: "evo.status.met",
+  partial: "evo.status.partial",
+  not_met: "evo.status.notMet",
+  pending: "evo.status.pending",
+});
+const evolutionStatusKey = (status) => EVOLUTION_STATUS_KEYS[status] ?? "evo.status.pending";
 /**
  * The delivery the tab leads with — the latest round's report, as round +
  * author + conclusion. `null` for a card that has not been delivered, so the
@@ -1356,12 +1413,23 @@ async function submitComment() {
           <span class="td-status-dot" aria-hidden="true"></span>
           <span data-detail-status-chip-label>{{ $t(`status.${statusValue}`) }}</span>
         </span>
-        <!-- TP-0075 ① — what the card *is*, on the identifier/status row. The
-             badge reads the stored kind: Task, Epic, or Review (ADR 0014 — a
+        <!-- TP-0075 ① / TP-0234 — what the card *is*, on the identifier/status
+             row. The badge reads the stored kind: Epic, Review (ADR 0014 — a
              review card is `kind='review'`; the `review_of` marker stays its
-             identity). The word is the catalogue's, so the badge is never
-             colour-only. -->
-        <span class="badge badge-sm td-chip" data-detail-kind :data-kind="kindValue">
+             identity) or Evolution (ADR 0027's container). `task` is the default
+             word and draws no chip: a badge on every card would spend the head's
+             width saying nothing. The word is the catalogue's, so the marker is
+             never colour-only. -->
+        <span
+          class="badge badge-sm td-chip td-kind"
+          data-detail-kind
+          :data-kind="kindValue"
+          :hidden="kindValue === 'task'"
+        >
+          <svg v-if="isEvolution" class="td-kind-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+            <path d="M20 4v4h-4" />
+          </svg>
           <span data-detail-kind-label>{{ $t(`kind.${kindValue}`) }}</span>
         </span>
         <!-- E-2 (T-20261014-212017-3) — a terminal card's drawer is read-only:
@@ -1628,7 +1696,11 @@ async function submitComment() {
             </ul>
           </div>
 
-          <span class="td-prop-label" data-i18n="prop.assignee">{{ $t("prop.assignee") }}</span>
+          <!-- TP-0234 — a container (`epic`, `evolution`) is never claimable, so
+               the Assignee row is not a property it has. The label and the value
+               carry the row hook and leave together: the property grid is a flat
+               two-column grid, and a half-row would strand its label. -->
+          <span class="td-prop-label" data-i18n="prop.assignee" data-detail-assignee-row :hidden="isContainer">{{ $t("prop.assignee") }}</span>
           <!-- R14 D26/B13 — the assignee is a combo: the value box carries
                `data-assignee-kind`, and its avatar carries it too (A19), so the
                dashed agent ring resolves on both. The platform badge is the row's
@@ -1638,7 +1710,7 @@ async function submitComment() {
                `backlog`/`todo` the control is disabled (its box still shows the
                name, as the terminal drawer's controls do) and `commitField`
                refuses the same write. -->
-          <div class="td-prop-value" data-detail-assignee data-detail-save-field="assignee" :data-assignee-kind="assigneeKind">
+          <div class="td-prop-value" data-detail-assignee data-detail-assignee-row data-detail-save-field="assignee" :data-assignee-kind="assigneeKind" :hidden="isContainer">
             <span class="avatar"><span class="td-avatar" data-detail-assignee-avatar :data-assignee-kind="assigneeKind">{{ initial(assigneeName) }}</span></span>
             <ComboField
               v-model="assigneeDraft"
@@ -1710,6 +1782,144 @@ async function submitComment() {
                lock the drawer sends), not a property row. The catalogue keeps
                `prop.id` / `prop.version` / `toast.copied` (it is byte-locked to
                the prototype), they simply have no consumer here. -->
+        </div>
+      </section>
+
+      <!-- TP-0234 — the evolution brief and its progress. It is the card's
+           *definition* (Details), not another record, which is why it is a
+           section here rather than a seventh tab. The whole section is card
+           data: it hides for every card without an evolution slot, because an
+           ordinary task has no aim, criteria ledger or round budget. The
+           numbers are read from the card's own frozen fields and its latest
+           report — the same authority the Acceptance tab pairs against — so no
+           counter is invented here. -->
+      <section class="td-section" data-detail-evolution :hidden="!isEvolution">
+        <h3 class="td-section-title" data-i18n="evo.title">{{ $t("evo.title") }}</h3>
+        <div data-detail-evolution-body>
+          <template v-if="isEvolution">
+            <div class="td-evo-block">
+              <span class="td-evo-label" data-i18n="evo.aim">{{ $t("evo.aim") }}</span>
+              <p class="td-evo-aim">{{ evolutionAim }}</p>
+            </div>
+
+            <div class="td-evo-block">
+              <span class="td-evo-label" data-i18n="evo.progress">{{ $t("evo.progress") }}</span>
+              <div class="td-evo-progress-head">
+                <span class="td-evo-strong" data-evo-criteria-met>
+                  {{ $t("evo.criteriaMet", evolutionProgress.met, evolutionProgress.total) }}
+                </span>
+                <span class="td-evo-muted" data-evo-round>
+                  {{ $t("evo.round", evolutionProgress.round, evolutionProgress.maxRounds) }}
+                </span>
+              </div>
+              <!-- The meter's fill is the criteria ratio; `max` is never 0 (the
+                   single writer rule the prototype states for its bar). -->
+              <progress
+                class="td-evo-meter"
+                data-evo-meter
+                :value="evolutionProgress.met"
+                :max="evolutionProgress.total || 1"
+                aria-hidden="true"
+              ></progress>
+              <div class="td-evo-facts">
+                <span class="td-evo-fact">
+                  <span data-i18n="evo.checkpoint">{{ $t("evo.checkpoint") }}</span>
+                  <span class="td-evo-muted" data-evo-slice>
+                    {{ $t("evo.everyRounds", unit(evolutionProgress.sliceRounds, "evo.rounds.one", "evo.rounds.many")) }}
+                  </span>
+                </span>
+                <span class="td-evo-fact">
+                  <span data-i18n="evo.increment">{{ $t("evo.increment") }}</span>
+                  <span class="td-evo-muted" data-evo-increment>
+                    {{ unit(evolutionProgress.increment, "evo.cards.one", "evo.cards.many") }}
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            <div class="td-evo-block">
+              <span class="td-evo-label" data-i18n="evo.criteria">{{ $t("evo.criteria") }}</span>
+              <ul class="td-dv-list">
+                <li
+                  v-for="row in evolutionRows"
+                  :key="row.id"
+                  class="td-dv-item td-evo-criterion"
+                  data-evo-criterion
+                  :data-evo-status="row.status"
+                >
+                  <span
+                    class="td-dv-mark"
+                    :data-acceptance-status="row.status"
+                    role="img"
+                    :aria-label="$t(evolutionStatusKey(row.status))"
+                  >
+                    <svg v-if="row.status === 'met'" class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg>
+                    <svg v-else-if="row.status === 'not_met'" class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                    <svg v-else-if="row.status === 'pending'" class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 7v6M12 16.5v.5" /></svg>
+                    <svg v-else class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 12h12" /></svg>
+                  </span>
+                  <span class="td-dv-text">{{ row.text }}</span>
+                  <!-- P3 (TP-0231) owns `command`: until the service stores one,
+                       the ledger states only the evaluation form it can prove. -->
+                  <span
+                    v-if="isReviewEvaluation(row.evaluation)"
+                    class="badge badge-xs td-chip td-chip-muted"
+                    data-i18n="evo.eval.review"
+                  >{{ $t("evo.eval.review") }}</span>
+                  <span
+                    v-if="row.round !== null"
+                    class="td-evo-round-note"
+                    :data-evo-round-note="row.round"
+                  >{{ $t("evo.roundN", row.round) }}</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="td-evo-block">
+              <span class="td-evo-label" data-i18n="evo.budget">{{ $t("evo.budget") }}</span>
+              <div class="td-evo-facts">
+                <span class="td-evo-fact">
+                  <span data-i18n="evo.maxRounds">{{ $t("evo.maxRounds") }}</span>
+                  <span class="td-evo-muted" data-evo-max>
+                    {{ unit(evolutionProgress.maxRounds, "evo.rounds.one", "evo.rounds.many") }}
+                  </span>
+                </span>
+                <span v-if="evolutionFrozen" class="td-evo-fact">
+                  <span data-i18n="evo.frozenLabel">{{ $t("evo.frozenLabel") }}</span>
+                  <span class="td-evo-muted" data-evo-frozen>{{ evolutionFrozen }}</span>
+                </span>
+              </div>
+            </div>
+
+            <!-- History is found through `meta.evolution_of` + `meta.plan_round`
+                 (the epic's rule), never through the parent edge: a replan
+                 detaches the previous increment, and the cards remain. No rows
+                 means no block — an empty history would be a lie. -->
+            <details
+              v-for="group in evolutionHistory"
+              :key="group.round"
+              class="td-evo-history"
+            >
+              <summary class="td-evo-history-summary">
+                <span data-i18n="evo.history">{{ $t("evo.history") }}</span>
+                <span
+                  class="td-evo-muted"
+                  data-evo-history
+                  :data-evo-history-round="group.round"
+                  :data-evo-history-cards="group.cards.length"
+                >{{ $t("evo.roundN", group.round) }} · {{ unit(group.cards.length, "evo.cards.one", "evo.cards.many") }}</span>
+              </summary>
+              <div class="td-rel">
+                <button
+                  v-for="card in group.cards"
+                  :key="card.id"
+                  type="button"
+                  class="td-copy"
+                  data-relation-link
+                >{{ card.identifier }}</button>
+              </div>
+            </details>
+          </template>
         </div>
       </section>
 

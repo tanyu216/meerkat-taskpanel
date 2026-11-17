@@ -1773,6 +1773,85 @@ describe("web/board — filtered board (visible branches)", () => {
     assert.equal(visibleTasks.value.length, 1);
   });
 
+  it("filters by kind, reading an absent kind as task and review only under all", async () => {
+    // TP-0234 — kind is the board's identity axis, so it narrows independently
+    // of the status axis. `task` is the default word (a row without a kind is
+    // one), `review` is deliberately not a Kind row: ADR 0014's switch is the
+    // one way to show review cards, and the filter must not become a second.
+    const { board, visibleTasks, writeKindFilter, kindFilterValue, KIND_FILTER_VALUES } = await freshBoard();
+    assert.deepEqual(KIND_FILTER_VALUES, ["all", "task", "epic", "evolution"]);
+    board.tasks = [
+      { id: "1", identifier: "TD-1", title: "Task", status: "todo", priority: "high", labels: [], kind: "task", assignee: null },
+      { id: "2", identifier: "TD-2", title: "Epic", status: "todo", priority: "high", labels: [], kind: "epic", assignee: null },
+      { id: "3", identifier: "TD-3", title: "Evolution", status: "todo", priority: "high", labels: [], kind: "evolution", assignee: null },
+      { id: "4", identifier: "TD-4", title: "Review", status: "done", priority: "high", labels: [], kind: "review", assignee: null },
+      { id: "5", identifier: "TD-5", title: "Legacy", status: "todo", priority: "high", labels: [], assignee: null },
+    ];
+
+    assert.equal(kindFilterValue(), "all");
+    assert.equal(visibleTasks.value.length, 4, "the review card is hidden by ADR 0014's switch");
+
+    writeKindFilter("evolution");
+    assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-3"]);
+    writeKindFilter("epic");
+    assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-2"]);
+    writeKindFilter("task");
+    assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-1", "TD-5"]);
+
+    // The switch shows the review card, but no Kind row names it: it appears
+    // only under `all`.
+    board.showReviews = true;
+    assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-1", "TD-5"]);
+    writeKindFilter("all");
+    assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-1", "TD-2", "TD-3", "TD-4", "TD-5"]);
+
+    // An unknown value is not a filter: the control reads and writes `all`.
+    writeKindFilter("review");
+    assert.equal(kindFilterValue(), "all");
+    board.filters.kind = "mystery";
+    assert.equal(kindFilterValue(), "all");
+    assert.equal(visibleTasks.value.length, 5);
+  });
+
+  it("counts the kind filter once, beside the other conditions", async () => {
+    const { activeFilterCount, writeKindFilter } = await freshBoard();
+    assert.equal(activeFilterCount.value, 0);
+    writeKindFilter("evolution");
+    assert.equal(activeFilterCount.value, 1);
+    writeKindFilter("all");
+    assert.equal(activeFilterCount.value, 0);
+  });
+
+  it("clears every field from one reset, Kind included", async () => {
+    // TP-0235 round 2 — the bar's Clear and the no-results block's Clear are the
+    // same reset. The block's copy omitted Kind, so an only-Kind filter could
+    // not be cleared from the empty board. Both call this one function now.
+    const {
+      board,
+      activeFilterCount,
+      resetFilters,
+      writeAssigneeFilter,
+      writeKindFilter,
+      writePriorityFilter,
+      writeStatusFilter,
+    } = await freshBoard();
+    board.filters.search = "alpha";
+    writeAssigneeFilter("jobs");
+    writePriorityFilter("high");
+    writeStatusFilter(["todo"]);
+    writeKindFilter("epic");
+    board.filters.label = "ops";
+    assert.equal(activeFilterCount.value, 6);
+
+    resetFilters();
+
+    assert.deepEqual(
+      { ...board.filters },
+      { search: "", assignee: "all", priority: "all", status: "all", kind: "all", label: "all" },
+    );
+    assert.equal(activeFilterCount.value, 0);
+  });
+
   it("groups the visible tasks into the seven board columns", async () => {
     const { board, columns } = await freshBoard();
     board.tasks = tasks;
@@ -2169,5 +2248,99 @@ describe("web/confirm — one destructive gate", () => {
     release();
     assert.equal(await first, true);
     assert.equal(runs, 1);
+  });
+});
+
+/* --------------------------------------------------- TP-0235 · evolution create */
+
+describe("web/board — evolution create", () => {
+  const createdTask = (over = {}) => ({
+    task: {
+      id: "td_evo",
+      identifier: "TD-20",
+      kind: "evolution",
+      status: "todo",
+      version: 3,
+      evolution: { slice_rounds: 12 },
+      ...over,
+    },
+  });
+  /** `loadTasks` reads the board working set after the create; keep it empty. */
+  const boardRead = () => ok({ tasks: [], total: 0, active_total: 0 });
+
+  it("freezes the brief on the create wire and leaves the default cadence off it", async () => {
+    const { board, createEvolution } = await freshBoard();
+    board.currentProjectId = "p1";
+    const calls = installFetch({
+      "POST /api/v1/tasks": () => ok(createdTask()),
+      "GET /api/v1/tasks": boardRead,
+    });
+
+    const task = await createEvolution({
+      project_id: "p1",
+      title: "The board stays responsive",
+      aim: "The board stays responsive",
+      criterion: ["First paint under 1s", "List keeps pagination"],
+      max_rounds: 12,
+      slice_rounds: 12,
+      idem: "idem-1",
+    });
+
+    assert.equal(calls.filter((call) => call.method === "PATCH").length, 0, "the default cadence is not a second write");
+    const post = calls.find((call) => call.method === "POST");
+    assert.equal(post.url, "/api/v1/tasks");
+    assert.equal(post.body.kind, "evolution");
+    assert.equal(post.body.title, "The board stays responsive", "the title is the aim (no second name field)");
+    assert.equal(post.body.aim, "The board stays responsive");
+    assert.deepEqual(post.body.criterion, ["First paint under 1s", "List keeps pagination"]);
+    assert.equal(post.body.max_rounds, 12);
+    assert.equal(post.body.slice_rounds, undefined, "`slice_rounds` is not a create field");
+    assert.equal(post.body.idem, "idem-1");
+    assert.equal(task.identifier, "TD-20");
+    assert.equal(toasts.value.at(-1)?.kind, "success");
+  });
+
+  it("writes a non-default checkpoint cadence as a second, versioned PATCH", async () => {
+    const { board, createEvolution } = await freshBoard();
+    board.currentProjectId = "p1";
+    const calls = installFetch({
+      "POST /api/v1/tasks": () => ok(createdTask()),
+      "PATCH /api/v1/tasks/TD-20": () => ok(createdTask({ version: 4, evolution: { slice_rounds: 6 } })),
+      "GET /api/v1/tasks": boardRead,
+    });
+
+    const task = await createEvolution({
+      project_id: "p1",
+      title: "Aim",
+      aim: "Aim",
+      criterion: ["a"],
+      max_rounds: 24,
+      slice_rounds: 6,
+      idem: "idem-2",
+    });
+
+    const patch = calls.find((call) => call.method === "PATCH");
+    assert.ok(patch, "a non-default cadence must patch the card the create returned");
+    assert.equal(patch.url, "/api/v1/tasks/TD-20");
+    assert.deepEqual(patch.body, { slice_rounds: 6, if_version: 3 }, "the patch carries the create's own version");
+    assert.equal(task.version, 4, "the patched card is the one returned");
+  });
+
+  it("keeps the create when the cadence patch fails, so a retry converges", async () => {
+    const { board, createEvolution } = await freshBoard();
+    board.currentProjectId = "p1";
+    installFetch({
+      "POST /api/v1/tasks": () => ok(createdTask()),
+      "PATCH /api/v1/tasks/TD-20": () => failure(409, "VERSION_CONFLICT"),
+      "GET /api/v1/tasks": boardRead,
+    });
+
+    await assert.rejects(
+      createEvolution({ project_id: "p1", title: "Aim", aim: "Aim", criterion: ["a"], max_rounds: 12, slice_rounds: 6, idem: "idem-3" }),
+      (err) => err.code === "VERSION_CONFLICT",
+      "the caller still sees the failed cadence write",
+    );
+    // The card exists (the create landed); the receipt is not claimed.
+    assert.equal(toasts.value.some((toast) => toast.kind === "success"), false);
   });
 });

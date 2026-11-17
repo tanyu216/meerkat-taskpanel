@@ -14,7 +14,9 @@
  */
 import { computed } from "vue";
 
+import { cardKind, evolutionProgressOf } from "../../lib/evolution.js";
 import { identifierText } from "../../lib/identifier.js";
+import { t, unit } from "../../i18n/index.js";
 import {
   allowedTargets,
   board,
@@ -44,6 +46,38 @@ const selected = computed(() => board.selectedRef === props.task.identifier);
 const stage = computed(() => stageOf(props.task));
 const awaiting = computed(() => isAwaiting(props.task));
 
+/**
+ * TP-0234 — what the card *is*. `task` is the default word and draws no chip;
+ * `epic`, `review` and `evolution` say their name in words (so the marker is
+ * never colour-only), and the evolution container adds the round's own glyph —
+ * the design defines a glyph for that kind only. The evolution card is the one
+ * container on the board: it is never draggable and its status follows the
+ * current increment's children, so it offers no move menu. Its progress line
+ * reads the same `lib/evolution.js` projection the drawer uses.
+ */
+const kind = computed(() => cardKind(props.task));
+const isEvolutionCard = computed(() => kind.value === "evolution");
+const children = computed(() =>
+  isEvolutionCard.value ? board.tasks.filter((item) => item.parent_id === props.task.id) : [],
+);
+const progress = computed(() => evolutionProgressOf(props.task, { children: children.value }));
+/**
+ * The card's progress line: the three facts the list read can prove without a
+ * per-card report request — the round in force, the checkpoint cadence and the
+ * current increment. The criteria `met / total` is deliberately **not** here:
+ * verdicts live in reports, and reading one per evolution card would be an
+ * unbounded N+1 on the board's hot path. The drawer, which already reads them,
+ * states `met / total`; see `plan.md` §4.5 for the recorded deviation.
+ */
+const metrics = computed(() => {
+  const value = progress.value;
+  return [
+    t("evo.round", value.round, value.maxRounds),
+    t("evo.everyRounds", unit(value.sliceRounds, "evo.rounds.one", "evo.rounds.many")),
+    unit(value.increment, "evo.cards.one", "evo.cards.many"),
+  ].join(" · ");
+});
+
 const assigneeName = computed(() => props.task.assignee?.display_name ?? "");
 // `data-assignee-kind` is a closed design domain (`agent | human`), so it is
 // derived from the kind rather than carrying it: since 0023 a kind is a platform.
@@ -68,7 +102,9 @@ const hasRelations = computed(() => relationsParent.value + relationsBlocks.valu
  * has no control to open. The hook stays on every card (the part set is
  * invariant) and is disabled rather than removed, keeping the card's geometry.
  */
-const hasMoves = computed(() => allowedTargets(props.task.status).length > 0);
+const hasMoves = computed(
+  () => !isEvolutionCard.value && allowedTargets(props.task.status).length > 0,
+);
 
 function onMenu(event) {
   event.stopPropagation();
@@ -82,7 +118,8 @@ function onMenu(event) {
   <article
     class="td-card"
     data-card
-    draggable="true"
+    :draggable="isEvolutionCard ? 'false' : 'true'"
+    :data-kind="kind"
     :data-identifier="task.identifier"
     :data-id="task.id"
     :data-status="stage"
@@ -118,6 +155,16 @@ function onMenu(event) {
         data-card-identifier
         :title="task.identifier"
       >{{ identifierText(task.identifier) }}</span>
+      <!-- TP-0234 — what the card is. `task` is the default and draws no chip;
+           a non-task kind pairs a 12px glyph with its word, because colour must
+           never be the only signal. The evolution glyph is the round's own loop. -->
+      <span v-if="kind !== 'task'" class="badge badge-sm td-chip td-kind" :data-kind="kind">
+        <svg v-if="isEvolutionCard" class="td-kind-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+          <path d="M20 4v4h-4" />
+        </svg>
+        <span>{{ $t(`kind.${kind}`) }}</span>
+      </span>
       <!-- M1 · the attention badge. An overlay on the card, not a column
            transfer: it rides the reason code as an *attribute* and the unified
            label as its only text node, so the copy swaps with the language and
@@ -152,6 +199,26 @@ function onMenu(event) {
          with the rest of the title's metrics, so the button and the box it is
          clipped by are stated together. -->
     <button type="button" class="td-card-title" data-card-title>{{ task.title }}</button>
+
+    <!-- TP-0234 — the evolution's place in its loop. The list read carries no
+         report verdicts, so the card states the authoritative round rather than
+         one report read per evolution card; the drawer states the criteria
+         met/total. The scalars ride the summary's attributes (one carrier the
+         tests can read), and Vue re-words the line on a language switch. -->
+    <div
+      v-if="isEvolutionCard"
+      class="td-evo"
+      data-evo-summary
+      :data-evo-round="progress.round"
+      :data-evo-max-rounds="progress.maxRounds"
+      :data-evo-total="progress.total"
+      :data-evo-slice="progress.sliceRounds"
+      :data-evo-increment="progress.increment"
+    >
+      <div class="td-evo-line">
+        <span class="td-evo-metrics" data-evo-metrics>{{ metrics }}</span>
+      </div>
+    </div>
 
     <div class="td-card-labels" data-card-labels>
       <span v-for="label in labels" :key="label" class="inline-flex items-center gap-1 px-1.5 py-px rounded-[4px] border border-(--brand-border) bg-(--brand-sunken) text-[11px] text-(--brand-text-2)" data-label>{{ label }}</span>

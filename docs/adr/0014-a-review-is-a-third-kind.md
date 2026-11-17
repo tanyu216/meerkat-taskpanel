@@ -1,7 +1,11 @@
 # 0014 — A review is a third kind
 
-- **Status**: Proposed
+- **Status**: Proposed — amended by ADR 0027 (kind vocabulary)
 - **Date**: 2026-11-04
+- **Amended by**: [ADR 0027](0027-evolution-is-a-card-kind.md) widens the kind vocabulary to
+  `task | epic | review | evolution`. The review's identity rules recorded here — the marker,
+  the CHECK, the no-flip rule and `CREATABLE_KINDS` — stand unchanged; the update vocabulary
+  stays `task | epic`.
 - **Supersedes**: the "a review is an ordinary `kind=task` card" rule in
   `docs/lifecycle.md` (D3 and the rejected "A `kind=review`" option),
   `docs/scheduling.md`, `GLOSSARY.md` ("Review card"), and
@@ -20,7 +24,8 @@ stored discriminant for card type.
 
 ## Decision
 
-`kind` is `task | epic | review`. A review card is `kind='review'`.
+`kind` is `task | epic | review`. A review card is `kind='review'`. (ADR 0027 widens the
+enumeration to `task | epic | review | evolution`; the review rules below are unchanged.)
 
 - **Identity stays the marker.** `review_of_id` and `review_round` still say
   which card is audited and in which delivery round; `kind='review'` only says

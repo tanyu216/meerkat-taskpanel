@@ -502,7 +502,7 @@ line) double-starts work. Guards:
   one-shot path keeps the process registry (`supervisor.state.json`: card →
   `{agent, pid, startedAt}`) for operators who still use it.
 - **Cap by count.** Poll's claim budget is
-  `max-concurrency − live subagents − queued cards` (default 8), and each project
+  `max-concurrency − live subagents − queued cards` (default 16), and each project
   directory has its own cap (`--project-concurrency`). Workers and reviewers draw
   from the same budget — there is no per-role reservation; whichever cards are
   offered first take the slots. The candidate read is **weight-ordered**, so
@@ -973,11 +973,10 @@ human. The **board** now owns those decisions; the supervisor's **workflow pass*
 (`taskctl workflow`) executes them. It is a pass of its own, run by the
 tick after patrol.
 
-The board computes one plan through `issue reconcile --workflow` (see
-[`status-lifecycle.md`](../skills/meerkat/references/status-lifecycle.md#11-the-boards-workflow-decisions) —
-provenance: `src/core/domain/workflow.mjs`; the lifecycle the plan acts on is
-[lifecycle.md](lifecycle.md)). The supervisor never re-derives a decision. The plan has four parts,
-in this order:
+The board computes one plan through `issue reconcile --workflow` (provenance:
+`src/core/domain/workflow.mjs`; the lifecycle the plan acts on is
+[lifecycle.md](lifecycle.md), and its pass is §5 "The workflow pass"). The supervisor never
+re-derives a decision. The implemented plan has four parts, in this order:
 
 1. **reconcile.** The board replays the container rules
    (`src/core/commands/rollup.mjs`) and returns the classified changes and notices.
@@ -1000,7 +999,16 @@ in this order:
    `default_reviewer`, else the first reviewer-lane role (the reconcile request's `--assignee`;
    `--reviewer` is a deprecated alias).
    There is no kind filter: a finished epic is dispatched in the same pass that rolls it up,
-   and its reviewer reads the child cards and the rollup report.
+   and its reviewer reads the child cards and the rollup report. A finished evolution
+   (proposed, [ADR 0027](adr/0027-evolution-is-a-card-kind.md)) receives one **synthesis
+   review** per round, which judges its frozen criteria; see [evolutions.md](evolutions.md).
+
+A proposed fifth part, **evolutions**, sits between reconcile and outcomes: for a `todo`
+evolution with no plan for its round it enqueues a director `replan` row, at a slice boundary a
+`checkpoint` row, at the safety cap a `evolution_cap` hold, and it leaves an executing round
+alone. It is a pure planning step in this same pass — no new loop, controller or dispatch
+source. The two rows have dedicated outcome probes; the generic question rule must not settle
+them. Status, gate and budget are [evolutions.md](evolutions.md)'s subject.
 
 ### The review card, and who closes it
 
@@ -1362,6 +1370,8 @@ assignee, and never appears in the scan set.
 | `question` | a worker wrote an agent `question` and is waiting | answer with an agent `note` and **release** the card to `todo`; or escalate. A note without the release is retried |
 | `route` | an unassigned `todo` card past 30 minutes | assign the one role the generated routing table names. A card assigned to an agent no worker lane can claim is the workflow's `assignee_not_scanned` finding, not a route decision |
 | `triage` | an accepted producer carries `meta.stage_handoff=required` and has no decision for its delivery round | read the current report's `## Handoff`, its `leftovers` and that round's review observations; give every open item one disposition — reuse, create, decline, escalate — then create/seed/link the proposed cards or record `handoff_declined_round`, and record `handoff_consumed_round` on the producer |
+| `replan` (proposed, [ADR 0027](adr/0027-evolution-is-a-card-kind.md)) | a `todo` evolution has no plan for its current round, or a rejected one is replanning inside the safety cap | read the evolution brief, the frozen criteria, the last evaluation and the children; create 1..32 child `task` cards (the parent fan-in), attach them with `relation add`, record `meta.round_plan` with `issue meta --if-version`, and settle by `readReplanOutcome`. A criterion that must change is escalated to a person, never amended |
+| `checkpoint` (proposed, [ADR 0027](adr/0027-evolution-is-a-card-kind.md)) | an evolution reached its slice boundary | read the metric trend (when present), rounds used, plans tried, unmet criteria and remaining cap; decide continue / stop / adjust the plan / adjust the metric or slice, and write `meta.checkpoint` + a `decision` comment. A normal checkpoint does not block the card; settle by `readCheckpointOutcome` |
 | escalation | the director cannot decide | `issue move <ref> awaiting --awaiting-reason E1..E5 --question "..."` |
 
 The skill loads once, at session open: Claude opens with `/meerkat-director` + a `Flags:`
@@ -1535,7 +1545,10 @@ supervisor still speaks only `taskctl`.
    them), reads the project's graph when it has one, and creates the missing cards with an
    accountable role, a target, acceptance seeded from the description, the submitter as
    reporter, and `--idem "intake|<id>|<n>"`. It then records `intake complete --created` or,
-   when the description names no work, `intake fail --reason`.
+   when the description names no work, `intake fail --reason`. When the description is an
+   outcome spanning several deliverables, the proposal is a `backlog` evolution draft whose
+   criteria a person confirms; a single-deliverable description stays a card (proposed,
+   [ADR 0027](adr/0027-evolution-is-a-card-kind.md); [evolutions.md](evolutions.md)).
 5. **The settle.** The row is settled by the **request's status**, never by the turn's exit
    code. Unsettled rows retry after 30 seconds (two turns). When the cap is reached the pool
    adopts the cards the lane did create (`issue list --meta intake_request=<id>`, `intake
@@ -2803,7 +2816,7 @@ The flags are the same either way; a loaded unit names the runtime tree's CLI en
 | `--repo <path>` | this checkout — or, for a agent-installed copy, the `MEERKAT_TASKPANEL_REPO` in the per-kind config | repository root: what `--cli` is resolved from, and the fallback working directory |
 | `--ping-interval <sec>` | `60` | liveness clock: prune dead worker pids and probe `/health` (1 s); no board API read |
 | `--continue-interval <sec>` | `600` | tick clock: run `patrol → workflow → poll` in-process |
-| `--max-concurrency <n>` | `8` | cap on simultaneously running worker sessions and reviewer subagents; both share it and the split follows demand (no per-role reservation) |
+| `--max-concurrency <n>` | `16` | cap on simultaneously running worker sessions and reviewer subagents; both share it and the split follows demand (no per-role reservation) |
 | `--workspace=worktree\|shared` | `worktree` | a git project's cards each run in `.worktrees/<ref>[-r<round>][-<slug>]` on `lane/<ref>[-r<round>][-<slug>]`; a creation failure defers the card (no fallback). `shared` restores the old shared-checkout behaviour |
 | `--landing=integration\|checkout` | `integration` | how acceptance lands a lane: merge in the project's own `.worktrees/.integration` worktree and advance `merge_ref` (the human's checkout is fast-forwarded only while clean, never written otherwise), or the old in-checkout merge that refuses a dirty checkout |
 | `--claim-unassigned=yes\|no` | from per-kind config → `yes` | also claim unassigned cards (the public pool) |

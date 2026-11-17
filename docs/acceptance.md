@@ -77,7 +77,9 @@ In agent terms:
 
 - **Dispatch.** An ordinary card in `in_review` whose mode is not `off` gets one review card per
   delivery round. There is no kind filter: an epic is dispatched in the same pass that rolls it
-  up, and its reviewer reads the children and the rollup.
+  up, and its reviewer reads the children and the rollup. An evolution (proposed, [ADR
+  0027](adr/0027-evolution-is-a-card-kind.md)) is dispatched the same way, one synthesis review
+  per round; its `off` is the standard token, not a special case.
 - **The reviewer moves nothing.** It reads the original, the report, the trail (and the
   children, for an epic) and delivers exactly one `VERDICT: APPROVE` or `VERDICT: REJECT` on the
   review card.
@@ -144,6 +146,17 @@ The mode is enforced at three layers, so a raw writer cannot bypass it:
   typo is visible before a rework round. Because a person can only close after the
   review, the reviewer is also refused when it tries to APPROVE a delivery the close gate could
   never accept.
+- **Evolution criteria (proposed, [ADR 0027](adr/0027-evolution-is-a-card-kind.md)).** The
+  mode follows the standard creation rules; `off` stays a legal explicit trust opt-out, and
+  under it the rollup's criterion lines are the deliverer's declaration, not an independent
+  verdict. Under `auto`/`human` the synthesis review must mark every frozen criterion `met` — a
+  frozen criterion refuses `not_applicable`, a `command:` criterion must appear among the
+  report's command anchors **with the result it actually produced**, and a `met` needs its
+  evidence anchor. The rules reuse `ACCEPTANCE_INCOMPLETE` with
+  `details.reason = evolution_criterion_na | evolution_evaluation_missing`; no new error code is
+  added. A review's must-fix items stay in that round's digest and ledger for an evolution;
+  they are not appended to its permanent acceptance (which holds only the ≤20 criteria). The
+  full gate is [evolutions.md](evolutions.md)'s subject.
 
 ## Known limits
 

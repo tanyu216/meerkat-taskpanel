@@ -33,7 +33,7 @@ import {
   moveTask,
   openDetail,
   projectLoading,
-  writeStatusFilter,
+  resetFilters,
 } from "../../stores/board.js";
 import { askConfirm } from "../../stores/confirm.js";
 import { closeMoveMenu, moveMenu, openCreateTask, view } from "../../stores/ui.js";
@@ -126,14 +126,11 @@ function chooseMove(row) {
 }
 
 function clearFilters() {
-  board.filters.search = "";
-  board.filters.assignee = "all";
-  board.filters.priority = "all";
-  // R11 ① — the no-results block's own Clear is the same reset the bar's is, so
-  // the status set goes back to `all` here too (the prototype's `resetFilters()`
-  // covers all four fields; this is that reset without the toast).
-  writeStatusFilter([]);
-  board.filters.label = "all";
+  // R11 ① — the no-results block's own Clear is the bar's reset, without the
+  // toast. Both call the store's one `resetFilters()` (TP-0235 round 2: this
+  // block kept its own copy and missed the Kind field, so a kind-only filter
+  // could not be cleared from the empty board).
+  resetFilters();
 }
 
 // The move menu belongs to the board view; leaving it (or the board emptying)

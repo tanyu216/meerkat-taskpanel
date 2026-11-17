@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -41,7 +41,9 @@ after(async () => {
 
 /**
  * Every directory named `skills` under `rootDir`, repository-relative and sorted.
- * Skips the trees that are output rather than content (`dist/`, `node_modules/`, `.git/`).
+ * Skips the trees that are output rather than content (`dist/`, `node_modules/`, `.git/`)
+ * and the runtime directories that can hold a copy of this checkout (`.worktrees/`,
+ * `.meerkat/`).
  *
  * @param {string} dir
  * @param {string} [rel]
@@ -56,9 +58,16 @@ async function skillDirsUnder(dir, rel = "") {
     // committed skill copy — but the walk would otherwise find
     // `.worktrees/<lane>/skills` and read it as one, reding this gate for as long as
     // any lane is running.
+    //
+    // `.meerkat/` is the loop's per-card process directory (CLAUDE.md Repository layout),
+    // likewise gitignored. A reviewer's reproduction script extracts the delivered commit
+    // under `.meerkat/<id>/scratch/parent/`, so the walk would find that clone's `skills/`
+    // and red the guard above for as long as the scratch exists — while nothing under a
+    // runtime directory can be a committed skill copy.
     if (
       entry.name === ".git" ||
       entry.name === ".worktrees" ||
+      entry.name === ".meerkat" ||
       entry.name === "node_modules" ||
       entry.name === "dist"
     ) {
@@ -132,6 +141,27 @@ describe("skill distribution", () => {
       false,
       "plugins/ must not exist — no skill may be distributed as a committed copy",
     );
+  });
+
+  it("skips runtime process directories: a reviewer's scratch clone is not a skill copy", async () => {
+    // `.meerkat/<id>/` is the loop's per-card process directory (CLAUDE.md § Repository
+    // layout) and is gitignored. A reviewer's reproduction script extracts the delivered
+    // commit under `.meerkat/<id>/scratch/parent/`, which carries the whole repository —
+    // `skills/` included. Nothing under a runtime directory can be a committed skill copy,
+    // so the walk must not read that one as a second tree; the fixture below is the exact
+    // shape that reded the guard in TP-0210's rework round.
+    const root = await makeTempDir();
+    for (const dir of [
+      "skills",
+      ".meerkat/TP-9999/scratch/parent/skills",
+      ".worktrees/lane/skills",
+      "node_modules/pkg/skills",
+      "dist/skills",
+    ]) {
+      await mkdir(join(root, dir), { recursive: true });
+    }
+
+    assert.deepEqual(await skillDirsUnder(root), ["skills"]);
   });
 });
 
