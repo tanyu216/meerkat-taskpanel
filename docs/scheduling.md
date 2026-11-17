@@ -502,7 +502,7 @@ line) double-starts work. Guards:
   one-shot path keeps the process registry (`supervisor.state.json`: card →
   `{agent, pid, startedAt}`) for operators who still use it.
 - **Cap by count.** Poll's claim budget is
-  `max-concurrency − live subagents − queued cards` (default 8), and each project
+  `max-concurrency − live subagents − queued cards` (default 16), and each project
   directory has its own cap (`--project-concurrency`). Workers and reviewers draw
   from the same budget — there is no per-role reservation; whichever cards are
   offered first take the slots. The candidate read is **weight-ordered**, so
@@ -2803,7 +2803,7 @@ The flags are the same either way; a loaded unit names the runtime tree's CLI en
 | `--repo <path>` | this checkout — or, for a agent-installed copy, the `MEERKAT_TASKPANEL_REPO` in the per-kind config | repository root: what `--cli` is resolved from, and the fallback working directory |
 | `--ping-interval <sec>` | `60` | liveness clock: prune dead worker pids and probe `/health` (1 s); no board API read |
 | `--continue-interval <sec>` | `600` | tick clock: run `patrol → workflow → poll` in-process |
-| `--max-concurrency <n>` | `8` | cap on simultaneously running worker sessions and reviewer subagents; both share it and the split follows demand (no per-role reservation) |
+| `--max-concurrency <n>` | `16` | cap on simultaneously running worker sessions and reviewer subagents; both share it and the split follows demand (no per-role reservation) |
 | `--workspace=worktree\|shared` | `worktree` | a git project's cards each run in `.worktrees/<ref>[-r<round>][-<slug>]` on `lane/<ref>[-r<round>][-<slug>]`; a creation failure defers the card (no fallback). `shared` restores the old shared-checkout behaviour |
 | `--landing=integration\|checkout` | `integration` | how acceptance lands a lane: merge in the project's own `.worktrees/.integration` worktree and advance `merge_ref` (the human's checkout is fast-forwarded only while clean, never written otherwise), or the old in-checkout merge that refuses a dirty checkout |
 | `--claim-unassigned=yes\|no` | from per-kind config → `yes` | also claim unassigned cards (the public pool) |

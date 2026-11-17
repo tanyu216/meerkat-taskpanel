@@ -86,8 +86,8 @@ describe("loop-state — the loop's state vocabulary", () => {
       "gone",
     ]);
     assert.deepEqual(SESSION_DEFAULTS, {
-      maxConcurrency: 8,
-      projectConcurrency: 8,
+      maxConcurrency: 16,
+      projectConcurrency: 16,
       poolMax: 8,
       projectIdleMs: 30 * 60 * 1000,
       sessionMaxAgeMs: 24 * 60 * 60 * 1000,
