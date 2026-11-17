@@ -915,6 +915,51 @@ describe("workflow plan → execution", () => {
     assert.equal(hold.held, true, "only the move is retried");
   });
 
+  it("replays a crashed evolution hold as its move and the review close", async () => {
+    // The hold's order is marker → comment → move → close review. The crash
+    // state is a `todo` evolution carrying the marker with no move after it,
+    // and the review card still open. The replay retries the two writes the
+    // crash skipped and nothing else: no second marker, no second question.
+    const evolution = card({
+      id: "T-1",
+      identifier: "PROJ-0001",
+      kind: "evolution",
+      status: "todo",
+      delivery_round: 13,
+      status_changed_at: "2026-10-08T00:04:00.000Z",
+      evolution: {
+        aim: "reach the goal",
+        criteria: ["the gate is green"],
+        evaluation: { "the gate is green": "review" },
+        slice_rounds: 12,
+        max_rounds: 12,
+        frozen_by: "Terry",
+        frozen_at: NOW,
+      },
+      meta: {
+        loop_hold_code: "evolution_cap",
+        loop_hold_round: "13",
+        loop_hold_at: NOW,
+      },
+    });
+    const review = reviewCard(evolution, { delivery_round: 13 });
+    const { order, result, comments } = await throughBothHalves({
+      tasks: [evolution, review],
+      verdicts: {},
+    });
+    assert.equal(result.failed, 0);
+    assert.deepEqual(order, [
+      "move:PROJ-0001:blocked",
+      "comment:PROJ-0002:note",
+      "move:PROJ-0002:done",
+    ]);
+    assert.equal(
+      comments.some((entry) => entry.ref === "PROJ-0001" && entry.kind === "question"),
+      false,
+      "a replay does not ask the person a second time",
+    );
+  });
+
   it("records a landing conflict without reopening the card or closing its review", async () => {
     const original = card();
     const review = reviewCard(original);
