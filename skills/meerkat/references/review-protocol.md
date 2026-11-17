@@ -122,6 +122,16 @@ no approval). The repair is a rework of the epic, which starts a new round and a
 rollup. The rollup's own shape is in
 [`lifecycle/containers.md` §6](lifecycle/containers.md#6-containers-epic).
 
+For an **evolution**, the review is a **synthesis review**, not a re-review of its children's
+diffs: read each current child's report and verdict and the rollup, then judge the frozen
+criteria at the evolution's height. Run every `command:<cmd>` criterion **verbatim in the
+project directory** (an evolution has no lane), inside the review turn's timeout, and record
+`{kind:"command", cmd, exit_code}` plus what you observed; a missing or failed run is not
+evidence. A frozen criterion is never `not_applicable` — a cancelled child is not proof — and an
+`APPROVE` needs every criterion `met` with every frozen command exiting 0. A metric is optional
+observation: `meta.metric` / `meta.metric_command` / `meta.metric_round` on the review card, never
+a verdict condition.
+
 The omission check is unconditional: every requirement in the description, comments and plan
 must map to an acceptance item and to evidence, or be explicitly deferred with a recorded
 decision. A narrowed acceptance list, an unexplained deviation from `plan.md`, or a missing
@@ -270,6 +280,10 @@ for that state, because silence is the implemented behaviour. An `off` card may 
   list still appends one pointer item, so the next round owes an answer either way.
 - **REJECT on an epic** — the loop creates and links a **fix child** first, then reopens the
   container to `in_progress`; the open child stops `reconcile` from re-closing the container.
+- **REJECT on an evolution** — the loop comments the findings, writes `meta.rework_round`, and
+  moves the evolution `in_review → in_progress → todo` (`reject_evolution`); the review card is
+  closed last. The numbered must-fix items stay with **this round**: the replan folds them into
+  `meta.round_digest`, and they are never appended to the evolution's frozen criteria.
 
 Failure isolation is the loop's: one action failing never stops the rest, and the review card
 is closed last, so a crash between the original's move and the card's close is recovered on

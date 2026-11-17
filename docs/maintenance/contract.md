@@ -138,11 +138,16 @@ behaviour behind it:
   a review at creation through `review_of` and an `evolution` kind is create-only
   (ADR 0027). Each card's wire carries `role` (`task|epic|review|evolution`) for
   the readable word, and an `evolution` card also carries the `evolution` brief
-  object (`{}` on every other kind). The update surface adds the evolution
-  fields `aim`, `criterion`, `slice_rounds`, `max_rounds` and `evolution_freeze`;
-  the service, not the declaration, enforces which actor may write each one
-  (`aim`/`criterion`/`max_rounds` human-only, `slice_rounds` the director,
-  `evolution_freeze` the person or a director holding their `confirm`).
+  object (`{}` on every other kind). Create declares the evolution brief
+  (`aim`, `criterion`, `criterion_commands`, `max_rounds`); update adds
+  `slice_rounds` and `evolution_freeze` as well. The service, not the
+  declaration, enforces which actor may write each one
+  (`aim`/`criterion`/`criterion_commands`/`max_rounds` human-only,
+  `slice_rounds` the director, `evolution_freeze` the person or a director
+  holding their `confirm`). `criterion_commands` is a repeatable
+  `"<criterion>=<command>"` list; the first `=` splits, and the command is stored
+  verbatim (`evaluation[criterion] = "command:<cmd>"`) because the reviewer runs
+  it as written.
 - **A declared field does not imply the check on every path.**
   `POST /api/v1/tasks/:ref/claim` declares `check_blockers`, but only
   `issue claim --check-blockers` re-reads the dependency graph

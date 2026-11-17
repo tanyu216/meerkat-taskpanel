@@ -54,7 +54,7 @@ import { existsSync, mkdirSync, realpathSync, renameSync, rmSync } from "node:fs
 import { join, resolve } from "node:path";
 
 import { MEERKAT_PROCESS_DIR, taskDirName } from "../foundation/card-brief.mjs";
-import { probeGitRef, readCurrentBranch } from "../foundation/git-ref.mjs";
+import { probeGitRef, probeLocalBranch, readCurrentBranch } from "../foundation/git-ref.mjs";
 import { QUEUE_FILES } from "../foundation/loop-state.mjs";
 import { parseWorktreeList } from "../foundation/worktree.mjs";
 import { readJsonFile, writeJsonFile } from "./queue.mjs";
@@ -667,6 +667,67 @@ export function laneTip({ projectDir, branch, run = runGit }) {
   const name = String(branch ?? "").trim();
   if (name === "") return null;
   return refSha({ projectDir, ref: `refs/heads/${name}`, run });
+}
+
+/**
+ * Where a terminal card's delivery lane sits relative to the integration branch.
+ *
+ * * `landed` — the delivery-round lane branch exists and its tip is already an
+ *   ancestor of the target: the merge happened, only the loop's record is stale.
+ * * `absent` — no delivery-round lane branch exists at all: there is nothing
+ *   left for the loop to merge.
+ * * `open` — a delivery-round lane branch carries commits the target does not
+ *   have: the work is still unmerged.
+ * * `unknown` — git could not answer (not a checkout, an unreadable target or
+ *   ref, git did not start). The caller must keep its evidence: a transient
+ *   failure must never look like a settlement.
+ *
+ * The delivery-round branch is the registry record when one exists, else the
+ * canonical `lane/<ref>[-r<N>][-<slug>]` names — the same lookup
+ * {@link resolveLane} uses. Pure decisions; every git call goes through `run`.
+ *
+ * @param {{
+ *   stateDir?: string|null, identifier: string, round: number, title?: string|null,
+ *   projectDir: string, projectEntry?: object|null, run?: Function,
+ * }} input
+ * @returns {"landed"|"absent"|"open"|"unknown"}
+ */
+export function laneLandingState({
+  stateDir = null,
+  identifier,
+  round,
+  title = null,
+  projectDir,
+  projectEntry = null,
+  run = runGit,
+}) {
+  if (typeof projectDir !== "string" || projectDir === "") return "unknown";
+  if (!isGitCheckout(projectDir)) return "unknown";
+  const target = resolveLandingTarget({ projectDir, entry: projectEntry, run });
+  if (target.ok !== true) return "unknown";
+  const mergeRef = target.ref;
+
+  const branches = new Set([laneBranch(identifier, round, title), laneBranch(identifier, round)]);
+  if (typeof stateDir === "string" && stateDir !== "") {
+    const record = findWorkspace(stateDir, { identifier, round });
+    const recorded = typeof record?.branch === "string" ? record.branch.trim() : "";
+    if (recorded !== "") branches.add(recorded);
+  }
+
+  let present = 0;
+  for (const branch of branches) {
+    const probe = probeLocalBranch({ projectDir, ref: branch, run });
+    if (probe.ok !== true) return "unknown";
+    if (probe.exists !== true) continue;
+    present += 1;
+    const tip = laneTip({ projectDir, branch, run });
+    if (tip === null) return "unknown";
+    const ancestor = run("git", ["-C", String(projectDir), "merge-base", "--is-ancestor", tip, mergeRef]);
+    if (ancestor === null) return "unknown";
+    if (ancestor.status === 1) return "open";
+    if (ancestor.status !== 0) return "unknown";
+  }
+  return present === 0 ? "absent" : "landed";
 }
 
 /**

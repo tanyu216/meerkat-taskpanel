@@ -21,7 +21,9 @@ import { existsSync } from "node:fs";
 
 import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
 import { statePathsForDir } from "../foundation/loop-state.mjs";
+import { resolveWakeTarget } from "../foundation/project-dir.mjs";
 import { readJsonFile, writeJsonFile } from "./queue.mjs";
+import { laneLandingState } from "./workspace.mjs";
 
 export const LANDING_HOLD_VERSION = 1;
 
@@ -282,17 +284,80 @@ export function landingHoldText(entry) {
 }
 
 /**
+ * Has a terminal card's unlanded hold been settled by git?
+ *
+ * An `unlanded` hold is *about* a terminal card, so the terminal-card prune
+ * cannot drop it — that is how QT-0018 stayed visible. Instead the hold is
+ * judged against the project's own integration branch: a delivery-round lane
+ * branch whose tip is already on `merge_ref`, or a lane branch that no longer
+ * exists, has nothing left to merge and the record is stale. A lane branch that
+ * still carries unmerged commits, or a git that cannot answer, keeps it.
+ *
+ * The project directory comes from the loop's own map; the hold's recorded
+ * `project_dir` is the fallback for a map that no longer names the project. A
+ * card with no project at all is `false` — there is no branch to judge.
+ *
+ * @param {{
+ *   stateDir: string, entry: object, task: object|null,
+ *   projectsJson?: string|null, run?: Function,
+ * }} input
+ * @returns {boolean}
+ */
+export function unlandedHoldSettled({ stateDir, entry, task, projectsJson = null, run }) {
+  if (entry === null || typeof entry !== "object" || String(entry.kind ?? "") !== "unlanded") {
+    return false;
+  }
+  const identifier = String(entry.identifier ?? task?.identifier ?? "").trim();
+  if (identifier === "") return false;
+  const project = String(task?.project_id ?? task?.project ?? "").trim();
+  let projectDir = "";
+  let projectEntry = null;
+  if (project !== "") {
+    const target = resolveWakeTarget({
+      project,
+      ...(typeof projectsJson === "string" && projectsJson !== "" ? { projectsJson } : {}),
+    });
+    if (target.ok === true) {
+      projectDir = String(target.dir ?? "");
+      projectEntry = target.entry ?? null;
+    }
+  }
+  if (projectDir === "") projectDir = String(entry.project_dir ?? "").trim();
+  if (projectDir === "") return false;
+  const state = laneLandingState({
+    stateDir,
+    identifier,
+    round: Number(entry.round ?? task?.delivery_round ?? 1),
+    title: task?.title ?? null,
+    projectDir,
+    projectEntry,
+    ...(typeof run === "function" ? { run } : {}),
+  });
+  return state === "landed" || state === "absent";
+}
+
+/**
  * Drop entries that can no longer be useful: the card is terminal, the entry's
- * round was superseded, or the streak is past retention. A card missing from
- * the board snapshot is kept — an unavailable board must not erase evidence it
- * could not check.
+ * round was superseded, or the streak is past retention. A terminal `unlanded`
+ * hold additionally needs the injected `unlandedSettled` judge to say its lane
+ * has settled; without a judge it is kept (the conservative direction). A card
+ * missing from the board snapshot is kept — an unavailable board must not erase
+ * evidence it could not check.
  *
  * @param {{version: number, cards: object}} ledger
- * @param {{tasks?: object[]|null, nowMs?: number, retentionMs?: number}} [input]
+ * @param {{
+ *   tasks?: object[]|null, nowMs?: number, retentionMs?: number,
+ *   unlandedSettled?: ((entry: object, task: object) => boolean)|null,
+ * }} [input]
  */
 export function pruneLandingHolds(
   ledger,
-  { tasks = null, nowMs = Date.now(), retentionMs = LANDING_HOLD_RETENTION_MS } = {},
+  {
+    tasks = null,
+    nowMs = Date.now(),
+    retentionMs = LANDING_HOLD_RETENTION_MS,
+    unlandedSettled = null,
+  } = {},
 ) {
   const byRef = new Map((tasks ?? []).map((task) => [task?.identifier, task]));
   const dropped = [];
@@ -301,15 +366,18 @@ export function pruneLandingHolds(
     const task = byRef.get(ref);
     // An `unlanded` hold is *about* a terminal card: dropping it because the
     // card is `done` is how QT-0018 stayed invisible. It is cleared by a
-    // successful land (the record is then removed) or by retention below.
+    // successful land (the record is then removed), by the settle judge, or by
+    // retention below.
     const unlanded = String(entry?.kind ?? "") === "unlanded";
-    if (
-      task !== undefined &&
-      TERMINAL_STATUSES.includes(String(task?.status ?? "")) &&
-      !unlanded
-    ) {
-      dropped.push({ identifier: ref, why: "terminal" });
-      continue;
+    if (task !== undefined && TERMINAL_STATUSES.includes(String(task?.status ?? ""))) {
+      if (!unlanded) {
+        dropped.push({ identifier: ref, why: "terminal" });
+        continue;
+      }
+      if (typeof unlandedSettled === "function" && unlandedSettled(entry, task) === true) {
+        dropped.push({ identifier: ref, why: "landed" });
+        continue;
+      }
     }
     if (
       task !== undefined &&

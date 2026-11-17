@@ -1,10 +1,10 @@
-# Scenario — epic / rollup
+# Scenario — epic / evolution / rollup
 
 Refines the universal floor in `SKILL.md` and `references/review-protocol.md`; read those first.
 Board operations are the `meerkat` board skill's contract.
 
-**Applies to:** an epic, a rollup of child cards, or a parent whose conclusion depends on its
-children.
+**Applies to:** an epic, an evolution, a rollup of child cards, or a parent whose conclusion
+depends on its children.
 
 ## Checks
 
@@ -24,6 +24,21 @@ children.
 - A stale rollup.
 - A child with no conclusion.
 - A dependency claimed done while it is still open.
+- (Evolution) a criterion answered `not_applicable`, `partial` or `not_met`; a `command:`
+  criterion with no successful run in the report's anchors.
+
+## Evolution — synthesis, not a child re-review
+
+- The original is `kind: evolution`: judge its **frozen criteria** at this height; the
+  children's own reviews already judged their diffs.
+- Run each `command:<cmd>` criterion verbatim in the **project directory** (the evolution has
+  no lane), inside the review turn's timeout; record the exit code and the observed output.
+- A frozen criterion is never `not_applicable`; a cancelled child is not proof.
+- `APPROVE` needs every criterion `met`, every command exiting 0, and the rollup faithful to
+  the current children and criteria.
+- The metric (`meta.metric`/`metric_command`/`metric_round` on the review card) is optional
+  observation, never a verdict condition.
+- A `REJECT`'s must-fix list belongs to this round; it is not a new frozen criterion.
 
 ## Beyond
 

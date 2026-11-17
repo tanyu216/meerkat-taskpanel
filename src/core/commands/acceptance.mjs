@@ -30,6 +30,7 @@ import { parseReviewVerdict } from "../domain/workflow.mjs";
 import { coverageOf, unsupportedClaimsOf } from "../domain/acceptance.mjs";
 import { normalizeName } from "../domain/dictionary.mjs";
 import { COMMIT_SHA_PATTERN, evidenceFromJson, evidenceHasCommand } from "../domain/report.mjs";
+import { evolutionCriteriaOf, evolutionVerdictGapOf } from "../domain/evolution.mjs";
 import { isContainerKind, STATUS, TASK_KIND } from "../domain/enums.mjs";
 import { assertEpicRollupReady, assertRollupCoverage } from "./rollup.mjs";
 
@@ -254,6 +255,13 @@ export function assertOriginalDeliverable(ctx, reviewCard, report) {
       cause: err,
     });
   }
+  // ADR 0027 §6.1 — an evolution's APPROVE is judged on the reviewer's own
+  // answers, not on the rollup the producer wrote: every frozen criterion is
+  // `met`, no criterion is `not_applicable`, and every `command:` criterion
+  // carries a successful run in the report's anchors. This refusal is the
+  // reviewer's to repair in place (run the command, answer `met`, or REJECT), so
+  // it keeps its own hint instead of the "the delivery can never close" one.
+  assertEvolutionVerdict(original, report?.acceptance, evidenceFromJson(report?.evidence).items);
   return true;
 }
 
@@ -409,6 +417,91 @@ function assertCoverageOrThrow({
 }
 
 /**
+ * The evolution half of an APPROVE (ADR 0027 §6.1).
+ *
+ * The generic coverage gate asks "is every baseline item answered?"; this one
+ * asks the three questions a frozen evolution brief adds:
+ *
+ *   1. no criterion may be `not_applicable` — a cancelled child is not proof;
+ *   2. every criterion must be `met`, not `partial`/`not_met`;
+ *   3. a `command:<cmd>` criterion is met only by a report anchor whose `cmd` is
+ *      that command and whose `exit_code` is 0 — the reviewer ran it, and a
+ *      failed run in the anchors is not evidence.
+ *
+ * Only an `evolution` is judged; every other kind returns untouched. The gap
+ * arithmetic lives in `domain/evolution.mjs#evolutionVerdictGapOf` so the pure
+ * rule has one home and the service only decides when it is asked.
+ *
+ * @param {object} task the evolution card (the original, not the review card)
+ * @param {unknown[]|undefined} items the report's acceptance answers
+ * @param {unknown[]|undefined} evidence the same report's evidence anchors
+ * @returns {true}
+ * @throws {DomainError} ACCEPTANCE_INCOMPLETE
+ */
+function assertEvolutionVerdict(task, items, evidence) {
+  if (task?.kind !== TASK_KIND.EVOLUTION) return true;
+  const evolution = task.evolution ?? {};
+  const gap = evolutionVerdictGapOf({
+    criteria: evolutionCriteriaOf(evolution),
+    evaluation: evolution.evaluation ?? {},
+    items,
+    evidence,
+  });
+  if (gap.ok) return true;
+
+  const parts = [];
+  if (gap.missingCriteria.length > 0) parts.push(`${gap.missingCriteria.length} unanswered`);
+  if (gap.notApplicableCriteria.length > 0) {
+    parts.push(`${gap.notApplicableCriteria.length} answered not_applicable`);
+  }
+  if (gap.unmetCriteria.length > 0) parts.push(`${gap.unmetCriteria.length} not met`);
+  if (gap.missingCommandCriteria.length > 0) {
+    parts.push(`${gap.missingCommandCriteria.length} command(s) with no recorded run`);
+  }
+  if (gap.failedCommandCriteria.length > 0) {
+    parts.push(`${gap.failedCommandCriteria.length} command run(s) that did not exit 0`);
+  }
+  // The one reason the wire distinguishes: an N/A is its own refusal (the
+  // cancelled-child shape), and every other gap is the evaluation missing.
+  // Unmet/partial alone is the ordinary coverage shape, and keeps no reason.
+  const reason =
+    gap.notApplicableCriteria.length > 0
+      ? "evolution_criterion_na"
+      : gap.missingCriteria.length > 0 ||
+          gap.missingCommandCriteria.length > 0 ||
+          gap.failedCommandCriteria.length > 0
+        ? "evolution_evaluation_missing"
+        : undefined;
+
+  throw new DomainError("ACCEPTANCE_INCOMPLETE", {
+    message:
+      `${task.identifier}: a frozen evolution criterion is not satisfied — ${parts.join(", ")}`,
+    details: {
+      taskId: task.id,
+      identifier: task.identifier,
+      source: "review",
+      round: task.deliveryRound,
+      criterionCount: gap.criterionCount,
+      ...(reason === undefined ? {} : { reason }),
+      missing: gap.missingCriteria,
+      notApplicable: gap.notApplicableCriteria,
+      unmet: gap.unmetCriteria,
+      missingCommand: gap.missingCommandCriteria,
+      failedCommand: gap.failedCommandCriteria,
+      ...(gap.duplicateCriteria.length === 0 ? {} : { duplicate: gap.duplicateCriteria }),
+    },
+    hint: {
+      fix:
+        gap.notApplicableCriteria.length > 0
+          ? "a frozen criterion cannot be not_applicable — prove it, or write VERDICT: REJECT and name what is missing"
+          : "run each frozen command in the project directory, record it as a " +
+            '{kind:"command", cmd, exit_code} anchor with exit_code 0, answer every ' +
+            "criterion met, or write VERDICT: REJECT",
+    },
+  });
+}
+
+/**
  * The current-round review whose verdict is an `APPROVE`, with that verdict.
  *
  * One definition of "the verdict" for both questions this module answers: the
@@ -485,6 +578,9 @@ export function assertReviewEvidence(ctx, task) {
         requireEvidence: true,
       });
     }
+    // ADR 0027 §6.1 — the evolution's own verdict gate. It reads the reviewer's
+    // answers, so it is judged where the verdict is read, not on the rollup.
+    assertEvolutionVerdict(task, approvedVerdict.report?.acceptance, verdictEvidence);
     // The reviewer's own run: an APPROVE with no command anchor is a reading of
     // the delivery report, not an independent verification of it.
     if (!evidenceHasCommand(verdictEvidence)) {

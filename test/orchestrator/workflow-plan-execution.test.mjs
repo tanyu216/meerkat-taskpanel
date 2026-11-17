@@ -430,6 +430,69 @@ const SCENARIOS = [
     expectedOrder: REJECT_EPIC_ORDER,
   },
   {
+    // ADR 0027 §6.2 — the evolution's must-fix list rides the action for the
+    // replan; it is never appended to the frozen criteria. The order is the
+    // task's two-hop with the append removed.
+    name: "reject_evolution",
+    tasks: (() => {
+      const original = card({ kind: "evolution", acceptance: ["criterion one"] });
+      const review = reviewCard(original);
+      return [original, review];
+    })(),
+    verdicts: { "PROJ-0002": verdict("REJECT", "1. the criterion is not evidenced") },
+    expectedAction: "reject_evolution",
+    expectedOrder: [
+      'setMeta:PROJ-0001:{"rework_round":"2","review_rejects":"1"}',
+      "comment:PROJ-0001:change",
+      "move:PROJ-0001:in_progress",
+      "move:PROJ-0001:todo",
+      "comment:PROJ-0002:note",
+      "move:PROJ-0002:done",
+    ],
+  },
+  {
+    name: "reject_evolution (rework marker already applied)",
+    tasks: (() => {
+      const original = card({
+        kind: "evolution",
+        acceptance: ["criterion one"],
+        meta: { rework_round: "2" },
+      });
+      const review = reviewCard(original);
+      return [original, review];
+    })(),
+    verdicts: { "PROJ-0002": verdict("REJECT", "1. the criterion is not evidenced") },
+    expectedAction: "reject_evolution",
+    expectedOrder: [
+      "move:PROJ-0001:in_progress",
+      "move:PROJ-0001:todo",
+      "comment:PROJ-0002:note",
+      "move:PROJ-0002:done",
+    ],
+  },
+  {
+    // A crash after the evolution's round bump must not append the must-fix
+    // either: the recovery path finishes the two-hop, nothing else.
+    name: "reject_task_finish (evolution, no baseline append)",
+    tasks: (() => {
+      const original = card({
+        kind: "evolution",
+        acceptance: ["criterion one"],
+        status: "in_progress",
+        delivery_round: 2,
+        meta: { rework_round: "2" },
+      });
+      const review = reviewCard(original, { review_round: 1 });
+      return [original, review];
+    })(),
+    expectedAction: "reject_task_finish",
+    expectedOrder: [
+      "move:PROJ-0001:todo",
+      "comment:PROJ-0002:note",
+      "move:PROJ-0002:done",
+    ],
+  },
+  {
     name: "reject_task_finish (crash after the rework marker)",
     tasks: (() => {
       const original = card({ status: "in_progress", delivery_round: 2, meta: { rework_round: "2" } });
@@ -1180,6 +1243,7 @@ describe("workflow plan → execution", () => {
       approve: ["type", "review_status", "review_ref", "original_ref", "round", "close_review", "accepted_by", "held", "project_id", "title", "delivery_round"],
       record_verdict: ["type", "review_status", "review_ref", "original_ref", "round", "reason", "close_review", "held"],
       reject_task: ["type", "review_status", "review_ref", "original_ref", "round", "rework_round", "findings", "must_fix", "review_rejects", "close_review", "held"],
+      reject_evolution: ["type", "review_status", "review_ref", "original_ref", "round", "rework_round", "findings", "must_fix", "review_rejects", "close_review", "held"],
       reject_epic: [
         "type", "review_status", "review_ref", "original_ref", "round", "rework_round",
         "project_id", "assignee_id", "original_title", "acceptance_mode", "findings", "must_fix", "review_rejects", "close_review", "held",

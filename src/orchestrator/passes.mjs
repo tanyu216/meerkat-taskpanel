@@ -49,6 +49,7 @@ import { effectiveScanAgents, parseArgs, resolveLoopConfig, roleIsReviewer, role
 import {
   pruneLandingHolds,
   readLandingHoldLedger,
+  unlandedHoldSettled,
   writeLandingHoldLedger,
 } from "./landing-holds.mjs";
 import { isKindAvailable } from "./platforms.mjs";
@@ -1291,9 +1292,18 @@ export async function runPatrolOnce(opts, env = process.env) {
     if (pruned.dropped.length > 0) writeDeferralLedger(stateDir, pruned.ledger);
     // The landing-hold ledger follows the same rule: a hold is evidence about
     // one card on one round, so a terminal card, a reworked round or an old
-    // streak is history. The clean-merge clear is the normal removal.
+    // streak is history. The clean-merge clear is the normal removal. A terminal
+    // `unlanded` hold is the one kind that outlives its card by design, so it is
+    // judged against git: once its delivery-round lane is on `merge_ref` (or the
+    // branch is gone) the record is stale and goes; an unmerged lane, or a git
+    // that cannot answer, keeps it.
     const holds = readLandingHoldLedger(stateDir);
-    const prunedHolds = pruneLandingHolds(holds.value, { tasks: cleanupTasks, nowMs: Date.now() });
+    const prunedHolds = pruneLandingHolds(holds.value, {
+      tasks: cleanupTasks,
+      nowMs: Date.now(),
+      unlandedSettled: (entry, task) =>
+        unlandedHoldSettled({ stateDir, entry, task, projectsJson: opts.projectsJson }),
+    });
     for (const drop of prunedHolds.dropped) {
       log(`landing-hold: dropping ${drop.identifier} (${drop.why})`);
     }
