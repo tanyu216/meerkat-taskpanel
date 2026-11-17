@@ -272,11 +272,13 @@ Routing is "the smallest refresh that keeps every surface honest":
   newest response wins). The same response patches an open drawer's task head, so one event still
   costs one read; a monotonic ticket drops a response that lands after the drawer switched cards.
   `task_created`/`updated`/`claimed`/`moved`/`reopened`/`resumed`/`archived`/`delivered`/
-  `report_*`/`epic_auto_start`/`acceptance_*` take this path. An archived card leaves the board.
+  `report_*`/`epic_auto_start`/`acceptance_*` and `session_*` take this path. An archived card
+  leaves the board. A session's two edges refresh the card because its `live_session` is derived
+  from the session rows (TP-0260), not because the frame carries anything the card renders.
 - **Sub-resource events** refresh only the open drawer's affected tab: `comment_added` → comments;
   `relation_*` → relations, **both endpoints**, because the activity hangs off the target;
-  `report_*` → reports and the task; `session_*` → sessions; `attachment_*` → attachments; every
-  task-scoped event also refreshes the activity trail.
+  `report_*` → reports and the task; `session_*` → sessions and the task (for `live_session`);
+  `attachment_*` → attachments; every task-scoped event also refreshes the activity trail.
 - **Waiting-queue invalidation**: a comment or status event on an awaiting card drops the cached
   payload and re-runs an in-flight read, so the pre-event answer can never overwrite the new one.
 - **Task-less events** (`project_created`, `project_updated`, `label_gc`, `import_completed`)
