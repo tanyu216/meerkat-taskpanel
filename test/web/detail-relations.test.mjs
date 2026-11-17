@@ -39,9 +39,9 @@ describe("web/detail-relations — the card's kind badge", () => {
     assert.equal(detailKind("epic"), "epic");
     assert.equal(detailKind("task"), "task");
     assert.equal(detailKind("review"), "review");
-    // ADR 0027 — P1 ships no evolution UI; the drawer's badge reads an
-    // unknown kind as the default until the design round gives it its own.
-    assert.equal(detailKind("evolution"), "task");
+    // ADR 0027 / TP-0235 — the evolution container is a kind of its own, so the
+    // badge's word is `kind.evolution` rather than the task default.
+    assert.equal(detailKind("evolution"), "evolution");
     assert.equal(detailKind(undefined), "task");
     assert.equal(detailKind(null), "task");
   });

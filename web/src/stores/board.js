@@ -33,6 +33,7 @@ import {
   TERMINAL_STATUSES,
 } from "../lib/board-enums.js";
 import { mergeById } from "../lib/board-merge.js";
+import { EVOLUTION_SLICE_ROUNDS_DEFAULT, cardKind } from "../lib/evolution.js";
 
 export { authorLabel, isAgentKind, kindLabel, platformForActor, platformOfKind };
 import { safeFileName } from "../lib/attachments.js";
@@ -202,7 +203,7 @@ export const board = reactive({
   error: null,
   revision: 0,
   connection: "closed",
-  filters: { search: "", assignee: "all", priority: "all", status: "all", label: "all" },
+  filters: { search: "", assignee: "all", priority: "all", status: "all", kind: "all", label: "all" },
   /**
    * ADR 0014 — show the cards that audit another card. A review is a stored
    * kind, but it is the loop's (or a reviewer's) bookkeeping rather than board
@@ -356,6 +357,47 @@ export function writePriorityFilter(value) {
 }
 
 /**
+ * TP-0234 — the Kind filter's closed value domain, in the control's row order.
+ *
+ * `all` and `task` are two different values: `task` is the default kind and a
+ * real row. `review` is deliberately absent — ADR 0014's switch already governs
+ * review cards, and a second control must not become a second way to show them.
+ */
+export const KIND_FILTER_VALUES = Object.freeze(["all", "task", "epic", "evolution"]);
+
+/** The Kind control's current value, with anything unknown read as `all`. */
+export function kindFilterValue() {
+  const value = board.filters.kind;
+  return KIND_FILTER_VALUES.includes(value) ? value : "all";
+}
+
+/**
+ * The Kind control's single writer: the dropdown row press and Clear both go
+ * through here, so the `-value` attribute, the row's `aria-pressed` and the
+ * trigger's copy are one write.
+ *
+ * @param {string} value
+ */
+export function writeKindFilter(value) {
+  board.filters.kind = KIND_FILTER_VALUES.includes(value) ? value : "all";
+}
+
+/**
+ * Does this card pass the Kind condition?
+ *
+ * The card's own `kind` decides; a row with no kind (or an unknown one) reads as
+ * `task`, so older cards never vanish. A review card is `review`, which no Kind
+ * row names: it appears only under `all`, with ADR 0014's switch deciding
+ * whether it is visible at all.
+ *
+ * @param {{kind?: string}} task
+ */
+export function passesKind(task) {
+  const value = kindFilterValue();
+  return value === "all" || cardKind(task) === value;
+}
+
+/**
  * R13 — the given name the control states, or `null` when it holds one of the
  * four static values. This is the **one** reading that drives the named
  * `<option>`, so the control's row set can never contradict its value
@@ -424,6 +466,7 @@ export const visibleTasks = computed(() => {
      * so the list shows the same cards the board's
      * `in_progress` / `in_review` columns show, M1's `awaiting` overlay included. */
     if (byStatus.length && !byStatus.includes(stageOf(task))) return false;
+    if (!passesKind(task)) return false;
     if (label !== "all" && !(task.labels ?? []).some((l) => l.toLowerCase() === label.toLowerCase())) return false;
     return true;
   });
@@ -611,12 +654,13 @@ export async function loadWaitingPayloads() {
 }
 
 export const activeFilterCount = computed(() => {
-  const { search, assignee, priority, status, label } = board.filters;
+  const { search, assignee, priority, status, kind, label } = board.filters;
   return [
     search.trim() !== "",
     assignee !== "all",
     priority !== "all",
     status !== "all",
+    kind !== "all",
     label !== "all",
   ].filter(Boolean).length;
 });
@@ -1059,6 +1103,46 @@ async function announceIntake(id) {
   } catch {
     // The outcome is readable through the board; a lost toast is not a failure.
   }
+}
+
+/**
+ * TP-0235 — create a frozen evolution card, as a person.
+ *
+ * The evolution face is the one creation path the human completes: the aim and
+ * criteria are the frozen contract, so they cannot be routed to the director
+ * like an intake description. The browser sends no actor header, so the server
+ * records the configured human — which is exactly who is allowed to freeze.
+ *
+ * The checkpoint cadence is **not** a create field (`tasks-input.mjs`:
+ * "the director's cadence"), so a non-default slice is a second write to the
+ * card the create just returned. `if_version` is the create's own version, and
+ * the caller's `idem` makes a retry converge on the same card before re-sending
+ * the patch — the two writes cannot leave duplicates.
+ *
+ * @param {{project_id: string, title: string, aim: string, criterion: string[],
+ *   max_rounds?: number, slice_rounds?: number, idem?: string}} payload
+ */
+export async function createEvolution(payload) {
+  const { slice_rounds: sliceRounds, ...create } = payload;
+  const created = await api.createTask({ ...create, kind: "evolution" });
+  let task = created?.task ?? null;
+  if (!task) throw new Error("the board returned no card");
+  if (
+    Number.isInteger(sliceRounds) &&
+    sliceRounds !== EVOLUTION_SLICE_ROUNDS_DEFAULT &&
+    sliceRounds !== task.evolution?.slice_rounds
+  ) {
+    const patched = await api.patchTask(task.identifier, {
+      slice_rounds: sliceRounds,
+      if_version: task.version,
+    });
+    task = patched?.task ?? task;
+  }
+  pushToast(t("toast.evolutionCreated"), "success");
+  await loadTasks().catch(() => {
+    /* the card was created; a failed re-read is a later event's job */
+  });
+  return task;
 }
 
 export async function addComment(ref, body) {

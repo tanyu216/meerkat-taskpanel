@@ -35,6 +35,21 @@ export function t(key, ...args) {
 /** A computed accessor for templates that prefer `tt.value`. */
 export const tt = computed(() => (key, ...args) => resolveText(lang.value, key, args));
 
+/**
+ * A counted noun: the catalogue's own singular/plural pair.
+ *
+ * `unit(1, "evo.cards.one", "evo.cards.many")` reads "1 card", not "1 cards".
+ * The prototype's `unit` is the same rule; the two strings are the caller's
+ * because the catalogue keeps the pair under its own names.
+ *
+ * @param {number} value
+ * @param {string} oneKey
+ * @param {string} manyKey
+ */
+export function unit(value, oneKey, manyKey) {
+  return t(value === 1 ? oneKey : manyKey, value);
+}
+
 /** True when the key resolves in the active language (over the en fallback). */
 export function has(key) {
   return (

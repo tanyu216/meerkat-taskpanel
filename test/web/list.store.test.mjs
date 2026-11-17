@@ -79,6 +79,7 @@ beforeEach(() => {
   boardModule.board.filters.assignee = "all";
   boardModule.board.filters.priority = "all";
   boardModule.board.filters.status = "all";
+  boardModule.board.filters.kind = "all";
   boardModule.board.filters.label = "all";
   boardModule.board.showReviews = false;
   uiModule.view.value = "list";
@@ -131,6 +132,19 @@ describe("web/list — filter → server query", () => {
     boardModule.board.filters.assignee = "all";
     assert.equal(list.queryFor().priority, undefined);
     assert.equal(list.queryFor().assignee, undefined);
+  });
+
+  it("sends the Kind filter under the server's own `kind` spelling", async () => {
+    // TP-0234 — the list reads the same value the board's client predicate
+    // reads, so the two views narrow to the same cards; `all` sends nothing.
+    const list = await freshList();
+    assert.equal(list.queryFor().kind, undefined);
+    boardModule.board.filters.kind = "evolution";
+    assert.equal(list.queryFor().kind, "evolution");
+    boardModule.board.filters.kind = "task";
+    assert.equal(list.queryFor().kind, "task");
+    boardModule.board.filters.kind = "mystery";
+    assert.equal(list.queryFor().kind, undefined, "an unknown value is not a filter");
   });
 });
 

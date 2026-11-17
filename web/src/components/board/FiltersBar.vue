@@ -88,6 +88,8 @@ import {
   assigneeFilterValue,
   board,
   boardTaskTotal,
+  KIND_FILTER_VALUES,
+  kindFilterValue,
   labelRoster,
   namedAssignee,
   PRIORITIES,
@@ -96,6 +98,7 @@ import {
   statusFilterValues,
   totalVisible,
   writeAssigneeFilter,
+  writeKindFilter,
   writePriorityFilter,
   writeStatusFilter,
 } from "../../stores/board.js";
@@ -213,6 +216,26 @@ function choosePriority(value, event) {
   writePriorityFilter(value);
 }
 
+/* --------------------------------------------------- TP-0234 · the Kind field --
+ * The bar's fifth field and the third scalar: Assignee · Priority · Status ·
+ * **Kind** · Label (`design/BLOCKS.md` B04). Single-select because a card has
+ * exactly one kind, and `all` and `task` are different values. Review is not a
+ * row: ADR 0014's switch beside this bar already governs it.
+ */
+const kindValue = computed(() => kindFilterValue());
+const kindRows = computed(() =>
+  KIND_FILTER_VALUES.map((value) => ({ value, text: t(`filters.kind.${value}`) })),
+);
+const kindSummary = computed(
+  () => kindRows.value.find((row) => row.value === kindValue.value)?.text ?? t("filters.kind.all"),
+);
+
+/** @param {string} value @param {MouseEvent} event */
+function chooseKind(value, event) {
+  dismissMemberFrom(event);
+  writeKindFilter(value);
+}
+
 /* --------------------------------------------------- the two search panels --
  * Both `<details>` controls share one behaviour, so it is stated once:
  *   * opening focuses the search box, closing clears the query and the
@@ -312,6 +335,7 @@ function clearFilters() {
   writeAssigneeFilter("all");
   writePriorityFilter("all");
   writeStatusFilter([]);
+  writeKindFilter("all");
   board.filters.label = "all";
   // The two search panels are filters too: Clear leaves no typed query behind
   // (and a closed panel would clear it anyway; this is the same state, stated).
@@ -488,6 +512,39 @@ function chooseLabel(value, event) {
             <span class="td-status-dot" aria-hidden="true"></span>
             <span>{{ $t(`status.${key}`) }}</span>
           </button>
+        </li>
+      </ul>
+    </details>
+
+    <!-- TP-0234 — the Kind selector, the bar's fifth field. It joins the same
+         `dropdown` family (R15 ②) and the light-dismiss membership; single
+         choice because a card has one kind, and the trigger restates the chosen
+         row as plain text. Review is deliberately not a row — ADR 0014's switch
+         below governs it, and a second control must not become a second way to
+         show review cards. -->
+    <details class="dropdown shrink-0" data-filter-kind :data-filter-kind-value="kindValue" data-dismiss-on-outside>
+      <summary
+        class="btn btn-sm td-label-trigger cursor-pointer list-none [&::-webkit-details-marker]:hidden"
+        role="button"
+        aria-haspopup="menu"
+        data-filter-kind-summary
+        data-i18n-aria-label="filters.kind"
+        :aria-label="$t('filters.kind')"
+      >
+        <span data-filter-kind-text>{{ kindSummary }}</span>
+        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M6 9.5 12 15.5 18 9.5" />
+        </svg>
+      </summary>
+      <ul class="td-details-menu menu">
+        <li v-for="row in kindRows" :key="row.value">
+          <button
+            type="button"
+            data-filter-kind-option
+            :data-kind-value="row.value"
+            :aria-pressed="row.value === kindValue ? 'true' : 'false'"
+            @click="chooseKind(row.value, $event)"
+          >{{ row.text }}</button>
         </li>
       </ul>
     </details>

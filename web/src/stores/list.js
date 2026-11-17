@@ -34,6 +34,7 @@ import {
   assigneeFilterValue,
   board,
   isReviewTask,
+  kindFilterValue,
   ME,
   statusFilterValues,
 } from "./board.js";
@@ -125,6 +126,12 @@ export function queryFor() {
 
   const statuses = serverStatuses();
   if (statuses.length > 0) query.status = statuses;
+
+  // TP-0234 — the Kind condition is the same value the board's client-side
+  // predicate reads; `/api/v1/tasks?kind=` filters the stored kind, so the two
+  // views narrow to the same cards.
+  const kind = kindFilterValue();
+  if (kind !== "all") query.kind = kind;
 
   const assignee = assigneeFilterValue();
   if (assignee === "me") query.assignee = ME;
