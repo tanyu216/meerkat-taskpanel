@@ -12,7 +12,7 @@ command; it says where the token came from and is not part of the card.
 <!-- wire-payload-fields:begin -->
 | Member | What it is |
 |---|---|
-| `task` | The card object — the 45 fields in the next table. |
+| `task` | The card object — the 48 fields in the next table. |
 | `report_waivers[]` | Every waiver ever recorded, read from the audit trail: `round`, `reason`, `waived_at`, `actor_id`. |
 | `attachments[]` | `id`, `task_id`, `comment_id`, `filename`, `content_type`, `size`, `kind`, `created_at`. The bytes are not in the payload. |
 <!-- wire-payload-fields:end -->
@@ -91,9 +91,10 @@ Without `--include` the payload is byte-identical to what it always was.
 | `claimed_by_actor` | object \| null | derived — `{id, display_name, kind}` beside `claimed_by` |
 | `report_waiver` | object \| null | derived — the newest waiver as `{round, reason, waived_at}` |
 | `parent_id` | string \| null | derived — the parent's **UUID**; the edge is a relation, not a column |
+| `live_session` | boolean | derived — the card's conversation is running **now**: an `agent_sessions` row with `status='running'` whose recorded pid is alive (`ESRCH` dead, `EPERM` alive; a null or unprovable pid is `false`). A claim or heartbeat alone is `false` |
 <!-- wire-card-fields:end -->
 
-Five things this table is easy to get wrong about:
+Six things this table is easy to get wrong about:
 
 - **`id` is not the identifier.** `id` is a UUID; `identifier` is `PROJ-0007`. The export's
   `id` key is the identifier — the two shapes use the word differently.
@@ -106,6 +107,10 @@ Five things this table is easy to get wrong about:
   was never seeded may still show the seed, but the gate and the report read `acceptance[]`.
 - **One waiver, two shapes.** `report_waiver` is the newest waiver on the row;
   `report_waivers[]` is the whole history from the audit trail.
+- **`live_session` is not a status.** It is derived from the card's own
+  `agent_sessions` rows: `running` **and** a live recorded pid. A claim with no
+  session, a closed session or a dead pid reads `false`. It never replaces
+  `status`, `claimed_by` or `heartbeat_at`.
 
 ### Reading a card's data
 

@@ -247,6 +247,23 @@ function onMenu(event) {
         </span>
         <span class="inline-flex items-center gap-1 text-[11px] text-(--brand-text-3)" data-card-comment-count :hidden="commentCount === 0">{{ commentCount }}</span>
         <span class="inline-flex items-center gap-1 text-[11px] text-(--brand-text-3)" data-card-attachment-count :hidden="attachmentCount === 0">{{ attachmentCount }}</span>
+        <!-- TP-0260 — a conversation is running on this card right now. The
+             field is derived (`live_session`): a `running` agent_sessions row
+             whose pid is alive, never a claim or a heartbeat. The badge is the
+             last part of the foot's right cluster, so it sits in the literal
+             bottom-right corner; the word `Live` is the product term and stays
+             English in every language, while the accessible name is translated
+             (`card.live`). Display only: no click, no filter, no ordering. -->
+        <span
+          v-if="task.live_session"
+          class="td-card-live"
+          data-card-live
+          role="status"
+          :aria-label="$t('card.live')"
+        >
+          <span class="td-card-live-dot" data-card-live-dot aria-hidden="true"></span>
+          <span data-card-live-label>Live</span>
+        </span>
       </div>
     </div>
   </article>

@@ -14,6 +14,7 @@
  */
 
 import { PRIORITIES, TASK_KINDS, TASK_OPS } from "../../core/index.mjs";
+import { liveSessionTaskIds } from "../../core/commands/agent-sessions.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { attachmentToWire, reportToWire, workflowToWire } from "../../foundation/wire.mjs";
 import { arr, bool, int, intOrUndefined, project, REQUEST, shape, str, truthy } from "../requests.mjs";
@@ -289,8 +290,16 @@ export function registerTaskRoutes(router, surface) {
     const parents = new Map(
       repos.relations.listParentEdges(filter.projectId).map((edge) => [edge.target, edge.source]),
     );
+    // TP-0260 — one read for the page's live sessions, however many cards it
+    // holds. The predicate is the same one the single-card read uses.
+    const liveSessions = liveSessionTaskIds(repos, tasks.map((task) => task.id));
     return {
-      tasks: tasks.map((task) => taskWire(repos, task, parents.get(task.id) ?? null)),
+      tasks: tasks.map((task) =>
+        taskWire(repos, task, {
+          parentId: parents.get(task.id) ?? null,
+          liveSession: liveSessions.has(task.id),
+        }),
+      ),
       // The scoped set's size and its non-terminal slice: a client that reads a
       // 500-card page can say how many cards the project really holds, and
       // whether the active half is complete.

@@ -186,6 +186,29 @@ export function createAgentSessionsRepository(db) {
     },
 
     /**
+     * The `running` rows for a batch of cards — the board list's one read for
+     * `live_session`. A single-card read filters `listByTask` instead; the batch
+     * exists because the list is the hot path (one query, never one per card).
+     *
+     * @param {string[]} taskIds
+     */
+    listRunningByTasks(taskIds) {
+      const ids = (Array.isArray(taskIds) ? taskIds : []).filter(
+        (id) => typeof id === "string" && id !== "",
+      );
+      if (ids.length === 0) return [];
+      const placeholders = ids.map(() => "?").join(", ");
+      return db
+        .prepare(
+          `SELECT * FROM agent_sessions
+           WHERE status = 'running' AND task_id IN (${placeholders})
+           ORDER BY ts ASC`,
+        )
+        .all(...ids)
+        .map(agentSessionFromRow);
+    },
+
+    /**
      * Sessions across cards, newest first — the global read. Filters are exact
      * matches; `limit` defaults to 200 (a non-positive value is treated as the
      * default, because SQLite reads a negative LIMIT as "no limit").

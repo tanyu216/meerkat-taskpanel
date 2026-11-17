@@ -89,7 +89,7 @@ describe("wire.md — the wire object", () => {
     // An empty stub still yields every copied field (the projection writes
     // `null` for an absent source), so the list is the projection, not the stub.
     const wireFields = Object.keys(taskToWire({})).sort();
-    assert.equal(wireFields.length, 47, "the projection changed — update the page and this count");
+    assert.equal(wireFields.length, 48, "the projection changed — update the page and this count");
 
     const documented = tableKeys("wire-card-fields", WIRE).sort();
     assert.deepEqual(documented, wireFields);
@@ -109,6 +109,9 @@ describe("wire.md — the wire object", () => {
           relations: { getParent: () => null },
           dictionary: { getById: () => null },
           activities: { list: () => [] },
+          // TP-0260 — the projection reads the card's session rows for the
+          // derived `live_session`; an empty read is "not proven live".
+          sessions: { listRunningByTasks: () => [] },
         },
         { id: "t1" },
       ),

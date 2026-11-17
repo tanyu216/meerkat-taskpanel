@@ -50,6 +50,11 @@ describe("web/events — the refresh map", () => {
     assert.equal(taskEventNeedsRefresh("task_moved"), true);
     assert.equal(taskEventNeedsRefresh("task_reopened"), true);
     assert.equal(taskEventNeedsRefresh("task_resumed"), true, "a human answer re-queues the card");
+    // TP-0260 — `live_session` is a card-row field derived from the session
+    // rows, so the two events that move it must re-read the card (the drawer's
+    // sessions refresh rides the same frame through `detailRefetch`).
+    assert.equal(taskEventNeedsRefresh("session_registered"), true, "a running session lights the Live badge");
+    assert.equal(taskEventNeedsRefresh("session_closed"), true, "and its close clears it");
     assert.equal(taskEventNeedsRefresh("comment_added"), false);
     assert.equal(taskEventNeedsRefresh("attachment_added"), false);
     assert.equal(taskEventNeedsRefresh("project_updated"), false);

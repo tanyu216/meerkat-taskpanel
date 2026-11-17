@@ -34,10 +34,15 @@ export function advanceCursor(current, revision) {
 /* ------------------------------------------------------- refresh decisions */
 
 /**
- * Task-scoped events that change the card row itself. Comments, sessions,
- * relations and attachments are task-scoped too, but they change a sub-resource
- * (or nothing the board renders), so they are handled by `detailRefetch` and do
- * not cost a task read on every keystroke.
+ * Task-scoped events that change the card row itself. Comments, relations and
+ * attachments are task-scoped too, but they change a sub-resource (or nothing
+ * the board renders), so they are handled by `detailRefetch` and do not cost a
+ * task read on every keystroke.
+ *
+ * Sessions are the exception since TP-0260: the card's `live_session` is derived
+ * from the session rows, so registering/closing one moves the card's own Live
+ * badge — one re-read per turn, never one per keystroke. The same frame still
+ * refreshes the drawer's session trail through `detailRefetch`.
  */
 const TASK_REFRESH_EVENTS = new Set([
   "task_created",
@@ -51,6 +56,9 @@ const TASK_REFRESH_EVENTS = new Set([
   "report_written",
   "report_waived",
   "epic_auto_start",
+  // TP-0260 — the Live badge's two edges (see the comment above).
+  "session_registered",
+  "session_closed",
   // 0032/0031 — the acceptance baseline and the review decision live on the
   // card row, so these were already refreshing it through the "unknown event"
   // fallback. Naming them here keeps that behaviour while removing the false
