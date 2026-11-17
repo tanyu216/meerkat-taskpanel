@@ -13,6 +13,7 @@ import { describe, it } from "node:test";
 
 import { DEFAULT_REWORK_MAX_ROUNDS } from "../../src/foundation/constants.mjs";
 import { SESSION_DEFAULTS } from "../../src/foundation/loop-state.mjs";
+import { DEFAULT_MAX_CONCURRENCY } from "../../src/foundation/scheduling.mjs";
 import { BOOT_BACKOFF_MS, BOOT_FAILURE_THRESHOLD } from "../../src/orchestrator/boot-health.mjs";
 import {
   DEFERRAL_HOLD,
@@ -52,6 +53,11 @@ describe("recovery inventory", () => {
     assert.equal(BOOT_FAILURE_THRESHOLD, 3);
     assert.deepEqual(BOOT_BACKOFF_MS, [5_000, 15_000, 60_000, 300_000]);
     assert.equal(SESSION_DEFAULTS.turnTimeoutMs, 60 * 60 * 1000);
-    assert.equal(SESSION_DEFAULTS.maxConcurrency, 8);
+
+    // The fleet's card-session cap (`docs/scheduling.md` § Capacity); the
+    // resident pool's own fallback stays in step with it.
+    assert.equal(DEFAULT_MAX_CONCURRENCY, 16);
+    assert.equal(SESSION_DEFAULTS.maxConcurrency, 16);
+    assert.equal(SESSION_DEFAULTS.projectConcurrency, 16);
   });
 });
