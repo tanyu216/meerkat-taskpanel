@@ -2884,3 +2884,84 @@ distinct row tops and each row's width against its container.
 Measured (`R19` record, `design/fidelity-r19.md`): panel 640×498 at 1512×950 and 640×490
 at 760×900; three rows, each the container's width. No hook, key or intake field is
 added. `10-create-task-modal.png` and `26-create-narrow-760.png` are recaptured.
+
+## 36. Evolution Web 设计轮 — kind 标识、筛选、创建、抽屉与进度
+
+Evolution 是第四种卡 kind（ADR 0027）：它是**容器**，不领取、不拖动，状态跟随当前增量
+的子卡；它的 aim 与 criteria 是冻结契约，agent 之后不能改。Web 面的问题是：这一身份在
+一个「列=状态」的看板上怎么说，创建时怎么收结构化输入，抽屉里把哪些事实放在哪里。本轮
+只出设计与原型（`design/prototype/index.html`、`app.js`），实现由 TP-0235 承接；本轮
+不动 `src/**`、board/CLI 契约与 `web/dist`。实测见 `design/fidelity-evolution-web.md`。
+
+### 36.1 Kind 是第二根轴：徽章，不是新列
+
+列表达「卡在哪」，kind 表达「卡是什么」。把 evolution 混进列会让「列=进度」失真，
+所以身份落在 **`.td-kind` 徽章**：12px 循环箭头 glyph + 文字，`data-kind` 在卡根与抽屉
+头部两处。`task` 是默认值，**不画徽章** —— 每张卡都挂一个「任务」只是花掉首行宽度说
+废话；`epic` / `review` / `evolution` 才需要与默认区分。颜色不是唯一信号（accent 色 + 形
+状 + 词），暗色下三者都来自既有 token。
+
+### 36.2 筛选栏的第五个字段
+
+`Kind` 沿用 R15 的同一 `dropdown` 家族，单选 `All / Tasks / Epics / Evolutions`。
+单值因为一张卡只有一个 kind；`all` 与 `task` 是两个不同取值。**review 不并入 Kind**：
+ADR 0014 的默认隐藏仍由筛选栏自己的 review 开关管辖，不能再造第二个「显示 review」的
+入口。旧标记没有 `data-kind` 时读作 `task`，所以筛选不会让旧卡凭空消失。
+
+### 36.3 创建：唯一需要结构化输入的路径
+
+任务面保持 R18/R19 的「一段描述」：字段由 director 拆卡时决定。evolution 面不能这样，
+因为 aim 和 criteria 在创建时就冻结、之后 agent 不可改，一段自然语言无法稳定推导出机器
+要逐轮评估的判据。所以同一对话框内加 **kind 切换**：Task 面板原样，Evolution 面板收
+Aim、逐行 criteria（`review` / `command` 两种评估，`command` 行才显示命令输入）、
+检查点间隔（1–12）与安全上限（1–64），并在提交前明示冻结。标题与提交按钮随 kind 改词
+（`writeCreateKind`），因为语言切换会把两处先还原成任务文案。
+
+`command` 评估及其命令行是 P3（TP-0231）的前半：原型按终态设计，实现卡在服务端能存下
+command 之前不得接受该行。
+
+### 36.4 抽屉：Details 内的 Evolution section
+
+brief 与进度属于「这张卡是什么」，不是另一册记录，所以不新增第七个 tab：
+`[data-detail-evolution]` 落在 Properties 之后、Description 之前。内容依次是 Aim、
+Progress（`met / total` 判据 + `round / max` 轮次 + 进度条 + checkpoint + 本轮增量）、
+判据台账（`met / partial / not_met / pending`，评估方式与轮次注记）、Budget（安全上限、
+冻结人/时间）与可折叠的历史增量。普通卡没有 `[data-slot="evolution"]`，整节隐藏——空
+section 是对普通卡的谎报。容器不领取，Assignee 行（标签与值）整体离开。
+
+判据台账的 `partial` / `not_met` / `pending` 直接用 `.td-dv-mark` 的
+`data-acceptance-status` 域；`not_met` 取 danger、`pending` 取虚线灰，与既有验收列表同一
+套状态词汇。
+
+### 36.5 进度只读既有权威
+
+进度 = `delivery_round` / `max_rounds` + criteria 的 met/total + `slice_rounds` +
+当前增量子卡数。**不发明 epoch 计数器**：epoch 是 checkpoint 的推导，多一个计数源就会
+和 `delivery_round` 打架。卡片与抽屉用同一组数字：卡上 `[data-evo-summary]` 带
+`data-evo-round` / `-max-rounds` / `-met` / `-total` / `-slice` / `-increment`，一个
+writer（`renderEvolutionCopy` / `renderEvolutionDetail`）在语言切换时重新措辞；进度条的
+`value` 就是 met，`max` 是 total（total 为 0 时退到 1，避免非法 progress）。
+
+### 36.6 状态、token、a11y、响应式
+
+新组件全部用页内 `<style>` 的 `.td-kind*` / `.td-evo*` 类与既有 token（accent、
+accent-soft、ink-1..4、line-strong、active、danger、warning、`--r-full`），**不重建
+`tw.css`**，也不引入颜色字面量。状态覆盖：筛选后的空结果仍走 B12 的 no-results 空态；
+创建面板的两块互斥；抽屉 section 有/无两种；徽章在 light/dark 都取同一 token；
+`prefers-reduced-motion` 不受影响（本轮无新动效）。可访问性：徽章带文字；筛选行
+`aria-pressed` 与 trigger 文案同步；进度条 `aria-hidden` 而数字是可见文本（读屏读数字，
+不读无标签进度条）；判据 mark 有 `role="img"` + `aria-label`。五个宽度
+1512/1240/980/760/500 实测 0 横向溢出；抽屉在 760 以下仍全宽。
+
+### 36.7 成本与下游
+
+- **成本（已记录）：** 新的组件规则暂驻原型页内 `<style>`，没有进共享
+  `web/src/input.css`；实现卡必须把这些类迁入组件表，否则生产面会静默缺样式。
+- **i18n 三份镜像：** `app.js` 的 `MESSAGES` 是本轮的源，`test/web/i18n.catalogue.mjs`
+  与 `web/src/i18n/catalogue.mjs` 逐字镜像（en/zh 同键同序）。原型多出的 key 由既有
+  测试的 prototype-only 闭集承接。
+- **设计 oracle：** `STALE_PROSE_COUNTS` 的实测值随本轮增长重测（883 hooks / 343 keys，
+  19 卡 / 19 模板）；README 的 key-pair 声明同步为 343。
+- **未回改：** B09 的 TP-0075 supplement 说抽屉对 `task` 也显示 Task 徽章；本轮设计改
+  为默认不显示。这是设计轮的取舍，由 TP-0235 落地并在实现侧一并调整。
+- **不在本轮：** 截图重拍、`tw.css` 增量、`web/**` 实现、board/CLI 契约。

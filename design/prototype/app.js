@@ -87,8 +87,13 @@
       "filters.status.all": "Status: All",
       "filters.statusOption": "Status: %s",
       "filters.statusMore": "+%s",
+      "filters.kind": "Kind",
+      "filters.kind.all": "Kind: All",
+      "filters.kind.task": "Kind: Task",
+      "filters.kind.epic": "Kind: Epic",
+      "filters.kind.evolution": "Kind: Evolution",
       "filters.clear": "Clear",
-      "filters.count.initial": "12 tasks",
+      "filters.count.initial": "13 tasks",
       "filters.count.one": "1 task",
       "filters.count.many": "%s tasks",
       "filters.count.filtered": "showing %s of %s",
@@ -100,6 +105,8 @@
       "status.blocked": "Blocked",
       "status.done": "Done",
       "status.canceled": "Canceled",
+      /* the fourth card kind; `task` is the default and stays unmarked */
+      "kind.evolution": "Evolution",
       "priority.urgent": "Urgent",
       "priority.high": "High",
       "priority.medium": "Medium",
@@ -175,6 +182,34 @@
       "activity.commented": "commented",
       "time.hoursAgo": "%sh ago",
       "time.daysAgo": "%sd ago",
+      /* evolution — the brief, its criteria ledger and its round budget.
+         `evo.rounds.*` / `evo.cards.*` are the units: `text()` has no plural
+         machinery, so the one place a count is a word picks its own form. */
+      "evo.title": "Evolution",
+      "evo.aim": "Aim",
+      "evo.progress": "Progress",
+      "evo.criteria": "Criteria",
+      "evo.criteriaMet": "%s of %s criteria met",
+      "evo.round": "Round %s of %s",
+      "evo.roundN": "Round %s",
+      "evo.rounds.one": "%s round",
+      "evo.rounds.many": "%s rounds",
+      "evo.cards.one": "%s card",
+      "evo.cards.many": "%s cards",
+      "evo.checkpoint": "Checkpoint",
+      "evo.everyRounds": "Every %s",
+      "evo.increment": "Increment",
+      "evo.incrementLabel": "Increment",
+      "evo.status.met": "Met",
+      "evo.status.partial": "Partial",
+      "evo.status.notMet": "Not met",
+      "evo.status.pending": "Not evaluated",
+      "evo.eval.review": "review",
+      "evo.eval.command": "command",
+      "evo.budget": "Budget",
+      "evo.maxRounds": "Safety cap",
+      "evo.frozenLabel": "Frozen",
+      "evo.history": "Earlier increments",
       /* modals */
       "createTask.title": "New task",
       "createTask.field.description": "Describe the work",
@@ -185,6 +220,31 @@
       "createTask.example.medium": "After the filter-bar refactor lands, add label filtering to the board.",
       "createTask.example.complex": "Ship the intake composer: Linus implements it, then Turing writes and runs the regression tests once the implementation is delivered.",
       "createTask.field.project": "Project",
+      /* the second creation path — the only structured composer, because the
+         aim and criteria are the frozen contract, not a description */
+      "createTask.kind": "What are you creating?",
+      "createTask.kind.task": "Task",
+      "createTask.kind.evolution": "Evolution",
+      "createTask.evolution.title": "New evolution",
+      "createTask.evolution.lead": "An evolution repeats plan → deliver → evaluate until every criterion is met or the safety cap is reached. You freeze the aim and the criteria; agents cannot change them.",
+      "createTask.evolution.aim": "Aim",
+      "createTask.evolution.aimPlaceholder": "Say what should be true when this evolution is done…",
+      "createTask.evolution.aimHint": "One sentence the evaluator can hold the work to.",
+      "createTask.evolution.criteria": "Criteria",
+      "createTask.evolution.criterionPlaceholder": "A criterion the reviewer can judge…",
+      "createTask.evolution.evaluation": "Evaluation",
+      "createTask.evolution.eval.review": "Review",
+      "createTask.evolution.eval.command": "Command",
+      "createTask.evolution.commandPlaceholder": "Command whose output is the evidence…",
+      "createTask.evolution.removeCriterion": "Remove criterion",
+      "createTask.evolution.addCriterion": "Add criterion",
+      "createTask.evolution.criteriaHint": "Each criterion is evaluated every round; at most 20.",
+      "createTask.evolution.slice": "Checkpoint cadence",
+      "createTask.evolution.sliceHint": "Every 1–12 rounds, the director checks in.",
+      "createTask.evolution.maxRounds": "Safety cap",
+      "createTask.evolution.maxRoundsHint": "1–64 rounds; the hard stop for agents.",
+      "createTask.evolution.freeze": "Creating this evolution freezes the criteria. Agents cannot edit them afterwards.",
+      "createTask.evolution.submit": "Create evolution",
       /* The two roster controls: free text, fuzzy match, no roster editor. */
       "combo.assigneePlaceholder": "Search or type a new name…",
       "combo.reporterPlaceholder": "Search or type a new name…",
@@ -240,6 +300,7 @@
       "toast.intakeAccepted": "Received — the director is filing the cards",
       "toast.intakeConsumed": "Cards created:",
       "toast.intakeFailed": "Could not file cards:",
+      "toast.evolutionCreated": "Evolution created — criteria frozen",
       "toast.projectCreated": "Created project",
       "toast.projectSwitched": "Switched to project",
       "toast.copied": "Copied to clipboard",
@@ -416,8 +477,13 @@
       "filters.status.all": "状态：全部",
       "filters.statusOption": "状态：%s",
       "filters.statusMore": "+%s",
+      "filters.kind": "类型",
+      "filters.kind.all": "类型：全部",
+      "filters.kind.task": "类型：任务",
+      "filters.kind.epic": "类型：Epic",
+      "filters.kind.evolution": "类型：演化",
       "filters.clear": "清除",
-      "filters.count.initial": "12 个任务",
+      "filters.count.initial": "13 个任务",
       "filters.count.one": "1 个任务",
       "filters.count.many": "%s 个任务",
       "filters.count.filtered": "显示 %s / 共 %s",
@@ -429,6 +495,7 @@
       "status.blocked": "已阻塞",
       "status.done": "已完成",
       "status.canceled": "已取消",
+      "kind.evolution": "演化",
       "priority.urgent": "紧急",
       "priority.high": "高",
       "priority.medium": "中",
@@ -500,6 +567,31 @@
       "activity.commented": "发表了评论",
       "time.hoursAgo": "%s 小时前",
       "time.daysAgo": "%s 天前",
+      "evo.title": "演化",
+      "evo.aim": "意图",
+      "evo.progress": "进度",
+      "evo.criteria": "判据",
+      "evo.criteriaMet": "已达成 %s / %s 条判据",
+      "evo.round": "第 %s 轮 / 共 %s 轮",
+      "evo.roundN": "第 %s 轮",
+      "evo.rounds.one": "%s 轮",
+      "evo.rounds.many": "%s 轮",
+      "evo.cards.one": "%s 张卡",
+      "evo.cards.many": "%s 张卡",
+      "evo.checkpoint": "检查点",
+      "evo.everyRounds": "每 %s",
+      "evo.increment": "本轮增量",
+      "evo.incrementLabel": "增量",
+      "evo.status.met": "已达成",
+      "evo.status.partial": "部分达成",
+      "evo.status.notMet": "未达成",
+      "evo.status.pending": "未评估",
+      "evo.eval.review": "评审",
+      "evo.eval.command": "命令",
+      "evo.budget": "预算",
+      "evo.maxRounds": "安全上限",
+      "evo.frozenLabel": "已冻结",
+      "evo.history": "历史增量",
       /* modals */
       "createTask.title": "新建任务",
       "createTask.field.description": "描述要做的事",
@@ -510,6 +602,29 @@
       "createTask.example.medium": "等筛选栏重构完成后，给看板加标签筛选。",
       "createTask.example.complex": "实现需求投递框：由 Linus 开发，交付后由 Turing 编写并执行回归测试。",
       "createTask.field.project": "项目",
+      "createTask.kind": "创建什么？",
+      "createTask.kind.task": "任务",
+      "createTask.kind.evolution": "演化",
+      "createTask.evolution.title": "新建演化",
+      "createTask.evolution.lead": "演化会按「计划 → 执行 → 评估」循环，直到每条判据都达成或到达安全上限。意图和判据由你冻结，agent 不能修改。",
+      "createTask.evolution.aim": "意图",
+      "createTask.evolution.aimPlaceholder": "用一句话说明这轮演化完成时应该是什么样……",
+      "createTask.evolution.aimHint": "一句话，评估者可以据此判断工作是否达标。",
+      "createTask.evolution.criteria": "判据",
+      "createTask.evolution.criterionPlaceholder": "评审者可以判断的一条判据……",
+      "createTask.evolution.evaluation": "评估方式",
+      "createTask.evolution.eval.review": "评审",
+      "createTask.evolution.eval.command": "命令",
+      "createTask.evolution.commandPlaceholder": "输出即证据的命令……",
+      "createTask.evolution.removeCriterion": "删除判据",
+      "createTask.evolution.addCriterion": "添加判据",
+      "createTask.evolution.criteriaHint": "每条判据每一轮都会评估，最多 20 条。",
+      "createTask.evolution.slice": "检查点间隔",
+      "createTask.evolution.sliceHint": "每 1–12 轮由 director 检查一次。",
+      "createTask.evolution.maxRounds": "安全上限",
+      "createTask.evolution.maxRoundsHint": "1–64 轮，agent 的硬性停点。",
+      "createTask.evolution.freeze": "创建后判据即冻结，agent 不能修改。",
+      "createTask.evolution.submit": "创建演化",
       "combo.assigneePlaceholder": "搜索或输入新姓名…",
       "combo.reporterPlaceholder": "搜索或输入新姓名…",
       "combo.empty": "无匹配——使用时将保存为新姓名。",
@@ -561,6 +676,7 @@
       "toast.intakeAccepted": "已收到，director 正在拆卡",
       "toast.intakeConsumed": "已创建：",
       "toast.intakeFailed": "拆卡失败：",
+      "toast.evolutionCreated": "已创建演化，判据已冻结",
       "toast.projectCreated": "已创建项目",
       "toast.projectSwitched": "已切换到项目",
       "toast.copied": "已复制",
@@ -732,6 +848,14 @@
   /* Looks a key up in the active language, falling back to English and then to
      the key itself, so a missing translation degrades to visible copy rather
      than to an empty string. `%s` placeholders are filled in order. */
+  /* A count with its unit. `text()` fills placeholders but has no plural
+     machinery, so the one place a number is also a word chooses its own form:
+     `unit(1, "evo.cards.one", "evo.cards.many")` reads "1 card", not
+     "1 cards". */
+  function unit(n, oneKey, manyKey) {
+    return text(Number(n) === 1 ? oneKey : manyKey, n);
+  }
+
   function text(key, a, b) {
     var table = MESSAGES[state.lang] || MESSAGES.en;
     var value = table[key];
@@ -1226,6 +1350,110 @@
     $("[data-filter-priority]").removeAttr("open");
   }
 
+  /* TP-0234 — the Kind control. Single-select, like Priority: a card has one
+     kind, and `all` is the unfiltered resting value. The value rides the
+     control's own attribute (the bar's dropdown family has no form value), and
+     the trigger states the chosen row's copy so the control never has to be
+     opened to know what it is set to. */
+  function kindFilterValue() {
+    return $("[data-filter-kind]").attr("data-filter-kind-value") || "all";
+  }
+
+  function renderKindFilter() {
+    var value = kindFilterValue();
+    var $control = $("[data-filter-kind]");
+
+    $control.find("[data-filter-kind-option]").each(function () {
+      var $row = $(this);
+      $row.attr("aria-pressed", String($row.attr("data-kind-value") === value));
+    });
+
+    $control
+      .find("[data-filter-kind-text]")
+      .text(text(value === "all" ? "filters.kind.all" : "filters.kind." + value));
+  }
+
+  function writeKindFilter(value) {
+    $("[data-filter-kind]").attr("data-filter-kind-value", value);
+    renderKindFilter();
+  }
+
+  function closeKindMenu() {
+    $("[data-filter-kind]").removeAttr("open");
+  }
+
+  /* TP-0234 — the evolution card's two facts, in the current language. The
+     numbers ride attributes on `[data-evo-summary]`, so one writer serves the
+     first paint and every language switch; `applyFilters` calls it because the
+     card may have been filtered out and back. */
+  function renderEvolutionCopy() {
+    $("[data-card]").each(function () {
+      var $card = $(this);
+      var $summary = $card.find("[data-evo-summary]");
+      if (!$summary.length) return;
+
+      var met = Number($summary.attr("data-evo-met") || 0);
+      var total = Number($summary.attr("data-evo-total") || 0);
+      var round = Number($summary.attr("data-evo-round") || 0);
+      var max = Number($summary.attr("data-evo-max-rounds") || 0);
+
+      $summary
+        .find("[data-evo-meter]")
+        .attr({ value: met, max: total || 1 });
+      $summary
+        .find("[data-evo-metrics]")
+        .text(
+          text("evo.criteriaMet", met, total) +
+            " · " +
+            text("evo.round", round, max)
+        );
+    });
+  }
+
+  /* TP-0234 — the drawer's evolution numbers. The brief itself (aim, criteria
+     text, evaluation kind) is card content and rides the template; the counts
+     are copy and are regenerated here so a language switch re-words them
+     without re-opening the drawer. */
+  function renderEvolutionDetail($card) {
+    var $summary = $card.find("[data-evo-summary]");
+    if (!$summary.length) return;
+
+    var met = Number($summary.attr("data-evo-met") || 0);
+    var total = Number($summary.attr("data-evo-total") || 0);
+    var round = Number($summary.attr("data-evo-round") || 0);
+    var max = Number($summary.attr("data-evo-max-rounds") || 0);
+    var slice = Number($summary.attr("data-evo-slice") || 0);
+    var increment = Number($summary.attr("data-evo-increment") || 0);
+
+    var $drawer = $("[data-detail-drawer]");
+    $drawer.find("[data-evo-criteria-met]").text(text("evo.criteriaMet", met, total));
+    $drawer.find("[data-evo-meter]").attr({ value: met, max: total || 1 });
+    $drawer.find("[data-evo-round]").text(text("evo.round", round, max));
+    $drawer
+      .find("[data-evo-slice]")
+      .text(text("evo.everyRounds", unit(slice, "evo.rounds.one", "evo.rounds.many")));
+    $drawer
+      .find("[data-evo-increment]")
+      .text(unit(increment, "evo.cards.one", "evo.cards.many"));
+    $drawer
+      .find("[data-evo-max]")
+      .text(unit(max, "evo.rounds.one", "evo.rounds.many"));
+    $drawer.find("[data-evo-round-note]").each(function () {
+      $(this).text(text("evo.roundN", $(this).attr("data-evo-round-note")));
+    });
+
+    $drawer.find("[data-evo-history]").each(function () {
+      var $history = $(this);
+      var rounds = Number($history.attr("data-evo-history-round") || 0);
+      var cards = Number($history.attr("data-evo-history-cards") || 0);
+      $history.text(
+        text("evo.roundN", rounds) +
+          " · " +
+          unit(cards, "evo.cards.one", "evo.cards.many")
+      );
+    });
+  }
+
   /* TP-0074 — the search row's query, one per panel. */
   function menuQuery(selector) {
     return $.trim(String($(selector).val() || ""));
@@ -1329,10 +1557,12 @@
     renderStatusFilter();
     renderAssigneeFilter();
     renderPriorityFilter();
+    renderKindFilter();
 
     var query = $.trim(String($("[data-search-input]").val() || "")).toLowerCase();
     var byAssignee = assigneeFilterValue();
     var byPriority = priorityFilterValue();
+    var byKind = kindFilterValue();
     var byLabel = labelFilterValue();
     var byStatus = statusFilterValues();
 
@@ -1394,10 +1624,17 @@
         ok = byStatus.indexOf(attr($card, "status")) !== -1;
       }
 
+      /* TP-0234 — `task` is the default kind: a card that predates the
+         attribute is a task, so the filter never makes older markup vanish. */
+      if (ok && byKind !== "all") {
+        ok = (attr($card, "kind") || "task") === byKind;
+      }
+
       $card.prop("hidden", !ok);
       if (ok) shown++;
     });
 
+    renderEvolutionCopy();
     refreshColumns();
 
     $("[data-filter-count]").text(
@@ -1430,6 +1667,8 @@
     closeAssigneeMenu();
     writePriorityFilter("all");
     closePriorityMenu();
+    writeKindFilter("all");
+    closeKindMenu();
     $("[data-filter-label]").attr("data-filter-label-value", "all");
     closeLabelMenu();
     /* R11 ① — `[]` writes `all` and clears every row's `aria-pressed`, which is
@@ -2023,6 +2262,16 @@
       $drawer
         .find("[data-detail-priority] .td-pri")
         .attr("aria-label", text("prop.priorityValue", priorityLabel(priority)));
+
+      /* TP-0234 — an open drawer's evolution counts are regenerated in the new
+         language from the card they belong to, not from the drawer's own last
+         render. */
+      var $openCard = $(
+        '[data-card][data-identifier="' +
+          $drawer.attr("data-identifier") +
+          '"]'
+      );
+      if ($openCard.length) renderEvolutionDetail($openCard);
     }
 
     renderToken();
@@ -2036,6 +2285,11 @@
        row's, which `translateTree` has just re-worded, so the restatement has to
        come after it. */
     renderActivityFilters();
+
+    /* TP-0234 — the create dialog's title and submit label follow the kind in
+       force. `translateTree` has just re-worded both hooks back to the task
+       copy, so the active kind restates them here. */
+    writeCreateKind($("[data-create-task-form]").attr("data-create-kind") || "task");
 
     applyFilters();
   }
@@ -2206,7 +2460,10 @@
       priority: attr($card, "priority"),
       project: attr($card, "project"),
       assignee: attr($card, "assignee"),
+      /* `kind` here has always meant the *actor* kind (the avatar's domain).
+         The card's own kind is a different scalar, so it gets its own name. */
       kind: attr($card, "assignee-kind"),
+      cardKind: attr($card, "kind") || "task",
       labels: attr($card, "labels"),
       version: attr($card, "version"),
     };
@@ -2232,6 +2489,20 @@
       .attr("data-status", data.status)
       .find("[data-detail-status-chip-label]")
       .text(statusLabel(data.status));
+
+    /* TP-0234 — the card's kind, beside its status. Task is the default and
+       stays unmarked; every other kind carries the word. A container is also
+       never claimable, so its Assignee row leaves rather than sitting there as
+       an empty control — both halves of the pair carry the row hook because
+       the property grid is flat. */
+    var isContainer = data.cardKind === "evolution" || data.cardKind === "epic";
+    var $kindChip = $drawer.find("[data-detail-kind]");
+    $kindChip
+      .attr("data-kind", data.cardKind)
+      .prop("hidden", data.cardKind === "task")
+      .find("[data-detail-kind-label]")
+      .text(data.cardKind === "task" ? "" : text("kind." + data.cardKind));
+    $drawer.find("[data-detail-assignee-row]").prop("hidden", isContainer);
 
     $drawer
       .find("[data-detail-status]")
@@ -2360,6 +2631,21 @@
       $sessionSection.prop("hidden", true);
     }
 
+    /* TP-0234 — the evolution brief. Like the session trail it is card data
+       rather than a shared shell: a task has no aim, criteria ledger or round
+       budget, so a card without the slot hides the whole section instead of
+       showing an empty one. */
+    var $evolutionSlot = $source.find('[data-slot="evolution"]');
+    var $evolutionSection = $drawer.find("[data-detail-evolution]");
+    var $evolutionBody = $drawer.find("[data-detail-evolution-body]");
+    $evolutionBody.empty();
+    if ($evolutionSlot.length && $evolutionSlot.children().length) {
+      $evolutionBody.append($evolutionSlot.children());
+      $evolutionSection.prop("hidden", false);
+    } else {
+      $evolutionSection.prop("hidden", true);
+    }
+
     /* T-20261014-212017-3 — the markdown *source* this card's editor opens
        with. It rides beside the rendered description slot rather than in it
        (`fill` only ever reads `description`), and it has to be read before the
@@ -2387,6 +2673,12 @@
     $drawer
       .find("[data-detail-status-label], [data-detail-status-chip-label]")
       .text(statusLabel(restatedStatus));
+
+    /* TP-0234 — the evolution section's numbers are copy, not content: the
+       translate pass above has just re-worded the labels, and this restates
+       the counts in the same language. It runs after the copy-in because the
+       hooks it writes only exist once the slot has landed. */
+    renderEvolutionDetail($card);
 
     /* ------------------- T-20261014-212017-3 · the edit surface ------------ */
 
@@ -2554,10 +2846,64 @@
 
   /* The composer holds one value, so the native reset plus the project and the
      box is the whole opening state. */
+  /* TP-0234 — the create surface's kind switch. The two panels are one form:
+     `data-create-kind` on the form is the state, and the title, the submit
+     label and which panel is on screen all follow from that one write. */
+  var CREATE_TITLE_KEY = {
+    task: "createTask.title",
+    evolution: "createTask.evolution.title",
+  };
+  var CREATE_SUBMIT_KEY = {
+    task: "createTask.submit",
+    evolution: "createTask.evolution.submit",
+  };
+  /* The rows the markup ships with. The dialog opens on this many blank rows;
+     a reset returns to it rather than to one, so the first composition is the
+     same as every later one. */
+  var INITIAL_CRITERION_ROWS = 2;
+
+  function writeCreateKind(kind) {
+    if (kind !== "evolution") kind = "task";
+    var $form = $("[data-create-task-form]");
+    $form.attr("data-create-kind", kind);
+    $form.find("[data-create-kind-option]").each(function () {
+      $(this).attr(
+        "aria-pressed",
+        String($(this).attr("data-create-kind-option") === kind)
+      );
+    });
+    $form.find("[data-create-panel]").each(function () {
+      $(this).prop("hidden", $(this).attr("data-create-panel") !== kind);
+    });
+    $("[data-create-task-title]").text(text(CREATE_TITLE_KEY[kind]));
+    $("[data-create-task-submit]").text(text(CREATE_SUBMIT_KEY[kind]));
+  }
+
+  /* One criterion row, blank: the evaluation goes back to review and the
+     command field (which only a `command` row shows) is emptied and hidden. */
+  function resetCriterionRow($row) {
+    $row.find("[data-create-evo-criterion-text]").val("");
+    $row.find("[data-create-evo-criterion-eval]").val("review");
+    $row.find("[data-create-evo-criterion-command]").val("").prop("hidden", true);
+  }
+
   function resetCreateTask($form) {
     if ($form[0] && typeof $form[0].reset === "function") $form[0].reset();
     $("[data-create-task-project]").val(state.project);
     $form.find("[data-create-task-text]").val("");
+    $form.find("[data-create-evo-aim]").val("");
+    /* Drop the rows the last composition added, then blank the ones the
+       markup ships. `form.reset()` restores the static rows' default values,
+       but not `hidden` on the command field, so every surviving row is reset
+       through the same writer the add button uses. */
+    var $rows = $form.find(
+      "[data-create-evo-criteria] [data-create-evo-criterion]"
+    );
+    $rows.slice(INITIAL_CRITERION_ROWS).remove();
+    $rows.slice(0, INITIAL_CRITERION_ROWS).each(function () {
+      resetCriterionRow($(this));
+    });
+    writeCreateKind("task");
   }
 
 
@@ -3867,6 +4213,20 @@
       }
     );
 
+    /* TP-0234 — the kind dropdown is single-select: a press writes the row's
+       value (including `all`) and re-runs the pass. The control closes itself
+       like the status menu does, so the chosen value is visible in the trigger
+       the moment the press lands. */
+    $("[data-filter-kind]").on(
+      "click",
+      "[data-filter-kind-option]",
+      function () {
+        writeKindFilter($(this).attr("data-kind-value"));
+        closeKindMenu();
+        applyFilters();
+      }
+    );
+
     /* I19 · R11 ② · R13 · R13 修订（Terry 2026-10-13 · 决定甲）— a roster name is
        the assignee value and nothing else. R11 made the press switch to the list
        view with the two in-flight statuses in force and wrote the name into no
@@ -4517,11 +4877,74 @@
       $("[data-create-task-text]").val(String($(this).text() || ""));
     });
 
+    /* TP-0234 — the create surface's kind switch and its criteria rows. Every
+       control here is delegated on the form, so the structural panel swap
+       never has to re-bind anything. */
+    $("[data-create-task-form]").on("click", "[data-create-kind-option]", function () {
+      writeCreateKind($(this).attr("data-create-kind-option"));
+    });
+
+    $("[data-create-task-form]").on("click", "[data-create-evo-add]", function () {
+      var $rows = $("[data-create-evo-criteria] [data-create-evo-criterion]");
+      if ($rows.length >= 20) return; // the domain's ceiling, not a layout cap
+      var $clone = $rows.first().clone();
+      resetCriterionRow($clone);
+      $("[data-create-evo-criteria]").append($clone);
+      $clone.find("[data-create-evo-criterion-text]").trigger("focus");
+    });
+
+    $("[data-create-task-form]").on("click", "[data-create-evo-criterion-remove]", function () {
+      var $row = $(this).closest("[data-create-evo-criterion]");
+      var $rows = $("[data-create-evo-criteria] [data-create-evo-criterion]");
+      if ($rows.length <= 1) {
+        resetCriterionRow($row);
+        $row.find("[data-create-evo-criterion-text]").trigger("focus");
+        return;
+      }
+      $row.remove();
+    });
+
+    /* A criterion evaluated by a command carries that command as its evidence;
+       choosing `command` is what reveals the field. */
+    $("[data-create-task-form]").on("change", "[data-create-evo-criterion-eval]", function () {
+      var $row = $(this).closest("[data-create-evo-criterion]");
+      var $command = $row.find("[data-create-evo-criterion-command]");
+      var isCommand = $(this).val() === "command";
+      $command.prop("hidden", !isCommand);
+      if (isCommand) $command.trigger("focus");
+    });
+
     /* The prototype has no supervisor, so the submit is the receipt the
-       implementation shows: the request was accepted for the decision lane. */
+       implementation shows: the request was accepted for the decision lane.
+       Evolution is the one creation path the human completes themselves — the
+       aim and criteria are frozen with the card — so its receipt says so. */
     $("[data-create-task-form]").on("submit", function (event) {
       event.preventDefault();
       var $form = $(this);
+      var kind = $form.attr("data-create-kind") || "task";
+
+      if (kind === "evolution") {
+        var aim = $.trim(String($form.find("[data-create-evo-aim]").val() || ""));
+        var criteria = [];
+        $form.find("[data-create-evo-criterion-text]").each(function () {
+          var value = $.trim(String($(this).val() || ""));
+          if (value) criteria.push(value);
+        });
+        if (!aim) {
+          $form.find("[data-create-evo-aim]").trigger("focus");
+          return;
+        }
+        if (!criteria.length) {
+          $form.find("[data-create-evo-criterion-text]").first().trigger("focus");
+          return;
+        }
+        closeModal("[data-create-task]");
+        resetCreateTask($form);
+        toast(text("toast.evolutionCreated"), "success");
+        bumpRevision();
+        return;
+      }
+
       var description = $.trim(String($form.find("[data-create-task-text]").val() || ""));
       if (!description) {
         $form.find("[data-create-task-text]").trigger("focus");
