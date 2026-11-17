@@ -40,7 +40,8 @@ import {
 } from "../../foundation/constants.mjs";
 import { reviewIdentityIndex, reviewIdentityOf } from "../../foundation/review-identity.mjs";
 import { normalizeCardAcceptance } from "./acceptance-mode.mjs";
-import { acceptanceKey, coverageOf, rollupGapOf, unsupportedClaimsOf } from "./acceptance.mjs";
+import { acceptanceKey, coverageOf, evolutionRollupGapOf, rollupGapOf, unsupportedClaimsOf } from "./acceptance.mjs";
+import { isContainerKind } from "./enums.mjs";
 import { evidenceFromJson, evidenceHasCommand } from "./report.mjs";
 
 // The two workflow defaults are shared with the loop's config resolver, so they
@@ -109,6 +110,10 @@ function gapLines({
   duplicates = [],
   statusMismatches = [],
   uncitedChildren = [],
+  missingCriteria = [],
+  criterionStatusMismatches = [],
+  uncitedCriteria = [],
+  reffedCriteria = [],
   reason = "",
 } = {}) {
   const lines = [];
@@ -124,11 +129,11 @@ function gapLines({
   if (missingChildren.length > 0) {
     lines.push(
       reason === "rollup_unverified"
-        ? `The epic has no current-round rollup report; it must list every child: ${quoteItems(missingChildren)}.`
+        ? `The container has no current-round rollup report; it must list every child: ${quoteItems(missingChildren)}.`
         : `Children the rollup does not list: ${quoteItems(missingChildren)}.`,
     );
   } else if (reason === "rollup_unverified") {
-    lines.push("The epic has no current-round rollup report; write one that lists every child.");
+    lines.push("The container has no current-round rollup report; write one that lists every child.");
   }
   if (unexpectedChildren.length > 0) {
     lines.push(`Rollup entries naming no live child: ${quoteItems(unexpectedChildren)}.`);
@@ -154,6 +159,26 @@ function gapLines({
   }
   if (duplicates.length > 0) {
     lines.push(`Rollup entries that name the same child more than once: ${quoteItems(duplicates)}.`);
+  }
+  if (missingCriteria.length > 0) {
+    lines.push(`Frozen criteria the rollup does not answer: ${quoteItems(missingCriteria)}.`);
+  }
+  if (criterionStatusMismatches.length > 0) {
+    lines.push(
+      `Frozen criteria whose rollup verdict is not acceptable: ${quoteItems(
+        criterionStatusMismatches.map(
+          (mismatch) => `${mismatch.text} (rollup says ${mismatch.verdict ?? "nothing"}, expected ${mismatch.expected})`,
+        ),
+      )}.`,
+    );
+  }
+  if (uncitedCriteria.length > 0) {
+    lines.push(`Frozen criteria whose rollup line carries no note: ${quoteItems(uncitedCriteria)}.`);
+  }
+  if (reffedCriteria.length > 0) {
+    lines.push(
+      `Frozen criteria whose rollup line carries a child ref (it is not a child): ${quoteItems(reffedCriteria)}.`,
+    );
   }
   if (reason === "no_command_evidence") {
     lines.push("The report's evidence cites no command; run at least one command and cite it.");
@@ -685,19 +710,20 @@ function alertKey(...parts) {
 }
 
 /**
- * 0033 — is the epic's current-round rollup present and faithful to its children?
+ * 0033 / ADR 0027 — is the container's current-round rollup present and
+ * faithful to its children (and, for an evolution, to its frozen criteria)?
  *
  * `null` means "go ahead"; an object names why the planner must not accept or
  * approve, plus a stable key for the alert ledger. The children come from the
  * board snapshot (same `tasks` the planners already receive), so this stays pure
- * and shares `rollupGapOf` with the command-layer gate.
+ * and shares `rollupGapOf` / `evolutionRollupGapOf` with the command-layer gate.
  *
- * @param {object} epic
+ * @param {object} epic a container (epic or evolution)
  * @param {object[]} tasks
  * @param {Record<string, object>} [reportsByRef]
  * @returns {{reason: string, key: string, detail: object}|null}
  */
-function epicRollupIssue(epic, tasks, reportsByRef) {
+function containerRollupIssue(epic, tasks, reportsByRef) {
   const report = reportsByRef?.[epic.identifier] ?? null;
   const children = (Array.isArray(tasks) ? tasks : [])
     .filter((task) => task?.parent_id === epic.id)
@@ -714,18 +740,39 @@ function epicRollupIssue(epic, tasks, reportsByRef) {
       },
     };
   }
+  const items = report.acceptance ?? [];
   const gap = rollupGapOf({
     children,
-    items: report.acceptance ?? [],
+    items,
     evidence: report.evidence ?? [],
   });
-  if (gap.ok) return null;
+  // ADR 0027 — an evolution's rollup also answers each frozen criterion. The
+  // board writes `met` under `off` and `partial` for a reviewer; the same split
+  // the write gate applies.
+  const criteriaGap =
+    epic.kind === "evolution"
+      ? evolutionRollupGapOf({
+          criteria: Array.isArray(epic.evolution?.criteria) ? epic.evolution.criteria : [],
+          items,
+          requireMet: acceptanceModeOf(epic) === "off",
+        })
+      : null;
+  if (gap.ok && (criteriaGap === null || criteriaGap.ok)) return null;
   const key = [
     ...gap.missingChildren,
     ...gap.unexpectedChildren,
     ...gap.duplicates,
     ...gap.statusMismatches.map((mismatch) => `${mismatch.ref}:${mismatch.childStatus}`),
     ...gap.uncitedChildren.map((uncited) => `${uncited.ref}:${uncited.reason}`),
+    ...(criteriaGap === null
+      ? []
+      : [
+          ...criteriaGap.missingCriteria.map((text) => `criterion:${text}`),
+          ...criteriaGap.statusMismatches.map((mismatch) => `criterion:${mismatch.text}:${mismatch.verdict}`),
+          ...criteriaGap.uncitedCriteria.map((text) => `criterion:${text}:uncited`),
+          ...criteriaGap.reffedCriteria.map((text) => `criterion:${text}:ref`),
+          ...criteriaGap.duplicates.map((text) => `criterion:${text}:duplicate`),
+        ]),
   ]
     .sort()
     .join("|");
@@ -738,6 +785,14 @@ function epicRollupIssue(epic, tasks, reportsByRef) {
       statusMismatches: gap.statusMismatches,
       duplicates: gap.duplicates,
       uncitedChildren: gap.uncitedChildren,
+      ...(criteriaGap === null
+        ? {}
+        : {
+            missingCriteria: criteriaGap.missingCriteria,
+            criterionStatusMismatches: criteriaGap.statusMismatches,
+            uncitedCriteria: criteriaGap.uncitedCriteria,
+            reffedCriteria: criteriaGap.reffedCriteria,
+          }),
     },
   };
 }
@@ -775,6 +830,10 @@ export function classifyReconcileActions(actions, input = {}) {
       continue;
     }
     if (QUIET_RECONCILE_REASONS.has(reason)) continue;
+    // ADR 0027 — an evolution with nothing delivered is parked by
+    // `planEvolutionNoProgress`, not reported as a reconcile finding. The epic
+    // keeps today's behaviour: it stays open for its closer and is noticed.
+    if (reason === "no_child_done" && byRef.get(epic)?.kind === "evolution") continue;
 
     if (reason === "empty_epic") {
       // A freshly created epic has no children for a moment; only a container
@@ -991,7 +1050,7 @@ function reviewAction(task, ref, round, reviewer, gate = null) {
       `Original card: ${ref} — ${title}`,
       "",
       "Read the original card, its description and every acceptance item, the delivery",
-      `report(s) for round ${round}, the full comment trail, and — for an epic — the`,
+      `report(s) for round ${round}, the full comment trail, and — for a container — the`,
       "child cards and the rollup report.",
       "",
       "Reference material:",
@@ -1053,6 +1112,16 @@ function reviewChecklist(task, ref) {
     "Every requirement in the original description, comments and plan is covered by an acceptance item or explicitly deferred with a recorded decision",
     `The delivery matches .meerkat/${ref}/plan.md, or every deviation is recorded and justified`,
   ];
+  if (task.kind === "evolution") {
+    return [
+      `Every child of ${ref} has an explicit conclusion in the rollup report`,
+      `Every frozen criterion of ${ref} appears in the rollup without a child ref, and each verdict is justified`,
+      "The rollup report is consistent with its evidence anchors",
+      "The comment trail has no unresolved decision/defect entry",
+      ...coverage,
+      "Every child's scope and plan are reflected in the rollup, with no child omitted",
+    ];
+  }
   if (task.kind === "epic") {
     return [
       `Every child of ${ref} has an explicit conclusion in the rollup report`,
@@ -1588,8 +1657,8 @@ export function planReviewOutcomes(input = {}) {
         // stale one is decided here for the same reason as 0032's baseline:
         // the write gate would refuse the approval, and one standing alert is
         // better than a failed action every tick.
-        if (original.kind === "epic") {
-          const issue = epicRollupIssue(original, tasks, input.reportsByRef);
+        if (isContainerKind(original.kind)) {
+          const issue = containerRollupIssue(original, tasks, input.reportsByRef);
           if (issue !== null) {
             alerts.push({
               type: "verdict_incomplete",
@@ -1973,8 +2042,8 @@ export function planAutoAccept(input = {}) {
     // baseline. The planner holds the same rule as the write gate: a current
     // round rollup that describes every child, with the children read off the
     // board snapshot.
-    if (task.kind === "epic") {
-      const issue = epicRollupIssue(task, tasks, input.reportsByRef);
+    if (isContainerKind(task.kind)) {
+      const issue = containerRollupIssue(task, tasks, input.reportsByRef);
       if (issue !== null) {
         alerts.push({
           type: "auto_accept_skipped",
@@ -1992,7 +2061,7 @@ export function planAutoAccept(input = {}) {
     // copy of the write gate, so a broken delivery produces one standing alert
     // rather than a failed action every tick.
     const baseline = Array.isArray(task.acceptance) ? task.acceptance : [];
-    if (task.kind !== "epic" && baseline.length > 0) {
+    if (!isContainerKind(task.kind) && baseline.length > 0) {
       const report = input.reportsByRef?.[ref] ?? null;
       if (report === null) {
         alerts.push({
@@ -2420,6 +2489,70 @@ export function planLandingResolutions(input = {}) {
   return { alerts, actions };
 }
 
+/**
+ * ADR 0027 — an evolution whose increment produced no delivery.
+ *
+ * Every child terminal but none `done` (an increment that was entirely
+ * canceled) is terminal-but-empty: a rollup would hand a reviewer criteria
+ * with nothing behind them, so `commands/rollup.mjs#assessClose` refuses to
+ * close it and reports `no_child_done`. The board's answer is a hold
+ * (`no_progress`), not `in_review` — the next plan may propose a new
+ * increment, or a person may cancel the evolution.
+ *
+ * The input is the reconcile verdict the same tick produced, so the rule is
+ * judged once (the close predicate lives in `rollup.mjs`). A card already
+ * parked at this round is skipped, which makes the plan idempotent.
+ *
+ * @param {{tasks?: object[], reconcileActions?: object[]}} input
+ * @returns {object[]}
+ */
+function planEvolutionNoProgress(input = {}) {
+  const tasks = Array.isArray(input.tasks) ? input.tasks : [];
+  const byRef = new Map();
+  for (const task of tasks) {
+    if (typeof task?.identifier === "string" && task.identifier !== "") byRef.set(task.identifier, task);
+  }
+  const actions = [];
+  for (const action of Array.isArray(input.reconcileActions) ? input.reconcileActions : []) {
+    if (action?.action !== "none" || action?.reason !== "no_child_done") continue;
+    const ref = String(action.epic ?? "");
+    const card = byRef.get(ref);
+    if (card?.kind !== "evolution") continue;
+    if (card.status === "blocked" || TERMINAL_STATUSES.has(card.status)) continue;
+    const round = roundOf(card);
+    if (
+      nonEmpty(card.meta?.loop_hold_code) === "no_progress" &&
+      intOrNull(card.meta?.loop_hold_round) === round
+    ) {
+      continue;
+    }
+    actions.push({
+      type: "hold_card",
+      original_ref: ref,
+      review_ref: "",
+      review_status: null,
+      round,
+      code: "no_progress",
+      e_code: "E2",
+      blocked_reason: "decision",
+      held: false,
+      close_review: false,
+      marker: {
+        loop_hold_code: "no_progress",
+        loop_hold_round: String(round),
+        loop_hold_e_code: "E2",
+      },
+      question: [
+        `${ref} has no progress to roll up: every child of this increment is terminal and none is done.`,
+        "",
+        "The evolution stays out of review. Plan a new increment, or cancel the evolution —",
+        "a person owns the aim and the decision to stop.",
+      ].join("\n"),
+    });
+  }
+  return actions;
+}
+
 // ---------------------------------------------------------------------------
 // The pass
 // ---------------------------------------------------------------------------
@@ -2466,7 +2599,16 @@ export function planWorkflowTick(input = {}) {
     config,
     now: input.now ?? null,
   });
-  const heldRefs = new Set(breakers.actions.map((action) => action.original_ref));
+  // ADR 0027 — a parked evolution is a stop signal too: its increment produced
+  // nothing, so outcomes/auto-accept/dispatch must not act on the same snapshot.
+  const noProgressPlan = planEvolutionNoProgress({
+    tasks,
+    reconcileActions: input.reconcileActions ?? [],
+  });
+  const heldRefs = new Set([
+    ...breakers.actions.map((action) => action.original_ref),
+    ...noProgressPlan.map((action) => action.original_ref),
+  ]);
   // The stop signal wins over an outcome planned from the same snapshot: at the
   // rework bound the pass emits `hold_card`, and an `approve` for the same card
   // would land it and un-park it in the same tick. `autoAccept` already reads
@@ -2519,12 +2661,13 @@ export function planWorkflowTick(input = {}) {
   // Holds come first: a backlog of reviews must never starve the stop signal.
   const planned = [
     ...breakers.actions,
+    ...noProgressPlan,
     ...outcomeActions,
     ...landingActions,
     ...autoAcceptPlan.actions,
     ...dispatch.actions,
   ];
-  const actions = planned.slice(0, Math.max(cap, breakers.actions.length));
+  const actions = planned.slice(0, Math.max(cap, breakers.actions.length + noProgressPlan.length));
   // A same-tick hold is planned directly after its reject. A small cap must not
   // split the pair: the reject alone leaves the card in `todo` at the bound, and
   // poll can claim it before the next workflow pass — the race the hold closes.

@@ -74,9 +74,9 @@
 
 import { DomainError } from "../../foundation/errors.mjs";
 import { ROLLUP_NO_EVIDENCE_NOTE } from "../../foundation/constants.mjs";
-import { rollupEvidenceOf, rollupGapOf } from "../domain/acceptance.mjs";
+import { evolutionRollupGapOf, rollupEvidenceOf, rollupGapOf } from "../domain/acceptance.mjs";
 import { normalizeCommentCreate } from "../domain/comment.mjs";
-import { STATUS, TASK_KIND } from "../domain/enums.mjs";
+import { isContainerKind, STATUS } from "../domain/enums.mjs";
 import { evidenceFromJson, normalizeReportCreate, representativeAnchor } from "../domain/report.mjs";
 import { isTerminalStatus, transitionPolicyFor } from "../domain/status.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
@@ -187,7 +187,7 @@ export function advanceContainerForChild(ctx, childId, now, options = {}) {
 export function advanceContainer(ctx, containerId, now, options = {}) {
   const container = ctx.repos.tasks.get(containerId);
   if (container === null || container === undefined) return null;
-  if (container.kind !== TASK_KIND.EPIC) return null;
+  if (!isContainerKind(container.kind)) return null;
 
   const plan = assessClose(ctx, container);
   if (!plan.ok) return null;
@@ -232,7 +232,7 @@ export function advanceContainer(ctx, containerId, now, options = {}) {
     container.id,
     `Auto-rollup (${options.source ?? "event"}): ${refs.length}/${refs.length} child card(s) terminal — ` +
       `${done.length} done (${joinRefs(done)}), ${canceled.length} canceled (${joinRefs(canceled)}). ` +
-      `Epic delivered to ${moved.status} at ${now}; awaiting acceptance.`,
+      `${container.kind} delivered to ${moved.status} at ${now}; awaiting acceptance.`,
     now,
     refs,
   );
@@ -273,7 +273,7 @@ export function startContainerForChild(ctx, childId, now, options = {}) {
 export function startContainer(ctx, containerId, now, options = {}) {
   const container = ctx.repos.tasks.get(containerId);
   if (container === null || container === undefined) return null;
-  if (container.kind !== TASK_KIND.EPIC) return null;
+  if (!isContainerKind(container.kind)) return null;
   if (!STARTABLE_CONTAINER_STATUSES.includes(container.status)) return null;
 
   const children = childrenOf(ctx, container.id);
@@ -304,7 +304,7 @@ export function startContainer(ctx, containerId, now, options = {}) {
     ctx,
     container.id,
     `Auto-start (${options.source ?? "event"}): child ${started.identifier} is in progress; ` +
-      `epic moved ${container.status} → ${moved.status} at ${now}.`,
+      `${container.kind} moved ${container.status} → ${moved.status} at ${now}.`,
     now,
     [started.identifier],
   );
@@ -338,18 +338,19 @@ export function startContainer(ctx, containerId, now, options = {}) {
 export function reconcileContainers(ctx, options = {}) {
   const dryRun = options.dryRun === true;
   const now = ctx.now();
-  const epics = ctx.repos.tasks.list({
-    kind: TASK_KIND.EPIC,
-    status: [
-      STATUS.BACKLOG,
-      STATUS.TODO,
-      STATUS.IN_PROGRESS,
-      STATUS.AWAITING,
-      STATUS.IN_REVIEW,
-      STATUS.BLOCKED,
-    ],
-    limit: null,
-  });
+  // ADR 0027 — both container kinds share the lifecycle. The repository's
+  // `kind` filter is one literal, so the two scopes are read and concatenated.
+  const status = [
+    STATUS.BACKLOG,
+    STATUS.TODO,
+    STATUS.IN_PROGRESS,
+    STATUS.AWAITING,
+    STATUS.IN_REVIEW,
+    STATUS.BLOCKED,
+  ];
+  const epics = ["epic", "evolution"].flatMap((kind) =>
+    ctx.repos.tasks.list({ kind, status, limit: null }),
+  );
 
   const actions = [];
   for (const epic of epics) {
@@ -617,13 +618,20 @@ function rollupReport(ctx, container, children, evidence, citations) {
   const cited = done.length - uncited.length;
   const missingEvidence =
     uncited.length === 0 ? "" : ` No delivery evidence on ${joinRefs(uncited)}.`;
+  const criteria = evolutionCriteriaOf(container);
   return {
     conclusion:
       `Auto-rollup: all ${children.length} child card(s) of ${container.identifier} are terminal — ` +
       `${done.length} done (${joinRefs(done)}), ${canceled.length} canceled (${joinRefs(canceled)}). ` +
       `Evidence: ${cited} of ${done.length} done child(ren) cite a delivery anchor ` +
-      `(${evidence.length} distinct).${missingEvidence}`,
-    acceptance: children.map((child) => {
+      `(${evidence.length} distinct).` +
+      (criteria.length === 0
+        ? ""
+        : ` ${criteria.length} frozen criterion/criteria answered ${
+            container.acceptanceMode === "off" ? "met (deliverer's declaration)" : "partial for the reviewer"
+          }.`) +
+      missingEvidence,
+    acceptance: [...children.map((child) => {
       if (child.status !== STATUS.DONE) {
         return {
           text: `${child.identifier} ${child.title} (canceled)`,
@@ -642,9 +650,54 @@ function rollupReport(ctx, container, children, evidence, citations) {
             : `evidence[${index}] — this child's own delivery anchor`,
         ref: child.identifier,
       };
-    }),
+    }), ...evolutionCriterionLines(container, evidence)],
     evidence,
+    // A `partial` criterion line keeps the report honest, and the report
+    // contract asks what is unfinished when any line is partial: for an
+    // evolution that is the reviewer's judgement, not a missing deliverable.
+    leftovers:
+      criteria.length > 0 && container.acceptanceMode !== "off"
+        ? "The frozen criteria await the independent reviewer's verdict; every child of this increment is terminal."
+        : null,
   };
+}
+
+/**
+ * The frozen criteria of an evolution card, or an empty list for any other card.
+ *
+ * @param {object} container a core DTO
+ * @returns {string[]}
+ */
+function evolutionCriteriaOf(container) {
+  if (container?.kind !== "evolution") return [];
+  const criteria = container.evolution?.criteria;
+  return Array.isArray(criteria) ? criteria.filter((text) => typeof text === "string") : [];
+}
+
+/**
+ * One rollup line per frozen criterion, and **no `ref`**.
+ *
+ * The status follows the acceptance mode (ADR 0027 §6): `off` is the
+ * deliverer's own declaration, so the line is `met`; `auto`/`human` hand the
+ * judgement to the independent reviewer, so the line is `partial` with a
+ * pointer to the round's evidence. A `ref` here would make the line read as a
+ * child of the container to `rollupGapOf` — the criterion group is joined by
+ * text (see `acceptance.mjs#evolutionRollupGapOf`).
+ *
+ * @param {object} container a core DTO
+ */
+function evolutionCriterionLines(container, evidence) {
+  const off = container?.acceptanceMode === "off";
+  const anchors = Array.isArray(evidence) ? evidence : [];
+  return evolutionCriteriaOf(container).map((criterion) => ({
+    text: criterion,
+    status: off ? "met" : "partial",
+    note: off
+      ? "declared met by the deliverer (acceptance mode off)"
+      : anchors.length === 0
+        ? "no delivery anchor this round; the reviewer decides this criterion"
+        : `evidence[1] — the round's delivery anchor; the reviewer decides this criterion`,
+  }));
 }
 
 /**
@@ -695,7 +748,7 @@ function rollupEvidence(ctx, children) {
  * @returns {object|null}
  */
 export function currentRollup(ctx, epic) {
-  if (epic === null || epic === undefined || epic.kind !== TASK_KIND.EPIC) return null;
+  if (epic === null || epic === undefined || !isContainerKind(epic.kind)) return null;
   const reports = ctx.repos.reports.listByTask(epic.id);
   return (
     [...reports]
@@ -769,7 +822,8 @@ export function rollupBlocking(gap) {
  */
 export function assertRollupCoverage(ctx, epic, items, evidence = []) {
   const gap = rollupGap(ctx, epic, items, evidence);
-  if (gap.ok) return true;
+  const criteriaGap = evolutionCriteriaGapOf(epic, items);
+  if (gap.ok && (criteriaGap === null || criteriaGap.ok)) return true;
   const parts = [];
   if (gap.missingChildren.length > 0) parts.push(`${gap.missingChildren.length} missing child(ren)`);
   if (gap.unexpectedChildren.length > 0) parts.push(`${gap.unexpectedChildren.length} unexpected ref(s)`);
@@ -778,10 +832,23 @@ export function assertRollupCoverage(ctx, epic, items, evidence = []) {
   if (gap.uncitedChildren.length > 0) parts.push(`${gap.uncitedChildren.length} uncited child(ren)`);
   if (gap.childCount === 0) parts.push("no children");
   else if (gap.done === 0) parts.push("no done child");
+  if (criteriaGap !== null) {
+    if (criteriaGap.missingCriteria.length > 0)
+      parts.push(`${criteriaGap.missingCriteria.length} missing criterion/criteria`);
+    if (criteriaGap.statusMismatches.length > 0)
+      parts.push(`${criteriaGap.statusMismatches.length} criterion status mismatch(es)`);
+    if (criteriaGap.uncitedCriteria.length > 0)
+      parts.push(`${criteriaGap.uncitedCriteria.length} uncited criterion/criteria`);
+    if (criteriaGap.reffedCriteria.length > 0)
+      parts.push(`${criteriaGap.reffedCriteria.length} criterion/criteria carrying a ref`);
+    if (criteriaGap.duplicates.length > 0)
+      parts.push(`${criteriaGap.duplicates.length} duplicate criterion line(s)`);
+  }
   throw new DomainError("ROLLUP_STALE", {
     message:
       `${epic.identifier}: the rollup for delivery round ${epic.deliveryRound} does not match ` +
-      `its children (${parts.join(", ") || "stale"})`,
+      `its ${criteriaGap === null ? "children" : "children and frozen criteria"} ` +
+      `(${parts.join(", ") || "stale"})`,
     details: {
       taskId: epic.id,
       identifier: epic.identifier,
@@ -793,11 +860,39 @@ export function assertRollupCoverage(ctx, epic, items, evidence = []) {
       statusMismatches: gap.statusMismatches,
       duplicates: gap.duplicates,
       uncitedChildren: gap.uncitedChildren,
+      ...(criteriaGap === null
+        ? {}
+        : {
+            criterionCount: criteriaGap.criterionCount,
+            missingCriteria: criteriaGap.missingCriteria,
+            criterionStatusMismatches: criteriaGap.statusMismatches,
+            uncitedCriteria: criteriaGap.uncitedCriteria,
+            reffedCriteria: criteriaGap.reffedCriteria,
+            duplicateCriteria: criteriaGap.duplicates,
+          }),
       ...(gap.reason === undefined ? {} : { reason: gap.reason }),
     },
     hint: {
-      fix: `rework the epic (taskctl issue move ${epic.identifier} in_progress) and roll up again`,
+      fix: `rework the ${epic.kind} (taskctl issue move ${epic.identifier} in_progress) and roll up again`,
     },
+  });
+}
+
+/**
+ * The frozen-criterion half of an evolution rollup's gap, or `null` for any
+ * other kind. `off` is the deliverer's own declaration, so it requires `met`;
+ * `auto`/`human` hand the decision to the reviewer, so `partial` is an honest
+ * line.
+ *
+ * @param {object} container a core DTO
+ * @param {unknown[]} items the report's acceptance list
+ */
+function evolutionCriteriaGapOf(container, items) {
+  if (container?.kind !== "evolution") return null;
+  return evolutionRollupGapOf({
+    criteria: evolutionCriteriaOf(container),
+    items,
+    requireMet: container.acceptanceMode === "off",
   });
 }
 
@@ -821,7 +916,7 @@ export function assertEpicRollupReady(ctx, epic) {
       details: { taskId: epic.id, identifier: epic.identifier, round: epic.deliveryRound },
       hint: {
         command: `taskctl report template ${epic.identifier}`,
-        note: "the epic template lists every child; fill it, then deliver it on the epic",
+        note: `the ${epic.kind} template lists every child; fill it, then deliver it on the ${epic.kind}`,
       },
     });
   }

@@ -194,13 +194,23 @@ export function buildTemplate(task, options = {}, context = {}) {
   const children = Array.isArray(context.children) ? context.children : null;
   let acceptance = acceptanceFrom(task);
   let childEvidence = null;
-  if (task.kind === "epic" && children !== null) {
+  const isEvolution = task.kind === "evolution";
+  if ((task.kind === "epic" || isEvolution) && children !== null) {
     const { items, citations } = rollupEvidenceOf(
       children.map((child) => ({ ref: child.ref, anchor: child.anchor ?? null })),
     );
+    const lines = children.map((child) => childTemplateItem(child, citations.get(child.ref) ?? null));
+    if (isEvolution) {
+      // ADR 0027 — an evolution's rollup answers two groups: one line per child
+      // of the current increment (joined by `ref`) and one per frozen criterion
+      // (**no `ref`** — a criterion is not a child). The gate reads both.
+      for (const criterion of evolutionCriteria(task)) {
+        lines.push(criterionTemplateItem(criterion));
+      }
+    }
     acceptance = {
-      items: children.map((child) => childTemplateItem(child, citations.get(child.ref) ?? null)),
-      source: "children (rollup)",
+      items: lines,
+      source: isEvolution ? "children and criteria (rollup)" : "children (rollup)",
       warning: null,
     };
     if (items.length > 0) childEvidence = { anchors: items, source: "children (rollup)" };
@@ -223,6 +233,12 @@ export function buildTemplate(task, options = {}, context = {}) {
   if (evidence.source === "children (rollup)") {
     warnings.push(
       "each done child's line is pre-filled with that child's own anchor; flip it to met once you agree",
+    );
+  }
+  if (isEvolution) {
+    warnings.push(
+      "each frozen criterion is its own line and carries no child ref: declare it met under acceptance mode off, " +
+        "or partial with a pointer when the independent reviewer decides",
     );
   }
 
@@ -250,6 +266,27 @@ export function buildTemplate(task, options = {}, context = {}) {
  * @param {{ref: string, title?: string, status?: string, anchor?: object|null}} child
  * @param {number|null} anchorIndex 1-based into the template's evidence list
  */
+function evolutionCriteria(task) {
+  const criteria = task?.evolution?.criteria;
+  return Array.isArray(criteria) ? criteria.filter((text) => typeof text === "string") : [];
+}
+
+/**
+ * One frozen criterion in an evolution rollup template: the text verbatim, and
+ * **no `ref`** — the rollup gate reads a `ref` as a child line. Like every other
+ * template line it starts `not_met`; the author's declaration (or the reviewer's
+ * verdict) is what makes it pass.
+ *
+ * @param {string} text the frozen criterion
+ */
+function criterionTemplateItem(text) {
+  return {
+    text,
+    status: "not_met",
+    note: "TODO: met (acceptance mode off) or partial + evidence[n] — the reviewer decides this criterion",
+  };
+}
+
 function childTemplateItem(child, anchorIndex = null) {
   const label = `${child.ref} ${child.title ?? ""}`.trim();
   if (child.status === "canceled") {
@@ -342,13 +379,15 @@ export const COMMANDS = [
     ],
     async run(ctx) {
       const task = (await ctx.client.get(`/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}`)).task;
-      // 0033 — an epic template is a rollup over its children. The relations
-      // route names them by id; the parent cap is 8, so resolving each one is a
-      // bounded read, and the template needs the identifier + title + state.
-      // A done child also lends its current-round report's representative
-      // anchor, so its line can pre-fill the citation the gate will require.
+      // 0033 / ADR 0027 — a container template is a rollup over its children.
+      // The relations route names them by id; the parent cap is 8, so resolving
+      // each one is a bounded read, and the template needs the identifier +
+      // title + state. A done child also lends its current-round report's
+      // representative anchor, so its line can pre-fill the citation the gate
+      // will require. An evolution's increment is the same read; its frozen
+      // criteria are added to the lines by `buildTemplate`.
       let children = null;
-      if (task.kind === "epic") {
+      if (task.kind === "epic" || task.kind === "evolution") {
         const relations = await ctx.client.get(
           `/api/v1/tasks/${encodeURIComponent(task.id)}/relations`,
         );

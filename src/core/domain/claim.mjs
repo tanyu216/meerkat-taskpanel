@@ -38,16 +38,16 @@
 import { CLAIM_STALE_ANY_MS, HEARTBEAT_FRESH_MS } from "../../foundation/constants.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { norm } from "../../foundation/norm.mjs";
-import { STATUS, TASK_KIND } from "./enums.mjs";
+import { isContainerKind, STATUS } from "./enums.mjs";
 import { isClaimable } from "./status.mjs";
 
 /**
  * The kinds an **automatic** candidate read must not offer an agent.
  *
- *   * `epic` — a container, not a unit of work (its refusal at the claim gate
- *     is the second half of the same rule).
+ *   * `epic` / `evolution` — containers, not units of work (their refusal at
+ *     the claim gate is the second half of the same rule).
  */
-export const AUTO_CLAIM_EXCLUDED_KINDS = Object.freeze([TASK_KIND.EPIC]);
+export const AUTO_CLAIM_EXCLUDED_KINDS = Object.freeze(["epic", "evolution"]);
 
 /**
  * May an automatic candidate read offer this card?
@@ -131,8 +131,8 @@ export function holderLabel(holder, describeHolder) {
 }
 
 /**
- * The designed, unowned container state: an epic in `in_progress` with nobody
- * holding it. `commands/rollup.mjs#startContainer` moves a container there when
+ * The designed, unowned container state: a container in `in_progress` with
+ * nobody holding it. `commands/rollup.mjs#startContainer` moves a container there when
  * a child enters the work — it is a **system** move, not a claim, so
  * `claimed_by` stays NULL.
  *
@@ -147,7 +147,7 @@ export function holderLabel(holder, describeHolder) {
  */
 export function isUnownedContainer(task) {
   return (
-    task?.kind === TASK_KIND.EPIC &&
+    isContainerKind(task?.kind) &&
     task.status === STATUS.IN_PROGRESS &&
     (task.claimedBy === null || task.claimedBy === undefined || task.claimedBy === "")
   );
@@ -176,16 +176,17 @@ export function decideClaim(task, options) {
     describeHolder = undefined,
   } = options;
 
-  // An epic is a grouping card and is never claimable, **in any status**. The
-  // check comes before the `in_progress` branch on purpose: the container
-  // auto-start (`rollup.mjs#startContainer`) puts an epic in `in_progress` with
-  // `claimed_by = NULL` by design, and the I2 corrupt report is about a *work*
-  // card that lost its holder — an unowned container is not that.
-  if (task.kind === TASK_KIND.EPIC) {
+  // A container (`epic` or `evolution`) is a grouping card and is never
+  // claimable, **in any status**. The check comes before the `in_progress`
+  // branch on purpose: the container auto-start (`rollup.mjs#startContainer`)
+  // puts a container in `in_progress` with `claimed_by = NULL` by design, and
+  // the I2 corrupt report is about a *work* card that lost its holder — an
+  // unowned container is not that.
+  if (isContainerKind(task.kind)) {
     return {
       action: CLAIM_ACTIONS.INVALID,
       code: "not_claimable",
-      reason: "an epic is a grouping card and cannot be claimed",
+      reason: `a ${task.kind} is a grouping card and cannot be claimed`,
     };
   }
 

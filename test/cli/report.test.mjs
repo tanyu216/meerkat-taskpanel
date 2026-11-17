@@ -290,6 +290,47 @@ describe("cli/report template", () => {
     });
   });
 
+  it("builds an evolution template from its increment and its frozen criteria", async () => {
+    await withCli(async ({ run }) => {
+      run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
+      const evolution = dataOf(
+        run([
+          "issue", "create", "--project", "demo", "--title", "Reach the goal",
+          "--kind", "evolution", "--aim", "the goal is reached",
+          "--criterion", "criterion one", "--criterion", "criterion two", "--json",
+        ]),
+      ).task;
+      const child = dataOf(
+        run(["issue", "create", "--project", "demo", "--title", "Increment", "--allow-dup", "--json"]),
+      ).task;
+      run([
+        "relation", "add", evolution.identifier,
+        "--type", "parent", "--target", child.identifier, "--json",
+      ]);
+
+      const data = dataOf(
+        run(["report", "template", evolution.identifier, "--commit", "dcd7d15", "--json"]),
+      );
+      assert.equal(data.acceptance_source, "children and criteria (rollup)");
+      const childLines = data.report.acceptance.filter((item) => typeof item.ref === "string");
+      const criterionLines = data.report.acceptance.filter((item) => item.ref === undefined);
+      assert.deepEqual(
+        childLines.map((item) => item.ref),
+        [child.identifier],
+        "the increment's children are lines the rollup must answer",
+      );
+      assert.deepEqual(
+        criterionLines.map((item) => item.text),
+        ["criterion one", "criterion two"],
+        "every frozen criterion is a line, and none carries a ref",
+      );
+      for (const line of criterionLines) {
+        assert.equal(line.status, "not_met", "an untouched template never claims a criterion is met");
+        assert.match(line.note, /TODO/);
+      }
+    });
+  });
+
   it("pre-fills the explicit no-evidence marker for a waived done child", async () => {
     await withCli(async ({ run }) => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);

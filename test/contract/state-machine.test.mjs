@@ -111,11 +111,12 @@ function boardWith(db, from, to, suffix = "", kind = "task", mode = "off", revie
       acceptance_mode: mode,
     });
   }
-  // 0033 — an epic's delivery row is a rollup, and its `done` row needs one for
-  // the current round. The matrix tests the *transition* (the trigger only asks
-  // that the row exists, not that it covers the children — the command layer
-  // owns coverage), so an empty rollup is the right fixture here.
-  const needsEpicRollup = kind === "epic" && (to === "in_review" || to === "done");
+  // 0033 / ADR 0027 — a container's delivery row is a rollup, and its `done`
+  // row needs one for the current round. The matrix tests the *transition* (the
+  // trigger only asks that the row exists, not that it covers the children —
+  // the command layer owns coverage), so an empty rollup is the right fixture.
+  const needsContainerRollup =
+    (kind === "epic" || kind === "evolution") && (to === "in_review" || to === "done");
   // ADR 0027 — an evolution always carries a non-empty acceptance baseline (its
   // criteria), so the `off` direct done edge owes a current-round report under
   // `tr_deliver_gate_done` — unlike a bare task, whose `'[]'` baseline the
@@ -124,9 +125,9 @@ function boardWith(db, from, to, suffix = "", kind = "task", mode = "off", revie
     kind === "evolution" && from === "in_progress" && to === "done" && mode === "off";
   if (
     canTransition(from, to, kind, mode, reviewCard) &&
-    (to === "in_review" || needsEpicRollup || needsEvolutionReport)
+    (to === "in_review" || needsContainerRollup || needsEvolutionReport)
   ) {
-    insertReport(db, { task_id: id, round: 1, is_rollup: needsEpicRollup ? 1 : 0 });
+    insertReport(db, { task_id: id, round: 1, is_rollup: needsContainerRollup ? 1 : 0 });
   }
   // 0038/0002 — a reviewed card reaching done owes a current-round review. The
   // trigger is coarse (the row must exist and have reached the reviewer); the
@@ -766,11 +767,13 @@ describe("contract/state-machine — the execution claim follows the work cycle"
               // every other status seeds the claim the move must carry.
               ...(from === "backlog" ? {} : { claimed_by: "linus", claimed_at: TS, heartbeat_at: TS }),
             });
-            // 0033 — the epic rows that need a delivery row: entering review, and
-            // the legal done edge (which reads the current round's rollup).
-            const epicRollup = kind === "epic" && (to === "in_review" || to === "done");
-            if (to === "in_review" || epicRollup) {
-              insertReport(db, { task_id: id, round: 1, is_rollup: epicRollup ? 1 : 0 });
+            // 0033 / ADR 0027 — the container rows that need a delivery row:
+            // entering review, and the legal done edge (which reads the current
+            // round's rollup). Both container kinds share the rule.
+            const containerRollup =
+              (kind === "epic" || kind === "evolution") && (to === "in_review" || to === "done");
+            if (to === "in_review" || containerRollup) {
+              insertReport(db, { task_id: id, round: 1, is_rollup: containerRollup ? 1 : 0 });
             }
 
             try {
@@ -804,7 +807,7 @@ describe("contract/state-machine — the execution claim follows the work cycle"
       // a `VERSION_CONFLICT`/`CLAIM_LOST`/`VALIDATION_FAILED` here would mean
       // this walk measured something other than the release.
       for (const entry of refused) {
-        assert.match(entry, /: (REPORT_REQUIRED|INVALID_TRANSITION|TERMINAL_STATE)$/, entry);
+        assert.match(entry, /: (REPORT_REQUIRED|ROLLUP_REQUIRED|INVALID_TRANSITION|TERMINAL_STATE)$/, entry);
       }
     });
   });

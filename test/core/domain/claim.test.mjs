@@ -150,12 +150,14 @@ describe("domain/claim — decide", () => {
     }
   });
 
-  it("withholds only the epic from the poll's read (0038 retired deploy)", () => {
-    // The claim gate refuses an epic outright (above); the candidate read also
-    // withholds it. `deploy` is no longer a kind at all — a card that needs an
-    // independent gate says `acceptance_mode: auto` instead.
-    assert.deepEqual(AUTO_CLAIM_EXCLUDED_KINDS, ["epic"]);
+  it("withholds every container from the poll's read (0038 retired deploy)", () => {
+    // The claim gate refuses a container outright (above); the candidate read
+    // also withholds it. `deploy` is no longer a kind at all — a card that needs
+    // an independent gate says `acceptance_mode: auto` instead. ADR 0027 adds
+    // `evolution` to the same rule.
+    assert.deepEqual(AUTO_CLAIM_EXCLUDED_KINDS, ["epic", "evolution"]);
     assert.equal(isAutoClaimableKind("epic"), false);
+    assert.equal(isAutoClaimableKind("evolution"), false);
     assert.equal(isAutoClaimableKind("task"), true);
   });
 
