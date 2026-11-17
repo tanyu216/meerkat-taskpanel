@@ -1371,7 +1371,10 @@ describe("taskctl doctor — looping cards", () => {
         // A terminal card and a superseded round are history, not attention.
         { id: "id-721", identifier: "T-721", title: "Canceled", status: "canceled", delivery_round: 1 },
         { id: "id-722", identifier: "T-722", title: "Old round", status: "in_review", delivery_round: 2 },
-        // The exception: a done card whose lane never merged is the hold.
+        // A landing conflict keeps driving its lane; the doctor shows it here.
+        { id: "id-724", identifier: "T-724", title: "Landing conflict", status: "in_review", delivery_round: 1 },
+        // A done card whose lane never merged is the `unlanded` section's fact,
+        // not a `landing_blocked` row: the patrol drops the stale record.
         { id: "id-723", identifier: "T-723", title: "Done but unlanded", status: "done", delivery_round: 1 },
       ],
     });
@@ -1409,6 +1412,18 @@ describe("taskctl doctor — looping cards", () => {
           first_at: at(60 * MIN),
           last_at: at(5 * MIN),
         },
+        "T-724": {
+          identifier: "T-724",
+          round: 1,
+          kind: "conflict",
+          code: "WORKSPACE_MERGE_CONFLICT",
+          project_dir: "/repo",
+          dirty: [],
+          conflicts: ["web/src/components/system/AuditLogPanel.vue"],
+          count: 2,
+          first_at: at(60 * MIN),
+          last_at: at(5 * MIN),
+        },
         "T-723": {
           identifier: "T-723",
           round: 1,
@@ -1431,9 +1446,13 @@ describe("taskctl doctor — looping cards", () => {
       report.landing_blocked.cards.map((card) => [card.ref, card.code, card.project_dir]),
       [
         ["T-720", "WORKSPACE_TARGET_DIRTY", "/repo"],
-        ["T-723", "WORKSPACE_UNLANDED", "/repo"],
+        ["T-724", "WORKSPACE_MERGE_CONFLICT", "/repo"],
       ],
-      "a live card on its own round, plus the done-but-unlanded card; the terminal dirty and superseded round are dropped",
+      "a live dirty card and a landing conflict; the terminal dirty, the superseded round and the unlanded record (the `unlanded` section's fact) are dropped",
+    );
+    assert.deepEqual(
+      report.landing_blocked.cards[1].conflicts,
+      ["web/src/components/system/AuditLogPanel.vue"],
     );
     const row = report.landing_blocked.cards[0];
     assert.deepEqual(row.dirty, [" M src/a.mjs"]);
@@ -1455,6 +1474,8 @@ describe("taskctl doctor — looping cards", () => {
     assert.equal(exit, 0);
     assert.match(out, /T-720\s+WORKSPACE_TARGET_DIRTY\s+\/repo/);
     assert.match(out, /src\/a\.mjs/);
+    assert.match(out, /T-724\s+WORKSPACE_MERGE_CONFLICT\s+\/repo/);
+    assert.match(out, /AuditLogPanel\.vue/);
   });
 
   it("treats a corrupt landing-hold ledger as an error but keeps reporting", () => {

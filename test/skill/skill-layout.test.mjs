@@ -233,9 +233,14 @@ describe("board skill: the scenario layout", () => {
     // cap is raised once more to 241 KB for the union. Raised 241 -> 242 KB
     // after TP-0242 (dev) documented `acceptance_ready` on the wire and CLI
     // pages: the evolution lane was 240,879 B and the merge union is 241,411 B,
-    // 411 B over, so the cap follows the measured union. The cap still bounds
+    // 411 B over, so the cap follows the measured union. Raised 242 -> 245 KB
+    // for TP-0231 (the evolution evaluation gate): the new
+    // `--criterion-command` surface and the `reject_evolution` action must be
+    // named in the pages an agent reads — the CLI synopsis and per-command row,
+    // the action inventory, the lifecycle workflow and the review protocol.
+    // The measured tree is 244,054 B; the cap follows it. The cap still bounds
     // growth; it is not a target.
-    assert.ok(total <= 242_000, `the skill's markdown totals ${total} B (≤ 242 KB)`);
+    assert.ok(total <= 245_000, `the skill's markdown totals ${total} B (≤ 245 KB)`);
   });
 
   it("keeps the scenario pages self-contained for their operation", () => {

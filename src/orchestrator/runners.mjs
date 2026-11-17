@@ -1089,6 +1089,28 @@ export async function runWorkflowTick(deps) {
           break;
         }
 
+        // ADR 0027 §6.2 — the evolution REJECT. Same reopen as a task, but the
+        // must-fix list is **not** appended: the frozen criteria are the
+        // evolution's permanent baseline, and a round's findings belong in the
+        // replan's `meta.round_digest` (TP-0232), not in it. The action carries
+        // `must_fix` for that consumer.
+        case "reject_evolution": {
+          const body = `VERDICT: REJECT (review ${action.review_ref}, round ${action.round}).\n\n${
+            action.findings === "" ? "(the reviewer recorded no findings)" : action.findings
+          }`;
+          if (action.held !== true) {
+            await step(setMeta, "setMeta", action.original_ref, rejectionMeta(action));
+            await step(comment, "comment", action.original_ref, { kind: "change", body });
+          }
+          await step(move, "move", action.original_ref, "in_progress");
+          await step(move, "move", action.original_ref, "todo");
+          await closeReviewCard(
+            action,
+            `Loop closed this review card after sending ${action.original_ref} back for a new increment.`,
+          );
+          break;
+        }
+
         case "reject_task_finish":
           await appendMustFix(action);
           await step(move, "move", action.original_ref, "todo");
@@ -1550,6 +1572,7 @@ function describeWorkflowAction(action) {
       return `record the APPROVE on ${action.original_ref} (round ${action.round}) and close ${action.review_ref}`;
     case "reject_task":
     case "reject_epic":
+    case "reject_evolution":
       return `${action.type} ${action.original_ref} (round ${action.round})`;
     case "reject_task_finish":
       return `finish the rework move for ${action.original_ref}`;

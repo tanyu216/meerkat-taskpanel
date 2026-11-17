@@ -130,12 +130,16 @@ const STATUS_RANK = Object.freeze({
  * Merge duplicate report items by key, keeping the worst status and the first
  * non-empty text/note.
  *
+ * This is the one reader for a report that repeats a criterion: the coverage
+ * arithmetic and the evolution verdict gate both take their answer from it, so
+ * the gate cannot depend on which duplicate line came first.
+ *
  * `raw` keeps the first spelling the writer used, before NFKC/whitespace
  * normalisation; it is diagnostic only (the "which key did you actually write"
  * half of a typo hint) and never a match key.
- * @param {object[]} reportItems
+ * @param {unknown[]} reportItems
  */
-function mergeReportItems(reportItems) {
+export function mergeReportItems(reportItems) {
   const byKey = new Map();
   for (const item of Array.isArray(reportItems) ? reportItems : []) {
     if (item === null || typeof item !== "object") continue;

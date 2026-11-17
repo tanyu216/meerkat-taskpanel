@@ -96,6 +96,11 @@ export const EXTRA = {
     "error.acceptanceForbidden": "%s cannot be closed by you under this card's acceptance mode.",
     "error.reviewPending": "%s still has an open review for this delivery round — finish or cancel it first.",
     "error.childrenOpen": "%s still has an unfinished child card — finish or cancel it first.",
+    // ADR 0027 §6.1 — the evolution APPROVE gate. The two shaped failures have
+    // their own sentences; this one is the generic "not every criterion is met".
+    "error.acceptanceIncomplete": "The current-round report does not satisfy every frozen acceptance criterion.",
+    "error.evolutionCriterionNa": "A frozen evolution criterion cannot be answered not_applicable — prove it, or reject the round.",
+    "error.evolutionEvaluationMissing": "A command-evaluated evolution criterion has no successful run recorded — run it and record its exit code.",
     // T-20261014-212017-4 — the sentences the drawer's four new edit surfaces
     // need. Each names a refusal the reader can act on: a status that the state
     // machine will not take, a dependency that would close a loop, a file the
@@ -324,6 +329,9 @@ export const EXTRA = {
     "error.acceptanceForbidden": "按这张卡的验收模式，%s 不能由你关闭。",
     "error.reviewPending": "%s 本轮仍有一张未解决的审核卡 —— 请先完成或取消它。",
     "error.childrenOpen": "%s 仍有未完成的子任务卡 —— 请先完成或取消它。",
+    "error.acceptanceIncomplete": "本轮报告未能满足全部冻结的验收判据。",
+    "error.evolutionCriterionNa": "冻结的演化判据不能用“不适用”作答 —— 请给出证据，或驳回本轮。",
+    "error.evolutionEvaluationMissing": "以命令评估的演化判据缺少成功运行记录 —— 请执行该命令并记录退出码。",
     "error.relationCycle": "该依赖会形成环 —— 卡片不能等待自己。",
     // 同上：`RELATION_CYCLE` 的第三种形状（祖先/后代），与「环 / 自环」那句分开。
     "error.relationAncestor": "该依赖会把祖先与后代连起来 —— 同一条父链上的卡片不能互相依赖。",
