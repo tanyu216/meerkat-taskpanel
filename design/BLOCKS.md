@@ -3,12 +3,12 @@
 The structural contract of `index.html`. Selectors are **`data-*` semantic hooks**;
 Tailwind class names are never part of the contract, and no anchor is positional.
 
-Counts in the current build, measured in the live DOM: **7 columns · 18 cards ·
-18 detail templates** (`[data-slot]`: 18 description · 18 activity · 16 comments ·
-15 agent-session · 11 attachments · 9 relations) · **804 `data-i18n*` hooks** in the
-shipped document (514 `data-i18n`, 188 `data-i18n-arg` and 102 `aria-label` /
-`placeholder` / `title` variants) · **288 catalogue keys, `en` and `zh` in exact
-parity.**
+Counts in the current build, measured in the live DOM: **7 columns · 19 cards ·
+19 detail templates** (`[data-slot]`: 19 description · 19 activity · 17 comments ·
+15 agent-session · 11 attachments · 10 relations · 1 evolution) · **883 `data-i18n*`
+hooks** in the shipped document (566 `data-i18n`, 194 `data-i18n-arg` and 123
+`aria-label` / `placeholder` / `title` variants) · **343 catalogue keys, `en` and `zh`
+in exact parity.**
 
 **"35 blocks" means 35 *contract entries*, not 35 DOM blocks.** The DOM block
 inventory is **B01–B25** (25 entries; B20/B21 are retired and kept only as
@@ -291,16 +291,26 @@ project, so every row is filled at all times.
 | | |
 |---|---|
 | Root | `section#td-filters[data-filters]` |
-| Controls | `[data-filter-assignee]` (all/me/human/agent + a given name on demand, R13 — the removal path for the name is this control's own `all` row) · `[data-filter-priority]` (all/urgent/high/medium/low/none) · `[data-filter-status]` (all + the seven statuses, R11) · `[data-filter-label]` (all + 16 labels) — **all four are `dropdown` panels, R15 ②** |
+| Controls | `[data-filter-assignee]` (all/me/human/agent + a given name on demand, R13 — the removal path for the name is this control's own `all` row) · `[data-filter-priority]` (all/urgent/high/medium/low/none) · `[data-filter-status]` (all + the seven statuses, R11) · `[data-filter-kind]` (all/task/epic/evolution, TP-0234) · `[data-filter-label]` (all + 16 labels) — **all five are `dropdown` panels, R15 ②** |
 | Assignee selector | `[data-filter-assignee]` on a `<details class="dropdown" data-dismiss-on-outside>`; the chosen value lives on `data-filter-assignee-value`, the trigger states it via `[data-filter-assignee-text]`, and the menu holds `[data-assignee-filter-option]` × 4 (all/me/human/agent) plus at most one given name (R13), `aria-current` on the chosen one. TP-0074 adds `[data-filter-assignee-search]` as the menu's first row: a typed query ranks the actor roster into further rows, while the four fixed rows stay pinned and unfiltered; a given name's copy is `Assignee: <name>` |
 | Priority selector | `[data-filter-priority]` on its own `<details class="dropdown" data-dismiss-on-outside>`; the chosen value lives on `data-filter-priority-value`, the trigger states it via `[data-filter-priority-text]`, and the menu holds `[data-filter-priority-option]` × 6 (all + the five priorities), each with `data-priority-value` and `data-priority` (the dot's own binding), `aria-current` on the chosen one |
 | Label selector | `[data-filter-label]` on a `<details class="dropdown" data-dismiss-on-outside>`; the chosen value lives on `data-filter-label-value`, the trigger states it via `[data-filter-label-summary]`, and the menu holds `[data-filter-label-option]` × 17, each with `data-label-value` and `aria-current` on the chosen one. TP-0074 adds `[data-filter-label-search]` as the menu's first row: a typed query ranks the existing labels, `All` stays pinned, and there is **no** `· new` row — this control filters, it never manages |
 | Status selector | `[data-filter-status]` on its own `<details class="dropdown" data-dismiss-on-outside>`; the chosen set lives on `data-filter-status-value` (`all`, or a comma-joined subset of the seven keys), the trigger states it via `[data-filter-status-summary]` → `[data-filter-status-text]`, and the menu holds `[data-filter-status-option]` × 8, each with `data-status-value` and its own `aria-pressed` (R11) |
+| Kind selector | `[data-filter-kind]` on a `<details class="dropdown" data-dismiss-on-outside>` (TP-0234); the chosen value lives on `data-filter-kind-value` (`all` / `task` / `epic` / `evolution`), the trigger states it via `[data-filter-kind-text]`, and the menu holds `[data-filter-kind-option]` × 4, each with `data-kind-value` and its own `aria-pressed`. Single-select: a card has one kind, and `all` is the unfiltered resting value |
 | Actions | `[data-filter-clear]` · `[data-filter-count]` (`aria-live="polite"`) |
 
-**The bar's order is the fields' order: Assignee · Priority · Status · Label · Clear ·
-count.** Status sits immediately after Priority because the two are the card's own
-first-class scalars; Label is the list-valued one and follows (R11).
+**The bar's order is the fields' order: Assignee · Priority · Status · Kind · Label ·
+Clear · count.** Status sits immediately after Priority because the two are the card's own
+first-class scalars; Kind follows them as the third scalar (what the card *is*, TP-0234);
+Label is the list-valued one and follows (R11).
+
+**TP-0234 — Kind is the board's other axis.** `kind` says what a card *is*
+(`task | epic | evolution`), while the columns say where it is; the filter therefore
+narrows by identity without touching the status axis. `task` is the default word and is a
+real row, so `all` and `task` are not the same value. Review cards are deliberately
+**not** a Kind row: ADR 0014 hides them behind the bar's own review switch, and a second
+control must not become a second way to un-hide them. A card that predates the
+`data-kind` attribute is read as `task`, so the filter never makes older markup vanish.
 
 **Implementation supplement — the review switch (ADR 0014).** 〔原型无 review 卡；
 这是记录在案的扩展〕 `[data-filter-reviews]` → `[data-filter-reviews-switch]` is an
@@ -541,13 +551,13 @@ so it reads that column's **share of the board** — the shape of the work befor
 read. `refreshColumns()` is the only writer, and it never emits `max="0"`, since a progress
 element with a zero maximum is a dividing error.
 
-## B07 · Card — 18 instances
+## B07 · Card — 19 instances
 
 | | |
 |---|---|
-| Root | `article.td-card[data-card]`, `draggable="true"` |
-| Scalars | `data-identifier` `data-id` `data-status` `data-priority` `data-project` `data-assignee` (role handle) `data-assignee-kind` (`human\|agent`) `data-reporter` `data-labels` `data-version` `data-comments` `data-attachments` `data-relations-parent` `data-relations-blocks` `data-relations-related` `data-done` `data-canceled` |
-| Parts | `[data-card-stripe]` · `[data-card-identifier]` · `[data-card-title]` (a real `<button>`) · `[data-card-labels]` → `[data-label]` · `[data-card-priority]` · `[data-card-assignee]` (monogram avatar) · `[data-card-agent-badge]` (`data-agent-platform`) · `[data-card-agent-role]` · `[data-card-comment-count]` · `[data-card-attachment-count]` · `[data-card-relations]` → `[data-relation-parent \| blocks \| related]` · `[data-card-menu]` |
+| Root | `article.td-card[data-card]`, `draggable="true"` on every task card (an evolution card is a container: never draggable, never claimable) |
+| Scalars | `data-kind` (`task \| epic \| evolution`; absent reads `task`, TP-0234) `data-identifier` `data-id` `data-status` `data-priority` `data-project` `data-assignee` (role handle) `data-assignee-kind` (`human\|agent`) `data-reporter` `data-labels` `data-version` `data-comments` `data-attachments` `data-relations-parent` `data-relations-blocks` `data-relations-related` `data-done` `data-canceled` |
+| Parts | `[data-card-stripe]` · `[data-card-identifier]` · `[data-card-title]` (a real `<button>`) · `[data-card-labels]` → `[data-label]` · `[data-card-priority]` · `[data-card-assignee]` (monogram avatar) · `[data-card-agent-badge]` (`data-agent-platform`) · `[data-card-agent-role]` · `[data-card-comment-count]` · `[data-card-attachment-count]` · `[data-card-relations]` → `[data-relation-parent \| blocks \| related]` · `[data-card-menu]` · **kind** `[data-kind]` → `.td-kind-glyph` + `[data-i18n="kind.evolution"]` · **evolution progress** `[data-evo-summary]` (`data-evo-round` `data-evo-max-rounds` `data-evo-met` `data-evo-total` `data-evo-slice` `data-evo-increment`) → `[data-evo-meter]` (a `<progress>`) + `[data-evo-metrics]` |
 | Identity slot | human card → monogram avatar visible, badge and role empty+hidden. Agent card → avatar hidden but still carrying the monogram, `[data-card-agent-badge]` **and** `[data-card-agent-role]` visible, so every card states both the platform and the role name. |
 | States | default · `:hover` · `:focus-within` · `aria-selected="true"` · `data-dragging="true"` · `data-done="true"` · `data-canceled="true"` |
 
@@ -564,6 +574,19 @@ the create dialog's Parent/Depends rows and chips take from the one function
 head (see **B09**) explicitly does **not** touch B07: the static markup's own abbreviated
 text, the generated card's `identifierText()` call, the `title` and the `.td-id` cap all
 stay as R8 fixed them. `[data-card-identifier]` must never carry `.td-id-full`.
+
+**TP-0234 — kind is stated, and `task` is not.** Every root carries `data-kind`; `task`
+is the default word and draws no chip, because a badge on every card would spend the
+card's first line saying nothing. A non-task kind draws `.td-kind` (`badge badge-sm
+td-chip`): a 12px glyph plus the kind's word, so the marker is never colour-only. The
+evolution card is the fourth kind and the one container that appears on the board: it is
+not draggable (its status follows its current increment's children), its scalars ride a
+descendant `[data-evo-summary]` rather than the root, and that summary's meter is the
+criteria ratio (`value = met`, `max = total`) with `[data-evo-metrics]` restating
+"`<met>` of `<total>` criteria · Round `<round>` of `<max>`". The numbers live on the
+summary's attributes so one writer (`renderEvolutionCopy`) re-words them on a language
+switch. Progress reads only existing authority (`delivery_round`, `slice_rounds`,
+`max_rounds`, the increment's child count) — no epoch counter is invented.
 
 ## B08 · List view
 
@@ -642,12 +665,28 @@ the distinction.
 |---|---|
 | Root | `aside[data-detail-drawer][data-state="closed\|open\|closing"]` (`role="dialog"`, `aria-modal="true"`) |
 | Scrim | `[data-detail-overlay][data-state]` |
-| Head | `[data-detail-identifier]` (**R12**: the whole id, carrying `.td-id-full`) · `[data-detail-title]` · `[data-detail-status-chip]` → `[data-detail-status-chip-label]` · **kind** `[data-detail-kind]` (`data-kind="epic\|task\|review"`) → `[data-detail-kind-label]` · `[data-detail-close]`. Since TP-0075 the tab strip also lives here, directly under the title (see the supplement below) |
+| Head | `[data-detail-identifier]` (**R12**: the whole id, carrying `.td-id-full`) · `[data-detail-title]` · `[data-detail-status-chip]` → `[data-detail-status-chip-label]` · **kind** `[data-detail-kind]` (`data-kind="task\|epic\|review\|evolution"`, TP-0234; hidden when `task`) → `[data-detail-kind-label]` · `[data-detail-close]`. Since TP-0075 the tab strip also lives here, directly under the title (see the supplement below) |
 | Save state (R10) | `[data-detail-save][data-save-state="idle \| saving \| saved \| error"]` (attribute carrier, `hidden`, no copy of its own) · `[data-detail-save-error][role="alert"]` (its only visible half) |
 | Properties | `[data-detail-props]` → status `[data-detail-status]` / `[data-detail-status-label]` · priority `[data-detail-priority]` / `[data-detail-priority-label]` · assignee `[data-detail-assignee]` / `[data-detail-assignee-avatar]` / `[data-detail-assignee-label]` (**an input while the card is `backlog`/`todo`, else a disabled box**, see B22 and the round-2 supplement) / `[data-detail-assignee-platform]` (platform badge, hidden for the human owner) · **reporter** `[data-detail-reporter]` / `[data-detail-reporter-avatar]` / `[data-detail-reporter-label]` (**read-only name + avatar since TP-0075 round 2** — see the supplement) · project `[data-detail-project]` / `[data-detail-project-label]` · **acceptance** `[data-detail-acceptance-mode]` (`data-acceptance-mode="off\|auto\|human"`, read-only — 0038: the card's acceptance mode, set at creation and changed only through the audited `--acceptance-mode` override) · **labels** `[data-detail-labels]` (editable label combo — see B25). The internal id (`[data-detail-id]` / `[data-detail-id-copy]`) and `[data-detail-version]` rows were **removed** by TP-0075; the head's human identifier is the identity |
 | Tabs | `[data-detail-tabs][role="tablist"]` → `[data-detail-tab]` ×7 (`details` · `relations` · `activity` · `reports` · `acceptance` · `leftovers` · `sessions`) → `[data-detail-panel]` ×7. **Since TP-0075 the strip sits inside `.td-drawer-head`, directly under `[data-detail-title]`** (`design/BLOCKS.md` §B09 supplement). Details holds Properties / Description / Attachments; **Relations (implementation-only, see the supplement) holds Parent / Children / Depends on / Related**; Activity holds Comments + Activity; Sessions holds the Agent-session trail; Reports / Acceptance / Leftovers read `task_reports`. `sessions` is hidden when the card has no session rows; the other six are always present |
-| Body | `[data-detail-description]` (rendered GFM) · `[data-detail-relations]` → four `[data-rel-group]` containers (`parent` · `children` · `depends` · `related`; TP-0075), each card row carrying `-value` (identifier) / `-title`; the Related group keeps `[data-relation-link]` · `[data-detail-agent-session]` → `[data-detail-agent-session-body]` → `[data-agent-session]` (**inside the Sessions panel**) · `[data-detail-attachments]` · `[data-detail-comments]` · `[data-comment-form]` → `[data-comment-input]`, `[data-comment-submit]` · `[data-detail-activity]` |
-| Source | `template[data-detail-for="TD-…"]` holds one `[data-slot="description \| relations \| agent-session \| attachments \| comments \| activity"]` per card, wrapped by `[data-detail-templates]` |
+| Body | `[data-detail-description]` (rendered GFM) · `[data-detail-relations]` → four `[data-rel-group]` containers (`parent` · `children` · `depends` · `related`; TP-0075), each card row carrying `-value` (identifier) / `-title`; the Related group keeps `[data-relation-link]` · `[data-detail-agent-session]` → `[data-detail-agent-session-body]` → `[data-agent-session]` (**inside the Sessions panel**) · `[data-detail-attachments]` · `[data-detail-comments]` · `[data-comment-form]` → `[data-comment-input]`, `[data-comment-submit]` · `[data-detail-activity]` · **evolution** `[data-detail-evolution]` → `[data-detail-evolution-body]` (TP-0234; hidden for every card without an evolution slot) |
+| Source | `template[data-detail-for="TD-…"]` holds one `[data-slot="description \| relations \| agent-session \| attachments \| comments \| activity \| evolution"]` per card, wrapped by `[data-detail-templates]` |
+
+**TP-0234 — the evolution brief is a Details section, not a seventh tab.** An
+evolution card's drawer adds one `[data-detail-evolution]` section after Properties
+and before Description: the frozen **Aim**, **Progress** (`[data-evo-criteria-met]` /
+`[data-evo-round]` / `[data-evo-meter]` / `[data-evo-slice]` /
+`[data-evo-increment]`), the **criteria ledger** (`[data-evo-criterion]` rows with
+`data-evo-status="met|partial|not_met|pending"`, the evaluation word and
+`[data-evo-round-note]`), the **Budget** (`[data-evo-max]`, `[data-evo-frozen]`) and a
+`<details class="td-evo-history">` holding `[data-evo-history]` and the earlier
+increment's `[data-relation-link]` rows. The brief is card data, so it rides the card's
+own `[data-slot="evolution"]` and the section hides whole when the slot is absent — an
+empty section would be a lie about an ordinary task. The head chip states non-task kinds
+(`epic`, `review`, `evolution`) and hides for `task`. A container (`evolution`, `epic`) is
+never claimable, so its Assignee label **and** value both carry
+`[data-detail-assignee-row]` and leave together; the property grid is a flat two-column
+grid and a half-row would strand its label.
 
 **Implementation width.** The shipped drawer opens at **580px** — a deliberate
 product override of the prototype's 520px `--shell-drawer` (the first override
@@ -903,18 +942,28 @@ where the stamp is `[data-activity-at]` — 实测全文档 `[data-activity-row]
 **只在 `[data-activity-row]` / `[data-activity-actor]` 这两枚属性上同名**；抽屉族的
 `[data-activity-ts]` 与 B26 的 `[data-activity-at]` 不同名，不冲突。
 
-## B10 · Create-task composer — one description
+## B10 · Create surface — one switch, two panels
 
-`dialog[data-create-task]` → `.td-modal-box.td-intake-box` → `form[data-create-task-form]`.
-One field and one project:
+`dialog[data-create-task]` → `.td-modal-box.td-intake-box` → `form[data-create-task-form]`
+with `data-create-kind="task|evolution"`. Task (the default) is one description and one
+project; evolution is the one structured composer:
 
 | Field | Hook |
 |---|---|
-| The description | `[data-create-task-text]` — a `.td-textarea`, 8rem floor, labelled "Describe the work" |
-| Three examples | `[data-create-task-example]` × 3 (`data-example-kind="simple|medium|complex"`) — a press **fills** the box |
+| The kind switch | `[data-create-kind-option]` × 2 (`data-create-kind-option="task|evolution"`), `aria-pressed` on each; the form's `data-create-kind` is the state every other hook follows |
+| The description (task) | `[data-create-task-text]` — a `.td-textarea`, 8rem floor, labelled "Describe the work" |
+| Three examples (task) | `[data-create-task-example]` × 3 (`data-example-kind="simple|medium|complex"`) — a press **fills** the box |
+| Aim (evolution) | `[data-create-evo-aim]` — one sentence the evaluator holds the work to |
+| Criteria (evolution) | `[data-create-evo-criteria]` → `[data-create-evo-criterion]` rows; each row `[data-create-evo-criterion-text]` · `[data-create-evo-criterion-eval]` (`review|command`) · `[data-create-evo-criterion-command]` (revealed only by `command`) · `[data-create-evo-criterion-remove]`; `[data-create-evo-add]` adds a row, ceiling 20 |
+| Rounds (evolution) | `[data-create-evo-slice]` (1–12) · `[data-create-evo-max]` (1–64) |
 | The project | `[data-create-task-project]` — the request's project; the default is the working one |
 | Hint | `[data-create-task-hint]` — says the supervisor hands this to the director, which files the cards |
-| Submit | `[data-create-task-submit]` — disabled until the box holds text and a project is chosen |
+| Submit | `[data-create-task-submit]` — disabled until the box holds text and a project is chosen; on the evolution panel its word and the dialog title follow the kind |
+
+The two panels are `[data-create-panel="task"]` and `[data-create-panel="evolution"]`,
+mutually exclusive through `hidden`. The title (`[data-create-task-title]`) and the submit
+label are restated by `writeCreateKind`, because `translateTree` re-words both from the
+task keys on a language switch.
 
 > **R18 — the routing left this surface.** The dialog used to carry the eight routing fields
 > (priority, assignee, project, status, reporter, labels, parent, depends-on) plus the
@@ -922,6 +971,17 @@ One field and one project:
 > decides the cards' fields. Priority, status, assignee, labels, description and prerequisites
 > stay editable in the **drawer** (B09/B22/B23/B25), so a human can still correct a card once
 > it exists. The retired relation fields are B24.
+
+**TP-0234 — evolution is the one creation path that stays structured.** The task
+composer is a description because the director decides the card's fields; an evolution's
+aim and criteria are different in kind: they are the **frozen contract** every round is
+evaluated against, and no agent may edit them after the freeze (ADR 0027). So the
+evolution panel keeps Aim, one row per criterion with its evaluation form, the checkpoint
+cadence (1–12) and the safety cap (1–64), and states the freeze before the submit. The
+`command` evaluation and its command row are the forward half of P3 (TP-0231): the
+prototype designs the end state, and the implementation must not accept a command row
+before the service stores one. The receipt is `toast.evolutionCreated` — the human
+completed this creation, unlike the intake toast.
 
 **The panel is narrower than the old form.** `.td-modal-box.td-intake-box` is
 `min(640px, calc(100vw − 32px))`; the scrim keeps a 16px gutter per side. The two classes are

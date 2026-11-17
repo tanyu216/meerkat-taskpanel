@@ -3380,14 +3380,14 @@ const CONSISTENCY_ITEMS = [
 export const STALE_PROSE_COUNTS = Object.freeze([
   Object.freeze({
     claim: "252 `data-i18n*` hooks",
-    measured: 804,
-    detail: "514 `data-i18n` + 188 `-arg` + 82 `-aria-label` + 13 `-title` + 7 `-placeholder`",
+    measured: 883,
+    detail: "566 `data-i18n` + 194 `-arg` + 98 `-aria-label` + 13 `-title` + 12 `-placeholder`",
     verdict: "stale",
   }),
   Object.freeze({
     claim: "198 catalogue keys",
-    measured: 288,
-    detail: "en = 288 and zh = 288, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
+    measured: 343,
+    detail: "en = 343 and zh = 343, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
     verdict: "stale",
   }),
   Object.freeze({

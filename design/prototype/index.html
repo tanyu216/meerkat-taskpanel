@@ -90,6 +90,185 @@
       }
       .td-dv-panel { outline: none; }
       .td-dv-panel:focus-visible { outline: 2px solid var(--color-td-focus); outline-offset: 2px; }
+
+      /* ---- TP-0234 · evolution surfaces ----
+         Kind badge, the card's criteria meter, the drawer's brief/progress
+         ledger and the create panel's fields. These are page-local for the
+         design round: the implementation card owns their move into the shared
+         component sheet. Every value below is an existing token — the round
+         adds no custom property and no colour literal. */
+      .td-kind-glyph {
+        width: 12px;
+        height: 12px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .td-kind[data-kind="evolution"] {
+        color: var(--color-td-accent);
+        border-color: var(--color-td-accent);
+        background-color: var(--color-td-accent-soft);
+      }
+      .td-evo {
+        margin-top: 6px;
+      }
+      .td-evo-line {
+        display: grid;
+        gap: 4px;
+      }
+      .td-evo-meter {
+        width: 100%;
+        height: 4px;
+        border: 0;
+        border-radius: var(--r-full);
+        background-color: var(--color-td-active);
+        appearance: none;
+      }
+      .td-evo-meter::-webkit-progress-bar {
+        border-radius: var(--r-full);
+        background-color: var(--color-td-active);
+      }
+      .td-evo-meter::-webkit-progress-value {
+        border-radius: var(--r-full);
+        background-color: var(--color-td-accent);
+      }
+      .td-evo-meter::-moz-progress-bar {
+        border-radius: var(--r-full);
+        background-color: var(--color-td-accent);
+      }
+      .td-evo-metrics {
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--color-td-ink-3);
+      }
+      .td-evo-block {
+        margin-top: 12px;
+      }
+      .td-evo-block:first-child {
+        margin-top: 0;
+      }
+      .td-evo-label {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--color-td-ink-3);
+      }
+      .td-evo-aim {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.55;
+        color: var(--color-td-ink);
+      }
+      .td-evo-progress-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 5px;
+      }
+      .td-evo-strong {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-td-ink);
+      }
+      .td-evo-muted {
+        font-size: 11px;
+        color: var(--color-td-ink-3);
+      }
+      .td-evo-facts {
+        display: grid;
+        gap: 3px;
+        margin-top: 8px;
+      }
+      .td-evo-fact {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--color-td-ink-2);
+      }
+      .td-evo-criterion.td-dv-item {
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .td-evo-criterion .td-dv-text {
+        flex: 1 1 60%;
+      }
+      .td-evo-round-note {
+        margin-left: auto;
+        font-size: 11px;
+        color: var(--color-td-ink-3);
+      }
+      .td-dv-mark[data-acceptance-status="not_met"] {
+        color: var(--color-td-danger);
+        border-color: var(--color-td-danger);
+      }
+      .td-dv-mark[data-acceptance-status="pending"] {
+        color: var(--color-td-ink-4);
+        border-color: var(--color-td-line-strong);
+        border-style: dashed;
+      }
+      .td-evo-history {
+        margin-top: 12px;
+      }
+      .td-evo-history-summary {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--color-td-ink-2);
+        cursor: pointer;
+      }
+      .td-evo-history[open] .td-evo-history-summary {
+        margin-bottom: 6px;
+      }
+      .td-kind-tabs {
+        margin-bottom: 4px;
+      }
+      .td-evo-lead {
+        margin: 8px 0 0;
+        font-size: 12px;
+        line-height: 1.55;
+        color: var(--color-td-ink-3);
+      }
+      .td-evo-criteria {
+        display: grid;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .td-evo-form-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        align-items: center;
+        gap: 6px;
+      }
+      .td-evo-form-row .td-evo-command {
+        grid-column: 1 / -1;
+      }
+      .td-evo-add-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .td-evo-rounds {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .td-evo-freeze {
+        margin: 12px 0 0;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--color-td-warning);
+      }
     </style>
 
   </head>
@@ -333,7 +512,7 @@
             <button type="button" class="td-side-item" data-project="MeerkatTaskPanel" data-order-score="0.667" data-order-rank="2" aria-current="page" title="MeerkatTaskPanel">
               <span class="td-side-icon td-mono" aria-hidden="true">TD</span>
               <span class="td-side-name td-mono">MeerkatTaskPanel</span>
-              <span class="badge badge-sm td-count" data-project-count>12</span>
+              <span class="badge badge-sm td-count" data-project-count>13</span>
             </button>
             <button type="button" class="td-side-item" data-project="Site Refresh" data-order-score="0.467" data-order-rank="3" title="Site Refresh">
               <span class="td-side-icon td-mono" aria-hidden="true">SR</span>
@@ -713,6 +892,36 @@
             </ul>
           </details>
 
+          <!-- Kind selector — TP-0234. The board's other axis: what a card
+               *is*, not where it is. One row per creatable kind; `task` is the
+               default but is also a real choice, so `all` and `task` are not the
+               same value. Review cards are deliberately absent: ADR 0014 hides
+               them behind the bar's own switch, and a second control must not
+               become a second way to un-hide them. The control is the bar's one
+               dropdown family (R15), so it joins `data-dismiss-on-outside` with
+               no new rule of its own. -->
+          <details class="dropdown" data-filter-kind data-filter-kind-value="all" data-dismiss-on-outside>
+            <summary
+              class="btn btn-sm td-label-trigger"
+              role="button"
+              aria-haspopup="menu"
+              data-filter-kind-summary
+              data-i18n-aria-label="filters.kind"
+              aria-label="Kind"
+            >
+              <span data-filter-kind-text data-i18n="filters.kind.all">Kind: All</span>
+              <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M6 9.5 12 15.5 18 9.5" />
+              </svg>
+            </summary>
+            <ul class="dropdown-content menu td-label-menu">
+              <li><button type="button" data-filter-kind-option data-kind-value="all" aria-pressed="true" data-i18n="filters.kind.all">Kind: All</button></li>
+              <li><button type="button" data-filter-kind-option data-kind-value="task" aria-pressed="false" data-i18n="filters.kind.task">Kind: Task</button></li>
+              <li><button type="button" data-filter-kind-option data-kind-value="epic" aria-pressed="false" data-i18n="filters.kind.epic">Kind: Epic</button></li>
+              <li><button type="button" data-filter-kind-option data-kind-value="evolution" aria-pressed="false" data-i18n="filters.kind.evolution">Kind: Evolution</button></li>
+            </ul>
+          </details>
+
           <!-- Label selector — a daisyUI `dropdown` carrying a `menu`, one menu
                item per label, with the active choice echoed on the trigger. The
                chosen value lives on the element that owns the
@@ -761,7 +970,7 @@
           </details>
 
           <button type="button" class="btn btn-ghost btn-sm" data-filter-clear data-i18n="filters.clear">Clear</button>
-          <span class="td-filter-count" data-filter-count aria-live="polite" data-i18n="filters.count.initial">12 tasks</span>
+          <span class="td-filter-count" data-filter-count aria-live="polite" data-i18n="filters.count.initial">13 tasks</span>
         </section>
 
         <!-- R10 ① — the board view holds exactly one of two states, and
@@ -860,6 +1069,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="PROJ-0007"
                 data-id="td_01HQ8ZM4K2P7RQY"
@@ -942,6 +1152,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-129"
                 data-id="td_01HQ8ZM4K2Q1XTV"
@@ -1024,6 +1235,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-134"
                 data-id="td_01HQ9B3C8D5E7FGH"
@@ -1127,6 +1339,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-128"
                 data-id="td_01HQ8ZC4M2K7V9P"
@@ -1209,6 +1422,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-133"
                 data-id="td_01HQ9A2B7C4D6EFG"
@@ -1290,6 +1504,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-122"
                 data-id="td_01HQ6X0Z8A2B4CHK"
@@ -1380,7 +1595,7 @@
             <header class="td-col-head" data-column-header>
               <span class="status td-status-dot" data-column-dot aria-hidden="true"></span>
               <h2 class="td-col-name" data-column-name data-i18n="status.in_progress">In Progress</h2>
-              <span class="badge badge-sm td-count" data-column-count>2</span>
+              <span class="badge badge-sm td-count" data-column-count>3</span>
               <button type="button" class="td-iconbtn td-col-add" data-column-add data-i18n-aria-label="column.add" aria-label="Add task to In Progress" data-i18n-arg="status.in_progress">
                 <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" /></svg>
               </button>
@@ -1388,9 +1603,100 @@
             <!-- column occupancy — share of the fullest column (refreshColumns) -->
             <progress class="progress progress-xs td-col-progress" data-column-progress value="0" max="1" aria-hidden="true"></progress>
             <div class="td-col-body" data-column-body>
+              <!-- TP-0234 · the evolution card. A container kind: it is not
+                   claimable and not draggable — its status follows the current
+                   increment's children, never a hand move. Its scalars live on
+                   a descendant (`[data-evo-summary]`) so the card root keeps the
+                   same hook set as every task card (C01); `data-kind` is on
+                   every root, `task` being the default word. -->
               <article
                 class="td-card"
                 data-card
+                data-kind="evolution"
+                data-identifier="TD-135"
+                data-id="td_01HQ8ZM4K2P7RQZ"
+                data-status="in_progress"
+                data-priority="high"
+                data-project="MeerkatTaskPanel"
+                data-reporter="Terry"
+                data-labels="evolution,reliability"
+                data-version="v6"
+                data-comments="4"
+                data-attachments="1"
+                data-relations-parent="0"
+                data-relations-blocks="0"
+                data-relations-related="0"
+                data-done="false"
+                data-canceled="false"
+              >
+                <span class="td-card-stripe" data-card-stripe aria-hidden="true" title="In Progress"></span>
+                <div class="td-card-top">
+                  <span class="td-card-id td-id" data-card-identifier title="TD-135">TD-135</span>
+                  <span class="badge badge-sm td-chip td-kind" data-kind="evolution">
+                    <svg class="td-kind-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v4h-4" /></svg>
+                    <span data-i18n="kind.evolution">Evolution</span>
+                  </span>
+                  <button
+                    type="button"
+                    class="td-card-menu"
+                    data-card-menu
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                    aria-label="Move TD-135 to another column"
+                  >
+                    <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                      <circle cx="12" cy="5" r="1.4" fill="currentColor" stroke="none" />
+                      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+                      <circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none" />
+                    </svg>
+                  </button>
+                </div>
+                <button type="button" class="td-card-title" data-card-title>Keep the board responsive at 500 cards</button>
+                <!-- Progress, stated as two facts the card can prove: criteria
+                     met and the round in force. The numbers ride attributes so
+                     one writer (`renderEvolutionCopy`) can re-word them on a
+                     language switch; the meter's fill is the criteria ratio. -->
+                <div class="td-evo" data-evo-summary data-evo-round="2" data-evo-max-rounds="12" data-evo-met="2" data-evo-total="5" data-evo-slice="12" data-evo-increment="4">
+                  <div class="td-evo-line">
+                    <progress class="td-evo-meter" data-evo-meter value="2" max="5" aria-hidden="true"></progress>
+                    <span class="td-evo-metrics" data-evo-metrics>2 of 5 criteria · Round 2 of 12</span>
+                  </div>
+                </div>
+                <div class="td-card-labels" data-card-labels>
+                  <span class="badge badge-sm td-chip td-chip-label" data-label="evolution">evolution</span>
+                  <span class="badge badge-sm td-chip td-chip-label" data-label="reliability">reliability</span>
+                </div>
+                <div class="td-card-foot">
+                  <span class="td-pri" data-card-priority role="img" aria-label="Priority: High" title="Priority: High">
+                    <svg class="td-pri-glyph" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+                      <rect x="2.5" y="2.5" width="7" height="7" rx="1" />
+                      <line x1="2" y1="6" x2="10" y2="6" />
+                    </svg>
+                  </span>
+                  <span class="avatar" hidden><span class="td-avatar" data-card-assignee title=""></span></span>
+                  <span class="badge badge-xs td-agent-badge" data-card-agent-badge hidden></span>
+                  <div class="td-card-foot-right">
+                    <span class="td-meta" data-card-relations hidden>
+                      <span data-relation-parent hidden><span class="td-mono">0</span></span>
+                      <span data-relation-blocks hidden><span class="td-mono">0</span></span>
+                      <span data-relation-related hidden><span class="td-mono">0</span></span>
+                    </span>
+                    <span class="td-meta" data-card-attachment-count title="1 attachment">
+                      <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 11 12.3 20a5 5 0 0 1-7-7l9.2-9.2a3.3 3.3 0 1 1 4.7 4.7l-9.2 9.2a1.7 1.7 0 1 1-2.3-2.4l8.5-8.5" /></svg>
+                      <span class="td-mono">1</span>
+                    </span>
+                    <span class="td-meta" data-card-comment-count title="4 comments">
+                      <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a7.5 7.5 0 0 1-7.5 7.5H8l-4 2.5V12A7.5 7.5 0 0 1 11.5 4.5h1A7.5 7.5 0 0 1 20 12Z" /></svg>
+                      <span class="td-mono">4</span>
+                    </span>
+                  </div>
+                </div>
+              </article>
+
+              <article
+                class="td-card"
+                data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-125"
                 data-id="td_01HQ7Y1A9B3C5DHL"
@@ -1473,6 +1779,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-130"
                 data-id="td_01HQ8ZM4K2R8UWX"
@@ -1555,6 +1862,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-127"
                 data-id="td_01HQ7Y1A9B3C5DHM"
@@ -1658,6 +1966,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-124"
                 data-id="td_01HQ7Y1A9B3C5DGK"
@@ -1740,6 +2049,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-126"
                 data-id="td_01HQ7Y1A9B3C5DJM"
@@ -1820,6 +2130,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-121"
                 data-id="td_01HQ6X0Z8A2B4CGJ"
@@ -1922,6 +2233,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-123"
                 data-id="td_01HQ7Y1A9B3C5DIL"
@@ -2003,6 +2315,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-118"
                 data-id="td_01HQ6X0Z8A2B4CFH"
@@ -2106,6 +2419,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-117"
                 data-id="td_01HQ6X0Z8A2B4CGJ"
@@ -2188,6 +2502,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-119"
                 data-id="td_01HQ6X0Z8A2B4CIK"
@@ -2269,6 +2584,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-115"
                 data-id="td_01HQ5W9Y7Z1A3BEF"
@@ -2371,6 +2687,7 @@
               <article
                 class="td-card"
                 data-card
+                data-kind="task"
                 draggable="true"
                 data-identifier="TD-112"
                 data-id="td_01HQ5W9Y7Z1A3BFI"
@@ -3562,6 +3879,15 @@
             <span class="status td-status-dot" aria-hidden="true"></span>
             <span data-detail-status-chip-label data-i18n="status.todo">To Do</span>
           </span>
+          <!-- TP-0234 — what the card *is*, beside where it is. Task is the
+               default kind and stays unmarked: a chip on every card would
+               spend the head's width saying nothing. Every other kind carries
+               the word, because being a container (or a review) changes how
+               the card may be moved, claimed and read. -->
+          <span class="badge badge-sm td-chip td-kind" data-detail-kind data-kind="task" hidden>
+            <svg class="td-kind-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v4h-4" /></svg>
+            <span data-detail-kind-label data-i18n="kind.evolution">Evolution</span>
+          </span>
           <!-- T-20261014-212017-3 · the drawer's read-only badge. A terminal
                card (`done` / `canceled`) opens with every edit affordance
                disabled; the attribute and this badge are written together by
@@ -3666,10 +3992,14 @@
               </ul>
             </div>
 
-            <span class="td-prop-label" data-i18n="prop.assignee">Assignee</span>
+            <!-- TP-0234 — a container is never claimable, so its Assignee row
+                 is hidden rather than left as an empty control. Both the label
+                 and the value carry the row hook, because the property grid is
+                 a flat two-column grid and the pair must leave together. -->
+            <span class="td-prop-label" data-i18n="prop.assignee" data-detail-assignee-row>Assignee</span>
             <!-- Re-assignment happens here, so this is an assignee control too:
                  free text with the same fuzzy roster as the create dialog. -->
-            <div class="td-prop-value td-prop-combo" data-detail-assignee data-detail-save-field="assignee" data-assignee-kind="agent">
+            <div class="td-prop-value td-prop-combo" data-detail-assignee data-detail-assignee-row data-detail-save-field="assignee" data-assignee-kind="agent">
               <span class="avatar"><span class="td-avatar" data-detail-assignee-avatar data-assignee-kind="agent">LI</span></span>
               <div class="td-combo td-combo-inline">
                 <input
@@ -3796,6 +4126,17 @@
             <span class="td-prop-label" data-i18n="prop.version">Version</span>
             <span class="td-prop-value td-mono" data-detail-version>v3</span>
           </div>
+        </section>
+
+        <!-- TP-0234 — the evolution brief and its progress. Filled from the
+             card's own `data-slot="evolution"` by openDetail and hidden for
+             every other kind: an ordinary task has no aim, criteria ledger or
+             round budget, so an empty section would be a lie. The brief is the
+             card's *definition* (Details), not another record — which is why it
+             is a section here rather than a seventh tab. -->
+        <section class="td-section" data-detail-evolution hidden>
+          <h3 class="td-section-title" data-i18n="evo.title">Evolution</h3>
+          <div data-detail-evolution-body></div>
         </section>
 
         <section class="td-section" data-detail-description-section data-detail-description-mode="read" data-detail-save-field="description">
@@ -4129,35 +4470,113 @@
     </aside>
 
     <!-- =====================================================================
-         B10 · Create-task composer — one description, no routing form. The
-         decision lane decides the card's fields; the human states the outcome
-         and picks the project.
+         B10 · Create surface — one switch, two panels.
+
+         Task (the default) keeps R18/R19's one-description composer: the
+         decision lane decides the card's fields, so the human states the
+         outcome and picks the project. Evolution is the one creation path that
+         cannot stay a description: its aim and criteria are the frozen contract
+         every round is evaluated against, and no agent may edit them after the
+         freeze — so that panel keeps structured fields. Both submit through the
+         same form, and the project belongs to both.
          ================================================================== -->
     <dialog class="modal" data-create-task>
       <div class="modal-box td-modal-box td-intake-box">
-        <h2 class="text-lg font-semibold" data-i18n="createTask.title">New task</h2>
-        <form data-create-task-form>
-          <label class="td-field">
-            <span class="td-field-label" data-i18n="createTask.field.description">Describe the work</span>
-            <textarea
-              class="td-textarea td-intake-text"
-              rows="5"
-              data-create-task-text
-              data-i18n-placeholder="createTask.textHint"
-              data-i18n-aria-label="createTask.field.description"
-              placeholder="Say what should be true when this is done…"
-              aria-label="Describe the work"
-            ></textarea>
-            <span class="td-field-hint" data-create-task-hint data-i18n="createTask.intakeHint">The supervisor hands this to the director, which files the cards onto the board.</span>
-          </label>
+        <h2 class="text-lg font-semibold" data-create-task-title data-i18n="createTask.title">New task</h2>
+        <form data-create-task-form data-create-kind="task">
+          <div class="tabs tabs-box td-kind-tabs" role="group" data-i18n-aria-label="createTask.kind" aria-label="What are you creating?">
+            <button type="button" class="tab td-tab" data-create-kind-option="task" aria-pressed="true" data-i18n="createTask.kind.task">Task</button>
+            <button type="button" class="tab td-tab" data-create-kind-option="evolution" aria-pressed="false" data-i18n="createTask.kind.evolution">Evolution</button>
+          </div>
 
-          <div class="td-field">
-            <span class="td-field-label" data-i18n="createTask.examples">Examples</span>
-            <div class="td-intake-examples">
-              <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="simple" data-i18n="createTask.example.simple">Fix the blank board after sign-in at the highest priority.</button>
-              <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="medium" data-i18n="createTask.example.medium">After the filter-bar refactor lands, add label filtering to the board.</button>
-              <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="complex" data-i18n="createTask.example.complex">Ship the intake composer: Linus implements it, then Turing writes and runs the regression tests once the implementation is delivered.</button>
+          <div data-create-panel="task">
+            <label class="td-field">
+              <span class="td-field-label" data-i18n="createTask.field.description">Describe the work</span>
+              <textarea
+                class="td-textarea td-intake-text"
+                rows="5"
+                data-create-task-text
+                data-i18n-placeholder="createTask.textHint"
+                data-i18n-aria-label="createTask.field.description"
+                placeholder="Say what should be true when this is done…"
+                aria-label="Describe the work"
+              ></textarea>
+              <span class="td-field-hint" data-create-task-hint data-i18n="createTask.intakeHint">The supervisor hands this to the director, which files the cards onto the board.</span>
+            </label>
+
+            <div class="td-field">
+              <span class="td-field-label" data-i18n="createTask.examples">Examples</span>
+              <div class="td-intake-examples">
+                <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="simple" data-i18n="createTask.example.simple">Fix the blank board after sign-in at the highest priority.</button>
+                <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="medium" data-i18n="createTask.example.medium">After the filter-bar refactor lands, add label filtering to the board.</button>
+                <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="complex" data-i18n="createTask.example.complex">Ship the intake composer: Linus implements it, then Turing writes and runs the regression tests once the implementation is delivered.</button>
+              </div>
             </div>
+          </div>
+
+          <div data-create-panel="evolution" hidden>
+            <p class="td-evo-lead" data-i18n="createTask.evolution.lead">An evolution repeats plan → deliver → evaluate until every criterion is met or the safety cap is reached. You freeze the aim and the criteria; agents cannot change them.</p>
+
+            <label class="td-field">
+              <span class="td-field-label" data-i18n="createTask.evolution.aim">Aim</span>
+              <textarea
+                class="td-textarea"
+                rows="3"
+                data-create-evo-aim
+                data-i18n-placeholder="createTask.evolution.aimPlaceholder"
+                data-i18n-aria-label="createTask.evolution.aim"
+                placeholder="Say what should be true when this evolution is done…"
+                aria-label="Aim"
+              ></textarea>
+              <span class="td-field-hint" data-i18n="createTask.evolution.aimHint">One sentence the evaluator can hold the work to.</span>
+            </label>
+
+            <div class="td-field">
+              <span class="td-field-label" data-i18n="createTask.evolution.criteria">Criteria</span>
+              <div class="td-evo-criteria" data-create-evo-criteria>
+                <div class="td-evo-form-row" data-create-evo-criterion>
+                  <input type="text" class="td-input" data-create-evo-criterion-text data-i18n-placeholder="createTask.evolution.criterionPlaceholder" data-i18n-aria-label="createTask.evolution.criterionPlaceholder" placeholder="A criterion the reviewer can judge…" aria-label="A criterion the reviewer can judge…" />
+                  <select class="select select-sm td-select" data-create-evo-criterion-eval data-i18n-aria-label="createTask.evolution.evaluation" aria-label="Evaluation">
+                    <option value="review" data-i18n="createTask.evolution.eval.review">Review</option>
+                    <option value="command" data-i18n="createTask.evolution.eval.command">Command</option>
+                  </select>
+                  <button type="button" class="td-iconbtn" data-create-evo-criterion-remove data-i18n-aria-label="createTask.evolution.removeCriterion" aria-label="Remove criterion">
+                    <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                  </button>
+                  <input type="text" class="td-input td-evo-command" data-create-evo-criterion-command hidden data-i18n-placeholder="createTask.evolution.commandPlaceholder" data-i18n-aria-label="createTask.evolution.commandPlaceholder" placeholder="Command whose output is the evidence…" aria-label="Command whose output is the evidence…" />
+                </div>
+                <div class="td-evo-form-row" data-create-evo-criterion>
+                  <input type="text" class="td-input" data-create-evo-criterion-text data-i18n-placeholder="createTask.evolution.criterionPlaceholder" data-i18n-aria-label="createTask.evolution.criterionPlaceholder" placeholder="A criterion the reviewer can judge…" aria-label="A criterion the reviewer can judge…" />
+                  <select class="select select-sm td-select" data-create-evo-criterion-eval data-i18n-aria-label="createTask.evolution.evaluation" aria-label="Evaluation">
+                    <option value="review" data-i18n="createTask.evolution.eval.review">Review</option>
+                    <option value="command" data-i18n="createTask.evolution.eval.command">Command</option>
+                  </select>
+                  <button type="button" class="td-iconbtn" data-create-evo-criterion-remove data-i18n-aria-label="createTask.evolution.removeCriterion" aria-label="Remove criterion">
+                    <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                  </button>
+                  <input type="text" class="td-input td-evo-command" data-create-evo-criterion-command hidden data-i18n-placeholder="createTask.evolution.commandPlaceholder" data-i18n-aria-label="createTask.evolution.commandPlaceholder" placeholder="Command whose output is the evidence…" aria-label="Command whose output is the evidence…" />
+                </div>
+              </div>
+              <div class="td-evo-add-row">
+                <button type="button" class="btn btn-outline btn-xs" data-create-evo-add data-i18n="createTask.evolution.addCriterion">Add criterion</button>
+                <span class="td-field-hint" data-i18n="createTask.evolution.criteriaHint">Each criterion is evaluated every round; at most 20.</span>
+              </div>
+            </div>
+
+            <div class="td-evo-rounds">
+              <label class="td-field">
+                <span class="td-field-label" data-i18n="createTask.evolution.slice">Checkpoint cadence</span>
+                <input type="number" class="td-input" min="1" max="12" value="12" data-create-evo-slice />
+                <span class="td-field-hint" data-i18n="createTask.evolution.sliceHint">Every 1–12 rounds, the director checks in.</span>
+              </label>
+              <label class="td-field">
+                <span class="td-field-label" data-i18n="createTask.evolution.maxRounds">Safety cap</span>
+                <input type="number" class="td-input" min="1" max="64" value="12" data-create-evo-max />
+                <span class="td-field-hint" data-i18n="createTask.evolution.maxRoundsHint">1–64 rounds; the hard stop for agents.</span>
+              </label>
+            </div>
+
+            <p class="td-evo-freeze" data-i18n="createTask.evolution.freeze">Creating this evolution freezes the criteria. Agents cannot edit them afterwards.</p>
           </div>
 
           <label class="td-field">
@@ -4607,6 +5026,115 @@
 
     <!-- Detail bodies, one per card (I3) -->
     <div data-detail-templates>
+      <!-- TP-0234 · the evolution brief. The whole section body is card data,
+           so it rides the same inert-template mechanism the description and
+           relations slots use: `openDetail` copies it in, then writes the
+           numeric copy from the card's own attributes (the numbers are the
+           only part that has to re-word when the language changes). -->
+      <template data-detail-for="TD-135">
+        <div data-slot="evolution">
+          <div class="td-evo-block">
+            <span class="td-evo-label" data-i18n="evo.aim">Aim</span>
+            <p class="td-evo-aim">The board stays responsive and accurate with 500 cards loaded, without adding a second source of truth.</p>
+          </div>
+
+          <div class="td-evo-block">
+            <span class="td-evo-label" data-i18n="evo.progress">Progress</span>
+            <div class="td-evo-progress-head">
+              <span class="td-evo-strong" data-evo-criteria-met>2 of 5 criteria met</span>
+              <span class="td-evo-muted" data-evo-round>Round 2 of 12</span>
+            </div>
+            <progress class="td-evo-meter" data-evo-meter value="2" max="5" aria-hidden="true"></progress>
+            <div class="td-evo-facts">
+              <span class="td-evo-fact"><span data-i18n="evo.checkpoint">Checkpoint</span><span class="td-evo-muted" data-evo-slice>Every 12 rounds</span></span>
+              <span class="td-evo-fact"><span data-i18n="evo.increment">Increment</span><span class="td-evo-muted" data-evo-increment>4 cards in this increment</span></span>
+            </div>
+          </div>
+
+          <div class="td-evo-block">
+            <span class="td-evo-label" data-i18n="evo.criteria">Criteria</span>
+            <ul class="td-dv-list">
+              <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="met">
+                <span class="td-dv-mark" data-acceptance-status="met" role="img" data-i18n-aria-label="evo.status.met" aria-label="Met"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg></span>
+                <span class="td-dv-text">Board first paint under 1s with 500 cards</span>
+                <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
+                <span class="td-evo-round-note" data-evo-round-note="1">Round 1</span>
+              </li>
+              <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="met">
+                <span class="td-dv-mark" data-acceptance-status="met" role="img" data-i18n-aria-label="evo.status.met" aria-label="Met"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg></span>
+                <span class="td-dv-text">List view keeps server pagination beyond the first page</span>
+                <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
+                <span class="td-evo-round-note" data-evo-round-note="2">Round 2</span>
+              </li>
+              <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="partial">
+                <span class="td-dv-mark" data-acceptance-status="partial" role="img" data-i18n-aria-label="evo.status.partial" aria-label="Partial"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 12h12" /></svg></span>
+                <span class="td-dv-text">No filter narrows the waiting queue</span>
+                <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
+                <span class="td-evo-round-note" data-evo-round-note="2">Round 2</span>
+              </li>
+              <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="pending">
+                <span class="td-dv-mark" data-acceptance-status="pending" role="img" data-i18n-aria-label="evo.status.pending" aria-label="Not evaluated"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 7v6M12 16.5v.5" /></svg></span>
+                <span class="td-dv-text">Activity feed stays under 200 ms for 500 rows</span>
+                <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.command">command</span>
+              </li>
+              <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="pending">
+                <span class="td-dv-mark" data-acceptance-status="pending" role="img" data-i18n-aria-label="evo.status.pending" aria-label="Not evaluated"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 7v6M12 16.5v.5" /></svg></span>
+                <span class="td-dv-text">Review cards never render on the board by default</span>
+                <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="td-evo-block">
+            <span class="td-evo-label" data-i18n="evo.budget">Budget</span>
+            <div class="td-evo-facts">
+              <span class="td-evo-fact"><span data-i18n="evo.maxRounds">Safety cap</span><span class="td-evo-muted" data-evo-max>12 rounds</span></span>
+              <span class="td-evo-fact"><span data-i18n="evo.frozenLabel">Frozen</span><span class="td-evo-muted" data-evo-frozen>Terry · 2026-11-16</span></span>
+            </div>
+          </div>
+
+          <details class="td-evo-history">
+            <summary class="td-evo-history-summary">
+              <span data-i18n="evo.history">Earlier increments</span>
+              <span class="td-evo-muted" data-evo-history data-evo-history-round="1" data-evo-history-cards="3">Round 1 · 3 cards</span>
+            </summary>
+            <div class="td-rel">
+              <button type="button" class="td-copy" data-relation-link>TD-130</button>
+              <button type="button" class="td-copy" data-relation-link>TD-126</button>
+              <button type="button" class="td-copy" data-relation-link>TD-124</button>
+            </div>
+          </details>
+        </div>
+
+        <div data-slot="description">
+          <p>Keep the board usable when a project reaches 500 cards: first paint, filtering, list paging and the activity feed all have a measured bound. No second source of truth — the board reads what the server already returns.</p>
+          <h4>Why an evolution</h4>
+          <p>The work is found by evaluating it, not by predicting it: each round plans the smallest increment that moves an unmet criterion, and the next round is planned from that evaluation.</p>
+        </div>
+        <script type="text/plain" data-slot="description-src">Keep the board usable when a project reaches 500 cards: first paint, filtering, list paging and the activity feed all have a measured bound. No second source of truth — the board reads what the server already returns.
+
+#### Why an evolution
+
+The work is found by evaluating it, not by predicting it: each round plans the smallest increment that moves an unmet criterion, and the next round is planned from that evaluation.</script>
+
+        <div data-slot="relations">
+          <span class="td-rel-item"><span class="text-xs text-td-ink-3" data-i18n="relations.parent">Parent</span><span class="text-xs text-td-ink-3" data-i18n="relations.none">None</span></span>
+          <span class="td-rel-item"><span class="text-xs text-td-ink-3" data-i18n="evo.incrementLabel">Increment</span><span class="td-mono text-xs">TD-141 · TD-142 · TD-143 · TD-144</span></span>
+        </div>
+
+        <div data-slot="comments">
+          <article class="td-comment"><span class="avatar"><span class="td-avatar">T</span></span><div><div class="td-comment-meta"><span class="font-medium text-td-ink">Terry</span><span class="badge badge-sm td-chip" data-i18n="comment.decision">decision</span><span class="td-mono" title="2026-11-16 10:20" data-i18n="time.daysAgo" data-i18n-arg="1">1d ago</span></div><div class="td-comment-body">Criteria frozen at five. The two command rows are evidence only — they do not gate the round.</div></div></article>
+          <article class="td-comment"><span class="avatar"><span class="td-avatar" data-assignee-kind="agent">JO</span></span><div><div class="td-comment-meta"><span class="font-medium text-td-ink td-mono">jobs</span><span data-i18n="comment.agent">agent</span><span class="td-mono" title="2026-11-16 14:05" data-i18n="time.daysAgo" data-i18n-arg="1">1d ago</span></div><div class="td-comment-body">Round 2 increment planned: four cards, all on the filter and queue criteria. First paint already met in round 1.</div></div></article>
+        </div>
+
+        <div data-slot="activity">
+          <div class="td-activity"><span class="font-medium">Terry</span><span>created this evolution</span><span class="td-activity-ts" title="2026-11-15 09:10" data-i18n="time.daysAgo" data-i18n-arg="2">2d ago</span></div>
+          <div class="td-activity"><span class="font-medium">Terry</span><span data-i18n="evo.frozenLabel">Frozen</span><span class="td-activity-ts" title="2026-11-16 10:20" data-i18n="time.daysAgo" data-i18n-arg="1">1d ago</span></div>
+          <div class="td-activity"><span class="font-medium td-mono">jobs</span><span data-i18n="activity.claimed">claimed the task</span><span class="td-activity-ts" title="2026-11-16 11:02" data-i18n="time.daysAgo" data-i18n-arg="1">1d ago</span></div>
+          <div class="td-activity"><span class="font-medium">Board</span><span class="td-mono">round 2</span><span class="td-activity-ts" title="2026-11-16 14:00" data-i18n="time.daysAgo" data-i18n-arg="1">1d ago</span></div>
+        </div>
+      </template>
+
       <template data-detail-for="TD-128">
         <div data-slot="description">
           <p>Board navigation is mouse-only today. Keyboard users can reach a card but cannot move it between columns.</p>
