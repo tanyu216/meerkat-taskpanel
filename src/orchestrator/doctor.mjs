@@ -1467,12 +1467,17 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     // ledgers': the holds it carried are unknown, so the report is not healthy.
     if (read.error !== null) errors.push(`landing_blocked: ${read.error}`);
     for (const entry of activeLandingHolds(read.value)) {
+      // An `unlanded` hold is the landing side's record about a terminal card:
+      // the patrol judges it against git and drops it once its lane has settled,
+      // and a genuinely unmerged lane is section 8's `unlanded` report. It is
+      // not a checkout a human has to clean, so it is not a `landing_blocked`
+      // row. Dirty checkouts and merge conflicts still are.
+      if (entry.kind === "unlanded") continue;
       const boardTask = board.error === null ? boardByRef.get(entry.identifier) : undefined;
       if (boardTask !== undefined) {
-        // An `unlanded` hold is about the terminal card: the card is done and
-        // the lane is not merged. Every other hold is history once terminal.
+        // Every other hold is history once the card is terminal.
         const terminal = TERMINAL_STATUSES.includes(String(boardTask.status ?? ""));
-        if (terminal && entry.kind !== "unlanded") continue;
+        if (terminal) continue;
         if (Number(entry.round ?? 1) !== Number(boardTask.delivery_round ?? 1)) continue;
       }
       const since = entry.first_at ?? entry.last_at ?? null;
@@ -1483,6 +1488,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         code: entry.code ?? null,
         project_dir: entry.project_dir ?? null,
         dirty: Array.isArray(entry.dirty) ? entry.dirty : [],
+        conflicts: Array.isArray(entry.conflicts) ? entry.conflicts : [],
         count: entry.count ?? null,
         first_at: since,
         last_at: entry.last_at ?? null,
@@ -1980,10 +1986,11 @@ function humanReport(report) {
         "cleaned by a human before the acceptance can land",
     );
     for (const card of report.landing_blocked.cards) {
-      const dirty =
-        card.dirty.length === 0 ? "(git named no files)" : card.dirty.join(", ");
+      // A conflict names its files in `conflicts`; a dirty checkout in `dirty`.
+      const files = card.dirty.length === 0 ? card.conflicts : card.dirty;
+      const detail = files.length === 0 ? "(git named no files)" : files.join(", ");
       lines.push(
-        `  ${card.ref}  ${card.code ?? "?"}  ${card.project_dir ?? "?"}  ${dirty}  ${card.title ?? ""}`.trimEnd(),
+        `  ${card.ref}  ${card.code ?? "?"}  ${card.project_dir ?? "?"}  ${detail}  ${card.title ?? ""}`.trimEnd(),
       );
     }
   }
