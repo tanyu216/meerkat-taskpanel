@@ -2806,6 +2806,22 @@ function evolutionHoldQuestionFor({ ref, code, round, maxRounds }) {
 }
 
 /**
+ * The open review card for a held original, spread into `evolutionHoldAction`.
+ *
+ * A hold disposes of the review it replaces: leaving it open would show a card
+ * nobody can act on beside the parked evolution. `{}` when there is none.
+ *
+ * @param {Map<string, {ref: string|null, status: string|null}>} openReview
+ * @param {string} ref
+ * @returns {{reviewRef?: string|null, reviewStatus?: string|null, closeReview?: boolean}}
+ */
+function reviewForHold(openReview, ref) {
+  const review = openReview.get(ref);
+  if (review === undefined) return {};
+  return { reviewRef: review.ref, reviewStatus: review.status, closeReview: true };
+}
+
+/**
  * A `hold_card` for an evolution stop, with its marker.
  *
  * `held: true` is a crash replay: the marker is already on the card and only
@@ -2859,6 +2875,19 @@ function evolutionHoldAction(input) {
 function planEvolutionPhase(input = {}) {
   const tasks = Array.isArray(input.tasks) ? input.tasks : [];
   const blockEdges = Array.isArray(input.blockEdges) ? input.blockEdges : [];
+  const byId = reviewIdentityIndex(tasks);
+  // The review card a crashed hold never got to close. A hold's executor order
+  // is marker → comment → move → close review, so a death anywhere in it leaves
+  // the review open; every hold this phase plans disposes of it, the same
+  // `review !== null` reading planLoopBreakers uses.
+  const openReview = new Map();
+  for (const task of tasks) {
+    if (!isReviewCard(task, byId)) continue;
+    if (TERMINAL_STATUSES.has(task.status)) continue;
+    const original = reviewIdentityOf(task).originalRef;
+    if (typeof original !== "string" || original === "") continue;
+    openReview.set(original, { ref: task.identifier ?? null, status: task.status ?? null });
+  }
   const actions = [];
   for (const card of tasks) {
     if (String(card?.kind ?? "") !== "evolution") continue;
@@ -2885,14 +2914,31 @@ function planEvolutionPhase(input = {}) {
       const releasedByHuman =
         Number.isFinite(heldAt) && Number.isFinite(changedAt) && changedAt > heldAt;
       if (!releasedByHuman) {
-        actions.push(evolutionHoldAction({ card, ref, round, code: heldCode, held: true }));
+        actions.push(
+          evolutionHoldAction({
+            card,
+            ref,
+            round,
+            code: heldCode,
+            held: true,
+            ...reviewForHold(openReview, ref),
+          }),
+        );
       }
       continue;
     }
     // Safety is a crash fallback here: the reject path already refuses a round
     // past the cap. A card a person released at the cap still stops.
     if (round > evolutionMaxRoundsOf(card)) {
-      actions.push(evolutionHoldAction({ card, ref, round, code: "evolution_cap" }));
+      actions.push(
+        evolutionHoldAction({
+          card,
+          ref,
+          round,
+          code: "evolution_cap",
+          ...reviewForHold(openReview, ref),
+        }),
+      );
       continue;
     }
     const plannedRound = intOrNull(metaObjectOf(meta.round_plan).round);
@@ -2903,7 +2949,15 @@ function planEvolutionPhase(input = {}) {
       if (increment.length === 0) continue;
       const previous = nonEmpty(metaObjectOf(meta.round_digest).plan_hash);
       if (previous !== null && evolutionPlanHash(increment, { blockEdges }) === previous) {
-        actions.push(evolutionHoldAction({ card, ref, round, code: "no_progress" }));
+        actions.push(
+          evolutionHoldAction({
+            card,
+            ref,
+            round,
+            code: "no_progress",
+            ...reviewForHold(openReview, ref),
+          }),
+        );
       }
       continue;
     }

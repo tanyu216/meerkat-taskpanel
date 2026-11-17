@@ -2496,6 +2496,46 @@ describe("workflow — the evolution phase", () => {
     assert.equal(result.actions[0].code, "no_progress");
   });
 
+  it("closes the review the crashed hold never closed", () => {
+    // The hold's order is marker → comment → move → close review. A crash in
+    // that window leaves the review card open beside a `todo` evolution; the
+    // replay must dispose of it, exactly as planLoopBreakers replays a hold.
+    const review = card({
+      id: "id-E-1-R1",
+      identifier: "E-1-R1",
+      title: "Review the evolution",
+      status: "in_review",
+      kind: "review",
+      review_of_id: "id-E-1",
+      review_round: 13,
+      acceptance_mode: "off",
+      meta: { review_of: "E-1", review_round: 13, flow: "B" },
+    });
+    const result = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 13,
+          evolution: brief({ max_rounds: 12 }),
+          meta: {
+            loop_hold_code: "evolution_cap",
+            loop_hold_round: "13",
+            loop_hold_at: "2026-10-19T09:30:00.000Z",
+          },
+          status_changed_at: "2026-10-19T09:00:00.000Z",
+        }),
+        review,
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(result), ["hold_card"]);
+    const action = result.actions[0];
+    assert.equal(action.held, true);
+    assert.equal(action.close_review, true, "the open review is disposed of");
+    assert.equal(action.review_ref, "E-1-R1");
+    assert.equal(action.review_status, "in_review");
+  });
+
   it("does not re-raise a hold a person released after the marker", () => {
     // A move newer than the hold marker is the person's: the release/epoch
     // decision belongs to P5, so the phase leaves the card alone.
