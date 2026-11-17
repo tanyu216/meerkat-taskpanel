@@ -449,6 +449,9 @@
             "order": {
               "type": "string"
             },
+            "project": {
+              "type": "string"
+            },
             "task_id": {
               "type": "string"
             }
@@ -511,6 +514,9 @@
           "additionalProperties": true,
           "properties": {
             "after": {
+              "type": "string"
+            },
+            "project": {
               "type": "string"
             }
           },

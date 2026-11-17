@@ -4455,6 +4455,14 @@
               "required": false,
               "repeat": false,
               "short": null
+            },
+            {
+              "flag": "project",
+              "as": "string",
+              "value": "<id>",
+              "required": false,
+              "repeat": false,
+              "short": null
             }
           ]
         },
@@ -4488,6 +4496,14 @@
               "flag": "idle",
               "as": "number",
               "value": "<ms>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "project",
+              "as": "string",
+              "value": "<id>",
               "required": false,
               "repeat": false,
               "short": null

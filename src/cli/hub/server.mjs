@@ -2,8 +2,9 @@
  * The local event hub.
  *
  * One authenticated TCP socket on `127.0.0.1` carries a line-delimited JSON
- * protocol; one board SSE connection feeds it. Two kinds of local consumer use
- * it:
+ * protocol; the hub's board SSE stream(s) feed it — one shared unfiltered stream
+ * plus one filtered stream per distinct project a follower asks about. Two kinds
+ * of local consumer use it:
  *
  *   * **follow** — a live NDJSON stream of board events, the same records
  *     `taskctl events tail` writes. The loop's subscriber is one of these.
@@ -114,20 +115,47 @@ export function createHubServer(input) {
     resolveDone = resolvePromise;
   });
 
-  const board = createBoardStream({
-    client,
-    log,
-    onEvent: (event) => handleEvent(event),
-    onState: (state) => {
-      if (state.state === "error") log(`hub: board stream error: ${state.error?.message ?? state.error}`);
-      else log(`hub: board stream ${state.state}`);
-      // A reconnect may have missed events while the stream was down. One
-      // export per registration covers the gap; the files are the recovery.
-      if (state.state === "open") {
-        for (const reg of registrations.values()) reg.scheduler?.notify(null);
-      }
-    },
-  });
+  /**
+   * One board stream per distinct project projection (TP-0257).
+   *
+   * Every unfiltered consumer — every watch registration and the loop's
+   * subscriber — shares the `""` stream, exactly as before. A follower that
+   * names a project needs the board's own filtered stream, because the
+   * predicate is the server's join: an HTTP connection carries one query, so
+   * the hub cannot derive a project from the shared stream without reading the
+   * board per event. A second follower of the same project shares that stream.
+   * The stream is created on demand and lives for the hub's lifetime.
+   *
+   * @type {Map<string, ReturnType<typeof createBoardStream>>}
+   */
+  const boards = new Map();
+
+  function boardStream(project) {
+    const key = project ?? "";
+    const existing = boards.get(key);
+    if (existing !== undefined) return existing;
+    const label = project === null ? "" : ` (project ${project})`;
+    const stream = createBoardStream({
+      client,
+      log,
+      project,
+      onEvent: (event) => handleEvent(event, project),
+      onState: (state) => {
+        if (state.state === "error") log(`hub: board stream${label} error: ${state.error?.message ?? state.error}`);
+        else log(`hub: board stream${label} ${state.state}`);
+        // A reconnect may have missed events while the stream was down. One
+        // export per registration covers the gap; the files are the recovery.
+        // Only the unfiltered stream sees every change, so only it may stand in
+        // for a registration's cards (which may span projects).
+        if (state.state === "open" && project === null) {
+          for (const reg of registrations.values()) reg.scheduler?.notify(null);
+        }
+      },
+    });
+    boards.set(key, stream);
+    void stream.start();
+    return stream;
+  }
 
   /* ------------------------------------------------------------------ sockets */
 
@@ -185,11 +213,21 @@ export function createHubServer(input) {
 
   /* ------------------------------------------------------------- event fan-out */
 
-  function handleEvent(event) {
+  /**
+   * Fan one stream's event out to the followers that asked for exactly that
+   * projection. `project` is the stream's own filter (`null` = unfiltered), so
+   * a filtered follower is never handed another project's record and an
+   * unfiltered one is never handed a duplicate from a filtered stream.
+   */
+  function handleEvent(event, project) {
     lastActive = now();
     for (const session of sessions) {
-      if (session.kind === "follow") send(session, { type: "event", id: event.id, data: event.data });
+      if (session.kind !== "follow" || session.project !== project) continue;
+      send(session, { type: "event", id: event.id, data: event.data });
     }
+    // Registrations watch cards in any project, so their signals come from the
+    // unfiltered stream only (a filtered one cannot cover every watched card).
+    if (project !== null) return;
     const taskId = typeof event.data?.task_id === "string" && event.data.task_id !== ""
       ? event.data.task_id
       : null;
@@ -820,10 +858,13 @@ export function createHubServer(input) {
     }
     if (record?.op === "follow") {
       session.kind = "follow";
+      session.project = isNonEmptyString(record.project) ? record.project : null;
       session.followIdleMs = nonNegativeInteger(record.idle_ms) ? record.idle_ms : 0;
       send(session, { type: WATCH_LINE.OPEN });
-      const replay = board.since(record.after);
-      if (replay.gap) log("hub: follow cursor fell out of the replay ring; starting live");
+      const replay = boardStream(session.project).since(record.after);
+      if (replay.gap) {
+        log(`hub: follow cursor fell out of the replay ring${session.project === null ? "" : ` (project ${session.project})`}; starting live`);
+      }
       for (const event of replay.events) send(session, { type: "event", id: event.id, data: event.data });
       return;
     }
@@ -948,6 +989,8 @@ export function createHubServer(input) {
         bufferBytes: 0,
         authed: false,
         kind: null,
+        /** The board projection a follower asked for; `null` is the whole board. */
+        project: null,
         followIdleMs: 0,
         idleTimer: null,
         registrationId: null,
@@ -1006,7 +1049,7 @@ export function createHubServer(input) {
     });
     ownsPointer = true;
 
-    board.start();
+    boardStream(null).start();
     heartbeatTimer = setInterval(() => {
       for (const session of sessions) {
         if (session.authed) send(session, { type: "heartbeat" });
@@ -1057,7 +1100,8 @@ export function createHubServer(input) {
         sessions.delete(session);
       }
 
-      await board.stop();
+      // Every stream this hub opened, filtered or not: the hub owns all of them.
+      await Promise.all([...boards.values()].map((stream) => stream.stop()));
 
       if (server !== null) {
         await new Promise((resolvePromise) => server.close(() => resolvePromise()));

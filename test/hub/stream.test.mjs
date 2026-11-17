@@ -66,6 +66,27 @@ describe("hub board stream", () => {
     assert.equal(states.includes("closed"), false); // an abort is not a board close
   });
 
+  it("passes a project filter through to the board's query", async () => {
+    const queries = [];
+    const stream = createBoardStream({
+      client: {
+        stream: async (_path, { query, signal } = {}) => {
+          queries.push(query);
+          return held([], signal);
+        },
+      },
+      onEvent: () => {},
+      project: "proj",
+      retryMinMs: 5,
+      retryMaxMs: 10,
+    });
+
+    void stream.start();
+    await waitFor(() => queries.length >= 1);
+    assert.deepEqual(queries[0], { after: null, project: "proj" });
+    await stream.stop();
+  });
+
   it("reconnects and keeps feeding both streams", async () => {
     const events = [];
     let calls = 0;

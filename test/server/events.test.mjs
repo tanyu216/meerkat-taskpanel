@@ -337,4 +337,43 @@ describe("server/events — increments over a real socket", () => {
     assert.equal(body.error.code, "VALIDATION_FAILED");
     assert.equal(body.error.details.field, "after");
   });
+
+  // TP-0257 — the project projection is a server-side join, so a consumer that
+  // watches one project never sees (or is woken by) another project's writes.
+  it("streams only the named project's activities", async () => {
+    const { commands } = taskd.board;
+    commands.createProject({ id: "qt", name: "Q", actor: AGENT });
+
+    const stream = await subscribe("/api/v1/events?project=proj");
+    try {
+      // Unrelated first, then matching: the order the card asks to be covered.
+      const other = commands.createTask({ projectId: "qt", title: "not mine", actor: AGENT });
+      commands.readmeSet({ id: "qt", readme: "# Q\n" });
+      await new Promise((done) => setTimeout(done, 150));
+
+      const mine = commands.createTask({ projectId: "proj", title: "mine", actor: AGENT });
+      const frame = await stream.next((entry) => entry.task_id === mine.id);
+
+      assert.equal(frame.event, "task_created");
+      assert.equal(stream.frames.some((entry) => entry.task_id === other.id), false);
+      assert.equal(stream.frames.some((entry) => entry.task_id === null), false, "task-less rows are excluded");
+    } finally {
+      stream.close();
+    }
+  });
+
+  it("keeps an unknown project an empty match, not an error", async () => {
+    const { commands } = taskd.board;
+    const stream = await subscribe("/api/v1/events?project=no-such-project");
+    try {
+      assert.equal(stream.status, 200);
+      commands.createTask({ projectId: "proj", title: "visible elsewhere", actor: AGENT });
+      // Give the poller several ticks with a real write in the log: an unknown
+      // project must stay an empty match, never a 404 or a stream of everything.
+      await new Promise((done) => setTimeout(done, 150));
+      assert.deepEqual(stream.frames, []);
+    } finally {
+      stream.close();
+    }
+  });
 });

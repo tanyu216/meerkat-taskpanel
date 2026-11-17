@@ -192,4 +192,30 @@ describe("server/routes — the board-wide activity trail", () => {
     assert.equal(response.status, 400);
     assert.equal((await response.json()).error.code, "VALIDATION_FAILED");
   });
+
+  // TP-0257 — the project projection: the join lives on the server, so a
+  // consumer never reads a task per event to learn its project.
+  it("narrows the board-wide read to one project's tasks", async () => {
+    taskd.board.commands.createProject({ id: "qt", name: "Q", actor: AGENT });
+    const elsewhere = taskd.board.commands.createTask({ projectId: "qt", title: "elsewhere", actor: AGENT });
+    taskd.board.commands.addComment({ taskId: elsewhere.id, body: "other note", actor: AGENT });
+
+    const scoped = (await boardGet("?project=proj&order=asc")).data.activities;
+    assert.deepEqual(
+      scoped.map((entry) => entry.event),
+      ["task_created", "comment_added", "task_claimed"],
+      "only the named project's task rows survive",
+    );
+    const taskId = taskd.board.repos.tasks.findByIdentifierAnyProject(identifier).id;
+    assert.ok(scoped.every((entry) => entry.task_id === taskId));
+
+    const unknown = await boardGet("?project=no-such-project&order=asc");
+    assert.equal(unknown.ok, true, "an unknown project is an empty match, not an error");
+    assert.deepEqual(unknown.data.activities, []);
+
+    // The empty value is "no filter", exactly like `?task_id=`.
+    const all = (await boardGet("?project=&order=asc")).data.activities;
+    assert.ok(all.length > scoped.length, "an empty project does not scope the read");
+    assert.ok(all.some((entry) => entry.task_id === null), "task-less rows stay in the unfiltered read");
+  });
 });

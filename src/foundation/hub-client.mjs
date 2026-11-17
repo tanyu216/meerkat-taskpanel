@@ -33,8 +33,15 @@ import {
 } from "./daemon-state.mjs";
 import { DomainError } from "./errors.mjs";
 
-/** The socket protocol generation. A client with another number is refused. */
-export const HUB_PROTOCOL = 1;
+/**
+ * The socket protocol generation. A client with another number is refused.
+ *
+ * 2 — `follow` carries an optional `project` (TP-0257). A generation-1 hub would
+ * silently ignore it and stream every project, which is a wrong answer rather
+ * than a refusal, so the generation was bumped: an old hub is replaced instead
+ * of half-understood.
+ */
+export const HUB_PROTOCOL = 2;
 
 /** A hub with nothing to serve exits after this long. Persistent registrations keep it alive. */
 export const HUB_IDLE_MS = 5 * 60 * 1000;

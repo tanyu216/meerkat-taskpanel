@@ -166,18 +166,20 @@ Reads:
 - `GET /api/v1/tasks/:ref/activities` — one card's trail, `id` order by default, bounded
   `?after=<revision>` and `?limit=`.
 - `GET /api/v1/activities` — the same rows board-wide; the activity ledger's single backfill.
-  It carries every project's rows; the client scopes them to its own task set at derivation.
-  `?order=desc` with `?limit=` returns the newest N. An optional `?task_id=<identifier|id>`
+  It carries every project's rows by default; the client scopes them to its own task set at
+  derivation. `?order=desc` with `?limit=` returns the newest N. An optional `?task_id=<identifier|id>`
   narrows it to one card (unknown → `NOT_FOUND`, empty → no filter); the Activity view reads
   it when a task is selected, so a card's rows older than the board-wide 1000-row page are
-  still reachable. The `All tasks` reading stays the one board-wide page.
+  still reachable. The `All tasks` reading stays the one board-wide page. An optional
+  `?project=<id>` narrows it to one project's tasks through the same join the stream uses;
+  an unknown project is an empty match, and an empty value is no filter.
 
 ## 4. The wire
 
 ### 4.1 The endpoint and its frames
 
 `GET /api/v1/events` is an SSE response, behind the board's normal auth like every other route.
-A frame is:
+An optional `?project=<id>` narrows the stream to one project's tasks (see §4.6). A frame is:
 
 ```
 id: <revision>
@@ -251,6 +253,28 @@ frame.
 Ordering is total by revision. Rows within one transaction keep their insert order; the stream
 delivers them in that order. There is no causal ordering between separate transactions beyond the
 global revision, and no consumer needs one.
+
+### 4.6 The project projection
+
+`?project=<id>` narrows a stream to the tasks whose row belongs to that project. The activity log
+itself carries only `task_id`; the project is a property of the task, so the **server** joins
+`task_activities.task_id → tasks.project_id` and applies the predicate there. Two consequences
+follow from the join, not from a separate rule:
+
+- a row with no `task_id` (a project-level activity) belongs to no project and is dropped;
+- an unknown project id is a valid filter that matches nothing — there is no project-name
+  registry behind it, exactly like `issue list --project`.
+
+The projection is a per-connection query, so a consumer that wants one project uses its own
+stream. That is why the hub opens a filtered connection per distinct project (§6.3) instead of
+filtering a shared one: an event naming a `task_id` does not say which project it belongs to, and
+learning that per event would be the board read this projection exists to avoid.
+
+The cursor still only moves over emitted rows. A project-filtered stream therefore reads an empty
+page while other projects write, and would re-scan the same range on every poll; the stream reads
+the log's newest revision *before* each filtered page and, when the page is empty, advances the
+cursor to it. That is safe because any row committed afterwards has a strictly greater revision,
+so a matching row can never be skipped.
 
 ## 5. Consumers
 
@@ -501,10 +525,18 @@ resolves the board first; with the board down, pass `--url <board>` so resolving
 one. `install.sh` uses the same stop after it replaces `src/**`, so an upgrade takes effect
 immediately instead of waiting for the idle exit.
 
-### 6.3 One board connection
+### 6.3 One board connection per projection
 
 The hub connects to `/api/v1/events` and reconnects on the loop's ladder — 1 s doubling to 30 s —
 resuming from the last revision it saw.
+
+Every unfiltered consumer — every watch registration and the loop's subscriber — shares that one
+connection. A follower that names a project (`events follow --project`, §4.6) needs the board's
+own filtered stream, so the hub opens **one additional connection per distinct project** it is
+asked about, lazily, and shares it among that project's followers. The cost is named: a hub that
+is asked about N projects holds N + 1 pollers for its lifetime (an idle hub still exits after five
+minutes). The alternative — carrying `project_id` on every frame and filtering in the hub — would
+put the predicate back in the client and make the CLI's "no board read per event" promise false.
 
 A board restart is **transparent** to local consumers: the hub does not forward the board's
 `shutdown` frame. It reconnects and keeps the local streams open. It also re-renders every watch
@@ -529,7 +561,9 @@ After `hello`, two shapes exist:
 
 - **streams** — `follow` receives the same records `events tail` writes (`open`, `event`, `idle`,
   `shutdown`, `eof`, `error`); `watch` registers explicit refs and receives `open`, `refresh`,
-  `done`, `ttl`, `shutdown`, `error`.
+  `done`, `ttl`, `shutdown`, `error`. A `follow` request may carry `project`, which the hub
+  forwards verbatim to the board's projection (§4.6, §6.3); without it the follower shares the
+  unfiltered stream.
 - **one-answer requests** — `watch-status`, `watch-stop`, `ping`.
 
 A 15 s `heartbeat` record keeps an idle local stream honest. A session that never says `hello` is
@@ -542,6 +576,11 @@ emitted event, or after that long with no emitted event (heartbeats do not count
 `--event <name>[:<path>=<value>]` keeps only matching records. The hub protocol has neither. Its
 idle timer is reset by every record, so a silence bound can never express "wait for one event";
 `--hold` is the one-shot wait.
+
+`--project <id>` is different in kind: it is not a client-side filter but the board's projection
+(§4.6), carried through the hub request. Because a non-matching row never reaches the CLI, it
+cannot end a `--hold`, reset an idle bound, or count as an emitted event; `--after` replay under a
+project sees the same filtered set. An unknown project simply matches nothing.
 
 ### 6.5 Registrations: owner, viewer, covered
 
@@ -778,9 +817,12 @@ A historical event is different: it stays declared, gains no writer, and is cove
   a consumer that is not would be a bug in that consumer, not in the stream.
 - **No durable local queue.** The hub's ring is bounded, and the hub is not a broker. The durable
   answer to "what did I miss" is always a board rescan, never a hub replay guarantee.
-- **No per-consumer filtering on the board SSE.** Every connected client receives every row
-  (minus wire noise). Filtering is a client-side projection — the feed's allow-list, the loop's
-  classifier — not a server subscription language.
+- **One projection on the board SSE, and no subscription language.** A connection may name one
+  project (`?project=<id>`, §4.6) and gets that project's task rows; otherwise it receives every
+  row (minus wire noise). Every other filtering decision stays a client-side projection — the
+  feed's allow-list, the loop's classifier — not a query language. A consumer that wants a
+  different projection opens a different connection, which is why the hub's connection count is
+  per projection (§6.3).
 - **No event schema versioning.** A row is `event` + `changes`; there is no version field. New
   information is a new key (tolerated by consumers) or a new event name (classified explicitly).
 - **No cross-board stream.** One board, one log. The hub is scoped to one resolved board URL.

@@ -265,6 +265,38 @@ describe("hub server (in process)", () => {
     assert.deepEqual(records.at(-1), { type: "idle", data: { idle_ms: 300 } });
   });
 
+  it("follows one project and is not woken by another", async () => {
+    board.add("DEMO-0100", "uuid-100", "# a\n", "todo", "A");
+    board.add("DEMO-0200", "uuid-200", "# b\n", "todo", "B");
+
+    const pending = cli([
+      "events", "follow", "--project", "A", "--after", "0", "--idle", "0", "--hold", "3000",
+    ]);
+    // Another project writes first, for longer than a wrong hold should survive;
+    // then the watched project's card moves.
+    let watched = false;
+    const timer = setInterval(() => {
+      board.emit(watched ? "uuid-100" : "uuid-200", watched ? "task_created" : "task_delivered");
+    }, 20);
+    const flip = setTimeout(() => {
+      watched = true;
+    }, 300);
+    let result;
+    try {
+      result = await pending;
+    } finally {
+      clearInterval(timer);
+      clearTimeout(flip);
+    }
+
+    assert.equal(result.exit, 0, result.stderr);
+    const records = emitted(result);
+    const events = records.filter((record) => record.type === "event");
+    assert.deepEqual(events.map((record) => record.data.task_id), ["uuid-100"], "one project, one wake");
+    assert.equal(records.at(-1).type, "event", "the unrelated project did not end the hold");
+    assert.ok(board.connections() >= 2, "the hub passes the filter through on its own board stream");
+  });
+
   it("serves a foreground watch and ends it at the TTL", async () => {
     board.add("DEMO-0002", "uuid-2", "# foreground\n");
     const result = await cli(["export", "watch", "DEMO-0002", "--dir", projectDir, "--ttl", "300"]);

@@ -9,8 +9,9 @@
  * `?after=<revision>` makes it a cursor read, which is what a client that lost
  * the stream (or never had it) uses to catch up. The board-wide read is the
  * activity ledger's backfill: one request instead of one per card. It carries
- * every project's rows; a caller scopes them by the task set it already has
- * (the web feed does exactly that).
+ * every project's rows by default; a caller scopes them by the task set it
+ * already has (the web feed does exactly that), or asks the server for one
+ * project with `?project=<id>` (TP-0257) — the join the stream also uses.
  */
 
 import { DomainError } from "../../foundation/errors.mjs";
@@ -29,11 +30,12 @@ import { resolveTask } from "../task-view.mjs";
 // `desc` read with `after` still filters `revision > after`, so it is not a
 // "previous page" cursor.
 //
-// The board-wide read has one extra optional field, `task_id` (TP-0090): the
-// Activity view's selected-task backfill. It is not declared on the per-task
-// route, which is already scoped by its path and would never read it.
+// The board-wide read has two extra optional fields: `task_id` (TP-0090), the
+// Activity view's selected-task backfill, and `project` (TP-0257), the project
+// projection the live stream also accepts. Neither is declared on the per-task
+// route, which is already scoped by its path and would never read them.
 const TASK_LIST_QUERY = shape({ after: str(), limit: str(), order: str() });
-const BOARD_LIST_QUERY = shape({ after: str(), limit: str(), order: str(), task_id: str() });
+const BOARD_LIST_QUERY = shape({ after: str(), limit: str(), order: str(), task_id: str(), project: str() });
 
 /** The board's own cursor values are 64-bit integers; anything larger is a typo. */
 const MAX_REVISION = Number.MAX_SAFE_INTEGER;
@@ -109,10 +111,16 @@ export function registerActivityRoutes(router, surface) {
     // condition" so a caller may omit the parameter's content.
     const ref = query.get("task_id");
     const taskId = ref == null || ref.trim() === "" ? undefined : resolveTask(repos, ref).id;
+    // The project projection (TP-0257): the task row's project, joined in the
+    // repository. An unknown project is an empty match; it is not resolved, so
+    // no second project-name registry exists. An empty value is "no condition".
+    const project = query.get("project");
+    const projectId = project == null || project.trim() === "" ? undefined : project;
     return {
       activities: repos.activities
         .list({
           ...(taskId === undefined ? {} : { taskId }),
+          ...(projectId === undefined ? {} : { projectId }),
           ...(after === undefined ? {} : { afterRevision: after }),
           ...(limit === undefined ? {} : { limit }),
           order: readOrder(query.get("order")),
