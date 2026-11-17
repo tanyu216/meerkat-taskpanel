@@ -32,7 +32,7 @@ what a change must comply with.
 | [0011](0011-card-acceptance-is-one-word.md) | A card carries one acceptance word (`off` · `auto` · `human`); projects carry no default; `human` may close after the review finishes | Proposed |
 | [0012](0012-role-kind-order-comes-from-the-install.md) | The install-time `--target` order is the role kind preference; a kind the order omits is appended, never excluded | Accepted |
 | [0013](0013-the-role-catalog-is-a-local-taskctl-file.md) | The discovered role set is published as a local `roles.json`; the scan set is the discovered worker roles; the scan-set key is removed | Accepted |
-| [0014](0014-a-review-is-a-third-kind.md) | A review is a third card `kind`; the marker stays its identity and the database ties them together | Proposed |
+| [0014](0014-a-review-is-a-third-kind.md) | A review is a third card `kind`; the marker stays its identity and the database ties them together | Proposed — amended by ADR 0027 (kind vocabulary) |
 | [0015](0015-stale-claim-recovery-keeps-the-assignee.md) | Stale-claim recovery keeps the assignee's role; a non-assignee takeover needs the audited override; Worker is a formal, commented fallback | Accepted |
 | [0016](0016-turn-timeouts-are-transient.md) | A turn timeout has its own counter and backoff and returns the card to `todo`, never `blocked`; the loop pulses the claim and the deadline includes the opener | Accepted |
 | [0017](0017-a-claim-cycle-exit-interrupts-the-turn.md) | Leaving the claim cycle interrupts the turn, records `interrupted`, and discards the session; the next claim is fresh | Proposed |
@@ -45,6 +45,7 @@ what a change must comply with.
 | [0024](0024-a-rollup-cites-one-anchor-per-done-child.md) | A rollup carries one representative anchor per `done` child, cited by that child's item; the gap check rejects an uncited child | Proposed — amended by ADR 0026 (fan-in 32) |
 | [0025](0025-acceptance-lands-in-an-integration-worktree.md) | Acceptance merges in the project's own `.worktrees/.integration` worktree and advances `merge_ref`; the human's checkout is only fast-forwarded or not written at all. `--landing=checkout` restores the old in-checkout merge | Proposed |
 | [0026](0026-relation-fan-in-32.md) | Parent fan-in is 32 (chain depth stays 8); a rollup has at most 32 evidence anchors | Accepted |
+| [0027](0027-evolution-is-a-card-kind.md) | An evolution is a fourth card kind: a non-claimable container carrying a frozen criterion list, a synthesis review per round, replanning that detaches the current increment, and a `max_rounds` safety cap with a slice checkpoint | Proposed |
 | [0028](0028-the-role-install-record-is-a-reconciled-projection.md) | The role install record (`recorded_on`, `record.orphans`) lives in `roles.json` as a reconciled projection; disk stays the routing truth, drift is reported | Accepted |
 
 ## Writing one
