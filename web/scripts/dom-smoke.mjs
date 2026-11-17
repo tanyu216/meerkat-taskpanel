@@ -82,7 +82,10 @@ function fixture(projectId, status, overrides = {}) {
     // both exercised. The wire `role` mirrors the kind (TP-0075's kind badge
     // still reads a real epic).
     kind: overrides.kind ?? "task",
-    role: overrides.role ?? (overrides.kind === "review" ? "review" : "task"),
+    role: overrides.role ?? (overrides.kind === "review" ? "review" : overrides.kind === "evolution" ? "evolution" : "task"),
+    // ADR 0027 — the wire carries the evolution brief on every card (`{}` for a
+    // non-evolution row), so the fixture states the field the route serves.
+    evolution: overrides.evolution ?? {},
     labels: overrides.labels ?? ["bug"],
     // M1 — the `awaiting` entry category (`null` on every other card).
     awaiting_reason: overrides.awaiting_reason ?? null,
@@ -167,7 +170,7 @@ function minimalPdf() {
 export function fixtureApi() {
   // `task_count` is the sidebar badge's wire field (`/projects` → `projectToWire`).
   // It is fixture data and deliberately **not** derived from the `tasks` array
-  // below — p1's 17 cards print 12, which is exactly the condition the old client
+  // below — p1's 19 cards print 12, which is exactly the condition the old client
   // bug needed: a row's count must come from the project, not from whichever task
   // list the client happens to be holding. p2 owns no fixture task at all and
   // still prints 4. TP-0094 makes p3 the **pagination** fixture: 250 cards, so
@@ -266,6 +269,35 @@ export function fixtureApi() {
     fixture("p1", "todo", { identifier: "TD-4", title: "Polish the empty states", priority: "medium", labels: ["ui"], assignee: AGENT.codex }),
     fixture("p1", "in_progress", { identifier: "TD-5", title: "Fix the renderer", priority: "urgent", labels: ["bug", "ui"], assignee: AGENT.codex }),
     fixture("p1", "in_progress", { identifier: "TD-6", title: "Profile the board scroll", priority: "high", labels: ["perf"], assignee: AGENT.claude }),
+    // TP-0234 — the evolution container. It is a kind of its own (ADR 0027):
+    // never draggable, its status follows the current increment, and its brief
+    // (`aim`, frozen criteria, evaluation forms, slice/max) rides the wire's
+    // `evolution` field. No children, so the increment is genuinely 0 and the
+    // history block is genuinely absent — the fixture states what the board read
+    // can prove rather than inventing a demo.
+    fixture("p1", "in_progress", {
+      identifier: "TD-EVO",
+      title: "Keep the board responsive at 500 cards",
+      priority: "high",
+      labels: [],
+      assignee: AGENT.claude,
+      kind: "evolution",
+      delivery_round: 2,
+      acceptance: ["Board first paint under 1s", "List keeps server pagination", "No filter drops the queue"],
+      evolution: {
+        aim: "The board stays responsive and accurate with 500 cards loaded",
+        criteria: ["Board first paint under 1s", "List keeps server pagination", "No filter drops the queue"],
+        evaluation: {
+          "Board first paint under 1s": "review",
+          "List keeps server pagination": "review",
+          "No filter drops the queue": "review",
+        },
+        slice_rounds: 6,
+        max_rounds: 24,
+        frozen_by: "Terry",
+        frozen_at: "2026-11-16T00:00:00Z",
+      },
+    }),
     // TD-7 is the delivered card the Acceptance tab's second leg reads: it is
     // genuinely `in_review` and carries the current-round report below, so the
     // criterion list and its verdicts are one card's two faces — the state the
@@ -563,6 +595,49 @@ export function fixtureApi() {
         created_at: minutes(30),
       },
     ],
+    // TP-0234 — the evolution card's latest round. Its criteria are the ledger's
+    // frozen baseline; the verdicts answer two of the three, so the drawer must
+    // state 1 met / 3 and leave the third `pending` rather than inventing one.
+    td_TD_EVO: [
+      {
+        id: "rp-evo-1",
+        task_id: "td_TD_EVO",
+        round: 1,
+        seg: "1",
+        session_id: null,
+        conclusion: "First increment shipped.",
+        acceptance: [
+          { text: "Board first paint under 1s", status: "partial" },
+          { text: "List keeps server pagination", status: "met", note: "evidence[2]" },
+        ],
+        evidence: [],
+        evidence_truncated: false,
+        leftovers: null,
+        author_kind: "agent",
+        author_id: "a1",
+        author: { id: "a1", display_name: "linus", kind: "agent" },
+        created_at: minutes(150),
+      },
+      {
+        id: "rp-evo-2",
+        task_id: "td_TD_EVO",
+        round: 2,
+        seg: "2",
+        session_id: null,
+        conclusion: "Second increment closed the pagination gap.",
+        acceptance: [
+          { text: "Board first paint under 1s", status: "partial" },
+          { text: "List keeps server pagination", status: "met", note: "evidence[3]" },
+        ],
+        evidence: [],
+        evidence_truncated: false,
+        leftovers: null,
+        author_kind: "agent",
+        author_id: "a2",
+        author: { id: "a2", display_name: "jobs", kind: "agent" },
+        created_at: minutes(20),
+      },
+    ],
     // TP-0037 · `act-7` (TD-5's `task_delivered`) names `rp-2`; the delivery row
     // must land Reports on a report that is actually loaded.
     td_TD_5: [
@@ -745,6 +820,10 @@ export function startServer() {
       // wrong page; `q` mirrors the route's `instr` over identifier/title/labels.
       const priority = url.searchParams.get("priority");
       const label = url.searchParams.get("label");
+      // TP-0235 round 2 — `kind=` narrows the stored kind, exactly as
+      // `src/server/routes/tasks.mjs` does; the list's Kind reload is read from
+      // the wire, so the fixture must answer the request it is handed.
+      const kind = url.searchParams.get("kind");
       const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
       const assigneeKind = url.searchParams.get("assignee_kind");
       const matchesQ = (task) =>
@@ -768,6 +847,7 @@ export function startServer() {
           (statuses.length === 0 || statuses.includes(task.status)) &&
           (priority === null || task.priority === priority) &&
           (label === null || (task.labels ?? []).includes(label)) &&
+          (kind === null || task.kind === kind) &&
           matchesQ(task) &&
           matchesAssigneeKind(task),
       );
@@ -1098,6 +1178,35 @@ export function startServer() {
           task.delivery_round = (task.delivery_round ?? 1) + 1;
         }
         ok({ task, status: "todo" });
+      });
+      return;
+    }
+    // TP-0234 — the drawer's field writes are `PATCH /tasks/:ref`. The fixture
+    // used to answer the read shape for every method, which was invisible until
+    // a later full board re-read (`loadTasks()`) replaced the card with the
+    // pre-edit row and the optimistic label vanished. Applying the body to the
+    // in-memory row is what the route does, and it keeps the fixture honest for
+    // any leg that writes and then re-reads.
+    const taskPatch = /^\/api\/v1\/tasks\/([^/]+)$/.exec(path);
+    if (req.method === "PATCH" && taskPatch) {
+      const ref = decodeURIComponent(taskPatch[1]);
+      const task = data.tasks.find((entry) => entry.identifier === ref || entry.id === ref);
+      readJsonBody((body) => {
+        if (!task) {
+          res.writeHead(404, { "content-type": "application/json; charset=utf-8" });
+          return res.end(JSON.stringify({ ok: false, error: { code: "NOT_FOUND", http: 404, message: "no such card" } }));
+        }
+        for (const field of ["labels", "description", "priority", "status", "delivery_round", "slice_rounds", "max_rounds"]) {
+          if (body[field] !== undefined) task[field] = body[field];
+        }
+        // The route resolves the name to the actor it names; storing the raw
+        // string would hand later reads a shape the wire never serves.
+        if (body.assignee !== undefined) {
+          const actor = data.entries.find((entry) => entry.display_name === body.assignee);
+          task.assignee = actor ? { id: actor.id, display_name: actor.display_name, kind: actor.kind } : null;
+        }
+        task.version = (task.version ?? 1) + 1;
+        ok({ task });
       });
       return;
     }
@@ -1679,7 +1788,50 @@ export async function run() {
       await waitForList("TD-");
       await page.waitForTimeout(150);
       const backOnP1 = await listSnapshot();
-      listPagingCheck(backOnP1.rows === 18, `p1's list holds ${backOnP1.rows} rows, expected 18`);
+      listPagingCheck(backOnP1.rows === 19, `p1's list holds ${backOnP1.rows} rows, expected 19`);
+
+      // TP-0235 round 2 — a Kind press is a **server** read on the list: the
+      // view's watcher used to carry its own filter list without Kind, so
+      // `queryFor()` changed and no GET was issued. The fixture applies `kind=`,
+      // so the new first page is asserted on the wire and the rows are the
+      // narrowed set.
+      await page.click("[data-filter-kind] > summary");
+      await page.waitForTimeout(80);
+      await page.click('[data-filter-kind-option][data-kind-value="evolution"]');
+      await page.waitForTimeout(500);
+      const kindListRead = [...taskListRequests]
+        .reverse()
+        .map((raw) => new URL(raw))
+        .find((url) => url.searchParams.get("kind") === "evolution");
+      const kindRows = await page.evaluate(() =>
+        [...document.querySelectorAll("[data-list-rows] [data-list-row]")].map((row) =>
+          row.getAttribute("data-identifier"),
+        ),
+      );
+      listPagingCheck(kindListRead !== undefined, "a Kind press issued no /api/v1/tasks read");
+      listPagingCheck(
+        kindListRead?.searchParams.get("offset") === "0" && kindListRead?.searchParams.get("project_id") === "p1",
+        `the Kind read is ${kindListRead ? kindListRead.search : "(none)"}, expected p1's first page`,
+      );
+      listPagingCheck(
+        JSON.stringify(kindRows) === JSON.stringify(["TD-EVO"]),
+        `Kind → Evolution left ${kindRows.join(",")} in the list`,
+      );
+
+      // …and the bar Clear is a read too, without the Kind: a Kind-only filter
+      // must not leave the rows narrowed.
+      await page.click("[data-filters] [data-filter-clear]");
+      await page.waitForTimeout(500);
+      const clearedByKind = await listSnapshot();
+      listPagingCheck(clearedByKind.rows === 19, `the bar Clear left ${clearedByKind.rows} rows, expected 19`);
+      const clearListRead = [...taskListRequests]
+        .reverse()
+        .map((raw) => new URL(raw))
+        .find((url) => url.searchParams.get("project_id") === "p1" && url.searchParams.get("limit") === "200");
+      listPagingCheck(
+        clearListRead !== undefined && clearListRead.searchParams.get("kind") === null,
+        "the Clear reload still carried a Kind",
+      );
     } catch (err) {
       listPagingFailures.push(`the paging leg could not run: ${err.message}`);
     }
@@ -4584,7 +4736,13 @@ export async function run() {
         submitDisabled: submit?.disabled ?? null,
         examples: document.querySelectorAll("[data-create-task] [data-create-task-example]").length,
         twoCol: document.querySelectorAll("[data-create-task] [data-create-two-col]").length,
+        // TP-0234 — one title seat whose copy follows the kind, and the two
+        // mutually exclusive panels behind the switch.
         titleField: document.querySelectorAll("[data-create-task] [data-create-task-title]").length,
+        titleText: document.querySelector("[data-create-task] [data-create-task-title]")?.textContent.trim() ?? null,
+        kindValue: document.querySelector("[data-create-task] [data-create-task-form]")?.getAttribute("data-create-kind") ?? null,
+        kindOptions: document.querySelectorAll("[data-create-task] [data-create-kind-option]").length,
+        panels: document.querySelectorAll("[data-create-task] [data-create-panel]").length,
       };
     });
     composerCheck(composerState.fieldTag === "TEXTAREA", `the description is a <${composerState.fieldTag}>, not a textarea`);
@@ -4592,7 +4750,12 @@ export async function run() {
     composerCheck(composerState.projectValue !== null && composerState.projectValue !== "", "the composer opened with no project selected");
     composerCheck(composerState.submitDisabled === true, "an empty box leaves the submit enabled");
     composerCheck(composerState.examples === 3, `found ${composerState.examples} example chips, expected 3`);
-    composerCheck(composerState.twoCol === 0 && composerState.titleField === 0, "the old two-column routing form is still rendered");
+    composerCheck(composerState.twoCol === 0, "the old two-column routing form is still rendered");
+    composerCheck(composerState.titleField === 1, `the composer has ${composerState.titleField} title seats, expected 1`);
+    composerCheck(composerState.titleText === "New task", `the dialog title is ${JSON.stringify(composerState.titleText)}, expected "New task"`);
+    composerCheck(composerState.kindValue === "task", `the form opens on kind ${JSON.stringify(composerState.kindValue)}, expected task`);
+    composerCheck(composerState.kindOptions === 2, `found ${composerState.kindOptions} kind rows, expected 2`);
+    composerCheck(composerState.panels === 2, `found ${composerState.panels} create panels, expected 2`);
 
     // R19 — the examples are a reading ladder, one full-width row each.
     const composerRows = await page.evaluate(() => {
@@ -4662,6 +4825,289 @@ export async function run() {
     await page.click("[data-create-task] [data-modal-close]");
     await page.waitForTimeout(200);
 
+    // --- TP-0234 · the evolution surfaces ------------------------------------
+    //
+    // Four faces over one kind: the card's badge and progress line, the Kind
+    // filter, the drawer's brief/progress ledger, and the create panel's frozen
+    // composer. The prototype is the design oracle for the hooks; these legs
+    // read the built app. Numbers are asserted as **relations the wire states**
+    // (round/max, met/total, slice, increment), never as a demo's hard-coded
+    // count.
+    const evoFailures = [];
+    const evoCheck = (ok, message) => { if (!ok) evoFailures.push(message); };
+
+    // ① the card: its kind, its badge, its summary's numbers, and the two facts
+    //    a container does not offer (drag, hand move).
+    const evoCard = await page.evaluate(() => {
+      const card = [...document.querySelectorAll("[data-card]")].find(
+        (el) => el.getAttribute("data-identifier") === "TD-EVO",
+      );
+      const task = [...document.querySelectorAll("[data-card]")].find(
+        (el) => el.getAttribute("data-identifier") === "TD-1",
+      );
+      const summary = card?.querySelector("[data-evo-summary]") ?? null;
+      return {
+        found: !!card,
+        kind: card?.getAttribute("data-kind") ?? null,
+        draggable: card?.getAttribute("draggable") ?? null,
+        badge: card?.querySelector(".td-kind")?.textContent.trim() ?? null,
+        badgeKind: card?.querySelector(".td-kind")?.getAttribute("data-kind") ?? null,
+        menuDisabled: card?.querySelector("[data-card-menu]")?.disabled ?? null,
+        summary: summary
+          ? {
+              round: summary.getAttribute("data-evo-round"),
+              max: summary.getAttribute("data-evo-max-rounds"),
+              total: summary.getAttribute("data-evo-total"),
+              slice: summary.getAttribute("data-evo-slice"),
+              increment: summary.getAttribute("data-evo-increment"),
+              metrics: summary.querySelector("[data-evo-metrics]")?.textContent.trim() ?? null,
+            }
+          : null,
+        taskKind: task?.getAttribute("data-kind") ?? null,
+        taskBadge: task?.querySelector(".td-kind")?.textContent.trim() ?? null,
+      };
+    });
+    evoCheck(evoCard.found, "the evolution fixture card is not on the board");
+    evoCheck(evoCard.kind === "evolution", `the evolution card's data-kind is ${JSON.stringify(evoCard.kind)}`);
+    evoCheck(evoCard.draggable === "false", `the evolution card is draggable=${JSON.stringify(evoCard.draggable)}; a container must never drag`);
+    evoCheck(evoCard.badge === "Evolution" && evoCard.badgeKind === "evolution", `the card badge is ${JSON.stringify(evoCard.badge)} / ${JSON.stringify(evoCard.badgeKind)}`);
+    evoCheck(evoCard.menuDisabled === true, "the evolution card's move menu must be disabled");
+    evoCheck(evoCard.summary !== null, "the evolution card has no [data-evo-summary]");
+    evoCheck(evoCard.summary?.round === "2" && evoCard.summary?.max === "24", `summary round/max ${JSON.stringify(evoCard.summary)}`);
+    evoCheck(evoCard.summary?.slice === "6" && evoCard.summary?.increment === "0", `summary slice/increment ${JSON.stringify(evoCard.summary)}`);
+    evoCheck(evoCard.summary?.total === "3", `summary criteria total ${JSON.stringify(evoCard.summary?.total)}, expected 3`);
+    evoCheck(/Round 2 of 24/.test(evoCard.summary?.metrics ?? ""), `card metrics ${JSON.stringify(evoCard.summary?.metrics)}`);
+    evoCheck(/Every 6 rounds/.test(evoCard.summary?.metrics ?? ""), `card metrics omit the checkpoint cadence: ${JSON.stringify(evoCard.summary?.metrics)}`);
+    evoCheck(/0 cards/.test(evoCard.summary?.metrics ?? ""), `card metrics omit the increment: ${JSON.stringify(evoCard.summary?.metrics)}`);
+    evoCheck(evoCard.taskKind === "task" && evoCard.taskBadge === null, `a task card states kind/badge ${JSON.stringify(evoCard.taskKind)} / ${JSON.stringify(evoCard.taskBadge)}`);
+
+    // ② the Kind filter: one value narrows the board to that kind; `task` is a
+    //    real row; Clear restores everything.
+    const kindVisible = () => page.evaluate(() => ({
+      ids: [...document.querySelectorAll("[data-card]")].map((el) => el.getAttribute("data-identifier")),
+      value: document.querySelector("[data-filter-kind]")?.getAttribute("data-filter-kind-value") ?? null,
+      text: document.querySelector("[data-filter-kind-text]")?.textContent.trim() ?? null,
+      pressed: [...document.querySelectorAll("[data-filter-kind-option][aria-pressed=\"true\"]")].map(
+        (el) => el.getAttribute("data-kind-value"),
+      ),
+      count: document.querySelector("[data-filter-count]")?.textContent.trim() ?? null,
+    }));
+    const kindRest = await kindVisible();
+    evoCheck(kindRest.value === "all" && kindRest.text === "Kind: All", `Kind at rest is ${JSON.stringify(kindRest)}`);
+    evoCheck(kindRest.pressed.length === 1 && kindRest.pressed[0] === "all", `Kind at rest presses ${JSON.stringify(kindRest.pressed)}`);
+    evoCheck(kindRest.ids.includes("TD-EVO") && kindRest.ids.includes("TD-1"), "the unfiltered board must show both kinds");
+
+    await page.click("[data-filter-kind] > summary");
+    await page.waitForTimeout(80);
+    await page.click('[data-filter-kind-option][data-kind-value="evolution"]');
+    await page.waitForTimeout(150);
+    const kindEvolution = await kindVisible();
+    evoCheck(JSON.stringify(kindEvolution.ids) === JSON.stringify(["TD-EVO"]), `Evolution narrowed the board to ${kindEvolution.ids.join(",")}`);
+    evoCheck(kindEvolution.value === "evolution" && kindEvolution.text === "Kind: Evolution", `the trigger says ${JSON.stringify(kindEvolution)}`);
+    evoCheck(/^showing 1 of \d+$/.test(kindEvolution.count ?? ""), `the count must take the filtered form, got ${JSON.stringify(kindEvolution.count)}`);
+
+    await page.click("[data-filter-kind] > summary");
+    await page.waitForTimeout(80);
+    await page.click('[data-filter-kind-option][data-kind-value="task"]');
+    await page.waitForTimeout(150);
+    const kindTask = await kindVisible();
+    evoCheck(!kindTask.ids.includes("TD-EVO"), `a Task filter still shows the evolution card: ${kindTask.ids.join(",")}`);
+    evoCheck(kindTask.ids.includes("TD-1"), "a Task filter dropped the ordinary cards");
+
+    await page.click("[data-filters] [data-filter-clear]");
+    await page.waitForTimeout(150);
+    const kindCleared = await kindVisible();
+    evoCheck(kindCleared.value === "all", `Clear left the Kind value at ${JSON.stringify(kindCleared.value)}`);
+    evoCheck(kindCleared.ids.includes("TD-EVO") && kindCleared.ids.includes("TD-1"), "Clear must restore both kinds");
+    await page.waitForTimeout(2900); // the Clear toast retires before the later legs read the region
+
+    // ②b — the board's no-results Clear is the **same reset** as the bar's
+    //    (TP-0235 round 2: its own copy omitted Kind, so a board filtered to a
+    //    kind that matched nothing could not be cleared from that block).
+    await page.click("[data-filter-kind] > summary");
+    await page.waitForTimeout(80);
+    await page.click('[data-filter-kind-option][data-kind-value="epic"]');
+    await page.fill("[data-search-input]", "no-such-card-xyz");
+    await page.waitForTimeout(200);
+    const noResults = await page.evaluate(() => ({
+      state: document.querySelector("[data-board-view]")?.getAttribute("data-board-state") ?? null,
+      blockVisible: document.querySelector('[data-empty][data-empty-kind="no-results"]')?.hidden === false,
+    }));
+    evoCheck(
+      noResults.state === "empty" && noResults.blockVisible,
+      `the filtered board did not show the no-results block: ${JSON.stringify(noResults)}`,
+    );
+    await page.click('[data-empty][data-empty-kind="no-results"] [data-i18n="noResults.clear"]');
+    await page.waitForTimeout(250);
+    const noResultsCleared = await kindVisible();
+    evoCheck(
+      noResultsCleared.value === "all",
+      `the no-results Clear left the Kind value at ${JSON.stringify(noResultsCleared.value)}`,
+    );
+    evoCheck(
+      JSON.stringify([...noResultsCleared.ids].sort()) === JSON.stringify([...kindRest.ids].sort()),
+      `the no-results Clear left ${noResultsCleared.ids.length} cards of ${kindRest.ids.length}`,
+    );
+
+    // (The list view's Kind reload is asserted on the wire in the TP-0094
+    // paging leg above, where the app is already in the list view: a view press
+    // here would spend a session-history entry R16's `history.length` check
+    // counts.)
+
+    // ③ the drawer: the brief and its progress for an evolution card, hidden
+    //    whole for an ordinary one; the Assignee row leaves with the container.
+    await page.click('[data-card][data-identifier="TD-EVO"] [data-card-title]');
+    await page.waitForTimeout(400);
+    const evoDrawer = await page.evaluate(() => {
+      const painted = (el) => !!el && el.getClientRects().length > 0;
+      const drawer = document.querySelector("[data-detail-drawer]");
+      const section = drawer?.querySelector("[data-detail-evolution]");
+      const rows = [...(drawer?.querySelectorAll("[data-evo-criterion]") ?? [])].map((row) => ({
+        status: row.getAttribute("data-evo-status"),
+        text: row.querySelector(".td-dv-text")?.textContent.trim() ?? "",
+        note: row.querySelector("[data-evo-round-note]")?.textContent.trim() ?? null,
+      }));
+      const assigneeLabel = drawer?.querySelector("[data-detail-assignee-row].td-prop-label");
+      const assigneeValue = drawer?.querySelector("[data-detail-assignee][data-detail-assignee-row]");
+      return {
+        state: drawer?.getAttribute("data-state") ?? null,
+        identifier: drawer?.getAttribute("data-identifier") ?? null,
+        sectionShown: painted(section),
+        aim: drawer?.querySelector(".td-evo-aim")?.textContent.trim() ?? null,
+        criteriaMet: drawer?.querySelector("[data-evo-criteria-met]")?.textContent.trim() ?? null,
+        round: drawer?.querySelector("[data-evo-round]")?.textContent.trim() ?? null,
+        slice: drawer?.querySelector("[data-evo-slice]")?.textContent.trim() ?? null,
+        increment: drawer?.querySelector("[data-evo-increment]")?.textContent.trim() ?? null,
+        max: drawer?.querySelector("[data-evo-max]")?.textContent.trim() ?? null,
+        frozen: drawer?.querySelector("[data-evo-frozen]")?.textContent.trim() ?? null,
+        meter: (() => {
+          const el = drawer?.querySelector("[data-evo-meter]");
+          return el ? { value: el.getAttribute("value"), max: el.getAttribute("max") } : null;
+        })(),
+        rows,
+        history: drawer?.querySelectorAll("[data-evo-history]").length ?? 0,
+        kindBadge: {
+          shown: painted(drawer?.querySelector("[data-detail-kind]")),
+          text: drawer?.querySelector("[data-detail-kind-label]")?.textContent.trim() ?? null,
+          kind: drawer?.querySelector("[data-detail-kind]")?.getAttribute("data-kind") ?? null,
+        },
+        assigneeShown: painted(assigneeLabel) || painted(assigneeValue),
+      };
+    });
+    evoCheck(evoDrawer.state === "open" && evoDrawer.identifier === "TD-EVO", `the drawer did not open the evolution card (${JSON.stringify(evoDrawer.state)} / ${JSON.stringify(evoDrawer.identifier)})`);
+    evoCheck(evoDrawer.sectionShown === true, "the evolution section is not painted for an evolution card");
+    evoCheck(/500 cards/.test(evoDrawer.aim ?? ""), `the section's Aim is ${JSON.stringify(evoDrawer.aim)}`);
+    evoCheck(evoDrawer.criteriaMet === "1 of 3 criteria met", `criteria met/total is ${JSON.stringify(evoDrawer.criteriaMet)}`);
+    evoCheck(evoDrawer.round === "Round 2 of 24", `the drawer states ${JSON.stringify(evoDrawer.round)}`);
+    evoCheck(evoDrawer.slice === "Every 6 rounds" && evoDrawer.increment === "0 cards", `checkpoint/increment ${JSON.stringify([evoDrawer.slice, evoDrawer.increment])}`);
+    evoCheck(evoDrawer.max === "24 rounds" && evoDrawer.frozen === "Terry · 2026-11-16", `budget ${JSON.stringify([evoDrawer.max, evoDrawer.frozen])}`);
+    evoCheck(evoDrawer.meter?.value === "1" && evoDrawer.meter?.max === "3", `the meter is ${JSON.stringify(evoDrawer.meter)}`);
+    evoCheck(
+      JSON.stringify(evoDrawer.rows.map((row) => row.status)) === JSON.stringify(["partial", "met", "pending"]),
+      `the ledger statuses are ${JSON.stringify(evoDrawer.rows.map((row) => row.status))}`,
+    );
+    evoCheck(
+      JSON.stringify(evoDrawer.rows.map((row) => row.note)) === JSON.stringify(["Round 2", "Round 2", null]),
+      `the ledger round notes are ${JSON.stringify(evoDrawer.rows.map((row) => row.note))}`,
+    );
+    evoCheck(evoDrawer.history === 0, `a card with no earlier increment renders ${evoDrawer.history} history blocks`);
+    evoCheck(evoDrawer.kindBadge.shown === true && evoDrawer.kindBadge.kind === "evolution" && evoDrawer.kindBadge.text === "Evolution", `the head badge is ${JSON.stringify(evoDrawer.kindBadge)}`);
+    evoCheck(evoDrawer.assigneeShown === false, "a container's Assignee row must leave whole");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(250);
+
+    await page.click('[data-card][data-identifier="TD-1"] [data-card-title]');
+    await page.waitForTimeout(400);
+    const taskDrawer = await page.evaluate(() => {
+      const painted = (el) => !!el && el.getClientRects().length > 0;
+      const drawer = document.querySelector("[data-detail-drawer]");
+      return {
+        sectionShown: painted(drawer?.querySelector("[data-detail-evolution]")),
+        kindShown: painted(drawer?.querySelector("[data-detail-kind]")),
+        assigneeShown: painted(drawer?.querySelector("[data-detail-assignee][data-detail-assignee-row]")),
+      };
+    });
+    evoCheck(taskDrawer.sectionShown === false, "an ordinary card must not paint the evolution section");
+    evoCheck(taskDrawer.kindShown === false, "a task card must not paint a kind badge");
+    evoCheck(taskDrawer.assigneeShown === true, "an ordinary card must keep its Assignee row");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(250);
+
+    // ④ the create panel: Task/Evolution switch, the frozen-brief fields, and a
+    //    real `POST /api/v1/tasks` whose body carries the freeze.
+    await page.click("[data-new-task]");
+    await page.waitForTimeout(250);
+    await page.click('[data-create-task] [data-create-kind-option="evolution"]');
+    await page.waitForTimeout(120);
+    const evoPanel = await page.evaluate(() => {
+      const root = document.querySelector("[data-create-task]");
+      const painted = (el) => !!el && el.getClientRects().length > 0;
+      return {
+        kindValue: root.querySelector("[data-create-task-form]")?.getAttribute("data-create-kind") ?? null,
+        title: root.querySelector("[data-create-task-title]")?.textContent.trim() ?? null,
+        submit: root.querySelector("[data-create-task-submit]")?.textContent.trim() ?? null,
+        taskPanelShown: painted(root.querySelector('[data-create-panel="task"]')),
+        evolutionPanelShown: painted(root.querySelector('[data-create-panel="evolution"]')),
+        criterionRows: root.querySelectorAll("[data-create-evo-criterion]").length,
+        evalDisabled: root.querySelector("[data-create-evo-criterion-eval]")?.disabled ?? null,
+        commandRows: root.querySelectorAll("[data-create-evo-criterion-command]").length,
+        slice: root.querySelector("[data-create-evo-slice]")?.value ?? null,
+        max: root.querySelector("[data-create-evo-max]")?.value ?? null,
+        submitDisabled: root.querySelector("[data-create-task-submit]")?.disabled ?? null,
+      };
+    });
+    evoCheck(evoPanel.kindValue === "evolution", `the switch wrote ${JSON.stringify(evoPanel.kindValue)}`);
+    evoCheck(evoPanel.title === "New evolution" && evoPanel.submit === "Create evolution", `the dialog words are ${JSON.stringify([evoPanel.title, evoPanel.submit])}`);
+    evoCheck(evoPanel.taskPanelShown === false && evoPanel.evolutionPanelShown === true, "the two panels are not mutually exclusive");
+    evoCheck(evoPanel.criterionRows === 2, `the panel opens with ${evoPanel.criterionRows} criterion rows, expected 2`);
+    evoCheck(evoPanel.evalDisabled === true, "the evaluation seat must be disabled before P3");
+    evoCheck(evoPanel.commandRows === 0, "the command row must not render before P3");
+    evoCheck(evoPanel.slice === "12" && evoPanel.max === "12", `the budget defaults are ${JSON.stringify([evoPanel.slice, evoPanel.max])}`);
+    evoCheck(evoPanel.submitDisabled === true, "an empty evolutionary brief leaves the submit enabled");
+
+    const evoAim = "The board stays responsive at 500 cards";
+    const evoCriteria = ["First paint under 1s", "List keeps server pagination"];
+    await page.fill("[data-create-task] [data-create-evo-aim]", evoAim);
+    await page.locator("[data-create-task] [data-create-evo-criterion-text]").nth(0).fill(evoCriteria[0]);
+    await page.locator("[data-create-task] [data-create-evo-criterion-text]").nth(1).fill(evoCriteria[1]);
+    await page.waitForTimeout(120);
+    const evoReady = await page.evaluate(() => ({
+      submitDisabled: document.querySelector("[data-create-task] [data-create-task-submit]")?.disabled ?? null,
+    }));
+    evoCheck(evoReady.submitDisabled === false, "the submit stays disabled after a complete brief");
+
+    const evoPosted = [];
+    await page.route("**/api/v1/tasks", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      evoPosted.push(JSON.parse(route.request().postData() ?? "{}"));
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          data: { task: { id: "td_new_evo", identifier: "TD-NEW", kind: "evolution", version: 1, evolution: { slice_rounds: 12 } } },
+        }),
+      });
+    });
+    await page.click("[data-create-task] [data-create-task-submit]");
+    await page.waitForTimeout(500);
+    const evoSubmitted = await page.evaluate(() => ({
+      hidden: document.querySelector("[data-create-task]")?.hidden ?? null,
+      toasts: [...document.querySelectorAll("[data-toast-region] [data-toast-text]")].map((el) => el.textContent.trim()),
+    }));
+    evoCheck(evoPosted.length === 1, `the submit posted ${evoPosted.length} create requests`);
+    evoCheck(evoPosted[0]?.kind === "evolution", `the posted kind is ${JSON.stringify(evoPosted[0]?.kind)}`);
+    evoCheck(evoPosted[0]?.title === evoAim && evoPosted[0]?.aim === evoAim, `the posted title/aim are ${JSON.stringify([evoPosted[0]?.title, evoPosted[0]?.aim])}`);
+    evoCheck(JSON.stringify(evoPosted[0]?.criterion) === JSON.stringify(evoCriteria), `the posted criteria are ${JSON.stringify(evoPosted[0]?.criterion)}`);
+    evoCheck(evoPosted[0]?.max_rounds === 12, `the posted max_rounds is ${JSON.stringify(evoPosted[0]?.max_rounds)}`);
+    evoCheck(evoPosted[0]?.slice_rounds === undefined, "the default checkpoint cadence must not ride the create wire");
+    evoCheck(typeof evoPosted[0]?.project_id === "string" && evoPosted[0].project_id !== "", "the posted project_id is empty");
+    evoCheck(typeof evoPosted[0]?.idem === "string" && evoPosted[0].idem.length > 0, "the posted request carries no idempotency key");
+    evoCheck(evoSubmitted.hidden === true, "a successful evolution submit left the dialog open");
+    evoCheck(evoSubmitted.toasts.some((line) => line.includes("Evolution created")), `the evolution receipt did not appear (${JSON.stringify(evoSubmitted.toasts)})`);
+    await page.unroute("**/api/v1/tasks");
+    await page.waitForTimeout(2900); // the evolution toast retires
+
     // --- R12 · the filters bar's one line, and the board's equal-height chain ---
     //
     // `design/fidelity-r12-supplement.md` §5.4 hands this leg the assertions the
@@ -4694,6 +5140,8 @@ export async function run() {
         "[data-filter-assignee]",
         "[data-filter-priority]",
         "[data-filter-status]",
+        // TP-0234 — the bar's fifth field, Kind.
+        "[data-filter-kind]",
         "[data-filter-label]",
         // ADR 0014 — implementation-only review switch; it is a bar control,
         // not a filter, but it belongs to the closed set all the same.
@@ -5064,7 +5512,7 @@ export async function run() {
       const bar = document.querySelector("[data-filters]");
       const childHook = (el) => {
         for (const hook of ["data-filter-assignee", "data-filter-priority",
-          "data-filter-status", "data-filter-label", "data-filter-reviews",
+          "data-filter-status", "data-filter-kind", "data-filter-label", "data-filter-reviews",
           "data-filter-clear", "data-filter-count"]) {
           if (el.hasAttribute(hook)) return hook;
         }
@@ -5370,7 +5818,7 @@ export async function run() {
     r11Check(restR11.pressedOptions.length === 1 && restR11.pressedOptions[0] === "all", `at rest aria-pressed=${restR11.pressedOptions.join(",")}`);
     r11Check(restR11.statusDismiss === true, "[data-filter-status] must join the light-dismiss membership");
     r11Check(
-      JSON.stringify(restR11.barOrder) === JSON.stringify(["data-filter-assignee", "data-filter-priority", "data-filter-status", "data-filter-label", "data-filter-reviews", "data-filter-clear", "data-filter-count"]),
+      JSON.stringify(restR11.barOrder) === JSON.stringify(["data-filter-assignee", "data-filter-priority", "data-filter-status", "data-filter-kind", "data-filter-label", "data-filter-reviews", "data-filter-clear", "data-filter-count"]),
       `bar order ${restR11.barOrder.join(" · ")}`,
     );
     // R13 修订 A1/A2 — the roster items, one name button each, no `x` at all.
@@ -8326,6 +8774,7 @@ export async function run() {
       r7: { failures: r7Failures, wide, rail: railBand, drawerHead: closeR7 },
       r8: { failures: r8Failures, headWide, headNarrow, identifiers, drawerIdentifier, dark, light },
       b10: { failures: composerFailures },
+      evo: { failures: evoFailures },
       r9: { failures: r9Failures, register, controls, listEn, listZh, loadingRules: listLoadingRules.length },
       r10: {
         failures: r10Failures,
@@ -8493,6 +8942,10 @@ if (isEntryPoint) run().then(
       } else {
         console.log("B10 (composer) — one description, three examples, a project and a gated submit all pass");
       }
+      if (report.evo.failures.length > 0) {
+        console.log(`TP-0234 (evolution) — ${report.evo.failures.length} failed:`);
+        for (const failure of report.evo.failures) console.log(`  ✗ ${failure}`);
+      }
       if (report.r12.failures.length > 0) {
         console.log(`R12 (fidelity) — ${report.r12.failures.length} failed:`);
         for (const failure of report.r12.failures) console.log(`  ✗ ${failure}`);
@@ -8651,6 +9104,7 @@ if (isEntryPoint) run().then(
       report.r7.failures.length === 0 &&
       report.r8.failures.length === 0 &&
       report.b10.failures.length === 0 &&
+      report.evo.failures.length === 0 &&
       report.r9.failures.length === 0 &&
       report.r10.failures.length === 0 &&
       report.skeleton.failures.length === 0 &&

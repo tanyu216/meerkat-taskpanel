@@ -388,6 +388,177 @@ svg[data-token-icon][hidden] { display: none; }
 .td-dv-empty { font-size: 12px; line-height: 1.5; color: var(--brand-text-3); font-style: italic; }
 .td-dv-round-mono { flex: none; width: 52px; font-size: 11px; color: var(--brand-text-3); }
 
+/* ---------------------------------------------------------- evolution kind --
+   TP-0234/TP-0235 — the kind badge, the card's progress summary, the drawer's
+   brief/progress ledger, the earlier-increment history and the create panel's
+   fields. Transcribed from the design round's page-local rules
+   (`design/prototype/index.html`) onto the brand tokens: the design's
+   `--color-td-*` vocabulary is this app's `--brand-*`, and no value is a new
+   colour literal or a new custom property (DESIGN.md §36.7). */
+.td-kind-glyph {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.td-kind[data-kind="evolution"] {
+  color: var(--brand-accent);
+  border-color: var(--brand-accent);
+  background-color: var(--brand-accent-soft);
+}
+.td-evo {
+  margin-top: 6px;
+}
+.td-evo-line {
+  display: grid;
+  gap: 4px;
+}
+.td-evo-meter {
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background-color: var(--brand-active);
+  appearance: none;
+}
+.td-evo-meter::-webkit-progress-bar {
+  border-radius: var(--radius-full);
+  background-color: var(--brand-active);
+}
+.td-evo-meter::-webkit-progress-value {
+  border-radius: var(--radius-full);
+  background-color: var(--brand-accent);
+}
+.td-evo-meter::-moz-progress-bar {
+  border-radius: var(--radius-full);
+  background-color: var(--brand-accent);
+}
+.td-evo-metrics {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--brand-text-3);
+}
+.td-evo-block {
+  margin-top: 12px;
+}
+.td-evo-block:first-child {
+  margin-top: 0;
+}
+.td-evo-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--brand-text-3);
+}
+.td-evo-aim {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--brand-text);
+}
+.td-evo-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+.td-evo-strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--brand-text);
+}
+.td-evo-muted {
+  font-size: 11px;
+  color: var(--brand-text-3);
+}
+.td-evo-facts {
+  display: grid;
+  gap: 3px;
+  margin-top: 8px;
+}
+.td-evo-fact {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--brand-text-2);
+}
+.td-evo-criterion.td-dv-item {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.td-evo-criterion .td-dv-text {
+  flex: 1 1 60%;
+}
+.td-evo-round-note {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--brand-text-3);
+}
+/* The pending verdict is the dashed, weakest mark; `not_met` and the other two
+   were already stated by the acceptance list's rules above. */
+.td-dv-mark[data-acceptance-status="pending"] {
+  color: var(--brand-text-4);
+  border-color: var(--brand-border-strong);
+  border-style: dashed;
+}
+.td-evo-history {
+  margin-top: 12px;
+}
+.td-evo-history-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--brand-text-2);
+  cursor: pointer;
+}
+.td-evo-history[open] .td-evo-history-summary {
+  margin-bottom: 6px;
+}
+.td-evo-lead {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--brand-text-3);
+}
+.td-evo-criteria {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.td-evo-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+}
+.td-evo-rounds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.td-evo-freeze {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-warning);
+}
+/* A container's Assignee row leaves whole. The value box is a flex box, so the
+   UA sheet's `[hidden] { display: none }` cannot win against `.td-prop-value`;
+   the row's own rule states it (TP-0234, B09). */
+.td-props > [data-detail-assignee-row][hidden] {
+  display: none;
+}
+
 /* ------------------------------------------------- sidebar footer cells -- */
 
 /* B03 · the footer's three equal thirds (≥1024px; the rail block below turns

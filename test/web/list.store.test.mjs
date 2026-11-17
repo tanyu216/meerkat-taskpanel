@@ -79,6 +79,7 @@ beforeEach(() => {
   boardModule.board.filters.assignee = "all";
   boardModule.board.filters.priority = "all";
   boardModule.board.filters.status = "all";
+  boardModule.board.filters.kind = "all";
   boardModule.board.filters.label = "all";
   boardModule.board.showReviews = false;
   uiModule.view.value = "list";
@@ -131,6 +132,87 @@ describe("web/list — filter → server query", () => {
     boardModule.board.filters.assignee = "all";
     assert.equal(list.queryFor().priority, undefined);
     assert.equal(list.queryFor().assignee, undefined);
+  });
+
+  it("sends the Kind filter under the server's own `kind` spelling", async () => {
+    // TP-0234 — the list reads the same value the board's client predicate
+    // reads, so the two views narrow to the same cards; `all` sends nothing.
+    const list = await freshList();
+    assert.equal(list.queryFor().kind, undefined);
+    boardModule.board.filters.kind = "evolution";
+    assert.equal(list.queryFor().kind, "evolution");
+    boardModule.board.filters.kind = "task";
+    assert.equal(list.queryFor().kind, "task");
+    boardModule.board.filters.kind = "mystery";
+    assert.equal(list.queryFor().kind, undefined, "an unknown value is not a filter");
+  });
+});
+
+describe("web/list — the view's filter reload key", () => {
+  /**
+   * The list view reloads on `filterReloadKey()`. The watcher used to hold its
+   * own hand-written list of filter names, and TP-0235 round 2 found the hole:
+   * `kind` reached `queryFor()` but not the watcher, so choosing a Kind issued
+   * no read and left the previous page on screen. These cases read the key the
+   * watcher reads, so a server filter that `queryFor()` grows is covered without
+   * a second place to remember.
+   */
+  it("changes for every server filter, Kind included, and not for the debounced search", async () => {
+    const list = await freshList();
+    const rest = list.filterReloadKey();
+
+    boardModule.board.filters.kind = "evolution";
+    assert.notEqual(list.filterReloadKey(), rest, "a Kind change must reload the list");
+    boardModule.board.filters.kind = "all";
+    assert.equal(list.filterReloadKey(), rest);
+
+    for (const [field, value] of [
+      ["assignee", "agent"],
+      ["priority", "high"],
+      ["status", "todo"],
+      ["label", "ops"],
+    ]) {
+      boardModule.board.filters[field] = value;
+      assert.notEqual(list.filterReloadKey(), rest, `a ${field} change must reload the list`);
+      boardModule.board.filters[field] = "all";
+    }
+    assert.equal(list.filterReloadKey(), rest, "every field back at rest restores the key");
+
+    boardModule.board.currentProjectId = "p2";
+    assert.notEqual(list.filterReloadKey(), rest, "a project switch must reload the list");
+    boardModule.board.currentProjectId = "p1";
+
+    // `priority: none` is a display band `loadFirst()` short-circuits to an
+    // empty page: the query carries no priority, so the key states the band.
+    boardModule.board.filters.priority = "none";
+    assert.notEqual(list.filterReloadKey(), rest, "the empty priority band must reload the list");
+    boardModule.board.filters.priority = "all";
+
+    boardModule.board.filters.search = "alpha";
+    assert.equal(list.filterReloadKey(), rest, "the search keystroke has its own debounce");
+  });
+
+  it("a Kind change is a new first page at offset 0", async () => {
+    const list = await freshList();
+    const calls = installFetch({
+      "GET /api/v1/tasks": (_req, call) =>
+        call === 1
+          ? ok({ tasks: page(0, 2), total: 2 })
+          : ok({ tasks: [{ ...page(0, 1)[0], id: "td_evo", identifier: "TD-EVO", kind: "evolution" }], total: 1 }),
+    });
+    await list.loadFirst();
+    const before = list.filterReloadKey();
+
+    boardModule.board.filters.kind = "evolution";
+    assert.notEqual(list.filterReloadKey(), before, "the watcher's source must see the Kind change");
+    // What the view's watcher does when the key changes.
+    list.reset();
+    await list.loadFirst();
+
+    assert.equal(calls.length, 2);
+    assert.equal(queryOf(calls[1]).offset, "0", "the reload is the first page");
+    assert.equal(queryOf(calls[1]).kind, "evolution");
+    assert.deepEqual(list.list.tasks.map((task) => task.identifier), ["TD-EVO"]);
   });
 });
 

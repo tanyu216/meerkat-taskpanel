@@ -95,42 +95,46 @@ export function createTasksRepository(db) {
   //     auto-accept must be able to prove this round already has a review;
   //   * the original of a live review — a review whose original was canceled
   //     is cleanup the planner decides from both rows;
-  //   * every resolution card of a live original, whatever its status — the
-  //     landing attempt counter is history, so the done attempts are what make
-  //     the next one `a2` (dropping them reuses a finished attempt's identity);
   //   * every child of a live container (`epic` or `evolution`) — a
   //     container's rollup must describe all of its children, including the
   //     done ones.
   //
-  // Archived rows stay out, exactly as `list` keeps them out. The terminal
-  // pair mirrors the idempotency read above and the domain's status set.
+  // Archived rows stay out, exactly as `list` keeps them out — with one
+  // exception: every resolution card of a live original, archived or not. The
+  // landing attempt counter is history, so the done attempts are what make the
+  // next one `a2`; dropping an archived one resets the count and reuses a
+  // finished attempt's idem/target (TP-0221). A resolution card of a terminal
+  // original is never planned again, so its archived history stays out. The
+  // terminal pair mirrors the idempotency read above and the domain's status set.
   const selectWorkflowSnapshot = db.prepare(`SELECT ${SELECT_LIST} FROM tasks
-    WHERE archived_at IS NULL
-      AND (
-        status NOT IN ('done', 'canceled')
-        OR review_of_id IN (
-          SELECT id FROM tasks
-           WHERE archived_at IS NULL AND status NOT IN ('done', 'canceled')
-        )
-        OR id IN (
-          SELECT review_of_id FROM tasks
-           WHERE archived_at IS NULL AND review_of_id IS NOT NULL
-             AND status NOT IN ('done', 'canceled')
-        )
-        OR (
-          json_valid(meta_json)
-          AND trim(CAST(json_extract(meta_json, '$.landing_resolution_of') AS TEXT)) IN (
-            SELECT identifier FROM tasks
+    WHERE (
+        archived_at IS NULL
+        AND (
+          status NOT IN ('done', 'canceled')
+          OR review_of_id IN (
+            SELECT id FROM tasks
              WHERE archived_at IS NULL AND status NOT IN ('done', 'canceled')
           )
+          OR id IN (
+            SELECT review_of_id FROM tasks
+             WHERE archived_at IS NULL AND review_of_id IS NOT NULL
+               AND status NOT IN ('done', 'canceled')
+          )
+          OR id IN (
+            SELECT rel.target_task_id FROM task_relations rel
+              JOIN tasks parent ON parent.id = rel.source_task_id
+             WHERE rel.relation_type = 'parent'
+               AND parent.kind IN ('epic', 'evolution')
+               AND parent.archived_at IS NULL
+               AND parent.status NOT IN ('done', 'canceled')
+          )
         )
-        OR id IN (
-          SELECT rel.target_task_id FROM task_relations rel
-            JOIN tasks parent ON parent.id = rel.source_task_id
-           WHERE rel.relation_type = 'parent'
-             AND parent.kind IN ('epic', 'evolution')
-             AND parent.archived_at IS NULL
-             AND parent.status NOT IN ('done', 'canceled')
+      )
+      OR (
+        json_valid(meta_json)
+        AND trim(CAST(json_extract(meta_json, '$.landing_resolution_of') AS TEXT)) IN (
+          SELECT identifier FROM tasks
+           WHERE archived_at IS NULL AND status NOT IN ('done', 'canceled')
         )
       )
     ORDER BY sort_order ASC, created_at ASC, project_id ASC, identifier ASC`);

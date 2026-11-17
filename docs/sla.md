@@ -624,8 +624,13 @@ on the board:
   skipped entirely, so an archive does not grow the read; a card whose
   `status_changed_at` cannot be read is fetched anyway, because an unreadable origin must
   not be able to suppress a row;
-- **one card read per surviving alert** (`sla get <ref>`), which always includes that
-  card's trail.
+- **one re-read per surviving alert** (`sla get <ref>`): the same scoped snapshot query as
+  the pass — the negative predicates ("no fix card", "no review card") can only be decided
+  over that set, and §9.6 requires the re-read to run the same rule rather than restate it —
+  plus **only the target card's** comment trail, with the alerts filtered back to that
+  card. The snapshot is one statement bounded by live work; what a survivor adds is its
+  own trail, so the per-card cost is unchanged. The target is unioned into the set when the
+  scope excludes it (a terminal card is still a legitimate `sla get`).
 
 The snapshot also carries the `deps_satisfied` hint's inputs: a dependency named by a live
 card's `meta.depends_on` is read whatever its age, because the hint asks for its terminal

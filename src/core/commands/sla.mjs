@@ -82,9 +82,21 @@ export function slaSnapshot(ctx, input = {}) {
   // trigger lives on a non-terminal card, which the set holds in full. A cap
   // on this set could only reintroduce the truncation bug: there is no safe
   // order to cut it in, so the set is bounded by live work instead.
+  //
+  // The single-card read (`sla get <ref>`, the pre-emit re-check) reads the
+  // **same** set and filters the alerts to its target afterwards. A one-card
+  // set can never prove either negative predicate — it would answer "no fix
+  // card" / "no review card" for every card — which is the false alarm this
+  // face used to emit after the board had already closed the wait (TP-0213).
+  // The target is unioned in: `listSlaSnapshot` promises what the rows need,
+  // not a restriction on which ref may be asked about (a terminal card is
+  // still a legitimate `sla get`).
   let tasks;
+  let target = null;
   if (single) {
-    tasks = [ctx.repos.tasks.requireAnyRef(input.card.trim())];
+    target = ctx.repos.tasks.requireAnyRef(input.card.trim());
+    tasks = ctx.repos.tasks.listSlaSnapshot({ since });
+    if (!tasks.some((task) => task.id === target.id)) tasks = [...tasks, target];
   } else {
     tasks = ctx.repos.tasks.listSlaSnapshot({ since });
   }
@@ -99,10 +111,13 @@ export function slaSnapshot(ctx, input = {}) {
     if (id !== "" && !taskByIdentifier.has(id)) taskByIdentifier.set(id, tasks[index]);
   }
 
-  // A single-card read always fetches the trail: the pre-emit re-check must be
-  // able to see a gate that was answered regardless of elapsed time.
+  // A single-card read always fetches the target's trail: the pre-emit
+  // re-check must be able to see a gate that was answered regardless of elapsed
+  // time. The other cards in the read set close the negative predicates through
+  // their own fields, not their trails, and their rows are filtered out below —
+  // so the trail budget stays one card.
   const wanted = single
-    ? cards.map((card) => String(card.identifier ?? card.id ?? "")).filter((id) => id !== "")
+    ? [String(target.identifier ?? target.id ?? "")].filter((id) => id !== "")
     : trailReadCandidates(cards, { now, periodSeconds, rows: config.rows });
   const selected = wanted.slice(0, trailLimit);
   const trails = {};
@@ -135,10 +150,14 @@ export function slaSnapshot(ctx, input = {}) {
     peerRequired: false,
   });
 
-  // The single-card surface answers "is this card's row still open?" — a
-  // board-level row has no per-card answer and is filtered out.
+  // The single-card surface answers "is this card's row still open?" — so the
+  // rule set's rows are filtered back to the target, and a board-level row
+  // (no per-card answer) is dropped.
+  const targetIds = single ? new Set([target.identifier, target.id].filter(Boolean)) : null;
   const alerts = single
-    ? result.alerts.filter((alert) => alert.sla_row !== "leader_stalled")
+    ? result.alerts.filter(
+        (alert) => alert.sla_row !== "leader_stalled" && targetIds.has(alert.card_id),
+      )
     : result.alerts;
 
   const warning = leaderAttributionWarning(input.leaderId ?? null, cards, trails);

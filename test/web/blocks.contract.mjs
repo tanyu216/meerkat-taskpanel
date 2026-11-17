@@ -171,8 +171,8 @@ export const DOMAINS = Object.freeze({
   THEME_DOC: Object.freeze(["meerkat-taskpanel", "dark", "auto"]),
   /** Toast kinds (B14). */
   TOAST_KIND: Object.freeze(["info", "success", "danger"]),
-  /** Detail template slots (B09). */
-  SLOT: Object.freeze(["description", "relations", "agent-session", "attachments", "comments", "activity"]),
+  /** Detail template slots (B09). `evolution` rides the card's own brief (TP-0234). */
+  SLOT: Object.freeze(["description", "relations", "agent-session", "attachments", "comments", "activity", "evolution"]),
   /** Markdown editor modes (B23). */
   MD_MODE: Object.freeze(["write", "preview", "split"]),
   /**
@@ -220,12 +220,28 @@ export const DOMAINS = Object.freeze({
   /** Detail drawer states (B09). */
   DRAWER_STATE: Object.freeze(["closed", "open", "closing"]),
   /**
-   * TP-0075 — the head badge's kind vocabulary: the card's own stored `kind`.
-   * ADR 0014 made a review card its own kind, so the three values are
-   * `task|epic|review`; `review` still carries the marker `review_of` as its
-   * identity, and the badge's word comes from `kind.<value>`.
+   * TP-0075 / TP-0234 — the kind vocabulary: the card's own stored `kind`.
+   * ADR 0014 made a review card its own kind, and ADR 0027 added evolution, so
+   * the four values are `task|epic|review|evolution`; `review` still carries the
+   * marker `review_of` as its identity, and the badge's word comes from
+   * `kind.<value>` (`task` is the default and draws no chip).
    */
-  KIND: Object.freeze(["epic", "task", "review"]),
+  KIND: Object.freeze(["epic", "task", "review", "evolution"]),
+  /**
+   * B04 — the Kind control's own domain: the four card kinds plus the resting
+   * `all`. `all` is a value of its own because `task` is a real row; `review`
+   * is absent because ADR 0014's switch is the one way to show review cards.
+   */
+  KIND_FILTER: Object.freeze(["all", "task", "epic", "evolution"]),
+  /**
+   * B09 — the evolution criteria ledger's closed status vocabulary. The same
+   * four words the acceptance list uses, but `not_applicable` is not one of
+   * them: an evolution criterion may not be answered N/A (the frontend reads a
+   * stored N/A conservatively as `not_met`).
+   */
+  EVO_STATUS: Object.freeze(["met", "partial", "not_met", "pending"]),
+  /** B10 — the create surface's two panels, named on the form's own attribute. */
+  CREATE_KIND: Object.freeze(["task", "evolution"]),
   /** Overlay panel states (B18/B19). */
   PANEL_STATE: Object.freeze(["closed", "open"]),
   /** Token reveal icons (B19). */
@@ -369,6 +385,8 @@ export const SOURCE_CHECKS = Object.freeze({
 
 /** The ten consistency items' invariants, reused where several blocks share one. */
 const REQUIRED_BY_EVERY_CARD = Object.freeze([
+  // TP-0234 — every card states what it is; `task` is the default word.
+  "[data-kind]",
   "[data-identifier]",
   "[data-id]",
   "[data-status]",
@@ -978,6 +996,13 @@ const BLOCKS = [
       "[data-filter-label-summary]",
       "[data-filter-label-search]",
       "[data-filter-label-option]",
+      // TP-0234 — the fifth field, Kind (single choice; `review` is deliberately
+      // not a row because ADR 0014's switch already governs it).
+      "[data-filter-kind]",
+      "[data-filter-kind-value]",
+      "[data-filter-kind-summary]",
+      "[data-filter-kind-text]",
+      "[data-filter-kind-option]",
       // ADR 0014 — the implementation-only review switch (the prototype has no
       // review card). It sits beside the filters but is not one: it changes
       // what the board is, so it stays out of `activeFilterCount`.
@@ -1136,6 +1161,32 @@ const BLOCKS = [
       { kind: "count", selector: "[data-filter-priority-option]", equals: 6 },
       { kind: "count", selector: "[data-assignee-filter-option][aria-current=\"true\"]", equals: 1 },
       { kind: "count", selector: "[data-filter-priority-option][aria-current=\"true\"]", equals: 1 },
+
+      /* ---- TP-0234 · the Kind field, the bar's third scalar ----------------
+         Single choice over `all | task | epic | evolution`; the trigger states
+         the chosen row as plain text and each row carries its own `aria-pressed`
+         (the status set's carrier, used here because the chosen row is written in
+         the same pass). `review` is not a row: ADR 0014's switch is the one way
+         to show review cards, and a second control must not become a second
+         entry point. The fourth value is `evolution` (ADR 0027's container). */
+      { kind: "count", selector: "[data-filter-kind]", equals: 1 },
+      { kind: "count", selector: "[data-filter-kind][data-dismiss-on-outside]", equals: 1 },
+      { kind: "count", selector: "[data-filter-kind-option]", equals: 4 },
+      {
+        kind: "order",
+        selector: "[data-filter-kind-option]",
+        attribute: "data-kind-value",
+        equals: DOMAINS.KIND_FILTER,
+      },
+      {
+        kind: "domain",
+        selector: "[data-filter-kind-option]",
+        attribute: "data-kind-value",
+        subset: DOMAINS.KIND_FILTER,
+      },
+      { kind: "count", selector: "[data-filter-kind-option][aria-pressed=\"true\"]", equals: 1 },
+      { kind: "text", probe: "[data-filter-kind-text]", oneOf: ["Kind: All", "类型：全部"] },
+      { kind: "computed", probe: "[data-filter-kind-summary]", property: "height", equalsPx: 32 },
 
       /* ---- R13 · the named assignee, and no `x` --------------------------
          The control's four static rows are the document's (B04's own domain) and
@@ -1344,9 +1395,22 @@ const BLOCKS = [
     scope: "board",
     status: "active",
     required: [...REQUIRED_BY_EVERY_CARD],
-    states: ["[data-dragging=\"true\"]", "[data-done=\"true\"]", "[data-canceled=\"true\"]"],
+    states: [
+      "[data-dragging=\"true\"]",
+      "[data-done=\"true\"]",
+      "[data-canceled=\"true\"]",
+      // TP-0234 — the evolution card's progress summary. It exists only on an
+      // evolution card, so it is a volatile hook, not a resting one; its numbers
+      // ride attributes on the summary (one writer re-words them on a language
+      // switch) and the card lists only facts the board read can prove.
+      "[data-evo-summary]",
+      "[data-evo-metrics]",
+    ],
     rules: [
       { kind: "identical-hookset", selector: "[data-card]", when: "board view" },
+      // TP-0234 — kind is the card's identity axis; an absent kind reads as
+      // `task` in the render layer, so the domain here is the stored vocabulary.
+      { kind: "domain", selector: "[data-card]", attribute: "data-kind", subset: DOMAINS.KIND },
       { kind: "domain", selector: "[data-card]", attribute: "data-status", subset: DOMAINS.STATUS },
       { kind: "domain", selector: "[data-card]", attribute: "data-priority", subset: DOMAINS.PRIORITY },
       { kind: "domain", selector: "[data-card]", attribute: "data-assignee-kind", subset: DOMAINS.ASSIGNEE_KIND },
@@ -1570,6 +1634,13 @@ const BLOCKS = [
       "[data-detail-assignee-avatar]",
       "[data-detail-assignee-label]",
       "[data-detail-assignee-platform]",
+      // TP-0234 — a container's Assignee row (label and value) leaves together;
+      // the hook is on both columns so a half-row cannot be stranded.
+      "[data-detail-assignee-row]",
+      // TP-0234 — the evolution brief's section is resident (hidden for every
+      // non-evolution card); its body is the card data's own landing.
+      "[data-detail-evolution]",
+      "[data-detail-evolution-body]",
       "[data-detail-reporter]",
       "[data-detail-reporter-avatar]",
       "[data-detail-reporter-label]",
@@ -1692,6 +1763,21 @@ const BLOCKS = [
       "[data-detail-send-back-note]",
       "[data-detail-send-back-confirm]",
       "[data-detail-send-back-cancel]",
+      // TP-0234 — the evolution brief's data-driven half. These exist only while
+      // an evolution card is open, so they are `states`, not resting `required`
+      // hooks: the aim/progress/ledger/budget/history copy and one row per frozen
+      // criterion. `[data-evo-history]` additionally exists only for an earlier
+      // increment (no rows ⇒ no block, because an empty history would be a lie).
+      "[data-evo-criteria-met]",
+      "[data-evo-round]",
+      "[data-evo-meter]",
+      "[data-evo-slice]",
+      "[data-evo-increment]",
+      "[data-evo-criterion]",
+      "[data-evo-round-note]",
+      "[data-evo-max]",
+      "[data-evo-frozen]",
+      "[data-evo-history]",
       // ADR 0014 — the Acceptance tab's read-only review-round rows. They exist
       // only for a card some review card audits, so they are data-driven
       // `states`, not resting `required` hooks. Each row names the review card
@@ -1876,6 +1962,20 @@ const BLOCKS = [
       // dom-smoke, and the acceptance pass opens TD-REV and reads Review.
       { kind: "domain", selector: "[data-detail-kind]", attribute: "data-kind", subset: DOMAINS.KIND },
       { kind: "text", probe: "[data-detail-kind-label]", oneOf: ["Task", "任务"], when: "drawer open" },
+      // TP-0234 — the evolution section is resident and hides whole for a card
+      // without a brief; the Assignee row's two halves are the one hook, so a
+      // container either keeps the row or drops it whole. The ledger's closed
+      // status vocabulary is `data-evo-status` (the same four words the
+      // acceptance list uses; a `not_applicable` verdict is read as `not_met`
+      // because an evolution criterion may not be N/A).
+      { kind: "count", selector: "[data-detail-evolution]", equals: 1 },
+      { kind: "count", selector: "[data-detail-assignee-row]", equals: 2 },
+      {
+        kind: "domain",
+        selector: "[data-evo-criterion]",
+        attribute: "data-evo-status",
+        subset: DOMAINS.EVO_STATUS,
+      },
       { kind: "computed", probe: "[data-detail-status-chip]", property: "height", equalsPx: 18, when: "drawer open" },
       {
         kind: "computed",
@@ -2157,27 +2257,62 @@ const BLOCKS = [
     status: "active",
     required: [
       "[data-create-task-form]",
+      // TP-0234 — the title and the two panels follow the kind switch; the form
+      // states which kind is in force.
+      "[data-create-task-title]",
+      "[data-create-kind-option]",
+      "[data-create-panel]",
       "[data-create-task-text]",
       "[data-create-task-examples]",
       "[data-create-task-example]",
       "[data-create-task-project]",
       "[data-create-task-hint]",
       "[data-create-task-submit]",
+      // TP-0234 — the evolution panel's structured composer. The evaluation
+      // seat is resident (the only form P1 stores is `review`, and it is
+      // disabled); `command` and its row are deliberately not rendered before
+      // P3 (TP-0231).
+      "[data-create-evo-aim]",
+      "[data-create-evo-criteria]",
+      "[data-create-evo-criterion]",
+      "[data-create-evo-criterion-text]",
+      "[data-create-evo-criterion-eval]",
+      "[data-create-evo-criterion-remove]",
+      "[data-create-evo-add]",
+      "[data-create-evo-slice]",
+      "[data-create-evo-max]",
       "[data-modal-close]",
     ],
     states: [],
     rules: [
       { kind: "count", selector: "[data-create-task]", equals: 1 },
       { kind: "count", selector: "[data-create-task-panel]", equals: 1 },
+      { kind: "count", selector: "[data-create-task-title]", equals: 1 },
+      { kind: "count", selector: "[data-create-kind-option]", equals: 2 },
+      {
+        kind: "domain",
+        selector: "[data-create-task-form]",
+        attribute: "data-create-kind",
+        subset: DOMAINS.CREATE_KIND,
+      },
+      { kind: "count", selector: "[data-create-panel]", equals: 2 },
+      { kind: "count", selector: "[data-create-panel=\"task\"]", equals: 1 },
+      { kind: "count", selector: "[data-create-panel=\"evolution\"]", equals: 1 },
       { kind: "count", selector: "[data-create-task-text]", equals: 1 },
       { kind: "count", selector: "[data-create-task-example]", equals: 3 },
       { kind: "count", selector: "[data-create-task-project]", equals: 1 },
       { kind: "count", selector: "[data-create-task-submit]", equals: 1 },
       { kind: "count", selector: "[data-create-task-hint]", equals: 1 },
+      { kind: "text", probe: "[data-create-task-title]", oneOf: ["New task", "新建任务"] },
+      // The panel opens on two blank criterion rows (the prototype's own) and
+      // adds up to 20; the ceiling is the domain's `EVOLUTION_CRITERIA_MAX`.
+      { kind: "count", selector: "[data-create-evo-criterion]", equals: 2 },
       // R19 — the three examples are a reading ladder, one per row.
       { kind: "computed", probe: "[data-create-task-examples]", property: "flexDirection", equals: "column" },
-      { kind: "absent", selector: "[data-create-task-title]" },
       { kind: "absent", selector: "[data-create-two-col]" },
+      // P3 boundary — the `command` evaluation (TP-0231) has no service behind
+      // it yet, so the implementation must not render its input or accept one.
+      { kind: "absent", selector: "[data-create-evo-criterion-command]" },
       { kind: "absent", selector: "[data-create-task-status]" },
       { kind: "absent", selector: "[data-create-task-priority]" },
       {

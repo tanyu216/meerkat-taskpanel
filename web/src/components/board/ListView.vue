@@ -29,6 +29,7 @@ import { computed, watch } from "vue";
 import { identifierText } from "../../lib/identifier.js";
 import { board, kindLabel, openDetail, priorityOf, projectLoading } from "../../stores/board.js";
 import {
+  filterReloadKey,
   list,
   listTotal,
   loadFirst,
@@ -74,23 +75,19 @@ watch(
  * search box debounces (250 ms, the timer lives in the store); every other
  * control resets at once. Both only act while the list is the active view — the
  * board keeps its own client-side filtering of the working set.
+ *
+ * The watcher reads the store's one `filterReloadKey()`, not its own list of
+ * filter names: a filter that `queryFor()` turns into a request reloads the
+ * list without a second place to remember (TP-0235 round 2 — `kind` was in the
+ * query and missing here, so the rows stayed stale).
  */
-watch(
-  () => [
-    board.currentProjectId,
-    board.filters.assignee,
-    board.filters.priority,
-    board.filters.status,
-    board.filters.label,
-  ],
-  () => {
-    if (view.value !== "list") return;
-    resetList();
-    loadFirst().catch(() => {
-      // The failure is on `list.error` and rendered by this view.
-    });
-  },
-);
+watch(filterReloadKey, () => {
+  if (view.value !== "list") return;
+  resetList();
+  loadFirst().catch(() => {
+    // The failure is on `list.error` and rendered by this view.
+  });
+});
 watch(() => board.filters.search, () => scheduleSearchLoad());
 
 /**

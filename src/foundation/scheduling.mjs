@@ -45,10 +45,10 @@ import {
 
 /**
  * Default cap on concurrently running card sessions — worker and review sessions
- * share it. The loop reserves no slots per role: demand decides the split (at 8
- * the nominal steady state is 6 workers + 2 reviews, not a guarantee).
+ * share it. The loop reserves no slots per role: demand decides the split (at 16
+ * the nominal steady state is 12 workers + 4 reviews, not a guarantee).
  */
-export const DEFAULT_MAX_CONCURRENCY = 8;
+export const DEFAULT_MAX_CONCURRENCY = 16;
 /**
  * The SLA measurement period, seconds — no longer a scheduling cadence.
  * Defined once in `constants.mjs` (the board's SLA config reads it too) and
