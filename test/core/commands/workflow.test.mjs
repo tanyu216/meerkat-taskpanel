@@ -36,6 +36,53 @@ const VERDICT = {
   author: REVIEWER,
 };
 
+/**
+ * A delivered original parked on a landing conflict, plus one finished
+ * (`attempt=1`) resolution card for it. `archived` archives that card through
+ * the production command, so the fixture also proves the terminal gate took it.
+ */
+function landingConflictWithAttempt(commands, db, { archived = false } = {}) {
+  const original = commands.createTask({
+    projectId: "proj",
+    title: "Lands on a conflict",
+    assignee: "linus",
+    acceptanceMode: "auto",
+    actor: HUMAN,
+  });
+  commands.moveStatus({ id: original.id, to: "in_progress", actor: WORKER });
+  commands.deliver({ taskId: original.id, report: DELIVERY, actor: WORKER });
+  commands.updateTask({
+    id: original.id,
+    patch: {
+      meta: {
+        landing_state: "conflict",
+        landing_round: "1",
+        landing_lane: "lane/PROJ-0001",
+        landing_project_dir: "/proj",
+        landing_target: "dev",
+        landing_conflicts: JSON.stringify(["docs/tech-spec.md"]),
+      },
+    },
+    actor: WORKER,
+  });
+
+  insertTask(db, {
+    id: "resolution-1",
+    identifier: "PROJ-9001",
+    status: "done",
+    title: "Resolve the landing conflict for PROJ-0001",
+    meta_json: JSON.stringify({
+      landing_resolution_of: original.identifier,
+      landing_resolution_round: "1",
+      landing_resolution_attempt: "1",
+      landing_resolution_tier: "assignee",
+      no_land: "1",
+    }),
+  });
+  if (archived) commands.archive({ id: "resolution-1", actor: HUMAN, days: 0 });
+  return original;
+}
+
 function board(fn) {
   return withBoard(({ db }) => {
     const repos = createRepositories(db);
@@ -195,47 +242,27 @@ describe("commands/workflowTick — the board's plan", () => {
 
   it("counts a done resolution card when planning the next landing attempt", async () => {
     await board(({ commands, db }) => {
-      // The original landed on a conflict and is waiting for a second attempt.
-      const original = commands.createTask({
-        projectId: "proj",
-        title: "Lands on a conflict",
-        assignee: "linus",
-        acceptanceMode: "auto",
-        actor: HUMAN,
-      });
-      commands.moveStatus({ id: original.id, to: "in_progress", actor: WORKER });
-      commands.deliver({ taskId: original.id, report: DELIVERY, actor: WORKER });
-      commands.updateTask({
-        id: original.id,
-        patch: {
-          meta: {
-            landing_state: "conflict",
-            landing_round: "1",
-            landing_lane: "lane/PROJ-0001",
-            landing_project_dir: "/proj",
-            landing_target: "dev",
-            landing_conflicts: JSON.stringify(["docs/tech-spec.md"]),
-          },
-        },
-        actor: WORKER,
-      });
+      const original = landingConflictWithAttempt(commands, db);
 
-      // The first attempt finished (`done`). It no longer holds the idem key,
-      // but the attempt counter is history: the next resolution is `a2`.
-      insertTask(db, {
-        id: "resolution-1",
-        identifier: "PROJ-9001",
-        status: "done",
-        title: "Resolve the landing conflict for PROJ-0001",
-        meta_json: JSON.stringify({
-          landing_resolution_of: original.identifier,
-          landing_resolution_round: "1",
-          landing_resolution_attempt: "1",
-          landing_resolution_tier: "assignee",
-          no_land: "1",
-        }),
-      });
+      const result = commands.workflowTick({ assignee: "jobs" });
+      const create = result.workflow.actions.find((action) => action.type === "create_resolution");
+      assert.ok(create, JSON.stringify(result.workflow));
+      assert.equal(create.attempt, 2);
+      assert.equal(create.idem, `landing-resolution|${original.identifier}|r1|a2`);
+      assert.equal(create.target, `landing-resolution:${original.identifier}:r1:a2`);
+    });
+  });
 
+  it("counts an archived done resolution card when planning the next landing attempt (TP-0221)", async () => {
+    await board(({ commands, db }) => {
+      const original = landingConflictWithAttempt(commands, db, { archived: true });
+      // The card is really archived: the regression is a lost board-history
+      // read, not a missing status.
+      assert.notEqual(commands.getTask({ id: "resolution-1" }).archivedAt, null);
+
+      // The attempt counter is history, not live work. Dropping the archived
+      // done attempt resets the count and reuses a finished attempt's idem and
+      // target — the delta review identity of the archived round.
       const result = commands.workflowTick({ assignee: "jobs" });
       const create = result.workflow.actions.find((action) => action.type === "create_resolution");
       assert.ok(create, JSON.stringify(result.workflow));

@@ -603,6 +603,33 @@ describe("repositories/tasks", () => {
     });
   });
 
+  it("keeps an archived terminal resolution card whose original is still live", async () => {
+    await board(({ repos }) => {
+      const original = makeTask(repos, { id: "original", status: "in_review", title: "Conflicted" });
+      const closed = makeTask(repos, { id: "closed", status: "done", title: "Closed" });
+      const kept = makeTask(repos, {
+        id: "resolution-archived",
+        status: "done",
+        title: "Resolve the landing conflict",
+        meta: { landing_resolution_of: original.identifier, landing_resolution_attempt: "1" },
+      });
+      const dropped = makeTask(repos, {
+        id: "resolution-archived-closed",
+        status: "done",
+        title: "Resolve a closed conflict",
+        meta: { landing_resolution_of: closed.identifier, landing_resolution_attempt: "1" },
+      });
+      repos.tasks.archive({ id: kept.id, now: TS2 });
+      repos.tasks.archive({ id: dropped.id, now: TS2 });
+
+      // TP-0221 — the attempt counter is history: an archived terminal attempt
+      // of a live original still makes the next one `a2`. Archiving it must not
+      // reset the count and reuse a finished attempt's idem/target.
+      const ids = repos.tasks.listWorkflowSnapshot().map((task) => task.id).sort();
+      assert.deepEqual(ids, ["original", "resolution-archived"]);
+    });
+  });
+
   it("keeps an archived row out of the workflow snapshot, like every board read", async () => {
     await board(({ repos }) => {
       const live = makeTask(repos, { id: "live" });
