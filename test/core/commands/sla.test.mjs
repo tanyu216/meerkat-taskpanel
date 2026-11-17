@@ -232,3 +232,132 @@ describe("commands/slaSnapshot — the board read is the rule set, not a capped 
     });
   });
 });
+
+/**
+ * The single-card read (`sla get <ref>`) is the loop's pre-emit re-check
+ * (§9.6). It must decide the **same** negatives the board does: a one-card set
+ * can never prove "no fix card" or "no review card", so the read scopes to the
+ * rule set first and filters the alerts to the target afterwards (TP-0213).
+ */
+describe("commands/slaSnapshot — the single-card read decides the same negatives as the board", () => {
+  /** The rows a card carries, in a comparable shape; the board-level row has no per-card answer. */
+  const cardRows = (result, identifier) =>
+    result.alerts
+      .filter((alert) => alert.card_id === identifier && alert.sla_row !== "leader_stalled")
+      .map((alert) => `${alert.sla_row}:${alert.severity}:${alert.action}`)
+      .sort();
+
+  it("closes defect_card_creation on `sla get` when a done fix card is on the board", async () => {
+    await board(({ db, commands }) => {
+      const create = (title) =>
+        commands.createTask({
+          projectId: "proj",
+          title,
+          status: "blocked",
+          blockedReason: "clarify",
+          actor: WORKER,
+          allowDup: true,
+        });
+      const fixed = create("Defect with a fix");
+      const open = create("Defect without a fix");
+      // Old enough for a trail-derived row to be read on the **board** too
+      // (`trailReadCandidates` skips a card inside its lead), so the two faces
+      // are comparing the same rule, not a capped read.
+      for (const task of [fixed, open]) stamp(db, task.id, OLD);
+      for (const [id, task] of [["c-defect-1", fixed], ["c-defect-2", open]]) {
+        insertComment(db, {
+          id,
+          task_id: task.id,
+          kind: "defect",
+          author_kind: "agent",
+          author_id: "linus",
+          created_at: OLD,
+        });
+      }
+      insertTask(db, {
+        id: "fix-card",
+        identifier: "PROJ-0800",
+        status: "done",
+        labels: JSON.stringify(["category:bug"]),
+        meta_json: JSON.stringify({ fixes: fixed.identifier }),
+        created_at: OLD,
+        status_changed_at: OLD,
+      });
+
+      const one = commands.slaSnapshot({ now: NOW, card: fixed.identifier });
+      assert.deepEqual(
+        one.alerts.filter((alert) => alert.sla_row === "defect_card_creation"),
+        [],
+        "the fix card closes the wait on `sla get` too",
+      );
+      assert.deepEqual(cardRows(one, fixed.identifier), cardRows(commands.slaSnapshot({ now: NOW }), fixed.identifier));
+
+      // The target's own open row still comes through, at the board's verdict.
+      const openOne = commands.slaSnapshot({ now: NOW, card: open.identifier });
+      const defectRows = openOne.alerts.filter((alert) => alert.sla_row === "defect_card_creation");
+      assert.deepEqual(defectRows.map((alert) => alert.card_id), [open.identifier]);
+      assert.equal(defectRows[0].evidence.open_predicate, "no_fix_card");
+      assert.equal(defectRows[0].confidence, "high");
+      assert.deepEqual(cardRows(openOne, open.identifier), cardRows(commands.slaSnapshot({ now: NOW }), open.identifier));
+
+      // The single-card surface stays scoped: only the target card's rows.
+      const targets = new Set([fixed.identifier, open.identifier]);
+      for (const alert of [...one.alerts, ...openOne.alerts]) {
+        assert.ok(
+          targets.has(alert.card_id),
+          `${alert.card_id}/${alert.sla_row} is not the queried card`,
+        );
+      }
+    });
+  });
+
+  it("closes acceptance_card_creation on `sla get` when this round has an open review card", async () => {
+    await board(({ db, commands }) => {
+      const delivered = (title) => {
+        const task = commands.createTask({
+          projectId: "proj",
+          title,
+          assignee: "linus",
+          acceptanceMode: "auto",
+          actor: HUMAN,
+          allowDup: true,
+        });
+        commands.moveStatus({ id: task.id, to: "in_progress", actor: WORKER });
+        commands.deliver({ taskId: task.id, report: DELIVERY, actor: WORKER });
+        age(db, task.id, OLD);
+        return task;
+      };
+      const reviewed = delivered("Reviewed delivery");
+      const unreviewed = delivered("Unreviewed delivery");
+      // An **open** review card of the same round: the negative predicate is
+      // closed the moment it exists, which is exactly the window the loop's
+      // pre-emit re-read has to see.
+      commands.createTask({
+        projectId: "proj",
+        title: "Review of a delivery",
+        assignee: "jobs",
+        reviewOf: reviewed.identifier,
+        reviewRound: commands.getTask({ id: reviewed.id }).deliveryRound,
+        actor: HUMAN,
+      });
+
+      const one = commands.slaSnapshot({ now: NOW, card: reviewed.identifier });
+      assert.deepEqual(
+        one.alerts.filter((alert) => alert.sla_row === "acceptance_card_creation"),
+        [],
+        "the open review card closes the wait on `sla get` too",
+      );
+      assert.deepEqual(cardRows(one, reviewed.identifier), cardRows(commands.slaSnapshot({ now: NOW }), reviewed.identifier));
+
+      const openOne = commands.slaSnapshot({ now: NOW, card: unreviewed.identifier });
+      const acceptanceRows = openOne.alerts.filter((alert) => alert.sla_row === "acceptance_card_creation");
+      assert.deepEqual(acceptanceRows.map((alert) => alert.card_id), [unreviewed.identifier]);
+      assert.equal(acceptanceRows[0].evidence.open_predicate, "no_review_card");
+      assert.equal(acceptanceRows[0].confidence, "high");
+      assert.deepEqual(
+        cardRows(openOne, unreviewed.identifier),
+        cardRows(commands.slaSnapshot({ now: NOW }), unreviewed.identifier),
+      );
+    });
+  });
+});
