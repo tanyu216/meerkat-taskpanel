@@ -995,6 +995,163 @@ describe("orchestrator/workspace — sweeping the registry", () => {
   });
 });
 
+describe("orchestrator/workspace — lane landing state", () => {
+  /**
+   * A directory that passes the checkout probe without a repository behind it:
+   * every git answer comes from the injected runner, so these cases run in the
+   * container too (its image ships no git).
+   */
+  function fakeCheckout() {
+    const dir = mkdtempSync(join(tmpdir(), "meerkat-lane-state-"));
+    writeFileSync(join(dir, ".git"), "");
+    return dir;
+  }
+
+  /** The registry record that still names a slugged branch the canonical name misses. */
+  function stateDirWith(records) {
+    const dir = mkdtempSync(join(tmpdir(), "meerkat-lane-state-registry-"));
+    writeFileSync(ws.registryPath(dir), JSON.stringify({ version: 1, workspaces: records }));
+    return dir;
+  }
+
+  const branchProbe = (branch) => `rev-parse --verify --quiet refs/heads/${branch}`;
+  const branchTip = (branch) => `rev-parse --verify --quiet refs/heads/${branch}^{commit}`;
+
+  it("reports landed when the delivery-round branch tip is already on merge_ref", () => {
+    const projectDir = fakeCheckout();
+    const { run } = recorder([
+      [branchTip("lane/TP-0001-fix"), OK("tip-1")],
+      [branchTip("lane/TP-0001"), OK("tip-1")],
+      [branchProbe("lane/TP-0001-fix"), OK("")],
+      [branchProbe("lane/TP-0001"), OK("")],
+      ["merge-base --is-ancestor tip-1 dev", OK("")],
+    ]);
+    assert.equal(
+      ws.laneLandingState({
+        identifier: "TP-0001",
+        round: 1,
+        title: "Fix",
+        projectDir,
+        projectEntry: { merge_ref: "dev" },
+        run,
+      }),
+      "landed",
+    );
+  });
+
+  it("reports absent when no delivery-round branch exists — nothing is left to merge", () => {
+    const projectDir = fakeCheckout();
+    const { run, calls } = recorder([
+      [branchProbe("lane/TP-0001"), FAIL("", 1)],
+      [branchProbe("lane/TP-0001-fix"), FAIL("", 1)],
+    ]);
+    assert.equal(
+      ws.laneLandingState({
+        identifier: "TP-0001",
+        round: 1,
+        title: "Fix",
+        projectDir,
+        projectEntry: { merge_ref: "dev" },
+        run,
+      }),
+      "absent",
+    );
+    assert.equal(
+      calls.some((call) => call.argv.includes("merge-base")),
+      false,
+      "an absent branch has no tip to judge",
+    );
+  });
+
+  it("reports open when the branch still carries a commit merge_ref does not have", () => {
+    const projectDir = fakeCheckout();
+    const { run } = recorder([
+      [branchTip("lane/TP-0001-fix"), OK("tip-1")],
+      [branchTip("lane/TP-0001"), FAIL("", 128)],
+      [branchProbe("lane/TP-0001-fix"), OK("")],
+      [branchProbe("lane/TP-0001"), FAIL("", 1)],
+      ["merge-base --is-ancestor tip-1 dev", FAIL("", 1)],
+    ]);
+    assert.equal(
+      ws.laneLandingState({
+        identifier: "TP-0001",
+        round: 1,
+        title: "Fix",
+        projectDir,
+        projectEntry: { merge_ref: "dev" },
+        run,
+      }),
+      "open",
+    );
+  });
+
+  it("reads the delivery-round branch from the registry when the canonical name misses", () => {
+    const projectDir = fakeCheckout();
+    const stateDir = stateDirWith([
+      {
+        identifier: "TP-0001",
+        round: 1,
+        branch: "lane/TP-0001-r1-old-title",
+        project_dir: projectDir,
+      },
+    ]);
+    const { run } = recorder([
+      [branchTip("lane/TP-0001-r1-old-title"), OK("tip-9")],
+      [branchProbe("lane/TP-0001-r1-old-title"), OK("")],
+      [branchProbe("lane/TP-0001"), FAIL("", 1)],
+      ["merge-base --is-ancestor tip-9 dev", OK("")],
+    ]);
+    assert.equal(
+      ws.laneLandingState({
+        stateDir,
+        identifier: "TP-0001",
+        round: 1,
+        title: "Renamed",
+        projectDir,
+        projectEntry: { merge_ref: "dev" },
+        run,
+      }),
+      "landed",
+    );
+  });
+
+  it("stays unknown when git cannot answer, so a hold is never erased on a guess", () => {
+    const projectDir = fakeCheckout();
+    const unavailable = ws.laneLandingState({
+      identifier: "TP-0001",
+      round: 1,
+      projectDir,
+      projectEntry: { merge_ref: "dev" },
+      run: () => null,
+    });
+    assert.equal(unavailable, "unknown", "git did not start");
+
+    const broken = recorder([[branchProbe("lane/TP-0001"), FAIL("fatal: broken", 128)]]);
+    assert.equal(
+      ws.laneLandingState({
+        identifier: "TP-0001",
+        round: 1,
+        projectDir,
+        projectEntry: { merge_ref: "dev" },
+        run: broken.run,
+      }),
+      "unknown",
+      "an unresolvable probe is not an absent branch",
+    );
+
+    const notACheckout = join(fakeCheckout(), "elsewhere");
+    assert.equal(
+      ws.laneLandingState({
+        identifier: "TP-0001",
+        round: 1,
+        projectDir: notACheckout,
+        projectEntry: { merge_ref: "dev" },
+      }),
+      "unknown",
+    );
+  });
+});
+
 // One real-git leg. Skipped when git is absent (the container image may strip
 // it); everything above runs from the injected runner.
 describe("orchestrator/workspace — real git", () => {
@@ -1261,6 +1418,55 @@ describe("orchestrator/workspace — real git", () => {
         "a missing branch is not invented",
       );
       void lane;
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("judges a lane merged, unmerged or gone against the real git graph", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-lane-settled-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-lane-settled-state-"));
+    try {
+      const open = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      assert.equal(
+        ws.laneLandingState({
+          stateDir,
+          identifier: "TP-0001",
+          round: 1,
+          projectDir: project,
+          projectEntry: { merge_ref: "dev" },
+        }),
+        "open",
+        "the lane commit is not on dev yet",
+      );
+
+      ws.mergeWorkspace({ workspace: open });
+      assert.equal(
+        ws.laneLandingState({
+          stateDir,
+          identifier: "TP-0001",
+          round: 1,
+          projectDir: project,
+          projectEntry: { merge_ref: "dev" },
+        }),
+        "landed",
+        "the lane tip is an ancestor of dev after the merge",
+      );
+
+      const removed = ws.removeWorkspace({ workspace: open });
+      assert.equal(removed.ok, true, removed.reason);
+      assert.equal(
+        ws.laneLandingState({
+          stateDir,
+          identifier: "TP-0001",
+          round: 1,
+          projectDir: project,
+          projectEntry: { merge_ref: "dev" },
+        }),
+        "absent",
+        "a deleted lane leaves nothing to merge",
+      );
     } finally {
       rmSync(stateDir, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });
