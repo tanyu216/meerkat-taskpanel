@@ -60,7 +60,7 @@ stdout is the data plane and its stderr is the product's error surface.
 | `pool_killed` | error | the ping clock's only enforcement: a pool past a phase deadline plus one minute — SIGTERM once per wedge, then SIGKILL on a later ping; `wedgedKillAt`/`wedgedSigkillAt` are in `pool-wedge.json` |
 | `pool_wedged` | error | the wedged verdict's vocabulary; the enforced record is `pool_killed` when the ping acts |
 | `turn_spawn_failed` | error | an agent CLI (`claude`, `codex` or `pi`) could not be spawned for a turn |
-| `skill_opener` | info (warn when the opener fails) | one resident session sent its role-skill opener; the line carries `key`, `command`, `outcome` (`ok`/`failed`), `duration_ms`, and `error` on failure. One record per send — a session that needed no opener emits none. The durations are the data an opener-timeout decision reads |
+| `skill_opener` | info (warn when the opener fails) | one resident session sent its role-skill opener; the line carries `key`, `command`, `outcome` (`ok`/`failed`) and `duration_ms`, and **a failure line also carries `error` while a success line carries none**. One record per send — a session that needed no opener emits none. The durations are the data an opener-timeout decision reads |
 | `event_loop_blocked` | error | the board's 1 s probe fired more than 2 s late — the loop was blocked and cannot heal itself; the record is written when it frees up |
 | `board_unresponsive` | error | the ping's third consecutive failed `/health` probe (1 s bound); the ping never stops the board on this record — the guard/operator owns that decision |
 | `cli_command`, `cli_failure` | debug | CLI diagnostics (off unless `TASKD_LOG_LEVEL=debug`) |
@@ -79,6 +79,12 @@ the loop: `taskd` writes `event=event_loop_blocked` when its 1 s probe fires mor
 late, and the ping writes `event=board_unresponsive` after three consecutive failed `/health`
 probes. A missing skill and an unsupported Node exit 78 (`EX_CONFIG`), which systemd is told
 not to restart.
+
+The loop's logger passes **every field the call site names** through as a logfmt field, so an
+event's data is on the line rather than folded into the prose: `reattach_timeout` carries
+`cards` (the timed-out card ids), `pool_killed` carries `phase` and `age_ms`, and `crash_loop`
+carries `boot_failures`, `delay_ms`, `started_at` and `health_path`. A caller adds a field by
+naming it at the call site; there is no separate field registry to update.
 
 ### The line
 

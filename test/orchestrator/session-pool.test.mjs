@@ -614,6 +614,67 @@ describe("session pool", () => {
     await pool.stop();
   });
 
+  it("emits no skill_opener when the session sends no opener (inline host)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "jobs", agent: "Jobs", lanes: ["worker"], kind: "codex" });
+    const fake = fakePool();
+    const logs = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), {
+      ...card(f, "T-1", f.app, "worker"),
+      agent: "Jobs",
+      actor_kind: "codex",
+    });
+    await pool.tick();
+
+    const worker = fake.opened.find((handle) => handle.role === "worker" && handle.cwd === f.app);
+    assert.ok(worker, "the inline worker session opens");
+    assert.equal(worker.prompts.length, 1, "no opener turn on an inline host");
+    assert.ok(
+      logs.every((entry) => entry.meta?.event !== "skill_opener"),
+      `a session that sent no opener emits no event: ${JSON.stringify(logs)}`,
+    );
+    await pool.stop();
+  });
+
+  it("emits one skill_opener per fresh conversation, not per dispatch", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const fake = fakePool();
+    const logs = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    const enqueue = () =>
+      enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    enqueue();
+    await pool.tick();
+    // A second handoff for the same card resumes its own session; the skill is
+    // already in the conversation, so the opener must not be sent again.
+    enqueue();
+    await pool.tick();
+
+    const workers = fake.opened.filter(
+      (handle) => handle.role === "worker" && handle.cwd === f.app,
+    );
+    assert.equal(workers.length, 1, "the loaded session is reused");
+    assert.equal(workers[0].prompts.length, 3, "opener + two dispatches");
+    assert.match(workers[0].prompts[0], /^\/linus\nFlags: /, "the first turn is the opener");
+    const events = logs.filter((entry) => entry.meta?.event === "skill_opener");
+    assert.equal(events.length, 1, `only the fresh conversation is timed: ${JSON.stringify(logs)}`);
+    await pool.stop();
+  });
+
   it("opens the reviewer session with the review card, original and round", async (t) => {
     const f = fixture(t);
     installRole(f.dir, {
