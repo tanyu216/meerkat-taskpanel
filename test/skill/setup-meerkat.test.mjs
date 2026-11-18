@@ -166,7 +166,6 @@ describe("skill frontmatter and the four-step shape", () => {
     assert.match(skill, /belong to\s+`coding-init`/i, "the rule pointers are coding-init's");
   });
 
-
   it("keeps the setup prose free of host instruction filenames", () => {
     const files = ["SKILL.md", ...readdirSync(join(SKILL, "references")).map((name) => join("references", name))];
     for (const file of files) {

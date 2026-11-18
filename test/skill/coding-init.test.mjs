@@ -186,7 +186,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(reference, /`written`\s*\/\s*`unchanged`\s*\/\s*`skipped`\s*\/\s*`conflict`/);
     assert.match(reference, /Codex/, "the Codex trust step is named");
     assert.match(reference, /\/hooks/, "the trust happens in /hooks");
-    assert.match(reference, /session worktree under `\.worktrees\/<slug>`/i, "a mid-run arming has a path");
+    assert.match(reference, /from `\.worktrees\/<slug>`/i, "a mid-run arming has a path");
     assert.match(reference, /Off switch/i);
     assert.match(reference, /never add this wiring to the installer|only initialization point/i);
   });

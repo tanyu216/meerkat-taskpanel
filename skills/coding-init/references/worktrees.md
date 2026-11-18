@@ -4,12 +4,10 @@ Step 9. Two parts: the project's **worktree and branch rules** page under `docs/
 optional runtime guard that makes the rules hard to ignore. The page is the project's rule and
 the guard's opt-in marker; the guard is a best practice, not a mandatory install.
 
-**Install it last.** This step runs after every other primary-checkout write in this skill: the
-scaffold, the project documents, the `docs/agents/` rules, the agent-instruction entry, the
-security files and the CI files. Once `docs/agents/worktrees.md` exists and a guard is active,
-writes to the primary checkout are denied — including the instruction-entry write. If a guard was
-already active from an earlier run, writing the page arms it mid-run: finish the remaining writes
-from a session worktree under `.worktrees/<slug>`.
+**Install it last.** Every other primary-checkout write comes first — scaffold, documents, the
+`docs/agents/` rules, the instruction entry, security and CI files. Once the page exists and a
+guard is active, a primary-checkout write is denied; a guard already active from an earlier run
+arms as the page lands, so finish anything remaining from `.worktrees/<slug>`.
 
 ## The page: `docs/agents/worktrees.md`
 
@@ -133,7 +131,6 @@ After the write:
 
 ## The off switch
 
-Deleting `docs/agents/worktrees.md` removes the project from the guard's protected set. Existing
-worktrees are never deleted by that act; remove them with `taskctl worktree leave` / `sweep`.
-The hook entries may stay installed — they become no-ops for this project and still guard any
-other project that carries the marker.
+Deleting the page is the opt-out (rule 6); nothing is deleted on its behalf. Remove a leftover
+worktree with `taskctl worktree leave` / `sweep`. The hook entries may stay installed — they
+become no-ops for this project and still guard any other project that carries the marker.
