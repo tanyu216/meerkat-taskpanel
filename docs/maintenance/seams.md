@@ -47,7 +47,13 @@ split the file.
   loop's dispatch and workflow execution around the `scheduling.mjs` plans.
 - `src/orchestrator/passes.mjs` — the passes read the board and call the plans.
 - `src/orchestrator/session.mjs` — the resident pool executes; its bounds
-  (`DIRECTOR_MAX_ATTEMPTS`) are named constants.
+  (`DIRECTOR_MAX_ATTEMPTS`) are named constants. Its dispatch is split along the seam:
+  `planCards` (recover, read, open, claim, start the sends) returns a value
+  `{ok, jobs, sends}` and writes the queue only through the existing mutators;
+  `settleOneJob` is the one writer of a finished turn, applied by
+  `settleJobsInOrder` (default `tick`) or `scheduleSettlements` (the pool's single
+  chain). The in-flight registry is a decision input, never a persisted fact
+  (ADR [0029](../adr/0029-planning-is-decoupled-from-turns.md)).
 - `src/orchestrator/board.mjs` — the board adapter.
 
 ## Adding or changing a seam
