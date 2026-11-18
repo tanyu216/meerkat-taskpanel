@@ -246,7 +246,7 @@ describe("supervisor status", () => {
         "--home", dir,
       ],
       { HOME: dir },
-      { isAlive: () => false, now: () => NOW, run: noUnits() },
+      { isAlive: () => false, now: () => NOW, run: noUnits(), cpuPct: null },
       { out: (text) => out.push(text), err: () => {} },
     );
 
@@ -293,7 +293,7 @@ describe("supervisor status", () => {
         "--home", dir,
       ],
       { HOME: dir },
-      { isAlive: (pid) => pid === 4242, now: () => NOW, run: noUnits() },
+      { isAlive: (pid) => pid === 4242, now: () => NOW, run: noUnits(), cpuPct: null },
       { out: (text) => out.push(text), err: () => {} },
     );
     assert.equal(code, 0);
@@ -330,7 +330,7 @@ describe("supervisor status", () => {
         "--home", dir,
       ],
       { HOME: dir },
-      { isAlive: (pid) => pid === 4242, now: () => NOW, run: noUnits() },
+      { isAlive: (pid) => pid === 4242, now: () => NOW, run: noUnits(), cpuPct: null },
       { out: (text) => out.push(text), err: () => {} },
     );
 
@@ -358,7 +358,7 @@ describe("supervisor status", () => {
         "--home", dir,
       ],
       { HOME: dir },
-      { isAlive: () => false, now: () => NOW, run: noUnits() },
+      { isAlive: () => false, now: () => NOW, run: noUnits(), cpuPct: null },
       { out: (text) => out.push(text), err: () => {} },
     );
     assert.equal(code, 0);
@@ -395,6 +395,90 @@ describe("supervisor status", () => {
     const units = probeUnits(optsFor(dir), { run });
     assert.equal(units.cron.any, true);
     assert.equal(units.cron.loaded.block, true);
+  });
+});
+
+describe("supervisor status — the host CPU gate", () => {
+  it("reports the injected reading, the threshold and the paused verdict", () => {
+    const dir = tempDir();
+    const over = probeSupervisor(optsFor(dir), {
+      isAlive: () => false,
+      now: () => NOW,
+      run: noUnits(),
+      cpuPct: 94,
+    });
+    assert.deepEqual(over.host, { cpu_pct: 94, cpu_pause_pct: 90, cpu_paused: true });
+
+    const under = probeSupervisor(optsFor(dir), {
+      isAlive: () => false,
+      now: () => NOW,
+      run: noUnits(),
+      cpuPct: 41,
+    });
+    assert.deepEqual(under.host, { cpu_pct: 41, cpu_pause_pct: 90, cpu_paused: false });
+
+    // Not sampled: console/doctor reuse the probe without a reading, and a
+    // missing reading is null, never a fabricated zero.
+    const unsampled = probeSupervisor(optsFor(dir), {
+      isAlive: () => false,
+      now: () => NOW,
+      run: noUnits(),
+    });
+    assert.deepEqual(unsampled.host, { cpu_pct: null, cpu_pause_pct: 90, cpu_paused: false });
+  });
+
+  it("uses the configured threshold in both the verdict and the report", async () => {
+    const dir = tempDir();
+    const opts = parseArgs(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir, MEERKAT_TASKPANEL_CPU_PAUSE_PCT: "80" },
+    );
+    const report = probeSupervisor(opts, {
+      isAlive: () => false,
+      now: () => NOW,
+      run: noUnits(),
+      cpuPct: 85,
+    });
+    assert.equal(report.host.cpu_pause_pct, 80);
+    assert.equal(report.host.cpu_paused, true);
+
+    const out = [];
+    const code = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir, MEERKAT_TASKPANEL_CPU_PAUSE_PCT: "80" },
+      { isAlive: () => false, now: () => NOW, run: noUnits(), cpuPct: 85 },
+      { out: (text) => out.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    assert.match(out.join(""), /^ {2}host: {6}cpu 85% \(pause at 80%\) — paused$/m);
+  });
+
+  it("says cpu unknown when nothing was sampled", async () => {
+    const dir = tempDir();
+    const out = [];
+    const code = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      { isAlive: () => false, now: () => NOW, run: noUnits(), cpuPct: null },
+      { out: (text) => out.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    assert.match(out.join(""), /^ {2}host: {6}cpu unknown \(pause at 90%\)$/m);
   });
 });
 

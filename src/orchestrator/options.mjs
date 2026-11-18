@@ -53,7 +53,7 @@ import {
   resolveConfigDir,
   resolveKindConfigPath,
 } from "../foundation/agent-paths.mjs";
-import { STATE_FILES, statePathsForDir } from "../foundation/loop-state.mjs";
+import { DEFAULT_CPU_PAUSE_PCT, STATE_FILES, statePathsForDir } from "../foundation/loop-state.mjs";
 import { resolveLoopState } from "../foundation/state-dir.mjs";
 
 /** Parse a `KEY=value` env file, or `{}` when it is absent/unreadable. */
@@ -137,6 +137,23 @@ function resolvePositive(input, fallback) {
     if (value === undefined || value === null || value === "") continue;
     const parsed = typeof value === "number" ? value : Number.parseInt(String(value).trim(), 10);
     if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  return fallback;
+}
+
+/**
+ * First integer in [1, 100] among flag > env > config, else fallback. A
+ * percentage is clamped to a range, not merely bounded below: 0 would mean
+ * "always paused" and 101 would mean "never", and both are configuration
+ * mistakes the operator did not intend to write.
+ */
+function resolvePercent(input, fallback) {
+  for (const value of [input.flag, input.env, input.file]) {
+    if (value === undefined || value === null || value === "") continue;
+    const text = String(value).trim();
+    if (!/^\d+$/.test(text)) continue;
+    const parsed = Number(text);
+    if (parsed >= 1 && parsed <= 100) return parsed;
   }
   return fallback;
 }
@@ -281,6 +298,9 @@ function defaultOptions(env) {
     patrolInterval: DEFAULT_PATROL_SECONDS, // the SLA measurement period, not a schedule
     patrolIntervalExplicit: false, // true only when `--patrol-interval` was given
     maxConcurrency: undefined, // resolved below: flag > env > per-kind config > 8
+    // The host CPU gate's threshold. No flag: install/environment policy, like
+    // the kind order — a per-invocation value would make a pause unreproducible.
+    cpuPausePct: undefined,
     claimUnassigned: undefined,
     recoverStale: undefined,
     recoverWedged: undefined,
@@ -495,6 +515,16 @@ export function parseArgs(argv, env = process.env) {
       file: opts.configFile.MEERKAT_TASKPANEL_PROJECT_IDLE_MS,
     },
     30 * 60 * 1000,
+  );
+  // The whole-host CPU threshold. An invalid value falls back to the default:
+  // a typo must never pause the board (or disable the brake) silently.
+  opts.cpuPausePct = resolvePercent(
+    {
+      flag: opts.cpuPausePct,
+      env: env.MEERKAT_TASKPANEL_CPU_PAUSE_PCT,
+      file: opts.configFile.MEERKAT_TASKPANEL_CPU_PAUSE_PCT,
+    },
+    DEFAULT_CPU_PAUSE_PCT,
   );
   // A git project's cards get their own worktree by default. `shared` is the
   // explicit old behaviour: every card in the project's checkout.

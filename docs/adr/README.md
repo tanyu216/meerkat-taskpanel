@@ -48,6 +48,7 @@ what a change must comply with.
 | [0027](0027-evolution-is-a-card-kind.md) | An evolution is a fourth card kind: a non-claimable container carrying a frozen criterion list, a synthesis review per round, replanning that detaches the current increment, and a `max_rounds` safety cap with a slice checkpoint | Proposed |
 | [0028](0028-the-role-install-record-is-a-reconciled-projection.md) | The role install record (`recorded_on`, `record.orphans`) lives in `roles.json` as a reconciled projection; disk stays the routing truth, drift is reported | Accepted |
 | [0029](0029-planning-is-decoupled-from-turns.md) | A dispatch pass plans and starts its sends, and each turn settles on one chain as it finishes; `tickStartedAt` spans the oldest in-flight turn; a card is never dispatched twice while in flight | Proposed |
+| [0031](0031-host-cpu-pause-gate.md) | A whole-host CPU threshold (default 90%, 5 s window) pauses new card and director turns; in-flight turns, recovery and poll are never gated, and an unreadable reading opens the gate | Proposed |
 
 ## Writing one
 

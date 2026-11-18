@@ -712,6 +712,18 @@ the file is created and added only when missing on an upgrade:
 MEERKAT_TASKPANEL_WORKFLOW=yes
 ```
 
+The host CPU gate's threshold is written the same way and needs no prompt — it has a safe
+default and no flag:
+
+```ini
+MEERKAT_TASKPANEL_CPU_PAUSE_PCT=90
+```
+
+At or above this whole-host CPU percentage (5 s average, legal 1–100, invalid values fall back
+to 90) the pool starts no new card or director turn; the first pass below it resumes. Existing
+installs without the key run at 90. See
+[`scheduling.md § Host CPU gate`](../scheduling.md#host-cpu-gate).
+
 Reviewer selection is **not** install or config state: the local role catalog's
 `default_reviewer` owns it, and `MEERKAT_TASKPANEL_REVIEWER` is deprecated and ignored.
 
