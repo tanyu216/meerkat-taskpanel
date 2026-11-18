@@ -19,8 +19,9 @@ Six capabilities, worked as **six steps in a fixed order**, one step at a time:
 
 Load only the reference a step needs; detection runs once, before Step 1. This skill is
 **command-only** (`disable-model-invocation: true`) because it installs software and writes
-files. Card operations are the `meerkat` board skill's contract; the security toolchain is
-the Linus role's. This skill installs and configures, and ships no copy of a role's prose.
+files. Card operations are the `meerkat` board skill's contract; system initialization and the
+security toolchain are `coding-init`'s. This skill installs and configures, and ships no copy of
+a role's prose.
 
 In the commands below, `<skill-dir>` is the directory containing this `SKILL.md` and
 `<checkout>` is the detected source tree. Run the bundled scripts and `install.sh` by
@@ -328,8 +329,9 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
   ships **no copy of their content** — no role workflow, self-check or reviewer protocol.
   A project's `docs/agents/review-scenarios/` files are the project's own checks, written
   from the user's answers; they are not a copy of the reviewer's built-in scenarios.
-- **The security toolchain is Linus's.** If the machine must be pre-provisioned, point at
-  `<linus-skill-dir>/scripts/security-tools.mjs --check`; never install a scanner here.
+- **System initialization is `coding-init`'s.** The scaffold, project documents, agent
+  instructions, CI gates and security toolchain ship with `coding-init`; point at it rather than
+  installing a scanner here.
 - **Second run changes no managed content.** Role skills, env keys, docs and the
   instruction entry report `unchanged` rather than being restated.
 

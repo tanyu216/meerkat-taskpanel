@@ -7,13 +7,14 @@
 #
 #   * `meerkat` — the board. Every agent kind installs it (`install_skill`). It was
 #     `meerkat-taskpanel` before the rename; `install_skill` migrates a legacy directory.
-#   * `meerkat-director`, `meerkat-chat`, `setup-meerkat` — the team layer. They follow the
-#     **primary** agent kind (`install_team_skills`): the explicit `--supervisor=enable`
-#     actor kind when one is named, else the first claude|codex|pi in normalized --target
-#     order.
+#   * `meerkat-director`, `meerkat-chat`, `setup-meerkat`, `coding-init` — the team layer.
+#     They follow the **primary** agent kind (`install_team_skills`): the explicit
+#     `--supervisor=enable` actor kind when one is named, else the first claude|codex|pi in
+#     normalized --target order.
 #   * the role skills (`skills/*/role.json`) — `install.sh` assigns each role to the kinds
-#     that already carry it (a fresh role defaults to the primary kind). director/chat/setup
-#     are never detected: the runtime finds the director wherever its skill is installed.
+#     that already carry it (a fresh role defaults to the primary kind). director/chat/setup/
+#     coding-init are never detected: the runtime finds the director wherever its skill is
+#     installed.
 #
 # Each agent-kind script sources this file and calls the pieces it needs. The two bundle agent kinds
 # (claude, codex) add the config / command / trigger helpers below; the skill-only agent kind
@@ -204,13 +205,14 @@ resolve_agent_cli_dir() {
   esac
 }
 
-# board_skill_name / chat_skill_name / director_skill_name / setup_skill_name — the skills
-# this installer distributes. The setup skill is copied only for the Claude bundle (see
-# claude.sh).
+# board_skill_name / chat_skill_name / director_skill_name / setup_skill_name /
+# coding_init_skill_name — the skills this installer distributes. coding-init is the
+# command-only system-initialization skill; it follows the primary kind with the team layer.
 board_skill_name() { printf '%s\n' "meerkat"; }
 chat_skill_name() { printf '%s\n' "meerkat-chat"; }
 director_skill_name() { printf '%s\n' "meerkat-director"; }
 setup_skill_name() { printf '%s\n' "setup-meerkat"; }
+coding_init_skill_name() { printf '%s\n' "coding-init"; }
 
 # role_skill_names — the role skills this repository ships, discovered from
 # `role.json` under `skills/` (the same `meerkat-role` marker the supervisor and
@@ -1370,6 +1372,7 @@ install_team_skills() {
     install_skill "$team_agent_dir" "$team_label" "$(director_skill_name)" copy
     install_skill "$team_agent_dir" "$team_label" "$(chat_skill_name)" copy
     install_skill "$team_agent_dir" "$team_label" "$(setup_skill_name)" copy
+    install_skill "$team_agent_dir" "$team_label" "$(coding_init_skill_name)" copy
   fi
   for team_role in $team_roles; do
     install_skill "$team_agent_dir" "$team_label" "$team_role" copy

@@ -154,12 +154,12 @@ baseline. It also refuses one it cannot check:
 - **an anchor per claim** — each `met` cites `evidence[n]` from the review report's own
   `evidence[]`. A `met` with no reference (`no_anchor`) or one that points past the list
   (`dangling_anchor`) is `ACCEPTANCE_INCOMPLETE`. The report must also carry at least one
-  `command` anchor, because the reviewer runs the declared gate itself
+  `command` anchor, because the reviewer runs the affected checks itself
   (`details.reason = "no_command_evidence"`);
 - **the earlier findings** — every item the baseline carries from an earlier round is
   resolved with its evidence or explicitly deferred; a silent drop is a `REJECT`;
-- **the gate** — the project's `meta.review_gate` command, its exit code and the coverage it
-  reports, or `n/a — none declared` with the targeted checks named.
+- **the gate** — the checks `meta.review_gate` names, their exit codes and coverage, or
+  `n/a — none declared` with the targeted checks named.
 
 A `met` that cannot be reproduced is `not_met`; `partial` never softens a requirement that
 was not implemented. These are the same rules the role assets state

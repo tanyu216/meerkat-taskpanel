@@ -56,7 +56,8 @@ branches come off it. The flow is:
 > on `main`, enable *Require a pull request before merging* and require exactly two status
 > checks: `ci-success` (which aggregates the `check`, `docker`, `contract`, `paths` and
 > `signposts` jobs) and `security-success` (which aggregates `Dependency scan (osv-scanner +
-> npm audit)`, `Secret scan (gitleaks)`, `SAST (CodeQL)` and `SBOM (syft)`). The same rule
+> npm audit)`, `Secret scan (gitleaks)`, `SAST (CodeQL)` and `SBOM (syft)`; the gate is
+> strict, so an unwaived High/Critical fails it). The same rule
 > is worth setting on `dev`, which is where
 > work is merged. The `pre-push` hook refuses a direct push to `main` and runs the container
 > gate as the local half, but it is still a courtesy — `git push --no-verify` bypasses it,

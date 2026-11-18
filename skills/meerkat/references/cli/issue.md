@@ -138,7 +138,7 @@ On an **`agent`** card each `met` item's `note` must cite an anchor from the rep
 `ACCEPTANCE_INCOMPLETE` with `details.unsupported`; an empty evidence list makes every
 reference dangle. An `off` or `human` card is not held to this rule. An APPROVE on a review
 card additionally needs a `{kind: "command", cmd, exit_code}` anchor — the reviewer runs the
-gate it records.
+checks it records.
 
 The same rule bites **at delivery**: `issue deliver` refuses an anchored-`met` violation the
 way `done` would (`ACCEPTANCE_INCOMPLETE`, `details.source = "delivery"`), because a report is

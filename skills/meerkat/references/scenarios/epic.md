@@ -63,13 +63,13 @@ taskctl relation add <dev> --type blocks --target <test-execution>
 taskctl relation add <test-design> --type blocks --target <test-execution>
 ```
 
-**The precondition makes the split legal.** Parallel means scheduled together, never stacked
-on each other's branches: `test-design` must land green with `dev` absent — its deliverable is
-independent of the feature (a test inventory, an acceptance-to-test trace, fixtures, or cases
-against an already-merged interface). If it would author executable tests importing the new
-module, it is not a sibling: fold that work into `dev`, or let `test-execution` author and run
-the tests after `dev` lands. Check by running the suite on the `test-design` branch before
-merging it.
+**The precondition is what makes the split legal.** Parallel means scheduled together, never
+stacked on each other's branches, and `test-design` must land green with `dev` absent — its
+deliverable is independent of the feature (a test inventory, an acceptance-to-test trace, fixtures,
+or cases against an interface that is already merged). If it would author executable tests that
+import the new module, it is not a sibling: fold that work into `dev`, or let `test-execution`
+author and run the tests after `dev` lands. Check by running the affected suite on the
+`test-design` branch before merging it.
 
 `test-execution` lands only after both are on the base branch, so its branch carries no
 unmerged sibling commit. One trap: `issue candidates` withholds a card whose `blocks`

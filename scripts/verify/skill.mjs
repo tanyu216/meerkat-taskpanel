@@ -9,8 +9,8 @@
  *
  * The board skill goes to every agent kind; the supervisor's director skill, the human's chat
  * console, every role skill (each directory carrying `role.json` with the `meerkat-role`
- * marker — the standard five are `jobs`, `linus`, `turing`, `reviewer`, `worker`) and
- * `setup-meerkat` go to the primary kind. All live in the one `skills/` tree.
+ * marker — the standard five are `jobs`, `linus`, `turing`, `reviewer`, `worker`),
+ * `setup-meerkat` and `coding-init` go to the primary kind. All live in the one `skills/` tree.
  *
  * Node builtins only.
  */
@@ -24,7 +24,13 @@ import { listRoleSkills } from "../install/lib/role-skills.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 /** The non-role skills shipped from `skills/`, in the order this checker reports them. */
-const STATIC_SKILLS = Object.freeze(["meerkat", "meerkat-chat", "meerkat-director", "setup-meerkat"]);
+const STATIC_SKILLS = Object.freeze([
+  "meerkat",
+  "meerkat-chat",
+  "meerkat-director",
+  "setup-meerkat",
+  "coding-init",
+]);
 
 /**
  * The role skills this repository ships, discovered from `role.json` — the same

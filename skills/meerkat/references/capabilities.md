@@ -36,8 +36,8 @@ taskctl --json --agent <agent> --actor-kind <kind> [--env-file <p>] [--url <u>] 
 
 A project carries no acceptance default and no reviewer: the card states its own mode,
 and the review card's assignee selects the reviewing role. `meta.review_gate` names the
-one command the reviewer re-runs; it is copied into the review card's description (or
-`n/a — none declared`), never validated or executed by the board.
+gate whose checks the reviewer runs; it is copied into the review card's description
+(or `n/a — none declared`), never validated or executed by the board.
 
 ## 3. Candidate scan and atomic claim
 

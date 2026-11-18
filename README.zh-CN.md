@@ -97,7 +97,8 @@ meerkat-taskpanel/
 ├── skills/                       # meerkat（看板）、meerkat-director（决策）、
 │                                 #   meerkat-chat（人的实时对话台）、
 │                                 #   jobs/linus/turing/reviewer/worker（角色）、
-│                                 #   setup-meerkat（六个轮次；复制给主 kind）
+│                                 #   setup-meerkat（六个轮次；复制给主 kind）、
+│                                 #   coding-init（系统初始化；复制给主 kind）
 ├── .claude-plugin/               # marketplace + board 插件清单（插件根 = 仓根）
 ├── .pi/                          # Pi 扩展（由 package.json 的 `pi` 字段声明）
 ├── design/                       # 设计文档：DESIGN / BLOCKS、prototype/、brand/、assets/
@@ -169,9 +170,11 @@ bash install.sh --target claude|codex|pi|server|all
 
 仓根就是 board 的插件根，每个 harness 都就地读那一份 `skills/`，不再各拿一份副本。OpenClaw 不是安装目标；[实践指南](#openclaw通过-im-会话管理看板)会手工安装它的两个 skill。
 
-`meerkat-director`、`meerkat-chat`、`setup-meerkat` 与角色 skill 不走 marketplace 分发。`install.sh` 把它们装到**主 kind**——显式 `--supervisor=enable` 指定的 kind（若指定），否则是 `--target` 顺序里第一个 `claude|codex|pi`（`all` → claude）；升级时角色会在已承载它的 kind 上刷新。见 [supervisor 与 director](#supervisor-与-director)。
+`meerkat-director`、`meerkat-chat`、`setup-meerkat`、`coding-init` 与角色 skill 不走 marketplace 分发。`install.sh` 把它们装到**主 kind**——显式 `--supervisor=enable` 指定的 kind（若指定），否则是 `--target` 顺序里第一个 `claude|codex|pi`（`all` → claude）；升级时角色会在已承载它的 kind 上刷新。见 [supervisor 与 director](#supervisor-与-director)。
 
 **`setup-meerkat`** 就是 `/setup-meerkat` 命令。它把六种能力做成六个按序执行的轮次：安装与升级（`taskctl`、本地 `taskd` 与 agent 包）、配置冲突修复与参数优化、director 在 `docs/agents/` 下的项目规则、meerkat 的项目规则与由 `init` 写出的项目指令入口、角色在 agent 平台间的放置与迁移、以及从自带模板创建一个新角色。`install.sh` 把它复制到主 kind 的 skill 目录（例如 codex 为主时是 `~/.codex/skills/setup-meerkat`）。其他 agent kind 可以从共享 bundle 就地读到。
+
+**`coding-init`** 就是 `/coding-init` 命令。它把已批准的架构包实例化：项目脚手架、项目文档、agent instructions、构建与测试工具、安全工具链、全量测试与安全扫描 CI 门禁，以及 release/deploy 路径。Linus 负责架构设计并交接给它。它是 command-only，和 `setup-meerkat` 一样复制到主 kind。
 
 角色 skill 没有 roles root：每个角色从承载它的 agent kind 的 `skills/` 树里被发现，**安装位置就是路由**。`/setup-meerkat` 只在用户要求时把角色复制到另一个 kind，且绝不删除用户没点名的角色。
 
@@ -221,7 +224,7 @@ worker 的提问由 director 回答：写 agent `note` 并把卡移回 `todo`，
 
 ### 如何开启（以及成本）
 
-`install.sh` 在**主 kind** 上安装 `meerkat-director`、`meerkat-chat`、`setup-meerkat` 与角色 skill，并写入每个所选 kind 的 launchd、systemd 或 cron 单元。升级时角色会在已承载它的 kind 上刷新。它们不走 marketplace 分发。
+`install.sh` 在**主 kind** 上安装 `meerkat-director`、`meerkat-chat`、`setup-meerkat`、`coding-init` 与角色 skill，并写入每个所选 kind 的 launchd、systemd 或 cron 单元。升级时角色会在已承载它的 kind 上刷新。它们不走 marketplace 分发。
 
 普通安装会**写**单元并**加载**它们：supervisor 默认启用。`none` 只写单元、只打印加载命令；`disable` 卸载：
 

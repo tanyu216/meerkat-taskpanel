@@ -5,9 +5,9 @@
  * the container artifacts — because a YAML workflow cannot be *run* offline. What they pin
  * is the contract the card asks for: the triggers (PR + weekly full + daily
  * incremental + tag; no branch pushes), the two scanners, a syft SBOM produced by
- * this workflow itself, alert-only by default with `SCAN_STRICT=1` to enforce, a
- * required check that always reports, and the promise that the two workflows it
- * must not touch stay out of it.
+ * this workflow itself, strict by default (`SCAN_STRICT=1`) with a dispatch that may
+ * relax to alert-only, a required check that always reports, and the promise that the
+ * two workflows it must not touch stay out of it.
  *
  * Run with: node --test
  */
@@ -116,7 +116,7 @@ describe("static: security-scan.yml", () => {
   it("lets the scanners report findings without failing the run", async () => {
     const text = await read(WORKFLOW);
     const count = [...text.matchAll(/^\s*continue-on-error: true$/gm)].length;
-    assert.ok(count >= 2, `both scanner steps must be alert-only, found ${count}`);
+    assert.ok(count >= 2, `both scanner steps stay continue-on-error; the gate enforces strict (found ${count})`);
   });
 
   it("always reports, and skips only the expensive work", async () => {
