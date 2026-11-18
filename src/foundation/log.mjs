@@ -236,6 +236,9 @@ function snakeKey(key) {
 
 /** `{ name, code?, message }`, plus the stack when debug output is on. */
 function errorValue(error, includeStack) {
+  // A caller that already names a failure as text (`error: "turn timed out"`)
+  // keeps it as one logfmt value instead of a JSON-wrapped object.
+  if (typeof error === "string") return error;
   if (error instanceof Error) {
     const out = { name: error.name };
     if (typeof error.code === "string") out.code = error.code;
