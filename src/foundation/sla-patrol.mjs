@@ -56,6 +56,7 @@
  */
 
 import { AUTOMATED_ACCEPTORS, LOOP_ACCEPTOR } from "./constants.mjs";
+import { evolutionFactsOf } from "./evolution-facts.mjs";
 import {
   isHumanComment,
   newestAgentQuestion,
@@ -694,7 +695,7 @@ function dependsOnOf(card) {
 // ---------------------------------------------------------------------------
 
 function evidenceOf(card, thresholdRef, openPredicate) {
-  return {
+  const evidence = {
     status: card?.status ?? null,
     status_changed_at: card?.status_changed_at ?? null,
     // The loop's board carries no `## Sessions` section: the comparable
@@ -707,6 +708,23 @@ function evidenceOf(card, thresholdRef, openPredicate) {
     threshold_ref: thresholdRef,
     open_predicate: openPredicate,
   };
+  // ADR 0027 §6.3 / TP-0233 — an evolution's wait is not only "blocked since
+  // when": the alert must say which epoch stopped and why. The same facts the
+  // doctor and console read (`foundation/evolution-facts.mjs`), reduced to the
+  // ones an evidence reader needs. The alert's own fields are untouched.
+  if (card?.kind === "evolution") {
+    const facts = evolutionFactsOf(card);
+    evidence.evolution = {
+      round: facts.round,
+      slice_rounds: facts.slice_rounds,
+      max_rounds: facts.max_rounds,
+      checkpoint_round: facts.checkpoint_round,
+      checkpoint_decision: facts.checkpoint === null ? null : facts.checkpoint.decision,
+      hold_code: facts.hold === null ? null : facts.hold.code,
+      escalation: facts.escalated,
+    };
+  }
+  return evidence;
 }
 
 /**

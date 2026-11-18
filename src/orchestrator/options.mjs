@@ -212,6 +212,11 @@ flag("--reviewer", (opts, value) => { opts.reviewerDeprecated = value; });
 flag("--workflow-max-actions", (opts, value) => { opts.workflowMaxActions = value; });
 flag("--review-aging-minutes", (opts, value) => { opts.reviewAgingMinutes = value; });
 flag("--rework-max-rounds", (opts, value) => { opts.reworkMaxRounds = number("--rework-max-rounds", value); });
+// ADR 0027 §6.3 — the evolution loop defaults. Range-checked in
+// `resolveWorkflowConfig`, not here: a value out of [1,12] / [1,64] is a refusal,
+// and the flag parser only has to carry the raw number.
+flag("--evolution-slice-rounds", (opts, value) => { opts.evolutionSliceRounds = number("--evolution-slice-rounds", value); });
+flag("--evolution-max-rounds", (opts, value) => { opts.evolutionMaxRounds = number("--evolution-max-rounds", value); });
 flag("--once", (opts) => { opts.once = true; }, "switch");
 flag("--ping-only", (opts) => { opts.pingOnly = true; }, "switch");
 flag("--continue-only", (opts) => { opts.continueOnly = true; }, "switch");
@@ -283,6 +288,8 @@ function defaultOptions(env) {
     workflowMaxActions: undefined,
     reviewAgingMinutes: undefined,
     reworkMaxRounds: undefined,
+    evolutionSliceRounds: undefined,
+    evolutionMaxRounds: undefined,
     once: false,
     pingOnly: false,
     continueOnly: false,
@@ -718,6 +725,8 @@ export function resolveLoopConfig(opts, env = process.env) {
       workflowMaxActions: opts.workflowMaxActions,
       reviewAgingMinutes: opts.reviewAgingMinutes,
       reworkMaxRounds: opts.reworkMaxRounds,
+      evolutionSliceRounds: opts.evolutionSliceRounds,
+      evolutionMaxRounds: opts.evolutionMaxRounds,
     },
     env,
     file: configFile,
@@ -733,6 +742,8 @@ export function resolveLoopConfig(opts, env = process.env) {
     maxActions: workflow.maxActions,
     reviewAgingMs: workflow.reviewAgingMs,
     reworkMaxRounds: workflow.reworkMaxRounds,
+    evolutionSliceRounds: workflow.evolutionSliceRounds,
+    evolutionMaxRounds: workflow.evolutionMaxRounds,
   };
   return {
     config,
@@ -842,6 +853,12 @@ Options:
   --workflow-max-actions <n> Max workflow writes per pass (default: 20).
   --review-aging-minutes <n> Report a silent review card after this long (default: 60).
   --rework-max-rounds <n>   Park a card after this many review rejections since its last hold (default: 4).
+  --evolution-slice-rounds <n>
+                            Default checkpoint cadence for an evolution with no
+                            frozen slice (1..12, default 12).
+  --evolution-max-rounds <n>
+                            Default safety cap for an evolution with no frozen cap
+                            (1..64, default 12). A card's own max_rounds wins.
   --patrol-llm=yes|no       Allow patrol to start an LLM turn (default: no).
   --notify <cmd>            Run <cmd> with each patrol alert as JSON on stdin.
   --dry-run                 Print intended actions; write nothing, spawn nothing.

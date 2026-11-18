@@ -129,7 +129,10 @@ const INTAKE = [
   },
 ];
 
-function sentinelCli(dir, { allTasks = [], candidates = [], relations = {} } = {}) {
+function sentinelCli(
+  dir,
+  { allTasks = [], candidates = [], relations = {}, tasks = TASKS, comments = COMMENTS } = {},
+) {
   const calls = join(dir, "calls.jsonl");
   const script = join(dir, "sentinel-cli.mjs");
   writeFileSync(
@@ -147,19 +150,19 @@ function sentinelCli(dir, { allTasks = [], candidates = [], relations = {} } = {
       `const allTasks = ${JSON.stringify(allTasks)};`,
       `const candidates = ${JSON.stringify(candidates)};`,
       `const relations = ${JSON.stringify(relations)};`,
+      `const perStatus = ${JSON.stringify(tasks)};`,
+      `const commentMap = ${JSON.stringify(comments)};`,
       "if (!isIntake && has('issue', 'candidates')) {",
       "  data = { candidates };",
       "} else if (!isIntake && has('relation', 'list')) {",
       "  const at = argv.indexOf('relation');",
       "  data = { task_id: null, relations: [], blocked_by: relations[argv[at + 2]] ?? [] };",
       "} else if (!isIntake && args[0] === 'issue' && status !== null) {",
-      `  const tasks = ${JSON.stringify(TASKS)};`,
-      "  data = { tasks: tasks[status] ?? [] };",
+      "  data = { tasks: perStatus[status] ?? [] };",
       "} else if (!isIntake && args[0] === 'issue' && args[1] === 'list') {",
       "  data = { tasks: allTasks };",
       "} else if (!isIntake && args[0] === 'comment') {",
-      `  const comments = ${JSON.stringify(COMMENTS)};`,
-      "  data = { comments: comments[args[2]] ?? [] };",
+      "  data = { comments: commentMap[args[2]] ?? [] };",
       "}",
       'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
     ].join("\n"),
@@ -461,5 +464,205 @@ describe("the live-session console", () => {
     assert.equal(result.questions.length, 0);
     assert.ok(result.errors.length > 0);
     assert.match(result.errors[0], /down/);
+  });
+});
+
+describe("the console and evolutions", () => {
+  const evolutionTasks = {
+    ...TASKS,
+    backlog: [
+      {
+        id: "e-1",
+        identifier: "E-1",
+        title: "A draft evolution",
+        status: "backlog",
+        kind: "evolution",
+        created_at: "2025-12-31T22:00:00Z",
+        meta: { intake_request: "IN-7" },
+      },
+    ],
+    todo: [
+      {
+        id: "e-2",
+        identifier: "E-2",
+        title: "Stopped evolution",
+        status: "todo",
+        kind: "evolution",
+        delivery_round: 5,
+        evolution: { slice_rounds: 4, max_rounds: 12 },
+        meta: { checkpoint: JSON.stringify({ round: 5, decision: "stop" }) },
+      },
+    ],
+    blocked: [
+      ...TASKS.blocked,
+      {
+        id: "e-3",
+        identifier: "E-3",
+        title: "Held evolution",
+        status: "blocked",
+        kind: "evolution",
+        blocked_reason: "decision",
+        delivery_round: 13,
+        evolution: { slice_rounds: 12, max_rounds: 12 },
+        meta: {
+          loop_hold_code: "evolution_cap",
+          loop_hold_round: "13",
+          round_digest: JSON.stringify({
+            round: 12,
+            met: 2,
+            partial: 1,
+            not_met: 0,
+            metric: 1,
+            must_fix: ["tighten it"],
+          }),
+        },
+      },
+    ],
+  };
+
+  const evolutionComments = {
+    ...COMMENTS,
+    "E-3": [
+      {
+        kind: "question",
+        author_kind: "claude",
+        body: "Decide: raise the cap or stop.",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ],
+  };
+
+  it("shows a draft, a director stop, and a held evolution's facts", async () => {
+    const dir = tempDir();
+    const { script } = sentinelCli(dir, {
+      tasks: evolutionTasks,
+      comments: evolutionComments,
+      // The increment history read (`--meta evolution_of=…`, archived
+      // included): one attached child still live and one detached historical
+      // child, for the counts under the held evolution's question.
+      allTasks: [
+        {
+          id: "c-1",
+          identifier: "T-1",
+          status: "canceled",
+          parent_id: "e-3",
+          meta: { evolution_of: "E-3", plan_round: "13" },
+        },
+        {
+          id: "c-90",
+          identifier: "T-90",
+          status: "done",
+          parent_id: null,
+          meta: { evolution_of: "E-3", plan_round: "2" },
+        },
+      ],
+    });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+
+    const draft = result.questions.find((entry) => entry.ref === "E-1");
+    assert.equal(draft.kind, "evolution-confirm");
+    assert.match(draft.question, /freeze the aim and criteria/);
+    assert.match(draft.question, /IN-7/);
+    assert.equal(draft.evolution.draft, true);
+
+    const stopped = result.questions.find((entry) => entry.ref === "E-2");
+    assert.equal(stopped.kind, "evolution-stopped");
+    assert.equal(stopped.evolution.round, 5);
+    assert.equal(stopped.evolution.checkpoint.decision, "stop");
+    assert.match(stopped.question, /checkpoint round 5/);
+
+    const held = result.questions.find((entry) => entry.ref === "E-3");
+    assert.equal(held.kind, "blocked-decision");
+    assert.equal(held.evolution.held, true);
+    assert.equal(held.evolution.hold.code, "evolution_cap");
+    assert.equal(held.evolution.digest.met, 2);
+    assert.equal(held.evolution.digest.partial, 1);
+    assert.deepEqual(held.evolution.digest.must_fix, ["tighten it"]);
+    assert.deepEqual(held.evolution.increment, {
+      attached: 1,
+      done: 0,
+      canceled: 1,
+      terminal: 1,
+      open: 0,
+    });
+    assert.deepEqual(held.evolution.history, { total: 1, done: 1, canceled: 0, open: 0 });
+    assert.deepEqual(result.errors, []);
+  });
+
+  it("prints the evolution facts under the question", async () => {
+    const dir = tempDir();
+    const { script } = sentinelCli(dir, {
+      tasks: evolutionTasks,
+      comments: evolutionComments,
+    });
+    const out = [];
+    const code = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      { run: noUnits, isAlive: () => false, now: () => NOW },
+      { out: (text) => out.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    const text = out.join("");
+    assert.match(text, /E-1 \[evolution-confirm\]/);
+    assert.match(text, /E-2 \[evolution-stopped\]/);
+    assert.match(text, /evolution: round 13\/12, slice 12, hold evolution_cap/);
+  });
+
+  it("says released, not hold, once a later move started a new epoch", async () => {
+    const dir = tempDir();
+    const releasedCard = {
+      id: "e-4",
+      identifier: "E-4",
+      title: "Released draft",
+      status: "backlog",
+      kind: "evolution",
+      delivery_round: 3,
+      status_changed_at: "2026-01-01T00:00:00Z",
+      evolution: { slice_rounds: 12, max_rounds: 12 },
+      meta: {
+        loop_hold_code: "evolution_cap",
+        loop_hold_round: "3",
+        loop_hold_at: "2025-12-31T00:00:00Z",
+      },
+    };
+    const { script } = sentinelCli(dir, { tasks: { backlog: [releasedCard] } });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    const item = result.questions.find((entry) => entry.ref === "E-4");
+    assert.equal(item.evolution.released, true);
+    assert.equal(item.evolution.held, false, "a release is audit, not a hold");
+    assert.equal(item.evolution.hold.code, "evolution_cap", "the code survives as audit");
+
+    const out = [];
+    const code = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      { run: noUnits, isAlive: () => false, now: () => NOW },
+      { out: (text) => out.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    assert.match(out.join(""), /evolution: round 3\/12, slice 12, released evolution_cap/);
   });
 });

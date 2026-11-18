@@ -35,7 +35,12 @@ import {
   checkDeliveryGate,
   WAIVER_MIN_REASON_CHARS,
 } from "../domain/delivery-gate.mjs";
-import { isReopen, isTerminalStatus, transitionPolicyFor } from "../domain/status.mjs";
+import {
+  bumpsDeliveryRound,
+  isReopen,
+  isTerminalStatus,
+  transitionPolicyFor,
+} from "../domain/status.mjs";
 import { acceptanceKey, normalizeAcceptanceList } from "../domain/acceptance.mjs";
 import {
   assertCardAcceptance,
@@ -1587,6 +1592,43 @@ export function heartbeat(ctx, input) {
 }
 
 /**
+ * The epoch markers a **release** or **reopen** of an evolution writes (ADR 0027
+ * §4, TP-0233).
+ *
+ * A release is any move out of `blocked` that is not terminal; a reopen is the
+ * terminal → `todo` edge. Both begin a new epoch, so:
+ *
+ *   * the slice baseline (`meta.checkpoint_round`) becomes `delivery_round - 1`
+ *     — the round before this one, because a slice is the rounds after its origin;
+ *   * `meta.loop_hold_round` records the epoch's starting round (the audit),
+ *     matching the hold key an ordinary card also uses;
+ *   * the previous epoch's `meta.checkpoint` decision is cleared — a `stop` or
+ *     `escalate` binds the epoch it decided, and its text stays on the trail;
+ *   * `evolution_json.max_rounds` (safety) is **absolute**: never reset here.
+ *
+ * `meta.loop_hold_code` is deliberately kept: it names why the last epoch stopped
+ * and the workflow's release detection reads it. `undefined` means "the move is
+ * not an epoch boundary" — `moveCas` then leaves `meta_json` untouched.
+ *
+ * @param {object} current the card before the move
+ * @param {string} to the target status
+ * @param {boolean} reopen `isReopen(current.status, to)`, already computed
+ * @returns {object|undefined} the merged meta to write, or undefined
+ */
+function evolutionEpochMeta(current, to, reopen) {
+  const releasing = current.status === STATUS.BLOCKED && !isTerminalStatus(to);
+  if (current.kind !== TASK_KIND.EVOLUTION || (!releasing && !reopen)) return undefined;
+  const before = Number.isInteger(current.deliveryRound) ? current.deliveryRound : 0;
+  const round = before + (bumpsDeliveryRound(current.status, to) ? 1 : 0);
+  return {
+    ...(current.meta ?? {}),
+    checkpoint_round: String(Math.max(0, round - 1)),
+    loop_hold_round: String(round),
+    checkpoint: "",
+  };
+}
+
+/**
  * Move a task's status. The delivery gate is enforced here *and* by the
  * database; this pass exists so the refusal carries a repair command.
  *
@@ -1783,6 +1825,10 @@ export function moveStatus(ctx, input) {
         // The repository clears the finished card's `idem`/`archived_at` in the
         // same UPDATE — one revision, and no idempotency-index collision.
         reopen,
+        // ADR 0027 §4 / TP-0233 — a release or a reopen starts a new epoch in
+        // the same UPDATE, so no reader can see the new status with the old
+        // slice baseline.
+        meta: evolutionEpochMeta(current, input.to, reopen),
       });
       ctx.repos.activities.append({
         taskId: task.id,

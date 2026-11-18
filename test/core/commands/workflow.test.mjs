@@ -670,3 +670,74 @@ describe("commands/workflowTick — containers are reviewed too (round 2)", () =
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// TP-0233 — the loop's evolution defaults reach the planner through the board
+// ---------------------------------------------------------------------------
+
+describe("commands/workflowTick — the loop's evolution defaults", () => {
+  /**
+   * A hand-written / legacy evolution: its brief predates the two budget keys,
+   * so only the loop default can decide its cap and its slice. The board's
+   * shape trigger refuses such a row from the service, so the fixture drops it
+   * for this one insert — this is exactly the card the default exists for.
+   */
+  function legacyEvolution(fn) {
+    return board(({ db, commands }) => {
+      db.prepare("DROP TRIGGER tr_tasks_evolution_shape_ins").run();
+      const id = insertTask(db, {
+        id: "evolution-legacy",
+        identifier: "PROJ-0100",
+        kind: "evolution",
+        status: "todo",
+        title: "A hand-written evolution",
+        acceptance_json: JSON.stringify(["criterion"]),
+        evolution_json: JSON.stringify({
+          aim: "the goal",
+          criteria: ["criterion"],
+          evaluation: { criterion: "review" },
+          frozen_by: "Terry",
+          frozen_at: "2026-11-17T00:00:00.000Z",
+        }),
+      });
+      return fn({ db, commands, id });
+    });
+  }
+
+  const actionOf = (result, type) => result.workflow.actions.find((item) => item.type === type);
+
+  it("caps a legacy card at the loop's safety, not the code default", async () => {
+    await legacyEvolution(({ db, commands, id }) => {
+      db.prepare("UPDATE tasks SET delivery_round = 13 WHERE id = ?").run(id);
+
+      // No loop value: the code default of 12 is the only cap.
+      assert.equal(actionOf(commands.workflowTick({}), "hold_card")?.code, "evolution_cap");
+
+      // The loop's 30 is what a round-13 card must be measured against.
+      const raised = commands.workflowTick({ evolutionMaxRounds: 30 });
+      assert.equal(
+        actionOf(raised, "hold_card"),
+        undefined,
+        `the raised cap must not hold: ${JSON.stringify(raised.workflow.actions)}`,
+      );
+      assert.ok(actionOf(raised, "dispatch_evolution_plan"), "round 13 still plans");
+    });
+  });
+
+  it("checkpoints on the loop's slice, not the code default", async () => {
+    await legacyEvolution(({ db, commands, id }) => {
+      db.prepare("UPDATE tasks SET delivery_round = 5 WHERE id = ?").run(id);
+
+      // Default slice 12: round 5 is an ordinary replan.
+      assert.equal(actionOf(commands.workflowTick({}), "dispatch_evolution_plan")?.decision, "replan");
+
+      // A loop slice of 4 is spent at round 5: the director is asked.
+      const sliced = commands.workflowTick({ evolutionSliceRounds: 4 });
+      assert.equal(
+        actionOf(sliced, "dispatch_evolution_plan")?.decision,
+        "checkpoint",
+        JSON.stringify(sliced.workflow.actions),
+      );
+    });
+  });
+});

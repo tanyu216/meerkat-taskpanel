@@ -432,6 +432,21 @@ the verdict rules and the acceptance authority are in [`lifecycle.md`](lifecycle
 [`acceptance.md`](acceptance.md); the decisions are `core/domain/workflow.mjs` and
 `core/commands/workflow.mjs`.
 
+**Evolutions.** A proposed fifth part sits between reconcile and outcomes: a `todo` evolution
+with no plan for its round gets a director `replan` row, at a slice boundary a `checkpoint`
+row, at the safety cap an `evolution_cap` hold, and an executing round is left alone — one
+decision row per round, safety → checkpoint → replan. The two rows have dedicated outcome
+probes and the generic question rule must not settle them; a decision outside the four values
+fails the row. A settled checkpoint is applied by this pass: `continue`/`adjust` renew the
+slice (`meta.checkpoint_round = round - 1`, idempotent on replay), `stop` plans nothing and
+leaves the card `todo` for a person (console `evolution-stopped`, doctor `STOPPED`), and
+`escalate` becomes the one crash-safe `hold_card(escalation)` path. A release or reopen writes
+the same slice baseline in the move's own transaction; the safety cap is absolute and never
+reset. The loop's `--evolution-slice-rounds` (1..12, default 12) and `--evolution-max-rounds`
+(1..64, default 12) are the defaults a frozen card value overrides, carried to the planner
+through `issue reconcile`; an out-of-range value is a `VALIDATION_FAILED` refusal at loop
+start. Status, gate and budget are [evolutions.md](evolutions.md)'s subject.
+
 ## Role skills and platform routing
 
 Roles are **installed skills**, discovered from the kind's skills tree, never a config value.

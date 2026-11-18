@@ -712,15 +712,27 @@ export function createTasksRepository(db) {
      * on the board's default reads). Both are written in this same UPDATE, not
      * by a second one: one move, one row revision.
      *
-     * @param {{id: string, ifVersion?: number, to: string, now: string, reportLatestId?: number|null, waiver?: {round: number, reason: string}|null, awaitingReason?: string|null, blockedReason?: string|null, reopen?: boolean}} input
+     * @param {{id: string, ifVersion?: number, to: string, now: string, reportLatestId?: number|null, waiver?: {round: number, reason: string}|null, awaitingReason?: string|null, blockedReason?: string|null, reopen?: boolean, meta?: object}} input
+     *   `meta` is the already-merged metadata object to write in the same
+     *   UPDATE (an evolution release/reopen's epoch markers); omitted means the
+     *   `meta_json` column is left untouched.
      */
     moveCas(input) {
-      const { id, ifVersion, to, now, reportLatestId, waiver, awaitingReason, blockedReason, reopen } = input;
+      const { id, ifVersion, to, now, reportLatestId, waiver, awaitingReason, blockedReason, reopen, meta } = input;
       return transaction(
         db,
         () => {
           const sets = ["status = ?", "status_changed_at = ?", "version = version + 1", "updated_at = ?"];
           const values = [to, now, now];
+          // ADR 0027 / TP-0233 — the epoch markers a release/reopen writes land in
+          // the move's own UPDATE: the move and its epoch are one fact, and a
+          // crash between two writes would leave a card in a new epoch with the
+          // old slice baseline. `meta` is the already-merged object (the caller
+          // read the current meta and patched it), encoded like `taskToRow`.
+          if (meta !== undefined) {
+            sets.push("meta_json = ?");
+            values.push(JSON.stringify(meta));
+          }
           // M1 — the reason column follows the status: set on entry, cleared on
           // every exit (including a move that never touches `awaiting`).
           sets.push("awaiting_reason = ?");

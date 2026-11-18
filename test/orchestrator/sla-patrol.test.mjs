@@ -334,6 +334,40 @@ describe("blocked_clarification", () => {
     assert.equal(result.alerts[0].target, "leader");
   });
 
+  it("adds the evolution facts to a blocked evolution's evidence", () => {
+    const result = plan([
+      card({
+        status: "blocked",
+        blocked_at: ago(130),
+        status_changed_at: ago(130),
+        kind: "evolution",
+        delivery_round: 5,
+        evolution: { slice_rounds: 4, max_rounds: 12 },
+        meta: {
+          loop_hold_code: "escalation",
+          loop_hold_round: "5",
+          checkpoint_round: "0",
+          checkpoint: JSON.stringify({ round: 5, decision: "escalate" }),
+        },
+      }),
+    ]);
+    assert.equal(result.alerts.length, 1);
+    assert.deepEqual(result.alerts[0].evidence.evolution, {
+      round: 5,
+      slice_rounds: 4,
+      max_rounds: 12,
+      checkpoint_round: 0,
+      checkpoint_decision: "escalate",
+      hold_code: "escalation",
+      escalation: true,
+    });
+    assert.equal(result.alerts[0].sla_row, "blocked_clarification");
+
+    // A plain card's evidence is unchanged: no evolution key at all.
+    const plain = plan([card({ status: "blocked", blocked_at: ago(130) })]);
+    assert.equal("evolution" in plain.alerts[0].evidence, false);
+  });
+
   it("falls back to status_changed_at with confidence low when blocked_at is unreadable", () => {
     const result = plan([card({ status: "blocked", blocked_at: null, status_changed_at: ago(130) })]);
     const alert = result.alerts[0];

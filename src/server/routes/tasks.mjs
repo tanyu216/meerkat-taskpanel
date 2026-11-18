@@ -136,6 +136,8 @@ const RECONCILE_BODY = shape({
   assignee: str(),
   review_aging_ms: int(),
   rework_max_rounds: int(),
+  evolution_slice_rounds: int(),
+  evolution_max_rounds: int(),
   max_actions: int(),
 });
 
@@ -367,6 +369,10 @@ export function registerTaskRoutes(router, surface) {
         assignee: body.assignee ?? null,
         reviewAgingMs: body.review_aging_ms,
         reworkMaxRounds: body.rework_max_rounds,
+        // ADR 0027 — the loop's evolution defaults; the planner falls back to
+        // the code default only when these are absent.
+        evolutionSliceRounds: body.evolution_slice_rounds,
+        evolutionMaxRounds: body.evolution_max_rounds,
         maxActions: body.max_actions,
         dryRun: body.dry_run === true,
       });

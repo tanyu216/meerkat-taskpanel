@@ -1417,6 +1417,73 @@ describe("session pool", () => {
     await pool.stop();
   });
 
+  for (const [decision, writes] of [
+    ["continue", true],
+    ["adjust", true],
+    ["stop", false],
+    ["escalate", false],
+  ]) {
+    it(`applies a settled checkpoint decision: ${decision}`, async (t) => {
+      const f = fixture(t);
+      const calls = join(f.dir, "calls.jsonl");
+      writeFileSync(
+        join(f.dir, "cli.mjs"),
+        [
+          'import { appendFileSync } from "node:fs";',
+          `appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+          'process.stdout.write(JSON.stringify({ ok: true, data: {} }));',
+        ].join("\n"),
+      );
+      const pool = createSessionPool({
+        opts: optsFor(f),
+        kindPool: fakePool(),
+        checkpointOutcome: async () => ({
+          ok: true,
+          settled: true,
+          stale: false,
+          decision,
+          status: "todo",
+        }),
+      });
+      t.after(() => pool.stop());
+      await pool.start();
+      enqueueCard(join(f.dir), {
+        id: "checkpoint:E-5:r4",
+        queue_kind: "question",
+        role: "checkpoint",
+        card: "E-5",
+        project: "P",
+        agent: "alice",
+        target_dir: f.app,
+        checkpoint: true,
+        round: 4,
+        dispatch_key: "checkpoint|E-5|r4",
+        question_id: "checkpoint|E-5|r4",
+      });
+      await pool.routeQuestionsNow();
+
+      const row = readCards(f.dir).value.cards.find((card) => card.id === "checkpoint:E-5:r4");
+      assert.equal(row.status, "done", "a decided checkpoint is settled");
+      const recorded = existsSync(calls)
+        ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+        : [];
+      const marker = recorded.find(
+        (argv) => argv.includes("issue") && argv.includes("meta") && argv.includes("E-5"),
+      );
+      if (writes) {
+        // continue/adjust renew the slice: the new baseline is the round before
+        // the audited one, idempotent on replay.
+        assert.ok(marker, `the epoch marker is written; calls: ${JSON.stringify(recorded)}`);
+        assert.ok(marker.includes("checkpoint_round=3"));
+      } else {
+        // stop leaves the phase to refuse planning; escalate becomes the one
+        // crash-safe hold path there. Neither writes an epoch here.
+        assert.equal(marker, undefined, `no epoch write for ${decision}`);
+      }
+      await pool.stop();
+    });
+  }
+
   it("ends an intake row after two unsettled turns without parking a card", async (t) => {
     const f = fixture(t);
     const fake = fakePool();

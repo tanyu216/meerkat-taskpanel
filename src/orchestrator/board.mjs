@@ -828,6 +828,11 @@ export async function runWorkflowPass(opts, config, log) {
   if (config.assignee !== null) args.push("--assignee", config.assignee);
   args.push("--review-aging-ms", String(config.reviewAgingMs));
   args.push("--rework-max-rounds", String(config.reworkMaxRounds));
+  // ADR 0027 — the evolution defaults are resolved on the loop side and the
+  // planner runs on the board, so they cross the boundary here or nowhere: a
+  // card that froze no value would otherwise fall back to the code default 12.
+  args.push("--evolution-slice-rounds", String(config.evolutionSliceRounds));
+  args.push("--evolution-max-rounds", String(config.evolutionMaxRounds));
   args.push("--max-actions", String(config.maxActions));
   // The workflow snapshot is complete by construction (`listWorkflowSnapshot`),
   // so this pass does not carry the lane read cap.
