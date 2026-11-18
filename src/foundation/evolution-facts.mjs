@@ -8,10 +8,14 @@
  * cannot disagree with another about the round, the hold or the digest.
  *
  * It reads what the card already carries — `delivery_round`, `meta.checkpoint`,
- * `meta.checkpoint_round`, `meta.loop_hold_code`, `meta.round_digest`, the
- * frozen `evolution` brief — plus whatever the caller has already read (the
- * attached increment, the archived history, the latest review report). It
- * performs no I/O and takes no clock.
+ * `meta.checkpoint_round`, `meta.loop_hold_code` / `meta.loop_hold_at`,
+ * `meta.round_digest`, the frozen `evolution` brief — plus whatever the caller
+ * has already read (the attached increment, the archived history, the latest
+ * review report). A hold code is a **current** hold only while no later move
+ * released it: `status_changed_at > loop_hold_at` is the person's new epoch, so
+ * the code is reported as audit (`released`) rather than held, the same clock
+ * `assessClose` and the workflow phase read. It performs no I/O and takes no
+ * clock of its own.
  *
  * Node builtins only; this file must not import from `src/orchestrator` or
  * `src/core`.
@@ -184,7 +188,22 @@ export function evolutionFactsOf(card, input = {}) {
 
   const stopped =
     checkpoint !== null && checkpoint.round === round && checkpoint.decision === "stop";
-  const held = hold !== null && EVOLUTION_HOLD_CODES.includes(hold.code);
+  // The marker survives a release as audit, so a code alone is not "held". The
+  // release clock is the one `assessClose` and `planEvolutionPhase` read: a
+  // non-blocked card whose move is newer than `loop_hold_at` started a new
+  // epoch. A `blocked` card is held whatever the clocks say (the loop never
+  // releases one itself), and a marker without a readable stamp is the hold's
+  // crash window, not a release.
+  const evolutionHold = hold !== null && EVOLUTION_HOLD_CODES.includes(hold.code);
+  const heldAt = Date.parse(String(meta.loop_hold_at ?? ""));
+  const changedAt = Date.parse(String(card?.status_changed_at ?? ""));
+  const released =
+    evolutionHold &&
+    card?.status !== "blocked" &&
+    Number.isFinite(heldAt) &&
+    Number.isFinite(changedAt) &&
+    changedAt > heldAt;
+  const held = evolutionHold && !released;
 
   return {
     ref: nonEmpty(card?.identifier),
@@ -205,8 +224,9 @@ export function evolutionFactsOf(card, input = {}) {
     orphans,
     draft: card?.status === "backlog",
     held,
+    released,
     stopped,
-    escalated: hold !== null && hold.code === "escalation",
+    escalated: held && hold.code === "escalation",
     // Every attached child is finished but none achieved: the no-progress
     // signature the loop holds on, shown even if the move has not landed yet.
     no_done: increment.attached > 0 && increment.open === 0 && increment.done === 0,

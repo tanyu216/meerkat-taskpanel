@@ -1966,8 +1966,10 @@ function humanReport(report) {
         parts.push(`checkpoint r${item.checkpoint.round} ${item.checkpoint.decision ?? "?"}`);
       }
       if (item.hold !== null) {
+        // A code survives the person's release as audit; only a card no later
+        // move released is currently held.
         parts.push(
-          `hold ${item.hold.code}` +
+          `${item.released ? "released" : "hold"} ${item.hold.code}` +
             (item.hold.round === null ? "" : ` r${item.hold.round}`) +
             (item.hold.e_code === null ? "" : ` ${item.hold.e_code}`),
         );

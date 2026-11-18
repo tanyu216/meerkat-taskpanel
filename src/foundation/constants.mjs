@@ -954,6 +954,21 @@ export const EVOLUTION_HOLD_CODES = Object.freeze([
 ]);
 
 /**
+ * The decisions a director may write to `meta.checkpoint`.
+ *
+ * One inventory read by the checkpoint row's settle probe
+ * (`readCheckpointOutcome`) and the workflow phase: a marker whose decision is
+ * outside this list did not settle the row and must not be read as `continue`.
+ * The doc (`docs/evolutions.md` § Budget and stopping) names the same four.
+ */
+export const EVOLUTION_CHECKPOINT_DECISIONS = Object.freeze([
+  "continue",
+  "stop",
+  "adjust",
+  "escalate",
+]);
+
+/**
  * How long one `taskctl` child may run before the loop kills and reports it.
  *
  * The CLI's own HTTP call is bounded at 30 s (`foundation/transport/http.mjs`),

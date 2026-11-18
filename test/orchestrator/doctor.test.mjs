@@ -2987,4 +2987,34 @@ describe("taskctl doctor — evolutions", () => {
     const released = doctorReport(optsFor(dir2, second.script), { HOME: dir2 }, deps());
     assert.equal(released.evolutions.items[0].stopped, false);
   });
+
+  it("reads a hold a person's later move released as audit, and says released", async () => {
+    const releasedCard = {
+      ...evolution,
+      id: "e-4",
+      identifier: "E-4",
+      title: "Released evolution",
+      status: "todo",
+      delivery_round: 13,
+      status_changed_at: at(20 * MIN),
+      blocked_at: "",
+      evolution: { ...FROZEN, max_rounds: 13 },
+      meta: {
+        loop_hold_code: "evolution_cap",
+        loop_hold_round: "13",
+        loop_hold_at: at(40 * MIN),
+      },
+    };
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [releasedCard], reviews: {}, reports: {} });
+    seedState(dir, { cards: [] });
+
+    const { report, out } = await readDoctor(dir, script);
+    const item = report.evolutions.items.find((entry) => entry.ref === "E-4");
+    assert.equal(item.held, false, "a move newer than the hold is the person's release");
+    assert.equal(item.released, true);
+    assert.equal(item.hold.code, "evolution_cap", "the code survives as audit");
+    assert.match(out, /released evolution_cap r13/);
+    assert.doesNotMatch(out, /hold evolution_cap/);
+  });
 });

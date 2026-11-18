@@ -2645,6 +2645,22 @@ describe("workflow — the evolution phase", () => {
     assert.deepEqual(types(adjusted), ["dispatch_evolution_plan"]);
     assert.equal(adjusted.actions[0].decision, "replan", "adjust advances like continue");
 
+    // A round-matching marker whose decision is not one of the four is not a
+    // `continue`: planning would silently discard what the director wrote. The
+    // decision row's probe fails it; the phase stays out of the way.
+    const malformed = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 2,
+          evolution: brief({ slice_rounds: 1 }),
+          meta: { checkpoint: JSON.stringify({ round: 2, decision: "stopp" }) },
+        }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(malformed), [], "an unknown decision is not silently continue");
+
     // A stale checkpoint (an earlier round's decision) binds nothing.
     const stale = planWorkflowTick({
       tasks: [

@@ -116,6 +116,83 @@ describe("evolutionFactsOf", () => {
     assert.equal(stale.stopped, false);
   });
 
+  it("reads a hold marker a person's later move released as audit, not as held", () => {
+    const marker = {
+      loop_hold_code: "evolution_cap",
+      loop_hold_round: "13",
+      loop_hold_at: "2026-10-01T00:00:00.000Z",
+    };
+
+    // A move newer than the hold is the person's release: the code stays as
+    // audit, but it no longer holds the card — the same clock `assessClose` and
+    // `planEvolutionPhase` read.
+    const released = evolutionFactsOf(
+      card({
+        status: "todo",
+        delivery_round: 13,
+        status_changed_at: "2026-10-02T00:00:00.000Z",
+        meta: marker,
+      }),
+    );
+    assert.equal(released.held, false);
+    assert.equal(released.released, true);
+    assert.deepEqual(released.hold, {
+      code: "evolution_cap",
+      round: 13,
+      at: "2026-10-01T00:00:00.000Z",
+      e_code: null,
+    });
+
+    // The loop never releases a blocked card itself, whatever the clocks say.
+    const blocked = evolutionFactsOf(
+      card({
+        status: "blocked",
+        delivery_round: 13,
+        status_changed_at: "2026-10-02T00:00:00.000Z",
+        meta: marker,
+      }),
+    );
+    assert.equal(blocked.held, true);
+    assert.equal(blocked.released, false);
+
+    // A marker with no readable stamp is the hold's crash window, not a release.
+    const unstamped = evolutionFactsOf(
+      card({
+        status: "todo",
+        delivery_round: 13,
+        status_changed_at: "2026-10-02T00:00:00.000Z",
+        meta: { loop_hold_code: "evolution_cap", loop_hold_round: "13" },
+      }),
+    );
+    assert.equal(unstamped.held, true);
+    assert.equal(unstamped.released, false);
+
+    // A move older than the hold cannot be the release that lifted it.
+    const older = evolutionFactsOf(
+      card({
+        status: "todo",
+        delivery_round: 13,
+        status_changed_at: "2026-09-30T00:00:00.000Z",
+        meta: marker,
+      }),
+    );
+    assert.equal(older.held, true);
+    assert.equal(older.released, false);
+
+    // A released escalation is audit too: nothing is holding the card now.
+    const escalation = evolutionFactsOf(
+      card({
+        status: "todo",
+        delivery_round: 13,
+        status_changed_at: "2026-10-02T00:00:00.000Z",
+        meta: { ...marker, loop_hold_code: "escalation" },
+      }),
+    );
+    assert.equal(escalation.held, false);
+    assert.equal(escalation.released, true);
+    assert.equal(escalation.escalated, false);
+  });
+
   it("carries the digest and the newest evaluation's unmet criteria", () => {
     const facts = evolutionFactsOf(
       card({

@@ -619,4 +619,50 @@ describe("the console and evolutions", () => {
     assert.match(text, /E-2 \[evolution-stopped\]/);
     assert.match(text, /evolution: round 13\/12, slice 12, hold evolution_cap/);
   });
+
+  it("says released, not hold, once a later move started a new epoch", async () => {
+    const dir = tempDir();
+    const releasedCard = {
+      id: "e-4",
+      identifier: "E-4",
+      title: "Released draft",
+      status: "backlog",
+      kind: "evolution",
+      delivery_round: 3,
+      status_changed_at: "2026-01-01T00:00:00Z",
+      evolution: { slice_rounds: 12, max_rounds: 12 },
+      meta: {
+        loop_hold_code: "evolution_cap",
+        loop_hold_round: "3",
+        loop_hold_at: "2025-12-31T00:00:00Z",
+      },
+    };
+    const { script } = sentinelCli(dir, { tasks: { backlog: [releasedCard] } });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    const item = result.questions.find((entry) => entry.ref === "E-4");
+    assert.equal(item.evolution.released, true);
+    assert.equal(item.evolution.held, false, "a release is audit, not a hold");
+    assert.equal(item.evolution.hold.code, "evolution_cap", "the code survives as audit");
+
+    const out = [];
+    const code = await main(
+      [
+        "--state", join(dir, "state.json"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      { run: noUnits, isAlive: () => false, now: () => NOW },
+      { out: (text) => out.push(text), err: () => {} },
+    );
+    assert.equal(code, 0);
+    assert.match(out.join(""), /evolution: round 3\/12, slice 12, released evolution_cap/);
+  });
 });

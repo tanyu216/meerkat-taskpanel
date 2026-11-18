@@ -151,8 +151,13 @@ What these are not:
 
 `meta.checkpoint` has the fixed shape
 `{round, decision, slice_rounds?, metric?, rationale?}` with
-`decision ∈ continue | stop | escalate`. `readCheckpointOutcome` treats it as settled only when
-`meta.checkpoint.round === round` and the decision is valid. Like `meta.round_plan`, it is the
+`decision ∈ continue | stop | adjust | escalate` (one inventory,
+`EVOLUTION_CHECKPOINT_DECISIONS`). `readCheckpointOutcome` treats it as settled only when
+`meta.checkpoint.round === round` and the decision is one of those four: any other value (a
+typo, a marker written before the decision) settles nothing, the row retries once, and the
+session's bounded path parks the evolution `no_plan` rather than reading the marker as
+`continue`. The workflow phase applies the same rule, so a malformed marker never silently
+discards what the director wrote. Like `meta.round_plan`, it is the
 loop's record of a decision, not a second round source.
 
 The budgets use different formulas per kind but the same keys:
@@ -228,6 +233,13 @@ backlog ── a person freezes the criteria ──▶ todo ── director plan
 - **Release and reopen start a new epoch.** A release and a terminal reopen write
   `meta.loop_hold_round = delivery_round` and `meta.checkpoint_round = delivery_round - 1`.
   The criteria stay frozen; the safety cap does not reset.
+- **A director stop resumes through an epoch, not through a raw edit.** A `stop` leaves the
+  card `todo` with `meta.checkpoint` binding the round it decided, so the phase refuses to
+  plan that round. The supported resume is the ordinary release: move the card `todo →
+  blocked → todo` (`issue move <ref> blocked`, then `issue move <ref> todo`); a terminal card
+  uses `issue reopen <ref>`. That move clears `meta.checkpoint`, writes
+  `meta.checkpoint_round = delivery_round - 1`, and the next tick plans the round again.
+  Editing `meta.checkpoint` by hand is not the supported path.
 - **A hold is never lifted automatically** (ADR 0009). Only a person moves the card out.
 - **A hold survives reconcile.** `reconcileContainers` re-rolls a blocked container whose
   children are all terminal into `in_review`. An evolution carrying `evolution_cap`,
@@ -516,7 +528,7 @@ archived review card.
 | a criterion needs changing | a person decides; an agent may only propose |
 | a person cancels | `canceled` (not acceptance) |
 | the director continues | the next slice, no human needed |
-| the director stops | no plan for the round; the card stays `todo` for a person (console `evolution-stopped`, doctor `STOPPED`) |
+| the director stops | no plan for the round; the card stays `todo` for a person (console `evolution-stopped`, doctor `STOPPED`); the person resumes through a release (`blocked → todo` round-trip or `reopen`), which starts a new epoch |
 | the director escalates | hold `escalation` (`blocked/decision`, E2); a person decides |
 | a person releases a hold / reopens | a new epoch; the criteria stay frozen |
 
@@ -610,7 +622,8 @@ surfaces cannot disagree.
 
 - `taskctl doctor` has an `evolutions` section. Per evolution it reports the round and the
   `round / max_rounds` position, the slice cadence, the last checkpoint (`checkpoint r<N>
-  <decision>`), the hold (`hold <code> r<N> [E-code]`), the digest (`met / partial / not_met`,
+  <decision>`), the hold (`hold <code> r<N> [E-code]`, or `released <code> r<N> [E-code]` when
+  a person's later move started a new epoch and the code is audit only), the digest (`met / partial / not_met`,
   the optional metric, and the must-fix count), the newest evaluation's unmet criteria (the
   non-`met` lines of the newest review report, bounded to three in the human page), the current
   vs historical increment counts, and the state flags `DRAFT` (a `backlog` evolution waiting
@@ -624,9 +637,10 @@ surfaces cannot disagree.
   a card.
 - `taskctl console` shows a `backlog` evolution as `evolution-confirm` (the freeze the person
   owes), a `todo` evolution whose director checkpoint said stop as `evolution-stopped`, and,
-  under a held evolution's question, one facts line: round, hold code, checkpoint decision,
-  digest and must-fix count, plus the current vs historical increment counts (one bounded
-  history read per rendered evolution).
+  under a held evolution's question, one facts line: round, the hold code (or `released
+  <code>` once a later move made it audit), checkpoint decision, digest and must-fix count,
+  plus the current vs historical increment counts (one bounded history read per rendered
+  evolution).
 - The SLA patrol's `blocked_clarification` evidence carries `evidence.evolution`
   (`round`, `slice_rounds`, `max_rounds`, `checkpoint_round`, `checkpoint_decision`,
   `hold_code`, `escalation`) so an alert says which epoch stopped and why. The alert's own

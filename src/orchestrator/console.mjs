@@ -410,7 +410,10 @@ function dispatchLine(dispatch) {
  */
 function evolutionLine(facts) {
   const parts = [`round ${facts.round}/${facts.max_rounds}`, `slice ${facts.slice_rounds}`];
-  if (facts.hold !== null) parts.push(`hold ${facts.hold.code}`);
+  if (facts.hold !== null) {
+    // The code is audit once a person's later move started a new epoch.
+    parts.push(`${facts.released ? "released" : "hold"} ${facts.hold.code}`);
+  }
   if (facts.checkpoint !== null) {
     parts.push(`checkpoint r${facts.checkpoint.round} ${facts.checkpoint.decision ?? "?"}`);
   }

@@ -35,6 +35,7 @@ import {
   DEFAULT_REVIEW_AGING_MS,
   DEFAULT_REWORK_MAX_ROUNDS,
   DEFAULT_WORKFLOW_MAX_ACTIONS,
+  EVOLUTION_CHECKPOINT_DECISIONS,
   LOOP_ACCEPTOR,
   LOOP_AUTO_ACCEPTOR,
 } from "../../foundation/constants.mjs";
@@ -3015,6 +3016,12 @@ function planEvolutionPhase(input = {}) {
     const checkpoint = metaObjectOf(meta.checkpoint);
     if (intOrNull(checkpoint.round) === round) {
       const decision = nonEmpty(checkpoint.decision);
+      // A round-matching marker without one of the four decisions is malformed
+      // (a typo, or a marker written before the decision). It is not a
+      // `continue`: the decision row's probe fails it and the session's
+      // bounded path parks the evolution `no_plan`. Planning here would
+      // silently discard what the director wrote.
+      if (decision === null || !EVOLUTION_CHECKPOINT_DECISIONS.includes(decision)) continue;
       if (decision === "escalate") {
         actions.push(
           evolutionHoldAction({
