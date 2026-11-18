@@ -64,7 +64,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | `issue archive <ref> [--days <n>]` | See [cli/issue.md](cli/issue.md). |
 | `issue meta <ref> --meta <k>=<v>…` | Read-modify-write merge; the global `--if-version` is forwarded and refuses a stale merge with `VERSION_CONFLICT`. See [cli/issue.md](cli/issue.md). |
 | `issue deliver <ref> --report-file <file\|-> [--to done] [--no-report --reason "<why>"] [--seg <seg>]` | See [cli/issue.md](cli/issue.md). |
-| `issue reconcile [--dry-run] [--workflow] [--assignee <agent>] [--reviewer <agent>] [--review-aging-ms <n>] [--rework-max-rounds <n>] [--max-actions <n>]` | See [cli/issue.md](cli/issue.md). `--reviewer` is a deprecated alias. |
+| `issue reconcile [--dry-run] [--workflow] [--assignee <agent>] [--reviewer <agent>] [--review-aging-ms <n>] [--rework-max-rounds <n>] [--evolution-slice-rounds <n>] [--evolution-max-rounds <n>] [--max-actions <n>]` | See [cli/issue.md](cli/issue.md). `--reviewer` is a deprecated alias. |
 #### `issue create`
 
 | Flag | Meaning |

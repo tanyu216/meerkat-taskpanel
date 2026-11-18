@@ -479,8 +479,11 @@ archived review card.
   12) and `MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS` (flag `--evolution-max-rounds`; 1..64,
   default 12). A card's own `evolution_json` value always wins, so an operator cannot raise a
   person's safety cap from the environment; the loop default applies only to a legacy or
-  hand-written card with no value. An out-of-range value fails fast with `VALIDATION_FAILED`
-  (field, received, min, max) at loop start — never a silent clamp.
+  hand-written card with no value. The loop resolves both once and carries them on its
+  `issue reconcile --workflow` call, whose request body the board's planner reads — so the
+  value an operator sets on the loop is the value the cap and the checkpoint are measured
+  against, not a second default inside the board. An out-of-range value fails fast with
+  `VALIDATION_FAILED` (field, received, min, max) at loop start — never a silent clamp.
 - **There is no other evolution key.** The resolved loop configuration carries exactly these
   two evolution values; there is no card-count, batch or wall-clock default to add later.
 - **52 rounds is five slices** (12/12/12/12/4): the director renews at each checkpoint and the

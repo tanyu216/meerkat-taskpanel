@@ -5635,6 +5635,22 @@
               "short": null
             },
             {
+              "flag": "evolution-max-rounds",
+              "as": "string",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "evolution-slice-rounds",
+              "as": "string",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "max-actions",
               "as": "string",
               "value": "<n>",

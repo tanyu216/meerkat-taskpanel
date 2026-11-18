@@ -1789,6 +1789,12 @@
             "dry_run": {
               "type": "boolean"
             },
+            "evolution_max_rounds": {
+              "type": "integer"
+            },
+            "evolution_slice_rounds": {
+              "type": "integer"
+            },
             "max_actions": {
               "type": "integer"
             },

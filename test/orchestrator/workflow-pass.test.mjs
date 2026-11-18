@@ -55,10 +55,13 @@ const APPROVE = {
 /** The board answers the reconcile with that one action, and every write with ok. */
 function sentinel(dir) {
   const script = join(dir, "sentinel-cli.mjs");
+  const calls = join(dir, "calls.jsonl");
   writeFileSync(
     script,
     [
+      'import { appendFileSync } from "node:fs";',
       "const argv = process.argv.slice(2);",
+      `appendFileSync(${JSON.stringify(calls)}, JSON.stringify(argv) + "\\n");`,
       `const plan = ${JSON.stringify({
         scanned: 0,
         actions: [],
@@ -93,6 +96,11 @@ const CONFIG = {
   reviewAgingMs: 60 * 60_000,
   maxActions: 20,
   claimUnassigned: false,
+  // ADR 0027 — the loop's evolution defaults. Non-default on purpose: the
+  // board only ever sees what this pass sends, so the assertion below is what
+  // proves the resolver's values cross the process boundary.
+  evolutionSliceRounds: 3,
+  evolutionMaxRounds: 30,
 };
 
 async function run(dir, workspace, landing = null) {
@@ -104,6 +112,30 @@ async function run(dir, workspace, landing = null) {
   );
   return { result, logs };
 }
+
+describe("runWorkflowPass — the evolution loop defaults", () => {
+  it("sends both to the board's reconcile instead of letting it fall back to 12", async () => {
+    const dir = tempDir();
+    await run(dir, "shared");
+
+    const calls = readFileSync(join(dir, "calls.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const reconcile = calls.find(
+      (argv) => argv.includes("reconcile") && argv.includes("--workflow"),
+    );
+    assert.ok(reconcile, `no reconcile call: ${JSON.stringify(calls)}`);
+    for (const [flag, value] of [
+      ["--evolution-slice-rounds", "3"],
+      ["--evolution-max-rounds", "30"],
+    ]) {
+      const at = reconcile.indexOf(flag);
+      assert.notEqual(at, -1, `${flag} is missing from ${JSON.stringify(reconcile)}`);
+      assert.equal(reconcile[at + 1], value, `${flag} carries the resolved value`);
+    }
+  });
+});
 
 describe("runWorkflowPass — an acceptance with no lane record", () => {
   it("accepts but records an unlanded hold: done must not read as landed", async () => {
