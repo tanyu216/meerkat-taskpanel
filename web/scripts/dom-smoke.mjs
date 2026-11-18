@@ -1774,8 +1774,9 @@ export async function run() {
           ariaLabel: badge?.getAttribute("aria-label") ?? null,
           dot: dot !== null,
           afterStatusBeforeKind: after(chip, badge) && after(badge, kind),
-          animation: dot === null ? null : getComputedStyle(dot).animationName,
-          shadow: dot === null ? null : getComputedStyle(dot).boxShadow,
+          dotAnimation: dot === null ? null : getComputedStyle(dot).animationName,
+          waveAnimation: dot === null ? null : getComputedStyle(dot, "::after").animationName,
+          waveContent: dot === null ? null : getComputedStyle(dot, "::after").content,
         };
       });
       liveSessionCheck(drawerLive.present, "TD-5's drawer carries no [data-detail-live] badge");
@@ -1786,15 +1787,19 @@ export async function run() {
       );
       liveSessionCheck(drawerLive.dot, "the drawer badge carries no dot");
       liveSessionCheck(drawerLive.afterStatusBeforeKind, "the drawer's Live badge is not between the status chip and the kind badge");
+      // The dot is the anchor and must stay still; the wave is its `::after`.
+      // A dot carrying the animation is the regression this leg exists to catch.
       liveSessionCheck(
-        typeof drawerLive.animation === "string" && drawerLive.animation !== "none",
-        `the drawer badge's dot is not animated (animation-name: ${JSON.stringify(drawerLive.animation)})`,
+        drawerLive.dotAnimation === "none",
+        `the drawer badge's dot itself is animated (animation-name: ${JSON.stringify(drawerLive.dotAnimation)})`,
       );
-      // The wave is the dot's own box-shadow; `none` would mean the keyframe's
-      // colour (a `currentColor` color-mix) was rejected and the ring never drew.
       liveSessionCheck(
-        typeof drawerLive.shadow === "string" && drawerLive.shadow !== "none",
-        `the drawer badge's dot carries no box-shadow (${JSON.stringify(drawerLive.shadow)})`,
+        typeof drawerLive.waveAnimation === "string" && drawerLive.waveAnimation !== "none",
+        `the drawer badge's dot has no wave (::after animation-name: ${JSON.stringify(drawerLive.waveAnimation)})`,
+      );
+      liveSessionCheck(
+        drawerLive.waveContent !== "none",
+        `the drawer badge's dot has no rendered wave (::after content: ${JSON.stringify(drawerLive.waveContent)})`,
       );
 
       const closed = await page.evaluate(async () => {

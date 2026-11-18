@@ -13,10 +13,9 @@
  * can prove from source, before `web/dist` exists (same precedent as
  * `test/web/kind-badge.test.mjs`).
  *
- * The dot is solid and still; a wave leaves it — an expanding `box-shadow`
- * ring that fades as it travels. Neither the dot nor its box moves, so the
- * card foot and the head row never reflow. `prefers-reduced-motion` states the
- * resting face.
+ * The dot is solid and still; a ring of its own colour leaves it, growing
+ * outward and fading. Neither the dot nor its box moves, so the card foot and
+ * the head row never reflow. `prefers-reduced-motion` states the resting face.
  */
 
 import assert from "node:assert/strict";
@@ -115,26 +114,36 @@ describe("web · the Live marker", () => {
     );
   });
 
-  it("ripples: the solid dot keeps its seat and a ring grows outward", () => {
+  it("ripples: the solid dot keeps its seat and a ring leaves it", () => {
     const dot = blockAt(CSS, ".td-card-live-dot");
     assert.ok(dot, "app.css lost the .td-card-live-dot rule");
-    const name = dot.match(/animation:\s*([A-Za-z0-9_-]+)/)?.[1];
-    assert.ok(name, "the dot declares no animation");
-    assert.match(dot, /animation:[^;]*\binfinite\b/, "the ripple must loop");
+    // The dot is the anchor: it must not animate or move.
+    assert.doesNotMatch(dot, /animation:/, "the dot itself must stay still");
+
+    const ring = blockAt(CSS, ".td-card-live-dot::after");
+    assert.ok(ring, "app.css declares no ::after on the live dot — that is the wave");
+    const name = ring.match(/animation:\s*([A-Za-z0-9_-]+)/)?.[1];
+    assert.ok(name, "the ring declares no animation");
+    assert.match(ring, /animation:[^;]*\binfinite\b/, "the wave must loop");
+    assert.match(ring, /border:[^;]*currentColor/, "the ring's colour is the dot's own, never a literal");
 
     const keyframes = blockAt(CSS, `@keyframes ${name}`);
     assert.ok(keyframes, `app.css declares no @keyframes ${name}`);
-    // The wave is a ring around the solid dot: a box-shadow that starts flush
-    // and grows a non-zero spread, fading as it goes. The dot itself is the
-    // anchor — it must not scale or move.
-    assert.match(keyframes, /box-shadow:/, "the ripple is a box-shadow ring, not a transform");
-    assert.match(keyframes, /box-shadow:[^;]*\s[1-9]\d*(?:\.\d+)?px\b/, "the ring must expand outward (a non-zero spread)");
-    assert.doesNotMatch(keyframes, /transform:/, "the dot stays still — the wave moves, not the dot");
+    // Scale out and fade: both interpolate on the compositor. A box-shadow
+    // whose colour came from color-mix() was measured NOT to interpolate in
+    // Chromium (it jumped to the transparent end frame and looked static).
+    assert.match(keyframes, /transform:\s*scale\(/, "the ring must grow");
+    assert.match(keyframes, /opacity:/, "the ring must fade as it travels");
+    assert.doesNotMatch(keyframes, /box-shadow:/, "a box-shadow ring does not interpolate — do not go back to it");
   });
 
   it("rests under prefers-reduced-motion", () => {
     const reduced = blockAt(CSS, "@media (prefers-reduced-motion: reduce)");
     assert.ok(reduced, "app.css declares no reduced-motion face");
-    assert.match(reduced, /\.td-card-live-dot\s*\{[^}]*animation:\s*none/, "the dot must stop when motion is reduced");
+    assert.match(
+      reduced,
+      /\.td-card-live-dot::after\s*\{[^}]*animation:\s*none/,
+      "the wave must stop when motion is reduced",
+    );
   });
 });
