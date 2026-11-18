@@ -1027,6 +1027,19 @@ alone. It is a pure planning step in this same pass — no new loop, controller 
 source. The two rows have dedicated outcome probes; the generic question rule must not settle
 them. Status, gate and budget are [evolutions.md](evolutions.md)'s subject.
 
+A settled checkpoint's decision is applied by this pass. `continue`/`adjust` renew the slice:
+the loop writes `meta.checkpoint_round = round - 1` (idempotent on replay, so the next round is
+planned, not checkpointed again). `stop` writes nothing — the phase refuses to plan that round
+and the card waits in `todo` for a person, visible in the console's `evolution-stopped` item
+and the doctor's `STOPPED` flag. `escalate` becomes the one crash-safe `hold_card(escalation)`
+path. A release or reopen writes the same slice baseline in the move's own transaction
+(`meta.checkpoint_round`, `meta.loop_hold_round`, clearing the old `meta.checkpoint`); the
+safety cap is absolute and never reset. The two loop defaults are
+`--evolution-slice-rounds` / `MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS` (1..12, default 12) and
+`--evolution-max-rounds` / `MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS` (1..64, default 12); a
+card's frozen value wins, and an out-of-range value is a `VALIDATION_FAILED` refusal at loop
+start, never a silent clamp.
+
 ### The review card, and who closes it
 
 A review card is `kind='review'` (ADR 0014), created with `review_of` (the original's
@@ -1227,6 +1240,8 @@ the container; with it, the container stays `in_progress` and names the child bl
 | workflow channel | `--workflow=yes\|no` | `MEERKAT_TASKPANEL_WORKFLOW` | `yes` |
 | writes per pass | `--workflow-max-actions <n>` | `MEERKAT_TASKPANEL_WORKFLOW_MAX_ACTIONS` | `20` |
 | silent-review threshold | `--review-aging-minutes <n>` | `MEERKAT_TASKPANEL_REVIEW_AGING_MINUTES` | `60` |
+| evolution checkpoint cadence default | `--evolution-slice-rounds <n>` | `MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS` | `12` (`[1,12]`; a card's own `slice_rounds` wins) |
+| evolution safety-cap default | `--evolution-max-rounds <n>` | `MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS` | `12` (`[1,64]`; `64` is the hard cap; a card's own `max_rounds` wins) |
 | workflow alert ledger | `--workflow-ledger <path>` | — | `workflow-ledger.json` beside `--state` |
 
 Precedence is flag → environment → per-kind config → default, the same as the claim policy.
@@ -2843,6 +2858,8 @@ The flags are the same either way; a loaded unit names the runtime tree's CLI en
 | `--reviewer <agent>` | — | deprecated no-op; the review card's assignee — the role catalog's `default_reviewer` — selects the reviewer |
 | `--workflow-max-actions <n>` | `20` | max workflow writes (and bounded reads) per pass |
 | `--review-aging-minutes <n>` | `60` | report a review card that has had no readable verdict this long |
+| `--evolution-slice-rounds <n>` | `12` | checkpoint cadence for an evolution whose frozen brief sets none (`[1,12]`; a card value wins). A cadence, not a budget |
+| `--evolution-max-rounds <n>` | `12` | safety-cap default for an evolution whose frozen brief sets none (`[1,64]`; `64` is the hard cap; a card value wins). The only evolution budget |
 | `--continue=yes\|no` | from per-kind config → `yes` | enable the tick clock |
 | `--continue-state <path>` | `continue.state.json` beside `--state` | the single-flight lock for the tick |
 | `--ping-once` / `--continue-once` | off | on `taskctl run`: run only that clock's pass, then exit |

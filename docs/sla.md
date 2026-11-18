@@ -380,6 +380,12 @@ behaves exactly as `clarify` — absence preserves today's semantics and never s
 block; `unknown` is a writer saying "there is a block I cannot classify", which is a
 different statement and keeps the limit.
 
+A blocked **evolution** carries `evidence.evolution` — `round`, `slice_rounds`, `max_rounds`,
+`checkpoint_round`, `checkpoint_decision`, `hold_code` and `escalation` — so the alert says
+which epoch stopped and why. The row, its thresholds, the releasability hint and the tier
+ladder are unchanged; no evolution-specific timer is added. A `backlog` evolution waiting for
+the person's freeze is a `confirmation_gate` like any other confirmation request.
+
 ### 6.2 `confirmation_gate`
 
 Trigger: a confirmation request on the card. Detection priority:

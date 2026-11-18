@@ -67,6 +67,8 @@ const POLICY = [
   str("workflow-max-actions", "workflowMaxActions", "<n>", "Cap on applied workflow actions."),
   str("review-aging-minutes", "reviewAgingMinutes", "<n>", "Silent-review threshold."),
   num("rework-max-rounds", "reworkMaxRounds", "<n>", "Review rejections before a card is parked."),
+  num("evolution-slice-rounds", "evolutionSliceRounds", "<n>", "Evolution checkpoint cadence default (1..12; a card's own slice wins)."),
+  num("evolution-max-rounds", "evolutionMaxRounds", "<n>", "Evolution safety-cap default (1..64; a card's own max_rounds wins)."),
 ];
 
 /** SLA / event / notification knobs. */

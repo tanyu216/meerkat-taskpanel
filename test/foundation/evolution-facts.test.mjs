@@ -1,0 +1,212 @@
+/**
+ * The evolution card's observable facts: one pure derivation for doctor,
+ * console and the SLA patrol (TP-0233).
+ *
+ * Run with: node --test
+ */
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  EVOLUTION_HISTORY_LIMIT,
+  EVOLUTION_HOLD_CODES,
+  evolutionFactsOf,
+} from "../../src/foundation/evolution-facts.mjs";
+
+const card = (overrides = {}) => ({
+  identifier: "E-1",
+  kind: "evolution",
+  status: "todo",
+  delivery_round: 5,
+  evolution: {
+    aim: "reach the goal",
+    criteria: ["one", "two"],
+    evaluation: { one: "review", two: "review" },
+    slice_rounds: 4,
+    max_rounds: 12,
+    frozen_by: "Terry",
+    frozen_at: "2026-11-17T00:00:00.000Z",
+  },
+  meta: {},
+  ...overrides,
+});
+
+const child = (overrides = {}) => ({
+  id: "c-1",
+  identifier: "T-1",
+  status: "done",
+  parent_id: "e-1",
+  ...overrides,
+});
+
+describe("evolutionFactsOf", () => {
+  it("reads the round, the cadence and the absolute safety position", () => {
+    const facts = evolutionFactsOf(card());
+    assert.equal(facts.ref, "E-1");
+    assert.equal(facts.round, 5);
+    assert.equal(facts.slice_rounds, 4);
+    assert.equal(facts.max_rounds, 12);
+    assert.equal(facts.remaining, 7);
+    assert.equal(facts.held, false);
+    assert.equal(facts.draft, false);
+    assert.equal(facts.stopped, false);
+    assert.equal(facts.no_done, false);
+    assert.equal(facts.checkpoint, null);
+    assert.equal(facts.history, null, "no history read means unknown, not zero");
+  });
+
+  it("falls back to the code defaults for a legacy brief", () => {
+    const facts = evolutionFactsOf(card({ evolution: {}, meta: {} }));
+    assert.equal(facts.slice_rounds, 12);
+    assert.equal(facts.max_rounds, 12);
+    assert.equal(facts.remaining, 7);
+  });
+
+  it("says why the card stopped: hold, checkpoint decision, escalation", () => {
+    const held = evolutionFactsOf(
+      card({
+        status: "blocked",
+        meta: {
+          loop_hold_code: "evolution_cap",
+          loop_hold_round: "13",
+          loop_hold_at: "2026-11-18T00:00:00.000Z",
+          loop_hold_e_code: "E2",
+        },
+      }),
+    );
+    assert.equal(held.held, true);
+    assert.equal(held.escalated, false);
+    assert.deepEqual(held.hold, {
+      code: "evolution_cap",
+      round: 13,
+      at: "2026-11-18T00:00:00.000Z",
+      e_code: "E2",
+    });
+
+    const escalated = evolutionFactsOf(
+      card({
+        status: "blocked",
+        meta: {
+          loop_hold_code: "escalation",
+          loop_hold_round: "5",
+          loop_hold_at: "2026-11-18T00:00:00.000Z",
+        },
+      }),
+    );
+    assert.equal(escalated.held, true);
+    assert.equal(escalated.escalated, true);
+
+    // A generic breaker code is not an evolution stop.
+    const rework = evolutionFactsOf(
+      card({ status: "blocked", meta: { loop_hold_code: "rework_cap", loop_hold_round: "5" } }),
+    );
+    assert.equal(rework.held, false);
+
+    const stopped = evolutionFactsOf(
+      card({ meta: { checkpoint: JSON.stringify({ round: 5, decision: "stop" }) } }),
+    );
+    assert.equal(stopped.stopped, true);
+    assert.equal(stopped.checkpoint.decision, "stop");
+
+    // A decision from an earlier round binds nothing now.
+    const stale = evolutionFactsOf(
+      card({ meta: { checkpoint: JSON.stringify({ round: 4, decision: "stop" }) } }),
+    );
+    assert.equal(stale.stopped, false);
+  });
+
+  it("carries the digest and the newest evaluation's unmet criteria", () => {
+    const facts = evolutionFactsOf(
+      card({
+        meta: {
+          round_digest: JSON.stringify({
+            round: 4,
+            met: 1,
+            partial: 1,
+            not_met: 0,
+            metric: 0.75,
+            plan_hash: "abc",
+            must_fix: ["tighten two"],
+          }),
+        },
+      }),
+      {
+        reviewReport: {
+          round: 4,
+          conclusion: "close, but not yet",
+          acceptance: [
+            { text: "one", status: "met" },
+            { text: "two", status: "partial", note: "half" },
+            { text: "three", status: "not_met" },
+          ],
+        },
+      },
+    );
+    assert.deepEqual(facts.digest, {
+      round: 4,
+      met: 1,
+      partial: 1,
+      not_met: 0,
+      metric: 0.75,
+      must_fix: ["tighten two"],
+    });
+    assert.deepEqual(facts.unmet, ["two", "three"]);
+    assert.deepEqual(facts.last_review, {
+      round: 4,
+      conclusion: "close, but not yet",
+      met: 1,
+      partial: 1,
+      not_met: 1,
+    });
+  });
+
+  it("counts the current increment and the historical one separately", () => {
+    const facts = evolutionFactsOf(card(), {
+      children: [
+        child({ id: "c-1", status: "done" }),
+        child({ id: "c-2", identifier: "T-2", status: "in_progress" }),
+      ],
+      history: [
+        child({ id: "c-1", status: "done" }),
+        child({ id: "c-2", identifier: "T-2", status: "in_progress" }),
+        child({ id: "old-1", identifier: "T-90", status: "done" }),
+        child({ id: "old-2", identifier: "T-91", status: "canceled" }),
+      ],
+    });
+    assert.deepEqual(facts.increment, {
+      attached: 2,
+      done: 1,
+      canceled: 0,
+      terminal: 1,
+      open: 1,
+    });
+    assert.deepEqual(facts.history, { total: 2, done: 1, canceled: 1, open: 0 });
+    assert.deepEqual(facts.orphans, []);
+  });
+
+  it("names a detached child that is still live as an orphan, and a no-done increment", () => {
+    const facts = evolutionFactsOf(
+      card(),
+      {
+        children: [child({ id: "c-1", status: "canceled" })],
+        history: [
+          child({ id: "c-1", status: "canceled" }),
+          child({ id: "old-1", identifier: "T-90", status: "todo", meta: { plan_round: "3" } }),
+        ],
+      },
+    );
+    assert.equal(facts.no_done, true, "every attached child is finished, none achieved");
+    assert.deepEqual(facts.orphans, [{ ref: "T-90", status: "todo", round: 3 }]);
+  });
+
+  it("exposes the hold-code inventory and the history read bound", () => {
+    assert.deepEqual(EVOLUTION_HOLD_CODES, [
+      "evolution_cap",
+      "no_progress",
+      "no_plan",
+      "escalation",
+    ]);
+    assert.equal(EVOLUTION_HISTORY_LIMIT, 500);
+  });
+});

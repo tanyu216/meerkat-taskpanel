@@ -204,7 +204,11 @@ board's plan; the review card's assignee selects the reviewer role, and `--revie
 deprecated no-op;
 `--workflow-max-actions` and `--review-aging-minutes` bound workflow execution and
 silent-review escalation, and `--rework-max-rounds` sets how many review rejections since the
-last hold before the loop parks a card as `blocked`/`decision`. `--workspace <worktree|shared>` says where a card runs: its own
+last hold before the loop parks a card as `blocked`/`decision`. For an evolution whose frozen
+brief sets no budget, `--evolution-slice-rounds <n>` (1..12, default 12) is the director
+checkpoint cadence and `--evolution-max-rounds <n>` (1..64, default 12) is the safety cap —
+the only evolution budget; a card's own frozen value always wins, and an out-of-range value
+fails fast. `--workspace <worktree|shared>` says where a card runs: its own
 worktree and lane branch (the default) or the project checkout. `--landing <integration|checkout>`
 says where acceptance lands: the project's own `.worktrees/.integration` worktree, advancing
 `merge_ref` without merging into the human's checkout (the default), or the old in-checkout

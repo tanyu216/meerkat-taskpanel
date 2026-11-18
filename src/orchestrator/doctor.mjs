@@ -38,6 +38,10 @@ import {
   groupQueueRowsByCard,
   newestRow,
 } from "../foundation/cycle-status.mjs";
+import {
+  EVOLUTION_HISTORY_LIMIT,
+  evolutionFactsOf,
+} from "../foundation/evolution-facts.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
 import { QUEUE_FILES, SESSION_DEFAULTS, statePathsForDir } from "../foundation/loop-state.mjs";
@@ -606,6 +610,55 @@ function patrolReport(opts, nowMs) {
  * @param {NodeJS.ProcessEnv} [env]
  * @param {{run?: Function, isAlive?: Function, now?: Function, git?: Function}} [deps]
  */
+/**
+ * The newest report an evolution's independent review wrote, or `null`.
+ *
+ * The review list is the board's `--review-of` read; the report is the review
+ * card's own `--include reports` read. Two calls, both read-only, both bounded
+ * by the route (20 reviews) and by the report store. A failure is recorded in
+ * the caller's `errors` and answered with `null` — an unreadable evaluation is
+ * unknown, not "no unmet criteria".
+ *
+ * @param {{opts: object, ref: string, errors: string[]}} input
+ * @returns {object|null}
+ */
+function readNewestEvolutionReport({ opts, ref, errors }) {
+  const listed = inspectRead(opts, ["issue", "list", "--review-of", ref, "--limit", "20"]);
+  if (!listed.ok) {
+    errors.push(`evolutions: ${ref}: reviews unreadable: ${listed.error}`);
+    return null;
+  }
+  const reviews = (Array.isArray(listed.data?.tasks) ? listed.data.tasks : [])
+    .map((task) => ({ task, identity: reviewIdentityOf(task) }))
+    .filter((entry) => entry.identity.isReview && entry.identity.auditedRound !== null);
+  if (reviews.length === 0) return null;
+  // The round is the audit identity; `created_at` only breaks a tie the board
+  // should not produce (one review per round).
+  reviews.sort(
+    (left, right) =>
+      right.identity.auditedRound - left.identity.auditedRound ||
+      String(right.task.created_at ?? "").localeCompare(String(left.task.created_at ?? "")),
+  );
+  const newest = reviews[0];
+  const reviewRef = String(newest.task.identifier ?? "");
+  if (reviewRef === "") return null;
+  // `--limit` is deliberately absent: `issue get` accepts it only with
+  // `--include comments`, and the report list needs no cap.
+  const read = inspectRead(opts, ["issue", "get", reviewRef, "--json", "--include", "reports"]);
+  if (!read.ok) {
+    errors.push(`evolutions: ${ref}: review ${reviewRef} unreadable: ${read.error}`);
+    return null;
+  }
+  const reports = Array.isArray(read.data?.reports) ? read.data.reports : [];
+  const own = reports.filter((report) => Number(report?.round) === newest.identity.auditedRound);
+  const pool = [...(own.length > 0 ? own : reports)].sort(
+    (left, right) =>
+      Number(right?.round ?? 0) - Number(left?.round ?? 0) ||
+      String(right?.created_at ?? "").localeCompare(String(left?.created_at ?? "")),
+  );
+  return pool[0] ?? null;
+}
+
 export function doctorReport(opts, env = process.env, deps = {}) {
   const now = deps.now ?? Date.now;
   const nowMs = now();
@@ -1577,6 +1630,58 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     errors.push(`workers: ${error.message}`);
   }
 
+  // 9. The evolutions (ADR 0027 §6.3, TP-0233): the round, the slice/safety
+  // position, the last checkpoint and hold, the digest, and the newest
+  // evaluation's unmet criteria. These are the four questions G8 names, and
+  // they are answered without opening the children.
+  //
+  // Three bounded read-only calls per evolution — its increment history
+  // (`--meta evolution_of`, archived included, which is what makes a detached
+  // round still visible), its review list, and that review's report. A failure
+  // is an `errors` entry, never a reason to stop the report: the doctor is the
+  // tool a broken board sends you to.
+  const evolutions = { total: 0, items: [], error: null };
+  if (board.error === null) {
+    try {
+      for (const card of tasks) {
+        if (String(card?.kind ?? "") !== "evolution") continue;
+        const ref = String(card.identifier ?? "");
+        if (ref === "") continue;
+
+        let history = null;
+        const historyRead = inspectRead(opts, [
+          "issue",
+          "list",
+          "--meta",
+          `evolution_of=${ref}`,
+          "--include-archived",
+          "--limit",
+          String(EVOLUTION_HISTORY_LIMIT),
+        ]);
+        if (historyRead.ok) {
+          history = Array.isArray(historyRead.data?.tasks) ? historyRead.data.tasks : [];
+        } else {
+          errors.push(`evolutions: ${ref}: increment history unreadable: ${historyRead.error}`);
+        }
+        // The active board page omits terminal children, so the increment's
+        // attached set comes from the history read (which includes archived
+        // rows) whenever it succeeded; the snapshot is the degraded fallback.
+        const children =
+          history === null
+            ? tasks.filter((task) => task.parent_id === card.id)
+            : history.filter((task) => task.parent_id === card.id);
+
+        const reviewReport = readNewestEvolutionReport({ opts, ref, errors });
+        evolutions.items.push(evolutionFactsOf(card, { children, history, reviewReport }));
+      }
+      evolutions.items.sort((left, right) => String(left.ref).localeCompare(String(right.ref)));
+    } catch (error) {
+      evolutions.error = error.message;
+      errors.push(`evolutions: ${error.message}`);
+    }
+    evolutions.total = evolutions.items.length;
+  }
+
   const attentionReasons = [];
   if (stuck.total > 0) attentionReasons.push(`stuck_cards: ${stuck.total}`);
   if (undispatched.total > 0) {
@@ -1618,6 +1723,22 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     attentionReasons.push(`blocked_cards: ${blockedCards.length}`);
   }
   if (queue.failed > 0) attentionReasons.push(`queue: ${queue.failed} failed`);
+  // An evolution is a person's to unfreeze or restart. A draft waits for the
+  // freeze; a stopped one waits for the decision the director declined to make;
+  // a no-done increment and an orphaned child are both findings of a container
+  // that cannot advance itself.
+  const evolutionCount = (test) => evolutions.items.filter(test).length;
+  if (evolutionCount((item) => item.draft) > 0) {
+    attentionReasons.push(`evolution_drafts: ${evolutionCount((item) => item.draft)}`);
+  }
+  if (evolutionCount((item) => item.stopped) > 0) {
+    attentionReasons.push(`evolution_stopped: ${evolutionCount((item) => item.stopped)}`);
+  }
+  if (evolutionCount((item) => item.no_done) > 0) {
+    attentionReasons.push(`evolution_no_done: ${evolutionCount((item) => item.no_done)}`);
+  }
+  const orphanCount = evolutions.items.reduce((sum, item) => sum + item.orphans.length, 0);
+  if (orphanCount > 0) attentionReasons.push(`evolution_orphans: ${orphanCount}`);
   if (handoffUnconsumed.length > 0) {
     attentionReasons.push(`handoff_unconsumed: ${handoffUnconsumed.length}`);
   }
@@ -1665,6 +1786,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     review_unapplied: reviewUnapplied,
     looping,
     waiting,
+    evolutions,
     handoff_unconsumed: handoffUnconsumed,
     blocked_acceptance: blockedAcceptance,
     unlanded,
@@ -1829,6 +1951,47 @@ function humanReport(report) {
       lines.push(
         `  ${card.ref}  ${card.hold_code ?? "no loop_hold_code"}  ${card.title ?? ""}`.trimEnd(),
       );
+    }
+  }
+  if (report.evolutions.total > 0) {
+    lines.push(`evolutions  ${report.evolutions.total}`);
+    for (const item of report.evolutions.items) {
+      const parts = [
+        item.ref,
+        item.status ?? "?",
+        `round ${item.round}/${item.max_rounds}`,
+        `slice ${item.slice_rounds}`,
+      ];
+      if (item.checkpoint !== null) {
+        parts.push(`checkpoint r${item.checkpoint.round} ${item.checkpoint.decision ?? "?"}`);
+      }
+      if (item.hold !== null) {
+        parts.push(
+          `hold ${item.hold.code}` +
+            (item.hold.round === null ? "" : ` r${item.hold.round}`) +
+            (item.hold.e_code === null ? "" : ` ${item.hold.e_code}`),
+        );
+      }
+      if (item.digest !== null) {
+        parts.push(
+          `digest ${item.digest.met} met / ${item.digest.partial} partial / ${item.digest.not_met} not_met`,
+        );
+        if (item.digest.metric !== null) parts.push(`metric ${item.digest.metric}`);
+        parts.push(`must-fix ${item.digest.must_fix.length}`);
+      }
+      parts.push(
+        `increments ${item.increment.attached} now` +
+          (item.history === null ? " / history unreadable" : ` / ${item.history.total} history`),
+      );
+      if (item.draft) parts.push("DRAFT");
+      if (item.stopped) parts.push("STOPPED");
+      if (item.no_done) parts.push("NO DONE");
+      if (item.orphans.length > 0) {
+        parts.push(`ORPHAN ${item.orphans.map((orphan) => orphan.ref ?? "?").join(",")}`);
+      }
+      lines.push(`  ${parts.join("  ")}  ${item.title ?? ""}`.trimEnd());
+      for (const text of item.unmet.slice(0, 3)) lines.push(`    unmet: ${text}`);
+      if (item.unmet.length > 3) lines.push(`    unmet: (+${item.unmet.length - 3} more)`);
     }
   }
   if (report.claim_refusals.length > 0) {

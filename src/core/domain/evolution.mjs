@@ -31,19 +31,27 @@
  * Pure: no `node:` specifiers, no clock — callers pass the actor and the stamp.
  */
 
+import {
+  EVOLUTION_MAX_ROUNDS_CAP,
+  EVOLUTION_MAX_ROUNDS_DEFAULT,
+  EVOLUTION_SLICE_ROUNDS_DEFAULT,
+  EVOLUTION_SLICE_ROUNDS_MAX,
+} from "../../foundation/constants.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { acceptanceKey, mergeReportItems, normalizeAcceptanceText } from "./acceptance.mjs";
 
 /** The most criteria one evolution may freeze. */
 export const EVOLUTION_CRITERIA_MAX = 20;
 
-/** The director checkpoint cadence, default and bound. */
-export const EVOLUTION_SLICE_ROUNDS_DEFAULT = 12;
-export const EVOLUTION_SLICE_ROUNDS_MAX = 12;
-
-/** The safety cap's default and hard bound. */
-export const EVOLUTION_MAX_ROUNDS_DEFAULT = 12;
-export const EVOLUTION_MAX_ROUNDS_CAP = 64;
+// The four numbers live in `foundation/constants.mjs` so the loop's config
+// resolver reads the same copy; re-exported here because this module's public
+// surface (and the workflow's imports) has always named them.
+export {
+  EVOLUTION_MAX_ROUNDS_CAP,
+  EVOLUTION_MAX_ROUNDS_DEFAULT,
+  EVOLUTION_SLICE_ROUNDS_DEFAULT,
+  EVOLUTION_SLICE_ROUNDS_MAX,
+};
 
 /** The evaluation value that hands a criterion to the independent reviewer. */
 export const EVOLUTION_EVALUATION_REVIEW = "review";

@@ -2562,9 +2562,40 @@ describe("workflow — the evolution phase", () => {
     assert.equal(action.review_status, "in_review");
   });
 
-  it("does not re-raise a hold a person released after the marker", () => {
-    // A move newer than the hold marker is the person's: the release/epoch
-    // decision belongs to P5, so the phase leaves the card alone.
+  it("plans a new epoch after a person releases the hold", () => {
+    // A move newer than the hold marker is the person's release. The board wrote
+    // the new slice baseline (`checkpoint_round = round - 1`) in the move, so the
+    // phase falls through and plans instead of leaving the card dead in `todo`.
+    const released = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 5,
+          evolution: brief({ max_rounds: 12, slice_rounds: 4 }),
+          meta: {
+            loop_hold_code: "no_progress",
+            loop_hold_round: "5",
+            loop_hold_at: "2026-10-19T09:30:00.000Z",
+            checkpoint_round: "4",
+          },
+          status_changed_at: "2026-10-19T09:35:00.000Z",
+        }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(released), ["dispatch_evolution_plan"]);
+    assert.equal(released.actions[0].round, 5);
+    assert.equal(
+      released.actions[0].decision,
+      "replan",
+      "the release opened a fresh slice, so round 5 is not a checkpoint",
+    );
+  });
+
+  it("still stops a released card at the absolute safety cap", () => {
+    // Release opens an epoch, never the safety: a person who moves a card out of
+    // `blocked` at `max_rounds` without raising the frozen cap is stopped again,
+    // with the same `evolution_cap` reason (ADR 0027 §6.3).
     const released = planWorkflowTick({
       tasks: [
         evolutionCard({
@@ -2574,6 +2605,7 @@ describe("workflow — the evolution phase", () => {
             loop_hold_code: "evolution_cap",
             loop_hold_round: "13",
             loop_hold_at: "2026-10-19T09:30:00.000Z",
+            checkpoint_round: "12",
           },
           status_changed_at: "2026-10-19T09:35:00.000Z",
         }),
@@ -2581,7 +2613,107 @@ describe("workflow — the evolution phase", () => {
       config: CONFIG,
       now: NOW,
     });
-    assert.deepEqual(types(released), []);
+    assert.deepEqual(types(released), ["hold_card"]);
+    assert.equal(released.actions[0].code, "evolution_cap");
+  });
+
+  it("stops planning when the director's checkpoint says stop", () => {
+    const stopped = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 2,
+          evolution: brief({ slice_rounds: 1 }),
+          meta: { checkpoint: JSON.stringify({ round: 2, decision: "stop" }) },
+        }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(stopped), [], "stop leaves the card to the person");
+
+    const adjusted = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 2,
+          evolution: brief({ slice_rounds: 1 }),
+          meta: { checkpoint: JSON.stringify({ round: 2, decision: "adjust", slice_rounds: 3 }) },
+        }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(adjusted), ["dispatch_evolution_plan"]);
+    assert.equal(adjusted.actions[0].decision, "replan", "adjust advances like continue");
+
+    // A stale checkpoint (an earlier round's decision) binds nothing.
+    const stale = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 3,
+          evolution: brief({ slice_rounds: 1 }),
+          meta: { checkpoint: JSON.stringify({ round: 2, decision: "stop" }) },
+        }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(stale), ["dispatch_evolution_plan"]);
+  });
+
+  it("holds when the director's checkpoint escalates", () => {
+    const escalated = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 2,
+          evolution: brief({ slice_rounds: 1 }),
+          meta: {
+            checkpoint: JSON.stringify({ round: 2, decision: "escalate" }),
+          },
+        }),
+      ],
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(types(escalated), ["hold_card"]);
+    assert.equal(escalated.actions[0].code, "escalation");
+    assert.equal(escalated.actions[0].round, 2);
+  });
+
+  it("reads the loop's evolution defaults when the card froze none", () => {
+    const unset = { slice_rounds: undefined, max_rounds: undefined };
+    const config = { ...CONFIG, evolutionSliceRounds: 1, evolutionMaxRounds: 3 };
+
+    // The loop's slice of 1 checkpoints before round 2.
+    const due = planWorkflowTick({
+      tasks: [evolutionCard({ delivery_round: 2, evolution: brief(unset) })],
+      config,
+      now: NOW,
+    });
+    assert.deepEqual(types(due), ["dispatch_evolution_plan"]);
+    assert.equal(due.actions[0].decision, "checkpoint");
+
+    // The loop's safety of 3 stops the round after 3.
+    const capped = planWorkflowTick({
+      tasks: [evolutionCard({ delivery_round: 4, evolution: brief(unset) })],
+      config,
+      now: NOW,
+    });
+    assert.deepEqual(types(capped), ["hold_card"]);
+    assert.equal(capped.actions[0].code, "evolution_cap");
+
+    // A card's own frozen numbers always win over the loop's.
+    const frozen = planWorkflowTick({
+      tasks: [
+        evolutionCard({
+          delivery_round: 4,
+          evolution: brief({ slice_rounds: 12, max_rounds: 12 }),
+        }),
+      ],
+      config,
+      now: NOW,
+    });
+    assert.deepEqual(types(frozen), ["dispatch_evolution_plan"]);
+    assert.equal(frozen.actions[0].decision, "replan");
   });
 });
 

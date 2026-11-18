@@ -75,7 +75,10 @@ const TASKS = [
  * scoped `total` / `active_total` / `counts` beside the page. Every other
  * command gets an empty payload, which is what the doctor treats as "nothing".
  */
-function sentinel(dir, { fail = false, failCounts = false, tasks = TASKS } = {}) {
+function sentinel(
+  dir,
+  { fail = false, failCounts = false, tasks = TASKS, reviews = {}, reports = {} } = {},
+) {
   const record = join(dir, "calls.jsonl");
   const script = join(dir, "sentinel-cli.mjs");
   writeFileSync(
@@ -87,8 +90,17 @@ function sentinel(dir, { fail = false, failCounts = false, tasks = TASKS } = {})
       `const tasks = ${JSON.stringify(tasks)};`,
       "const nonTerminal = (task) => !['done', 'canceled'].includes(String(task.status ?? ''));",
       "const flagsOf = (name) => { const out = []; for (let i = 0; i < argv.length; i += 1) { if (argv[i] === name && i + 1 < argv.length) out.push(argv[i + 1]); } return out; };",
+      `const reviews = ${JSON.stringify(reviews)};`,
+      `const reports = ${JSON.stringify(reports)};`,
+      "const flagOf = (name) => { const at = argv.indexOf(name); return at === -1 ? null : argv[at + 1]; };",
       "let data = { tasks: [] };",
-      "if (argv.includes('issue') && argv.includes('list')) {",
+      "if (argv.includes('issue') && argv.includes('get')) {",
+      "  const at = argv.indexOf('get');",
+      "  const ref = argv[at + 1];",
+      "  data = { task: tasks.find((task) => task.identifier === ref) ?? null, reports: reports[ref] ?? [] };",
+      "} else if (argv.includes('issue') && argv.includes('list') && flagOf('--review-of') !== null) {",
+      "  data = { tasks: reviews[flagOf('--review-of')] ?? [] };",
+      "} else if (argv.includes('issue') && argv.includes('list')) {",
       "  let list = tasks;",
       "  const ids = flagsOf('--identifier');",
       "  if (ids.length > 0) list = list.filter((task) => ids.includes(task.identifier));",
@@ -2725,5 +2737,254 @@ describe("taskctl doctor — the board read is scoped", () => {
     for (const args of calls) {
       assert.equal(args.includes("issue") && args.includes("list"), true, args.join(" "));
     }
+  });
+});
+
+describe("taskctl doctor — evolutions", () => {
+  const FROZEN = {
+    aim: "reach the goal",
+    criteria: ["one", "two", "three"],
+    evaluation: { one: "review", two: "review", three: "review" },
+    slice_rounds: 4,
+    max_rounds: 12,
+    frozen_by: "Terry",
+    frozen_at: at(120 * MIN),
+  };
+
+  const evolution = {
+    id: "e-1",
+    identifier: "E-1",
+    title: "Evolve the thing",
+    status: "blocked",
+    kind: "evolution",
+    delivery_round: 5,
+    status_changed_at: at(20 * MIN),
+    blocked_at: at(20 * MIN),
+    evolution: FROZEN,
+    meta: {
+      loop_hold_code: "escalation",
+      loop_hold_round: "5",
+      loop_hold_at: at(20 * MIN),
+      loop_hold_e_code: "E2",
+      checkpoint_round: "0",
+      checkpoint: JSON.stringify({
+        round: 5,
+        decision: "escalate",
+        rationale: "needs a person",
+      }),
+      round_digest: JSON.stringify({
+        round: 4,
+        met: 1,
+        partial: 1,
+        not_met: 1,
+        metric: 0.5,
+        plan_hash: "abc",
+        refs: ["T-1"],
+        must_fix: ["tighten two"],
+      }),
+    },
+  };
+
+  const children = [
+    {
+      id: "c-1",
+      identifier: "T-1",
+      title: "The abandoned increment",
+      status: "canceled",
+      parent_id: "e-1",
+      meta: { evolution_of: "E-1", plan_round: "4" },
+    },
+    {
+      id: "c-90",
+      identifier: "T-90",
+      title: "An earlier increment",
+      status: "done",
+      parent_id: null,
+      meta: { evolution_of: "E-1", plan_round: "2" },
+    },
+    {
+      id: "c-91",
+      identifier: "T-91",
+      title: "Detached but still live",
+      status: "todo",
+      parent_id: null,
+      meta: { evolution_of: "E-1", plan_round: "3" },
+    },
+  ];
+
+  const draft = {
+    id: "e-2",
+    identifier: "E-2",
+    title: "A draft evolution",
+    status: "backlog",
+    kind: "evolution",
+    delivery_round: 0,
+    status_changed_at: at(5 * MIN),
+    evolution: {},
+    meta: { intake_request: "IN-1" },
+  };
+
+  const reviews = {
+    "E-1": [
+      {
+        identifier: "E-1-R3",
+        title: "Round 3 review",
+        status: "done",
+        kind: "review",
+        review_of_id: "e-1",
+        review_round: 3,
+        meta: { review_of: "E-1", review_round: 3 },
+      },
+      {
+        identifier: "E-1-R4",
+        title: "Round 4 review",
+        status: "done",
+        kind: "review",
+        review_of_id: "e-1",
+        review_round: 4,
+        meta: { review_of: "E-1", review_round: 4 },
+      },
+    ],
+  };
+
+  const reports = {
+    "E-1-R3": [
+      {
+        round: 3,
+        conclusion: "all met (the older evaluation)",
+        acceptance: [
+          { text: "one", status: "met" },
+          { text: "two", status: "met" },
+          { text: "three", status: "met" },
+        ],
+      },
+    ],
+    "E-1-R4": [
+      {
+        round: 4,
+        conclusion: "still not there",
+        acceptance: [
+          { text: "one", status: "met" },
+          { text: "two", status: "partial", note: "half way" },
+          { text: "three", status: "not_met" },
+        ],
+      },
+    ],
+  };
+
+  it("answers the four questions: round, unmet criteria, last evaluation, why it stopped", () => {
+    const dir = tempDir();
+    const { script, record } = sentinel(dir, {
+      tasks: [evolution, draft, ...children],
+      reviews,
+      reports,
+    });
+    seedState(dir, { cards: [] });
+
+    const previous = process.env.TP_CALLS;
+    process.env.TP_CALLS = record;
+    let report;
+    try {
+      report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+    } finally {
+      if (previous === undefined) delete process.env.TP_CALLS;
+      else process.env.TP_CALLS = previous;
+    }
+
+    assert.equal(report.evolutions.total, 2);
+    const item = report.evolutions.items.find((entry) => entry.ref === "E-1");
+    assert.equal(item.round, 5);
+    assert.equal(item.max_rounds, 12);
+    assert.equal(item.slice_rounds, 4);
+    assert.equal(item.remaining, 7);
+    assert.equal(item.held, true);
+    assert.equal(item.escalated, true);
+    assert.equal(item.hold.code, "escalation");
+    assert.equal(item.hold.e_code, "E2");
+    assert.equal(item.checkpoint.decision, "escalate");
+    assert.equal(item.stopped, false, "an escalate is a hold, not a checkpoint stop");
+    assert.deepEqual(item.digest.must_fix, ["tighten two"]);
+    assert.equal(item.digest.metric, 0.5);
+    assert.deepEqual(item.unmet, ["two", "three"], "the newest report decides");
+    assert.equal(item.last_review.round, 4);
+    assert.equal(item.last_review.conclusion, "still not there");
+    assert.deepEqual(item.last_review, {
+      round: 4,
+      conclusion: "still not there",
+      met: 1,
+      partial: 1,
+      not_met: 1,
+    });
+    assert.deepEqual(item.increment, {
+      attached: 1,
+      done: 0,
+      canceled: 1,
+      terminal: 1,
+      open: 0,
+    });
+    assert.equal(item.no_done, true, "every attached child is finished, none achieved");
+    assert.deepEqual(item.history, { total: 2, done: 1, canceled: 0, open: 1 });
+    assert.deepEqual(item.orphans, [{ ref: "T-91", status: "todo", round: 3 }]);
+
+    const draftItem = report.evolutions.items.find((entry) => entry.ref === "E-2");
+    assert.equal(draftItem.draft, true);
+
+    assert.ok(
+      report.attention_reasons.some((reason) => /evolution_no_done: 1/.test(reason)),
+      "a none-done increment needs a person",
+    );
+    assert.ok(report.attention_reasons.some((reason) => /evolution_drafts: 1/.test(reason)));
+    assert.ok(report.attention_reasons.some((reason) => /evolution_orphans: 1/.test(reason)));
+    assert.equal(
+      report.attention_reasons.some((reason) => /evolution_stopped/.test(reason)),
+      false,
+    );
+
+    // Three bounded read-only calls per evolution, and nothing that writes.
+    const argv = readFileSync(record, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    const evolutionCalls = argv.filter((args) => {
+      const reviewOf = args.indexOf("--review-of");
+      const meta = args.indexOf("--meta");
+      const get = args.indexOf("get");
+      return (
+        (reviewOf !== -1 && args[reviewOf + 1] === "E-1") ||
+        (meta !== -1 && args[meta + 1] === "evolution_of=E-1") ||
+        (get !== -1 && args.includes("issue") && args[get + 1] === "E-1-R4")
+      );
+    });
+    assert.equal(evolutionCalls.length, 3, "history, review list, review report");
+    const writeVerbs = new Set(["move", "claim", "deliver", "add", "update", "create", "meta"]);
+    const writes = argv.filter((args) => args.some((arg) => writeVerbs.has(arg)));
+    assert.deepEqual(writes, [], "the doctor never writes to the board");
+  });
+
+  it("shows a stop decision at the current round and a release that cleared it", () => {
+    const stopped = {
+      ...evolution,
+      id: "e-3",
+      identifier: "E-3",
+      status: "todo",
+      delivery_round: 5,
+      meta: { checkpoint: JSON.stringify({ round: 5, decision: "stop" }) },
+    };
+    const dir = tempDir();
+    const first = sentinel(dir, { tasks: [stopped], reviews: {}, reports: {} });
+    seedState(dir, { cards: [] });
+    const report = doctorReport(optsFor(dir, first.script), { HOME: dir }, deps());
+    const item = report.evolutions.items.find((entry) => entry.ref === "E-3");
+    assert.equal(item.stopped, true);
+    assert.equal(item.checkpoint.decision, "stop");
+    assert.ok(report.attention_reasons.some((reason) => /evolution_stopped: 1/.test(reason)));
+
+    // The release cleared the decision: the same card no longer reads as stopped.
+    const dir2 = tempDir();
+    const second = sentinel(dir2, {
+      tasks: [{ ...stopped, meta: { checkpoint_round: "4", checkpoint: "" } }],
+      reviews: {},
+      reports: {},
+    });
+    seedState(dir2, { cards: [] });
+    const released = doctorReport(optsFor(dir2, second.script), { HOME: dir2 }, deps());
+    assert.equal(released.evolutions.items[0].stopped, false);
   });
 });

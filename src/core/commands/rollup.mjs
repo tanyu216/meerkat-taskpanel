@@ -73,7 +73,7 @@
  */
 
 import { DomainError } from "../../foundation/errors.mjs";
-import { ROLLUP_NO_EVIDENCE_NOTE } from "../../foundation/constants.mjs";
+import { EVOLUTION_HOLD_CODES, ROLLUP_NO_EVIDENCE_NOTE } from "../../foundation/constants.mjs";
 import { evolutionRollupGapOf, rollupEvidenceOf, rollupGapOf } from "../domain/acceptance.mjs";
 import { normalizeCommentCreate } from "../domain/comment.mjs";
 import { isContainerKind, STATUS } from "../domain/enums.mjs";
@@ -474,6 +474,16 @@ function childrenOf(ctx, containerId) {
 function assessClose(ctx, container) {
   if (!OPEN_CONTAINER_STATUSES.includes(container.status)) {
     return { ok: false, reason: "not_open_for_rollup" };
+  }
+  // ADR 0027 §6.3 / TP-0233 — a **held** evolution is not closeable, even when
+  // every child is terminal and `blocked` is otherwise a closeable container
+  // status. Without this, the same reconcile sweep that reports the hold would
+  // roll the card back into `in_review` and the person would never see the stop.
+  if (
+    container.kind === "evolution" &&
+    EVOLUTION_HOLD_CODES.includes(String(container.meta?.loop_hold_code ?? ""))
+  ) {
+    return { ok: false, reason: "held" };
   }
 
   const children = childrenOf(ctx, container.id);

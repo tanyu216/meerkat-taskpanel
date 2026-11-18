@@ -271,6 +271,28 @@ The p95 is a **bucket-resolution** estimate — the same linear interpolation ov
 bucket layout that Prometheus' `histogram_quantile()` performs, computed locally so the
 healthcheck and the alert cannot disagree. It is an estimate, not an exact percentile.
 
+## Evolution runs are observed, not metered
+
+An evolution has no wall-clock, card-count or batch SLO, and this sidecar adds no series for
+one: a long run is legal, and a stalled process is already covered by the loop's own bounds
+(agent turn timeout, heartbeat, patrol stale, stale-claim takeover, attempts/recoveries). Do
+not build a "time per evolution" or "cards per evolution" alert on top of the counters.
+
+The observation surface is the loop's own read verbs:
+
+- `taskctl doctor`'s `evolutions` section — the round and `round/max_rounds` position, the
+  slice cadence, the last checkpoint and hold, the digest (`met/partial/not_met`, the optional
+  metric and the must-fix count), the newest evaluation's unmet criteria, and the current vs
+  historical increment counts. `DRAFT`, `STOPPED`, `NO DONE` and `ORPHAN` are attention
+  reasons; none of them is a timer.
+- `taskctl console` — the freeze a `backlog` evolution waits for (`evolution-confirm`), the
+  director's stop (`evolution-stopped`), and a held evolution's facts under its question.
+- The SLA patrol — a held evolution's `blocked_clarification` carries `evidence.evolution`
+  (round, slice/max, checkpoint decision, hold code, escalation) beside the existing wait.
+
+All three read the same derivation, `src/foundation/evolution-facts.mjs`; the fields and the
+stopping semantics are [docs/evolutions.md](../evolutions.md) § Observability.
+
 ## The alerting rules
 
 `monitoring/prometheus/meerkat-taskpanel.rules.yml`, group `meerkat-taskpanel-slo`:
