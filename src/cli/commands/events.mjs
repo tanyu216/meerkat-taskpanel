@@ -13,7 +13,7 @@
  * `EVENT_STREAM_LINE`, so the producer and the consumer cannot drift.
  *
  * Consumers: the supervisor's event subscriber (`--subscribe`) spawns
- * `events follow`, which consumes the hub's one board connection; `events tail`
+ * `events follow`, which consumes the hub's shared board stream; `events tail`
  * remains the direct diagnostic stream.
  */
 
@@ -70,9 +70,9 @@ function projectFilter(flags) {
  * repeated flags OR together, and each one is a name AND an optional predicate
  * read under the record's `data`.
  *
- * The filter lives here rather than in the hub protocol on purpose: the hub
- * serves one board connection to every consumer, and the loop's subscriber must
- * keep seeing the whole stream.
+ * The filter lives here rather than in the hub protocol on purpose: `--project`
+ * is the hub's only predicate (one board stream per projection), while the loop's
+ * subscriber shares the unfiltered stream and must keep seeing the whole of it.
  *
  * @param {string|string[]|undefined} raw
  * @returns {{name: string, path: string[]|null, value: string|null}[]}
@@ -271,7 +271,7 @@ export const COMMANDS = [
   },
   {
     name: "hub",
-    summary: "Run the local event hub: one board connection for every local consumer.",
+    summary: "Run the local event hub: one shared board stream, plus one per --project.",
     usage: "events hub [--stop]",
     positionals: [],
     flags: [

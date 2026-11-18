@@ -6,7 +6,7 @@
  * rather than an in-process stand-in. The properties under test are the ones the
  * design exists for:
  *
- *   * one board connection serves many local consumers;
+ *   * one shared board connection serves many unfiltered local consumers;
  *   * a detached registration survives the command that made it — including a
  *     harness that kills the command's whole process group (codex);
  *   * done/TTL remove a registration; a hub restart resumes persistent ones;

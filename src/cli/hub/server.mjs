@@ -15,7 +15,8 @@
  *
  * The hub does not decide workflow: it never moves a card and never wakes an
  * agent. It only fans events out and writes files, exactly like the standalone
- * watcher it replaces — with one connection instead of one per consumer.
+ * watcher it replaces — with one shared connection instead of one per consumer
+ * (plus one per project a follower names).
  */
 
 import { randomUUID } from "node:crypto";

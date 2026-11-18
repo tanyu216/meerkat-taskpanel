@@ -1,6 +1,6 @@
 /**
- * The hub's single board stream: frame decoding, the reconnect ladder, the
- * replay ring, and a clean stop.
+ * One hub board stream (shared or project-filtered): frame decoding, the
+ * reconnect ladder, the replay ring, and a clean stop.
  *
  * The board is a fake async generator, so these legs isolate the stream's own
  * decisions from HTTP and from the server.

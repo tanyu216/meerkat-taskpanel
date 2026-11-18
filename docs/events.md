@@ -34,7 +34,7 @@ The design stance, in five sentences:
 | Activity ledger | backfill once, then follow the same stream | one board-wide read, not one read per card |
 | Human feed | admit a fixed set of events | machine bookkeeping never reaches a human's reading |
 | Loop subscriber | classify an event as "wake" or "ignore" | a turn is a latency path, never a second dispatch source |
-| Local event hub | one board connection per host | consumers share, replay and reconnect locally |
+| Local event hub | one shared unfiltered board stream per host, one more per watched project | consumers share, replay and reconnect locally |
 | Card watcher | refresh named brief files on a signal | the file is a projection; the event is never the payload |
 
 ## 1. The problem this design answers
@@ -478,8 +478,9 @@ it exits 0, and on a stream error it exits 1, resumable with the last `refresh.r
 
 The board endpoint is a 500 ms poll of the activity table. Each connected client is therefore a
 poller, and a host that runs a loop subscriber plus several card watchers would multiply that
-load for no benefit: they all want the same rows. The hub owns **one** board connection per board
-and fans it out locally.
+load for no benefit: they all want the same rows. The hub owns **one shared board connection**
+per board — plus one filtered connection per distinct project a follower names, since the
+projection is a server-side query — and fans each out locally.
 
 It is a **fan-out cache, not a message broker**. It does not decide workflow, move cards or wake
 agents; it forwards events and writes files. Its local replay ring is bounded, and its fallback
@@ -784,7 +785,7 @@ freeze the routes and commands that expose the log and the stream. A change to
 | Allow-list human feed | machine bookkeeping never reaches a human | a genuinely human-relevant new event is invisible until admitted |
 | Suppression by actor id | the loop does not wake itself on its own writes | an agent's write that another agent needs still never wakes the loop |
 | Socket in `node:net`, NDJSON | zero dependencies; debuggable with `nc`; one protocol for streams and requests | hand-rolled framing, auth and backpressure; a 1 MB line cap |
-| Per-board hub keyed by URL + token fingerprint | one connection per host, and a rotated token cannot reuse a stale authenticated stream | an extra process and a pointer/lock lifecycle; a new address needs a new registration |
+| Per-board hub keyed by URL + token fingerprint | one shared connection per host (plus one per watched project), and a rotated token cannot reuse a stale authenticated stream | an extra process and a pointer/lock lifecycle; a new address needs a new registration |
 | Bounded replay ring, live fallback | bounded memory; no pretend-replay | a local consumer away too long gets latency, not history |
 | Time conditions stay on the clock | thresholds have no write to hang an event on | the loop must still poll; the event stream is latency, not liveness |
 

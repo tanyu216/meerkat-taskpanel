@@ -112,7 +112,7 @@ Read-only; it moves no card.
 
 | Command | Purpose |
 |---|---|
-| `events hub` | Run the local event hub: one board SSE connection for every local consumer. |
+| `events hub` | Run the local event hub: one shared board SSE stream, plus one per `--project`. |
 | `events hub --stop` | Stop the running local event hub for this board and exit. |
 | `events follow [--after <rev>] [--project <id>] [--idle <ms>] [--hold <ms>] [--event <name>[:<path>=<value>]]…` | Follow the hub as **newline-delimited JSON**; the same line types as `events tail`. |
 | `events tail [--after <rev>] [--project <id>] [--idle <ms>]` | Direct board SSE (diagnostic/fallback), the same NDJSON shape. |
@@ -153,7 +153,7 @@ compares equal as text — is written. Neither `--hold` nor `--event` changes th
 The loop's subscriber uses neither: it needs the whole stream and the byte-silence bound.
 
 `events tail` remains the direct implementation: no hub, one SSE connection, the same output.
-Use it to diagnose the board stream itself; do not run it as a background consumer.
+Use it to diagnose the board stream; do not run it as a background consumer.
 
 **Like `export watch`, these commands do not write the `{ok,data}` envelope.** Each line is
 one JSON object:

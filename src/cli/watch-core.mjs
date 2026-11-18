@@ -6,8 +6,8 @@
  * file, `writeCardFile` replaces it atomically, and `createWatchScheduler`
  * coalesces a noisy event stream into serial refresh batches. Keeping the three
  * together is what lets the standalone watcher (its own SSE stream) and the hub
- * (one stream for the whole host) write byte-identical briefs with the same
- * cadence.
+ * (a shared stream plus one per watched project) write byte-identical briefs
+ * with the same cadence.
  *
  * Pure file I/O and timers only — no `src/core`, no transport.
  */

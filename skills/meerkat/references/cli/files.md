@@ -96,7 +96,7 @@ sections) used for round-tripping and CI checks, not a human-readable card detai
 #### `export watch`
 
 `export watch` keeps a card brief fresh. By default it **registers with the local event
-hub** (`events hub`), which owns the host's single SSE connection for this board; the command
+hub** (`events hub`), which owns the host's shared SSE connection for this board; the command
 itself only talks to the hub over loopback. `--standalone` keeps the original direct-SSE
 implementation for a sandbox or a differential check.
 
@@ -138,7 +138,7 @@ re-read; that failure is not fatal. Terminal lines are `done`, `ttl`, `idle`, `s
 **`--detach` is the worker form.** It writes the first brief, registers the card with the
 hub, prints `{ok:true,data:{registration_id,running,cards,expires_at}}` and exits — no client
 process has to survive the harness's command boundary. The hub keeps the registration (and
-its single board connection) until the card reaches `done`, `--ttl` expires, or `--stop`
+its shared board connection) until the card reaches `done`, `--ttl` expires, or `--stop`
 removes it. A detached registration is written to the hub's state file and resumes after a
 hub restart; `--watch-status` reports `{running,registration_id,cards,expires_at}` and does
 not start a hub just to answer. `--stop` unregisters (starting the hub if needed, so a

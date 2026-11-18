@@ -622,9 +622,10 @@ _中文_: 子代理
 _Avoid_: worker process, child session (that is an agent-kind API term), thread
 
 **Event hub**:
-The local process that owns a host's one SSE connection to a board and fans its events out
-to the loop's subscriber and to watch registrations. It is per user and per board, binds
-loopback, and is started on demand by `taskctl events follow` or `export watch --detach`.
+The local process that owns a host's SSE connection to a board — one shared unfiltered
+stream, plus one more per project a follower names — and fans its events out to the loop's
+subscriber and to watch registrations. It is per user and per board, binds loopback, and is
+started on demand by `taskctl events follow` or `export watch --detach`.
 It is a client-side fan-out, not a server-side bus.
 _中文_: 事件中枢
 _Avoid_: event bus, broker, message queue, listener (a registration is the listener; the hub owns the connection)

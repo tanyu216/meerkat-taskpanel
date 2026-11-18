@@ -591,7 +591,7 @@ export const COMMANDS = [
       }
       const target = { dir: baseDir, out };
 
-      // The hub is the default: one board connection for every local consumer.
+      // The hub is the default: one shared board connection for every unfiltered consumer.
       // `--standalone` (and `--once`, which never streams) keep the direct-SSE
       // implementation available for sandboxes and for differential tests.
       if (statusMode) return watchStatus(ctx, uniqueRefs, target);
