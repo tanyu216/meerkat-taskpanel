@@ -1,0 +1,32 @@
+#!/bin/sh
+# <project> — pre-commit. Seconds, staged files only, no auto-fix.
+#
+# Replace each `todo` call with the stack's command and delete a step the stack does not
+# have. Failing closed is the point: a hook that silently passes is worse than no hook.
+# Escape: `git commit --no-verify`.
+set -eu
+
+todo() {
+  echo "pre-commit: adapt this step — $1" >&2
+  exit 1
+}
+
+files=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -n "$files" ] || exit 0
+
+# 1. Format check over the staged files — never rewrite them here.
+#    Example: npx prettier --check $files
+todo "format check over the staged files"
+
+# 2. Lint the staged files.
+#    Example: npx eslint $files
+todo "lint over the staged files"
+
+# 3. Secret scan of the staged diff only; CI scans the full history.
+#    Example: gitleaks protect --staged --redact --no-banner
+todo "secret scan of the staged diff"
+
+# 4. Migrations are append-only, when the project has them.
+#    Example: node scripts/verify/migrations.mjs
+
+exit 0

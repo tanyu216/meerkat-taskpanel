@@ -92,8 +92,8 @@ describe("loop-state — the loop's state vocabulary", () => {
     assert.equal(CPU_SAMPLE_WINDOW_MS, 5_000);
     assert.equal(DEFAULT_CPU_PAUSE_PCT, 90);
     assert.deepEqual(SESSION_DEFAULTS, {
-      maxConcurrency: 16,
-      projectConcurrency: 16,
+      maxConcurrency: 8,
+      projectConcurrency: 8,
       poolMax: 8,
       projectIdleMs: 30 * 60 * 1000,
       sessionMaxAgeMs: 24 * 60 * 60 * 1000,

@@ -382,7 +382,8 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.match(initGates, /pre-commit/i, "coding-init initializes the local gate path");
     assert.match(initGates, /pre-push/i, "coding-init initializes pre-push");
     assert.match(initGates, /pre-tag/i, "coding-init initializes pre-tag");
-    assert.doesNotMatch(initGates, /core\.hooksPath|\.githooks\//, "gate mechanics belong to the project");
+    assert.match(initGates, /assets\/hooks\//, "coding-init ships the hook templates");
+    assert.match(initGates, /hook manager/i, "a project may keep its own hook manager");
     assert.match(impl, /failing test|reproduce/i, "implementation starts from a reproduction");
     assert.match(impl, /gates/i, "implementation records the gates");
 

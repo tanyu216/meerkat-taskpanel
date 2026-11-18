@@ -871,8 +871,8 @@ Options:
                             schedules anything; an explicit value overrides the board.
   --max-concurrency <n>     Max concurrent card sessions. Worker and review sessions
                             share this cap and compete for slots by demand; no per-role
-                            reservation (default: ${DEFAULT_MAX_CONCURRENCY}; at 16 the nominal
-                            working set is 12 workers + 4 reviews).
+                            reservation (default: ${DEFAULT_MAX_CONCURRENCY}; at 8 the nominal
+                            working set is 6 workers + 2 reviews).
   --claim-unassigned=yes|no Also claim unassigned cards (default: yes).
   --assignee-only           Alias for --claim-unassigned=no.
   --recover-stale=yes|no    Also recover stale in_progress claims (default: yes).

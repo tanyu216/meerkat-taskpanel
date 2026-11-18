@@ -100,8 +100,8 @@ export const DEFAULT_CPU_PAUSE_PCT = 90;
 
 /** The resident pool's defaults; every CLI flag overrides one. */
 export const SESSION_DEFAULTS = Object.freeze({
-  maxConcurrency: 16,
-  projectConcurrency: 16,
+  maxConcurrency: 8,
+  projectConcurrency: 8,
   poolMax: 8,
   projectIdleMs: 30 * 60 * 1000,
   sessionMaxAgeMs: 24 * 60 * 60 * 1000,
