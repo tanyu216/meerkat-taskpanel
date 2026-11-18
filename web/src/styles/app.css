@@ -1183,8 +1183,15 @@ svg[data-token-icon][hidden] { display: none; }
    bottom-right corner) and states the fact twice: the dot and the word `Live`,
    so the marker is never colour-only. Green is the theme's own success token
    (the one the topbar's connection dot and the done stage already use) — no new
-   colour literal. No animation: a pulse on every running card is noise, and a
-   moving frame makes the screenshot parity checks non-deterministic. */
+   colour literal. The drawer head wears the same badge, right after the status
+   chip, so the running conversation is stated in the place the reader is
+   already looking.
+
+   The dot breathes — it shrinks and grows — on the prototype's own 2s
+   infinite rhythm (`.td-live-dot`'s `td-pulse`). `transform` is the only
+   property that moves, so the 6px box keeps its seat in the foot and the head
+   row and nothing reflows at any phase. A reader who asked for reduced motion
+   gets the resting face below. */
 .td-card-live {
   @apply inline-flex items-center gap-1 whitespace-nowrap;
   font-size: var(--text-11);
@@ -1196,6 +1203,21 @@ svg[data-token-icon][hidden] { display: none; }
   width: 6px;
   height: 6px;
   background: currentColor;
+  animation: td-live-breathe 2s var(--ease-brand) infinite;
+}
+@keyframes td-live-breathe {
+  0%,
+  100% {
+    transform: scale(0.85);
+  }
+  50% {
+    transform: scale(1.35);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .td-card-live-dot {
+    animation: none;
+  }
 }
 
 /* The count pill — the column header's and the sidebar's counts. daisyUI's

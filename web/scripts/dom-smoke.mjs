@@ -1742,6 +1742,54 @@ export async function run() {
         `the cards carrying a live badge are ${JSON.stringify(atRest.liveCards)}, expected ["TD-5"]`,
       );
 
+      /* The same marker in its drawer seat — the card's head, right after the
+       * status chip. It is the board badge one click away, so it wears the same
+       * classes (and therefore the same breathing dot) and is gated on the same
+       * derived field. The drawer stays open across the session close, because
+       * the card refresh that clears the board badge must also patch the open
+       * drawer's task: the two seats may not disagree.
+       */
+      await page.evaluate(() => {
+        const card = [...document.querySelectorAll("[data-card]")].find(
+          (el) => el.getAttribute("data-identifier") === "TD-5",
+        );
+        card?.querySelector("[data-card-title]")?.click();
+      });
+      try {
+        await page.waitForSelector("[data-detail-drawer][data-state='open'] [data-detail-live]", { timeout: 5_000 });
+      } catch {
+        liveSessionCheck(false, "TD-5's drawer never drew its Live badge");
+      }
+      const drawerLive = await page.evaluate(() => {
+        const badge = document.querySelector("[data-detail-drawer] [data-detail-live]");
+        const chip = document.querySelector("[data-detail-drawer] [data-detail-status-chip]");
+        const kind = document.querySelector("[data-detail-drawer] [data-detail-kind]");
+        const dot = badge?.querySelector("[data-detail-live-dot]") ?? null;
+        const after = (first, second) =>
+          first !== null && second !== null &&
+          (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        return {
+          present: badge !== null,
+          label: badge?.querySelector("[data-detail-live-label]")?.textContent?.trim() ?? null,
+          ariaLabel: badge?.getAttribute("aria-label") ?? null,
+          dot: dot !== null,
+          afterStatusBeforeKind: after(chip, badge) && after(badge, kind),
+          animation: dot === null ? null : getComputedStyle(dot).animationName,
+        };
+      });
+      liveSessionCheck(drawerLive.present, "TD-5's drawer carries no [data-detail-live] badge");
+      liveSessionCheck(drawerLive.label === "Live", `the drawer badge reads ${JSON.stringify(drawerLive.label)}, expected "Live"`);
+      liveSessionCheck(
+        drawerLive.ariaLabel === "Live session",
+        `the drawer badge's aria-label is ${JSON.stringify(drawerLive.ariaLabel)}, expected "Live session"`,
+      );
+      liveSessionCheck(drawerLive.dot, "the drawer badge carries no dot");
+      liveSessionCheck(drawerLive.afterStatusBeforeKind, "the drawer's Live badge is not between the status chip and the kind badge");
+      liveSessionCheck(
+        typeof drawerLive.animation === "string" && drawerLive.animation !== "none",
+        `the drawer badge's dot is not animated (animation-name: ${JSON.stringify(drawerLive.animation)})`,
+      );
+
       const closed = await page.evaluate(async () => {
         const response = await fetch("/__control/session-close", { method: "POST" });
         return response.ok;
@@ -1749,7 +1797,7 @@ export async function run() {
       liveSessionCheck(closed, "the fixture's session-close control refused");
       try {
         await page.waitForFunction(
-          () => document.querySelectorAll("[data-card-live]").length === 0,
+          () => document.querySelectorAll("[data-card-live], [data-detail-live]").length === 0,
           null,
           { timeout: 5_000 },
         );
@@ -1762,8 +1810,18 @@ export async function run() {
         ),
         "TD-5 still carries the Live badge after its session closed",
       );
+      liveSessionCheck(
+        await page.evaluate(() => document.querySelector("[data-detail-live]") === null),
+        "the open drawer kept its Live badge after the session closed",
+      );
     } catch (err) {
       liveSessionFailures.push(`the live-session probe could not run: ${err.message}`);
+    }
+    // The probe opened TD-5's drawer; the suite continues on the board. Close it
+    // even on a failure, or the next leg's click lands on the scrim.
+    if (await page.evaluate(() => document.querySelector("[data-detail-drawer]")?.getAttribute("data-state") !== "closed")) {
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(250);
     }
 
     await page.click('[data-view="list"]');
