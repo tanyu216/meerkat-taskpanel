@@ -53,10 +53,11 @@ There are three layers, and it is worth keeping them straight:
    it; it prints the command and you run it once. The repository root *is* the board's
    plugin root (`.claude-plugin/plugin.json`), which is what lets every harness share the
    one `skills/` tree instead of receiving a copy. The marketplace has a single entry —
-   `meerkat-taskpanel`, sourced at `./`. `meerkat-director`, `meerkat-chat`, the role skills
-   and `setup-meerkat` are **not** separate marketplace plugins: the root bundle carries them
-   from the same tree, and `install.sh` copies the director, chat console, setup command and
-   roles into the **primary** agent kind's skill directory only.
+   `meerkat-taskpanel`, sourced at `./`. `meerkat-director`, `meerkat-chat`, the role skills,
+   `setup-meerkat` and `coding-init` are **not** separate marketplace plugins: the root bundle
+   carries them from the same tree, and `install.sh` copies the director, chat console, setup
+   command, system-initialization command and roles into the **primary** agent kind's skill
+   directory only.
 
 > **Status: the engine has landed in full.** The skill is discoverable, the `taskctl`
 > commands it describes are implemented, and the board backend (`src/server/`, HTTP + SSE)
@@ -207,17 +208,17 @@ match the assignee the board uses for it; it defaults to `Worker`.
 
 ## Where things land
 
-| Agent | `--target` | Board skill | Director + chat + setup | Role skills |
+| Agent | `--target` | Board skill | Director + chat + setup + init | Role skills |
 |---|---|---|---|---|
-| Claude Code | `claude` | `~/.claude/skills/meerkat` | `~/.claude/skills/{meerkat-director,meerkat-chat,setup-meerkat}` **when primary** | `~/.claude/skills/<role>` when the role is assigned there |
-| Codex | `codex` | `~/.codex/skills/meerkat` | `~/.codex/skills/{meerkat-director,meerkat-chat,setup-meerkat}` **when primary** | `~/.codex/skills/<role>` when the role is assigned there |
-| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat` | `~/.agents/skills/{meerkat-director,meerkat-chat,setup-meerkat}` **when primary** | `~/.agents/skills/<role>` when the role is assigned there |
+| Claude Code | `claude` | `~/.claude/skills/meerkat` | `~/.claude/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.claude/skills/<role>` when the role is assigned there |
+| Codex | `codex` | `~/.codex/skills/meerkat` | `~/.codex/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.codex/skills/<role>` when the role is assigned there |
+| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat` | `~/.agents/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.agents/skills/<role>` when the role is assigned there |
 
 **The primary kind** is the explicit `--supervisor=enable` actor kind when one is named,
 else the first `claude|codex|pi` in normalized `--target` order — `--target all` → `claude`;
 `--target codex,pi` → `codex`. It is the same primary `--supervisor=enable` acts on. The
-director, the chat console, `setup-meerkat` and a fresh install's role skills go there, and
-nowhere else. `--supervisor=disable`/`status` name no primary, so the first loop kind leads.
+director, the chat console, `setup-meerkat`, `coding-init` and a fresh install's role skills go
+there, and nowhere else. `--supervisor=disable`/`status` name no primary, so the first loop kind leads.
 
 **Roles on an upgrade.** `install.sh` scans `<home>/{.claude,.codex,.agents}/skills/<role>/`
 for each role. Every kind that already carries the role **and is in `--target`** is refreshed;

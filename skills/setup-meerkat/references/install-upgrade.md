@@ -131,12 +131,13 @@ it; use the value-file form when the shell's process list is a concern.
 
 ## What the installer places
 
-`install.sh` copies `setup-meerkat`, `meerkat-director` and `meerkat-chat` to the **primary
-kind**, and the board skill to every selected kind. Role skills go to the kinds that already
-carry them (a fresh role defaults to the primary kind).
+`install.sh` copies `setup-meerkat`, `coding-init`, `meerkat-director` and `meerkat-chat` to
+the **primary kind**, and the board skill to every selected kind. Role skills go to the kinds
+that already carry them (a fresh role defaults to the primary kind).
 The runtime finds the director wherever it is installed, so its location is never a config
 value.
 
-The security toolchain is not this step's: it ships with the **Linus role skill**. Point at
-`<linus-skill-dir>/scripts/security-tools.mjs --check` and let Linus decide during system
-initialization.
+System initialization is not this step's: the scaffold, project documents, agent instructions,
+CI gates and security toolchain ship with **`coding-init`**. Point at
+`<coding-init-skill-dir>/scripts/security-tools.mjs --check` and let the human run
+`/coding-init` after the architecture is approved.

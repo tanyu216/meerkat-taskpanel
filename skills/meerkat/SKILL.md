@@ -119,8 +119,8 @@ routing, attribution, attachments and the one-line outcome are in
 
 A producer card that hands work on sets `meta.stage_handoff=required` and puts a `## Handoff`
 block in its **current-round report**. The marker covers downstream work; a defect follow-up
-filed in `backlog` stands on its own. The foundation records the one gate command the reviewer
-re-runs as the project's `meta.review_gate`. These keys are read by the role skills and the
+filed in `backlog` stands on its own. The foundation records the gate command that names the
+reviewer's checks as the project's `meta.review_gate`. These keys are read by the role skills and the
 reviewer; write them with `issue meta` (its `--if-version` CAS form), not with a second local
 convention. A card's design and verification shape is not a board field: a project's
 `docs/agents/epic-graphs.md` and the role skills classify a card, and a role that cannot

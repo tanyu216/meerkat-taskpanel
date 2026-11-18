@@ -130,6 +130,6 @@ describe("installed skills: self-contained references", () => {
     assert.ok(SCANNED.has(".yml"));
     assert.ok(SCANNED.has(".yaml"));
     const scanned = filesUnder(SKILLS).map((file) => relative(ROOT, file));
-    assert.ok(scanned.includes("skills/linus/assets/security/github/sbom.yml"));
+    assert.ok(scanned.includes("skills/coding-init/assets/security/github/sbom.yml"));
   });
 });

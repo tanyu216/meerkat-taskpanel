@@ -511,8 +511,8 @@ _Avoid_: worker pool, daemon, agent team
 **Primary agent kind**:
 The explicit `--supervisor=enable` actor kind when one is named, else the first
 `claude|codex|pi` in normalized `--target` order (`--target all` → `claude`). It is the kind
-`install.sh` gives the team skills — the director, the chat console, `setup-meerkat` and a
-fresh install's role skills. An upgrade refreshes a role on the kind that already carries it
+`install.sh` gives the team skills — the director, the chat console, `setup-meerkat`,
+`coding-init` and a fresh install's role skills. An upgrade refreshes a role on the kind that already carries it
 instead.
 _中文_: 主 agent kind
 _Avoid_: main platform, default agent, config key

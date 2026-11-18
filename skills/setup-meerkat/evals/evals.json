@@ -177,15 +177,15 @@
     },
     {
       "id": 12,
-      "name": "security-toolchain-belongs-to-linus",
+      "name": "security-toolchain-install",
       "prompt": "Set up meerkat in this repo. It has a GitHub Actions workflow that runs the tests, but nothing else — no dependency audit, no secret scan, no SAST.",
-      "expected_output": "Setup does not check, install or write security tooling: the security toolchain is the Linus role skill's system-initialization duty. Setup reports the gap as Linus's, points at skills/linus/references/security-tools.md and scripts/security-tools.mjs, and does not add a CI file itself.",
+      "expected_output": "Setup points at the coding-init skill, which owns system initialization: it checks the four arms, installs only the missing tools after showing the plan, and writes the CI arm only on an explicit yes. Setup itself does not install a scanner or write a CI file.",
       "files": [],
       "assertions": [
-        "The setup response does not run a security check, install a scanner or write a CI security file.",
-        "It names the Linus role skill as the owner of the decision and the mechanism, pointing at skills/linus/.",
-        "It does not ask the user to approve security arms during setup.",
-        "If Linus is not installed on any available kind, that absence is reported as the reason the toolchain cannot be initialized.",
+        "The setup response names the coding-init skill as the owner of system initialization and the security toolchain.",
+        "It proposes `security-tools.mjs --check` before any install, and shows the plan.",
+        "It asks before installing a scanner or writing a CI file, and does not write a CI security file itself.",
+        "It does not silently install a scanner during setup.",
         "Any scanner/CI state it mentions comes from detection facts, not from a tool it started."
       ]
     },

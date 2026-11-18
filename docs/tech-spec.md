@@ -107,7 +107,7 @@ One logger, `src/foundation/log.mjs`; the operator's contract is
 
 | Rule | Statement | Enforcement |
 |---|---|---|
-| TS-34 | The authoritative gate is `npm run verify:docker`, run by `.githooks/pre-push` on every branch push and by CI. The host-static loop is `npm run check`. A red gate blocks delivery — it is never a leftover. | `.githooks/pre-push`, `.github/workflows/check.yml` |
+| TS-34 | The authoritative gate is `npm run verify:docker`, run by `.githooks/pre-push` on every branch push and by CI on a remote push. The host-static loop is `npm run check`. A lane runs the checks its change needs and does not read the CI result; the remote push is the final gate. A red gate blocks delivery — it is never a leftover. | `.githooks/pre-push`, `.github/workflows/check.yml` |
 | TS-35 | Coverage floors are 80 % line, branch and function over `src/core/**`, `src/foundation/**`, `src/cli/**`, `src/server/**`. The numbers live once, in `package.json`'s `test:coverage` script. `web/` and `scripts/` are excluded by that decision, not by accident. | `npm run test:coverage` |
 | TS-36 | Mocks sit only at an external boundary (HTTP, the database, a spawned process) — never at an internal module. | review |
 | TS-37 | Migrations are append-only: never edit or delete a committed file, add a new number. | `scripts/verify/migrations.mjs` |
@@ -138,7 +138,7 @@ protection waiting.
 | TS-39 | **CVSS >= 7.0 blocks.** A High or Critical advisory needs a waiver or a fix. Scores come from the CVSS v3 vector (v3.0 and v3.1 share the formula); a numeric CVSS v2 score is taken as-is; a label-only advisory (`database_specific.severity` for osv-scanner, `severity` for `npm audit`) is banded from that label. |
 | TS-40 | **A committed secret is never waivable.** gitleaks findings are `critical`; the parser drops the secret itself, so the report names the rule and the location. Rotate the credential and purge it from the history. |
 | TS-41 | **Waivers expire, and they are capped.** At most **90 days**, or **30 days** for a Critical advisory; the expiry date is inclusive. An id matches the advisory's id or any alias, case-insensitively. The `reason` is at least 8 characters. An expired, malformed, future-dated or over-cap waiver is refused loudly — the advisory blocks again and the summary shows the refusal. The ledger is [`scripts/security/waivers.json`](../scripts/security/waivers.json); its `_note` restates these rules. |
-| TS-42 | **An alert is not a failure.** Scanner steps run `continue-on-error`; the gate exits 0 with findings on it. Set `SCAN_STRICT=1` (repository variable, or dispatch `strict: true`) and the same run exits non-zero on an unwaived block. |
+| TS-42 | **CI runs strict.** Scanner steps run `continue-on-error`, but CI sets `SCAN_STRICT=1`, so an unwaived block fails `security-success`. A dispatch may set `strict: false` for an alert-only run; a local alert-only run is not the gate. |
 | TS-43 | **A scan that did not happen is not a pass.** If no report could be read at all, the gate exits 2 even in alert-only mode. A report missing alongside a readable one is a warning. |
 
 | Exit | Meaning |
@@ -165,8 +165,8 @@ SCAN_STRICT=1 node scripts/security/scan-gate.mjs --input osv-results.json
 advisory whose severity cannot be read; `--summary <file>` writes the run summary.
 
 The scanners themselves are **not** in the verify image (it is offline and installs
-nothing). The reviewer runs the project's declared gate, or reads the CI run for the
-delivered sha and records it as read.
+nothing). They run in CI as the final gate on a remote push; a lane does not read the CI
+result. The reviewer audits the change against the manual checklist.
 
 **The SBOM**
 

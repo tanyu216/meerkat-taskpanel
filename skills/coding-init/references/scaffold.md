@@ -1,0 +1,40 @@
+# Scaffold the project
+
+Instantiate the stack, tree and rules the architecture package records. Do not choose a stack,
+rename a boundary or widen the tree here.
+
+## What exists
+
+| Area | What exists |
+|---|---|
+| Layout and entry points | the planned tree instantiated exactly; source, tests, docs, migrations and entry files; a newcomer finds the entry from the README |
+| Standard | every section of `docs/tech-spec.md` filled from the recorded decisions; no `TBD` |
+| Contracts | when the system exposes HTTP: the envelope and error helper, the boundary validator, the pagination helper, the canonical contract and one smoke request; otherwise the recorded `n/a` |
+| Configuration surface | `.env.example` naming every key the app reads, the typed loader and schema, the load order, the reload policy, no secret; a missing required key fails loudly |
+| Constants and enumerations | one constants home and one definition per enum with its wire form, unknown-value policy and label map; a duplicated literal or a second copy fails the gate |
+| Logging | the logger module and factory, the startup level and format keys, the correlation-id helper, the mandatory `info`/`error` sites; no application module calls `console` directly |
+| Build and manifests | package/build manifest, lockfile, scripts for install, build, run, test, lint, typecheck and migrate |
+| Quality tooling | formatter, linter and type checker configuration; all three run locally and fail non-zero |
+| Test harness | runner configuration, fixture conventions, one smoke test that boots the skeleton |
+| Local run | one documented command plus ports and configuration, from zero to reachable |
+| Container / build path | when the runtime form is a container: build file, non-root user, healthcheck, local multi-service definition; otherwise the recorded `n/a` |
+| VCS | ignore rules for build output, data directories and environment files |
+
+## Working rules
+
+- **Existing project = observation.** A row is done when the artifact is found and its definition
+  resolves, or the gap is `missing — <reason>` with its follow-up. Improve in place; keep one
+  standard.
+- **A substitution is a recorded decision.** Do not swap a tool, framework or layer because it is
+  easier; ask the architecture owner.
+- **One source of truth.** The standard owns the rules; the README owns purpose and run; the
+  architecture document owns the tree. Everything else points.
+- **`n/a` is written.** An absent layer, contract or container path gets `n/a — <reason>` in the
+  standard; an empty file is not a capability.
+- **Secrets and generated files stay out.** No credential, host-absolute path or generated
+  artifact is committed.
+
+## Done when
+
+Every row above resolves to an artifact or a recorded `n/a`, the smoke test boots the skeleton,
+and the local run works from a clean checkout.
