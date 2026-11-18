@@ -1036,14 +1036,19 @@ export function createLogger(opts) {
     ...(file === null ? {} : { sinks: [stderrSink, file] }),
   });
 
-  // The line logger keeps its `(line, fields)` shape; an `event` a caller names
-  // (e.g. `pool_start_failed`) is carried into the record, not dropped.
-  const log = (line, meta) =>
-    base({
-      level: meta?.level ?? "info",
-      ...(typeof meta?.event === "string" && meta.event !== "" ? { event: meta.event } : {}),
+  // The line logger keeps its `(line, fields)` shape; everything a caller names
+  // rides into the record, so a structured event (`event=skill_opener` with its
+  // key, outcome and duration) is parseable logfmt rather than prose in `msg`.
+  // `event` is emitted only when it is a non-empty name; `message` always wins.
+  const log = (line, meta) => {
+    const { level = "info", event, ...fields } = meta ?? {};
+    return base({
+      ...fields,
+      level,
+      ...(typeof event === "string" && event !== "" ? { event } : {}),
       message: String(line),
     });
+  };
   log.close = () => base.close();
   return log;
 }

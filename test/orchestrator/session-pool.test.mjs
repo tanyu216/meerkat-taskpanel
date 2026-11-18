@@ -585,6 +585,34 @@ describe("session pool", () => {
     await pool.stop();
   });
 
+  it("records skill_opener with the outcome, command and duration", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const fake = fakePool();
+    const logs = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const event = logs.find((entry) => entry.meta?.event === "skill_opener");
+    assert.ok(event, `the opener is timed and recorded: ${JSON.stringify(logs)}`);
+    assert.equal(event.meta.key, workerKey("T-1", 1));
+    assert.equal(event.meta.command, "/linus");
+    assert.equal(event.meta.outcome, "ok");
+    assert.equal(event.meta.level, "info");
+    assert.equal(typeof event.meta.duration_ms, "number");
+    assert.ok(event.meta.duration_ms >= 0, "a duration is never negative");
+    assert.equal(event.meta.error, undefined, "a successful opener names no error");
+    assert.match(event.line, /opened with \/linus/, "the prose operators grep stays");
+    await pool.stop();
+  });
+
   it("opens the reviewer session with the review card, original and round", async (t) => {
     const f = fixture(t);
     installRole(f.dir, {
@@ -2070,7 +2098,12 @@ describe("session pool", () => {
         return {};
       },
     });
-    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    const logs = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
     t.after(() => pool.stop());
     await pool.start();
     enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Jobs" });
@@ -2093,6 +2126,17 @@ describe("session pool", () => {
     assert.match(workers[1].systemPrompt, /Task plan: .*T-1\/plan\.md/);
     assert.match(workers[1].systemPrompt, /Flags: --agent Jobs --actor-kind=claude/);
     assert.match(workers[1].systemPrompt, /heartbeat this card at least every 10 minutes/);
+    // P3a — the timed-out opener is the row the threshold decision needs.
+    const event = logs.find((entry) => entry.meta?.event === "skill_opener");
+    assert.ok(event, `the failed opener is timed and recorded: ${JSON.stringify(logs)}`);
+    assert.equal(event.meta.key, workerKey("T-1", 1));
+    assert.equal(event.meta.command, "/jobs");
+    assert.equal(event.meta.outcome, "failed");
+    assert.equal(event.meta.level, "warn");
+    assert.equal(event.meta.error, "turn timed out after 600000ms");
+    assert.equal(typeof event.meta.duration_ms, "number");
+    assert.ok(event.meta.duration_ms >= 0, "a duration is never negative");
+    assert.match(event.line, /falling back to paths/, "the recovery the prose names stays");
     await pool.stop();
   });
 

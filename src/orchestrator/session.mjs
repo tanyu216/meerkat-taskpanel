@@ -777,16 +777,33 @@ export function createSessionPool(input = {}) {
     const text = `${opener.command}\nFlags: ${opener.flags}`;
     // Loading a skill is not a card turn: bound it separately, and never above
     // the turn itself.
+    const startedAt = now();
     const outcome = await entry.handle.send(text, {
       timeoutMs: Math.min(turnTimeoutMs, OPENER_TIMEOUT_MS),
     });
+    const durationMs = Math.max(0, now() - startedAt);
+    // P3a — one `skill_opener` record per send, with the outcome and how long it
+    // took: the threshold decision reads these instead of guessing. Instrumentation
+    // only — the send, its bound and the fallback below are unchanged.
+    const timing = { key: entry.key, command: opener.command, duration_ms: durationMs };
     if (outcome?.ok !== true) {
       const error = String(outcome?.error ?? "unknown error");
-      log(`session: ${entry.key} skill opener failed (${error}) — falling back to paths`);
+      log(`session: ${entry.key} skill opener failed (${error}) — falling back to paths`, {
+        level: "warn",
+        event: "skill_opener",
+        ...timing,
+        outcome: "failed",
+        error,
+      });
       return { ok: false, sent: true, error };
     }
     markOpener(entry, opener.fingerprint ?? null);
-    log(`session: ${entry.key} opened with ${opener.command}`);
+    log(`session: ${entry.key} opened with ${opener.command}`, {
+      level: "info",
+      event: "skill_opener",
+      ...timing,
+      outcome: "ok",
+    });
     return { ok: true, sent: true };
   }
 
