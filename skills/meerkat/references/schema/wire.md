@@ -91,7 +91,7 @@ Without `--include` the payload is byte-identical to what it always was.
 | `claimed_by_actor` | object \| null | derived — `{id, display_name, kind}` beside `claimed_by` |
 | `report_waiver` | object \| null | derived — the newest waiver as `{round, reason, waived_at}` |
 | `parent_id` | string \| null | derived — the parent's **UUID**; the edge is a relation, not a column |
-| `live_session` | boolean | derived — the card's conversation is running **now**: an `agent_sessions` row with `status='running'` whose recorded pid is alive (`ESRCH` dead, `EPERM` alive; a null or unprovable pid is `false`). A claim or heartbeat alone is `false` |
+| `live_session` | boolean | derived — the card's conversation is running **now**: an `agent_sessions` row with `status='running'`, a non-null recorded pid, and that pid still the process the row was registered for — the live pid's start token matches `meta.pid_start` (a missing token degrades to the pid-only answer; a reused pid is `false`). A claim or heartbeat alone is `false` |
 <!-- wire-card-fields:end -->
 
 Six things this table is easy to get wrong about:
@@ -108,9 +108,11 @@ Six things this table is easy to get wrong about:
 - **One waiver, two shapes.** `report_waiver` is the newest waiver on the row;
   `report_waivers[]` is the whole history from the audit trail.
 - **`live_session` is not a status.** It is derived from the card's own
-  `agent_sessions` rows: `running` **and** a live recorded pid. A claim with no
-  session, a closed session or a dead pid reads `false`. It never replaces
-  `status`, `claimed_by` or `heartbeat_at`.
+  `agent_sessions` rows through one predicate: `running` **and** a non-null pid
+  **and** the live process's start token matching the one recorded at
+  registration (`meta.pid_start`; a missing token degrades to pid-only). A claim
+  with no session, a closed session, a dead pid or a reused pid reads `false`.
+  It never replaces `status`, `claimed_by` or `heartbeat_at`.
 
 ### Reading a card's data
 

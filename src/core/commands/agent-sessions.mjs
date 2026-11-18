@@ -5,6 +5,7 @@
 
 import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
+import { requireSessionMeta } from "../storage/repositories/agent-sessions.mjs";
 import { isProcessAlive } from "../storage/writer-lock.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
 import { BOARD_ACTOR, actorOf } from "./context.mjs";
@@ -65,6 +66,11 @@ export function registerSession(ctx, input) {
   const actor = actorOf(input.actor ?? { kind: BOARD_ACTOR.kind, id: input.owner ?? BOARD_ACTOR.id });
   const now = ctx.now();
   const pid = input.pid ?? null;
+  // Check the caller's `meta` before the spread below: a spread over a string
+  // or an array turns it into an index object, which the repository would then
+  // accept as a valid object. The repository applies the same rule to its own
+  // callers, so a non-object `meta` is refused on every path.
+  requireSessionMeta(input.meta);
   // The pid alone cannot survive reuse, so the row records the process's start
   // token beside it. No pid means nothing to identify and the key is not written
   // at all; a platform that cannot report a token writes `null`, which

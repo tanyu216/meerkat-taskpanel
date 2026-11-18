@@ -251,11 +251,13 @@ function onMenu(event) {
         <span class="inline-flex items-center gap-1 text-[11px] text-(--brand-text-3)" data-card-attachment-count :hidden="attachmentCount === 0">{{ attachmentCount }}</span>
         <!-- TP-0260 — a conversation is running on this card right now. The
              field is derived (`live_session`): a `running` agent_sessions row
-             whose pid is alive, never a claim or a heartbeat. The badge is the
-             last part of the foot's right cluster, so it sits in the literal
-             bottom-right corner; the word `Live` is the product term and stays
-             English in every language, while the accessible name is translated
-             (`card.live`). Display only: no click, no filter, no ordering. -->
+             whose pid is alive and whose start token still matches the recorded
+             `meta.pid_start` (a reused pid is dead to that row), never a claim
+             or a heartbeat. The badge is the last part of the foot's right
+             cluster, so it sits in the literal bottom-right corner; the word
+             `Live` is the product term and stays English in every language,
+             while the accessible name is translated (`card.live`). Display
+             only: no click, no filter, no ordering. -->
         <span
           v-if="task.live_session"
           class="td-card-live"

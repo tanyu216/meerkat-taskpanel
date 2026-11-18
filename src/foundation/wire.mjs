@@ -167,8 +167,9 @@ export function taskToWire(task, options = {}) {
   // TP-0260 — the card's session is running *right now*. Derived, never
   // stored: the caller that holds the repositories asks
   // `core/commands/agent-sessions.mjs#liveSessionTaskIds` (a `running` row whose
-  // pid is alive). A projection cannot probe a process, so the default is the
-  // honest "not proven live"; a claim or a heartbeat alone is never live.
+  // pid is alive and still carries the recorded start token). A projection
+  // cannot probe a process, so the default is the honest "not proven live"; a
+  // claim or a heartbeat alone is never live.
   out.live_session = options.liveSession === true;
   return out;
 }

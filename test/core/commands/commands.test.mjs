@@ -524,6 +524,31 @@ describe("commands/agent-sessions", () => {
       assert.equal(byIdentifier.taskId, task.id);
     });
   });
+
+  it("refuses a non-object meta on every registration path, with or without a pid", async () => {
+    await board(({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "meta guard", actor: AGENT });
+      for (const extra of [{ pid: process.pid }, {}]) {
+        for (const meta of ["oops", ["a", "b"], null]) {
+          assert.throws(
+            () =>
+              commands.registerSession({
+                taskId: task.id,
+                seg: "meta",
+                owner: "linus",
+                ownerKind: "claude",
+                sessionId: "s-1",
+                meta,
+                ...extra,
+              }),
+            (err) => err.code === "VALIDATION_FAILED",
+            `${JSON.stringify(meta)} with ${extra.pid === undefined ? "no pid" : "a pid"}`,
+          );
+        }
+      }
+      assert.deepEqual(commands.listSessions({ taskId: task.id }), [], "a refused write stores no row");
+    });
+  });
 });
 
 /** A pid no process owns: a child that has already exited and been reaped. */
