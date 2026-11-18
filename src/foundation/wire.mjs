@@ -103,7 +103,7 @@ const COPY_TASK_FIELDS = Object.freeze({
  * A task, as the CLI/HTTP surface shows it.
  *
  * @param {object} task a core Task DTO
- * @param {{lookup?: (kind: string, id: string) => object|null, parentId?: string|null, acceptanceReady?: boolean}} [options]
+ * @param {{lookup?: (kind: string, id: string) => object|null, parentId?: string|null, acceptanceReady?: boolean, liveSession?: boolean}} [options]
  */
 export function taskToWire(task, options = {}) {
   const lookup = options.lookup ?? NO_LOOKUP;
@@ -164,6 +164,12 @@ export function taskToWire(task, options = {}) {
   // "no parent" — and also "the caller did not ask", which is the same answer
   // for every projection that does not read it.
   out.parent_id = options.parentId ?? null;
+  // TP-0260 — the card's session is running *right now*. Derived, never
+  // stored: the caller that holds the repositories asks
+  // `core/commands/agent-sessions.mjs#liveSessionTaskIds` (a `running` row whose
+  // pid is alive). A projection cannot probe a process, so the default is the
+  // honest "not proven live"; a claim or a heartbeat alone is never live.
+  out.live_session = options.liveSession === true;
   return out;
 }
 

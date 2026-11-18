@@ -27,6 +27,7 @@ import {
 } from "../../foundation/sla-patrol.mjs";
 import { commentToWire, taskToWire } from "../../foundation/wire.mjs";
 import { acceptanceReady } from "./acceptance.mjs";
+import { liveSessionTaskIds } from "./agent-sessions.mjs";
 
 /** How many comments of one card a trail read asks for (the loop's old cap). */
 const COMMENTS_PER_CARD = 200;
@@ -101,8 +102,16 @@ export function slaSnapshot(ctx, input = {}) {
     tasks = ctx.repos.tasks.listSlaSnapshot({ since });
   }
 
+  // One derivation with the HTTP surface (`liveSessionTaskIds`), so `sla get`
+  // and `issue get` cannot disagree about which card is running.
+  const liveSessions = liveSessionTaskIds(ctx.repos, tasks.map((task) => task.id));
   const cards = tasks.map((task) =>
-    taskToWire(task, { lookup, parentId: null, acceptanceReady: acceptanceReady(ctx, task) }),
+    taskToWire(task, {
+      lookup,
+      parentId: null,
+      acceptanceReady: acceptanceReady(ctx, task),
+      liveSession: liveSessions.has(task.id),
+    }),
   );
   /** identifier → the repository task whose comments the trail read needs. */
   const taskByIdentifier = new Map();

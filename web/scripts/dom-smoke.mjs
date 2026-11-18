@@ -98,6 +98,11 @@ function fixture(projectId, status, overrides = {}) {
     // always serves it, so the fixture does too; a card offering an acceptance
     // act must say `true` (an absent field would read as not ready).
     acceptance_ready: overrides.acceptance_ready ?? false,
+    // TP-0260 — the derived "a conversation is running now" (a `running`
+    // session row whose pid is alive). Every card carries the boolean; TD-5 is
+    // the one live card, so the badge has exactly one render to assert and a
+    // subtraction to prove the `false` half.
+    live_session: overrides.live_session ?? false,
     // 0032 — the card's frozen acceptance baseline (`task.acceptance` on the
     // wire). Present on every card: a card with no list answers `[]`, which is
     // the Acceptance tab's genuinely-empty case, distinct from "no verdict yet".
@@ -267,7 +272,10 @@ export function fixtureApi() {
       acceptance: ["Wire the board end to end", "Explain the empty state"],
     }),
     fixture("p1", "todo", { identifier: "TD-4", title: "Polish the empty states", priority: "medium", labels: ["ui"], assignee: AGENT.codex }),
-    fixture("p1", "in_progress", { identifier: "TD-5", title: "Fix the renderer", priority: "urgent", labels: ["bug", "ui"], assignee: AGENT.codex }),
+    // TP-0260 — the one card with a genuinely live session (the fixture serves
+    // `live_session: true`), so the Live badge has one render; the harness's
+    // control endpoint closes it and the SSE leg expects the badge to leave.
+    fixture("p1", "in_progress", { identifier: "TD-5", title: "Fix the renderer", priority: "urgent", labels: ["bug", "ui"], assignee: AGENT.codex, live_session: true }),
     fixture("p1", "in_progress", { identifier: "TD-6", title: "Profile the board scroll", priority: "high", labels: ["perf"], assignee: AGENT.claude }),
     // TP-0234 — the evolution container. It is a kind of its own (ADR 0027):
     // never draggable, its status follows the current increment, and its brief
@@ -794,6 +802,26 @@ function parentChainOf(taskId, byTask) {
  */
 export function startServer() {
   const data = fixtureApi();
+  /**
+   * TP-0260 — the fixture's stream is otherwise a static open socket; the app
+   * has nothing to receive. The live-session leg needs one real frame, so the
+   * open responses are kept and a harness-only control route below writes to
+   * them in the server's own shape: **unnamed**, `id:` the revision, the
+   * activity's name inside the JSON.
+   */
+  const sseClients = new Set();
+  let sseRevision = 1000;
+  const broadcast = (activity) => {
+    sseRevision += 1;
+    const frame = `id: ${sseRevision}\ndata: ${JSON.stringify({ ...activity, revision: sseRevision })}\n\n`;
+    for (const client of sseClients) {
+      try {
+        client.write(frame);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
@@ -809,7 +837,28 @@ export function startServer() {
     if (path === "/api/v1/events") {
       res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive" });
       res.write("retry: 3000\n\n: connected\n\n");
+      sseClients.add(res);
+      req.on("close", () => sseClients.delete(res));
       return; // keep the stream open
+    }
+    // TP-0260 — harness-only, never an app route: close TD-5's session the way
+    // the board would (the row answers `live_session: false` afterwards) and
+    // announce it on the stream. The browser leg reads the badge before and
+    // after this, which is what proves the SSE path and the server derivation
+    // agree.
+    if (req.method === "POST" && path === "/__control/session-close") {
+      const task = data.tasks.find((entry) => entry.identifier === "TD-5");
+      if (task) task.live_session = false;
+      broadcast({
+        id: "act-tp0260-close",
+        task_id: task?.id ?? "td_TD_5",
+        actor_kind: "agent",
+        actor_id: "codex",
+        event: "session_closed",
+        changes: { sessionId: "sess-live", status: "closed" },
+        created_at: new Date().toISOString(),
+      });
+      return ok({ closed: task !== undefined });
     }
     if (path === "/api/v1/projects") return ok({ projects: data.projects, order_debug: data.orderDebug });
     if (path === "/api/v1/tasks") {
@@ -1651,6 +1700,71 @@ export async function run() {
         ? []
         : [`the banner's data-truncated-kind is ${boardWorkingSet.bannerKind}, expected terminal`]),
     );
+
+    /* TP-0260 — the live-session badge (`live_session`, a derived wire field).
+     *
+     * At rest exactly one card (TD-5) says `Live`; every other card carries no
+     * badge, so the subtraction proves the `false` half rather than only the
+     * happy path. The harness control route then closes the session the way the
+     * board would — the row answers `live_session: false` and one unnamed
+     * `session_closed` frame goes down the stream the app is already reading —
+     * and the badge must leave without a reload.
+     */
+    const liveSessionFailures = [];
+    const liveSessionCheck = (condition, detail) => {
+      if (!condition) liveSessionFailures.push(detail);
+    };
+    try {
+      const atRest = await page.evaluate(() => {
+        const badges = [...document.querySelectorAll("[data-card-live]")];
+        const card = badges[0]?.closest("[data-card]") ?? null;
+        return {
+          badges: badges.length,
+          identifier: card?.getAttribute("data-identifier") ?? null,
+          label: badges[0]?.querySelector("[data-card-live-label]")?.textContent?.trim() ?? null,
+          ariaLabel: badges[0]?.getAttribute("aria-label") ?? null,
+          dot: badges[0]?.querySelector("[data-card-live-dot]") !== null,
+          liveCards: [...document.querySelectorAll("[data-card]")]
+            .filter((el) => el.querySelector("[data-card-live]") !== null)
+            .map((el) => el.getAttribute("data-identifier")),
+        };
+      });
+      liveSessionCheck(atRest.badges === 1, `${atRest.badges} live badges on the board, expected exactly 1`);
+      liveSessionCheck(atRest.identifier === "TD-5", `the live badge is on ${atRest.identifier}, expected TD-5`);
+      liveSessionCheck(atRest.label === "Live", `the badge reads ${JSON.stringify(atRest.label)}, expected "Live"`);
+      liveSessionCheck(
+        atRest.ariaLabel === "Live session",
+        `the badge's aria-label is ${JSON.stringify(atRest.ariaLabel)}, expected "Live session"`,
+      );
+      liveSessionCheck(atRest.dot, "the live badge carries no dot");
+      liveSessionCheck(
+        JSON.stringify(atRest.liveCards) === JSON.stringify(["TD-5"]),
+        `the cards carrying a live badge are ${JSON.stringify(atRest.liveCards)}, expected ["TD-5"]`,
+      );
+
+      const closed = await page.evaluate(async () => {
+        const response = await fetch("/__control/session-close", { method: "POST" });
+        return response.ok;
+      });
+      liveSessionCheck(closed, "the fixture's session-close control refused");
+      try {
+        await page.waitForFunction(
+          () => document.querySelectorAll("[data-card-live]").length === 0,
+          null,
+          { timeout: 5_000 },
+        );
+      } catch {
+        liveSessionCheck(false, "the Live badge did not leave after the session_closed frame");
+      }
+      liveSessionCheck(
+        await page.evaluate(
+          () => document.querySelector('[data-card][data-identifier="TD-5"] [data-card-live]') === null,
+        ),
+        "TD-5 still carries the Live badge after its session closed",
+      );
+    } catch (err) {
+      liveSessionFailures.push(`the live-session probe could not run: ${err.message}`);
+    }
 
     await page.click('[data-view="list"]');
     await waitForListSettled();
@@ -8825,6 +8939,7 @@ export async function run() {
       interactions,
       reopen: { failures: reopenFailures },
       acceptanceActs: { failures: acceptanceActFailures },
+      liveSession: { failures: liveSessionFailures },
       m1,
       m1Failures,
       r6: { failures: r6Failures, themeSweep, titleGeometry, listDetail, panel: panelGeometry, rail },
@@ -9127,6 +9242,15 @@ if (isEntryPoint) run().then(
             "priority+label reach the request, and clearing returns to the first page",
         );
       }
+      if (report.liveSession.failures.length > 0) {
+        console.log(`TP-0260 (live session) — ${report.liveSession.failures.length} failed:`);
+        for (const failure of report.liveSession.failures) console.log(`  ✗ ${failure}`);
+      } else {
+        console.log(
+          "TP-0260 (live session) — exactly one card carries the green Live badge, its accessible name is the translated `card.live`, " +
+            "and closing the session on the stream removes the badge without a reload",
+        );
+      }
       if (report.acceptanceActs.failures.length > 0) {
         console.log(`M6 (acceptance acts) — ${report.acceptanceActs.failures.length} failed:`);
         for (const failure of report.acceptanceActs.failures) console.log(`  ✗ ${failure}`);
@@ -9178,6 +9302,7 @@ if (isEntryPoint) run().then(
       report.r16.failures.length === 0 &&
       report.reopen.failures.length === 0 &&
       report.acceptanceActs.failures.length === 0 &&
+      report.liveSession.failures.length === 0 &&
       report.workingSet.failures.length === 0 &&
       report.listPaging.failures.length === 0 &&
       interactionOk;

@@ -278,6 +278,10 @@ export const EXTRA = {
     "review.mode.auto": "Automatic",
     "review.mode.human": "Human",
     "error.reviewRequired": "%s needs an approved review before it can be done.",
+    // TP-0260 — the card's live-session badge. The visible word is the product
+    // term `Live` in every language; this key is the accessible name, so a
+    // screen reader hears what the dot means rather than the colour.
+    "card.live": "Live session",
   },
   zh: {
     "access.token.placeholder": "保存时将重新生成 access token",
@@ -429,5 +433,8 @@ export const EXTRA = {
     "review.mode.auto": "自动",
     "review.mode.human": "人工",
     "error.reviewRequired": "%s 需要先通过本轮审核才能完成。",
+    // TP-0260 — 卡片的实时会话标识。可见文字是产品术语 `Live`（各语言一致），
+    // 这个键是它的无障碍名称。
+    "card.live": "实时会话",
   },
 };

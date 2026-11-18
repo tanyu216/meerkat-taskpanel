@@ -17,6 +17,7 @@
 
 import { taskToWire, waiversFromActivities } from "../foundation/wire.mjs";
 import { acceptanceReady } from "../core/commands/acceptance.mjs";
+import { liveSessionTaskIds } from "../core/commands/agent-sessions.mjs";
 
 /**
  * `PROJ-0007` or a UUID — whichever the caller has.
@@ -47,21 +48,31 @@ export function parentIdOf(repos, taskId) {
 /**
  * One card, as every task-answering route serves it.
  *
- * The one server-side call site for `taskToWire`: the two derived values a
- * projection cannot compute itself are resolved here — the parent edge, and
- * `acceptance_ready`, which `core/commands/acceptance.mjs#acceptanceReady`
- * derives from the board's own close gates. Keeping both here is what stops the
- * list and the single-card read from drifting apart.
+ * The one server-side call site for `taskToWire`: the three derived values a
+ * projection cannot compute itself are resolved here — the parent edge,
+ * `acceptance_ready` (from `core/commands/acceptance.mjs#acceptanceReady`), and
+ * `live_session` (from `core/commands/agent-sessions.mjs#liveSessionTaskIds`,
+ * the same predicate the CLI's local snapshots use). Keeping them here is what
+ * stops the list and the single-card read from drifting apart.
  *
  * @param {object} repos
  * @param {object} task
- * @param {string|null} [parentId] the batched edge read, when the caller has one
+ * @param {{parentId?: string|null, liveSession?: boolean}} [options]
+ *   `parentId` is the batched edge read when the caller has one; `liveSession`
+ *   is the batched live set's answer, so a list costs one query instead of one
+ *   per card.
  */
-export function taskWire(repos, task, parentId = undefined) {
+export function taskWire(repos, task, options = {}) {
+  const parentId = options.parentId === undefined ? parentIdOf(repos, task.id) : options.parentId;
+  const liveSession =
+    options.liveSession === undefined
+      ? liveSessionTaskIds(repos, [task.id]).has(task.id)
+      : options.liveSession === true;
   return taskToWire(task, {
     lookup: lookupFor(repos),
-    parentId: parentId === undefined ? parentIdOf(repos, task.id) : parentId,
+    parentId,
     acceptanceReady: acceptanceReady({ repos }, task),
+    liveSession,
   });
 }
 

@@ -2049,6 +2049,7 @@
         "identifier": "string",
         "kind": "string",
         "labels": "array",
+        "live_session": "boolean",
         "meta": "object",
         "parent_id": "null",
         "priority": "string",

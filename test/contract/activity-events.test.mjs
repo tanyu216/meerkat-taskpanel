@@ -148,7 +148,7 @@ const READERS = {
     "listOpenBlockers", "listParentEdges", "openEdgeCounts",
   ],
   reports: ["latestForRound", "listByTask", "listGateReports"],
-  sessions: ["list", "listByTask"],
+  sessions: ["list", "listByTask", "listRunningByTasks"],
   tasks: [
     "findByIdemActive", "findByIdentifierAnyProject", "get", "list", "listReviewsOf",
     "listSlaSnapshot", "listWorkflowSnapshot", "requireAnyRef", "resolve",

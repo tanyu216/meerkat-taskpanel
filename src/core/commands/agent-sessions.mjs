@@ -4,8 +4,31 @@
  */
 
 import { DomainError } from "../../foundation/errors.mjs";
+import { isProcessAlive } from "../storage/writer-lock.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
 import { BOARD_ACTOR, actorOf } from "./context.mjs";
+
+/**
+ * The cards whose session is genuinely live: a `running` row whose recorded pid
+ * still exists (`isProcessAlive`: `ESRCH` dead, `EPERM` alive, anything else —
+ * including a null pid — "not proven").
+ *
+ * This is the **one** derivation of the wire's `live_session`. It reads the
+ * board's own `agent_sessions` rows and nothing the loop keeps privately, and it
+ * takes a batch so both the board list (one query) and a single-card read share
+ * the same predicate. A claim or a heartbeat is not a session and never counts.
+ *
+ * @param {object} repos
+ * @param {string[]} taskIds
+ * @returns {Set<string>}
+ */
+export function liveSessionTaskIds(repos, taskIds) {
+  const live = new Set();
+  for (const row of repos.sessions.listRunningByTasks(taskIds)) {
+    if (isProcessAlive(row.pid)) live.add(row.taskId);
+  }
+  return live;
+}
 
 /**
  * @param {object} ctx

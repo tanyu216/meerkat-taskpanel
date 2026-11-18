@@ -13,6 +13,7 @@
 
 import { reportToWire, taskToWire } from "../../foundation/wire.mjs";
 import { acceptanceReady } from "./acceptance.mjs";
+import { liveSessionTaskIds } from "./agent-sessions.mjs";
 import {
   isReviewCard,
   parseReviewVerdict,
@@ -56,11 +57,15 @@ export function workflowTick(ctx, input = {}) {
   const parents = new Map(
     ctx.repos.relations.listParentEdges().map((edge) => [edge.target, edge.source]),
   );
+  // The same live-session predicate the HTTP surface serves, so a local
+  // `workflow` snapshot cannot report a different `live_session` from a read.
+  const liveSessions = liveSessionTaskIds(ctx.repos, snapshot.map((task) => task.id));
   const tasks = snapshot.map((task) =>
     taskToWire(task, {
       lookup,
       parentId: parents.get(task.id) ?? null,
       acceptanceReady: acceptanceReady(ctx, task),
+      liveSession: liveSessions.has(task.id),
     }),
   );
 

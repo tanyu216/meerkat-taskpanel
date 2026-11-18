@@ -50,9 +50,11 @@
  *   .td-access-panel the settings modal's centred geometry (R6 ③, ruling F1).
  *   .td-pri          the priority read-out's colour + face — the same
  *                    `var(--pri-color)` map, shared by the card and the list.
- *   .td-card-waiting /
- *   .td-count        the count pill's brand face (20×18, mono numerals, hairline)
- *                    on top of daisyUI's `badge badge-sm`, which owns the box.
+ *   .td-card-waiting / the card's two status overlays: the attention pill, and
+ *   .td-card-live     the live-session badge (green dot + `Live`, TP-0260).
+ *   .td-count         the count pill's brand face (20×18, mono numerals,
+ *                     hairline) on top of daisyUI's `badge badge-sm`, which
+ *                     owns the box.
  *   .td-drawer       the fixed drawer and its `data-state` slide.
  *   .td-toast        the toast surface and its kind strip.
  *   .td-details-menu the floating-menu shell shared by the three anchored menus
@@ -1175,6 +1177,26 @@ svg[data-token-icon][hidden] { display: none; }
   border: 1px solid color-mix(in srgb, var(--color-primary) 35%, transparent);
 }
 [data-card]:has(.td-card-waiting) [data-card-menu] { margin-left: var(--space-1); }
+
+/* TP-0260 · the live-session badge — a running conversation, not a claim. It
+   sits in the card foot's right cluster (its last part, so it is the literal
+   bottom-right corner) and states the fact twice: the dot and the word `Live`,
+   so the marker is never colour-only. Green is the theme's own success token
+   (the one the topbar's connection dot and the done stage already use) — no new
+   colour literal. No animation: a pulse on every running card is noise, and a
+   moving frame makes the screenshot parity checks non-deterministic. */
+.td-card-live {
+  @apply inline-flex items-center gap-1 whitespace-nowrap;
+  font-size: var(--text-11);
+  font-weight: var(--weight-medium);
+  color: var(--color-success);
+}
+.td-card-live-dot {
+  @apply rounded-[999px];
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+}
 
 /* The count pill — the column header's and the sidebar's counts. daisyUI's
    `badge badge-sm` owns the box, the inline-flex centring and the shrink
