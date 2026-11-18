@@ -157,7 +157,8 @@ validated at parse time (`1200 ≤ turn < 7200` seconds; default `3600`).
 | loop card heartbeat during a turn | 5 min (`CARD_HEARTBEAT_MS`) | `session.mjs` |
 | `HEARTBEAT_FRESH_MS` / `CLAIM_STALE_SAME_MS` / `CLAIM_STALE_ANY_MS` | 10 min / 30 min / 6 h | `foundation/constants.mjs` |
 | continue (tick) cadence | 10 min | `options.mjs` |
-| queue `recoverStaleCards` | `2 × turn` | `session.mjs` |
+| queue `recoverStaleCards` | `2 × turn` | `queue.mjs` |
+| dead-row scan (`DEAD_ROW_SCAN_MS`) | 1 s | `loop-state.mjs`, `session.mjs` |
 | pool `wedged` verdict | `turn + OPENER_TIMEOUT_MS + 2 min` (72 min) | `loop-state.mjs` |
 | ping kill deadline | `wedged + 60 s` | `loop-state.mjs`, `supervisor.mjs` |
 | pool start budget / reattach bound | 5 min / `min(turn, 120 s)` | `loop-state.mjs`, `session.mjs` |
@@ -186,6 +187,13 @@ changing with it; it does not parse prose.
 
 - A worker turn is bounded by `--session-turn-timeout`; a timed-out turn is transient and
   gets a bounded retry ladder (2/4/8 min) with its own attempt counter.
+- A `processing` row whose process is gone is recovered by the resident pool's **dead-row
+  scan** (`DEAD_ROW_SCAN_MS`, 1 s), armed after the startup reattach and its post-drain pass.
+  It skips in-flight rows and busy session keys, never preempts a live pool's claim, and never
+  consults dispatch gating: it only returns rows to `pending` (a resume spends `recoveries`,
+  a requeue spends `attempts`; a counter at its cap parks the card). It is the fast path beside
+  `recoverStaleCards`'s `2 × turn` fallback, not a replacement for it
+  (ADR [0030](adr/0030-dead-rows-recover-immediately.md)).
 - A pool tick is `wedged` at `sendDeadlineMs`; the ping is the **only** authority that acts
   on it, one grace minute later. A legitimate turn is never a kill.
 - A pool's start phase has its own budget (5 min) and its own kill deadline.
@@ -353,6 +361,7 @@ work; card dispatch is paused.
 
 | Symptom | Meaning | What the loop does |
 |---|---|---|
+| a `processing` row's worker process is gone | the turn died without settling | the 1 s dead-row scan returns it to `pending` within a scan (resume spends `recoveries`, requeue spends `attempts`; a cap parks the card); a live pid is never touched |
 | a `processing` row outlives `2 × turn` | the worker vanished without settling | requeue or resume it, bounded by the attempt and recovery counters |
 | a `running` board session row with a dead pid | the turn died | the loop reconciles it at the next start; the live badge's client is a read-time derivation |
 | a pool tick past `sendDeadlineMs` | `wedged` | the ping kills it after the grace; the next start reattaches |
