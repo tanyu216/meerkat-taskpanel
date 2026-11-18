@@ -47,10 +47,10 @@ const stage = computed(() => stageOf(props.task));
 const awaiting = computed(() => isAwaiting(props.task));
 
 /**
- * TP-0234 — what the card *is*. `task` is the default word and draws no chip;
- * `epic`, `review` and `evolution` say their name in words (so the marker is
- * never colour-only), and the evolution container adds the round's own glyph —
- * the design defines a glyph for that kind only. The evolution card is the one
+ * TP-0234/TP-0259 — what the card *is*. Every kind says its name in words, so
+ * the marker is never colour-only; since TP-0259 that includes the default
+ * `task`, whose chip used to be dropped. The evolution container adds the
+ * round's own glyph — the design defines a glyph for that kind only. The evolution card is the one
  * container on the board: it is never draggable and its status follows the
  * current increment's children, so it offers no move menu. Its progress line
  * reads the same `lib/evolution.js` projection the drawer uses.
@@ -155,10 +155,12 @@ function onMenu(event) {
         data-card-identifier
         :title="task.identifier"
       >{{ identifierText(task.identifier) }}</span>
-      <!-- TP-0234 — what the card is. `task` is the default and draws no chip;
-           a non-task kind pairs a 12px glyph with its word, because colour must
-           never be the only signal. The evolution glyph is the round's own loop. -->
-      <span v-if="kind !== 'task'" class="badge badge-sm td-chip td-kind" :data-kind="kind">
+      <!-- TP-0234/TP-0259 — what the card is, on every card. The word is the
+           identity axis the Kind filter narrows by, so an ordinary `task` card
+           states it too rather than leaving the chip to mean "not a task". The
+           evolution container adds the round's own 12px glyph, because colour
+           must never be the only signal. -->
+      <span class="badge badge-sm td-chip td-kind" :data-kind="kind">
         <svg v-if="isEvolutionCard" class="td-kind-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M20 12a8 8 0 1 1-2.34-5.66" />
           <path d="M20 4v4h-4" />

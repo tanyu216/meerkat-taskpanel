@@ -1438,11 +1438,14 @@ async function submitComment() {
              card's only writable action, kept out of the generic move menu
              because it must carry a reason. It sits before the close button so
              the R7/R14 head geometry (the close's right edge and centre line)
-             is untouched, and wears the badge's own shape. -->
+             is untouched. TP-0259 — it wears daisyUI's compact `btn btn-sm`
+             rather than the kind badge's class list: a word that acts is a
+             button, and `btn-sm`'s 32px height is the close button's own, so
+             the head row does not move. -->
         <span class="badge badge-sm td-chip" data-detail-readonly :hidden="!(readonly && open)">{{ $t("drawer.readonly") }}</span>
         <button
           type="button"
-          class="badge badge-sm td-chip cursor-pointer"
+          class="btn btn-sm"
           data-detail-reopen
           :hidden="!(readonly && open)"
           :aria-expanded="reopenOpen ? 'true' : 'false'"

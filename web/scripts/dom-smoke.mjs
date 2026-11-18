@@ -4845,6 +4845,9 @@ export async function run() {
       const task = [...document.querySelectorAll("[data-card]")].find(
         (el) => el.getAttribute("data-identifier") === "TD-1",
       );
+      const epic = [...document.querySelectorAll("[data-card]")].find(
+        (el) => el.getAttribute("data-identifier") === "TD-14",
+      );
       const summary = card?.querySelector("[data-evo-summary]") ?? null;
       return {
         found: !!card,
@@ -4865,6 +4868,8 @@ export async function run() {
           : null,
         taskKind: task?.getAttribute("data-kind") ?? null,
         taskBadge: task?.querySelector(".td-kind")?.textContent.trim() ?? null,
+        epicBadge: epic?.querySelector(".td-kind")?.textContent.trim() ?? null,
+        epicBadgeKind: epic?.querySelector(".td-kind")?.getAttribute("data-kind") ?? null,
       };
     });
     evoCheck(evoCard.found, "the evolution fixture card is not on the board");
@@ -4879,7 +4884,15 @@ export async function run() {
     evoCheck(/Round 2 of 24/.test(evoCard.summary?.metrics ?? ""), `card metrics ${JSON.stringify(evoCard.summary?.metrics)}`);
     evoCheck(/Every 6 rounds/.test(evoCard.summary?.metrics ?? ""), `card metrics omit the checkpoint cadence: ${JSON.stringify(evoCard.summary?.metrics)}`);
     evoCheck(/0 cards/.test(evoCard.summary?.metrics ?? ""), `card metrics omit the increment: ${JSON.stringify(evoCard.summary?.metrics)}`);
-    evoCheck(evoCard.taskKind === "task" && evoCard.taskBadge === null, `a task card states kind/badge ${JSON.stringify(evoCard.taskKind)} / ${JSON.stringify(evoCard.taskBadge)}`);
+    // TP-0259 — every card states its kind; `task` is no longer exempt.
+    evoCheck(
+      evoCard.taskKind === "task" && ["Task", "任务"].includes(evoCard.taskBadge),
+      `a task card states kind/badge ${JSON.stringify(evoCard.taskKind)} / ${JSON.stringify(evoCard.taskBadge)}`,
+    );
+    evoCheck(
+      evoCard.epicBadgeKind === "epic" && ["Epic", "epic"].includes(evoCard.epicBadge),
+      `an epic card's badge is ${JSON.stringify(evoCard.epicBadge)} / ${JSON.stringify(evoCard.epicBadgeKind)}`,
+    );
 
     // ② the Kind filter: one value narrows the board to that kind; `task` is a
     //    real row; Clear restores everything.
@@ -8608,7 +8621,14 @@ export async function run() {
       const reviewKind = await page.evaluate(() => ({
         kind: document.querySelector("[data-detail-kind]")?.getAttribute("data-kind") ?? null,
         label: document.querySelector("[data-detail-kind-label]")?.textContent.trim() ?? null,
+        // TP-0259 — the card says it too, not only the drawer.
+        cardLabel:
+          document.querySelector('[data-card][data-identifier="TD-REV"] .td-kind')?.textContent.trim() ?? null,
       }));
+      acceptanceActCheck(
+        ["Review", "审核"].includes(reviewKind.cardLabel),
+        `a review card's card badge reads ${JSON.stringify(reviewKind.cardLabel)}, expected Review`,
+      );
       acceptanceActCheck(
         reviewKind.kind === "review",
         `a review card's kind badge says data-kind=${JSON.stringify(reviewKind.kind)}, expected "review"`,
