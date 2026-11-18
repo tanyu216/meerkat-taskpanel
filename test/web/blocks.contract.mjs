@@ -1620,6 +1620,11 @@ const BLOCKS = [
       "[data-detail-title]",
       "[data-detail-status-chip]",
       "[data-detail-status-chip-label]",
+      // The card's own Live badge in its drawer seat (B07's marker), right after
+      // the status chip. Absent from the document while no conversation runs.
+      "[data-detail-live]",
+      "[data-detail-live-dot]",
+      "[data-detail-live-label]",
       // TP-0075 ① — the kind badge on the identifier/status row. The word is a
       // catalogue seat (never colour-only); the attribute carries the vocabulary.
       "[data-detail-kind]",
