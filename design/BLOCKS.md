@@ -558,8 +558,12 @@ element with a zero maximum is a dividing error.
 
 **TP-0260 — `Live` is a running conversation, not a claim.** A card whose
 `live_session` wire field is true draws `[data-card-live]` in the foot's right
-cluster: a 6px green dot (`[data-card-live-dot]`, the theme's `--color-success`,
-no animation) plus the word `Live` (`[data-card-live-label]`). The field is
+cluster: a 6px green dot (`[data-card-live-dot]`, the theme's `--color-success`)
+plus the word `Live` (`[data-card-live-label]`). The dot **breathes** — it
+shrinks to `scale(0.85)` and grows to `scale(1.35)` on the topbar dot's own 2s
+infinite rhythm (`td-live-breathe`) — and only `transform` moves, so the 6px box
+never reflows the foot; `prefers-reduced-motion: reduce` states the resting
+face. The field is
 **derived**, never stored: the card has an `agent_sessions` row with
 `status='running'` whose recorded pid is alive. A claim or a heartbeat alone is
 `false`, so the marker separates "picked up" from "actually running". The visible
@@ -672,7 +676,7 @@ the distinction.
 |---|---|
 | Root | `aside[data-detail-drawer][data-state="closed\|open\|closing"]` (`role="dialog"`, `aria-modal="true"`) |
 | Scrim | `[data-detail-overlay][data-state]` |
-| Head | `[data-detail-identifier]` (**R12**: the whole id, carrying `.td-id-full`) · `[data-detail-title]` · `[data-detail-status-chip]` → `[data-detail-status-chip-label]` · **kind** `[data-detail-kind]` (`data-kind="task\|epic\|review\|evolution"`, TP-0234; hidden when `task`) → `[data-detail-kind-label]` · `[data-detail-close]`. Since TP-0075 the tab strip also lives here, directly under the title (see the supplement below) |
+| Head | `[data-detail-identifier]` (**R12**: the whole id, carrying `.td-id-full`) · `[data-detail-title]` · `[data-detail-status-chip]` → `[data-detail-status-chip-label]` · **live** `[data-detail-live]` (the card's `live_session`, right after the status chip) → `[data-detail-live-dot]` + `[data-detail-live-label]` (`Live`) · **kind** `[data-detail-kind]` (`data-kind="task\|epic\|review\|evolution"`, TP-0234; hidden when `task`) → `[data-detail-kind-label]` · `[data-detail-close]`. Since TP-0075 the tab strip also lives here, directly under the title (see the supplement below) |
 | Save state (R10) | `[data-detail-save][data-save-state="idle \| saving \| saved \| error"]` (attribute carrier, `hidden`, no copy of its own) · `[data-detail-save-error][role="alert"]` (its only visible half) |
 | Properties | `[data-detail-props]` → status `[data-detail-status]` / `[data-detail-status-label]` · priority `[data-detail-priority]` / `[data-detail-priority-label]` · assignee `[data-detail-assignee]` / `[data-detail-assignee-avatar]` / `[data-detail-assignee-label]` (**an input while the card is `backlog`/`todo`, else a disabled box**, see B22 and the round-2 supplement) / `[data-detail-assignee-platform]` (platform badge, hidden for the human owner) · **reporter** `[data-detail-reporter]` / `[data-detail-reporter-avatar]` / `[data-detail-reporter-label]` (**read-only name + avatar since TP-0075 round 2** — see the supplement) · project `[data-detail-project]` / `[data-detail-project-label]` · **acceptance** `[data-detail-acceptance-mode]` (`data-acceptance-mode="off\|auto\|human"`, read-only — 0038: the card's acceptance mode, set at creation and changed only through the audited `--acceptance-mode` override) · **labels** `[data-detail-labels]` (editable label combo — see B25). The internal id (`[data-detail-id]` / `[data-detail-id-copy]`) and `[data-detail-version]` rows were **removed** by TP-0075; the head's human identifier is the identity |
 | Tabs | `[data-detail-tabs][role="tablist"]` → `[data-detail-tab]` ×7 (`details` · `relations` · `activity` · `reports` · `acceptance` · `leftovers` · `sessions`) → `[data-detail-panel]` ×7. **Since TP-0075 the strip sits inside `.td-drawer-head`, directly under `[data-detail-title]`** (`design/BLOCKS.md` §B09 supplement). Details holds Properties / Description / Attachments; **Relations (implementation-only, see the supplement) holds Parent / Children / Depends on / Related**; Activity holds Comments + Activity; Sessions holds the Agent-session trail; Reports / Acceptance / Leftovers read `task_reports`. `sessions` is hidden when the card has no session rows; the other six are always present |
@@ -700,6 +704,16 @@ product override of the prototype's 520px `--shell-drawer` (the first override
 was 780px; TP-0075 narrowed it). The `100vw` ceiling keeps a narrow viewport
 full-width exactly as before; every other box in this block follows the
 prototype.
+
+**The live marker repeats B07's badge beside the status chip.** 〔原型措辞未含〕
+`[data-detail-live]` is the board card's own `Live` badge in its second seat:
+the reader who opens a card with a running conversation reads the same fact in
+the head, right after the status it explains. It is gated on the same **derived**
+`live_session` field, wears the same `.td-card-live` classes (dot + word, the
+dot breathing), and is patched into an open drawer by the same
+`session_registered` / `session_closed` card refresh that moves the board's
+badge — so the two seats can never disagree. When no conversation runs, the
+badge is absent from the document rather than hidden.
 
 **Implementation supplement — TP-0075's drawer round.** 〔原型未含以下改动；
 均为记录在案的产品决定，原型不回改〕 Six changes, all measured in
