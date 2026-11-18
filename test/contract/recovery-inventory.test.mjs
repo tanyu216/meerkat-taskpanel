@@ -32,7 +32,7 @@ import {
   TIMEOUT_BACKOFF_MS,
   TIMEOUT_MAX_ATTEMPTS,
 } from "../../src/orchestrator/queue.mjs";
-import { DIRECTOR_MAX_ATTEMPTS } from "../../src/orchestrator/session.mjs";
+import { DEAD_ROW_SCAN_MS, DIRECTOR_MAX_ATTEMPTS } from "../../src/orchestrator/session.mjs";
 import { DEFAULT_REVIEW_REOPEN_MAX } from "../../src/core/domain/workflow.mjs";
 
 describe("recovery inventory", () => {
@@ -42,6 +42,8 @@ describe("recovery inventory", () => {
     assert.equal(TIMEOUT_MAX_ATTEMPTS, 3);
     assert.deepEqual(TIMEOUT_BACKOFF_MS, [2, 4, 8].map((minutes) => minutes * 60_000));
     assert.equal(DEFAULT_RECOVERY_MAX, 3);
+    // A dead worker is found on its own clock, not at the turn-length fallback.
+    assert.equal(DEAD_ROW_SCAN_MS, 1_000);
 
     // The deferral ladder: alert at 3, hold at 5, dispatch holds at 3.
     assert.equal(DEFERRAL_THRESHOLD, 3);

@@ -38,7 +38,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 
-import { readCards, recoverStaleCards } from "../../src/orchestrator/queue.mjs";
+import { readCards, recoverDeadRows, recoverStaleCards } from "../../src/orchestrator/queue.mjs";
 import { runContinue } from "../../src/orchestrator/runners.mjs";
 import {
   acquireContinueLock,
@@ -515,4 +515,109 @@ baseline("7. a restarted pool does not redispatch a card whose agent child is st
   assert.equal(recovered.recovered, 1, "a claim with no live child is stale and is recovered");
   assert.equal(recovered.reowned, 0, "nothing live is re-owned");
   assert.equal(recoveredRows[0].status, "pending", "the recovered card is work again");
+});
+
+// ---------------------------------------------------------------------------
+// 8. A SIGKILLed worker's row is recovered at once; a live child's is not
+// ---------------------------------------------------------------------------
+
+test("8. the dead-row scan returns a SIGKILLed row to pending and never touches a live child", async () => {
+  const dir = tempDir();
+  const projectDir = join(dir, "project");
+  mkdirSync(projectDir, { recursive: true });
+
+  // The worker processes are real; one is SIGKILLed and observed dead first.
+  const deadChild = await startSleeper();
+  const deadPid = deadChild.pid;
+  deadChild.kill("SIGKILL");
+  await waitExit(deadChild, 5000);
+  const liveChild = await startSleeper();
+  assert.equal(isProcessAlive(deadPid), false, "precondition: the worker is gone");
+  assert.equal(isProcessAlive(liveChild.pid), true, "precondition: the other worker runs");
+
+  const now = new Date().toISOString();
+  const row = (card, key) => ({
+    version: 1,
+    id: `${card}-worker`,
+    card,
+    role: "worker",
+    queue_kind: "handoff",
+    agent_role: null,
+    task_id: null,
+    review_of: null,
+    review_round: null,
+    target_dir: projectDir,
+    handoff: `work ${card}`,
+    worker_key: key,
+    status: "processing",
+    enqueuedAt: now,
+    claimedAt: now,
+    claimedBy: projectDir,
+    claimedByPid: deadPid,
+    attempts: 0,
+    recoveries: 0,
+    lastError: null,
+  });
+  writeFileSync(
+    join(dir, "cards.queue.json"),
+    `${JSON.stringify(
+      {
+        version: 1,
+        cards: [
+          row("TP-9101", "worker:TP-9101:r1"), // record points at the SIGKILLed child
+          row("TP-9102", "worker:TP-9102:r1"), // no record at all
+          row("TP-9103", "worker:TP-9103:r1"), // record points at the live child
+        ],
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  writeState(dir, {
+    version: 2,
+    poolPid: deadPid,
+    heartbeatAt: now,
+    projects: {
+      "worker:TP-9101:r1": {
+        kind: "worker-session",
+        card: "TP-9101",
+        round: 1,
+        pid: deadPid,
+        status: "running",
+      },
+      "worker:TP-9103:r1": {
+        kind: "worker-session",
+        card: "TP-9103",
+        round: 1,
+        pid: liveChild.pid,
+        status: "running",
+      },
+    },
+  });
+
+  // The pool's scan, with the real liveness probe — no injected seam.
+  const result = recoverDeadRows(dir, {
+    isAlive: isProcessAlive,
+    poolPid: process.pid,
+    now,
+  });
+  const byCard = new Map(readCards(dir).value.cards.map((entry) => [entry.card, entry]));
+
+  assert.equal(result.resumed, 1, "a dead record is resumed");
+  assert.equal(result.requeued, 1, "a missing record is requeued");
+  assert.equal(result.reowned, 1, "a live child's claim moves to this pool");
+  assert.equal(result.parked, 0);
+
+  assert.equal(byCard.get("TP-9101").status, "pending", "the dead worker's row is work again");
+  assert.equal(byCard.get("TP-9101").recoveries, 1, "a crash is not a delivery attempt");
+  assert.equal(byCard.get("TP-9101").attempts, 0);
+
+  assert.equal(byCard.get("TP-9102").status, "pending");
+  assert.equal(byCard.get("TP-9102").attempts, 1);
+  assert.equal(byCard.get("TP-9102").recoveries, 0);
+
+  assert.equal(byCard.get("TP-9103").status, "processing", "a live child is never preempted");
+  assert.equal(byCard.get("TP-9103").claimedByPid, process.pid);
+  assert.equal(byCard.get("TP-9103").recoveries, 0);
+  assert.equal(byCard.get("TP-9103").attempts, 0);
 });
