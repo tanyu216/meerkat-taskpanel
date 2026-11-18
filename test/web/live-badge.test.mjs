@@ -1,0 +1,140 @@
+/**
+ * The Live marker — one badge, two seats.
+ *
+ * A card whose `live_session` is true has a conversation running on it. TP-0260
+ * put the marker (`Live` plus a green dot) in the board card's foot; this file
+ * owns its second seat — the drawer head, right after the status chip — and the
+ * dot's motion.
+ *
+ * The mark is **one component, not two**: both seats wear `.td-card-live` and
+ * the dot `.td-card-live-dot`, so a change to the badge's face or its animation
+ * cannot reach one seat and miss the other. The rendered hooks themselves are
+ * the browser layer's job (`web/scripts/dom-smoke.mjs`); this is the half a lane
+ * can prove from source, before `web/dist` exists (same precedent as
+ * `test/web/kind-badge.test.mjs`).
+ *
+ * The dot is solid and still; a wave leaves it — an expanding `box-shadow`
+ * ring that fades as it travels. Neither the dot nor its box moves, so the
+ * card foot and the head row never reflow. `prefers-reduced-motion` states the
+ * resting face.
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, it } from "node:test";
+
+import { CATALOGUE } from "../../web/src/i18n/catalogue.mjs";
+import { EXTRA } from "../../web/src/i18n/extra.mjs";
+
+const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/src");
+const CARD = readFileSync(resolve(SRC, "components/board/Card.vue"), "utf8");
+const DRAWER = readFileSync(resolve(SRC, "components/detail/DetailDrawer.vue"), "utf8");
+const CSS = readFileSync(resolve(SRC, "styles/app.css"), "utf8");
+
+/** The body of the first CSS block whose prelude starts with `marker`. */
+function blockAt(source, marker) {
+  const start = source.indexOf(marker);
+  if (start === -1) return null;
+  const open = source.indexOf("{", start + marker.length);
+  if (open === -1) return null;
+  let depth = 0;
+  for (let index = open; index < source.length; index += 1) {
+    if (source[index] === "{") depth += 1;
+    else if (source[index] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(open + 1, index);
+    }
+  }
+  return null;
+}
+
+/** The opening tag that carries `attribute`, wherever it is in `markup`. */
+function tagCarrying(markup, attribute) {
+  const pattern = new RegExp(`<span\\b[^>]*\\b${attribute}(?=[\\s>])[^>]*>`, "s");
+  return markup.match(pattern)?.[0] ?? "";
+}
+
+/** True when `key` resolves in `language` from either table (extra first). */
+function hasCopy(language, key) {
+  return (
+    Object.prototype.hasOwnProperty.call(EXTRA[language] ?? {}, key) ||
+    Object.prototype.hasOwnProperty.call(CATALOGUE[language] ?? {}, key)
+  );
+}
+
+const CARD_BADGE = tagCarrying(CARD, "data-card-live");
+const DRAWER_BADGE = tagCarrying(DRAWER, "data-detail-live");
+
+describe("web · the Live marker", () => {
+  it("draws the same badge on the board card and in the drawer head", () => {
+    for (const [seat, tag] of [
+      ["Card.vue", CARD_BADGE],
+      ["DetailDrawer.vue", DRAWER_BADGE],
+    ]) {
+      assert.ok(tag, `${seat} carries no badge span`);
+      assert.match(tag, /\bclass="[^"]*\btd-card-live\b[^"]*"/, `${seat}'s badge must wear .td-card-live`);
+      assert.match(tag, /role="status"/, `${seat}'s badge states its role`);
+      assert.match(tag, /:aria-label="\$t\('card\.live'\)"/, `${seat}'s badge carries the translated name`);
+    }
+
+    // The dot and the word are the two halves of one mark: the dot is
+    // decorative (colour is never the only signal), the word is the product
+    // term and stays `Live` in every language.
+    assert.match(CARD, /<span class="td-card-live-dot" data-card-live-dot aria-hidden="true"><\/span>/);
+    assert.match(CARD, /<span data-card-live-label>Live<\/span>/);
+    assert.match(DRAWER, /<span class="td-card-live-dot" data-detail-live-dot aria-hidden="true"><\/span>/);
+    assert.match(DRAWER, /<span data-detail-live-label>Live<\/span>/);
+
+    for (const language of ["en", "zh"]) {
+      assert.ok(hasCopy(language, "card.live"), `card.live is missing from ${language}`);
+    }
+  });
+
+  it("puts the drawer's badge in the head, right after the status chip", () => {
+    const headStart = DRAWER.indexOf('<header v-else class="td-drawer-head');
+    assert.ok(headStart > -1, "the drawer's real head is gone");
+    const headEnd = DRAWER.indexOf("</header>", headStart);
+    const head = DRAWER.slice(headStart, headEnd);
+
+    const status = head.indexOf("data-detail-status-chip");
+    const live = head.indexOf("data-detail-live");
+    const kind = head.indexOf("data-detail-kind");
+    assert.ok(status > -1 && live > -1 && kind > -1, "the head lost one of status / live / kind");
+    assert.ok(status < live, "the Live badge must follow the status chip");
+    assert.ok(live < kind, "the Live badge must precede the kind badge");
+  });
+
+  it("shows the drawer's badge only while the card's conversation runs", () => {
+    assert.ok(DRAWER_BADGE, "DetailDrawer.vue carries no [data-detail-live] badge");
+    assert.match(
+      DRAWER_BADGE,
+      /v-if="[^"]*live_session/,
+      "the badge is gated on the derived `live_session` field, not on status or a claim",
+    );
+  });
+
+  it("ripples: the solid dot keeps its seat and a ring grows outward", () => {
+    const dot = blockAt(CSS, ".td-card-live-dot");
+    assert.ok(dot, "app.css lost the .td-card-live-dot rule");
+    const name = dot.match(/animation:\s*([A-Za-z0-9_-]+)/)?.[1];
+    assert.ok(name, "the dot declares no animation");
+    assert.match(dot, /animation:[^;]*\binfinite\b/, "the ripple must loop");
+
+    const keyframes = blockAt(CSS, `@keyframes ${name}`);
+    assert.ok(keyframes, `app.css declares no @keyframes ${name}`);
+    // The wave is a ring around the solid dot: a box-shadow that starts flush
+    // and grows a non-zero spread, fading as it goes. The dot itself is the
+    // anchor — it must not scale or move.
+    assert.match(keyframes, /box-shadow:/, "the ripple is a box-shadow ring, not a transform");
+    assert.match(keyframes, /box-shadow:[^;]*\s[1-9]\d*(?:\.\d+)?px\b/, "the ring must expand outward (a non-zero spread)");
+    assert.doesNotMatch(keyframes, /transform:/, "the dot stays still — the wave moves, not the dot");
+  });
+
+  it("rests under prefers-reduced-motion", () => {
+    const reduced = blockAt(CSS, "@media (prefers-reduced-motion: reduce)");
+    assert.ok(reduced, "app.css declares no reduced-motion face");
+    assert.match(reduced, /\.td-card-live-dot\s*\{[^}]*animation:\s*none/, "the dot must stop when motion is reduced");
+  });
+});
