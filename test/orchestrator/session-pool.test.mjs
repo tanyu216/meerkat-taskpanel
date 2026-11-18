@@ -5597,3 +5597,323 @@ describe("session pool — the host CPU gate", () => {
     await pool.stop();
   });
 });
+
+describe("dead rows are recovered at once (TP-0277)", () => {
+  // Outside the platform's pid range: every real `isAlive` says "gone".
+  const DEAD_PID = 999_999;
+
+  /** Enqueue one row and leave it `processing`, claimed by `pid`. */
+  function claimedRow(f, ref, { pid = DEAD_PID, extra = {} } = {}) {
+    enqueueCard(join(f.dir), {
+      ...card(f, ref, f.app),
+      round: 1,
+      worker_key: workerKey(ref, 1),
+      ...extra,
+    });
+    const row = readCards(join(f.dir)).value.cards.find(
+      (entry) => entry.card === ref && entry.status === "pending",
+    );
+    assert.notEqual(row, undefined, `${ref} was not enqueued`);
+    claimCards(join(f.dir), { claimedBy: f.app, pid, ids: [row.id], limit: 1 });
+    return rowOf(f, ref);
+  }
+
+  /** Replace the durable session records the pool keeps beside the queue. */
+  function writeRecords(f, projects) {
+    writeFileSync(
+      join(f.dir, "sessions.state.json"),
+      JSON.stringify({ version: 3, projects }),
+    );
+  }
+
+  /** A real, living process whose only job is to hold a pid. */
+  async function sleeper(t) {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], {
+      stdio: "ignore",
+    });
+    await new Promise((resolveStarted) => child.once("spawn", resolveStarted));
+    t.after(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    });
+    return child;
+  }
+
+  it("returns a no-record row to pending in one scan, spending a delivery attempt", async (t) => {
+    const f = fixture(t);
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fakePool() });
+    t.after(() => pool.stop());
+    await pool.start();
+    claimedRow(f, "T-1");
+
+    const result = pool.recoverDeadRowsNow();
+
+    assert.equal(result.requeued, 1);
+    assert.equal(result.resumed, 0);
+    assert.equal(result.reowned, 0);
+    assert.equal(rowOf(f, "T-1").status, "pending");
+    assert.equal(rowOf(f, "T-1").attempts, 1, "requeue is a delivery attempt");
+    assert.equal(rowOf(f, "T-1").recoveries, 0);
+  });
+
+  it("never touches a row whose turn is in flight", async (t) => {
+    const f = fixture(t);
+    let release;
+    const fake = fakePool({
+      behavior: async () => {
+        await new Promise((resolveTurn) => {
+          release = resolveTurn;
+        });
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(readCards(f.dir).value.cards[0].status, "processing");
+    assert.equal(fake.opened.length, 1, "the turn is in flight");
+
+    const result = pool.recoverDeadRowsNow();
+
+    assert.equal(result.scanned, 0, "the in-flight row and its busy key are skipped");
+    assert.equal(result.requeued, 0);
+    assert.equal(rowOf(f, "T-1").status, "processing");
+
+    release();
+    assert.equal(await waitFor(() => rowOf(f, "T-1")?.status === "done"), true);
+  });
+
+  it("re-owns a row whose recorded worker is alive, never resuming it", async (t) => {
+    const f = fixture(t);
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fakePool() });
+    t.after(() => pool.stop());
+    await pool.start();
+    claimedRow(f, "T-1");
+    writeRecords(f, {
+      [workerKey("T-1", 1)]: {
+        kind: "worker-session",
+        card: "T-1",
+        round: 1,
+        pid: process.pid,
+        status: "running",
+      },
+    });
+
+    const result = pool.recoverDeadRowsNow();
+
+    assert.equal(result.reowned, 1);
+    assert.equal(result.resumed, 0);
+    assert.equal(rowOf(f, "T-1").status, "processing", "a live turn is never preempted");
+    assert.equal(rowOf(f, "T-1").claimedByPid, process.pid, "the claim moves to this pool");
+    assert.equal(rowOf(f, "T-1").recoveries, 0);
+  });
+
+  it("resumes a row whose recorded worker is dead, without spending an attempt", async (t) => {
+    const f = fixture(t);
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fakePool() });
+    t.after(() => pool.stop());
+    await pool.start();
+    claimedRow(f, "T-1");
+    writeRecords(f, {
+      [workerKey("T-1", 1)]: {
+        kind: "worker-session",
+        card: "T-1",
+        round: 1,
+        pid: DEAD_PID,
+        status: "running",
+      },
+    });
+
+    const result = pool.recoverDeadRowsNow();
+
+    assert.equal(result.resumed, 1);
+    assert.equal(result.requeued, 0);
+    assert.equal(rowOf(f, "T-1").status, "pending");
+    assert.equal(rowOf(f, "T-1").recoveries, 1, "a crash is not a delivery attempt");
+    assert.equal(rowOf(f, "T-1").attempts, 0);
+  });
+
+  it("parks a row at the recovery cap and holds the card", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    const fake = fakePool();
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    claimedRow(f, "T-1");
+    setRecoveries(f.dir, "T-1", 2);
+    writeRecords(f, {
+      [workerKey("T-1", 1)]: {
+        kind: "worker-session",
+        card: "T-1",
+        round: 1,
+        pid: DEAD_PID,
+        status: "running",
+      },
+    });
+
+    const result = pool.recoverDeadRowsNow();
+
+    assert.equal(result.parked, 1);
+    assert.equal(rowOf(f, "T-1").status, "failed", "a crash loop stops replaying");
+    assert.equal(fake.opened.length, 0, "a parked row is never dispatched");
+    const recorded = calls();
+    assert.ok(
+      recorded.some(
+        (argv) =>
+          argv.includes("issue") &&
+          argv.includes("move") &&
+          argv.includes("T-1") &&
+          argv.includes("blocked") &&
+          argv.includes("--blocked-reason") &&
+          argv.includes("resource"),
+      ),
+      `the card is held after the cap: ${JSON.stringify(recorded)}`,
+    );
+    assert.ok(
+      recorded.some(
+        (argv) =>
+          argv.includes("comment") &&
+          argv.some((arg) => /worker session recovery exhausted/.test(arg)),
+      ),
+      `the hold names the reason: ${JSON.stringify(recorded)}`,
+    );
+  });
+
+  it("ignores a row another live pool claims", async (t) => {
+    const f = fixture(t);
+    const other = await sleeper(t);
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fakePool() });
+    t.after(() => pool.stop());
+    await pool.start();
+    claimedRow(f, "T-1", { pid: other.pid });
+
+    const result = pool.recoverDeadRowsNow();
+
+    assert.equal(result.scanned, 1, "the row is considered");
+    assert.equal(result.requeued, 0, "but another live pool's claim is never taken");
+    assert.equal(rowOf(f, "T-1").status, "processing");
+    assert.equal(rowOf(f, "T-1").claimedByPid, other.pid);
+  });
+
+  it("ignores a question row — the director lane owns its own clock", async (t) => {
+    const f = fixture(t);
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fakePool() });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), {
+      id: "question:T-1:q-1",
+      queue_kind: "question",
+      role: "question",
+      card: "T-1",
+      project: "P",
+      agent: "alice",
+      target_dir: f.app,
+      question_id: "q-1",
+      question: "Which option?",
+      asked_at: "2026-01-01T00:00:00Z",
+    });
+    claimCards(join(f.dir), { claimedBy: f.app, pid: DEAD_PID, limit: 1 });
+
+    const result = pool.recoverDeadRowsNow();
+
+    assert.equal(result.scanned, 0, "a question row is not the dead-row scan's work");
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "processing");
+    assert.equal(row.attempts, 0);
+  });
+
+  it("does nothing before the pool has started", (t) => {
+    const f = fixture(t);
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fakePool() });
+    t.after(() => pool.stop());
+
+    const result = pool.recoverDeadRowsNow();
+
+    assert.equal(result.ok, true);
+    assert.equal(result.scanned, 0);
+  });
+
+  /** `runSession` needs both board skills present before it will start. */
+  function skillsHome(f) {
+    const home = join(f.dir, "home");
+    for (const name of ["meerkat", "meerkat-director"]) {
+      const dir = join(home, ".claude", "skills", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    }
+    return home;
+  }
+
+  it("recovers a dead row on the clock, after the startup pass has finished", async (t) => {
+    const f = fixture(t);
+    const home = skillsHome(f);
+    const logs = [];
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const running = runSession(
+      { ...optsFor(f), home, actorKind: "claude", sessionPollMs: 10_000 },
+      {
+        log: (line, meta) => logs.push({ line, meta }),
+        kindPool: fakePool(),
+        signal: controller.signal,
+        deadRowScanMs: 20,
+      },
+    );
+    assert.equal(
+      await waitFor(() => logs.some((entry) => /pool started/.test(entry.line))),
+      true,
+      logs.map((entry) => entry.line).join("\n"),
+    );
+    // Created after the startup pass saw an empty queue: only the clock can
+    // recover it, because the planner's own poll is 10 s away.
+    claimedRow(f, "T-1");
+
+    assert.equal(
+      await waitFor(() => rowOf(f, "T-1")?.status === "pending"),
+      true,
+      logs.map((entry) => entry.line).join("\n"),
+    );
+    assert.equal(rowOf(f, "T-1").attempts, 1);
+    assert.ok(
+      logs.some((entry) => entry.meta?.event === "dead_row_recovery"),
+      `the scan reports what it moved: ${JSON.stringify(logs)}`,
+    );
+
+    controller.abort();
+    assert.equal(await running, 0);
+  });
+
+  it("arms no clock when the signal was already aborted", async (t) => {
+    const f = fixture(t);
+    const home = skillsHome(f);
+    claimedRow(f, "T-1");
+    const logs = [];
+    const controller = new AbortController();
+    controller.abort();
+
+    const code = await runSession(
+      { ...optsFor(f), home, actorKind: "claude", sessionPollMs: 10_000 },
+      {
+        log: (line, meta) => logs.push({ line, meta }),
+        kindPool: fakePool(),
+        signal: controller.signal,
+        deadRowScanMs: 20,
+      },
+    );
+    await waitMs(100);
+
+    assert.equal(code, 0);
+    assert.equal(rowOf(f, "T-1").status, "processing", "an aborted start scans nothing");
+    assert.equal(rowOf(f, "T-1").attempts, 0);
+    assert.equal(
+      logs.some((entry) => entry.meta?.event === "dead_row_recovery"),
+      false,
+    );
+  });
+});

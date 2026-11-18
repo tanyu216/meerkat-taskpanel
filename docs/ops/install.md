@@ -698,8 +698,11 @@ decision remains the board's, through `issue claim`:
 With `--recover-stale=no` the supervisor never adds `--stale`, so it never claims an
 `in_progress` card. The SLA patrol and its alerts still run — an alert is the only signal
 for a stranded card. This switch does **not** affect the local handoff queue's
-dead-process/timeout recovery (`recoverStaleCards` in `src/orchestrator/session.mjs`),
-which runs regardless. The file is merge-style: a re-run without
+dead-process/timeout recovery (`recoverStaleCards` in `src/orchestrator/queue.mjs`), which
+runs regardless; nor the resident pool's 1 s dead-row scan (`DEAD_ROW_SCAN_MS`), which
+returns a `processing` row whose worker process is gone to `pending` without waiting for the
+`2 × turn` fallback (ADR [0030](../adr/0030-dead-rows-recover-immediately.md)). The file is
+merge-style: a re-run without
 `--force` keeps the existing value, and it also records where the board engine
 lives (`MEERKAT_TASKPANEL_REPO=<runtime tree>`) — a key the installer adds when it is
 missing, so an install made before that key existed still learns it (see

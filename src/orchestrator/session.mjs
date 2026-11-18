@@ -84,6 +84,7 @@ import {
   pruneCards,
   readCards,
   readJsonFile,
+  recoverDeadRows,
   recoverStaleCards,
   requeueCards,
   resumeCards,
@@ -103,6 +104,7 @@ import {
 // The pool's timing and lock vocabulary is shared with the installer and the
 // status probe; re-exported because this module was its first home.
 export {
+  DEAD_ROW_SCAN_MS,
   POOL_HEARTBEAT_MS,
   POOL_REATTACH_MAX_MS,
   POOL_STALE_MS,
@@ -119,6 +121,7 @@ export {
 import { resolveLoopState } from "../foundation/state-dir.mjs";
 import {
   CPU_SAMPLE_WINDOW_MS,
+  DEAD_ROW_SCAN_MS,
   DEFAULT_CPU_PAUSE_PCT,
   OPENER_TIMEOUT_MS,
   POOL_HEARTBEAT_MS,
@@ -3576,6 +3579,63 @@ export function createSessionPool(input = {}) {
       return { ok: true, previousPoolPid };
     },
     /**
+     * TP-0277 — the 1 s fast path beside `recoverStaleCards`'s `2 × turn`
+     * fallback. A `processing` row whose worker process is gone returns to
+     * `pending` here, so a dead card is not stalled for two hours.
+     *
+     * A turn this pool is really running is skipped twice over — its row is in
+     * the in-flight registry and its session is busy — and another live pool's
+     * claim is skipped inside the executor, so a live process is never
+     * preempted. A row at a counter's cap is parked exactly as the startup
+     * recovery parks it. This pass never consults dispatch gating: it only
+     * makes work available, it never starts a turn.
+     *
+     * @returns {ReturnType<typeof recoverDeadRows>}
+     */
+    recoverDeadRowsNow() {
+      if (!started) {
+        return {
+          ok: true,
+          scanned: 0,
+          reowned: 0,
+          resumed: 0,
+          requeued: 0,
+          parked: 0,
+          failed: [],
+          error: null,
+        };
+      }
+      const skipIds = [...inFlightJobs.values()].map((job) => String(job.rowId));
+      const skipKeys = [...inFlightKeys];
+      for (const [key, entry] of sessions) {
+        if (entry.busy === true) skipKeys.push(key);
+      }
+      const result = recoverDeadRows(stateDir, {
+        isAlive,
+        poolPid: process.pid,
+        skipIds,
+        skipKeys,
+      });
+      for (const failed of result.failed) {
+        parkCard(failed.card, failed.reason, "resource", failed.code);
+        log(`session: parked ${failed.card} after dead-row recovery: ${failed.code}`, {
+          level: "warn",
+          event: "dead_row_parked",
+        });
+      }
+      if (result.resumed + result.requeued + result.reowned + result.parked > 0) {
+        log(
+          `session: dead-row scan recovered ${result.resumed} resumable, ` +
+            `${result.requeued} requeued, ${result.reowned} re-owned, ${result.parked} parked`,
+          { level: "debug", event: "dead_row_recovery" },
+        );
+      }
+      if (result.ok === false && result.error !== null) {
+        log(`session: dead-row scan failed: ${result.error}`, { level: "warn" });
+      }
+      return result;
+    },
+    /**
      * The background reattach pass. Bounded per group: one slow board read is
      * enough to fill the budget, so the rest are recorded as `reattach_timeout`
      * and left for the stale-claim recovery instead of holding startup open.
@@ -3877,6 +3937,28 @@ export async function runSession(opts, deps = {}) {
     interruptTick,
     Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs)),
   );
+  // TP-0277 — the dead-row clock. It is armed only after the startup reattach
+  // and post-drain pass have finished (inside the startup IIFE below), so it
+  // never races the pass that owns the same rows. The pass is synchronous and
+  // only returns rows to `pending`; it never starts a turn, so no dispatch gate
+  // can or should pause it.
+  let deadRowScanning = false;
+  let deadRowInterval = null;
+  const deadRowScanMs =
+    Number.isFinite(deps.deadRowScanMs) && deps.deadRowScanMs > 0
+      ? deps.deadRowScanMs
+      : DEAD_ROW_SCAN_MS;
+  const deadRowTick = () => {
+    if (stopping || deadRowScanning) return;
+    deadRowScanning = true;
+    try {
+      pool.recoverDeadRowsNow();
+    } catch (err) {
+      log(`session: dead-row scan failed: ${err?.message ?? String(err)}`, { level: "error" });
+    } finally {
+      deadRowScanning = false;
+    }
+  };
   // Reattach is a background pass, started only after the tick and heartbeat
   // own the pool's liveness. A slow board read here must not keep the startup
   // window open; the pass is bounded and records `reattach_timeout`.
@@ -3896,9 +3978,13 @@ export async function runSession(opts, deps = {}) {
       await pool
         .drainInterrupts()
         .catch((err) => log(`session: post-reattach interrupt drain failed: ${err?.message ?? String(err)}`, { level: "warn" }));
+      // Only now: the startup pass and its drains own these rows until they
+      // finish, and a shutdown may have begun while they ran.
+      if (stopping) return;
+      deadRowInterval = setInterval(deadRowTick, deadRowScanMs);
     })();
   }
-  // These three timers are the pool's lifetime in every deployment shape: the
+  // These timers are the pool's lifetime in every deployment shape: the
   // installed daemon, a `--take-over` pool, and a hand-run `taskctl pool`. Agent
   // children are created lazily, so a fully idle board has none and cannot be
   // relied on to hold the loop. The service manager's KeepAlive / Restart=always
@@ -3915,6 +4001,9 @@ export async function runSession(opts, deps = {}) {
       clearInterval(questionInterval);
       clearInterval(interruptInterval);
       clearInterval(heartbeat);
+      // The dead-row clock is armed asynchronously after reattach; it may still
+      // be null here, and `stopping` keeps the startup IIFE from arming it late.
+      clearInterval(deadRowInterval);
       const drainMs =
         Number.isFinite(deps.stopDrainMs) && deps.stopDrainMs >= 0
           ? Number(deps.stopDrainMs)
