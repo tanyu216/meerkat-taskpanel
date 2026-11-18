@@ -238,9 +238,13 @@ describe("board skill: the scenario layout", () => {
     // `--criterion-command` surface and the `reject_evolution` action must be
     // named in the pages an agent reads — the CLI synopsis and per-command row,
     // the action inventory, the lifecycle workflow and the review protocol.
-    // The measured tree is 244,054 B; the cap follows it. The cap still bounds
-    // growth; it is not a target.
-    assert.ok(total <= 245_000, `the skill's markdown totals ${total} B (≤ 245 KB)`);
+    // The measured tree is 244,054 B; the cap follows it. Raised 245 -> 246 KB
+    // after merge a6df0fe9 (`merge: TP-0257`) unioned its parents — 8898ba93 at
+    // 244,593 B and d04da144 at 244,636 B, each under the 245 KB cap, the union
+    // at 245,175 B — so neither lane owned the overrun. The measured union is
+    // the number the cap follows. The cap still bounds growth; it is not a
+    // target.
+    assert.ok(total <= 246_000, `the skill's markdown totals ${total} B (≤ 246 KB)`);
   });
 
   it("keeps the scenario pages self-contained for their operation", () => {

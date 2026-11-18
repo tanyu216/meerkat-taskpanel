@@ -11,7 +11,7 @@ import { after, describe, it } from "node:test";
 
 import { createCommands, createContext } from "../../../src/core/commands/index.mjs";
 import { createRepositories } from "../../../src/core/storage/repositories/index.mjs";
-import { cleanupTempDirs, insertTask, withBoard } from "../../helpers/sqlite-fixture.mjs";
+import { cleanupTempDirs, insertReport, insertTask, withBoard } from "../../helpers/sqlite-fixture.mjs";
 
 after(cleanupTempDirs);
 
@@ -235,6 +235,62 @@ describe("commands/workflowTick — the board's plan", () => {
       assert.equal(approve.reviewRef, review.identifier);
       assert.ok(
         !result.workflow.alerts.some((alert) => alert.reason === "board_truncated"),
+        JSON.stringify(result.workflow.alerts),
+      );
+    });
+  });
+
+  it("plans instead of throwing when a live delta review's resolution left the snapshot (TP-0271)", async () => {
+    await board(({ commands, db }) => {
+      // The QT-0386 → QT-0374 shape: the original landed and its resolution is
+      // done, so `landing_resolution_of` no longer pulls the resolution in. Only
+      // the delta review is live, and it names its target by meta; reading its
+      // status crashed the whole tick for every card on the board.
+      insertTask(db, { id: "original-1", identifier: "PROJ-9001", status: "done", title: "Landed" });
+      insertTask(db, {
+        id: "resolution-1",
+        identifier: "PROJ-9002",
+        status: "done",
+        title: "Resolve the landing conflict for PROJ-9001",
+        meta_json: JSON.stringify({
+          landing_resolution_of: "PROJ-9001",
+          landing_resolution_round: "1",
+          landing_resolution_attempt: "1",
+          no_land: "1",
+        }),
+      });
+      insertTask(db, {
+        id: "delta-review",
+        identifier: "PROJ-9003",
+        status: "in_review",
+        title: "Review the landing resolution of PROJ-9001",
+        review_of_id: "original-1",
+        review_round: 1,
+        acceptance_mode: "off",
+        meta_json: JSON.stringify({
+          review_scope: "merge_resolution",
+          review_of: "PROJ-9001",
+          review_round: 1,
+          landing_resolution_ref: "PROJ-9002",
+          landing_resolution_round: "1",
+        }),
+      });
+      insertReport(db, {
+        task_id: "delta-review",
+        round: 1,
+        conclusion: "VERDICT: APPROVE",
+        acceptance_json: "[]",
+        evidence_json: JSON.stringify([{ kind: "command", cmd: "node --test test/x.test.mjs", exit_code: 0 }]),
+        author_id: "jobs",
+      });
+
+      const result = commands.workflowTick({ assignee: "jobs" });
+      const close = result.workflow.actions.find((action) => action.type === "close_review");
+      assert.ok(close, JSON.stringify(result.workflow));
+      assert.equal(close.reviewRef, "PROJ-9003");
+      assert.equal(close.reason, "resolution_missing");
+      assert.ok(
+        result.workflow.alerts.some((alert) => alert.type === "landing_resolution_missing"),
         JSON.stringify(result.workflow.alerts),
       );
     });

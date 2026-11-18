@@ -1377,7 +1377,11 @@ export function planReviewOutcomes(input = {}) {
         continue;
       }
 
-      if (resolution === null || TERMINAL_STATUSES.has(String(resolution.status ?? ""))) {
+      // `byRef.get` returns `undefined` for a card outside the snapshot, so
+      // "absent" has two shapes. Both are the same fact to the decision — there
+      // is no resolution to audit — and a missing card must not crash the whole
+      // tick, nor be silently skipped (TP-0271).
+      if (resolution === undefined || resolution === null || TERMINAL_STATUSES.has(String(resolution.status ?? ""))) {
         // The resolution card was closed/canceled before its review landed. The
         // original is still in `in_review`; close the orphaned review and let a
         // person decide — never approve a landing with no resolution to audit.
