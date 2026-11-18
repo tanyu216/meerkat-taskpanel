@@ -113,6 +113,36 @@ async function run(dir, workspace, landing = null) {
   return { result, logs };
 }
 
+/** Every `taskctl` call the sentinel saw, oldest first. */
+function callsOf(dir) {
+  const path = join(dir, "calls.jsonl");
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+/** The `comment add` calls for one card, optionally of one kind. */
+function commentWrites(dir, ref, kind = null) {
+  return callsOf(dir).filter((argv) => {
+    // The logged argv is what the sentinel receives: the CLI path's own
+    // `--json --agent …` prefix comes first, so the verb is found, not indexed.
+    const at = argv.indexOf("comment");
+    return (
+      at !== -1 &&
+      argv[at + 1] === "add" &&
+      argv[at + 2] === ref &&
+      (kind === null || argv[argv.indexOf("--kind") + 1] === kind)
+    );
+  });
+}
+
+function commentBody(argv) {
+  return String(argv[argv.indexOf("--body") + 1] ?? "");
+}
+
 describe("runWorkflowPass — the evolution loop defaults", () => {
   it("sends both to the board's reconcile instead of letting it fall back to 12", async () => {
     const dir = tempDir();
@@ -155,6 +185,12 @@ describe("runWorkflowPass — an acceptance with no lane record", () => {
     const holds = JSON.parse(readFileSync(join(dir, "landing-holds.json"), "utf8"));
     assert.equal(holds.cards["PROJ-0001"].kind, "unlanded");
     assert.equal(holds.cards["PROJ-0001"].code, "WORKSPACE_UNLANDED");
+    // The person who never runs console/doctor still sees the hold: the card
+    // trail carries the code and what to do.
+    const changes = commentWrites(dir, "PROJ-0001", "change");
+    assert.equal(changes.length, 1, "one hold, one comment");
+    assert.match(commentBody(changes[0]), /WORKSPACE_UNLANDED/);
+    assert.match(commentBody(changes[0]), /reopen the card/);
   });
 
   it("stays quiet in shared mode, where no lane is expected", async () => {
@@ -263,5 +299,69 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
         `${code}: the recovery is announced: ${JSON.stringify(recovered.logs)}`,
       );
     }
+  });
+
+  it("writes the hold on the card once, and again only when the paths change", async () => {
+    const dir = tempDir();
+    const { projectDir, path } = repository();
+    seedRecord(dir, { projectDir, path });
+    writeFileSync(join(projectDir, "notes.txt"), "uncommitted\n");
+
+    await run(dir, "worktree");
+    const first = commentWrites(dir, "PROJ-0001", "change");
+    assert.equal(first.length, 1, "the first dirty landing is on the card");
+    assert.match(commentBody(first[0]), /WORKSPACE_TARGET_BUSY/);
+    assert.match(commentBody(first[0]), /\?\? notes\.txt/);
+    assert.match(commentBody(first[0]), /Remedy:/);
+    assert.match(commentBody(first[0]), /next tick/);
+
+    // The retries are the same hold: one comment, not one per tick.
+    await run(dir, "worktree");
+    await run(dir, "worktree");
+    assert.equal(commentWrites(dir, "PROJ-0001", "change").length, 1, "a retry stays silent");
+
+    // New paths are new information: one more comment that names them.
+    writeFileSync(join(projectDir, "more.txt"), "also uncommitted\n");
+    await run(dir, "worktree");
+    const changed = commentWrites(dir, "PROJ-0001", "change");
+    assert.equal(changed.length, 2, "the changed dirty list is announced");
+    assert.match(commentBody(changed[1]), /notes\.txt/);
+    assert.match(commentBody(changed[1]), /more\.txt/);
+
+    // The human cleans the checkout; the landing recovers and the card says so.
+    rmSync(join(projectDir, "notes.txt"));
+    rmSync(join(projectDir, "more.txt"));
+    await run(dir, "worktree");
+    const cleared = commentWrites(dir, "PROJ-0001", "note").filter((argv) =>
+      /hold cleared/i.test(commentBody(argv)),
+    );
+    assert.equal(cleared.length, 1, "the clear is a note on the card");
+    assert.match(commentBody(cleared[0]), new RegExp(projectDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.equal(commentWrites(dir, "PROJ-0001", "change").length, 2, "clearing adds no change comment");
+
+    // A repeated clear has no entry to clear: still one note, no spam.
+    await run(dir, "worktree");
+    assert.equal(
+      commentWrites(dir, "PROJ-0001", "note").filter((argv) => /hold cleared/i.test(commentBody(argv)))
+        .length,
+      1,
+      "a second clear does not repeat the note",
+    );
+  });
+
+  it("writes no hold comment when the landing is clean from the start", async () => {
+    const dir = tempDir();
+    const { projectDir, path } = repository();
+    seedRecord(dir, { projectDir, path });
+
+    const { result } = await run(dir, "worktree");
+    assert.equal(result.executed, 1);
+    assert.deepEqual(commentWrites(dir, "PROJ-0001", "change"), [], "no hold, no change comment");
+    assert.equal(
+      commentWrites(dir, "PROJ-0001", "note").filter((argv) => /hold cleared/i.test(commentBody(argv)))
+        .length,
+      0,
+      "no hold was ever recorded, so nothing was cleared",
+    );
   });
 });
