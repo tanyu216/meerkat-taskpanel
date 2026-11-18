@@ -246,7 +246,8 @@ describe("board skill: the scenario layout", () => {
     // target. Raised 246 -> 247 KB for TP-0283: the shipped wire page had to
     // state the pid+start-token liveness rule (a reused pid is dead) instead of
     // the old pid-alive rule, and `dev` was already 16 B under the cap
-    // (245,984 B). The measured tree is 246,277 B; the cap follows it.
+    // (245,984 B). The measured union after merging `dev`'s coding-init commit
+    // is 246,286 B; the cap follows it.
     assert.ok(total <= 247_000, `the skill's markdown totals ${total} B (≤ 247 KB)`);
   });
 
