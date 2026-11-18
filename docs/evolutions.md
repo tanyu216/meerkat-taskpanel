@@ -230,9 +230,11 @@ backlog ── a person freezes the criteria ──▶ todo ── director plan
   The criteria stay frozen; the safety cap does not reset.
 - **A hold is never lifted automatically** (ADR 0009). Only a person moves the card out.
 - **A hold survives reconcile.** `reconcileContainers` re-rolls a blocked container whose
-  children are all terminal into `in_review`. A blocked evolution carrying `evolution_cap`,
-  `no_progress` or `no_plan` is `held`: `assessClose` skips it, so the stop stays visible until
-  a person acts.
+  children are all terminal into `in_review`. An evolution carrying `evolution_cap`,
+  `no_progress`, `no_plan` or `escalation` is `held`: `assessClose` skips it, so the stop
+  stays visible until a person acts. A release keeps the code as audit, so a `todo` card whose
+  move is newer than `loop_hold_at` is read as released and is closeable again; a marker with
+  no move after it is the hold's crash window and stays held.
 - **An empty round does not enter review.** When every child is terminal but none is `done`
   (all cancelled), the evolution holds `no_progress` instead of rolling up.
 - **A child that stops stops the round.** A child in `blocked(decision)` or `awaiting` pauses
@@ -511,6 +513,8 @@ archived review card.
 | a criterion needs changing | a person decides; an agent may only propose |
 | a person cancels | `canceled` (not acceptance) |
 | the director continues | the next slice, no human needed |
+| the director stops | no plan for the round; the card stays `todo` for a person (console `evolution-stopped`, doctor `STOPPED`) |
+| the director escalates | hold `escalation` (`blocked/decision`, E2); a person decides |
 | a person releases a hold / reopens | a new epoch; the criteria stay frozen |
 
 ## Invariants
@@ -618,7 +622,8 @@ surfaces cannot disagree.
 - `taskctl console` shows a `backlog` evolution as `evolution-confirm` (the freeze the person
   owes), a `todo` evolution whose director checkpoint said stop as `evolution-stopped`, and,
   under a held evolution's question, one facts line: round, hold code, checkpoint decision,
-  digest and must-fix count.
+  digest and must-fix count, plus the current vs historical increment counts (one bounded
+  history read per rendered evolution).
 - The SLA patrol's `blocked_clarification` evidence carries `evidence.evolution`
   (`round`, `slice_rounds`, `max_rounds`, `checkpoint_round`, `checkpoint_decision`,
   `hold_code`, `escalation`) so an alert says which epoch stopped and why. The alert's own

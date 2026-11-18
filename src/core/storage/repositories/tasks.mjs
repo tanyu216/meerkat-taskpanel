@@ -712,7 +712,10 @@ export function createTasksRepository(db) {
      * on the board's default reads). Both are written in this same UPDATE, not
      * by a second one: one move, one row revision.
      *
-     * @param {{id: string, ifVersion?: number, to: string, now: string, reportLatestId?: number|null, waiver?: {round: number, reason: string}|null, awaitingReason?: string|null, blockedReason?: string|null, reopen?: boolean}} input
+     * @param {{id: string, ifVersion?: number, to: string, now: string, reportLatestId?: number|null, waiver?: {round: number, reason: string}|null, awaitingReason?: string|null, blockedReason?: string|null, reopen?: boolean, meta?: object}} input
+     *   `meta` is the already-merged metadata object to write in the same
+     *   UPDATE (an evolution release/reopen's epoch markers); omitted means the
+     *   `meta_json` column is left untouched.
      */
     moveCas(input) {
       const { id, ifVersion, to, now, reportLatestId, waiver, awaitingReason, blockedReason, reopen, meta } = input;

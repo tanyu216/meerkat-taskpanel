@@ -34,7 +34,10 @@ import { dirname } from "node:path";
 
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
-import { evolutionFactsOf } from "../foundation/evolution-facts.mjs";
+import {
+  EVOLUTION_HISTORY_LIMIT,
+  evolutionFactsOf,
+} from "../foundation/evolution-facts.mjs";
 
 import { explainDispatch } from "./dispatch-explain.mjs";
 import {
@@ -56,6 +59,39 @@ in_review cards pending acceptance. It never writes to the board.`;
 async function commentsFor(opts, agent, ref) {
   const read = runCli(opts, agent, ["comment", "list", ref, "--limit", "20"]);
   return read.ok ? { comments: read.data.comments ?? [], error: null } : { comments: [], error: read.error };
+}
+
+/**
+ * One evolution's facts, including its increment counts.
+ *
+ * The console has no board snapshot of the evolution's children, so it makes
+ * the same bounded read the doctor does (`--meta evolution_of`, archived
+ * included). The read is per evolution item, not per cycle: only a draft, a
+ * stopped or a held evolution is ever rendered. A failed read still renders the
+ * card's own facts — the history count is unknown, not zero.
+ */
+async function evolutionFactsFor(opts, agent, task, errors) {
+  const ref = String(task?.identifier ?? "");
+  let history = null;
+  if (ref !== "") {
+    const read = runCli(opts, agent, [
+      "issue",
+      "list",
+      "--meta",
+      `evolution_of=${ref}`,
+      "--include-archived",
+      "--limit",
+      String(EVOLUTION_HISTORY_LIMIT),
+    ]);
+    if (read.ok) {
+      history = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
+    } else {
+      errors.push(`${ref} increment history: ${read.error}`);
+    }
+  }
+  const children =
+    history === null ? [] : history.filter((row) => row?.parent_id === task?.id);
+  return evolutionFactsOf(task, { children, history });
 }
 
 async function tasksWithStatus(opts, agent, status) {
@@ -181,6 +217,12 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     if (error !== null) errors.push(`${task.identifier} comments: ${error}`);
     const question = newestQuestion(comments);
     if (question === null || answeredByHuman(comments, question)) continue;
+    // A held evolution carries the facts the human needs to decide: the round,
+    // the hold code, the last checkpoint, the digest and the increment counts.
+    const evolution =
+      task.kind === "evolution"
+        ? await evolutionFactsFor(opts, agent, task, errors)
+        : undefined;
     questions.push({
       ref: task.identifier,
       title: task.title ?? null,
@@ -191,9 +233,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       age_ms: ageMs(question.created_at),
       answered_pending_release: false,
       kind: "blocked-decision",
-      // A held evolution carries the facts the human needs to decide: the
-      // round, the hold code, the last checkpoint and the digest.
-      ...(task.kind === "evolution" ? { evolution: evolutionFactsOf(task) } : {}),
+      ...(evolution === undefined ? {} : { evolution }),
     });
   }
 
@@ -276,7 +316,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       age_ms: ageMs(task.created_at),
       answered_pending_release: false,
       kind: "evolution-confirm",
-      evolution: evolutionFactsOf(task),
+      evolution: await evolutionFactsFor(opts, agent, task, errors),
     });
   }
 
@@ -295,7 +335,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       age_ms: null,
       answered_pending_release: false,
       kind: "evolution-stopped",
-      evolution: facts,
+      evolution: await evolutionFactsFor(opts, agent, task, errors),
     });
   }
 

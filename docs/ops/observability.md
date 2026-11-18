@@ -286,7 +286,8 @@ The observation surface is the loop's own read verbs:
   historical increment counts. `DRAFT`, `STOPPED`, `NO DONE` and `ORPHAN` are attention
   reasons; none of them is a timer.
 - `taskctl console` — the freeze a `backlog` evolution waits for (`evolution-confirm`), the
-  director's stop (`evolution-stopped`), and a held evolution's facts under its question.
+  director's stop (`evolution-stopped`), and a held evolution's facts (round, hold,
+  checkpoint, digest and the current vs historical increment counts) under its question.
 - The SLA patrol — a held evolution's `blocked_clarification` carries `evidence.evolution`
   (round, slice/max, checkpoint decision, hold code, escalation) beside the existing wait.
 

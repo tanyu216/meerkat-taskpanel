@@ -472,6 +472,7 @@ describe("the console and evolutions", () => {
     ...TASKS,
     backlog: [
       {
+        id: "e-1",
         identifier: "E-1",
         title: "A draft evolution",
         status: "backlog",
@@ -482,6 +483,7 @@ describe("the console and evolutions", () => {
     ],
     todo: [
       {
+        id: "e-2",
         identifier: "E-2",
         title: "Stopped evolution",
         status: "todo",
@@ -494,6 +496,7 @@ describe("the console and evolutions", () => {
     blocked: [
       ...TASKS.blocked,
       {
+        id: "e-3",
         identifier: "E-3",
         title: "Held evolution",
         status: "blocked",
@@ -534,6 +537,25 @@ describe("the console and evolutions", () => {
     const { script } = sentinelCli(dir, {
       tasks: evolutionTasks,
       comments: evolutionComments,
+      // The increment history read (`--meta evolution_of=…`, archived
+      // included): one attached child still live and one detached historical
+      // child, for the counts under the held evolution's question.
+      allTasks: [
+        {
+          id: "c-1",
+          identifier: "T-1",
+          status: "canceled",
+          parent_id: "e-3",
+          meta: { evolution_of: "E-3", plan_round: "13" },
+        },
+        {
+          id: "c-90",
+          identifier: "T-90",
+          status: "done",
+          parent_id: null,
+          meta: { evolution_of: "E-3", plan_round: "2" },
+        },
+      ],
     });
     const result = await consoleCycle(optsFor(dir, script), {
       run: noUnits,
@@ -560,6 +582,14 @@ describe("the console and evolutions", () => {
     assert.equal(held.evolution.digest.met, 2);
     assert.equal(held.evolution.digest.partial, 1);
     assert.deepEqual(held.evolution.digest.must_fix, ["tighten it"]);
+    assert.deepEqual(held.evolution.increment, {
+      attached: 1,
+      done: 0,
+      canceled: 1,
+      terminal: 1,
+      open: 0,
+    });
+    assert.deepEqual(held.evolution.history, { total: 1, done: 1, canceled: 0, open: 0 });
     assert.deepEqual(result.errors, []);
   });
 

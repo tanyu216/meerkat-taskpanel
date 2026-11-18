@@ -479,11 +479,24 @@ function assessClose(ctx, container) {
   // every child is terminal and `blocked` is otherwise a closeable container
   // status. Without this, the same reconcile sweep that reports the hold would
   // roll the card back into `in_review` and the person would never see the stop.
-  if (
-    container.kind === "evolution" &&
-    EVOLUTION_HOLD_CODES.includes(String(container.meta?.loop_hold_code ?? ""))
-  ) {
-    return { ok: false, reason: "held" };
+  //
+  // The marker survives a release as audit, so a `todo`/`in_progress` card with
+  // a code is read like the phase reads it: a move newer than `loop_hold_at` is
+  // the person's release (a new epoch), and the card is closeable again. A
+  // `blocked` card is held whatever the clocks say — the loop never releases
+  // one itself — and a legacy marker without a stamp is the crash window, not a
+  // release, so it stays held until the move lands.
+  const holdCode = String(container.meta?.loop_hold_code ?? "");
+  if (container.kind === "evolution" && EVOLUTION_HOLD_CODES.includes(holdCode)) {
+    // `container` is a repository row (camelCase), not a wire task.
+    const heldAt = Date.parse(String(container.meta?.loop_hold_at ?? ""));
+    const changedAt = Date.parse(String(container.statusChangedAt ?? ""));
+    const released =
+      container.status !== STATUS.BLOCKED &&
+      Number.isFinite(heldAt) &&
+      Number.isFinite(changedAt) &&
+      changedAt > heldAt;
+    if (!released) return { ok: false, reason: "held" };
   }
 
   const children = childrenOf(ctx, container.id);
