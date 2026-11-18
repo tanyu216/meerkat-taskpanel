@@ -75,10 +75,12 @@ names its tool, command, report path and waiver policy.
 
 ## 7. Initialize the CI and local gates
 
-Follow `references/ci-gates.md`: the full CI (install → lint/format/typecheck → tests with the
-coverage floor → contract checks → build → security arms) behind one required aggregate check,
-and `make check` as the fast local gate. CI runs on a remote push; it is not a lane step. Done
-when every gate names its command and failure probe.
+Follow `references/ci-gates.md`: one gate list as `make` targets, three local layers from
+`assets/hooks/` (pre-commit staged-only, pre-push = `make check`, a tag push = `make
+release-check`), installed with `make install-hooks`, and the full CI behind one required
+aggregate check — `assets/ci/github-test.yml` for GitHub, Gitea and Forgejo,
+`assets/ci/gitlab-ci.yml` for GitLab, composed at that moment for any other host. CI runs on a
+remote push; it is not a lane step. Done when every gate names its command and failure probe.
 
 ## 8. Record release and deploy
 
@@ -116,6 +118,7 @@ skills/coding-init/
 ├── scripts/lib/{atomic,entry-guard}.mjs
 ├── assets/epic-graphs.md
 ├── assets/build/Makefile
+├── assets/hooks/{pre-commit,pre-push,pre-tag}
 ├── assets/security/{toolchain.json,github/{dependency-audit,secret-scan,sast,sbom}.yml}
-└── assets/ci/github-test.yml
+└── assets/ci/{github-test,gitlab-ci}.yml
 ```

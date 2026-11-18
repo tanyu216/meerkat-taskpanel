@@ -28,8 +28,8 @@ without evidence is not met.
 - **C9. Security toolchain.** Four arms with tool, version floor, command, report path and waiver
   policy; `security-tools.mjs --check` passes, or the arm records `n/a — offline`.
 - **C10. CI.** The remote push runs install → lint/format/typecheck → full tests with coverage →
-  contract checks → build → four security arms; `ci-success` aggregates the suite and each
-  security arm keeps its own required check; every gate has a command and a failure probe.
+  contract checks → build → four security arms; one aggregate check is required (or the host's
+  equivalent is configured); every gate has a command and a failure probe.
 - **C11. Release and deploy.** Both paths recorded or `n/a`; a deploy has healthcheck, rollback and
   post-deploy check; stored-data changes record recovery.
 - **C12. Hygiene.** No secret, host-absolute path or generated artifact is committed; generated
@@ -42,6 +42,10 @@ without evidence is not met.
   refs; `base_ref`/`merge_ref` were written only through `taskctl project map set`; the guard
   reports `written`/`unchanged`/`skipped`/`conflict` per kind after a `--dry-run`; Codex `/hooks`
   trust is named as still open.
+- **C15. Local layers.** `.githooks/` carries pre-commit (staged files only, never a rewrite),
+  pre-push (`make check`, and `make release-check` for a tag ref) and pre-tag; `make
+  install-hooks` wires them; each calls the same `make` target CI does, and the skip switch is
+  documented. A project with its own hook manager keeps it and wires the same targets.
 
 ## Delivery
 
