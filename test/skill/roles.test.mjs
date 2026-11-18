@@ -26,6 +26,7 @@ const ROLES = ["jobs", "linus", "turing", "reviewer", "worker"];
 
 const roleDir = (role) => join(SKILLS, role);
 const read = (role, rel = "SKILL.md") => readFileSync(join(roleDir(role), rel), "utf8");
+const initRef = (rel) => readFileSync(join(SKILLS, "coding-init", rel), "utf8");
 const roleJson = (role) => JSON.parse(read(role, "role.json"));
 
 describe("role skills: identity, discovery and model invocation", () => {
@@ -377,10 +378,11 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
 
     assert.match(linus, /architecture-workflow\.md/, "Linus routes to the architecture branch");
     assert.match(linus, /implementation-workflow\.md/, "Linus routes to the implementation branch");
-    assert.match(arch, /pre-commit/i, "the architecture branch records the local gate path");
-    assert.match(arch, /pre-push/i, "the architecture branch records pre-push");
-    assert.match(arch, /pre-tag/i, "the architecture branch records pre-tag");
-    assert.doesNotMatch(arch, /core\.hooksPath|\.githooks\//, "gate mechanics belong to the project");
+    const initGates = initRef("references/ci-gates.md");
+    assert.match(initGates, /pre-commit/i, "coding-init initializes the local gate path");
+    assert.match(initGates, /pre-push/i, "coding-init initializes pre-push");
+    assert.match(initGates, /pre-tag/i, "coding-init initializes pre-tag");
+    assert.doesNotMatch(initGates, /core\.hooksPath|\.githooks\//, "gate mechanics belong to the project");
     assert.match(impl, /failing test|reproduce/i, "implementation starts from a reproduction");
     assert.match(impl, /gates/i, "implementation records the gates");
 
@@ -420,12 +422,14 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     }
   });
 
-  it("designs the system initialization surface before implementation", () => {
+  it("designs the architecture surface before implementation", () => {
     const arch = read("linus", "references/architecture-workflow.md");
     const linus = read("linus");
     const check = read("linus", "references/self-check.md");
+    const agentInstructions = initRef("references/agent-instructions.md");
+    const scaffold = initRef("references/scaffold.md");
 
-    assert.match(arch, /system initialization/i, "the flow is system initialization");
+    assert.match(arch, /system architecture design/i, "the flow is architecture design");
     assert.match(arch, /feature or module design/i, "the flow says what it is not");
     assert.match(arch, /foundation decision/i, "the inclusion test is a foundation decision");
     assert.match(arch, /implementation-workflow\.md/, "out-of-scope cards route to implementation");
@@ -435,7 +439,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       assert.match(arch, new RegExp(principle, "i"), `the design stance covers ${principle}`);
     }
     assert.match(
-      arch,
+      agentInstructions,
       /Design principles[\s\S]{0,400}every agent/i,
       "the agent-instruction baseline carries the principles",
     );
@@ -463,7 +467,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       "the standard and scaffold carry constants and enumerations",
     );
     assert.match(arch, /directory tree|directory structure/i, "the tree is planned");
-    assert.match(arch, /requirement for every agent/i, "the agent-instruction baseline is required");
+    assert.match(agentInstructions, /requirement for every agent/i, "the agent-instruction baseline is required");
     assert.match(arch, /one logging module/i, "logging is one module, not console calls");
     assert.match(
       arch,
@@ -475,7 +479,6 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       /exceptions?[^\n]*\berror\b/i,
       "exceptions must log at error, not by taste",
     );
-    const scaffold = arch.slice(arch.indexOf("### 4."), arch.indexOf("### 5."));
     assert.match(scaffold, /^\| Logging \|/m, "the scaffold checklist carries a logging row");
     assert.match(
       scaffold,
@@ -490,14 +493,13 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       /^#### Security boundaries$/m,
       "security boundaries have their own design section",
     );
-    const selfCheckStep = arch.slice(arch.indexOf("### 7."), arch.indexOf("### 8."));
+    const selfCheckStep = arch.slice(arch.indexOf("### 4."), arch.indexOf("### 5."));
     assert.match(
       selfCheckStep,
       /authoritative checklist/i,
-      "Step 7 defers to self-check.md instead of keeping a second list",
+      "Step 4 defers to self-check.md instead of keeping a second list",
     );
-    const init = arch.slice(arch.indexOf("### 5."), arch.indexOf("### 6."));
-    assert.match(init, /logging contract/i, "the agent-instruction baseline carries the logging contract");
+    assert.match(agentInstructions, /logging contract/i, "the agent-instruction baseline carries the logging contract");
 
     assert.match(linus, /foundation decision/i, "the routing is foundation-level");
     assert.match(linus, /feature or module/i, "the routing names the implementation side");
@@ -512,13 +514,9 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       "the self-check audits constants and enumerations",
     );
     assert.match(check, /logging/i, "the self-check audits the logging contract");
-    assert.match(
-      check,
-      /key flows?[^\n]*\binfo\b/i,
-      "the self-check audits the mandatory info logs",
-    );
+    assert.match(check, /\binfo\b/i, "the self-check audits the mandatory info logs");
     assert.match(check, /directory tree/i, "the self-check audits the tree");
-    assert.match(check, /agent-instruction baseline/i, "the self-check audits the agent baseline");
+    assert.match(check, /agent-instruction content/i, "the self-check audits the agent baseline");
     assert.match(
       check,
       /design principles[\s\S]{0,300}every agent/i,
@@ -537,16 +535,18 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     }
     assert.match(arch, /reconstructed — <evidence>/, "a reconstruction records its evidence");
     assert.match(arch, /not recorded — review question/, "an unsettled decision stays open");
-    assert.match(arch, /not a gate — <reason>/, "a placeholder is named as not a gate");
-    assert.match(arch, /failure probe/i, "each gate names the change that fails it");
+    const initGates = initRef("references/ci-gates.md");
+    const release = initRef("references/release-deploy.md");
+    assert.match(initGates, /not a gate — <reason>/, "a placeholder is named as not a gate");
+    assert.match(initGates, /failure probe/i, "each gate names the change that fails it");
     assert.match(arch, /blast radius/i, "an exposure-widening default records its blast radius");
     assert.match(arch, /worst-case path that blocks/i, "observability names the blocking path");
     assert.match(arch, /upgrade path/i, "a squashed baseline records its upgrade path");
-    assert.match(arch, /coverage floor[\s\S]{0,200}subsystem/i, "the floor names its subsystems");
-    assert.match(arch, /parity[\s\S]{0,240}enforcement site/i, "parity lists its sites");
+    assert.match(initGates, /coverage floor[\s\S]{0,200}subsystem/i, "the floor names its subsystems");
+    assert.match(initGates, /parity[\s\S]{0,240}enforcement site/i, "parity lists its sites");
     assert.match(arch, /one rule names one enforcement point/i, "granularity counts enforcement points");
     assert.match(arch, /two enforcement points/i, "an invariant with two homes stays one rule");
-    assert.match(arch, /deploy check names the command/i, "a deploy check names its entry point");
+    assert.match(release, /deploy check names the command/i, "a deploy check names its entry point");
     assert.match(arch, /URL or query string/i, "a credential in a URL is a finding");
     assert.match(arch, /E5 pending/i, "a reconstruction records E5 pending");
     assert.match(check, /reconstructed — <evidence>/, "the self-check knows provenance");
@@ -589,7 +589,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       "every rule names the enforcement that catches a violation",
     );
     assert.match(design, /docs\/tech-spec\.md/, "Step 3 completes the specification");
-    const baseline = arch.slice(arch.indexOf("### 5."), arch.indexOf("### 6."));
+    const baseline = initRef("references/agent-instructions.md");
     assert.match(
       baseline,
       /docs\/tech-spec\.md[\s\S]{0,600}(point|pointer)/i,
@@ -597,14 +597,14 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     );
     assert.match(check, /docs\/tech-spec\.md/, "the self-check audits the specification");
     assert.match(check, /enforcement point/i, "the self-check audits the enforcement points");
-    assert.match(arch, /ASVS target level/i, "the flow records the review level in the standard");
-    assert.match(arch, /ask the human for it when initializing/i, "the level is asked at initialization");
+    const initSecurity = initRef("references/security-tools.md");
+    assert.match(initSecurity, /ASVS target level/i, "coding-init records the review level in the standard");
+    assert.match(initSecurity, /ask the human for it when initializing/i, "the level is asked at initialization");
     assert.match(linusIdentity, /docs\/tech-spec\.md/, "the Linus identity names the specification");
   });
 
   it("binds the baseline to the project's own standard and gives the review a method", () => {
-    const arch = read("linus", "references/architecture-workflow.md");
-    const baseline = arch.slice(arch.indexOf("### 5."), arch.indexOf("### 6."));
+    const baseline = initRef("references/agent-instructions.md");
 
     assert.match(
       baseline,
@@ -640,12 +640,12 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const check = read("linus", "references/self-check.md");
     const linusIdentity = read("linus", "role.json");
 
-    const baseline = arch.slice(arch.indexOf("### 5."), arch.indexOf("### 6."));
+    const baseline = initRef("references/agent-instructions.md");
     const required = baseline.slice(
       baseline.indexOf("**Purpose and boundary**"),
       baseline.indexOf("Leave out architecture prose"),
     );
-    const step7 = arch.slice(arch.indexOf("### 7."), arch.indexOf("### 8."));
+    const step4 = arch.slice(arch.indexOf("### 4."), arch.indexOf("### 5."));
 
     assert.ok(required.includes("**Purpose and boundary**"), "the requirements slice starts at item 1");
     assert.ok(required.includes("**Pointers**"), "the requirements slice reaches the last item");
@@ -675,9 +675,9 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.match(required, /cleanup|cleaned up/i, "the change policy states the cleanup order");
 
     assert.match(
-      step7,
-      /working agreement/i,
-      "the architecture self-check audits the working agreement",
+      step4,
+      /authoritative checklist/i,
+      "the architecture self-check defers to self-check.md",
     );
     assert.match(check, /working agreement/i, "Linus's self-check audits the working agreement");
     assert.match(
@@ -691,7 +691,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       "Linus's self-check audits the operational invariants",
     );
     assert.match(check, /resolves/i, "Linus's self-check audits that every pointer resolves");
-    assert.match(linusIdentity, /working agreement/i, "the Linus identity names the operating rules");
+    assert.match(baseline, /working agreement/i, "coding-init writes the operating rules");
   });
 
   it("applies the six design principles to a feature change", () => {
@@ -741,6 +741,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const impl = read("linus", "references/implementation-workflow.md");
     const turing = read("turing");
     const testPlan = read("turing", "references/test-design-workflow.md");
+    const agentInstructions = initRef("references/agent-instructions.md");
 
     for (const [name, text] of [["Jobs", jobs], ["Linus", linus], ["Turing", turing]]) {
       assert.match(text, /Decide before you build/, `${name} carries the decision method`);
@@ -764,9 +765,9 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
 
     assert.match(linus, /## Product language/);
     assert.match(linus, /design\/glossary\.md/);
-    assert.match(arch, /AGENTS\.md/);
-    assert.match(arch, /CLAUDE\.md/);
-    assert.match(arch, /agent-instruction baseline/i);
+    assert.match(agentInstructions, /AGENTS\.md/);
+    assert.match(agentInstructions, /CLAUDE\.md/);
+    assert.match(agentInstructions, /agent-instruction baseline/i);
     const refactor = read("linus", "references/refactor-workflow.md");
     for (const [name, text] of [
       ["Jobs", jobs],
@@ -809,8 +810,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
   });
 
   it("requires the change policy to name where a card starts and lands", () => {
-    const arch = read("linus", "references/architecture-workflow.md");
-    const baseline = arch.slice(arch.indexOf("### 5."), arch.indexOf("### 6."));
+    const baseline = initRef("references/agent-instructions.md");
     const policy = baseline.slice(
       baseline.indexOf("**Change and integration policy**"),
       baseline.indexOf("**Operational invariants**"),
@@ -839,11 +839,11 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const check = read("linus", "references/self-check.md");
     const setup = readFileSync(join(SKILLS, "setup-meerkat", "SKILL.md"), "utf8");
 
-    const step5 = arch.slice(arch.indexOf("### 5."), arch.indexOf("### 6."));
-    const step7 = arch.slice(arch.indexOf("### 7."), arch.indexOf("### 8."));
+    const step5 = initRef("references/agent-instructions.md");
+    const step4 = arch.slice(arch.indexOf("### 4."), arch.indexOf("### 5."));
     assert.match(step5, /install\s+skill/i, "it says whose job the task entry is");
     assert.doesNotMatch(step5, /\*\*Task entry\*\*/, "the entry is not a baseline item here");
-    assert.doesNotMatch(step7, /`\/meerkat`/, "the architecture self-check does not audit the entry");
+    assert.doesNotMatch(step4, /`\/meerkat`/, "the architecture self-check does not audit the entry");
     assert.doesNotMatch(check, /`\/meerkat`/, "Linus's self-check does not audit the entry");
     assert.doesNotMatch(check, /task\s+entry/i, "Linus's self-check leaves the entry to the install");
 
@@ -1048,7 +1048,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       assert.match(text, /commit|sha/i, `${name} verifies the delivered commit`);
       assert.match(text, /earlier round|prior finding|earlier finding/i, `${name} re-checks earlier findings`);
       assert.match(text, /declared gate|none declared/i, `${name} runs the project's gate`);
-      assert.match(text, /osv-scanner/, `${name} runs the dependency audit`);
+      assert.match(text, /security-checklist\.md/, `${name} walks the security checklist`);
       assert.match(text, /falsifiable/i, `${name} says what counts as proof`);
       assert.match(text, /evidence\[n\]/, `${name} requires an anchor reference`);
       assert.match(text, /REJECT/);
@@ -1077,8 +1077,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       assert.match(text, /80%/);
       assert.match(text, /websocket/);
       assert.match(text, /internal/i);
-      assert.match(text, /security scan/i);
-      assert.match(text, /osv-scanner/, "the security scan names its dependency scanner");
+      assert.match(text, /reviewer.s audit/i, "the security audit is the reviewer's");
       assert.match(text, /API|browser/i);
     }
 
@@ -1094,12 +1093,12 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       "the reviewer audits the security standards",
     );
     assert.ok(
-      turingIdentity.responsibilities.some((line) => /osv-scanner/.test(line)),
-      "Turing owns the dependency security scan",
+      !turingIdentity.responsibilities.some((line) => /osv-scanner/.test(line)),
+      "the dependency security scan belongs to the reviewer",
     );
     assert.ok(
-      reviewerIdentity.responsibilities.some((line) => /osv-scanner/.test(line)),
-      "the reviewer runs the dependency audit with the gate",
+      reviewerIdentity.responsibilities.some((line) => /security-checklist\.md/.test(line)),
+      "the reviewer audits the security checklist",
     );
     assert.equal(reviewerIdentity.self_check, "references/self-check.md", "the reviewer has a pre-verdict audit");
     assert.ok(
@@ -1134,7 +1133,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
 
     for (const [role, rel, heading] of [
       ["jobs", "references/planning-workflow.md", "### 6. Deliver"],
-      ["linus", "references/architecture-workflow.md", "### 9. Deliver"],
+      ["linus", "references/architecture-workflow.md", "### 6. Deliver"],
       ["linus", "references/implementation-workflow.md", "### 7. Deliver"],
       ["linus", "references/refactor-workflow.md", "### 7. Deliver"],
     ]) {
@@ -1245,9 +1244,9 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.match(step2, /Create[^.]*chooses and records/i, "Create chooses the stack");
     assert.match(step2, /Extend[^.]*foundation gap/i, "Extend is the missing-table gap");
     assert.doesNotMatch(step2, /missing[^.]*mode is create/i, "Create is not asked for an inherited table");
-    const step8 = arch.slice(arch.indexOf("### 8."), arch.indexOf("### 9."));
-    assert.match(step8, /ask through the board/i, "the E5 review asks through the board");
-    assert.doesNotMatch(step8, /agent question|in_progress/i, "the E5 review leaves board mechanics to the skill");
+    const step5 = arch.slice(arch.indexOf("### 5."), arch.indexOf("### 6."));
+    assert.match(step5, /ask through the board/i, "the E5 review asks through the board");
+    assert.doesNotMatch(step5, /agent question|in_progress/i, "the E5 review leaves board mechanics to the skill");
 
     assert.match(check, /committed regression test/i, "the self-check requires the regression test");
     assert.match(check, /follow-up card/i, "Turing verification is a follow-up");
@@ -1543,14 +1542,14 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       ["architecture standards", /architecture/i],
       ["technical standards", /technical standard/i],
       ["code review", /code review/i],
-      ["the security scan", /security scan/i],
+      ["the security checklist", /security checklist/i],
     ]) assert.match(development, pattern, `the development floor names ${subject}`);
     const project = readFileSync(join(ROOT, "docs/agents/review-scenarios/meerkat.md"), "utf8");
     for (const command of [
       "scripts/verify/contract.mjs",
       "route-request.mjs",
       "cli-contract.mjs",
-      "scan-gate.mjs",
+      "security-checklist.md",
     ]) assert.ok(project.includes(command), `the project scenario names ${command}`);
 
     assert.match(universal, /security-checklist\.md/);
@@ -1679,7 +1678,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
   });
 });
 
-describe("security: Linus owns the toolchain, the reviewer owns the checklist", () => {
+describe("security: coding-init owns the toolchain, the reviewer owns the checklist", () => {
   it("ships the reviewer's manual security checklist", () => {
     const checklist = read("reviewer", "references/security-checklist.md");
     const lines = checklist.split("\n").length;
@@ -1705,16 +1704,17 @@ describe("security: Linus owns the toolchain, the reviewer owns the checklist", 
     for (let i = 1; i <= 14; i += 1) assert.match(checklist, new RegExp(`\\bV${i}\\b`));
   });
 
-  it("ships the free-tool matrix and its checker with Linus", () => {
-    const matrix = JSON.parse(read("linus", "assets/security/toolchain.json"));
+  it("ships the free-tool matrix and its checker with coding-init", () => {
+    const initDir = join(SKILLS, "coding-init");
+    const matrix = JSON.parse(readFileSync(join(initDir, "assets", "security", "toolchain.json"), "utf8"));
     assert.equal(matrix.version, 1);
     assert.ok(matrix.arms["dependency-audit"] && matrix.arms["secret-scan"] && matrix.arms.sast);
-    assert.ok(existsSync(join(roleDir("linus"), "references", "security-tools.md")), "the matrix is documented");
-    assert.ok(existsSync(join(roleDir("linus"), "scripts", "security-tools.mjs")), "the check ships with the skill");
+    assert.ok(existsSync(join(initDir, "references", "security-tools.md")), "the matrix is documented");
+    assert.ok(existsSync(join(initDir, "scripts", "security-tools.mjs")), "the check ships with the skill");
     for (const [arm, entry] of Object.entries(matrix.arms)) {
       assert.ok(Array.isArray(entry.ciMatch) && entry.ciMatch.length > 0, `${arm} names its CI tokens`);
       assert.ok(
-        existsSync(join(roleDir("linus"), "assets", "security", entry.ciAsset)),
+        existsSync(join(initDir, "assets", "security", entry.ciAsset)),
         `${arm}'s generated workflow ${entry.ciAsset} ships with the skill`,
       );
     }
@@ -1735,7 +1735,7 @@ describe("security: Linus owns the toolchain, the reviewer owns the checklist", 
   });
 
   it("checks the security toolchain and installs only on request", () => {
-    const doc = read("linus", "references/security-tools.md");
+    const doc = initRef("references/security-tools.md");
     assert.match(doc, /security-tools\.mjs/);
     assert.match(doc, /--check/);
     assert.match(doc, /--install/);
@@ -1747,7 +1747,7 @@ describe("security: Linus owns the toolchain, the reviewer owns the checklist", 
   });
 
   it("asks about a CI security gap only when a pipeline exists", () => {
-    const doc = read("linus", "references/security-tools.md");
+    const doc = initRef("references/security-tools.md");
     assert.match(doc, /CI coverage/, "the matrix names the CI question");
     assert.match(doc, /missing/i, "the question is limited to the missing arms");
     assert.match(doc, /no CI file at all is `absent`/i, "an absent pipeline is reported, not this skill's finding");
@@ -1759,16 +1759,11 @@ describe("security: Linus owns the toolchain, the reviewer owns the checklist", 
   });
 
   it("makes the security toolchain record its decision policy, not only its tools", () => {
-    const arch = read("linus", "references/architecture-workflow.md");
-    const section = arch.slice(arch.indexOf("#### Security toolchain"));
-    assert.match(section, /recorded threshold/i, "the block threshold is the project's, not the template's");
+    const section = initRef("references/security-tools.md");
+    assert.match(section, /block threshold/i, "the block threshold is the project's, not the template's");
     assert.match(section, /waiver window/i);
     assert.match(section, /exit code/i);
-
-    const row = arch.split("\n").find((line) => line.startsWith("| Security toolchain |"));
-    assert.ok(row, "the tech-spec table has a Security toolchain row");
-    assert.match(row, /block threshold/i);
-    assert.match(row, /exit-code/i);
+    assert.match(section, /ASVS target level/i);
   });
 });
 

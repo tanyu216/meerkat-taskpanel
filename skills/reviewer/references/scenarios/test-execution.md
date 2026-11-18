@@ -11,11 +11,11 @@ evidence is a command's output.
 - The run happened at the delivered sha in the named environment; record the command, exit
   code, scope, date and the report or log path.
 - A regression proof is red at the parent and green at the delivery. A test that passes with the
-  change reverted proves nothing; reproduce it from the worker's before/after output, the
-  parent-sha CI run, or `git archive <parent>` into a unique temp directory.
+  change reverted proves nothing; reproduce it from the worker's before/after output or
+  `git archive <parent>` into a unique temp directory.
 - Every skip, exclusion, quarantine and retry is accounted for; a skip is not a pass.
 - The declared legs ran: the project's API and browser suites where declared. A lane that cannot
-  run one records the CI run at the sha.
+  run one records `n/a — <reason>`.
 - Flake controls are named, and a flake is not counted as green.
 - A performance claim names the number, method, sample, bound and environment; a bound without a
   measured number is a finding.

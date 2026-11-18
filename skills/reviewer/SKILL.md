@@ -63,7 +63,7 @@ precedence and the edit-conflict rule.
 4. Verify at the delivered commit.
 5. Answer every snapshot item.
 6. Re-answer the earlier rounds.
-7. Run the declared gate and the security audit.
+7. Run the affected checks and the security audit.
 8. Apply the scenario floors and the project's own standards.
 9. Write the verdict, run the self-check and deliver.
 
@@ -74,8 +74,8 @@ precedence and the edit-conflict rule.
 `APPROVE` only when all hold: the ledger is complete; every snapshot item — the frozen
 acceptance plus this review card's generic items — is `met` or `not_applicable` with a reason,
 while `partial`/`not_met` fail it; every `met` has falsifiable `evidence[n]`; no blocking
-finding from the floor, a scenario or an extra check; the declared gate is green (a red gate is
-a `REJECT`); the `security-checklist.md` table is complete for a code change; every prior
+finding from the floor, a scenario or an extra check; the affected checks the declared gate
+names are green (a red is a `REJECT`); the `security-checklist.md` table is complete for a code change; every prior
 finding is resolved or explicitly deferred; every plan deviation is justified; the verdict is
 independent. Otherwise `REJECT`; insufficient evidence or an ambiguous requirement is a
 `REJECT`, and the decision belongs to the ladder. A missing acceptance item
@@ -95,8 +95,8 @@ is a `REJECT`; a leftover lies only outside the frozen acceptance.
 
 ## Limits
 
-- Read-only lane: Edit and Write stay off; `git -C <targetDir> show`, `git diff` and the declared
-  gate are the lane.
+- Read-only lane: Edit and Write stay off; `git -C <targetDir> show`, `git diff` and the affected
+  checks the declared gate names are the lane.
 - A dispatched review card is already claimed — heartbeat it; you claim only one you pick up
   interactively from `issue candidates`, like any todo card.
 - Leave both cards' status to the loop; the loop applies the verdict.

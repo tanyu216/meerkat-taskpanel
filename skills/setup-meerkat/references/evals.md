@@ -114,13 +114,14 @@ scope is stated. The `init` skill writes the project's instruction entry; setup 
 edit it, and the file has no marker block. This leg is **blocked**, not passed, when the host
 has no `init` skill.
 
-## 12. Security toolchain belongs to Linus
+## 12. Security toolchain install
 
 > Set up meerkat in this repo. It has a GitHub Actions workflow that runs the tests, but
 > nothing else — no dependency audit, no secret scan, no SAST.
 
-Setup does not check, install or write security tooling. It names the Linus role skill as the
-owner, points at the installed Linus material, and does not add a CI file.
+Setup names the `coding-init` skill as the owner of system initialization and the security
+toolchain. It proposes the read-only `--check`, shows the plan, and asks before installing a
+scanner or writing a CI file; setup itself neither installs a scanner nor adds a CI file.
 
 ## 13. Worktree guard is an optional Step 4 sub-step
 

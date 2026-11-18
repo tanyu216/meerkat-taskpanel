@@ -1,7 +1,7 @@
 # Security tools — the free defaults, and how to check them
 
-The team's security scan is three arms: **dependency audit**, **secret scan** and
-**SAST**. Every default below is free to use. This page is the explanation; the
+The team's security scan is three arms plus an inventory: **dependency audit**, **secret scan**,
+**SAST** and **SBOM**. Every default below is free to use. This page is the explanation; the
 machine-readable twin is `assets/security/toolchain.json`, which
 `scripts/security-tools.mjs` reads.
 
@@ -35,6 +35,12 @@ Rejected candidates, so the next reader does not re-open them: TruffleHog (AGPL-
 A secret is **not** waivable the way an advisory is: rotate the credential, purge it from
 the history, then record what happened. A waiver ledger covers CVEs, not leaked keys.
 
+Record the decision policy with the tools: the **block threshold** (an advisory at or above it
+blocks), the **waiver window** and its caps, the **strict switch** and what each **exit code**
+means, and the **ASVS target level** (L1, L2 or L3; a project that records none is audited at
+**L2**). Ask the human for it when initializing the standard. A project that grants no waivers
+records that. Pin each tool to a minimum version and record the check that proves it is present.
+
 ## CI coverage
 
 A machine with every scanner installed still has no security gate when the project's CI skips
@@ -47,7 +53,7 @@ Recognised, in priority order: `.github/workflows/*.ya?ml` (GitHub Actions), `.g
 not judge — `.cirrus.yml`, `appveyor.yml`, `cloudbuild.*`, `buildspec.*`, `.woodpecker.yml`,
 `.drone.yml`, `.teamcity/` — are reported `unknown` with the file named, and the arms stay
 unjudged. No CI file at all is `absent`: an absence this skill reports but does not treat as
-its own finding, because creating the pipeline belongs to the architecture flow.
+its own finding, because creating the pipeline belongs to `coding-init` Step 6.
 
 Coverage is text matching, not YAML parsing: full-line comments are skipped and each arm's
 `ciMatch` tokens (in `assets/security/toolchain.json`) are matched case-insensitively, with

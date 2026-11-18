@@ -357,7 +357,7 @@ describe("skill frontmatter and the six-step shape", () => {
       "decision-round",
       "reviewer-catches-omission",
       "card-scope",
-      "security-toolchain-belongs-to-linus",
+      "security-toolchain-install",
       "init-writes-requirements",
       "project-review-scenarios",
     ]) {
