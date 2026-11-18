@@ -815,10 +815,14 @@ export function recoverStaleCards(stateDir, options = {}) {
  * @returns {Set<string>}
  */
 function liveOwnerDirs(stateDir, isAlive) {
+  return liveOwnerDirsFrom(readJsonFile(queuePaths(stateDir).sessions, null).value?.projects, isAlive);
+}
+
+/** The rules of `liveOwnerDirs` over an already-read session state. */
+function liveOwnerDirsFrom(projectsValue, isAlive) {
   const live = new Set();
-  const read = readJsonFile(queuePaths(stateDir).sessions, null);
   const projects =
-    read.value?.projects && typeof read.value.projects === "object" ? read.value.projects : {};
+    projectsValue && typeof projectsValue === "object" ? projectsValue : {};
   for (const [key, record] of Object.entries(projects)) {
     const pid = Number(record?.pid);
     if (!Number.isInteger(pid) || pid <= 0 || !isAlive(pid)) continue;
@@ -837,8 +841,12 @@ function liveOwnerDirs(stateDir, isAlive) {
  * @returns {object[]}
  */
 function liveLedgerRows(stateDir) {
-  const read = readJsonFile(queuePaths(stateDir).ledger, null);
-  const rows = Array.isArray(read.value?.subagents) ? read.value.subagents : [];
+  return liveLedgerRowsFrom(readJsonFile(queuePaths(stateDir).ledger, null).value);
+}
+
+/** The rules of `liveLedgerRows` over an already-read ledger state. */
+function liveLedgerRowsFrom(value) {
+  const rows = Array.isArray(value?.subagents) ? value.subagents : [];
   return rows.filter((entry) => LIVE_STATUSES.includes(String(entry?.status ?? "")));
 }
 
@@ -926,5 +934,277 @@ function recoverStaleCardsUnlocked(stateDir, options = {}) {
       .map((entry) => ({ id: String(entry.id), card: String(entry.card ?? "") })),
     reowned: reowned.cards.length,
     error: result.error ?? reowned.error,
+  };
+}
+
+/** Whether a row belongs to the director lane, which has its own clock. */
+const isQuestionRow = (row) => String(row?.queue_kind ?? "handoff") === "question";
+
+/**
+ * The dead-row judgement: a `processing` handoff row whose **process is gone**
+ * is work again, and a live process is never preempted.
+ *
+ * Pure — it takes the row, its durable session record and the two liveness
+ * facts the caller already read, and returns what to do. The executor below is
+ * the only writer, through the queue's existing mutators.
+ *
+ * The order matters:
+ *
+ *   1. only a processing handoff row is in play (the question lane has its own
+ *      clock; any other status is not in flight);
+ *   2. a blocked record is a decision for a human, not a recovery;
+ *   3. another **live** pool's claim is never taken (one writer per row);
+ *   4. a live worker pid means the turn is real: re-point the claim at this
+ *      pool, never resume it;
+ *   5. a dead worker pid, or no record at all, is the gap this scan exists for:
+ *      resume the same conversation (a crash is not an attempt) or requeue
+ *      (a delivery attempt), bounded by each counter's own cap;
+ *   6. with no record, a live owner directory and a live ledger row mean the
+ *      agent is still working: re-own it when the ledger backs the work, leave
+ *      it alone otherwise (the same rule `recoverStaleCards` applies).
+ *
+ * @param {{
+ *   row: object|null,
+ *   workerRecord?: object|null,
+ *   isAlive?: (pid: number) => boolean,
+ *   poolPid?: number,
+ *   liveOwner?: boolean,
+ *   ledgerOwns?: boolean,
+ *   maxRecoveries?: number,
+ *   maxAttempts?: number,
+ * }} [input]
+ * @returns {{action: "skip"|"reown"|"resume"|"requeue"|"park", reason: string,
+ *   code?: string, parkedBy?: "recoveries"|"attempts"}}
+ */
+export function planDeadRowRecovery(input = {}) {
+  const {
+    row,
+    workerRecord = null,
+    isAlive = () => true,
+    poolPid = process.pid,
+    liveOwner = false,
+    ledgerOwns = false,
+    maxRecoveries = DEFAULT_RECOVERY_MAX,
+    maxAttempts = DEFAULT_CARD_MAX_ATTEMPTS,
+  } = input;
+  if (row === null || typeof row !== "object") {
+    return { action: "skip", reason: "no row" };
+  }
+  if (row.status !== "processing") {
+    return { action: "skip", reason: "not a processing row" };
+  }
+  if (isQuestionRow(row)) {
+    return { action: "skip", reason: "question row — the director lane owns its clock" };
+  }
+  if (workerRecord !== null && workerRecord !== undefined && workerRecord.blocked === true) {
+    return { action: "skip", reason: "the session is blocked" };
+  }
+  const claimer = Number(row.claimedByPid);
+  if (Number.isInteger(claimer) && claimer > 0 && claimer !== poolPid && isAlive(claimer)) {
+    return { action: "skip", reason: `claimed by another live pool (pid ${claimer})` };
+  }
+  if (workerRecord !== null && workerRecord !== undefined) {
+    const recordPid = Number(workerRecord.pid);
+    if (Number.isInteger(recordPid) && recordPid > 0 && isAlive(recordPid)) {
+      return { action: "reown", reason: "the worker process is alive" };
+    }
+    if (Number(row.recoveries ?? 0) + 1 >= Number(maxRecoveries)) {
+      return {
+        action: "park",
+        reason: "worker session recovery exhausted",
+        parkedBy: "recoveries",
+        // A review gets a code of its own so the hold is legible; it is parked
+        // like a worker (ADR 0009) instead of being replayed forever.
+        code:
+          String(row.role ?? "worker") === "reviewer"
+            ? "REVIEW_SESSION_UNRESTORABLE"
+            : "WORKER_SESSION_UNRESTORABLE",
+      };
+    }
+    return { action: "resume", reason: "the worker process is gone" };
+  }
+  if (liveOwner) {
+    return ledgerOwns
+      ? { action: "reown", reason: "a live owner the ledger backs still works this row" }
+      : { action: "skip", reason: "a live owner still holds this row" };
+  }
+  if (ledgerOwns) {
+    return { action: "reown", reason: "the ledger says this work is live" };
+  }
+  if (Number(row.attempts ?? 0) + 1 >= Number(maxAttempts)) {
+    return {
+      action: "park",
+      reason: "stale claim recovery exhausted",
+      parkedBy: "attempts",
+      code: "STALE_CLAIM_EXHAUSTED",
+    };
+  }
+  return { action: "requeue", reason: "no session record and no live owner" };
+}
+
+/**
+ * Recover every dead row once: the 1 s fast path beside `recoverStaleCards`'s
+ * 2 × turn fallback and `recoverWorkerSessions`'s startup pass.
+ *
+ * One read of the queue, one of `sessions.state.json` and one of the ledger;
+ * every write goes through the existing mutators (`reownCards`, `resumeCards`,
+ * `requeueCards`), which own their counters and caps. The whole pass runs under
+ * the queue lock, so a concurrent reader sees the scan and its writes as one
+ * step — and a row the slow fallback already recovered is no longer
+ * `processing`, so the mutators leave it alone.
+ *
+ * A `park` decision is applied through the mutator that owns its counter:
+ * the mutator marks the row `failed`, this executor reports the card so the
+ * pool can hold it. No board write happens here.
+ *
+ * @param {string} stateDir
+ * @param {{
+ *   isAlive?: (pid: number) => boolean,
+ *   poolPid?: number,
+ *   now?: string,
+ *   skipIds?: string[],
+ *   skipKeys?: string[],
+ *   maxRecoveries?: number,
+ *   maxAttempts?: number,
+ * }} [options]
+ * @returns {{ok: boolean, scanned: number, reowned: number, resumed: number,
+ *   requeued: number, parked: number,
+ *   failed: {id: string, card: string, code: string, reason: string}[],
+ *   error: string|null}}
+ */
+export function recoverDeadRows(stateDir, options = {}) {
+  return locked(
+    stateDir,
+    {
+      ok: false,
+      scanned: 0,
+      reowned: 0,
+      resumed: 0,
+      requeued: 0,
+      parked: 0,
+      failed: [],
+      error: null,
+    },
+    () => recoverDeadRowsUnlocked(stateDir, options),
+  );
+}
+
+function recoverDeadRowsUnlocked(stateDir, options = {}) {
+  const isAlive = options.isAlive ?? (() => true);
+  const poolPid = Number.isInteger(options.poolPid) ? options.poolPid : process.pid;
+  const maxRecoveries = Number(options.maxRecoveries ?? DEFAULT_RECOVERY_MAX);
+  const maxAttempts = Number(options.maxAttempts ?? DEFAULT_CARD_MAX_ATTEMPTS);
+  const skipIds = new Set((options.skipIds ?? []).map(String));
+  const skipKeys = new Set((options.skipKeys ?? []).map(String));
+  const empty = {
+    ok: false,
+    scanned: 0,
+    reowned: 0,
+    resumed: 0,
+    requeued: 0,
+    parked: 0,
+    failed: [],
+    error: null,
+  };
+
+  const read = readCards(stateDir);
+  if (read.error !== null) return { ...empty, error: read.error };
+
+  // One read of each liveness input for the whole scan.
+  const sessionValue = readJsonFile(queuePaths(stateDir).sessions, null).value;
+  const workers =
+    sessionValue?.projects !== null && typeof sessionValue?.projects === "object"
+      ? sessionValue.projects
+      : {};
+  const liveDirs = liveOwnerDirsFrom(workers, isAlive);
+  const liveLedger = liveLedgerRowsFrom(readJsonFile(queuePaths(stateDir).ledger, null).value);
+
+  const reownIds = [];
+  const resumeIds = [];
+  const requeueIds = [];
+  const decisions = new Map();
+  let scanned = 0;
+  for (const row of read.value.cards) {
+    if (row.status !== "processing") continue;
+    if (skipIds.has(String(row.id))) continue;
+    const key =
+      typeof row.worker_key === "string" && row.worker_key !== "" ? row.worker_key : null;
+    if (key !== null && skipKeys.has(key)) continue;
+    if (isQuestionRow(row)) continue;
+    scanned += 1;
+    const record = key !== null && Object.hasOwn(workers, key) ? workers[key] : null;
+    // The same owner identities `recoverStaleCards` reads, from the same state.
+    const ownerIds = [row.target_dir, row.claimedBy, key]
+      .filter((id) => typeof id === "string" && id !== "")
+      .map(String);
+    const liveOwner = ownerIds.some((id) => liveDirs.has(id));
+    const ledgerOwns = liveLedger.some((ledgerRow) => ledgerOwnsRow(ledgerRow, row));
+    const decision = planDeadRowRecovery({
+      row,
+      workerRecord: record,
+      isAlive,
+      poolPid,
+      liveOwner,
+      ledgerOwns,
+      maxRecoveries,
+      maxAttempts,
+    });
+    const id = String(row.id);
+    decisions.set(id, decision);
+    if (decision.action === "reown") reownIds.push(id);
+    else if (decision.action === "resume") resumeIds.push(id);
+    else if (decision.action === "requeue") requeueIds.push(id);
+    else if (decision.action === "park") {
+      // The mutator that owns the counter is the one that marks it failed.
+      if (decision.parkedBy === "recoveries") resumeIds.push(id);
+      else requeueIds.push(id);
+    }
+  }
+  if (reownIds.length === 0 && resumeIds.length === 0 && requeueIds.length === 0) {
+    return { ...empty, ok: true, scanned };
+  }
+
+  const now = options.now ?? new Date().toISOString();
+  const reowned =
+    reownIds.length > 0
+      ? reownCards(stateDir, reownIds, { claimedByPid: poolPid, now })
+      : { ok: true, cards: [], error: null };
+  const resumed =
+    resumeIds.length > 0
+      ? resumeCards(stateDir, resumeIds, {
+          maxRecoveries,
+          error: "dead row recovered: the worker process is gone",
+        })
+      : { ok: true, resumed: 0, failed: 0, failedIds: [], error: null };
+  const requeued =
+    requeueIds.length > 0
+      ? requeueCards(stateDir, requeueIds, {
+          maxAttempts,
+          error: "dead row recovered: no live owner",
+        })
+      : { ok: true, requeued: 0, failed: 0, failedIds: [], attempts: {}, error: null };
+
+  const failedIds = new Set([...(resumed.failedIds ?? []), ...(requeued.failedIds ?? [])].map(String));
+  const failed = read.value.cards
+    .filter((row) => failedIds.has(String(row.id)))
+    .map((row) => {
+      const decision = decisions.get(String(row.id));
+      return {
+        id: String(row.id),
+        card: String(row.card ?? ""),
+        code: decision?.code ?? "DISPATCH_FAILED",
+        reason: decision?.reason ?? "recovery exhausted",
+      };
+    });
+
+  return {
+    ok: reowned.ok && resumed.ok && requeued.ok,
+    scanned,
+    reowned: reowned.cards?.length ?? 0,
+    resumed: resumed.resumed ?? 0,
+    requeued: requeued.requeued ?? 0,
+    parked: failed.length,
+    failed,
+    error: reowned.error ?? resumed.error ?? requeued.error,
   };
 }

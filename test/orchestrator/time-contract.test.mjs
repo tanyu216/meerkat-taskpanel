@@ -40,7 +40,12 @@ import {
 } from "../../src/foundation/loop-state.mjs";
 import { REQUEST_TIMEOUT_MS } from "../../src/foundation/transport/http.mjs";
 import { TIMEOUT_BACKOFF_MS } from "../../src/orchestrator/queue.mjs";
-import { CARD_HEARTBEAT_MS, POOL_HEARTBEAT_MS, POOL_STALE_MS } from "../../src/orchestrator/session.mjs";
+import {
+  CARD_HEARTBEAT_MS,
+  DEAD_ROW_SCAN_MS,
+  POOL_HEARTBEAT_MS,
+  POOL_STALE_MS,
+} from "../../src/orchestrator/session.mjs";
 
 /** The documented turn default and the bounds `src/orchestrator/options.mjs` enforces. */
 const TURN_DEFAULT_MS = 60 * 60 * 1000;
@@ -83,6 +88,15 @@ describe("scheduling/time-contract — the clocks relate", () => {
     assert.ok(POOL_STALE_MS > POOL_HEARTBEAT_MS);
     assert.equal(POOL_STALE_MS, 6 * POOL_HEARTBEAT_MS, "90s: six beats, not four");
     assert.ok(POOL_STALE_MS < TURN_MIN_MS, "a stale heartbeat is detected inside one turn");
+  });
+
+  it("a dead row is found on its own clock, far inside the pool's heartbeat", () => {
+    assert.equal(DEAD_ROW_SCAN_MS, 1000);
+    assert.ok(
+      DEAD_ROW_SCAN_MS < POOL_STALE_MS,
+      "recovery happens before the pool's own heartbeat could go stale",
+    );
+    assert.ok(DEAD_ROW_SCAN_MS < POOL_HEARTBEAT_MS, "several scans fit inside one heartbeat");
   });
 
   it("a send deadline outlasts the turn across the whole allowed range", () => {
