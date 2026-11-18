@@ -560,10 +560,10 @@ element with a zero maximum is a dividing error.
 `live_session` wire field is true draws `[data-card-live]` in the foot's right
 cluster: a 6px green dot (`[data-card-live-dot]`, the theme's `--color-success`)
 plus the word `Live` (`[data-card-live-label]`). The dot is **solid and still**
-and a **wave leaves it** — a `box-shadow` ring that grows from flush to a 4px
-spread and fades to nothing on the topbar dot's own 2s infinite rhythm
-(`td-live-ripple`) — so the 6px box never reflows the foot and the dot is the
-wave's own source (`currentColor`); `prefers-reduced-motion: reduce` states the
+and a **ring leaves it** — a bordered circle on the dot's own `::after`, scaled
+outward and faded over 1.6s (`td-live-wave`) — so the 6px box never reflows the
+foot and the dot is the ring's own source (`currentColor`); only
+`transform`/`opacity` move, and `prefers-reduced-motion: reduce` states the
 resting face. The field is
 **derived**, never stored: the card has an `agent_sessions` row with
 `status='running'` whose recorded pid is alive. A claim or a heartbeat alone is
