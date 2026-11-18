@@ -1183,8 +1183,17 @@ svg[data-token-icon][hidden] { display: none; }
    bottom-right corner) and states the fact twice: the dot and the word `Live`,
    so the marker is never colour-only. Green is the theme's own success token
    (the one the topbar's connection dot and the done stage already use) — no new
-   colour literal. No animation: a pulse on every running card is noise, and a
-   moving frame makes the screenshot parity checks non-deterministic. */
+   colour literal. The drawer head wears the same badge, right after the status
+   chip, so the running conversation is stated in the place the reader is
+   already looking.
+
+   The dot is solid and still; a wave leaves it — a ring that grows outward and
+   fades — on the topbar dot's own 2s infinite rhythm (`.td-live-dot`'s
+   `td-pulse`, a `box-shadow` spread). The ring is a shadow and nothing else
+   moves, so the 6px box keeps its seat in the foot and the head row and nothing
+   reflows at any phase. The shadow's colour is `currentColor`, so the wave can
+   never drift from the dot it leaves. A reader who asked for reduced motion
+   gets the resting face below. */
 .td-card-live {
   @apply inline-flex items-center gap-1 whitespace-nowrap;
   font-size: var(--text-11);
@@ -1196,6 +1205,23 @@ svg[data-token-icon][hidden] { display: none; }
   width: 6px;
   height: 6px;
   background: currentColor;
+  animation: td-live-ripple 2s var(--ease-brand) infinite;
+}
+@keyframes td-live-ripple {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 0%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .td-card-live-dot {
+    animation: none;
+  }
 }
 
 /* The count pill — the column header's and the sidebar's counts. daisyUI's
