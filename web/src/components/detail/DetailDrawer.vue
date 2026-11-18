@@ -1416,8 +1416,8 @@ async function submitComment() {
         <!-- TP-0260's live-session marker, in its second seat: the board card's
              foot states a running conversation, and the reader who opens that
              card reads the same fact in the head, right after the status it
-             explains. Same badge, same classes (`td-card-live` + the breathing
-             dot), same accessibility shape. Gated on the **derived**
+             explains. Same badge, same classes (`td-card-live` + the ripple on
+             its dot), same accessibility shape. Gated on the **derived**
              `live_session` field — a claim or a heartbeat is not a running
              conversation — and the field is patched into the open drawer by the
              same `session_registered` / `session_closed` refresh that moves the

@@ -1744,7 +1744,7 @@ export async function run() {
 
       /* The same marker in its drawer seat — the card's head, right after the
        * status chip. It is the board badge one click away, so it wears the same
-       * classes (and therefore the same breathing dot) and is gated on the same
+       * classes (and therefore the same ripple on its dot) and is gated on the same
        * derived field. The drawer stays open across the session close, because
        * the card refresh that clears the board badge must also patch the open
        * drawer's task: the two seats may not disagree.
@@ -1775,6 +1775,7 @@ export async function run() {
           dot: dot !== null,
           afterStatusBeforeKind: after(chip, badge) && after(badge, kind),
           animation: dot === null ? null : getComputedStyle(dot).animationName,
+          shadow: dot === null ? null : getComputedStyle(dot).boxShadow,
         };
       });
       liveSessionCheck(drawerLive.present, "TD-5's drawer carries no [data-detail-live] badge");
@@ -1788,6 +1789,12 @@ export async function run() {
       liveSessionCheck(
         typeof drawerLive.animation === "string" && drawerLive.animation !== "none",
         `the drawer badge's dot is not animated (animation-name: ${JSON.stringify(drawerLive.animation)})`,
+      );
+      // The wave is the dot's own box-shadow; `none` would mean the keyframe's
+      // colour (a `currentColor` color-mix) was rejected and the ring never drew.
+      liveSessionCheck(
+        typeof drawerLive.shadow === "string" && drawerLive.shadow !== "none",
+        `the drawer badge's dot carries no box-shadow (${JSON.stringify(drawerLive.shadow)})`,
       );
 
       const closed = await page.evaluate(async () => {
