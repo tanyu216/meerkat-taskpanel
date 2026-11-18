@@ -121,6 +121,12 @@ describe("host-cpu — createCpuSampler", () => {
     assert.equal(sampler.sample(), 5, "a fresh pair resumes the reading");
   });
 
+  it("accepts a fixed array of readings, not only a reader", () => {
+    const sampler = createCpuSampler({ cpus: [core({ user: 1, idle: 1 })], windowMs: 5000, now: () => 0 });
+    assert.equal(sampler.sample(), null);
+    assert.equal(sampler.sample(), null, "one fixed reading cannot advance the clock");
+  });
+
   it("treats an unreadable reading as unknown without losing the gate", () => {
     const readings = [[core({ user: 0, idle: 0 })], null];
     let index = 0;
@@ -148,5 +154,10 @@ describe("host-cpu — sampleCpuPctMs", () => {
   it("returns null when either end of the window is unreadable", async () => {
     const pct = await sampleCpuPctMs(200, { cpus: () => null, sleep: async () => {} });
     assert.equal(pct, null);
+  });
+
+  it("accepts a fixed array and waits with its own timer", async () => {
+    const pct = await sampleCpuPctMs(0, { cpus: [core({ user: 1, idle: 1 })] });
+    assert.equal(pct, null, "a fixed reading has no increment to measure");
   });
 });
