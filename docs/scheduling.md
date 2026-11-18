@@ -296,6 +296,7 @@ is validated at parse time (`1200 ≤ turn < 7200` seconds; the default is `3600
 | ledger live-row reap | 2 h (`LEDGER_STALE_MS`) | `src/foundation/scheduling.mjs` |
 | pool heartbeat / stale | 15 s / 90 s (6 beats) | `src/foundation/loop-state.mjs` |
 | project idle / session max age | 30 min / 24 h | `src/orchestrator/options.mjs` |
+| pool stop drain (planner + settlement chain) | 10 s (`STOP_DRAIN_MS`) | `src/foundation/loop-state.mjs`, `src/orchestrator/session.mjs` |
 
 The contract:
 
@@ -407,7 +408,11 @@ The requested E-code rides in the `question` comment and `meta.loop_hold_e_code`
 **The pool has five live verdicts.** A live pid is always `live: true`; `starting`,
 `running`, `busy` (a dispatch tick is in flight), `unresponsive` (heartbeat stale) and
 `wedged` (`starting` past the start budget, or `tickStartedAt` past `turn +
-OPENER_TIMEOUT_MS + POOL_WEDGE_MARGIN_MS`) say which kind of live it is. Only `gone` — a dead pid or a start-token
+OPENER_TIMEOUT_MS + POOL_WEDGE_MARGIN_MS`) say which kind of live it is. Since planning is
+decoupled from turns (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)),
+`tickStartedAt` is the **earlier of the current planner pass and the oldest in-flight turn**
+and is recomputed on every dispatch and release: a 1 s planner returns while its turns keep
+the marker, a later pass cannot move the marker forward, and an idle pool publishes `null`. Only `gone` — a dead pid or a start-token
 mismatch — is absent, and the heartbeat never decides it. A second pool is refused in every
 one of them, and only `wedged` is acted on by the ping clock — `starting` and `unresponsive` may
 still recover. The verdict is not yet permission to kill: the ping acts one minute later
@@ -693,11 +698,16 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   `needsReplay`, so the next dispatch replays rather than starting a silent new worker.
   `--session-max-age` on a reviewer or director lane opens a fresh conversation.
 - **Concurrency and the working tree.** Planning and claiming are sequential; the worker
-  turns then fan out, so one slow card does not serialize the others. The per-tick
-  budget is fixed before the first send, and `--project-concurrency` counts a project's
-  worktrees and all of its worker sessions as one project. Each card in a git project runs in its own
-  worktree (see "Per-card workspace isolation" below); `--workspace=shared` is the explicit
-  opt-out and logs one warning per directory when parallel cards share a git checkout.
+  turns then fan out, so one slow card does not serialize the others. Since ADR
+  [0029](adr/0029-planning-is-decoupled-from-turns.md) the planner also **returns** at that
+  point: the 1 s poll starts the sends and settles each one on a single chain as it
+  finishes, so a row enqueued during a long turn is planned on the next poll instead of
+  waiting out the wave. A card whose turn is in flight cannot be planned again (its next
+  round's row stays `pending`). The per-tick budget is still fixed before the first send,
+  and `--project-concurrency` counts a project's worktrees and all of its worker sessions
+  as one project. Each card in a git project runs in its own worktree (see "Per-card
+  workspace isolation" below); `--workspace=shared` is the explicit opt-out and logs one
+  warning per directory when parallel cards share a git checkout.
 - **One lock** — a second `taskctl pool` on the same state directory is refused
   (`session.lock`). The pool writes a heartbeat every 15 s so a pass in another
   process can tell "busy" from "gone".
@@ -862,6 +872,7 @@ Every dependency's failure is named; nothing degrades silently.
 | board unreachable | the pass logs the error and claims nothing |
 | board read outgrew the output bound | the child is killed at `CLI_MAX_OUTPUT_BYTES` (32 MiB) and the read fails with `ENOBUFS` — a failure, never a truncated board; `taskctl doctor` puts `board: read failed (ENOBUFS)` in `attention_reasons` and the code in `board.code` |
 | worker crashed | the next tick resumes the session by id, or replays a bounded transcript; three failed recoveries park the card |
+| a row is enqueued during a long turn | the planner is not blocked by the turn: the next 1 s pass dispatches it when a slot and the project cap allow, and a completed turn frees its slot as soon as it settles (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) |
 | worker session cannot be restored | row failed, claim released, card `blocked/resource` with a question — never a 30-minute re-dispatch loop |
 | handoff turn timeout | transient: its own `timeouts` counter, 2/4/8-minute backoff; after three, re-read the card and release it to `todo` with a note — never `blocked` (ADR [0016](adr/0016-turn-timeouts-are-transient.md)). The release drops the session, so the next claim is fresh (TP-0125) |
 | dispatch failed after the claim | the claim is handed back to `todo` immediately; at three consecutive failures the card is parked |
