@@ -472,7 +472,7 @@ describe("server/main — the container reconcile at startup", () => {
   });
 });
 
-describe("server/index — the dead-session reaper (ADR 0032)", () => {
+describe("server/index — the dead-session reaper (ADR 0034)", () => {
   const AGENT = { kind: "agent", id: "linus" };
 
   /** A pid no process owns: a child that has already exited and been reaped. */

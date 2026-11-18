@@ -1,4 +1,4 @@
-# 0032 — The board reaps its own dead session rows
+# 0034 — The board reaps its own dead session rows
 
 ## Context
 
@@ -50,3 +50,5 @@ display says not live" and "the reaper closes it" the same statement.
   pid-only answer, which is the behaviour before this ADR.
 - The upper bound on a dead row staying Live is 30 s grace + 15 s scan + the client's 250 ms
   debounce.
+- The read path gains one start-token lookup per `running` row (a `/proc` or `ps` read), cached
+  per pid for 5 s in `daemon-state.mjs`; the reaper's 15 s scan reuses the same cache.

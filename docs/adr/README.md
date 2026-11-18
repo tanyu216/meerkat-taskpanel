@@ -50,7 +50,9 @@ what a change must comply with.
 | [0029](0029-planning-is-decoupled-from-turns.md) | A dispatch pass plans and starts its sends, and each turn settles on one chain as it finishes; `tickStartedAt` spans the oldest in-flight turn; a card is never dispatched twice while in flight | Proposed |
 | [0030](0030-dead-rows-recover-immediately.md) | A resident pool scans for dead rows on a 1 s clock; a gone process's row returns to `pending` (resume or requeue, capped), a live process is never preempted | Proposed |
 | [0031](0031-system-initialization-belongs-to-coding-init.md) | System initialization — scaffold, documents, agent instructions, CI gates, security toolchain — lives in the command-only `coding-init` skill; Linus designs the architecture; CI is the final remote-push gate | Accepted |
-| [0032](0032-board-side-session-reaper.md) | The board reaps its own dead session rows: one shared liveness predicate (pid + start token), a 15 s reaper with a 30 s grace closing `failed` through `closeSession` | Proposed |
+| [0032](0032-project-rules-and-worktrees-belong-to-coding-init.md) | The `docs/agents/` project rules, the worktree rules and guard, and the Makefile build entry belong to `coding-init`; `setup-meerkat` keeps the machine — install, configuration and roles | Accepted |
+| [0033](0033-gate-layers-ship-with-coding-init.md) | One gate list as `make` targets; `coding-init` ships the pre-commit/pre-push/pre-tag templates and a GitLab CI template; hooks are feedback, CI is the authority | Accepted |
+| [0034](0034-board-side-session-reaper.md) | The board reaps its own dead session rows: one shared liveness predicate (pid + start token), a 15 s reaper with a 30 s grace closing `failed` through `closeSession` | Proposed |
 
 ## Writing one
 

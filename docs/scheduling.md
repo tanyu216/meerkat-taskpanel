@@ -231,7 +231,8 @@ Guards:
 - **De-dup by card.** The queue coalesces a `(card, role)` pair that is still pending or
   processing; a card offered twice in one tick is claimed once. The legacy one-shot path
   keeps the process registry (`supervisor.state.json`) for operators who still use it.
-- **Cap by count.** Poll's claim budget is `max-concurrency − queued cards` (default 16) —
+- **Cap by count.** Poll's claim budget is `max-concurrency − queued cards` (default 8;
+  `install.sh` seeds one session per vCPU, clamped 2..16, into the per-kind config) —
   a pending or processing handoff row is the whole load, because a card session holds its
   slot through its own row; no live-ledger count is subtracted. Each project directory has
   its own cap (`--project-concurrency`). Workers and reviewers draw from the same budget —
@@ -325,7 +326,7 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   construction: a board failure never fails a turn. When the writer is gone entirely,
   **the board reaps the row itself**: `taskd` runs a 15 s reaper that closes a `running`
   row older than 30 s whose pid is dead — or alive but a different process, judged by the
-  start token recorded at registration — as `failed` (ADR 0032).
+  start token recorded at registration — as `failed` (ADR 0034).
 - **Ledger** (`subagents.state.json`) — the application-level audit record; a worker turn's
   live concurrency slot is its processing queue row, so it is never counted twice.
 - **Capacity** — `--max-concurrency` bounds worker and reviewer card sessions together;
@@ -366,7 +367,7 @@ work; card dispatch is paused.
 |---|---|---|
 | a `processing` row's worker process is gone | the turn died without settling | the 1 s dead-row scan returns it to `pending` within a scan (resume spends `recoveries`, requeue spends `attempts`; a cap parks the card); a live pid is never touched |
 | a `processing` row outlives `2 × turn` | the worker vanished without settling | requeue or resume it, bounded by the attempt and recovery counters |
-| a `running` board session row with a dead pid | the turn died | the loop reconciles it at the next start, and the board's reaper closes it by 30 s + 15 s (ADR 0032); the live badge's client is a read-time derivation |
+| a `running` board session row with a dead pid | the turn died | the loop reconciles it at the next start, and the board's reaper closes it by 30 s + 15 s (ADR 0034); the live badge's client is a read-time derivation |
 | a pool tick past `sendDeadlineMs` | `wedged` | the ping kills it after the grace; the next start reattaches |
 | a turn times out | transient | bounded retry with backoff; the counter is separate from stale-claim recovery |
 | a row is enqueued during a long turn | the planner is not blocked by the turn | the next 1 s pass dispatches it when a slot and the project cap allow, and a finished turn frees its slot as soon as it settles (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) |

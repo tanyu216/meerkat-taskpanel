@@ -472,7 +472,7 @@ export const LABEL_GC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const LABEL_MAX_LEN = 64;
 
 // ---------------------------------------------------------------------------
-// Sessions — the board's own dead-row reaper (ADR 0032)
+// Sessions — the board's own dead-row reaper (ADR 0034)
 // ---------------------------------------------------------------------------
 
 /** How often `taskd` closes a `running` session row whose process is gone (15 s). */
