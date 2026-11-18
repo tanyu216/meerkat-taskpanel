@@ -54,7 +54,7 @@ decision**, never silent drift. Definitions live in `docs/architecture.md`; `doc
 carries the enforceable rules.
 
 **Essentials.** The files and contracts; the decision answers; terms checked in `GLOSSARY.md`;
-the test plan; an independent deliverable is not split by you — the card's layers are `not the layers of one change`, so ask the director.
+the test files selected and why the rest is unaffected; an independent deliverable is not split by you — the card's layers are `not the layers of one change`, so ask the director.
 
 ### 3. Implement test-first
 
@@ -82,13 +82,18 @@ of this diff.
 
 **Purpose.** Produce the evidence the delivery rests on.
 
-**Watch for.** Run every applicable suite and the mandatory gates in `self-check.md`: unit,
-integration, API and browser-based suites **100%** pass; line/branch/function coverage **≥80%**;
-mocks only at http, websocket, db, redis and comparable external boundaries; internal modules
-stay real. The security scan (dependency audit default `osv-scanner`, secret scan,
-SAST) has no unaddressed high/critical. A red gate is a blocker; a waiver is a human E4 decision.
+**Watch for.** Run the tests that cover the changed files and the downstream impact the plan
+named — the owning tests plus the reachable consumers, contracts, migrations, config and data —
+and the mandatory gates in `self-check.md`: **100%** pass; line/branch/function coverage **≥80%**
+over the changed and affected modules; mocks only at http, websocket, db, redis and comparable
+external boundaries; internal modules stay real. Widen to the whole suite when the change touches
+a shared contract, schema, migration, config key or entry point, or the affected set is not
+derivable. The security audit is the reviewer's; this card records `n/a — reviewer's audit`.
+The full suite and security scans are the remote push's final gate. A red check is a blocker; a
+waiver is a human E4 decision.
 
-**Essentials.** The commands, exit codes and coverage recorded; a red gate is not delivered.
+**Essentials.** The commands, exit codes and coverage recorded; the files selected and why each
+excluded suite is unaffected; a red check is not delivered.
 
 ### 6. Self-check
 

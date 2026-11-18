@@ -101,12 +101,13 @@ acceptance restated as evidence: which test or fixture proves each item still ho
 
 **Purpose.** Change the shape without changing what a caller can observe.
 
-**Watch for.** Move one seam and verify the full suite green before the next; a batch makes a
-regression hard to localize. Move code; keep the behaviour identical. Keep the published
+**Watch for.** Move one seam and verify the affected scope green before the next — the pinning
+tests plus the consumers and contract that reach the seam; a batch makes a regression hard to
+localize. Move code; keep the behaviour identical. Keep the published
 contract, the schema and the migrations as they are. Update `GLOSSARY.md` and an ADR inline as
 terms and durable decisions settle. A bug found on the way is a new card, not a drive-by fix; a
 behaviour change is a new card too. Delete only what the deletion test proved empty, and only
-once the suite is green without it.
+once the affected scope is green without it.
 
 **Essentials.** Each step green on its own; the before/after map; the contract, schema and
 migrations unchanged; the updated glossary/ADR.

@@ -1,8 +1,8 @@
 # The director's project rules
 
-Step 3. The `meerkat-director` skill owns the decision policy. A project has exactly one
-refinement hook: `docs/agents/decision-policy.md`, read before the default E1–E5 map is
-applied.
+Step 4's second route. The `meerkat-director` skill owns the decision policy. A project has
+exactly one refinement hook: `docs/agents/decision-policy.md`, read before the default E1–E5
+map is applied.
 
 ## The interview
 

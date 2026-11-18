@@ -25,7 +25,7 @@ what a change must comply with.
 | [0004](0004-actor-kind-system.md) | The board writes as `system`; acceptance is decided by evidence, not by actor kind | Superseded by ADR 0018 (identity half only) |
 | [0005](0005-the-loop-ships-with-the-board.md) | The loop ships in the board's package, so the board-interface gate is removed | Accepted |
 | [0006](0006-first-class-worker-sessions.md) | A worker is its own pooled session, resumed by id in the same round; replay when the native session is gone | Accepted |
-| [0007](0007-roles-are-skills-and-the-director-decides.md) | Roles are standalone skills; installation location routes the platform; `meerkat-director` decides and the control turn is gone | Accepted |
+| [0007](0007-roles-are-skills-and-the-director-decides.md) | Roles are standalone skills; installation location routes the platform; `meerkat-director` decides and the control turn is gone | Superseded by ADR 0031 (security-toolchain clause only) |
 | [0008](0008-a-worker-holds-for-the-ladder.md) | A worker holds with a bounded `issue wait`; the director settles by releasing the card; escalation parks and resumes by id | Accepted |
 | [0009](0009-a-cycle-stops-at-a-human-decision.md) | A card that keeps coming back is parked as `blocked(decision)`, never auto-cancelled; the board decides, the loop executes | Accepted |
 | [0010](0010-director-consumes-the-required-handoff.md) | An accepted card's required handoff is a director triage decision: create/seed/link the downstream cards or record that none is needed | Accepted |
@@ -49,7 +49,9 @@ what a change must comply with.
 | [0028](0028-the-role-install-record-is-a-reconciled-projection.md) | The role install record (`recorded_on`, `record.orphans`) lives in `roles.json` as a reconciled projection; disk stays the routing truth, drift is reported | Accepted |
 | [0029](0029-planning-is-decoupled-from-turns.md) | A dispatch pass plans and starts its sends, and each turn settles on one chain as it finishes; `tickStartedAt` spans the oldest in-flight turn; a card is never dispatched twice while in flight | Proposed |
 | [0030](0030-dead-rows-recover-immediately.md) | A resident pool scans for dead rows on a 1 s clock; a gone process's row returns to `pending` (resume or requeue, capped), a live process is never preempted | Proposed |
-| [0031](0031-host-cpu-pause-gate.md) | A whole-host CPU threshold (default 90%, 5 s window) pauses new card and director turns; in-flight turns, recovery and poll are never gated, and an unreadable reading opens the gate | Proposed |
+| [0031](0031-system-initialization-belongs-to-coding-init.md) | System initialization — scaffold, documents, agent instructions, CI gates, security toolchain — lives in the command-only `coding-init` skill; Linus designs the architecture; CI is the final remote-push gate | Accepted |
+| [0032](0032-project-rules-and-worktrees-belong-to-coding-init.md) | The `docs/agents/` project rules, the worktree rules and guard, and the Makefile build entry belong to `coding-init`; `setup-meerkat` keeps the machine — install, configuration and roles | Accepted |
+| [0033](0033-host-cpu-pause-gate.md) | A whole-host CPU threshold (default 90%, 5 s window) pauses new card and director turns; in-flight turns, recovery and poll are never gated, and an unreadable reading opens the gate | Proposed |
 
 ## Writing one
 

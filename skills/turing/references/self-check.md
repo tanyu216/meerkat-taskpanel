@@ -29,10 +29,10 @@ delivery and not the `## Handoff` block. Run this audit in both modes; a card-on
 
 | Gate | Threshold |
 |---|---|
-| Suites | unit, integration, API and browser: 100% pass |
-| Coverage | line, branch and function ≥80% (or the project's stricter floor) |
+| Suites | the suites covering the change and its blast radius — unit, integration, API and browser as applicable: 100% pass; widen on a shared surface or an underivable set |
+| Coverage | line, branch and function ≥80% on the affected modules (or the project's stricter floor) |
 | Mocks | only at http/websocket/db/redis and comparable external boundaries; internal modules stay real; integration runs without mocks |
-| Security scan | dependency audit (default `osv-scanner`), secret scan and SAST run, or `n/a — <reason>`; no unaddressed high/critical |
+| Security audit | the reviewer's audit; this card records `n/a — reviewer's audit` and delivers the security-relevant test evidence |
 
 Branch deltas:
 - **test-design**: `test-plan.md` has the matrix, entry/exit criteria and frontier answers;

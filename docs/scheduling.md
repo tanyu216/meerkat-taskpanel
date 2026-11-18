@@ -348,7 +348,7 @@ above `cpuPausePct`** (default **90**, `MEERKAT_TASKPANEL_CPU_PAUSE_PCT`, legal 
 claims no row and opens no new card or director session. The first pass below the threshold
 dispatches again. There is deliberately **no hysteresis band**: the window absorbs a momentary
 spike, and a band (pause at 90, resume at 85) would keep the board idle while the machine sits
-at 86–89%, which is exactly the "resume below 90" rule inverted (ADR [0031](adr/0031-host-cpu-pause-gate.md)).
+at 86–89%, which is exactly the "resume below 90" rule inverted (ADR [0033](adr/0033-host-cpu-pause-gate.md)).
 
 - **Where it binds** — after stale-claim recovery/prune and the queue read, before the first
   `ensureSession` or `claimCards` in `planCards`, and at the top of the director lane's
@@ -400,7 +400,7 @@ work; card dispatch is paused.
 | a turn times out | transient | bounded retry with backoff; the counter is separate from stale-claim recovery |
 | a row is enqueued during a long turn | the planner is not blocked by the turn | the next 1 s pass dispatches it when a slot and the project cap allow, and a finished turn frees its slot as soon as it settles (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) |
 | the board is down | writes fail | the queue row keeps the work; the next pass retries; the card is never moved to hide it |
-| whole-host CPU ≥ the pause threshold (default 90%) | the machine is saturated | no claim and no new turn; rows stay `pending` with their counters unchanged, in-flight turns finish, and the first pass below the threshold resumes (ADR [0031](adr/0031-host-cpu-pause-gate.md)) |
+| whole-host CPU ≥ the pause threshold (default 90%) | the machine is saturated | no claim and no new turn; rows stay `pending` with their counters unchanged, in-flight turns finish, and the first pass below the threshold resumes (ADR [0033](adr/0033-host-cpu-pause-gate.md)) |
 | the CPU reading is unreadable | measurement failed | the gate opens; a failed sample never stops the board |
 
 ## Module boundaries

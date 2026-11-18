@@ -1,4 +1,4 @@
-# 0031 — A whole-host CPU gate pauses new turns
+# 0033 — A whole-host CPU gate pauses new turns
 
 - **Status:** Proposed (2026-11-19) — recorded by TP-0278.
 - **Context:** The pool may hold 16 card sessions, but nothing braked it when the machine was

@@ -4,7 +4,7 @@ Read this beside `SKILL.md`. Every row gets one disposition and an anchor:
 `met` (and how you checked), `not_met`, or `n/a — <reason>`. A blank row is an omission.
 Tier 1 is answered on every code-changing card; Tiers 2 and 3 are answered for the surface
 the card changes. A documentation-only card records one `n/a — <reason>` per tier.
-The scanner supplies evidence; you classify the row.
+The change supplies the evidence; you classify the row.
 
 For a **code-changing change** the checklist is a mandatory part of the verdict: the
 verdict carries the row table, and a blank row, an unwalked tier or a missing table is a
@@ -28,8 +28,8 @@ same way. An extra security finding can block APPROVE.
 ## Tier 2 — OWASP Top 10 (2025)
 
 The 2021 edition is superseded; the official documents live at
-https://github.com/OWASP/Top10 and https://owasp.org/Top10/2025/. Record which arm answers
-each row: `sca`, `secret`, `sast`, or `manual`.
+https://github.com/OWASP/Top10 and https://owasp.org/Top10/2025/. Record the method that
+answered each row: `review`, `test`, or `manual`.
 
 | ID | The question this change raises |
 |---|---|
@@ -75,5 +75,5 @@ An unwaived high or critical, an unresolved ASVS row at the target level, or a c
 secret is a REJECT unless a human accepts the risk under E4. On a code-changing change, an
 incomplete row table is the same kind of REJECT: every applicable row carries its
 disposition and its anchor. A committed secret is rotated
-and purged rather than waivered. A `.vue` or Svelte single-file component has no SAST extractor — answer
-C2 and C4 here, by hand, and record the scanner gap as `n/a — no extractor`.
+and purged rather than waivered. A `.vue` or Svelte single-file component has no static extractor — answer
+C2 and C4 here, by hand, and record the gap as `n/a — no extractor`.
