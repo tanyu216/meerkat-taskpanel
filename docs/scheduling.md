@@ -163,7 +163,7 @@ validated at parse time (`1200 ≤ turn < 7200` seconds; default `3600`).
 | pool start budget / reattach bound | 5 min / `min(turn, 120 s)` | `loop-state.mjs`, `session.mjs` |
 | pool heartbeat / stale | 15 s / 90 s | `loop-state.mjs` |
 | project idle / session max age | 30 min / 24 h | `options.mjs` |
-| pool stop drain | 10 s (`STOP_DRAIN_MS`) | `loop-state.mjs`, `session.mjs` |
+| pool stop drain (planner + settlement chain) | 10 s (`STOP_DRAIN_MS`) | `loop-state.mjs`, `session.mjs` |
 | ledger live-row reap | 2 h (`LEDGER_STALE_MS`) | `foundation/scheduling.mjs` |
 
 The contract in words: a claim stays fresh longer than a worker is told to pulse; a turn
@@ -197,7 +197,12 @@ changing with it; it does not parse prose.
 `taskctl loop` (and `doctor`) report the pool's state from one shared verdict:
 `running`, `busy`, `starting`, `unresponsive`, `wedged`, `gone` — plus `configured-idle`,
 `partial` and `absent` for the supervisor as a whole. A live pid is never reported `absent`
-because its heartbeat is stale; a stale heartbeat only distinguishes kinds of live.
+because its heartbeat is stale; a stale heartbeat only distinguishes kinds of live. Since
+planning is decoupled from turns (ADR
+[0029](adr/0029-planning-is-decoupled-from-turns.md)), the `wedged` input `tickStartedAt` is
+the **earlier of the current planner pass and the oldest in-flight turn**, recomputed on every
+dispatch and release: a 1 s planner returns while its turns keep the marker, a later pass
+cannot move the marker forward, and an idle pool publishes `null`.
 
 ## The board's own health
 
@@ -238,7 +243,8 @@ twice. The cap is fixed **before the first send** of a tick, and the pool's plan
 the project cap across a project's worktrees. A slow card does not serialize the others:
 planning and claiming are sequential, the worker turns fan out, and (ADR 0029) the planner
 returns at the point of dispatch — the 1 s pool poll starts the sends and settles each job on
-a single chain as it finishes.
+a single chain as it finishes. A card whose turn is in flight is not planned again: its next
+round's row stays `pending` until the turn settles.
 
 ## The cost gate: a worker turn starts only on fire
 
@@ -351,6 +357,7 @@ work; card dispatch is paused.
 | a `running` board session row with a dead pid | the turn died | the loop reconciles it at the next start; the live badge's client is a read-time derivation |
 | a pool tick past `sendDeadlineMs` | `wedged` | the ping kills it after the grace; the next start reattaches |
 | a turn times out | transient | bounded retry with backoff; the counter is separate from stale-claim recovery |
+| a row is enqueued during a long turn | the planner is not blocked by the turn | the next 1 s pass dispatches it when a slot and the project cap allow, and a finished turn frees its slot as soon as it settles (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) |
 | the board is down | writes fail | the queue row keeps the work; the next pass retries; the card is never moved to hide it |
 
 ## Module boundaries
