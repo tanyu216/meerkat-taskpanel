@@ -209,6 +209,45 @@ describe("server/sse-stream — the engine's failure paths", () => {
     stream.close();
   });
 
+  it("advances a project-filtered cursor past unrelated revisions", async () => {
+    const seen = [];
+    const rows = [1, 2, 3].map((n) => ({ ...activity(n), projectId: "other" }));
+    const board = {
+      db: {},
+      repos: {
+        activities: {
+          list(filter = {}) {
+            seen.push(filter);
+            // The server-side join: only rows whose task is in the project.
+            return rows
+              .filter((row) => row.revision > (filter.afterRevision ?? -Infinity))
+              .filter((row) => filter.projectId === undefined || row.projectId === filter.projectId)
+              .slice(0, filter.limit ?? 500);
+          },
+          latestRevision(afterRevision) {
+            return rows.reduce((max, row) => (row.revision > afterRevision ? row.revision : max), null);
+          },
+        },
+      },
+    };
+
+    const res = new FakeRes();
+    const stream = openEventStream({
+      res,
+      board,
+      after: 0,
+      project: "mine",
+      pollMs: 5,
+      heartbeatMs: PARKED,
+    });
+
+    await waitFor(() => seen.length >= 2);
+    assert.deepEqual(idsOf(res), [], "no unrelated row is written");
+    assert.equal(seen[0].projectId, "mine", "the filter reaches the repository");
+    assert.equal(seen[1].afterRevision, 3, "the cursor moves past rows the filter dropped");
+    stream.close();
+  });
+
   it("closes rather than pausing when a write throws", async () => {
     const res = new FakeRes({ throwOn: (text) => text.startsWith("id: 2") });
     const stream = openEventStream({

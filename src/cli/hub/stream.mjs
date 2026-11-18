@@ -1,10 +1,12 @@
 /**
- * The hub's only board connection.
+ * One hub board connection.
  *
  * `GET /api/v1/events` is a 500 ms poll of the append-only activity table, so
- * every extra consumer is another poller. The hub owns exactly one connection
- * per board and fans its events out locally. It reconnects with the loop's
- * ladder (1 s doubling to 30 s), resuming from the last revision it saw.
+ * every extra consumer is another poller. The hub owns one unfiltered connection
+ * for everything that does not name a project, plus one filtered connection per
+ * distinct `project` (the board applies the join; TP-0257), and fans each
+ * stream's events out locally. It reconnects with the loop's ladder (1 s
+ * doubling to 30 s), resuming from the last revision it saw.
  *
  * A small ring of recent events lets a local consumer that reconnects replay the
  * gap instead of losing it. The ring is bounded; a consumer whose cursor is
@@ -38,6 +40,7 @@ function sleep(ms) {
  *   onEvent: (event: {id: number|null, data: object}) => void,
  *   onState?: (state: {state: string, error?: unknown}) => void,
  *   log?: (line: string) => void,
+ *   project?: string|null,        // the board-side project projection (TP-0257)
  *   idleMs?: number,
  *   ringSize?: number,
  *   retryMinMs?: number,
@@ -50,6 +53,7 @@ export function createBoardStream(input) {
     onEvent,
     onState = () => {},
     log = () => {},
+    project = null,
     idleMs = SSE_SUBSCRIBE_IDLE_MS,
     ringSize = HUB_RING_SIZE,
     retryMinMs = HUB_RETRY_MIN_MS,
@@ -91,7 +95,9 @@ export function createBoardStream(input) {
       controller = new AbortController();
       try {
         const stream = await client.stream("/api/v1/events", {
-          query: { after: revision },
+          // `project` is passed through untouched: the predicate is the board's
+          // join, and one board connection carries exactly one projection.
+          query: { after: revision, project },
           idleMs,
           signal: controller.signal,
         });

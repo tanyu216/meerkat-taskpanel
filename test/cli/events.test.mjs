@@ -126,6 +126,23 @@ describe("taskctl events tail", () => {
     assert.deepEqual(records.at(-1), { type: "idle", data: { idle_ms: 40 } });
   });
 
+  it("passes --project through to the board's stream, and no flag is no parameter", async () => {
+    const urls = [];
+    const { url } = await serve((req, res) => {
+      urls.push(req.url);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end();
+    });
+
+    const scoped = await invoke(["--url", url, "--project", "proj", "--idle", "200"]);
+    assert.equal(scoped.exit, 0);
+    assert.match(urls[0], /project=proj/);
+
+    const plain = await invoke(["--url", url, "--idle", "200"]);
+    assert.equal(plain.exit, 0);
+    assert.equal(urls[1].includes("project="), false);
+  });
+
   it("rejects a non-numeric or negative count as a usage error", async () => {
     const bad = await invoke(["--url", "http://127.0.0.1:1", "--after", "soon", "--json"]);
     assert.equal(bad.exit, 2);

@@ -187,7 +187,8 @@ again; a 10-minute tick that runs the passes is bounded and needs no model. On
 launchd/systemd the **event subscriber** (`taskctl subscribe`) follows the local event
 hub through `taskctl events follow` and asks for an **early tick** when a dispatch-relevant
 event arrives, so a new card or a completed dependency is seen within seconds; the hub owns
-the host's single board connection and its reconnect ladder, and the subscriber's `follow`
+the host's shared unfiltered board connection and its reconnect ladder (a follower naming a
+project gets one more stream), and the subscriber's `follow`
 child sees the same records `events tail` would. It is part of the enabled set, not a
 separate switch, and it is a **latency path only**: the tick clock remains the fallback and
 the only path for time-based work (stale claims, review aging, SLA tiers), and an event

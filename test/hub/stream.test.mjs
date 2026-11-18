@@ -1,6 +1,6 @@
 /**
- * The hub's single board stream: frame decoding, the reconnect ladder, the
- * replay ring, and a clean stop.
+ * One hub board stream (shared or project-filtered): frame decoding, the
+ * reconnect ladder, the replay ring, and a clean stop.
  *
  * The board is a fake async generator, so these legs isolate the stream's own
  * decisions from HTTP and from the server.
@@ -64,6 +64,27 @@ describe("hub board stream", () => {
 
     await stream.stop();
     assert.equal(states.includes("closed"), false); // an abort is not a board close
+  });
+
+  it("passes a project filter through to the board's query", async () => {
+    const queries = [];
+    const stream = createBoardStream({
+      client: {
+        stream: async (_path, { query, signal } = {}) => {
+          queries.push(query);
+          return held([], signal);
+        },
+      },
+      onEvent: () => {},
+      project: "proj",
+      retryMinMs: 5,
+      retryMaxMs: 10,
+    });
+
+    void stream.start();
+    await waitFor(() => queries.length >= 1);
+    assert.deepEqual(queries[0], { after: null, project: "proj" });
+    await stream.stop();
   });
 
   it("reconnects and keeps feeding both streams", async () => {

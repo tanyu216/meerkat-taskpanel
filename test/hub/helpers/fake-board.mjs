@@ -36,7 +36,8 @@ function readBody(req) {
  */
 export async function fakeBoard() {
   const cards = new Map();
-  const streams = new Set();
+  /** @type {Map<object, string|null>} response -> its `?project=` filter */
+  const streams = new Map();
   const state = { connections: 0, revision: 0 };
 
   const server = createServer((req, res) => {
@@ -71,7 +72,10 @@ export async function fakeBoard() {
         state.connections += 1;
         res.writeHead(200, { "content-type": "text/event-stream" });
         res.flushHeaders?.();
-        streams.add(res);
+        // The board's own `?project=` projection: a filtered stream receives
+        // only tasks that belong to that project (task-less rows are dropped).
+        const project = new URL(req.url, "http://board").searchParams.get("project");
+        streams.set(res, project === null || project === "" ? null : project);
         res.on("close", () => streams.delete(res));
         return;
       }
@@ -85,8 +89,8 @@ export async function fakeBoard() {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   return {
     url: `http://127.0.0.1:${server.address().port}`,
-    add(identifier, taskId, markdown, status = "todo") {
-      const card = { identifier, task_id: taskId, markdown, status };
+    add(identifier, taskId, markdown, status = "todo", project = null) {
+      const card = { identifier, task_id: taskId, markdown, status, project };
       cards.set(identifier, card);
       cards.set(taskId, card);
     },
@@ -98,8 +102,13 @@ export async function fakeBoard() {
     },
     emit(taskId, event = "comment_added", changes = { fields: ["body"] }) {
       state.revision += 1;
-      const frame = `id: ${state.revision}\ndata: ${JSON.stringify({ event, task_id: taskId, changes })}\n\n`;
-      for (const res of streams) {
+      const payload = JSON.stringify({ event, task_id: taskId, changes });
+      const frame = `id: ${state.revision}\ndata: ${payload}\n\n`;
+      const project = cards.get(taskId)?.project ?? null;
+      for (const [res, filter] of streams) {
+        // A filtered stream sees its project's tasks only; a task-less row is
+        // exactly what the server-side join drops.
+        if (filter !== null && (project === null || project !== filter)) continue;
         try {
           res.write(frame);
         } catch {
@@ -112,7 +121,7 @@ export async function fakeBoard() {
     },
     /** Drop every open SSE response, simulating a board stream restart. */
     dropStreams() {
-      for (const res of streams) {
+      for (const res of streams.keys()) {
         try {
           res.end();
         } catch {
@@ -122,7 +131,7 @@ export async function fakeBoard() {
       streams.clear();
     },
     async close() {
-      for (const res of streams) {
+      for (const res of streams.keys()) {
         try {
           res.end();
         } catch {

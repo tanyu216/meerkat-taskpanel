@@ -764,8 +764,8 @@ It also owns two clocks:
              "Continue" prompt; that turn runs the poll, patrol and workflow entries.
              With no resident pool it runs patrol + workflow one-shot and claims nothing.
 
---subscribe adds an optional event daemon beside those clocks: it holds one SSE
-connection and asks for a tick when a dispatch-relevant event arrives.
+--subscribe adds an optional event daemon beside those clocks: it follows the
+hub's shared stream and asks for a tick when a dispatch-relevant event arrives.
 The clocks stay as the fallback (and as the only path for time-based work).
 
 Options:

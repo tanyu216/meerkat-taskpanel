@@ -2,7 +2,7 @@
  * The loop's card brief watches — register with the local event hub, do not
  * write the files here.
  *
- * The hub owns the one board SSE connection and the refresh loop; a registration
+ * The hub owns the shared board SSE connection and the refresh loop; a registration
  * names each card's exact file and ends when the card reaches `done` or
  * `canceled` (the loop passes `ttl_ms: 0`). The hub writes the first snapshot
  * before it answers `registered`, so the poll pass can register **before** the

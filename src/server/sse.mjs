@@ -74,6 +74,7 @@ export function formatShutdown(reason) {
  *   res: import('node:http').ServerResponse,
  *   board: {db: object, repos: object},
  *   after?: number|null,          // replay increments newer than this revision
+ *   project?: string|null,        // only tasks of this project (§ project projection)
  *   pollMs?: number, heartbeatMs?: number, retryMs?: number, replayLimit?: number,
  *   onClose?: () => void,         // whenever the stream ends; must be idempotent
  *   onError?: (err: unknown) => void, // a read failed; the stream is closed
@@ -85,6 +86,7 @@ export function openEventStream(input) {
     res,
     board,
     after = null,
+    project = null,
     pollMs = SSE_POLL_MS,
     heartbeatMs = SSE_HEARTBEAT_MS,
     retryMs = SSE_RETRY_MS,
@@ -188,12 +190,24 @@ export function openEventStream(input) {
       for (;;) {
         if (closed || paused) break;
         const before = cursor.revision;
+        // A filtered stream reads an empty page while unrelated rows flow, so
+        // the cursor must still be able to move past them or every poll re-scans
+        // the same range. `latestRevision` is read *before* the filtered page:
+        // an empty page then proves no matching row exists at or below it, and a
+        // row committed later has a strictly greater revision.
+        const logRevision = project === null
+          ? null
+          : board.repos.activities.latestRevision(cursor.revision);
         const rows = board.repos.activities.list({
+          ...(project === null ? {} : { projectId: project }),
           afterRevision: cursor.revision,
           limit: replayLimit,
           order: "revision",
         });
-        if (rows.length === 0) break;
+        if (rows.length === 0) {
+          if (logRevision !== null && logRevision > cursor.revision) cursor.revision = logRevision;
+          break;
+        }
 
         for (const activity of rows) {
           if (closed) break;

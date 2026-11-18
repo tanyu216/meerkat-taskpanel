@@ -162,8 +162,8 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 |---|---|
 | `events hub` | See [cli/core.md](cli/core.md). |
 | `events hub --stop` | See [cli/core.md](cli/core.md). |
-| `events follow [--after <rev>] [--idle <ms>] [--hold <ms>] [--event <name>[:<path>=<value>]]…` | See [cli/core.md](cli/core.md). |
-| `events tail [--after <rev>] [--idle <ms>]` | See [cli/core.md](cli/core.md). |
+| `events follow [--after <rev>] [--project <id>] [--idle <ms>] [--hold <ms>] [--event <name>[:<path>=<value>]]…` | See [cli/core.md](cli/core.md). |
+| `events tail [--after <rev>] [--project <id>] [--idle <ms>]` | See [cli/core.md](cli/core.md). |
 ### Runtime commands (no group)
 
 The loop's verbs are top-level commands: `loop` is one of them, not their parent.

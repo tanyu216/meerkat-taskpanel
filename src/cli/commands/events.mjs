@@ -13,7 +13,7 @@
  * `EVENT_STREAM_LINE`, so the producer and the consumer cannot drift.
  *
  * Consumers: the supervisor's event subscriber (`--subscribe`) spawns
- * `events follow`, which consumes the hub's one board connection; `events tail`
+ * `events follow`, which consumes the hub's shared board stream; `events tail`
  * remains the direct diagnostic stream.
  */
 
@@ -46,14 +46,33 @@ function nonNegativeInteger(flags, key, flag) {
 }
 
 /**
+ * `--project <id>` is the board-side project projection (TP-0257): the server
+ * joins the activity log to the task row, so the CLI never reads the board per
+ * event. Absent or blank means "every project", the behaviour before the flag;
+ * an unknown id is a valid filter that matches nothing, exactly like
+ * `issue list --project`. There is deliberately no second project registry.
+ *
+ * @param {object} flags
+ * @returns {string|undefined}
+ */
+function projectFilter(flags) {
+  const value = flags.project;
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") {
+    throw usageError(`--project expects a project id (got ${JSON.stringify(value)})`);
+  }
+  return value.trim() === "" ? undefined : value;
+}
+
+/**
  * `--event <name>[:<path>=<value>]` — a client-side filter over the records the
  * hub forwards. No `--event` means every record is emitted, exactly as before;
  * repeated flags OR together, and each one is a name AND an optional predicate
  * read under the record's `data`.
  *
- * The filter lives here rather than in the hub protocol on purpose: the hub
- * serves one board connection to every consumer, and the loop's subscriber must
- * keep seeing the whole stream.
+ * The filter lives here rather than in the hub protocol on purpose: `--project`
+ * is the hub's only predicate (one board stream per projection), while the loop's
+ * subscriber shares the unfiltered stream and must keep seeing the whole of it.
  *
  * @param {string|string[]|undefined} raw
  * @returns {{name: string, path: string[]|null, value: string|null}[]}
@@ -179,7 +198,7 @@ export const COMMANDS = [
   {
     name: "tail",
     summary: "Stream board activities as newline-delimited JSON until the stream ends.",
-    usage: "events tail [--after <rev>] [--idle <ms>]",
+    usage: "events tail [--after <rev>] [--project <id>] [--idle <ms>]",
     positionals: [],
     flags: [
       {
@@ -188,6 +207,13 @@ export const COMMANDS = [
         as: "number",
         value: "<rev>",
         summary: "Replay activities newer than this board revision, then stream.",
+      },
+      {
+        flag: "project",
+        key: "project",
+        as: "string",
+        value: "<id>",
+        summary: "Only this project's tasks (server-side join); absent means every project.",
       },
       {
         flag: "idle",
@@ -199,12 +225,13 @@ export const COMMANDS = [
     ],
     async run(ctx) {
       const after = nonNegativeInteger(ctx.flags, "after", "after");
+      const project = projectFilter(ctx.flags);
       const idleMs = nonNegativeInteger(ctx.flags, "idle", "idle") ?? SSE_SUBSCRIBE_IDLE_MS;
 
       // A first-request failure throws here, before any line is written, so the
       // dispatcher still renders the normal error envelope.
       const stream = await ctx.client.stream("/api/v1/events", {
-        query: { after },
+        query: { after, project },
         idleMs,
       });
 
@@ -244,7 +271,7 @@ export const COMMANDS = [
   },
   {
     name: "hub",
-    summary: "Run the local event hub: one board connection for every local consumer.",
+    summary: "Run the local event hub: one shared board stream, plus one per --project.",
     usage: "events hub [--stop]",
     positionals: [],
     flags: [
@@ -274,8 +301,8 @@ export const COMMANDS = [
   },
   {
     name: "follow",
-    summary: "Follow the local event hub (NDJSON; one board connection per host).",
-    usage: "events follow [--after <rev>] [--idle <ms>] [--hold <ms>] [--event <name>[:<path>=<value>]]…",
+    summary: "Follow the local event hub (NDJSON; the hub owns the board connection).",
+    usage: "events follow [--after <rev>] [--project <id>] [--idle <ms>] [--hold <ms>] [--event <name>[:<path>=<value>]]…",
     positionals: [],
     flags: [
       {
@@ -284,6 +311,13 @@ export const COMMANDS = [
         as: "number",
         value: "<rev>",
         summary: "Replay activities newer than this board revision when the hub still retains them, then stream.",
+      },
+      {
+        flag: "project",
+        key: "project",
+        as: "string",
+        value: "<id>",
+        summary: "Only this project's tasks (the hub passes it to the board's server-side join); absent means every project.",
       },
       {
         flag: "idle",
@@ -310,6 +344,7 @@ export const COMMANDS = [
     ],
     async run(ctx) {
       const after = nonNegativeInteger(ctx.flags, "after", "after");
+      const project = projectFilter(ctx.flags);
       const idleMs = nonNegativeInteger(ctx.flags, "idle", "idle") ?? SSE_SUBSCRIBE_IDLE_MS;
       const holdMs = nonNegativeInteger(ctx.flags, "hold", "hold") ?? 0;
       const eventFilters = parseEventFilters(ctx.flags.events);
@@ -354,6 +389,9 @@ export const COMMANDS = [
           op: "follow",
           after,
           idle_ms: idleMs,
+          // The hub forwards this verbatim to the board; the filter itself is
+          // the server's join, so no record here costs a board read.
+          project,
         }, { idleMs, signal: controller?.signal ?? null })) {
           if (record?.type === "heartbeat") continue;
           if (record?.type === EVENT_STREAM_LINE.OPEN) {

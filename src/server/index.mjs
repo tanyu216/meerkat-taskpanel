@@ -147,7 +147,9 @@ export const OUT_OF_ROUTER_ENDPOINTS = Object.freeze([
   { method: "GET", path: "/meta", request: { query: null, body: null } },
   // `?after=<revision>` replays from a revision; the header `Last-Event-ID` is the
   // same request fact (see `sse.mjs`), so it is named in prose, not in the schema.
-  { method: "GET", path: "/api/v1/events", request: { query: shape({ after: str() }), body: null } },
+  // `?project=<id>` is the optional project projection: the log is joined to the
+  // task row here, so a consumer watching one project reads no task per event.
+  { method: "GET", path: "/api/v1/events", request: { query: shape({ after: str(), project: str() }), body: null } },
   // Bytes in, bytes out: the content endpoints take no JSON request at all, which
   // is exactly what a `null` schema says.
   { method: "GET", path: "/api/v1/attachments/:id/content", request: { query: null, body: null } },
@@ -532,12 +534,18 @@ export async function createTaskd(options = {}) {
     // it never returns a value for the envelope to wrap.
     if (pathname === "/api/v1/events" && req.method === "GET") {
       const after = revisionFromRequest(url, req);
+      // An empty `?project=` is "no filter", matching the activity route's
+      // empty `?task_id=`. An unknown project is a valid filter that matches
+      // nothing — no project-name registry is consulted here either.
+      const rawProject = url.searchParams.get("project");
+      const project = rawProject === null || rawProject.trim() === "" ? null : rawProject;
       const openedAt = Date.now();
       let closeLogged = false;
       const stream = openEventStream({
         res,
         board,
         after,
+        project,
         pollMs: events.pollMs,
         heartbeatMs: events.heartbeatMs,
         // Registered so `close()` can end it deliberately; forgotten by the
@@ -556,6 +564,7 @@ export async function createTaskd(options = {}) {
               request_id: requestId,
               duration_ms: Date.now() - openedAt,
               after,
+              project,
             });
           }
         },
@@ -578,6 +587,7 @@ export async function createTaskd(options = {}) {
           event: "sse_stream_opened",
           request_id: requestId,
           after,
+          project,
           poll_ms: events.pollMs,
           heartbeat_ms: events.heartbeatMs,
         });

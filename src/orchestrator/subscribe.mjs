@@ -4,7 +4,7 @@
  *
  * Spawns `taskctl events follow` — the local event hub's client — and asks for
  * a `continue` turn when a dispatch-relevant event arrives. The hub owns the
- * host's one board connection; the loop still never speaks HTTP itself, because
+ * host's shared board connection; the loop still never speaks HTTP itself, because
  * board discovery, the token and the stream all live behind `taskctl`, and this
  * file only decides when to reconnect and when to wake the agent.
  *
@@ -354,8 +354,8 @@ function sleep(ms, signal) {
 /**
  * The CLI invocation for one follow attempt.
  *
- * `events follow` consumes the local event hub, which owns the single board
- * connection. `events tail` would open a second SSE stream on the board — the
+ * `events follow` consumes the local event hub, which owns the shared unfiltered
+ * board connection. `events tail` would open a second SSE stream on the board — the
  * duplication the hub exists to remove.
  *
  * @param {{idleMs: number, after?: number|null}} input
@@ -464,8 +464,8 @@ export async function runSubscribe(opts, env = process.env, deps = {}) {
   flushState(true);
 
   // One connection attempt = one `taskctl events follow` child. It talks to the
-  // local event hub, which owns the single board SSE connection (and its
-  // reconnect ladder) for every consumer on this host. Board discovery, the
+  // local event hub, which owns the shared unfiltered board SSE connection (and
+  // its reconnect ladder) for every unfiltered consumer on this host. Board discovery, the
   // token and `.env` still belong to the CLI; the loop keeps only its own
   // reconnect ladder for the local stream and the dispatch decision.
   const streamEvents =
