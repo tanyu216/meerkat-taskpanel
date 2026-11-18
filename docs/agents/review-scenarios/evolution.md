@@ -4,8 +4,8 @@
 
 This is this project's scenario under `docs/agents/review-scenarios/`. It adds to the
 reviewer's built-in floors and its evolution synthesis refinement; it never weakens them. New
-or changed scenario files are written through the installed `setup-meerkat` skill's Step 4,
-never by a role or a card by hand.
+or changed scenario files are written through the installed `coding-init` skill's
+project-rules step, never by a role or a card by hand.
 
 ## Checks
 
