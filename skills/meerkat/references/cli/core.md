@@ -52,11 +52,11 @@ not a failure; `note` says why (no pointer, or a stale pid).
 
 | Command | Purpose |
 |---|---|
-| `project create [--id <id>] [--prefix <p>] --name <n> [--meta k=v]… [--label <l>]… [--readme <text>]` | Create a project. `--prefix` (1-4 characters of A-Z and 0-9, normalized) is the prefix its cards are numbered with (`tp` → `TP-0001`); it beats `--id` and is enough on its own — the server then mints the project id. Without `--prefix` the id supplies the prefix (`demo` → `DEMO-0001`). `--prefix` is `meta.prefix`; passing both with different values is a usage error. A project carries no acceptance default and no reviewer: the review card's assignee selects the role. |
-| `project ensure <id> [--name <n>] [--prefix <p>] [--meta k=v]… [--label <l>]… [--readme <text>]` | Create the project if its id is absent; if it exists, return it **untouched** (`created:false`). `--name` is needed only on creation. `--prefix` (1-4 characters of A-Z and 0-9) is the new project's card prefix and beats the id-derived one; it is ignored for an existing project. This is the idempotent form of `project create`; it never updates an existing row. |
-| `project update <id> [--name] [--meta k=v]… [--label]… [--readme]` | Update it. `--meta` **merges**; acceptance and reviewer are not project fields. |
-| `project list [--include-archived]` | List projects. |
-| `project dir <id> [--require-dir]` | Print the local directory work happens in, resolved from the config-root `projects.json`: the entry's `local_path`, else `run_dir`. An entry naming no directory succeeds and says so. Exits non-zero only when no entry is registered, or the path is relative, missing, not a directory, or blank. `--require-dir` is the wake shape: resolve from the map only (no board check) and exit **3** when the map names no usable directory — a wake has to start somewhere. |
+| `project create …` | Create a project. `--prefix` (1-4 characters of A-Z and 0-9, normalized) is the prefix its cards are numbered with (`tp` → `TP-0001`); it beats `--id` and is enough on its own — the server then mints the project id. Without `--prefix` the id supplies the prefix (`demo` → `DEMO-0001`). `--prefix` is `meta.prefix`; passing both with different values is a usage error. A project carries no acceptance default and no reviewer: the review card's assignee selects the role. |
+| `project ensure …` | Create the project if its id is absent; if it exists, return it **untouched** (`created:false`). `--name` is needed only on creation. `--prefix` (1-4 characters of A-Z and 0-9) is the new project's card prefix and beats the id-derived one; it is ignored for an existing project. This is the idempotent form of `project create`; it never updates an existing row. |
+| `project update …` | Update it. `--meta` **merges**; acceptance and reviewer are not project fields. |
+| `project list …` | List projects. |
+| `project dir …` | Print the local directory work happens in, resolved from the config-root `projects.json`: the entry's `local_path`, else `run_dir`. An entry naming no directory succeeds and says so. Exits non-zero only when no entry is registered, or the path is relative, missing, not a directory, or blank. `--require-dir` is the wake shape: resolve from the map only (no board check) and exit **3** when the map names no usable directory — a wake has to start somewhere. |
 | `project map list` / `show <id>` / `set <id> [--local-path <dir> \| --run-dir <dir> \| --no-dir] [--base-ref <ref> \| --no-base-ref] [--merge-ref <ref> \| --no-merge-ref]` / `remove <id>` | Read and edit the machine-local map at the config root. `set` takes at most one of `--local-path` (`<dir>`), `--run-dir` (`<dir>`) and `--no-dir`; the directory must be absolute, existing and a directory. It may also set the loop-only rules in the same write: `--base-ref` must resolve as a commit-ish, `--merge-ref` must be a **local branch** (the loop lands onto it); both are probed in the registered directory and fail with `PROJECT_REF_UNRESOLVED` when they do not resolve. A `merge_ref` that is not the checked-out branch is written without a warning: the default `integration` landing advances the branch by ref and never needs the checkout on it. `--no-base-ref` / `--no-merge-ref` clear one rule; `--no-dir` is refused while a rule is declared. Local only: no identity, no token, no board. A missing map is an empty map for `list`; `show`/`remove` on an absent entry are `PROJECT_DIR_UNMAPPED`. |
 | `project readme <id>` / `project readme <id> --set <text>` / `--file <path\|->` | Print or set the readme. |
 
@@ -68,10 +68,10 @@ validates it and stops to ask rather than guessing; `project map` is the only wr
 
 | Command | Purpose |
 |---|---|
-| `session set <ref> --seg <seg> --owner-kind <name> [--owner] [--phase] [--pid] [--goal <text>] [--meta k=v]… [--session <id>]` | Register a session (the id is derived from `task, owner, seg`, so a resume keeps it). `--owner-kind` is the owner's platform kind (e.g. `claude`, `codex`); `--goal` is one sentence saying what this session is for. Omit `--goal` on a re-registration to keep the recorded sentence. `--meta` is opaque host metadata (harness, thread id, log path, …); a re-registration **merges** the supplied keys into the recorded object. |
-| `session id <ref> --seg <seg> [--owner <name>] [--session <task-id>]` | Print the deterministic session id **without registering a session**. It is the value `session set` would write for the same `(task, owner, seg)`, so it can be handed to an agent before it starts. `--owner` defaults to the caller's actor id, exactly as `session set` does; `--session` replaces the task fed to the derivation. It always derives — a global `--session-id` is ignored. Read-only: no session row and no card change; it still resolves the ref through the board, so `ensureBoard` may start `taskd` (use the script below, or `TASKD_NO_AUTOSTART=1`, for a strict offline read). |
-| `session close <ref> [<session-id>] [--seg <seg>] [--owner <name>] [--failed]` | Close it by row id, or by the natural key `(task, seg, owner)` with `--seg` (owner defaults to the acting actor). Exactly one identity is required. |
-| `session list [<ref>] [--owner <name>] [--owner-kind <kind>] [--status running\|closed\|failed] [--limit <n>]` | With a ref: a card's sessions (oldest first), including each `goal` and `meta`. Without a ref: the board-wide read, newest first, bounded by `--limit` (default 200); it requires at least one of `--owner` / `--owner-kind` / `--status`, and refuses an unbounded scan. |
+| `session set …` | Register a session (the id is derived from `task, owner, seg`, so a resume keeps it). `--owner-kind` is the owner's platform kind (e.g. `claude`, `codex`); `--goal` is one sentence saying what this session is for. Omit `--goal` on a re-registration to keep the recorded sentence. `--meta` is opaque host metadata (harness, thread id, log path, …); a re-registration **merges** the supplied keys into the recorded object. |
+| `session id …` | Print the deterministic session id **without registering a session**. It is the value `session set` would write for the same `(task, owner, seg)`, so it can be handed to an agent before it starts. `--owner` defaults to the caller's actor id, exactly as `session set` does; `--session` replaces the task fed to the derivation. It always derives — a global `--session-id` is ignored. Read-only: no session row and no card change; it still resolves the ref through the board, so `ensureBoard` may start `taskd` (use the script below, or `TASKD_NO_AUTOSTART=1`, for a strict offline read). |
+| `session close …` | Close it by row id, or by the natural key `(task, seg, owner)` with `--seg` (owner defaults to the acting actor). Exactly one identity is required. |
+| `session list …` | With a ref: a card's sessions (oldest first), including each `goal` and `meta`. Without a ref: the board-wide read, newest first, bounded by `--limit` (default 200); it requires at least one of `--owner` / `--owner-kind` / `--status`, and refuses an unbounded scan. |
 
 For a derivation that never touches the board, the skill ships
 [`scripts/session-id.mjs`](../../scripts/session-id.mjs):
@@ -85,7 +85,7 @@ an id `session set` will not match.
 
 | Command | Purpose |
 |---|---|
-| `token rotate [--show]` | Rotate the access token. **Loopback only** (403 `loopback_only` otherwise). |
+| `token rotate …` | Rotate the access token. **Loopback only** (403 `loopback_only` otherwise). |
 
 Prints `td_****` and the token file; `--show` prints the value and says what it just did.
 
@@ -97,8 +97,8 @@ it moves no card.
 
 | Command | Purpose |
 |---|---|
-| `sla list [--period <sec>] [--leader <id>] [--trail-limit <n>]` | Every open SLA row on the board. |
-| `sla get <id\|identifier> [--period <sec>] [--leader <id>]` | One card's rows — the pre-emit re-read before a notification. |
+| `sla list …` | Every open SLA row on the board. |
+| `sla get …` | One card's rows — the pre-emit re-read before a notification. |
 
 `--period` sets the mechanism's measurement period for this call (`warn = L − P`); it
 defaults to the board's `TASKD_SLA_PERIOD_SECONDS` (300). `--leader` names the actor id
@@ -113,9 +113,9 @@ Read-only; it moves no card.
 | Command | Purpose |
 |---|---|
 | `events hub` | Run the local event hub: one shared board SSE stream, plus one per `--project`. |
-| `events hub --stop` | Stop the running local event hub for this board and exit. |
-| `events follow [--after <rev>] [--project <id>] [--idle <ms>] [--hold <ms>] [--event <name>[:<path>=<value>]]…` | Follow the hub as **newline-delimited JSON**; the same line types as `events tail`. |
-| `events tail [--after <rev>] [--project <id>] [--idle <ms>]` | Direct board SSE (diagnostic/fallback), the same NDJSON shape. |
+| `events hub …` | Stop the running local event hub for this board and exit. |
+| `events follow …` | Follow the hub as **newline-delimited JSON**; the same line types as `events tail`. |
+| `events tail …` | Direct board SSE (diagnostic/fallback), the same NDJSON shape. |
 
 `events hub` is normally started on demand by `export watch` or `events follow`; running it
 in the foreground is for a service manager or a debugging session. The hub is **per user and

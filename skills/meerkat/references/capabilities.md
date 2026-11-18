@@ -121,7 +121,7 @@ cannot see the other agent kind's file.
 
 | Invocation | Keys read | Consumer |
 |---|---|---|
-| `issue reconcile --workflow [--dry-run] [--assignee <a>] [--review-aging-ms <n>] [--max-actions <n>]` | `data.scanned`; `data.workflow.actions[]`, `.alerts[]`, `.changes[]`, `.summary` | the workflow pass |
+| `issue reconcile --workflow` (flags: `cli.md`) | `data.scanned`; `data.workflow.actions[]`, `.alerts[]`, `.changes[]`, `.summary` | the workflow pass |
 
 The plan is snake_case (`workflowToWire`). Action `type`s the loop executes:
 

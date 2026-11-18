@@ -5,11 +5,11 @@ other scenario pages. When the card is already a leaf child, use `execute.md`.
 
 ## When this applies
 
-An epic exists only where someone named one. Splitting is a scope decision: it belongs to the
-`meerkat-director` (an out-of-scope expansion to the human, `E1`), so a worker that finds
-several deliverables writes an agent `question` comment describing the pieces, keeps the card
-`in_progress`, and **holds** with `issue wait`. A title and description naming the **sum** of
-the work is the container; naming **one deliverable** makes it a child.
+An epic exists only where someone named one. Splitting is the `meerkat-director`'s scope
+decision (out of scope: the human, `E1`): a worker that finds several deliverables writes an
+agent `question` describing the pieces, keeps the card `in_progress`, and **holds** with
+`issue wait`. A title naming the **sum** of the work is the container; one naming **one
+deliverable** makes it a child.
 
 When the split is yours to make, read the project's epic sizing guidance at
 `<project-dir>/docs/agents/create-card.md` when it exists; absent, use the questions below.
@@ -63,18 +63,18 @@ taskctl relation add <dev> --type blocks --target <test-execution>
 taskctl relation add <test-design> --type blocks --target <test-execution>
 ```
 
-**The precondition is what makes the split legal.** Parallel means scheduled together, never
-stacked on each other's branches, and `test-design` must land green with `dev` absent — its
-deliverable is independent of the feature (a test inventory, an acceptance-to-test trace, fixtures,
-or cases against an interface that is already merged). If it would author executable tests that
-import the new module, it is not a sibling: fold that work into `dev`, or let `test-execution`
-author and run the tests after `dev` lands. Check by running the suite on the `test-design`
-branch before merging it.
+**The precondition makes the split legal.** Parallel means scheduled together, never stacked
+on each other's branches: `test-design` must land green with `dev` absent — its deliverable is
+independent of the feature (a test inventory, an acceptance-to-test trace, fixtures, or cases
+against an already-merged interface). If it would author executable tests importing the new
+module, it is not a sibling: fold that work into `dev`, or let `test-execution` author and run
+the tests after `dev` lands. Check by running the suite on the `test-design` branch before
+merging it.
 
-`test-execution` lands only after both are on the base branch, so its branch carries no unmerged
-sibling commit. One more trap: `issue candidates` withholds a card whose `blocks` predecessor is
-not `done`, and a `canceled` predecessor withholds it too — canceling `test-design` does not
-unblock `test-execution`.
+`test-execution` lands only after both are on the base branch, so its branch carries no
+unmerged sibling commit. One trap: `issue candidates` withholds a card whose `blocks`
+predecessor is not `done` (a `canceled` one too) — canceling `test-design` does not unblock
+`test-execution`.
 
 ### Pattern 2: expand, migrate, contract
 
@@ -99,10 +99,10 @@ merged. The failure mode is splitting by layer, which produces children that can
 ## Instantiate the project's epic graph
 
 A project may carry `docs/agents/epic-graphs.md`: the named stages, roles, modes and
-dependencies its multi-role epics use. This skill defines the format and the mechanics; the
-graph's *content* belongs to the project. No graph is built in here.
+dependencies its multi-role epics use. The skill defines the format and mechanics; the graph's
+*content* belongs to the project, and no graph is built in here.
 
-**Pre-flight — write nothing yet.** Resolve the project directory with
+**Pre-flight.** Resolve the project directory with
 `taskctl project dir <p> --json` and read `<dir>/docs/agents/epic-graphs.md`.
 
 - File missing: **stop**. Say the project has no epic graph, that it is the only source for
@@ -133,8 +133,8 @@ taskctl --as-human issue create --project <p> --title "<title>" --kind epic \
 `<epic-mode>` is the graph's `Epic mode`; `<slug>` defaults to the title's kebab-case; the
 same title returns the same epic.
 
-**Create the children in topological order, in `backlog`.** A `backlog` card is never
-claimable; a dispatcher or human releases it.
+**Create the children in topological order, in `backlog`** — never claimable until a
+dispatcher or human releases it.
 
 ```bash
 taskctl --as-human issue create --project <p> --title "<stage title>" \
@@ -166,23 +166,22 @@ taskctl --as-human issue move <child-identifier> todo
 
 **Read back the whole graph.** `taskctl issue get <epic-identifier> --include relations --json`
 and `taskctl issue list --parent <epic-identifier> --json`. Check: the child count equals the
-stage count; every child's parent is the epic; `blocked_by` equals the graph's `depends_on`;
-role, mode and frozen acceptance match; the epic's `acceptance_mode` equals the graph's
-`Epic mode`. Report and stop on any mismatch — never "create one more" to patch it.
+stage count; every child's parent is the epic; `blocked_by` equals `depends_on`; role, mode and
+frozen acceptance match; the epic's `acceptance_mode` equals the graph's `Epic mode`. Report
+and stop on any mismatch — never "create one more" to patch it.
 
-**Deleting a stage.** Remove every `blocks` edge that names it **before**
-`taskctl issue move <child-identifier> canceled`: a canceled predecessor withholds its
-dependents forever.
+**Deleting a stage.** Remove every `blocks` edge naming it **before** `issue move
+<child-identifier> canceled`: a canceled predecessor withholds its dependents forever.
 
 Hand back one map: the epic identifier, the stage → identifier table, the cards claimable now,
-and each gate's closer. Normal flow then needs no director: a predecessor's `done` puts its
-dependents in the owning role's `issue candidates`.
+and each gate's closer. After that, a predecessor's `done` puts its dependents in the owning
+role's `issue candidates`.
 
 ## Promote before delivery
 
-Promote before the card delivers its current-round report. The rollup collects the
-**children's** delivery reports, not the container's own history, so promoting a card that
-already delivered strands every child attached after it; start a *new* container instead.
+Promote before the card delivers its current-round report: the rollup collects the
+**children's** reports, not the container's history, so promoting after delivery strands every
+later child — start a *new* container instead.
 
 ```bash
 taskctl issue update <ref> --kind epic       # the card keeps its status
@@ -194,11 +193,9 @@ taskctl relation add <ref> --type parent --target <child>     # <ref> is the par
 ## The rollup
 
 An epic's acceptance is its children; its delivery is a rollup of their reports. The board
-starts the container when a child enters work and closes it to `in_review` (never `done`)
-when the tree is finished — but a `backlog` or `awaiting` epic does not auto-start, and an
-`in_review` epic that gains a child must move back to `in_progress` to roll up again. An
-all-canceled tree is not a delivery — cancel the container instead. Attempt the close; the
-refusal names anything still open.
+starts the container when a child enters work and closes it to `in_review` (never `done`) when
+the tree is finished; an all-canceled tree is not a delivery — cancel the container instead.
+Attempt the close; the refusal names anything still open.
 
 Three rules that fail **silently**:
 
@@ -211,5 +208,5 @@ Three rules that fail **silently**:
 Claim exactly **one** leaf child; the container holds no work of its own.
 
 <!-- read-next:begin -->
-- [`../lifecycle/containers.md#6-containers-epic`](../lifecycle/containers.md#6-containers-epic)
+- [`../lifecycle/containers.md#6-containers`](../lifecycle/containers.md#6-containers)
 <!-- read-next:end -->

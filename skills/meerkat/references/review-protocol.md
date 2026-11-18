@@ -120,7 +120,7 @@ current-round rollup (`is_rollup = 1`) to still match its children; a missing ro
 `rollup_unverified`, a stale one is `rollup_stale` (both are log-only alerts — the loop plans
 no approval). The repair is a rework of the epic, which starts a new round and a fresh
 rollup. The rollup's own shape is in
-[`lifecycle/containers.md` §6](lifecycle/containers.md#6-containers-epic).
+[`lifecycle/containers.md` §6](lifecycle/containers.md#6-containers).
 
 For an **evolution**, the review is a **synthesis review**, not a re-review of its children's
 diffs: read each current child's report and verdict and the rollup, then judge the frozen

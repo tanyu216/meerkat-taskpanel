@@ -64,8 +64,14 @@ the test plan; an independent deliverable is not split by you — the card's lay
 before the fix. Keep the change scoped: no speculative abstraction, dependency without a
 decision, or drive-by rename.
 
+**Inner micro-iteration.** Inside one turn, loop edit → run → (metric, when the project has
+one) → edit as often as the work needs. The turn timeout is the bound, and a timeout is the
+outer loop's checkpoint, not a new card round; the per-card rework cap does not count these
+iterations. The delivery report records the iteration count and the final metric, when one
+exists.
+
 **Essentials.** The red → green → refactor cycle; a test that fails without the change; the
-scoped diff.
+scoped diff; the iteration count and final metric in the report.
 
 ### 4. Review your change
 

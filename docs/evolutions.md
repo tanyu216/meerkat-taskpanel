@@ -1,8 +1,9 @@
 # Evolutions: a container that iterates on a goal
 
-**Status**: proposed design — not implemented. The decision is
-[ADR 0027](adr/0027-evolution-is-a-card-kind.md); the code, contract and UI land in the P1–P7
-cards. Until then this page describes intended behaviour, never current behaviour.
+**Status**: implemented. The fourth kind, the evaluation gate, replan, the budgets and the web
+view ship in the engine, CLI, contract and board; the decision is
+[ADR 0027](adr/0027-evolution-is-a-card-kind.md) (whose own status stays *Proposed* until a
+person accepts it). This page describes current behaviour.
 
 An **evolution** is a fourth card kind (`kind='evolution'`): a non-claimable container that
 carries an aim, a frozen criterion list, how each criterion is evaluated, and a safety cap. It
@@ -674,9 +675,9 @@ surfaces cannot disagree.
   compatibility).
 - `taskctl closeout` / top-level `sweep` (these commands do not exist).
 
-## Where it will be implemented
+## How it was staged
 
-The design is staged so each card is separately reviewable:
+The design was staged so each card landed separately reviewable:
 
 1. **P0** — this page, ADR 0027, the glossary terms, the cross-links and the E2 carve-out
    (documentation only).

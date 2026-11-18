@@ -104,7 +104,7 @@ _Avoid_: un-cancel, restore, retry
 
 **Kind**:
 What a card *is* — `task`, `epic`, `review` or `evolution` — as opposed to where it currently
-sits. A review is its own kind (ADR 0014); `evolution` (ADR 0027, proposed) is a second
+sits. A review is its own kind (ADR 0014); `evolution` (ADR 0027) is a second
 container kind, so the parent and no-claim rules read "a container kind may be a parent and is
 withheld from automatic claiming" — `isContainerKind(kind)` is `epic | evolution`. The kind is
 immutable through `issue update`. `deploy` was a kind until 0039; whether a card belongs to a
@@ -316,7 +316,7 @@ _中文_: 关系
 _Avoid_: link, edge, association
 
 **Parent / child**:
-The containment edge. Only a container kind may be a parent — an `epic`, or the proposed
+The containment edge. Only a container kind may be a parent — an `epic`, or an
 `evolution` (ADR 0027), whose children are `task` cards — and a parent may not be moved into
 its own subtree.
 _中文_: 父子
@@ -331,7 +331,7 @@ _Avoid_: depends, prerequisite, wait
 **Epic**:
 A card of kind `epic` that groups children and rolls their results up. An epic is never
 claimable — it is a container, not a unit of work. It is one of two container kinds; the
-proposed `evolution` (ADR 0027) is the other.
+`evolution` (ADR 0027) is the other.
 _中文_: epic（中文镜像沿用英文）
 _Avoid_: 史诗, milestone, theme, umbrella
 
@@ -423,12 +423,11 @@ _Avoid_: dedupe key, hash, unique key
 
 ### Evolution
 
-The vocabulary of the proposed Evolution container ([ADR 0027](docs/adr/0027-evolution-is-a-card-kind.md),
-[design](docs/evolutions.md)). It is a design until the ADR is accepted and the P1–P7 cards
-land; the terms are recorded now so code and prose use one word for each.
+The vocabulary of the Evolution container ([ADR 0027](docs/adr/0027-evolution-is-a-card-kind.md),
+[design](docs/evolutions.md)), implemented across the engine, CLI, contract and web.
 
 **Evolution**:
-A card of kind `evolution` (proposed, ADR 0027): a self-iterating container carrying an aim, a
+A card of kind `evolution` (ADR 0027): a self-iterating container carrying an aim, a
 frozen criterion list, how each criterion is evaluated, and a safety cap. It is never claimed
 and never executes work itself: the director plans its children, workers do them, a reviewer
 evaluates the round and the loop writes. It is a second container kind beside `epic` — an epic
@@ -863,7 +862,7 @@ is a term that reads as if it must exist, and does not.
 **Iteration**:
 Does not exist. Grouping cards into iterations is a roadmap item; no card, table, command or
 wire field carries one. Sprint is not a synonym here — it is another name for the thing that
-is not built. It is also not an **Evolution round** (proposed, ADR 0027): that is a
+is not built. It is also not an **Evolution round** (ADR 0027): that is a
 plan-evaluate pass bounded by frozen criteria and a safety cap, not a time box.
 _中文_: 迭代（规划中，尚未实现）
 _Avoid_: sprint, cycle, milestone
@@ -888,8 +887,8 @@ _Avoid_: digest, report summary, report hash
 
 **Rollup**:
 A container's delivery report: the one report whose acceptance items name each child (`ref`)
-and say whether that child's terminal state is acceptable. An `epic` rolls up its children; the
-proposed `evolution` (ADR 0027) rolls up its **current** children *and* adds one pointer line
+and say whether that child's terminal state is acceptable. An `epic` rolls up its children; an
+`evolution` (ADR 0027) rolls up its **current** children *and* adds one pointer line
 per frozen criterion, without a `ref` — the verdict on those criteria stays in the review
 report. It is a behaviour *and* a marker — `task_reports.is_rollup` (`report.is_rollup` on the
 wire, 0033) — and it is the container's acceptance evidence: `done` and an `APPROVE` refuse a
