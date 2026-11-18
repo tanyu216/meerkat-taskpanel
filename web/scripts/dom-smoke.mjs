@@ -1744,7 +1744,7 @@ export async function run() {
 
       /* The same marker in its drawer seat — the card's head, right after the
        * status chip. It is the board badge one click away, so it wears the same
-       * classes (and therefore the same breathing dot) and is gated on the same
+       * classes (and therefore the same ripple on its dot) and is gated on the same
        * derived field. The drawer stays open across the session close, because
        * the card refresh that clears the board badge must also patch the open
        * drawer's task: the two seats may not disagree.
@@ -1774,7 +1774,9 @@ export async function run() {
           ariaLabel: badge?.getAttribute("aria-label") ?? null,
           dot: dot !== null,
           afterStatusBeforeKind: after(chip, badge) && after(badge, kind),
-          animation: dot === null ? null : getComputedStyle(dot).animationName,
+          dotAnimation: dot === null ? null : getComputedStyle(dot).animationName,
+          waveAnimation: dot === null ? null : getComputedStyle(dot, "::after").animationName,
+          waveContent: dot === null ? null : getComputedStyle(dot, "::after").content,
         };
       });
       liveSessionCheck(drawerLive.present, "TD-5's drawer carries no [data-detail-live] badge");
@@ -1785,9 +1787,19 @@ export async function run() {
       );
       liveSessionCheck(drawerLive.dot, "the drawer badge carries no dot");
       liveSessionCheck(drawerLive.afterStatusBeforeKind, "the drawer's Live badge is not between the status chip and the kind badge");
+      // The dot is the anchor and must stay still; the wave is its `::after`.
+      // A dot carrying the animation is the regression this leg exists to catch.
       liveSessionCheck(
-        typeof drawerLive.animation === "string" && drawerLive.animation !== "none",
-        `the drawer badge's dot is not animated (animation-name: ${JSON.stringify(drawerLive.animation)})`,
+        drawerLive.dotAnimation === "none",
+        `the drawer badge's dot itself is animated (animation-name: ${JSON.stringify(drawerLive.dotAnimation)})`,
+      );
+      liveSessionCheck(
+        typeof drawerLive.waveAnimation === "string" && drawerLive.waveAnimation !== "none",
+        `the drawer badge's dot has no wave (::after animation-name: ${JSON.stringify(drawerLive.waveAnimation)})`,
+      );
+      liveSessionCheck(
+        drawerLive.waveContent !== "none",
+        `the drawer badge's dot has no rendered wave (::after content: ${JSON.stringify(drawerLive.waveContent)})`,
       );
 
       const closed = await page.evaluate(async () => {
