@@ -32,6 +32,7 @@ import {
   claimCards,
   enqueueCard,
   readCards,
+  requeueCards,
 } from "../../src/orchestrator/queue.mjs";
 import { readLedger, upsertSubagent, writeLedger } from "../../src/orchestrator/ledger.mjs";
 import { readInterruptRequestIndex, requestInterrupt } from "../../src/orchestrator/interrupts.mjs";
@@ -582,6 +583,34 @@ describe("session pool", () => {
     assert.ok(worker.systemPrompt.includes(`Task plan: ${planPath}`));
     assert.match(worker.systemPrompt, /Flags: --agent Linus --actor-kind=claude/);
     assert.match(worker.systemPrompt, /STATIC LINUS/);
+    await pool.stop();
+  });
+
+  it("records skill_opener with the outcome, command and duration", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const fake = fakePool();
+    const logs = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const event = logs.find((entry) => entry.meta?.event === "skill_opener");
+    assert.ok(event, `the opener is timed and recorded: ${JSON.stringify(logs)}`);
+    assert.equal(event.meta.key, workerKey("T-1", 1));
+    assert.equal(event.meta.command, "/linus");
+    assert.equal(event.meta.outcome, "ok");
+    assert.equal(event.meta.level, "info");
+    assert.equal(typeof event.meta.duration_ms, "number");
+    assert.ok(event.meta.duration_ms >= 0, "a duration is never negative");
+    assert.equal(event.meta.error, undefined, "a successful opener names no error");
+    assert.match(event.line, /opened with \/linus/, "the prose operators grep stays");
     await pool.stop();
   });
 
@@ -1416,6 +1445,73 @@ describe("session pool", () => {
     await pool.stop();
   });
 
+  for (const [decision, writes] of [
+    ["continue", true],
+    ["adjust", true],
+    ["stop", false],
+    ["escalate", false],
+  ]) {
+    it(`applies a settled checkpoint decision: ${decision}`, async (t) => {
+      const f = fixture(t);
+      const calls = join(f.dir, "calls.jsonl");
+      writeFileSync(
+        join(f.dir, "cli.mjs"),
+        [
+          'import { appendFileSync } from "node:fs";',
+          `appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+          'process.stdout.write(JSON.stringify({ ok: true, data: {} }));',
+        ].join("\n"),
+      );
+      const pool = createSessionPool({
+        opts: optsFor(f),
+        kindPool: fakePool(),
+        checkpointOutcome: async () => ({
+          ok: true,
+          settled: true,
+          stale: false,
+          decision,
+          status: "todo",
+        }),
+      });
+      t.after(() => pool.stop());
+      await pool.start();
+      enqueueCard(join(f.dir), {
+        id: "checkpoint:E-5:r4",
+        queue_kind: "question",
+        role: "checkpoint",
+        card: "E-5",
+        project: "P",
+        agent: "alice",
+        target_dir: f.app,
+        checkpoint: true,
+        round: 4,
+        dispatch_key: "checkpoint|E-5|r4",
+        question_id: "checkpoint|E-5|r4",
+      });
+      await pool.routeQuestionsNow();
+
+      const row = readCards(f.dir).value.cards.find((card) => card.id === "checkpoint:E-5:r4");
+      assert.equal(row.status, "done", "a decided checkpoint is settled");
+      const recorded = existsSync(calls)
+        ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+        : [];
+      const marker = recorded.find(
+        (argv) => argv.includes("issue") && argv.includes("meta") && argv.includes("E-5"),
+      );
+      if (writes) {
+        // continue/adjust renew the slice: the new baseline is the round before
+        // the audited one, idempotent on replay.
+        assert.ok(marker, `the epoch marker is written; calls: ${JSON.stringify(recorded)}`);
+        assert.ok(marker.includes("checkpoint_round=3"));
+      } else {
+        // stop leaves the phase to refuse planning; escalate becomes the one
+        // crash-safe hold path there. Neither writes an epoch here.
+        assert.equal(marker, undefined, `no epoch write for ${decision}`);
+      }
+      await pool.stop();
+    });
+  }
+
   it("ends an intake row after two unsettled turns without parking a card", async (t) => {
     const f = fixture(t);
     const fake = fakePool();
@@ -2070,7 +2166,12 @@ describe("session pool", () => {
         return {};
       },
     });
-    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    const logs = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
     t.after(() => pool.stop());
     await pool.start();
     enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Jobs" });
@@ -2093,6 +2194,17 @@ describe("session pool", () => {
     assert.match(workers[1].systemPrompt, /Task plan: .*T-1\/plan\.md/);
     assert.match(workers[1].systemPrompt, /Flags: --agent Jobs --actor-kind=claude/);
     assert.match(workers[1].systemPrompt, /heartbeat this card at least every 10 minutes/);
+    // P3a — the timed-out opener is the row the threshold decision needs.
+    const event = logs.find((entry) => entry.meta?.event === "skill_opener");
+    assert.ok(event, `the failed opener is timed and recorded: ${JSON.stringify(logs)}`);
+    assert.equal(event.meta.key, workerKey("T-1", 1));
+    assert.equal(event.meta.command, "/jobs");
+    assert.equal(event.meta.outcome, "failed");
+    assert.equal(event.meta.level, "warn");
+    assert.equal(event.meta.error, "turn timed out after 600000ms");
+    assert.equal(typeof event.meta.duration_ms, "number");
+    assert.ok(event.meta.duration_ms >= 0, "a duration is never negative");
+    assert.match(event.line, /falling back to paths/, "the recovery the prose names stays");
     await pool.stop();
   });
 
@@ -5037,5 +5149,267 @@ describe("a claim-cycle exit stops the turn (TP-0125)", () => {
       "the drain owns the row; reattach leaves it alone",
     );
     await pool.stop();
+  });
+});
+
+describe("planner and turns are decoupled (TP-0275)", () => {
+  /** The pool's published state, read the way a second process reads it. */
+  const stateOf = (f) => JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+
+  it("dispatches a new row on the next pass while another card's turn is in flight", async (t) => {
+    const f = fixture(t);
+    const started = [];
+    let releaseFirst;
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        started.push(handle);
+        if (started.length === 1) {
+          await new Promise((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), log: () => {}, kindPool: fake });
+    t.after(() => pool.stop({ drainMs: 0 }));
+    await pool.start();
+
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    const first = await pool.tick({ dispatchOnly: true });
+    assert.equal(first.cards.scheduled, 1);
+    assert.equal(started.length, 1, "the first turn is in flight");
+
+    enqueueCard(join(f.dir), card(f, "T-2", f.api));
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(
+      started.length,
+      2,
+      "the second card opened while the first card's turn still ran",
+    );
+
+    releaseFirst();
+    assert.equal(
+      await waitFor(() => readCards(f.dir).value.cards.every((row) => row.status === "done")),
+      true,
+      "both turns settle",
+    );
+  });
+
+  it("settles a fast card and opens a third before the slow card's turn ends", async (t) => {
+    const f = fixture(t);
+    const started = [];
+    let releaseSlow;
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        started.push(handle);
+        if (handle.cwd === f.app) {
+          await new Promise((resolve) => {
+            releaseSlow = resolve;
+          });
+        }
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), log: () => {}, kindPool: fake });
+    t.after(() => pool.stop({ drainMs: 0 }));
+    await pool.start();
+
+    enqueueCard(join(f.dir), card(f, "T-slow", f.app));
+    enqueueCard(join(f.dir), card(f, "T-fast", f.api));
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(started.length, 2, "both cards of the wave opened");
+
+    assert.equal(
+      await waitFor(() => rowOf(f, "T-fast")?.status === "done"),
+      true,
+      "the fast turn settled on its own, not behind the slow one",
+    );
+
+    enqueueCard(join(f.dir), card(f, "T-3", f.api));
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(
+      started.length,
+      3,
+      "a third card opens while the slow turn is still running (no batch allSettled)",
+    );
+
+    releaseSlow();
+    assert.equal(
+      await waitFor(() => readCards(f.dir).value.cards.every((row) => row.status === "done")),
+      true,
+      "the slow turn still settles",
+    );
+  });
+
+  it("keeps an r2 row pending while the same card's r1 turn is in flight", async (t) => {
+    const f = fixture(t);
+    let releaseFirst;
+    const fake = fakePool({
+      behavior: async () => {
+        await new Promise((resolve) => {
+          releaseFirst = resolve;
+        });
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), log: () => {}, kindPool: fake });
+    t.after(() => pool.stop({ drainMs: 0 }));
+    await pool.start();
+
+    enqueueCard(join(f.dir), {
+      ...card(f, "T-1", f.app),
+      round: 1,
+      worker_key: workerKey("T-1", 1),
+    });
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(fake.opened.length, 1, "r1 opened one session");
+
+    // The next round's handoff arrives while r1 still runs.
+    const file = join(f.dir, "cards.queue.json");
+    const value = JSON.parse(readFileSync(file, "utf8"));
+    const r1 = value.cards.find((row) => row.card === "T-1" && row.round === 1);
+    value.cards.push({
+      ...r1,
+      id: "T-1-r2",
+      round: 2,
+      worker_key: workerKey("T-1", 2),
+      status: "pending",
+      claimedAt: null,
+      claimedBy: null,
+      claimedByPid: null,
+      enqueuedAt: new Date().toISOString(),
+    });
+    writeFileSync(file, JSON.stringify(value));
+
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(fake.opened.length, 1, "the in-flight card is not opened twice");
+    const r2 = readCards(f.dir).value.cards.find((row) => row.id === "T-1-r2");
+    assert.equal(r2.status, "pending", "the same card's next round waits");
+
+    releaseFirst();
+    assert.equal(
+      await waitFor(
+        () => readCards(f.dir).value.cards.find((row) => row.id === "T-1-worker")?.status === "done",
+      ),
+      true,
+      "the r1 turn still settles normally",
+    );
+  });
+
+  it("keeps tickStartedAt at the oldest in-flight turn and clears it when all settle", async (t) => {
+    const f = fixture(t);
+    let releaseAll;
+    const gate = new Promise((resolve) => {
+      releaseAll = resolve;
+    });
+    const fake = fakePool({
+      behavior: async () => {
+        await gate;
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), log: () => {}, kindPool: fake });
+    t.after(() => pool.stop({ drainMs: 0 }));
+    await pool.start();
+
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick({ dispatchOnly: true });
+    const first = stateOf(f).tickStartedAt;
+    assert.ok(first, "an in-flight turn publishes a start marker");
+
+    enqueueCard(join(f.dir), card(f, "T-2", f.api));
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(
+      stateOf(f).tickStartedAt,
+      first,
+      "a later planner pass does not move the oldest in-flight start",
+    );
+
+    releaseAll();
+    assert.equal(
+      await waitFor(() => stateOf(f).tickStartedAt === null),
+      true,
+      "the marker clears once every turn has settled",
+    );
+    assert.equal(rowOf(f, "T-2").status, "done");
+  });
+
+  it("releases every planned card when a later claim cannot be revalidated", async (t) => {
+    const f = fixture(t);
+    let failOnce = true;
+    const fake = fakePool({ behavior: async () => ({}) });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      log: () => {},
+      kindPool: fake,
+      revalidateCard: ({ card: ref }) => {
+        if (ref === "T-2" && failOnce) {
+          failOnce = false;
+          throw new Error("board read failed");
+        }
+        return { ok: true, status: "in_progress", error: null };
+      },
+    });
+    t.after(() => pool.stop({ drainMs: 0 }));
+    await pool.start();
+
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app), attempts: 1 });
+    enqueueCard(join(f.dir), { ...card(f, "T-2", f.api), attempts: 1 });
+    await assert.rejects(pool.tick({ dispatchOnly: true }), /board read failed/);
+
+    // The pass failed after both claims and before either send. Nothing is in
+    // flight, so the marker must clear and no card may stay registered.
+    assert.equal(stateOf(f).tickStartedAt, null, "a failed plan leaves no in-flight marker");
+
+    const ids = readCards(f.dir).value.cards.map((row) => row.id);
+    requeueCards(f.dir, ids);
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(
+      await waitFor(() => readCards(f.dir).value.cards.every((row) => row.status === "done")),
+      true,
+      "both cards dispatch on the next pass (the registry released them)",
+    );
+  });
+
+  it("lets an in-flight turn settle inside the stop drain", async (t) => {
+    const f = fixture(t);
+    let releaseTurn = null;
+    const fake = fakePool({
+      behavior: async () => {
+        await new Promise((resolveTurn) => {
+          releaseTurn = resolveTurn;
+        });
+        return {};
+      },
+    });
+    const logs = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      log: (line, meta) => logs.push({ line, meta }),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop({ drainMs: 0 }));
+    await pool.start();
+
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(
+      await waitFor(() => typeof releaseTurn === "function"),
+      true,
+      "the turn started",
+    );
+
+    // The drain runs before the adapter pool closes: a turn that finishes
+    // inside the window settles normally and is never killed into a failure.
+    const stopping = pool.stop({ drainMs: 1000 });
+    setTimeout(releaseTurn, 20);
+    await stopping;
+    assert.equal(rowOf(f, "T-1")?.status, "done", "the turn settled during the drain");
+    assert.equal(
+      logs.some((entry) => entry.meta?.event === "stop_drain_timeout"),
+      false,
+      "a turn inside the drain is not abandoned",
+    );
   });
 });

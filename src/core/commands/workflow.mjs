@@ -30,6 +30,8 @@ import { reconcileContainers } from "./rollup.mjs";
  *   assignee?: string|null,
  *   reviewAgingMs?: number,
  *   reworkMaxRounds?: number,
+ *   evolutionSliceRounds?: number,
+ *   evolutionMaxRounds?: number,
  *   maxActions?: number,
  *   dryRun?: boolean,
  * }} [input]
@@ -136,6 +138,11 @@ export function workflowTick(ctx, input = {}) {
       projectGates,
       reviewAgingMs: input.reviewAgingMs,
       reworkMaxRounds: input.reworkMaxRounds,
+      // ADR 0027 — the loop's evolution defaults. The planner falls back to
+      // the code default only when a card froze no value *and* the loop sent
+      // none; the route and `issue reconcile` are the seam that carries them.
+      evolutionSliceRounds: input.evolutionSliceRounds,
+      evolutionMaxRounds: input.evolutionMaxRounds,
       maxActions: input.maxActions,
       // 0038 — the card's own `acceptance_mode` is the whole decision; there is
       // no board-level policy and no loop-side advisory copy to merge.

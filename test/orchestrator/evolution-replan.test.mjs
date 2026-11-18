@@ -196,6 +196,27 @@ describe("evolution checkpoint: the decision marker is the proof", () => {
     );
     assert.equal(undecided.settled, false, "a marker with no decision is not a decision");
 
+    // A typo is not one of the four decisions: it must not settle the row, or
+    // the phase would read it as `continue` and the director's intent would be
+    // silently discarded.
+    const unknown = readCheckpointOutcome(
+      optsFor(
+        sentinel(dir, {
+          task: {
+            status: "todo",
+            delivery_round: 12,
+            meta: { checkpoint: JSON.stringify({ round: 12, decision: "stopp" }) },
+          },
+        }),
+      ),
+      { card: "E-1", round: 12 },
+      noopLog,
+    );
+    assert.equal(unknown.ok, true);
+    assert.equal(unknown.settled, false, "an unknown decision does not settle the row");
+    assert.equal(unknown.decision, null);
+    assert.equal(unknown.invalid, true);
+
     const otherRound = readCheckpointOutcome(
       optsFor(
         sentinel(dir, {

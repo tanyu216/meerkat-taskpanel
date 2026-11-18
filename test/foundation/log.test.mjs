@@ -160,6 +160,13 @@ describe("log — the callable contract", () => {
     assert.match(lines[0], /\\"code\\":\\"DB_BUSY\\"/);
   });
 
+  it("records a string error as the message it already is", () => {
+    const { lines, logger } = capture();
+    logger({ event: "skill_opener", level: "warn", error: "turn timed out after 600000ms" });
+    assert.match(lines[0], / error="turn timed out after 600000ms"/);
+    assert.doesNotMatch(lines[0], /error="\{/);
+  });
+
   it("adds the stack only when debug output is enabled", () => {
     const err = new Error("boom");
     const atInfo = capture();

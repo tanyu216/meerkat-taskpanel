@@ -1130,7 +1130,8 @@ export const COMMANDS = [
     summary: "Replay the epic rules and, with --workflow, return the board's workflow plan.",
     usage:
       'issue reconcile [--dry-run] [--workflow] [--assignee <agent>] ' +
-      "[--review-aging-ms <n>] [--rework-max-rounds <n>] [--max-actions <n>]",
+      "[--review-aging-ms <n>] [--rework-max-rounds <n>] " +
+      "[--evolution-slice-rounds <n>] [--evolution-max-rounds <n>] [--max-actions <n>]",
     positionals: [],
     flags: [
       {
@@ -1174,6 +1175,22 @@ export const COMMANDS = [
         summary: "Review rejections since the last hold before a card is parked.",
       },
       {
+        // ADR 0027 — the loop's evolution defaults, carried to the board's
+        // planner. They fill in only for a card that froze no value.
+        flag: "evolution-slice-rounds",
+        key: "evolutionSliceRounds",
+        as: "string",
+        value: "<n>",
+        summary: "Evolution checkpoint cadence for a card that froze none.",
+      },
+      {
+        flag: "evolution-max-rounds",
+        key: "evolutionMaxRounds",
+        as: "string",
+        value: "<n>",
+        summary: "Evolution safety cap for a card that froze none.",
+      },
+      {
         flag: "max-actions",
         key: "maxActions",
         as: "string",
@@ -1197,6 +1214,8 @@ export const COMMANDS = [
         assignee: ctx.flags.assignee,
         review_aging_ms: integerFlag("--review-aging-ms", ctx.flags.reviewAgingMs),
         rework_max_rounds: integerFlag("--rework-max-rounds", ctx.flags.reworkMaxRounds),
+        evolution_slice_rounds: integerFlag("--evolution-slice-rounds", ctx.flags.evolutionSliceRounds),
+        evolution_max_rounds: integerFlag("--evolution-max-rounds", ctx.flags.evolutionMaxRounds),
         max_actions: integerFlag("--max-actions", ctx.flags.maxActions),
       });
       const changed = payload.actions.filter((entry) => entry.action !== "none");

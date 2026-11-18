@@ -29,6 +29,10 @@ import {
   DEFAULT_REWORK_MAX_ROUNDS,
   DEFAULT_WORKFLOW_MAX_ACTIONS,
   DIRECTOR_ACTOR_ID,
+  EVOLUTION_MAX_ROUNDS_CAP,
+  EVOLUTION_MAX_ROUNDS_DEFAULT,
+  EVOLUTION_SLICE_ROUNDS_DEFAULT,
+  EVOLUTION_SLICE_ROUNDS_MAX,
 } from "./constants.mjs";
 import { parseEnvBool, parseEnvText } from "./env-file.mjs";
 import { DomainError } from "./errors.mjs";
@@ -226,7 +230,8 @@ export const DEFAULT_REVIEW_AGING_MINUTES = DEFAULT_REVIEW_AGING_MS / 60_000;
  * in flight.
  *
  * @param {{flags?: object, env?: object, file?: Record<string, string>|null}} [input]
- * @returns {{workflow: boolean, maxActions: number, reviewAgingMs: number}}
+ * @returns {{workflow: boolean, maxActions: number, reviewAgingMs: number,
+ *   evolutionSliceRounds: number, evolutionMaxRounds: number}}
  */
 export function resolveWorkflowConfig(input = {}) {
   const flags = input.flags ?? {};
@@ -239,6 +244,26 @@ export function resolveWorkflowConfig(input = {}) {
       if (parsed !== null) return parsed;
     }
     return null;
+  };
+  /**
+   * A bounded integer setting: flag > env > file > default, and an out-of-range
+   * value is a **refusal**, never a silent clamp (ADR 0027 §6.3 — a clamp makes
+   * an unbounded run look bounded). Absent/unparseable-as-absent values fall
+   * through; a value that is present but outside `[min,max]` throws here.
+   */
+  const bounded = (name, min, max, fallback, ...values) => {
+    for (const value of values) {
+      if (value === undefined || value === null || String(value).trim() === "") continue;
+      const parsed = typeof value === "number" ? value : Number(String(value).trim());
+      if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+        throw new DomainError("VALIDATION_FAILED", {
+          message: `${name} must be an integer between ${min} and ${max}`,
+          details: { field: name, received: value, min, max },
+        });
+      }
+      return parsed;
+    }
+    return fallback;
   };
   const firstPositive = (...values) => {
     for (const value of values) {
@@ -273,6 +298,30 @@ export function resolveWorkflowConfig(input = {}) {
         env.MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS,
         file.MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS,
       ) ?? DEFAULT_REWORK_MAX_ROUNDS,
+    // ADR 0027 §6.3 / TP-0233 — the evolution **loop defaults**. They fill in
+    // for a card whose frozen brief carries no value (legacy or hand-written);
+    // a card's own `evolution_json` always wins, so an operator cannot raise a
+    // person's safety cap from the environment. The slice is the checkpoint
+    // cadence [1,12]; `max_rounds` is the safety cap [1,64] and stays the only
+    // evolution budget.
+    evolutionSliceRounds: bounded(
+      "evolution_slice_rounds",
+      1,
+      EVOLUTION_SLICE_ROUNDS_MAX,
+      EVOLUTION_SLICE_ROUNDS_DEFAULT,
+      flags.evolutionSliceRounds,
+      env.MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS,
+      file.MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS,
+    ),
+    evolutionMaxRounds: bounded(
+      "evolution_max_rounds",
+      1,
+      EVOLUTION_MAX_ROUNDS_CAP,
+      EVOLUTION_MAX_ROUNDS_DEFAULT,
+      flags.evolutionMaxRounds,
+      env.MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS,
+      file.MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS,
+    ),
   };
 }
 

@@ -61,6 +61,7 @@ stdout is the data plane and its stderr is the product's error surface.
 | `pool_killed` | error | the ping clock's only enforcement: a pool past a phase deadline plus one minute — SIGTERM once per wedge, then SIGKILL on a later ping; `wedgedKillAt`/`wedgedSigkillAt` are in `pool-wedge.json` |
 | `pool_wedged` | error | the wedged verdict's vocabulary; the enforced record is `pool_killed` when the ping acts |
 | `turn_spawn_failed` | error | an agent CLI (`claude`, `codex` or `pi`) could not be spawned for a turn |
+| `skill_opener` | info (warn when the opener fails) | one resident session sent its role-skill opener; the line carries `key`, `command`, `outcome` (`ok`/`failed`), `duration_ms`, and `error` on failure. One record per send — a session that needed no opener emits none. The durations are the data an opener-timeout decision reads |
 | `event_loop_blocked` | error | the board's 1 s probe fired more than 2 s late — the loop was blocked and cannot heal itself; the record is written when it frees up |
 | `board_unresponsive` | error | the ping's third consecutive failed `/health` probe (1 s bound); the ping never stops the board on this record — the guard/operator owns that decision |
 | `cli_command`, `cli_failure` | debug | CLI diagnostics (off unless `TASKD_LOG_LEVEL=debug`) |
@@ -71,8 +72,10 @@ failed`, `continue error`, `workflow: … failed`, `subscribe: dispatch failed` 
 a recoverable one (`notify failed`, a refused question enqueue) is `warn`. Some exceptions name
 their event: a resident pool whose `start()` throws writes `event=pool_start_failed` (one
 `error` line, exit 2), a long-lived entry past the boot-failure threshold writes
-`event=crash_loop` at `error` before it delays its own restart, and an agent CLI that cannot
-be spawned writes `event=turn_spawn_failed`. The board's own two health records are outside
+`event=crash_loop` at `error` before it delays its own restart, an agent CLI that cannot
+be spawned writes `event=turn_spawn_failed`, and every role-skill opener send writes
+`event=skill_opener` (see the catalogue) so a session's skill-load time is measurable rather
+than guessed. The board's own two health records are outside
 the loop: `taskd` writes `event=event_loop_blocked` when its 1 s probe fires more than 2 s
 late, and the ping writes `event=board_unresponsive` after three consecutive failed `/health`
 probes. A missing skill and an unsupported Node exit 78 (`EX_CONFIG`), which systemd is told
@@ -100,7 +103,9 @@ time=2026-10-27T12:34:56.793Z level=info component=supervisor msg="tick: kind=cl
   ordinary field, so a free-form line and an event line are the same grammar.
 - Values are unquoted when they contain no whitespace, `=` or `"`; otherwise they are
   double-quoted with JSON/logfmt escapes. Object values are JSON inside one quoted field
-  (`error="{\"name\":\"DomainError\",\"code\":\"DB_BUSY\",…}"`). Long values are truncated.
+  (`error="{\"name\":\"DomainError\",\"code\":\"DB_BUSY\",…}"`); a caller that names a
+  failure as text gets it as one plain value (`error="turn timed out after 600000ms"`).
+  Long values are truncated.
 - Keys are snake_case (`label_id`, `request_id`); camelCase and kebab-case are normalised.
 - The whole line is **redacted last**: a `td_…` token in a message or a field becomes
   `td_****`, and a secret-named key (`token`, `secret`, `password`) is blanked outright.
@@ -271,6 +276,29 @@ and any raw breach is still reported in `breached`.
 The p95 is a **bucket-resolution** estimate — the same linear interpolation over the same
 bucket layout that Prometheus' `histogram_quantile()` performs, computed locally so the
 healthcheck and the alert cannot disagree. It is an estimate, not an exact percentile.
+
+## Evolution runs are observed, not metered
+
+An evolution has no wall-clock, card-count or batch SLO, and this sidecar adds no series for
+one: a long run is legal, and a stalled process is already covered by the loop's own bounds
+(agent turn timeout, heartbeat, patrol stale, stale-claim takeover, attempts/recoveries). Do
+not build a "time per evolution" or "cards per evolution" alert on top of the counters.
+
+The observation surface is the loop's own read verbs:
+
+- `taskctl doctor`'s `evolutions` section — the round and `round/max_rounds` position, the
+  slice cadence, the last checkpoint and hold, the digest (`met/partial/not_met`, the optional
+  metric and the must-fix count), the newest evaluation's unmet criteria, and the current vs
+  historical increment counts. `DRAFT`, `STOPPED`, `NO DONE` and `ORPHAN` are attention
+  reasons; none of them is a timer.
+- `taskctl console` — the freeze a `backlog` evolution waits for (`evolution-confirm`), the
+  director's stop (`evolution-stopped`), and a held evolution's facts (round, hold,
+  checkpoint, digest and the current vs historical increment counts) under its question.
+- The SLA patrol — a held evolution's `blocked_clarification` carries `evidence.evolution`
+  (round, slice/max, checkpoint decision, hold code, escalation) beside the existing wait.
+
+All three read the same derivation, `src/foundation/evolution-facts.mjs`; the fields and the
+stopping semantics are [docs/evolutions.md](../evolutions.md) § Observability.
 
 ## The alerting rules
 

@@ -247,6 +247,22 @@
           "short": null
         },
         {
+          "flag": "evolution-max-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-slice-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "home",
           "as": "string",
           "value": "<dir>",
@@ -653,6 +669,22 @@
           "short": null
         },
         {
+          "flag": "evolution-max-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-slice-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "home",
           "as": "string",
           "value": "<dir>",
@@ -1054,6 +1086,22 @@
           "flag": "event-debounce-ms",
           "as": "number",
           "value": "<ms>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-max-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-slice-rounds",
+          "as": "number",
+          "value": "<n>",
           "required": false,
           "repeat": false,
           "short": null
@@ -1481,6 +1529,22 @@
           "short": null
         },
         {
+          "flag": "evolution-max-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-slice-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "home",
           "as": "string",
           "value": "<dir>",
@@ -1887,6 +1951,22 @@
           "short": null
         },
         {
+          "flag": "evolution-max-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-slice-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "home",
           "as": "string",
           "value": "<dir>",
@@ -2288,6 +2368,22 @@
           "flag": "event-debounce-ms",
           "as": "number",
           "value": "<ms>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-max-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-slice-rounds",
+          "as": "number",
+          "value": "<n>",
           "required": false,
           "repeat": false,
           "short": null
@@ -2707,6 +2803,22 @@
           "short": null
         },
         {
+          "flag": "evolution-max-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-slice-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "home",
           "as": "string",
           "value": "<dir>",
@@ -3121,6 +3233,22 @@
           "short": null
         },
         {
+          "flag": "evolution-max-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-slice-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
           "flag": "home",
           "as": "string",
           "value": "<dir>",
@@ -3522,6 +3650,22 @@
           "flag": "event-debounce-ms",
           "as": "number",
           "value": "<ms>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-max-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-slice-rounds",
+          "as": "number",
+          "value": "<n>",
           "required": false,
           "repeat": false,
           "short": null
@@ -3936,6 +4080,22 @@
           "flag": "event-debounce-ms",
           "as": "number",
           "value": "<ms>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-max-rounds",
+          "as": "number",
+          "value": "<n>",
+          "required": false,
+          "repeat": false,
+          "short": null
+        },
+        {
+          "flag": "evolution-slice-rounds",
+          "as": "number",
+          "value": "<n>",
           "required": false,
           "repeat": false,
           "short": null
@@ -5470,6 +5630,22 @@
               "flag": "dry-run",
               "as": "boolean",
               "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "evolution-max-rounds",
+              "as": "string",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "evolution-slice-rounds",
+              "as": "string",
+              "value": "<n>",
               "required": false,
               "repeat": false,
               "short": null

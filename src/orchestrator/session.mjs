@@ -487,6 +487,63 @@ export function createSessionPool(input = {}) {
     if (row !== null && row !== undefined) interruptedTokens.delete(interruptToken(row));
   };
 
+  // TP-0275 — planning is decoupled from turns. A planner pass records its own
+  // start in `planStartedAt`; every claimed row records a dispatch entry before
+  // any await, so a second pass, the idle eviction and the generation close can
+  // all see that the card already owns a live turn. The published marker is the
+  // earlier of the pass start and the oldest in-flight turn: a later pass never
+  // moves a long turn's start forward. The map is process memory only — a
+  // restart loses it and reattach/stale recovery take over, as before.
+  let planStartedAt = null;
+  let dispatchSeq = 0;
+  const inFlightJobs = new Map();
+  const inFlightCards = new Set();
+  const inFlightKeys = new Set();
+  let settlementChain = Promise.resolve();
+  const pendingSettlements = new Set();
+
+  /**
+   * Publish the earliest start of anything in flight. A settled pool (no pass,
+   * no turn) publishes `null`, which is the pre-TP-0275 idle marker.
+   */
+  const refreshTickMarker = () => {
+    const planAt = Date.parse(String(planStartedAt ?? ""));
+    let oldest = Number.isNaN(planAt) ? null : planAt;
+    for (const job of inFlightJobs.values()) {
+      const at = Date.parse(String(job.startedAt ?? ""));
+      if (Number.isNaN(at)) continue;
+      if (oldest === null || at < oldest) oldest = at;
+    }
+    tickStartedAt = oldest === null ? null : new Date(oldest).toISOString();
+  };
+
+  /** A token is process-local and unique; a queue row id is not (requeue). */
+  const registerDispatch = ({ rowId, key, card, startedAt = nowIso(now) }) => {
+    const token = `dispatch-${(dispatchSeq += 1)}`;
+    const cardRef = String(card ?? "");
+    inFlightJobs.set(token, { rowId, key, card: cardRef, startedAt, phase: "claimed", send: null });
+    inFlightCards.add(cardRef);
+    inFlightKeys.add(key);
+    return token;
+  };
+
+  const releaseDispatchToken = (token) => {
+    const entry = inFlightJobs.get(token);
+    if (entry === undefined) return;
+    inFlightJobs.delete(token);
+    const live = [...inFlightJobs.values()];
+    if (!live.some((job) => job.card === entry.card)) inFlightCards.delete(entry.card);
+    if (!live.some((job) => job.key === entry.key)) inFlightKeys.delete(entry.key);
+  };
+
+  const releaseDispatch = (job) => {
+    for (const token of job.tokens ?? []) releaseDispatchToken(token);
+    refreshTickMarker();
+    persistState();
+  };
+
+  const cardInFlight = (card) => inFlightCards.has(String(card ?? ""));
+
   /**
    * The pool for one actor kind. One process holds several: a role runs on the
    * kind that carries its skill. An injected pool (tests) serves every kind
@@ -777,16 +834,33 @@ export function createSessionPool(input = {}) {
     const text = `${opener.command}\nFlags: ${opener.flags}`;
     // Loading a skill is not a card turn: bound it separately, and never above
     // the turn itself.
+    const startedAt = now();
     const outcome = await entry.handle.send(text, {
       timeoutMs: Math.min(turnTimeoutMs, OPENER_TIMEOUT_MS),
     });
+    const durationMs = Math.max(0, now() - startedAt);
+    // P3a — one `skill_opener` record per send, with the outcome and how long it
+    // took: the threshold decision reads these instead of guessing. Instrumentation
+    // only — the send, its bound and the fallback below are unchanged.
+    const timing = { key: entry.key, command: opener.command, duration_ms: durationMs };
     if (outcome?.ok !== true) {
       const error = String(outcome?.error ?? "unknown error");
-      log(`session: ${entry.key} skill opener failed (${error}) — falling back to paths`);
+      log(`session: ${entry.key} skill opener failed (${error}) — falling back to paths`, {
+        level: "warn",
+        event: "skill_opener",
+        ...timing,
+        outcome: "failed",
+        error,
+      });
       return { ok: false, sent: true, error };
     }
     markOpener(entry, opener.fingerprint ?? null);
-    log(`session: ${entry.key} opened with ${opener.command}`);
+    log(`session: ${entry.key} opened with ${opener.command}`, {
+      level: "info",
+      event: "skill_opener",
+      ...timing,
+      outcome: "ok",
+    });
     return { ok: true, sent: true };
   }
 
@@ -1093,6 +1167,9 @@ export function createSessionPool(input = {}) {
   async function closeOlderWorkerGenerations(card, round, { keepRecords = false } = {}) {
     for (const entry of [...sessions.values()]) {
       if (!isWorkerKey(entry.key)) continue;
+      // TP-0275 — a job between claim and its send has not set `busy` yet; its
+      // in-flight key is the guard that keeps this generation alive.
+      if (inFlightKeys.has(entry.key)) continue;
       const parsed = parseWorkerKey(entry.key);
       if (parsed === null || parsed.card !== card || parsed.round >= round) continue;
       await closeEntry(entry, { dropSession: !keepRecords });
@@ -1794,6 +1871,14 @@ export function createSessionPool(input = {}) {
             if (live?.ok === true && live.settled !== true && live.stale !== true) {
               unsettled.push(row);
             } else {
+              // ADR 0027 §6.3 / TP-0233 — the settled checkpoint's decision is
+              // applied here: `continue`/`adjust` start the new slice (the
+              // epoch write the design names); `stop` and `escalate` need no
+              // write — the workflow phase refuses to plan on `stop`, and turns
+              // `escalate` into the one crash-safe `hold_card(escalation)` path.
+              if (row.checkpoint === true && live?.ok === true && live.settled === true) {
+                applyCheckpointEpoch(row, live.decision);
+              }
               settled.push(row);
             }
             continue;
@@ -1919,9 +2004,13 @@ export function createSessionPool(input = {}) {
   }
 
   /**
-   * Route pending card handoffs to their lane sessions.
+   * Plan one dispatch pass: recover, read the queue, open sessions, claim and
+   * hand each job to a concurrently started send. Returns as soon as every send
+   * has been started; the turns settle elsewhere.
+   *
+   * @returns {Promise<{ok: boolean, error?: string, jobs: object[], sends: Promise<unknown>[]}>}
    */
-  async function routeCards() {
+  async function planCards() {
     const workerRecords = readWorkerSessions(stateDir).workers;
     const recovered = recoverStaleCards(stateDir, {
       isAlive,
@@ -1962,11 +2051,11 @@ export function createSessionPool(input = {}) {
     let read = readCards(stateDir);
     if (read.error !== null) {
       log(`session: card queue unreadable: ${read.error}`);
-      return { ok: false, error: read.error, dispatched: 0 };
+      return { ok: false, error: read.error, jobs: [], sends: [] };
     }
     const pending = read.value.cards.filter((card) => card.status === "pending");
     if (pending.length === 0) {
-      return { ok: true, dispatched: 0 };
+      return { ok: true, jobs: [], sends: [] };
     }
     // Question rows are routed by their own interval (routeQuestionsNow). Here
     // they only gate handoffs for the same worker card: a worker whose question
@@ -1981,7 +2070,7 @@ export function createSessionPool(input = {}) {
     const questionRows = pending.filter(isQuestionRow);
     const handoffRows = pending.filter((row) => !isQuestionRow(row) && due(row));
     if (handoffRows.length === 0) {
-      return { ok: true, dispatched: 0 };
+      return { ok: true, jobs: [], sends: [] };
     }
     const questionCards = new Set(questionRows.map((row) => String(row.card ?? "")));
     const groups = new Map();
@@ -2011,15 +2100,15 @@ export function createSessionPool(input = {}) {
         cards: [card],
       });
     }
-    let dispatched = 0;
     /**
      * Drop retried rows whose card already left the work state. Returns the
-     * rows still worth dispatching and how many slots to give back.
+     * rows still worth dispatching, how many slots to give back, and the ids the
+     * caller must release from the in-flight registry.
      */
     const revalidateBatch = async (cards) => {
-      if (revalidateCard === null) return { batch: cards, dropped: 0 };
+      if (revalidateCard === null) return { batch: cards, dropped: 0, droppedIds: [] };
       const kept = [];
-      let dropped = 0;
+      const droppedIds = [];
       for (const card of cards) {
         // A first dispatch needs no re-check; a retry of either kind does.
         if (Number(card.attempts ?? 0) === 0 && Number(card.timeouts ?? 0) === 0) {
@@ -2031,7 +2120,7 @@ export function createSessionPool(input = {}) {
           requeueCards(stateDir, [card.id], {
             error: `redispatch check failed: ${live.error ?? "unknown"}`,
           });
-          dropped += 1;
+          droppedIds.push(card.id);
           log(`session: ${card.card} redispatch check failed — requeued`);
           continue;
         }
@@ -2040,7 +2129,7 @@ export function createSessionPool(input = {}) {
             status: "done",
             error: `not re-dispatched: card is ${live?.status ?? "unknown"}`,
           });
-          dropped += 1;
+          droppedIds.push(card.id);
           log(
             `session: ${card.card} is ${live?.status ?? "unknown"} — ` +
               "handoff completed without a re-dispatch",
@@ -2049,7 +2138,7 @@ export function createSessionPool(input = {}) {
         }
         kept.push(card);
       }
-      return { batch: kept, dropped };
+      return { batch: kept, dropped: droppedIds.length, droppedIds };
     };
     // The global cap is per tick, not per directory: planning is sequential and
     // the budget is fixed before any turn starts. A card session holds its slot
@@ -2066,6 +2155,14 @@ export function createSessionPool(input = {}) {
       if (globalBudget === 0) {
         log(`session: global concurrency cap reached (${maxConcurrency}) — leaving ${cards.length} card(s) pending`);
         break;
+      }
+      // TP-0275 — planning no longer waits for the turns it just started, so a
+      // card whose turn is in flight (any round, any queue row) must not get a
+      // second one. This guard binds before the per-key `busy` check: an r1
+      // turn in flight holds the card, not merely its worker key.
+      if (cardInFlight(cards[0].card)) {
+        log(`session: card ${cards[0].card} has a turn in flight — leaving its handoff pending`);
+        continue;
       }
       // A session that is still in a turn — including a worker holding on
       // `issue wait` — must not receive a second prompt. The queue row waits;
@@ -2283,23 +2380,63 @@ export function createSessionPool(input = {}) {
         continue;
       }
       globalBudget -= claimed.cards.length;
-      // A retried handoff is re-checked against the board before it is sent: the
-      // previous turn may have delivered (or a human may have moved the card)
-      // after the turn that produced this retry had already been interrupted.
-      const { batch, dropped } = await revalidateBatch(claimed.cards);
-      if (dropped > 0) globalBudget += dropped;
-      if (batch.length === 0) continue;
-      claimedByProject.set(project, (claimedByProject.get(project) ?? 0) + batch.length);
-      if (
-        skill !== null &&
-        entry.fresh !== true &&
-        typeof skill.fingerprint === "string" &&
-        entry.openerFingerprint !== skill.fingerprint
-      ) {
-        await closeEntry(entry, { dropSession: true });
-        entry = await ensureSession(key, openOptions);
+      // TP-0275 — register the claim in-process before the first await below.
+      // The next planner pass, `evictIdle` and `closeOlderWorkerGenerations`
+      // read this registry, and the retry re-check may take a board round-trip.
+      const claimTokens = new Map();
+      for (const claimedRow of claimed.cards) {
+        claimTokens.set(
+          claimedRow.id,
+          registerDispatch({
+            rowId: claimedRow.id,
+            key,
+            card: claimedRow.card,
+            startedAt: nowIso(now),
+          }),
+        );
       }
-      jobs.push({ key, dir, lane, entry, cards: batch, roleSet, skill, openOptions });
+      try {
+        // A retried handoff is re-checked against the board before it is sent:
+        // the previous turn may have delivered (or a human may have moved the
+        // card) after the turn that produced this retry had already been
+        // interrupted.
+        const revalidated = await revalidateBatch(claimed.cards);
+        for (const id of revalidated.droppedIds) releaseDispatchToken(claimTokens.get(id));
+        if (revalidated.dropped > 0) globalBudget += revalidated.dropped;
+        const batch = revalidated.batch;
+        if (batch.length === 0) continue;
+        claimedByProject.set(project, (claimedByProject.get(project) ?? 0) + batch.length);
+        if (
+          skill !== null &&
+          entry.fresh !== true &&
+          typeof skill.fingerprint === "string" &&
+          entry.openerFingerprint !== skill.fingerprint
+        ) {
+          await closeEntry(entry, { dropSession: true });
+          entry = await ensureSession(key, openOptions);
+        }
+        jobs.push({
+          key,
+          dir,
+          lane,
+          entry,
+          cards: batch,
+          roleSet,
+          skill,
+          openOptions,
+          tokens: batch.map((batchRow) => claimTokens.get(batchRow.id)),
+        });
+      } catch (err) {
+        // A planning failure after the claim leaves no turn behind; the registry
+        // must not keep the card or its key blocked for the pool's lifetime.
+        // Earlier jobs of this pass have no send yet either — the sends start
+        // after the loop — so their registrations go back too.
+        for (const token of claimTokens.values()) releaseDispatchToken(token);
+        for (const planned of jobs) {
+          for (const token of planned.tokens ?? []) releaseDispatchToken(token);
+        }
+        throw err;
+      }
     }
 
     // Fan out: each job owns a distinct card session, so no two sends share a
@@ -2551,6 +2688,18 @@ export function createSessionPool(input = {}) {
     // The pulse covers the opener and the card prompt, and is cleared whatever
     // path the turn takes.
     const sendCardJob = async (job) => {
+      // TP-0275 — the turn starts here, not at the claim: publish its start so
+      // the wedge marker measures the send, while an older in-flight turn keeps
+      // the marker earlier.
+      const startedAt = nowIso(now);
+      for (const token of job.tokens ?? []) {
+        const dispatch = inFlightJobs.get(token);
+        if (dispatch === undefined) continue;
+        dispatch.startedAt = startedAt;
+        dispatch.phase = "sending";
+      }
+      refreshTickMarker();
+      persistState();
       const pulse = startCardPulse(job);
       try {
         return await sendCardTurn(job);
@@ -2558,186 +2707,277 @@ export function createSessionPool(input = {}) {
         pulse.stop();
       }
     };
-    const settled = await Promise.allSettled(jobs.map((job) => sendCardJob(job)));
+    const sends = jobs.map((job) => sendCardJob(job));
+    jobs.forEach((job, index) => {
+      job.send = sends[index];
+      for (const token of job.tokens ?? []) {
+        const dispatch = inFlightJobs.get(token);
+        if (dispatch !== undefined) dispatch.send = sends[index];
+      }
+    });
+    // Planning ends here: every send has been started, nothing is awaited. The
+    // default `tick()` settles them in job order; the resident pool settles
+    // them on the chain when they finish.
+    return { ok: true, jobs, sends };
+  }
 
-    for (let index = 0; index < jobs.length; index += 1) {
-      const job = jobs[index];
-      const { dir, lane, entry, cards: batch } = job;
-      const row = batch[0];
-      const review = lane === "reviewer";
-      const settledJob = settled[index];
-      // TP-0125 — settlement priority: a turn the pool (or the pulse, or a
-      // marker consumer) declared dead never spends an attempt, a timeout or a
-      // recovery, whether it resolved or rejected. `abortEntry` may already
-      // have finalized the row; this path is the one that runs when the adapter
-      // settled first.
+  /**
+   * Apply one finished job to the ledger, the queue and the session record.
+   * Returns 1 when a turn completed, so the caller can still count dispatches.
+   *
+   * @param {object} job
+   * @param {{status: "fulfilled", value: unknown} | {status: "rejected", reason: unknown}} settledJob
+   * @returns {Promise<number>}
+   */
+  async function settleOneJob(job, settledJob) {
+    let dispatched = 0;
+    const { dir, lane, entry, cards: batch } = job;
+    const row = batch[0];
+    const review = lane === "reviewer";
+    // TP-0125 — settlement priority: a turn the pool (or the pulse, or a
+    // marker consumer) declared dead never spends an attempt, a timeout or a
+    // recovery, whether it resolved or rejected. `abortEntry` may already
+    // have finalized the row; this path is the one that runs when the adapter
+    // settled first.
+    if (job.entry?.interrupted === true || entry.interrupted === true || isRowInterrupted(row)) {
+      settleInterrupted(row, job.entry ?? entry);
+      return dispatched;
+    }
+    if (settledJob.status === "rejected") {
+      const error = String(settledJob.reason?.message ?? settledJob.reason ?? "card turn failed");
+      // A rejection can race the interrupt: re-check the token before it
+      // spends an attempt.
       if (job.entry?.interrupted === true || entry.interrupted === true || isRowInterrupted(row)) {
         settleInterrupted(row, job.entry ?? entry);
-        continue;
+        return dispatched;
       }
-      if (settledJob.status === "rejected") {
-        const error = String(settledJob.reason?.message ?? settledJob.reason ?? "card turn failed");
-        // A rejection can race the interrupt: re-check the token before it
-        // spends an attempt.
-        if (job.entry?.interrupted === true || entry.interrupted === true || isRowInterrupted(row)) {
-          settleInterrupted(row, job.entry ?? entry);
-          continue;
-        }
-        for (const failedCard of batch) {
-          await settleFailedHandoff(failedCard, lane === "reviewer", error);
-        }
-        entry.worker.status = "idle";
-        entry.worker.lastError = error;
-        closeBoardSession(entry, "failed");
-        persistState();
-        if (/closed|exited|spawn error|timed out/.test(error)) {
-          await closeEntry(entry, { dropSession: false, boardStatus: "failed" });
-        }
-        continue;
+      for (const failedCard of batch) {
+        await settleFailedHandoff(failedCard, lane === "reviewer", error);
       }
-      const { outcome, plan = null } = settledJob.value;
-      if (outcome?.ok === true) {
-        // A review turn's whole deliverable is the verdict, so a "successful"
-        // turn that left the card in_progress did not do its job. Keep the row
-        // for another turn instead of closing the handoff in silence.
-        if (review && revalidateCard !== null) {
-          const live = await revalidateCard({ card: row.card, row });
-          if (live?.ok === true && live.status === "in_progress") {
-            const error = "review turn ended without delivering a verdict";
-            await settleFailedHandoff(row, true, error);
-            entry.worker.status = "idle";
-            entry.worker.lastError = error;
-            closeBoardSession(entry, "failed");
-            persistState();
-            continue;
-          }
-        }
-        appendWorkerTurn(stateDir, job.key, { kind: "result", text: String(outcome.result ?? "") });
-        // One terminal row per card turn. A card session is the whole unit of
-        // work now: the queue's processing row held the slot, so the ledger
-        // records the finished turn and nothing live.
-        ledger = upsertSubagent(ledger, {
-          sessionKey: job.key,
-          lane: review ? "reviewer" : "worker",
-          actorKind: opts.actorKind,
-          subagentId: entry.sessionId,
-          role: row.role ?? "worker",
-          agentRole: row.agent_role ?? null,
-          card: row.card,
-          type: "card-session",
-          status: "completed",
-          lastResult: `${review ? "review" : "worker"} session turn completed`,
-          queueId: row.id,
-          project: row.project ?? null,
-          projectDir: row.project_dir ?? job.dir,
-          workspace: row.workspace?.path ?? row.target_dir,
-          round: roundOf(row),
-        });
-        completeCards(stateDir, [row.id]);
-        entry.worker.status = "idle";
-        entry.worker.planMode = "resume";
-        entry.worker.resumeState =
-          plan === "resume" ? "resumed" : plan === "replay" ? "resumed_by_replay" : "fresh";
-        entry.worker.lastResumeAt = nowIso(now);
-        closeBoardSession(entry, "closed");
-        dispatched += 1;
-        persistState();
-        writeLedgerState();
-        continue;
-      }
-      const error = String(outcome?.error ?? `${review ? "review" : "worker"} turn failed`);
-      if (plan === "replay" || outcome?.resumeFailed === true) {
-        entry.worker.lastError = error;
-        // A resume/replay that timed out is the same transient failure as a
-        // first turn: it never parks the card.
-        if (isTurnTimeoutError(error)) {
-          const timeoutSettle = await settleTimedOutHandoff(row, review, `session resume/replay failed: ${error}`);
-          entry.worker.status = "idle";
-          entry.worker.lastError = error;
-          // TP-0125 — a timeout that reached its bound releases the card to
-          // `todo`; the next claim is a fresh attempt and must not resume this
-          // conversation. Below the bound the session is kept for the retry.
-          await closeEntry(entry, {
-            dropSession: timeoutSettle.terminal === true,
-            boardStatus: "failed",
-          });
-          persistState();
-          continue;
-        }
-        if (review) {
-          // A review has no question lane of its own: the session record is not
-          // marked blocked, and the queue's attempt budget is what stops it. At
-          // the bound the card gets the same execution hold as a worker's.
-          await settleFailedHandoff(row, true, `review session resume/replay failed: ${error}`);
-          entry.worker.status = "idle";
-          await closeEntry(entry, { dropSession: true, boardStatus: "failed" });
-          persistState();
-          continue;
-        }
-        entry.worker.status = "stale";
-        entry.worker.blocked = true;
-        completeCards(stateDir, [row.id], {
-          status: "failed",
-          error: `worker session resume/replay failed: ${error}`,
-        });
-        log(`session: worker ${row.card} is blocked after a failed resume: ${error}`, {
-          level: "error",
-        });
-        // Stop the 30-minute re-dispatch loop: the card is parked for a human
-        // instead of leaving the claim `in_progress` for the stale recovery.
-        parkCard(row.card, error);
-        closeBoardSession(entry, "failed");
-        persistState();
-        continue;
-      }
-      let stillWorkable = true;
-      if (revalidateCard !== null) {
-        const live = await revalidateCard({ card: row.card, row });
-        if (
-          live?.ok === true &&
-          typeof live.status === "string" &&
-          live.status !== "todo" &&
-          live.status !== "in_progress"
-        ) {
-          completeCards(stateDir, [row.id], {
-            status: "done",
-            error: `not re-dispatched: card is ${live.status}`,
-          });
-          entry.worker.status = "idle";
-          stillWorkable = false;
-          log(
-            `session: ${review ? "review " : "worker "}${row.card} is ${live.status} after a failed turn — handoff completed`,
-          );
-        }
-      }
-      let settleResult = { terminal: false };
-      if (stillWorkable) {
-        settleResult = await settleFailedHandoff(row, review, error);
-      }
-      closeBoardSession(entry, "failed");
-      if (/closed|exited|spawn error|timed out/.test(error)) {
-        // TP-0125 — a timeout that reached its bound returns the card to the
-        // queue; the next claim is fresh. Every other close keeps the record
-        // for the same-round retry (or the blocked hold).
-        await closeEntry(entry, {
-          dropSession: isTurnTimeoutError(error) && settleResult.terminal === true,
-          boardStatus: "failed",
-        });
-      }
-      // The turn settled; the record must not keep saying `running` (a failed
-      // turn is retried on the next tick, and the guard reads `busy`).
       entry.worker.status = "idle";
       entry.worker.lastError = error;
+      closeBoardSession(entry, "failed");
       persistState();
+      if (/closed|exited|spawn error|timed out/.test(error)) {
+        await closeEntry(entry, { dropSession: false, boardStatus: "failed" });
+      }
+      return dispatched;
+    }
+    const { outcome, plan = null } = settledJob.value;
+    if (outcome?.ok === true) {
+      // A review turn's whole deliverable is the verdict, so a "successful"
+      // turn that left the card in_progress did not do its job. Keep the row
+      // for another turn instead of closing the handoff in silence.
+      if (review && revalidateCard !== null) {
+        const live = await revalidateCard({ card: row.card, row });
+        if (live?.ok === true && live.status === "in_progress") {
+          const error = "review turn ended without delivering a verdict";
+          await settleFailedHandoff(row, true, error);
+          entry.worker.status = "idle";
+          entry.worker.lastError = error;
+          closeBoardSession(entry, "failed");
+          persistState();
+          return dispatched;
+        }
+      }
+      appendWorkerTurn(stateDir, job.key, { kind: "result", text: String(outcome.result ?? "") });
+      // One terminal row per card turn. A card session is the whole unit of
+      // work now: the queue's processing row held the slot, so the ledger
+      // records the finished turn and nothing live.
+      ledger = upsertSubagent(ledger, {
+        sessionKey: job.key,
+        lane: review ? "reviewer" : "worker",
+        actorKind: opts.actorKind,
+        subagentId: entry.sessionId,
+        role: row.role ?? "worker",
+        agentRole: row.agent_role ?? null,
+        card: row.card,
+        type: "card-session",
+        status: "completed",
+        lastResult: `${review ? "review" : "worker"} session turn completed`,
+        queueId: row.id,
+        project: row.project ?? null,
+        projectDir: row.project_dir ?? job.dir,
+        workspace: row.workspace?.path ?? row.target_dir,
+        round: roundOf(row),
+      });
+      completeCards(stateDir, [row.id]);
+      entry.worker.status = "idle";
+      entry.worker.planMode = "resume";
+      entry.worker.resumeState =
+        plan === "resume" ? "resumed" : plan === "replay" ? "resumed_by_replay" : "fresh";
+      entry.worker.lastResumeAt = nowIso(now);
+      closeBoardSession(entry, "closed");
+      dispatched += 1;
+      persistState();
+      writeLedgerState();
+      return dispatched;
+    }
+    const error = String(outcome?.error ?? `${review ? "review" : "worker"} turn failed`);
+    if (plan === "replay" || outcome?.resumeFailed === true) {
+      entry.worker.lastError = error;
+      // A resume/replay that timed out is the same transient failure as a
+      // first turn: it never parks the card.
+      if (isTurnTimeoutError(error)) {
+        const timeoutSettle = await settleTimedOutHandoff(row, review, `session resume/replay failed: ${error}`);
+        entry.worker.status = "idle";
+        entry.worker.lastError = error;
+        // TP-0125 — a timeout that reached its bound releases the card to
+        // `todo`; the next claim is a fresh attempt and must not resume this
+        // conversation. Below the bound the session is kept for the retry.
+        await closeEntry(entry, {
+          dropSession: timeoutSettle.terminal === true,
+          boardStatus: "failed",
+        });
+        persistState();
+        return dispatched;
+      }
+      if (review) {
+        // A review has no question lane of its own: the session record is not
+        // marked blocked, and the queue's attempt budget is what stops it. At
+        // the bound the card gets the same execution hold as a worker's.
+        await settleFailedHandoff(row, true, `review session resume/replay failed: ${error}`);
+        entry.worker.status = "idle";
+        await closeEntry(entry, { dropSession: true, boardStatus: "failed" });
+        persistState();
+        return dispatched;
+      }
+      entry.worker.status = "stale";
+      entry.worker.blocked = true;
+      completeCards(stateDir, [row.id], {
+        status: "failed",
+        error: `worker session resume/replay failed: ${error}`,
+      });
+      log(`session: worker ${row.card} is blocked after a failed resume: ${error}`, {
+        level: "error",
+      });
+      // Stop the 30-minute re-dispatch loop: the card is parked for a human
+      // instead of leaving the claim `in_progress` for the stale recovery.
+      parkCard(row.card, error);
+      closeBoardSession(entry, "failed");
+      persistState();
+      return dispatched;
+    }
+    let stillWorkable = true;
+    if (revalidateCard !== null) {
+      const live = await revalidateCard({ card: row.card, row });
+      if (
+        live?.ok === true &&
+        typeof live.status === "string" &&
+        live.status !== "todo" &&
+        live.status !== "in_progress"
+      ) {
+        completeCards(stateDir, [row.id], {
+          status: "done",
+          error: `not re-dispatched: card is ${live.status}`,
+        });
+        entry.worker.status = "idle";
+        stillWorkable = false;
+        log(
+          `session: ${review ? "review " : "worker "}${row.card} is ${live.status} after a failed turn — handoff completed`,
+        );
+      }
+    }
+    let settleResult = { terminal: false };
+    if (stillWorkable) {
+      settleResult = await settleFailedHandoff(row, review, error);
+    }
+    closeBoardSession(entry, "failed");
+    if (/closed|exited|spawn error|timed out/.test(error)) {
+      // TP-0125 — a timeout that reached its bound returns the card to the
+      // queue; the next claim is fresh. Every other close keeps the record
+      // for the same-round retry (or the blocked hold).
+      await closeEntry(entry, {
+        dropSession: isTurnTimeoutError(error) && settleResult.terminal === true,
+        boardStatus: "failed",
+      });
+    }
+    // The turn settled; the record must not keep saying `running` (a failed
+    // turn is retried on the next tick, and the guard reads `busy`).
+    entry.worker.status = "idle";
+    entry.worker.lastError = error;
+    persistState();
+    return dispatched;
+  }
+
+  /** Turn a send promise into the settled shape `settleOneJob` reads. */
+  const settledOf = (promise) =>
+    promise.then(
+      (value) => ({ status: "fulfilled", value }),
+      (reason) => ({ status: "rejected", reason }),
+    );
+
+  /**
+   * The default path (and `pool.routeCards`): wait for every send, then settle
+   * in job order. This is the pre-TP-0275 semantics and stays the contract of
+   * a plain `tick()`.
+   */
+  async function settleJobsInOrder(jobs, sends) {
+    const settled = await Promise.allSettled(sends);
+    let dispatched = 0;
+    for (let index = 0; index < jobs.length; index += 1) {
+      try {
+        dispatched += await settleOneJob(jobs[index], settled[index]);
+      } finally {
+        releaseDispatch(jobs[index]);
+      }
     }
     ledger = prune(ledger, { now: now() });
     writeLedgerState();
+    return dispatched;
+  }
+
+  /**
+   * TP-0275 — settle each job as soon as its own turn finishes, one at a time
+   * on a single chain, and release its slot in the same step. Appending at
+   * completion (not at schedule time) is what lets a fast card give its slot
+   * back before a slow card in the same wave has ended.
+   */
+  function scheduleSettlements(jobs, sends) {
+    jobs.forEach((job, index) => {
+      const done = settledOf(sends[index]).then((settled) => {
+        const link = settlementChain
+          .then(async () => {
+            try {
+              return await settleOneJob(job, settled);
+            } finally {
+              releaseDispatch(job);
+            }
+          })
+          .catch((err) => {
+            log(
+              `session: settlement for ${job.cards?.[0]?.card ?? job.key} failed: ${err.message}`,
+              { level: "error" },
+            );
+          })
+          .then(() => {
+            ledger = prune(ledger, { now: now() });
+            writeLedgerState();
+          });
+        settlementChain = link;
+        return link;
+      });
+      pendingSettlements.add(done);
+      void done.finally(() => pendingSettlements.delete(done));
+    });
+  }
+
+  /**
+   * Route pending card handoffs to their lane sessions. The default entry point
+   * keeps the pre-TP-0275 semantics: plan, then settle everything in order.
+   */
+  async function routeCards() {
+    const planned = await planCards();
+    if (planned.ok !== true) return { ok: false, error: planned.error, dispatched: 0 };
+    const dispatched = await settleJobsInOrder(planned.jobs, planned.sends);
     return { ok: true, dispatched };
   }
 
   async function evictIdle() {
     for (const entry of [...sessions.values()]) {
       if (entry.busy === true) continue;
+      // TP-0275 — the turn may be between claim and send (`busy` not set yet).
+      if (inFlightKeys.has(entry.key)) continue;
       if (isWorkerKey(entry.key)) {
         if (entry.worker?.status === "running") continue;
         const dir = entry.worker?.worktree ?? entry.cwd;
@@ -3022,6 +3262,40 @@ export function createSessionPool(input = {}) {
     });
   }
 
+  /**
+   * Apply a settled checkpoint's **epoch** decision (ADR 0027 §6.3, TP-0233).
+   *
+   * `continue` and `adjust` renew the slice: the loop writes
+   * `meta.checkpoint_round = round - 1` (the round before the one the decision
+   * audited), so the next slice's replan is not immediately another checkpoint.
+   * The write is idempotent (a replay writes the same value) and best-effort: a
+   * concurrent edit that loses the CAS is logged, and the decision itself is
+   * already the board's record. `stop` and `escalate` write nothing here — the
+   * workflow phase owns both (no plan; one `escalation` hold).
+   *
+   * @param {object} row the settled queue row (`card`, `round`)
+   * @param {unknown} decision the probe's decision
+   */
+  function applyCheckpointEpoch(row, decision) {
+    const what = typeof decision === "string" ? decision.trim() : "";
+    if (what !== "continue" && what !== "adjust") return;
+    const ref = String(row?.card ?? "");
+    const round = Number(row?.round ?? row?.delivery_round);
+    if (ref === "" || !Number.isFinite(round) || round < 1) return;
+    const written = runCli(
+      opts,
+      BOARD_ACTOR_ID,
+      ["issue", "meta", ref, "--meta", `checkpoint_round=${round - 1}`],
+      { actorKind: SYSTEM_KIND },
+    );
+    if (!written.ok) {
+      log(
+        `checkpoint ${ref}: the new slice baseline could not be written (${written.error})`,
+        { level: "warn" },
+      );
+    }
+  }
+
   function parkCard(ref, reason, blockedReason = "resource", code = "WORKER_SESSION_UNRESTORABLE") {
     const card = String(ref ?? "");
     if (card === "") return;
@@ -3245,9 +3519,28 @@ export function createSessionPool(input = {}) {
       }
       return recovered;
     },
-    async stop() {
+    async stop(options = {}) {
       started = false;
       phase = "stopped";
+      // TP-0275 — the turns live outside the planner now, so the planner's drain
+      // is no longer enough: give every in-flight send and its settlement the
+      // same bounded window. The drain runs before the pools close, exactly as
+      // the planner drain does, so a turn that finishes inside the window
+      // settles normally instead of being killed and counted as a failure. An
+      // unsettled turn is abandoned exactly as before.
+      const drainMs =
+        Number.isFinite(options.drainMs) && options.drainMs >= 0
+          ? Number(options.drainMs)
+          : STOP_DRAIN_MS;
+      if (pendingSettlements.size > 0) {
+        const drained = await drainInFlight(Promise.allSettled([...pendingSettlements]), drainMs);
+        if (!drained) {
+          log(`session: settlement chain outlived ${drainMs}ms — stopping anyway`, {
+            level: "warn",
+            event: "stop_drain_timeout",
+          });
+        }
+      }
       // Every kind's pool is ours to close. An injected pool (tests) is not:
       // its owner decides when it ends.
       for (const pool of kindPools.values()) {
@@ -3279,19 +3572,40 @@ export function createSessionPool(input = {}) {
     },
     async tick(options = {}) {
       // The in-flight marker is what separates a long tick from a healthy one.
-      // It is written before the first await and cleared in `finally`, so a
-      // thrown pass cannot leave the pool "wedged" forever.
-      tickStartedAt = nowIso(now);
+      // It is written before the first await; the `finally` recomputes it from
+      // the planner pass and the turns still in flight, so a thrown pass cannot
+      // leave the pool "wedged" forever and a dispatch-only pass keeps the
+      // marker while its turns run.
+      planStartedAt = nowIso(now);
+      refreshTickMarker();
       persistState();
       try {
-        const cardResult = await routeCards(options);
+        if (options.dispatchOnly === true) {
+          // TP-0275 — the resident pool's shape: plan, start the sends, return.
+          // The chain settles them as they finish.
+          const planned = await planCards();
+          if (planned.ok === true) scheduleSettlements(planned.jobs, planned.sends);
+          else log(`session: dispatch plan failed: ${planned.error}`);
+          await evictIdle();
+          lastTickOkAt = nowIso(now);
+          return {
+            cards: {
+              ok: planned.ok,
+              ...(planned.ok === true ? {} : { error: planned.error }),
+              dispatched: 0,
+              scheduled: planned.jobs?.length ?? 0,
+            },
+          };
+        }
+        const cardResult = await routeCards();
         await evictIdle();
         // Display-only: the age of the last *successful* tick. A fast failing
         // tick is degradation, not a wedge, so it is not a kill signal.
         lastTickOkAt = nowIso(now);
         return { cards: cardResult };
       } finally {
-        tickStartedAt = null;
+        planStartedAt = null;
+        refreshTickMarker();
         persistState();
       }
     },
@@ -3433,7 +3747,9 @@ export async function runSession(opts, deps = {}) {
     if (stopping || ticking) return;
     ticking = true;
     inFlightTick = pool
-      .tick()
+      // TP-0275 — the planner returns at once; the settlement chain owns the
+      // turns, so one long turn no longer holds the 1 s poll.
+      .tick({ dispatchOnly: true })
       .catch((err) => log(`session: tick failed: ${err.message}`, { level: "error" }))
       .finally(() => {
         ticking = false;
@@ -3539,7 +3855,9 @@ export async function runSession(opts, deps = {}) {
           event: "stop_drain_timeout",
         });
       }
-      await pool.stop();
+      // The same bound covers the pool's settlement chain (TP-0275), so a
+      // caller's `stopDrainMs` seam applies to turns, not only planners.
+      await pool.stop({ drainMs });
       log("session: pool stopped");
     })());
   const signal = deps.signal;

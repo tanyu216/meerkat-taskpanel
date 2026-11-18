@@ -232,6 +232,8 @@ export const LOOP_CONFIG_KEYS = Object.freeze([
   "MEERKAT_TASKPANEL_CONTINUE",
   "MEERKAT_TASKPANEL_CONTINUE_INTERVAL",
   "MEERKAT_TASKPANEL_EVENT_CONTINUE",
+  "MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS",
+  "MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS",
   "MEERKAT_TASKPANEL_LANDING",
   "MEERKAT_TASKPANEL_MAX_CONCURRENCY",
   "MEERKAT_TASKPANEL_PING_INTERVAL",
@@ -928,6 +930,56 @@ export const ROUTE_UNASSIGNED_MS = 30 * 60 * 1000;
  * card back starts a fresh epoch of the same size — never an unbounded one.
  */
 export const DEFAULT_REWORK_MAX_ROUNDS = 4;
+
+/**
+ * The evolution container's two numbers (ADR 0027 §6.3, TP-0233).
+ *
+ * They live here — not in `core/domain/evolution.mjs` where they started — because
+ * the loop's config resolver (`foundation/scheduling.mjs`) and the board's brief
+ * builder must read one copy: the layer order forbids foundation importing core.
+ * `core/domain/evolution.mjs` re-exports them under its old names.
+ *
+ * `slice_rounds` is the director **checkpoint cadence**, not a budget; `max_rounds`
+ * is the **only** evolution budget (the safety cap a person freezes). Neither has
+ * a card-count, batch or wall-clock sibling on purpose: the increment's ≤32 is the
+ * parent fan-in (structural) and process liveness is the supervisor's.
+ */
+export const EVOLUTION_SLICE_ROUNDS_DEFAULT = 12;
+export const EVOLUTION_SLICE_ROUNDS_MAX = 12;
+export const EVOLUTION_MAX_ROUNDS_DEFAULT = 12;
+/** The hard cap a person may raise `max_rounds` to; changing it needs an ADR. */
+export const EVOLUTION_MAX_ROUNDS_CAP = 64;
+
+/**
+ * The `meta.loop_hold_code` values that park an evolution for a person.
+ *
+ * One list, read by three surfaces: the rollup refusal (`assessClose` returns
+ * `held` for them — a blocked container would otherwise be re-closed into
+ * `in_review` in the same tick), the doctor's held line, and the SLA evidence.
+ * `escalation` is the director's checkpoint answer; the other three are the
+ * loop's own stops.
+ */
+export const EVOLUTION_HOLD_CODES = Object.freeze([
+  "evolution_cap",
+  "no_progress",
+  "no_plan",
+  "escalation",
+]);
+
+/**
+ * The decisions a director may write to `meta.checkpoint`.
+ *
+ * One inventory read by the checkpoint row's settle probe
+ * (`readCheckpointOutcome`) and the workflow phase: a marker whose decision is
+ * outside this list did not settle the row and must not be read as `continue`.
+ * The doc (`docs/evolutions.md` § Budget and stopping) names the same four.
+ */
+export const EVOLUTION_CHECKPOINT_DECISIONS = Object.freeze([
+  "continue",
+  "stop",
+  "adjust",
+  "escalate",
+]);
 
 /**
  * How long one `taskctl` child may run before the loop kills and reports it.

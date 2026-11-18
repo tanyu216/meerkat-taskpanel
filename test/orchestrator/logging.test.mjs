@@ -82,6 +82,46 @@ describe("orchestrator/logging — the loop's line logger", () => {
     assert.match(text, / level=warn component=supervisor msg="patrol failed"/);
   });
 
+  it("carries the fields a caller names into the rendered logfmt line", () => {
+    const dir = tempDir();
+    const log = createLogger({
+      log: join(dir, "supervisor.log"),
+      logLevel: "info",
+      actorKind: "claude",
+    });
+    const text = captureStderr(() =>
+      log("session: worker:T-1:r1 opened with /linus", {
+        event: "skill_opener",
+        key: "worker:T-1:r1",
+        command: "/linus",
+        outcome: "ok",
+        duration_ms: 12,
+      }),
+    );
+    assert.match(text, / event=skill_opener /);
+    assert.match(text, / key=worker:T-1:r1 /);
+    assert.match(text, / command=\/linus /);
+    assert.match(text, / outcome=ok /);
+    assert.match(text, /\bduration_ms=12\b/);
+  });
+
+  it("renders a named error as its own field, not inside the message", () => {
+    const dir = tempDir();
+    const log = createLogger({ log: join(dir, "supervisor.log"), logLevel: "info" });
+    const text = captureStderr(() =>
+      log("session: worker:T-1:r1 skill opener failed", {
+        level: "warn",
+        event: "skill_opener",
+        outcome: "failed",
+        duration_ms: 600_001,
+        error: "turn timed out after 600000ms",
+      }),
+    );
+    assert.match(text, / level=warn /);
+    assert.match(text, / error="turn timed out after 600000ms"/);
+    assert.doesNotMatch(text, /msg="[^"]*turn timed out/);
+  });
+
   it("writes no file during a dry run", () => {
     const dir = tempDir();
     const path = join(dir, "supervisor.log");

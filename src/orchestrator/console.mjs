@@ -34,6 +34,10 @@ import { dirname } from "node:path";
 
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
+import {
+  EVOLUTION_HISTORY_LIMIT,
+  evolutionFactsOf,
+} from "../foundation/evolution-facts.mjs";
 
 import { explainDispatch } from "./dispatch-explain.mjs";
 import {
@@ -55,6 +59,39 @@ in_review cards pending acceptance. It never writes to the board.`;
 async function commentsFor(opts, agent, ref) {
   const read = runCli(opts, agent, ["comment", "list", ref, "--limit", "20"]);
   return read.ok ? { comments: read.data.comments ?? [], error: null } : { comments: [], error: read.error };
+}
+
+/**
+ * One evolution's facts, including its increment counts.
+ *
+ * The console has no board snapshot of the evolution's children, so it makes
+ * the same bounded read the doctor does (`--meta evolution_of`, archived
+ * included). The read is per evolution item, not per cycle: only a draft, a
+ * stopped or a held evolution is ever rendered. A failed read still renders the
+ * card's own facts — the history count is unknown, not zero.
+ */
+async function evolutionFactsFor(opts, agent, task, errors) {
+  const ref = String(task?.identifier ?? "");
+  let history = null;
+  if (ref !== "") {
+    const read = runCli(opts, agent, [
+      "issue",
+      "list",
+      "--meta",
+      `evolution_of=${ref}`,
+      "--include-archived",
+      "--limit",
+      String(EVOLUTION_HISTORY_LIMIT),
+    ]);
+    if (read.ok) {
+      history = Array.isArray(read.data?.tasks) ? read.data.tasks : [];
+    } else {
+      errors.push(`${ref} increment history: ${read.error}`);
+    }
+  }
+  const children =
+    history === null ? [] : history.filter((row) => row?.parent_id === task?.id);
+  return evolutionFactsOf(task, { children, history });
 }
 
 async function tasksWithStatus(opts, agent, status) {
@@ -180,6 +217,12 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     if (error !== null) errors.push(`${task.identifier} comments: ${error}`);
     const question = newestQuestion(comments);
     if (question === null || answeredByHuman(comments, question)) continue;
+    // A held evolution carries the facts the human needs to decide: the round,
+    // the hold code, the last checkpoint, the digest and the increment counts.
+    const evolution =
+      task.kind === "evolution"
+        ? await evolutionFactsFor(opts, agent, task, errors)
+        : undefined;
     questions.push({
       ref: task.identifier,
       title: task.title ?? null,
@@ -190,6 +233,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       age_ms: ageMs(question.created_at),
       answered_pending_release: false,
       kind: "blocked-decision",
+      ...(evolution === undefined ? {} : { evolution }),
     });
   }
 
@@ -248,6 +292,52 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       title: task.title ?? null,
       priority: task.priority ?? null,
     }));
+
+  // The evolution card's two un-blocked waiting states (ADR 0027 §6.3,
+  // TP-0233): a `backlog` draft waits for the person's freeze, and a `todo`
+  // evolution whose director checkpoint said `stop` waits for the person's
+  // decision — the loop deliberately does not interrupt a person for `stop`,
+  // so the console is where it becomes visible. A held evolution is a blocked
+  // card above; its question carries the facts instead.
+  const backlog = await tasksWithStatus(opts, agent, "backlog");
+  if (backlog.error !== null) errors.push(`backlog: ${backlog.error}`);
+  for (const task of backlog.tasks) {
+    if (task?.kind !== "evolution") continue;
+    const intake =
+      typeof task.meta?.intake_request === "string" && task.meta.intake_request !== ""
+        ? ` (intake ${task.meta.intake_request})`
+        : "";
+    questions.push({
+      ref: task.identifier,
+      title: task.title ?? null,
+      status: "backlog",
+      question: `freeze the aim and criteria before the evolution can start${intake}`,
+      asked_at: task.created_at ?? null,
+      age_ms: ageMs(task.created_at),
+      answered_pending_release: false,
+      kind: "evolution-confirm",
+      evolution: await evolutionFactsFor(opts, agent, task, errors),
+    });
+  }
+
+  const todoEvolutions = await tasksWithStatus(opts, agent, "todo");
+  if (todoEvolutions.error !== null) errors.push(`todo: ${todoEvolutions.error}`);
+  for (const task of todoEvolutions.tasks) {
+    if (task?.kind !== "evolution") continue;
+    const facts = evolutionFactsOf(task);
+    if (!facts.stopped) continue;
+    questions.push({
+      ref: task.identifier,
+      title: task.title ?? null,
+      status: "todo",
+      question: `the director stopped at checkpoint round ${facts.checkpoint.round}`,
+      asked_at: null,
+      age_ms: null,
+      answered_pending_release: false,
+      kind: "evolution-stopped",
+      evolution: await evolutionFactsFor(opts, agent, task, errors),
+    });
+  }
 
   // 0007 — a submitted description the decision lane has not answered yet. It
   // has no card, so this list is the only place a human can see it; the age is
@@ -311,6 +401,35 @@ function dispatchLine(dispatch) {
   return `dispatch: 0 dispatchable (${dispatch.todo} todo card(s)) — held by ${roots}`;
 }
 
+/**
+ * One line of evolution facts under a console question (ADR 0027 §6.3).
+ *
+ * The console answers "which round, why stopped, what the last evaluation
+ * said" for the card a person is about to decide on; the doctor's `evolutions`
+ * section is the same facts for every evolution at once.
+ */
+function evolutionLine(facts) {
+  const parts = [`round ${facts.round}/${facts.max_rounds}`, `slice ${facts.slice_rounds}`];
+  if (facts.hold !== null) {
+    // The code is audit once a person's later move started a new epoch.
+    parts.push(`${facts.released ? "released" : "hold"} ${facts.hold.code}`);
+  }
+  if (facts.checkpoint !== null) {
+    parts.push(`checkpoint r${facts.checkpoint.round} ${facts.checkpoint.decision ?? "?"}`);
+  }
+  if (facts.digest !== null) {
+    parts.push(
+      `digest ${facts.digest.met} met / ${facts.digest.partial} partial / ` +
+        `${facts.digest.not_met} not_met`,
+    );
+    if (facts.digest.must_fix.length > 0) parts.push(`must-fix ${facts.digest.must_fix.length}`);
+  }
+  if (facts.history !== null) {
+    parts.push(`increments ${facts.increment.attached} now / ${facts.history.total} history`);
+  }
+  return parts.join(", ");
+}
+
 function humanReport(result) {
   const lines = [
     `supervisor: ${result.supervisor.verdict}` +
@@ -322,6 +441,7 @@ function humanReport(result) {
   ];
   for (const question of result.questions) {
     lines.push(`  ${question.ref} [${question.kind}] ${question.question ?? "(no question text)"}`);
+    if (question.evolution) lines.push(`    evolution: ${evolutionLine(question.evolution)}`);
   }
   lines.push(`pending acceptance: ${result.pending_acceptance.length}`);
   for (const card of result.pending_acceptance) {

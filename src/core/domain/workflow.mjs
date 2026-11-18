@@ -35,6 +35,7 @@ import {
   DEFAULT_REVIEW_AGING_MS,
   DEFAULT_REWORK_MAX_ROUNDS,
   DEFAULT_WORKFLOW_MAX_ACTIONS,
+  EVOLUTION_CHECKPOINT_DECISIONS,
   LOOP_ACCEPTOR,
   LOOP_AUTO_ACCEPTOR,
 } from "../../foundation/constants.mjs";
@@ -392,6 +393,8 @@ const QUIET_RECONCILE_REASONS = new Set([
   "children_unfinished",
   "no_child_started",
   "awaiting_acceptance",
+  // A held evolution is a deliberate stop, not a finding of the sweep.
+  "held",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -1893,8 +1896,8 @@ export function planReviewOutcomes(input = {}) {
       // `evolution.max_rounds`, and must-fix lives one round in the digest — it
       // is never appended to the evolution's permanent criteria list.
       if (original.kind === "evolution") {
-        const maxRounds =
-          intOrNull(original.evolution?.max_rounds) ?? EVOLUTION_MAX_ROUNDS_DEFAULT;
+        // The card's frozen cap wins; the loop default only fills a missing one.
+        const maxRounds = evolutionMaxRoundsOf(original, input.config);
         const digest = evolutionDigestFor({
           card: original,
           round: originalRound,
@@ -1913,6 +1916,7 @@ export function planReviewOutcomes(input = {}) {
               ref: originalRef,
               round: reworkRound,
               code: "evolution_cap",
+              config: input.config,
               reviewRef,
               reviewStatus: review.status,
               closeReview,
@@ -1936,6 +1940,7 @@ export function planReviewOutcomes(input = {}) {
               ref: originalRef,
               round: reworkRound,
               code: "no_progress",
+              config: input.config,
               reviewRef,
               reviewStatus: review.status,
               closeReview,
@@ -1945,7 +1950,9 @@ export function planReviewOutcomes(input = {}) {
         }
         // The next round's first decision: a checkpoint when the slice is
         // spent, else the replan itself. One row, one decision.
-        const decision = evolutionCheckpointDue(original, reworkRound) ? "checkpoint" : "replan";
+        const decision = evolutionCheckpointDue(original, reworkRound, input.config)
+          ? "checkpoint"
+          : "replan";
         actions.push({
           type: "replan_evolution",
           reviewStatus: review.status,
@@ -2719,14 +2726,27 @@ function evolutionIncrementOf(tasks, evolution, round) {
   return out;
 }
 
-/** The safety cap the person froze; the default until they set one. */
-function evolutionMaxRoundsOf(card) {
-  return intOrNull(card?.evolution?.max_rounds) ?? EVOLUTION_MAX_ROUNDS_DEFAULT;
+/**
+ * The safety cap the person froze, else the loop's default, else the code default.
+ *
+ * A card's own `max_rounds` always wins: it is the person's freeze, and an
+ * operator's `MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS` must not raise it.
+ */
+function evolutionMaxRoundsOf(card, config = {}) {
+  return (
+    intOrNull(card?.evolution?.max_rounds) ??
+    intOrNull(config?.evolutionMaxRounds) ??
+    EVOLUTION_MAX_ROUNDS_DEFAULT
+  );
 }
 
-/** The checkpoint cadence the director (or the frozen default) set. */
-function evolutionSliceRoundsOf(card) {
-  return intOrNull(card?.evolution?.slice_rounds) ?? EVOLUTION_SLICE_ROUNDS_DEFAULT;
+/** The checkpoint cadence: the director's frozen value, else the loop default. */
+function evolutionSliceRoundsOf(card, config = {}) {
+  return (
+    intOrNull(card?.evolution?.slice_rounds) ??
+    intOrNull(config?.evolutionSliceRounds) ??
+    EVOLUTION_SLICE_ROUNDS_DEFAULT
+  );
 }
 
 /**
@@ -2751,8 +2771,8 @@ function evolutionCheckpointRoundOf(card) {
  * 13 — the first increment (round 1) must run before any checkpoint, which is
  * why a slice of 1 checkpoints before round 2, not before round 1.
  */
-function evolutionCheckpointDue(card, round) {
-  return round - evolutionCheckpointRoundOf(card) > evolutionSliceRoundsOf(card);
+function evolutionCheckpointDue(card, round, config = {}) {
+  return round - evolutionCheckpointRoundOf(card) > evolutionSliceRoundsOf(card, config);
 }
 
 /**
@@ -2822,6 +2842,15 @@ function evolutionHoldQuestionFor({ ref, code, round, maxRounds }) {
       "(or `in_progress`).",
     ].join("\n");
   }
+  if (code === "escalation") {
+    return [
+      `${ref} reached a director checkpoint at round ${round}, and the director escalated it.`,
+      "",
+      "The matter is outside the director's authority — the aim, the frozen criteria, the",
+      "safety cap or the design has to change. Decide, then move this card back to `todo`",
+      "(or `in_progress`) with a new epoch, or cancel the evolution.",
+    ].join("\n");
+  }
   return [
     `${ref} made no progress at round ${round}.`,
     "",
@@ -2854,7 +2883,7 @@ function reviewForHold(openReview, ref) {
  * `held: true` is a crash replay: the marker is already on the card and only
  * the move to `blocked` is retried, exactly as `planLoopBreakers` plans it.
  *
- * @param {{card: object, ref: string, round: number, code: string,
+ * @param {{card: object, ref: string, round: number, code: string, config?: object,
  *   held?: boolean, reviewRef?: string|null, reviewStatus?: string|null,
  *   closeReview?: boolean}} input
  */
@@ -2880,7 +2909,7 @@ function evolutionHoldAction(input) {
       ref,
       code,
       round,
-      maxRounds: evolutionMaxRoundsOf(card),
+      maxRounds: evolutionMaxRoundsOf(card, input.config),
     }),
   };
 }
@@ -2896,12 +2925,13 @@ function evolutionHoldAction(input) {
  *
  * Pure: the planner decides, `runWorkflowTick` enqueues.
  *
- * @param {{tasks?: object[], blockEdges?: {source: string, target: string}[]}} [input]
+ * @param {{tasks?: object[], blockEdges?: {source: string, target: string}[], config?: object}} [input]
  * @returns {{actions: object[]}}
  */
 function planEvolutionPhase(input = {}) {
   const tasks = Array.isArray(input.tasks) ? input.tasks : [];
   const blockEdges = Array.isArray(input.blockEdges) ? input.blockEdges : [];
+  const config = input.config ?? {};
   const byId = reviewIdentityIndex(tasks);
   // The review card a crashed hold never got to close. A hold's executor order
   // is marker → comment → move → close review, so a death anywhere in it leaves
@@ -2929,11 +2959,14 @@ function planEvolutionPhase(input = {}) {
     // card still being `todo` is either the crash window between the meta write
     // and the move (replay only the move) or a **human release**. The executor
     // stamps `loop_hold_at` after the reject's move to `todo`, so a move newer
-    // than that stamp is the person's — the release/epoch case P5 owns, and the
-    // loop leaves it alone. A card not moved after the stamp replays the hold
-    // with `held: true`, the same recovery `planLoopBreakers` plans. A legacy
-    // marker without the stamp was written by an older hold: it has no move
-    // after it either, so it takes the replay path.
+    // than that stamp is the person's — the release/epoch case TP-0233 owns. The
+    // board's release already wrote `meta.checkpoint_round = round - 1` (a new
+    // epoch), so this pass **falls through and plans**: a released card that
+    // was skipped forever was the pre-P5 dead end. A card not moved after the
+    // stamp replays the hold with `held: true`, the same recovery
+    // `planLoopBreakers` plans. A legacy marker without the stamp was written
+    // by an older hold: it has no move after it either, so it takes the replay
+    // path.
     const heldCode = nonEmpty(meta.loop_hold_code);
     if (heldCode !== null && intOrNull(meta.loop_hold_round) === round) {
       const heldAt = Date.parse(String(meta.loop_hold_at ?? ""));
@@ -2948,25 +2981,61 @@ function planEvolutionPhase(input = {}) {
             round,
             code: heldCode,
             held: true,
+            config,
             ...reviewForHold(openReview, ref),
           }),
         );
+        continue;
       }
-      continue;
     }
     // Safety is a crash fallback here: the reject path already refuses a round
     // past the cap. A card a person released at the cap still stops.
-    if (round > evolutionMaxRoundsOf(card)) {
+    if (round > evolutionMaxRoundsOf(card, config)) {
       actions.push(
         evolutionHoldAction({
           card,
           ref,
           round,
           code: "evolution_cap",
+          config,
           ...reviewForHold(openReview, ref),
         }),
       );
       continue;
+    }
+    // The director's checkpoint decision, applied here (the row is settled by
+    // its marker; this pass owns what the decision means):
+    //   * `escalate` — outside the director's authority, so the card holds for a
+    //     person (`escalation`); the executor is the one hold path, crash-safe.
+    //   * `stop` — stop planning and leave the card to the person; an increment
+    //     that is attached and terminal still goes through the ordinary rollup,
+    //     which is the "hand it to review" half of the design.
+    // `continue`/`adjust` fall through: the director planned this round in the
+    // same turn, or the row's settlement wrote the new epoch and this pass asks
+    // for the replan.
+    const checkpoint = metaObjectOf(meta.checkpoint);
+    if (intOrNull(checkpoint.round) === round) {
+      const decision = nonEmpty(checkpoint.decision);
+      // A round-matching marker without one of the four decisions is malformed
+      // (a typo, or a marker written before the decision). It is not a
+      // `continue`: the decision row's probe fails it and the session's
+      // bounded path parks the evolution `no_plan`. Planning here would
+      // silently discard what the director wrote.
+      if (decision === null || !EVOLUTION_CHECKPOINT_DECISIONS.includes(decision)) continue;
+      if (decision === "escalate") {
+        actions.push(
+          evolutionHoldAction({
+            card,
+            ref,
+            round,
+            code: "escalation",
+            config,
+            ...reviewForHold(openReview, ref),
+          }),
+        );
+        continue;
+      }
+      if (decision === "stop") continue;
     }
     const plannedRound = intOrNull(metaObjectOf(meta.round_plan).round);
     const increment = evolutionIncrementOf(tasks, card, round);
@@ -2982,13 +3051,14 @@ function planEvolutionPhase(input = {}) {
             ref,
             round,
             code: "no_progress",
+            config,
             ...reviewForHold(openReview, ref),
           }),
         );
       }
       continue;
     }
-    const decision = evolutionCheckpointDue(card, round) ? "checkpoint" : "replan";
+    const decision = evolutionCheckpointDue(card, round, config) ? "checkpoint" : "replan";
     actions.push({
       type: "dispatch_evolution_plan",
       originalRef: ref,
@@ -3059,7 +3129,7 @@ export function planWorkflowTick(input = {}) {
   // The evolution phase starts the next increment (or stops it). It runs beside
   // the outcomes: a card that a hold parks in this tick must not also get a
   // decision row, so the parked refs suppress the phase's own actions.
-  const evolutionPhase = planEvolutionPhase({ tasks, blockEdges });
+  const evolutionPhase = planEvolutionPhase({ tasks, blockEdges, config });
   const parkedRefs = new Set([
     ...breakers.actions.map((action) => action.original_ref),
     ...noProgressPlan.map((action) => action.original_ref),

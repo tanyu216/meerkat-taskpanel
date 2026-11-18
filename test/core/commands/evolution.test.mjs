@@ -623,3 +623,137 @@ describe("core/commands/evolution — the evaluation commands (ADR 0027 §6.1)",
     });
   });
 });
+
+describe("core/commands/evolution — the epoch a release or reopen writes", () => {
+  /** Put the card at a delivery round without walking the whole state machine. */
+  const atRound = (db, id, round) =>
+    db.prepare("UPDATE tasks SET delivery_round = ? WHERE id = ?").run(round, id);
+
+  it("writes the new slice baseline in the release's own move", async () => {
+    await board(({ commands, repos, db }) => {
+      const created = createEvolution(commands, { maxRounds: 40 });
+      atRound(db, created.id, 5);
+      // A held epoch: marker, a spent slice, and the director's last decision.
+      const held = repos.tasks.get(created.id);
+      commands.updateTask({
+        id: created.id,
+        patch: {
+          meta: {
+            ...held.meta,
+            loop_hold_code: "no_progress",
+            loop_hold_round: "5",
+            loop_hold_at: "2026-11-18T00:00:00.000Z",
+            checkpoint_round: "2",
+            checkpoint: JSON.stringify({ round: 5, decision: "stop" }),
+          },
+        },
+        actor: HUMAN,
+        ifVersion: held.version,
+      });
+      commands.moveStatus({ id: created.id, to: "blocked", actor: HUMAN, blockedReason: "decision" });
+
+      commands.moveStatus({ id: created.id, to: "todo", actor: HUMAN });
+
+      const released = repos.tasks.get(created.id);
+      assert.equal(released.status, "todo");
+      assert.equal(released.meta.checkpoint_round, "4", "the new slice starts at this epoch");
+      assert.equal(released.meta.loop_hold_round, "5", "the epoch's starting round is the audit");
+      assert.equal(
+        released.meta.loop_hold_code,
+        "no_progress",
+        "the stop reason stays on the trail",
+      );
+      assert.equal(released.meta.checkpoint, "", "the previous epoch's decision no longer binds");
+      assert.equal(released.evolution.max_rounds, 40, "the safety cap is absolute");
+    });
+  });
+
+  it("starts a new epoch on a terminal reopen, and the reopen bumps the round", async () => {
+    await board(({ commands, repos, db }) => {
+      const created = createEvolution(commands, { maxRounds: 40 });
+      commands.moveStatus({ id: created.id, to: "canceled", actor: HUMAN });
+      atRound(db, created.id, 3);
+
+      const reopened = commands.moveStatus({
+        id: created.id,
+        to: "todo",
+        actor: HUMAN,
+        reason: "keep evolving after all",
+      });
+
+      assert.equal(reopened.deliveryRound, 4, "a reopen starts a new delivery round");
+      const task = repos.tasks.get(created.id);
+      assert.equal(task.meta.checkpoint_round, "3");
+      assert.equal(task.meta.loop_hold_round, "4");
+      assert.equal(task.evolution.max_rounds, 40, "the safety cap is not reset by a reopen");
+    });
+  });
+
+  it("leaves a plain card's metadata alone on a release or reopen", async () => {
+    await board(({ commands, repos }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "plain",
+        actor: AGENT,
+        meta: { team: "panel" },
+      });
+      commands.moveStatus({ id: task.id, to: "blocked", actor: AGENT, blockedReason: "external" });
+      commands.moveStatus({ id: task.id, to: "todo", actor: AGENT });
+      assert.deepEqual(repos.tasks.get(task.id).meta, { team: "panel" });
+
+      commands.moveStatus({ id: task.id, to: "canceled", actor: AGENT });
+      commands.moveStatus({ id: task.id, to: "todo", actor: AGENT, reason: "still wanted" });
+      const reopened = repos.tasks.get(task.id);
+      assert.deepEqual(reopened.meta, { team: "panel" });
+      assert.equal(reopened.meta.checkpoint_round, undefined);
+    });
+  });
+});
+
+describe("core/commands/evolution — detach and archive retention", () => {
+  it("keeps a detached child queryable by meta.evolution_of, archived or not", async () => {
+    await board(({ commands, repos }) => {
+      const evolution = createEvolution(commands);
+      const child = commands.createTask({
+        projectId: "proj",
+        title: "the first increment",
+        acceptanceMode: "off",
+        meta: { evolution_of: evolution.identifier, plan_round: "1" },
+        actor: HUMAN,
+      });
+      const relation = commands.addRelation({
+        type: "parent",
+        source: evolution.id,
+        target: child.id,
+        actor: HUMAN,
+      });
+      // Detach: the parent edge goes, the card does not.
+      commands.removeRelation({ relationId: relation.id, actor: HUMAN });
+      assert.ok(commands.getTask({ id: child.id }), "detach never deletes the card");
+
+      const byMeta = (includeArchived) =>
+        repos.tasks.list({
+          metaEquals: [{ key: "evolution_of", value: evolution.identifier }],
+          includeArchived,
+          limit: null,
+        });
+
+      assert.deepEqual(
+        byMeta(false).map((task) => task.identifier),
+        [child.identifier],
+        "the detached child is still the evolution's history",
+      );
+
+      // Archive is a person's act and only for a finished card; afterwards the
+      // same meta query (with --include-archived) still finds it.
+      commands.moveStatus({ id: child.id, to: "canceled", actor: HUMAN });
+      commands.archive({ id: child.id, actor: HUMAN, days: 0 });
+      assert.deepEqual(byMeta(false), [], "an archived card is out of the default scope");
+      assert.deepEqual(
+        byMeta(true).map((task) => task.identifier),
+        [child.identifier],
+        "the archived child is still found by meta",
+      );
+    });
+  });
+});

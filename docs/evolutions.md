@@ -143,7 +143,7 @@ What these are not:
 | Round | `tasks.delivery_round` | the evolution round; a rollup → review is one round, a `REJECT` bumps it twice |
 | Hold epoch | `meta.loop_hold_round` | the same key as a work card; a human move back starts the epoch from here |
 | Slice origin | `meta.checkpoint_round` | `delivery_round - 1` as of the last checkpoint/release; the slice budget counts from here |
-| Hold reason | `meta.loop_hold_code` / `meta.loop_hold_e_code` | new values `evolution_cap`, `no_progress`, `no_plan`; no new key |
+| Hold reason | `meta.loop_hold_code` / `meta.loop_hold_e_code` | new values `evolution_cap`, `no_progress`, `no_plan`, `escalation`; no new key |
 | Plan record | `meta.round_plan {round, refs, hash}` + `round_digest.plan_hash` | the current round's plan; the previous hash sits in the digest so the guard does not depend on archived cards |
 | Current increment | each child's `meta.evolution_of` / `meta.plan_round`; the parent edge is removed after the round closes | the parent holds only the current increment (≤32); earlier cards, reports and reviews survive |
 | Evaluation history | the previous round's review report + `meta.round_digest` (counts, optional metric, plan hash, refs, must-fix) | no full `evolution_last` summary is stored; the digest is a bounded cache, the report is the semantic truth |
@@ -151,8 +151,13 @@ What these are not:
 
 `meta.checkpoint` has the fixed shape
 `{round, decision, slice_rounds?, metric?, rationale?}` with
-`decision ∈ continue | stop | escalate`. `readCheckpointOutcome` treats it as settled only when
-`meta.checkpoint.round === round` and the decision is valid. Like `meta.round_plan`, it is the
+`decision ∈ continue | stop | adjust | escalate` (one inventory,
+`EVOLUTION_CHECKPOINT_DECISIONS`). `readCheckpointOutcome` treats it as settled only when
+`meta.checkpoint.round === round` and the decision is one of those four: any other value (a
+typo, a marker written before the decision) settles nothing, the row retries once, and the
+session's bounded path parks the evolution `no_plan` rather than reading the marker as
+`continue`. The workflow phase applies the same rule, so a malformed marker never silently
+discards what the director wrote. Like `meta.round_plan`, it is the
 loop's record of a decision, not a second round source.
 
 The budgets use different formulas per kind but the same keys:
@@ -169,10 +174,29 @@ The budgets use different formulas per kind but the same keys:
 
 A release and a reopen also write `meta.checkpoint_round = delivery_round - 1` and
 `meta.loop_hold_round = delivery_round`, opening a new epoch; **the safety cap is never
-reset**. An evolution round includes the round bumps a failed acceptance causes. That is
+reset**. The board writes both in the move's own transaction (one `UPDATE`, one version bump),
+and clears the previous epoch's `meta.checkpoint` — a `stop` or `escalate` binds the epoch it
+decided, and its text stays on the decision comment. `meta.loop_hold_code` is kept as audit.
+An evolution round includes the round bumps a failed acceptance causes. That is
 deliberate: the evolution round is a **planning** round, not a rework patch round.
 `in_review → blocked` is a round-bumping edge, so safety and slice count the bumped
 `delivery_round`; do not subtract again before the hold.
+
+Once a checkpoint row settles, the loop applies its decision — the row's probe only proves the
+marker was written:
+
+- `continue` and `adjust` renew the slice: the loop writes
+  `meta.checkpoint_round = round - 1` (idempotent on replay), and the next tick asks for the
+  next round's plan;
+- `stop` writes nothing more. The evolution phase refuses to plan that round, and the card
+  stays `todo` for a person: the console lists it as `evolution-stopped` and the doctor marks
+  it `STOPPED`. An increment that is attached and terminal still goes through the ordinary
+  rollup — that is the "send it to review" half of the design;
+- `escalate` becomes the one crash-safe hold path (`hold_card(escalation)`,
+  `blocked/decision`, E2), exactly as the loop's own stops do.
+
+A card released at the safety cap is stopped again by the next tick: the cap is absolute, so
+releasing without raising `max_rounds` (a human-only edit, ≤64) does not buy a round.
 
 ## Lifecycle
 
@@ -209,11 +233,20 @@ backlog ── a person freezes the criteria ──▶ todo ── director plan
 - **Release and reopen start a new epoch.** A release and a terminal reopen write
   `meta.loop_hold_round = delivery_round` and `meta.checkpoint_round = delivery_round - 1`.
   The criteria stay frozen; the safety cap does not reset.
+- **A director stop resumes through an epoch, not through a raw edit.** A `stop` leaves the
+  card `todo` with `meta.checkpoint` binding the round it decided, so the phase refuses to
+  plan that round. The supported resume is the ordinary release: move the card `todo →
+  blocked → todo` (`issue move <ref> blocked`, then `issue move <ref> todo`); a terminal card
+  uses `issue reopen <ref>`. That move clears `meta.checkpoint`, writes
+  `meta.checkpoint_round = delivery_round - 1`, and the next tick plans the round again.
+  Editing `meta.checkpoint` by hand is not the supported path.
 - **A hold is never lifted automatically** (ADR 0009). Only a person moves the card out.
 - **A hold survives reconcile.** `reconcileContainers` re-rolls a blocked container whose
-  children are all terminal into `in_review`. A blocked evolution carrying `evolution_cap`,
-  `no_progress` or `no_plan` is `held`: `assessClose` skips it, so the stop stays visible until
-  a person acts.
+  children are all terminal into `in_review`. An evolution carrying `evolution_cap`,
+  `no_progress`, `no_plan` or `escalation` is `held`: `assessClose` skips it, so the stop
+  stays visible until a person acts. A release keeps the code as audit, so a `todo` card whose
+  move is newer than `loop_hold_at` is read as released and is closeable again; a marker with
+  no move after it is the hold's crash window and stays held.
 - **An empty round does not enter review.** When every child is terminal but none is `done`
   (all cancelled), the evolution holds `no_progress` instead of rolling up.
 - **A child that stops stops the round.** A child in `blocked(decision)` or `awaiting` pauses
@@ -453,6 +486,18 @@ archived review card.
   and the remaining cap. The **director** decides continue / stop / adjust the plan / adjust
   the metric or slice, writing `meta.checkpoint` + a `decision` comment. A normal checkpoint
   does not block the card and does not interrupt a person; only a director escalation does.
+- **The loop's defaults fill a missing value, never override a frozen one.** The two keys are
+  `MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS` (flag `--evolution-slice-rounds`; 1..12, default
+  12) and `MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS` (flag `--evolution-max-rounds`; 1..64,
+  default 12). A card's own `evolution_json` value always wins, so an operator cannot raise a
+  person's safety cap from the environment; the loop default applies only to a legacy or
+  hand-written card with no value. The loop resolves both once and carries them on its
+  `issue reconcile --workflow` call, whose request body the board's planner reads — so the
+  value an operator sets on the loop is the value the cap and the checkpoint are measured
+  against, not a second default inside the board. An out-of-range value fails fast with
+  `VALIDATION_FAILED` (field, received, min, max) at loop start — never a silent clamp.
+- **There is no other evolution key.** The resolved loop configuration carries exactly these
+  two evolution values; there is no card-count, batch or wall-clock default to add later.
 - **52 rounds is five slices** (12/12/12/12/4): the director renews at each checkpoint and the
   safety cap is 64. No metric is required at any of them; when there is one it is shown as a
   trend.
@@ -483,6 +528,8 @@ archived review card.
 | a criterion needs changing | a person decides; an agent may only propose |
 | a person cancels | `canceled` (not acceptance) |
 | the director continues | the next slice, no human needed |
+| the director stops | no plan for the round; the card stays `todo` for a person (console `evolution-stopped`, doctor `STOPPED`); the person resumes through a release (`blocked → todo` round-trip or `reopen`), which starts a new epoch |
+| the director escalates | hold `escalation` (`blocked/decision`, E2); a person decides |
 | a person releases a hold / reopens | a new epoch; the criteria stay frozen |
 
 ## Invariants
@@ -570,17 +617,45 @@ archived review card.
 An evolution must answer four questions without opening its children: **which round, which
 criteria are unmet, what the last evaluation said, and why it stopped.**
 
-- `taskctl doctor` reports an evolution's round, its hold code (`evolution_cap`,
-  `no_progress`, `no_plan`), a `backlog` draft waiting for confirmation, a delivered evolution
-  with no `done`, an orphaned child, and the current vs historical increment counts.
-- `taskctl console` shows the confirmation request, the checkpoint decision and the hold in
-  the waiting queue.
+The same facts are derived once, in `src/foundation/evolution-facts.mjs`, so the three
+surfaces cannot disagree.
+
+- `taskctl doctor` has an `evolutions` section. Per evolution it reports the round and the
+  `round / max_rounds` position, the slice cadence, the last checkpoint (`checkpoint r<N>
+  <decision>`), the hold (`hold <code> r<N> [E-code]`, or `released <code> r<N> [E-code]` when
+  a person's later move started a new epoch and the code is audit only), the digest (`met / partial / not_met`,
+  the optional metric, and the must-fix count), the newest evaluation's unmet criteria (the
+  non-`met` lines of the newest review report, bounded to three in the human page), the current
+  vs historical increment counts, and the state flags `DRAFT` (a `backlog` evolution waiting
+  for the freeze), `STOPPED` (the director's checkpoint said stop at the current round),
+  `NO DONE` (every attached child is terminal but none achieved) and `ORPHAN` (a detached
+  child that is still live — a card that escaped the container and needs a person). The
+  section costs three bounded, read-only calls per evolution: its increment history
+  (`--meta evolution_of`, archived included, limit 500), its review list (limit 20) and that
+  review's report. A failed read is an `errors` entry, never a reason to stop the report.
+  DRAFT, STOPPED, NO DONE and ORPHAN are attention reasons; the counts themselves never stop
+  a card.
+- `taskctl console` shows a `backlog` evolution as `evolution-confirm` (the freeze the person
+  owes), a `todo` evolution whose director checkpoint said stop as `evolution-stopped`, and,
+  under a held evolution's question, one facts line: round, the hold code (or `released
+  <code>` once a later move made it audit), checkpoint decision, digest and must-fix count,
+  plus the current vs historical increment counts (one bounded history read per rendered
+  evolution).
+- The SLA patrol's `blocked_clarification` evidence carries `evidence.evolution`
+  (`round`, `slice_rounds`, `max_rounds`, `checkpoint_round`, `checkpoint_decision`,
+  `hold_code`, `escalation`) so an alert says which epoch stopped and why. The alert's own
+  fields and thresholds are unchanged; no new timer is added.
 - The metric trend, when present, comes from `meta.round_digest.metric`; a round without one
   shows no trend, which is not an error.
-- Historical increments are queried by `issue list --meta evolution_of=<ref>` (including
-  archived cards); detaching a parent edge does not delete or hide the card.
-- The SLA rows that already cover `blocked` and unanswered questions cover an evolution's
-  wait; no new timer is added.
+- Historical increments are queried by `issue list --meta evolution_of=<ref>` including
+  archived cards (`--include-archived`); detaching a parent edge does not delete or hide the
+  card, and archiving does not either. **Archive is a person's act** (`issue archive`); the
+  loop never archives a card, and `meta` stays queryable afterward. Doctor and console show
+  the current increment count beside the historical one for observation only — there is no
+  count budget.
+- A held evolution is never reconciled back into `in_review`: `assessClose` returns `held`
+  for every evolution hold code (`evolution_cap`, `no_progress`, `no_plan`, `escalation`),
+  and the sweep records `none/held`.
 
 ## Non-goals
 

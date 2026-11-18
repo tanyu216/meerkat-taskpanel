@@ -30,6 +30,7 @@ import {
   BOARD_ACTOR_ID,
   CLI_MAX_OUTPUT_BYTES,
   CLI_TIMEOUT_MS,
+  EVOLUTION_CHECKPOINT_DECISIONS,
   EVENT_STREAM_LINE,
   SYSTEM_KIND,
   URL_ENV,
@@ -520,14 +521,18 @@ export function readReplanOutcome(opts, input = {}, log = () => {}, run = runCli
  * The proof is the decision marker, never the turn's exit code: a checkpoint row
  * is a decision row, so "the card is not `in_progress`" says nothing.
  * `meta.checkpoint.round` names the round the decision audited and
- * `meta.checkpoint.decision` names what was decided (continue / stop / escalate /
- * adjust). A card that already moved past the row's round makes the row stale.
+ * `meta.checkpoint.decision` names what was decided — one of
+ * `EVOLUTION_CHECKPOINT_DECISIONS` (continue / stop / adjust / escalate). A
+ * value outside that inventory is `invalid`: it does not settle the row, so the
+ * bounded retry runs and a stuck marker ends in the session's `no_plan` hold
+ * instead of being silently read as `continue`. A card that already moved past
+ * the row's round makes the row stale.
  *
  * @param {object} opts
  * @param {{card: string, round: number|string}} input
  * @param {(line: string) => void} [log]
  * @param {Function} [run]
- * @returns {{ok: boolean, settled?: boolean, stale?: boolean, decision?: string|null, status?: string|null, error: string|null}}
+ * @returns {{ok: boolean, settled?: boolean, stale?: boolean, decision?: string|null, invalid?: boolean, status?: string|null, error: string|null}}
  */
 export function readCheckpointOutcome(opts, input = {}, log = () => {}, run = runCli) {
   const agent = Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents[0] : null;
@@ -544,7 +549,15 @@ export function readCheckpointOutcome(opts, input = {}, log = () => {}, run = ru
   const status = typeof task.status === "string" ? task.status : null;
   const liveRound = Number(task.delivery_round);
   if (Number.isFinite(liveRound) && liveRound !== round) {
-    return { ok: true, settled: false, stale: true, decision: null, status, error: null };
+    return {
+      ok: true,
+      settled: false,
+      stale: true,
+      decision: null,
+      invalid: false,
+      status,
+      error: null,
+    };
   }
   const checkpoint = metaMarkerOf(task.meta?.checkpoint);
   const decision =
@@ -552,11 +565,22 @@ export function readCheckpointOutcome(opts, input = {}, log = () => {}, run = ru
       ? checkpoint.decision.trim()
       : null;
   const sameRound = Number(checkpoint.round) === round;
+  // A decision outside the four is not a decision. The row stays unsettled (it
+  // is retried, then the session's bounded path parks the evolution `no_plan`),
+  // and the phase refuses to read the typo as `continue`.
+  const valid = decision !== null && EVOLUTION_CHECKPOINT_DECISIONS.includes(decision);
+  const invalid = sameRound && decision !== null && !valid;
+  if (invalid) {
+    log(
+      `checkpoint check for ${card}: unknown decision "${decision}" at round ${round} — the row does not settle`,
+    );
+  }
   return {
     ok: true,
-    settled: sameRound && decision !== null,
+    settled: sameRound && valid,
     stale: false,
-    decision: sameRound ? decision : null,
+    decision: sameRound && valid ? decision : null,
+    invalid,
     status,
     error: null,
   };
@@ -1036,14 +1060,19 @@ export function createLogger(opts) {
     ...(file === null ? {} : { sinks: [stderrSink, file] }),
   });
 
-  // The line logger keeps its `(line, fields)` shape; an `event` a caller names
-  // (e.g. `pool_start_failed`) is carried into the record, not dropped.
-  const log = (line, meta) =>
-    base({
-      level: meta?.level ?? "info",
-      ...(typeof meta?.event === "string" && meta.event !== "" ? { event: meta.event } : {}),
+  // The line logger keeps its `(line, fields)` shape; everything a caller names
+  // rides into the record, so a structured event (`event=skill_opener` with its
+  // key, outcome and duration) is parseable logfmt rather than prose in `msg`.
+  // `event` is emitted only when it is a non-empty name; `message` always wins.
+  const log = (line, meta) => {
+    const { level = "info", event, ...fields } = meta ?? {};
+    return base({
+      ...fields,
+      level,
+      ...(typeof event === "string" && event !== "" ? { event } : {}),
       message: String(line),
     });
+  };
   log.close = () => base.close();
   return log;
 }

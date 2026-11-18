@@ -429,3 +429,113 @@ describe("contract/evolution-container — detach keeps history and the fan-in",
     });
   });
 });
+
+describe("contract/evolution-container — a held evolution is not reconciled back to review", () => {
+  it("reports the hold and leaves the card blocked even with every child terminal", async () => {
+    // The pre-P5 hole: `blocked` is a closeable container status, so a sweep in
+    // the same tick as the hold would roll the evolution into `in_review` and the
+    // person would never see the stop. Every evolution hold code is skipped.
+    await withBoard(({ db }) => {
+      insertProject(db);
+      for (const code of ["evolution_cap", "no_progress", "no_plan", "escalation"]) {
+        const id = `evo-${code}`;
+        const childId = `child-${code}`;
+        insertTask(db, {
+          id,
+          identifier: `PROJ-EVO-${code.toUpperCase()}`,
+          kind: "evolution",
+          status: "blocked",
+          acceptance_mode: "off",
+          meta_json: JSON.stringify({ loop_hold_code: code, loop_hold_round: "13" }),
+        });
+        insertTask(db, {
+          id: childId,
+          identifier: `PROJ-C-${code.toUpperCase()}`,
+          status: "done",
+          parent_id: id,
+        });
+        db.prepare(
+          "INSERT INTO task_relations(relation_type, source_task_id, target_task_id, created_at) VALUES ('parent', ?, ?, ?)",
+        ).run(id, childId, TS);
+      }
+      const repos = createRepositories(db);
+      const ctx = createContext({ db, repos });
+      const commands = createCommands(ctx);
+
+      const reconcile = commands.reconcileContainers({ dryRun: true });
+      for (const code of ["evolution_cap", "no_progress", "no_plan", "escalation"]) {
+        const verdict = reconcile.actions.find(
+          (action) => action.epic === `PROJ-EVO-${code.toUpperCase()}`,
+        );
+        assert.equal(verdict.action, "none", `${code}: the sweep never closes a held card`);
+        assert.equal(verdict.reason, "held", `${code}: the refusal names the hold`);
+      }
+      assert.equal(commands.getTask({ id: "evo-evolution_cap" }).status, "blocked");
+    });
+  });
+
+  it("does not treat a released card's stale hold code as a hold", async () => {
+    // The release keeps `loop_hold_code` as audit (`evolutionEpochMeta`), so a
+    // `todo` card with a code but a move newer than `loop_hold_at` is released:
+    // it must be closeable again, or the code would freeze the card forever.
+    await withBoard(({ db }) => {
+      insertProject(db);
+      insertTask(db, {
+        id: "evo",
+        identifier: "PROJ-EVO",
+        kind: "evolution",
+        status: "todo",
+        acceptance_mode: "off",
+        meta_json: JSON.stringify({
+          loop_hold_code: "evolution_cap",
+          loop_hold_round: "13",
+          loop_hold_at: "2026-10-01T00:00:00.000Z",
+        }),
+        status_changed_at: TS,
+      });
+      insertTask(db, { id: "child", identifier: "PROJ-C", status: "done", parent_id: "evo" });
+      db.prepare(
+        "INSERT INTO task_relations(relation_type, source_task_id, target_task_id, created_at) VALUES ('parent', 'evo', 'child', ?)",
+      ).run(TS);
+      const repos = createRepositories(db);
+      const ctx = createContext({ db, repos });
+      const commands = createCommands(ctx);
+      const reconcile = commands.reconcileContainers({ dryRun: true });
+      const verdict = reconcile.actions.find((action) => action.epic === "PROJ-EVO");
+      assert.notEqual(verdict.reason, "held", "a released card is not held");
+    });
+  });
+
+  it("keeps the crash window held: a marker with no move after it", async () => {
+    // The hold's executor writes the marker first and moves to `blocked` after;
+    // a crash between the two leaves a `todo` card with the marker and an old
+    // `status_changed_at`. That is not a release, so the rollup must not rescue
+    // the card into `in_review` before the hold lands.
+    await withBoard(({ db }) => {
+      insertProject(db);
+      insertTask(db, {
+        id: "evo",
+        identifier: "PROJ-EVO",
+        kind: "evolution",
+        status: "todo",
+        acceptance_mode: "off",
+        meta_json: JSON.stringify({
+          loop_hold_code: "no_progress",
+          loop_hold_round: "1",
+          loop_hold_at: "2026-10-08T00:00:00.000Z",
+        }),
+        status_changed_at: "2026-10-07T00:00:00.000Z",
+      });
+      insertTask(db, { id: "child", identifier: "PROJ-C", status: "done", parent_id: "evo" });
+      db.prepare(
+        "INSERT INTO task_relations(relation_type, source_task_id, target_task_id, created_at) VALUES ('parent', 'evo', 'child', ?)",
+      ).run(TS);
+      const repos = createRepositories(db);
+      const ctx = createContext({ db, repos });
+      const commands = createCommands(ctx);
+      const reconcile = commands.reconcileContainers({ dryRun: true });
+      const verdict = reconcile.actions.find((action) => action.epic === "PROJ-EVO");
+      assert.equal(verdict.reason, "held");
+    });
+  });
+});
