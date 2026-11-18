@@ -47,7 +47,7 @@ surface a real problem even outside the list — an extra finding blocks `APPROV
 
 A target project adds its own scenario by committing markdown files under
 `docs/agents/review-scenarios/`; read them at the delivered sha and apply every match alongside
-the built-in row. The installed `setup-meerkat` skill's Step 4 is the only writer of these
+the built-in row. The installed `coding-init` skill's project-rules step is the only writer of these
 files; a role or a card adds one by hand only through that step. The directory is the inventory
 — no manifest or config key. A card that only a project scenario names still gets the generic
 floor; the project scenario refines it. A project scenario adds checks;

@@ -1474,7 +1474,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
 
     // The project extension: one directory, no manifest, add-only precedence.
     assert.match(universal, /docs\/agents\/review-scenarios\//, "SKILL.md names the project directory");
-    assert.match(universal, /setup-meerkat/, "SKILL.md names the only writer of project scenarios");
+    assert.match(universal, /coding-init/, "SKILL.md names the only writer of project scenarios");
     assert.match(universal, /never weakens the protocol or the verdict rule/i);
     assert.match(protocol, /docs\/agents\/review-scenarios\//, "the protocol applies project scenarios");
     assert.match(index, /Project-defined scenarios/);
@@ -1484,8 +1484,8 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.match(index, /Only the human decision ladder can waive a gate/i);
     assert.match(index, /A delivery cannot loosen its own review/i);
     assert.match(index, /git show <sha>\^:<path>/);
-    assert.match(index, /setup-meerkat/, "the project scenario writer is setup-meerkat");
-    assert.match(index, /only\*\* writer|only writer/i, "setup-meerkat alone writes project scenarios");
+    assert.match(index, /coding-init/, "the project scenario writer is coding-init");
+    assert.match(index, /only\*\* writer|only writer/i, "coding-init alone writes project scenarios");
     assert.match(
       index,
       /names the directory and every file in it/i,

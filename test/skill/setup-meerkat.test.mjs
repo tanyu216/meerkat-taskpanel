@@ -85,7 +85,7 @@ function tree(dir) {
   return files.sort();
 }
 
-describe("skill frontmatter and the six-step shape", () => {
+describe("skill frontmatter and the four-step shape", () => {
   it("is a command-only skill with a substantial description", () => {
     const text = readFileSync(join(SKILL, "SKILL.md"), "utf8");
     assert.match(text, /^---\r?\n/);
@@ -95,16 +95,14 @@ describe("skill frontmatter and the six-step shape", () => {
     assert.ok(description.length >= 20);
   });
 
-  it("runs six steps in the fixed order, each with its own reference", () => {
+  it("runs four steps in the fixed order, each with its own reference", () => {
     const skill = readFileSync(join(SKILL, "SKILL.md"), "utf8");
     assert.match(skill, /## How a run is structured/);
     const headings = [
       "## 1. Install and upgrade",
       "## 2. Configuration",
-      "## 3. The director's project rules",
-      "## 4. The board skill's project rules",
-      "## 5. Roles across agent platforms",
-      "## 6. Create a role",
+      "## 3. Roles across agent platforms",
+      "## 4. Create a role",
     ];
     let previous = -1;
     for (const heading of headings) {
@@ -116,19 +114,21 @@ describe("skill frontmatter and the six-step shape", () => {
     for (const reference of [
       "references/install-upgrade.md",
       "references/config.md",
-      "references/director-project.md",
-      "references/board-project.md",
       "references/roles-platforms.md",
       "references/new-role.md",
     ]) {
       assert.ok(skill.includes(reference), `the skill points at ${reference}`);
       assert.ok(existsSync(join(SKILL, reference)), `${reference} exists`);
     }
+    for (const moved of ["references/board-project.md", "references/director-project.md", "references/worktree-guard.md", "references/matt-pocock.md"]) {
+      assert.equal(existsSync(join(SKILL, moved)), false, `${moved} moved to coding-init`);
+    }
     assert.match(skill, /detection runs once|Detection runs once|Run detection once/i, "detection is once");
-    assert.match(skill, /six steps in a fixed order/i, "the run is framed as steps");
+    assert.match(skill, /four steps in a fixed order/i, "the run is framed as steps");
     assert.doesNotMatch(skill, /\bsix rounds\b|\brounds? [1-6]\b/i, "setup numbering is steps, not rounds");
     assert.match(skill, /round protocol/i, "the director's decision round protocol is untouched");
     assert.match(skill, /fast path/i, "an already-set-up run can stop early");
+    assert.match(skill, /Project initialization is `coding-init`'s/i, "project initialization is delegated");
   });
 
   it("asks only real decisions and always asks safety confirmations", () => {
@@ -148,12 +148,11 @@ describe("skill frontmatter and the six-step shape", () => {
     assert.doesNotMatch(skill, /floor, not a ceiling/i, "the old floor rule is gone");
   });
 
-  it("delegates the instruction entry to the init skill once and names no host file", () => {
+  it("adds only its own entry pointers through the init skill once and names no host file", () => {
     const skill = readFileSync(join(SKILL, "SKILL.md"), "utf8");
     assert.match(skill, /Call the `init` skill for/, "the delegation is the direct instruction");
     assert.match(skill, /\/meerkat/, "the entry points card work at the board skill");
     assert.match(skill, /docs\/agents\//, "the entry points board rules at docs/agents");
-    assert.match(skill, /card scope/i, "the entry carries the card scope");
     assert.match(
       skill,
       /load the matching role skill[^.]*before the first edit/i,
@@ -163,31 +162,8 @@ describe("skill frontmatter and the six-step shape", () => {
     assert.match(skill, /never write an entry yourself|never write an entry/i, "setup never writes it");
     assert.match(skill, /no `init` skill|has no `init` skill/i, "the missing-init path is named");
     assert.match(skill, /report `skip`|reports? `skip`/i, "the missing-init outcome is skip");
-    assert.match(skill, /review-scenarios\//, "the entry names the project scenario directory");
-    assert.match(skill, /name \*\*every\*\* scenario file/i, "the entry names every scenario file");
-  });
-
-  it("offers project review scenarios through setup only", () => {
-    const skill = readFileSync(join(SKILL, "SKILL.md"), "utf8");
-    const reference = readFileSync(join(SKILL, "references/board-project.md"), "utf8");
-    for (const text of [skill, reference]) {
-      assert.match(text, /docs\/agents\/review-scenarios\//, "the scenario directory is named");
-      assert.match(text, /reviewer/i, "the reviewer owns the discovery");
-    }
-    assert.match(skill, /references\/scenarios\/README\.md/, "the installed scenario manual is named");
-    assert.match(skill, /No \(recommended\)/, "the gate defaults to skip");
-    assert.match(skill, /only for a type the user selected/i, "only selected types are written");
-    assert.match(skill, /the user's answers only/i, "the file records answers, not a template");
-    assert.match(
-      skill,
-      /augments the reviewer's built-in floors and never weakens/i,
-      "the project file is add-only",
-    );
-    assert.match(skill, /the \*\*only\*\* writer of project scenarios/i, "setup is the only writer");
-    assert.match(reference, /## Checks/, "the template names its checks");
-    assert.match(reference, /## Blocks APPROVE/, "the template names the blocking list");
-    assert.match(reference, /<project>\.md/, "a project-wide file is named after the project");
-    assert.match(reference, /written` \/ `unchanged` \/ `conflict`/, "the re-run outcomes are named");
+    assert.match(skill, /carry every line it already has/i, "an existing entry is carried forward");
+    assert.match(skill, /belong to\s+`coding-init`/i, "the rule pointers are coding-init's");
   });
 
   it("keeps the setup prose free of host instruction filenames", () => {
@@ -210,55 +186,12 @@ describe("skill frontmatter and the six-step shape", () => {
     assert.doesNotMatch(text, /<!--\s*\/?meerkat:task-entry\s*-->/, "no managed block");
   });
 
-  it("writes one create-card document and no card-scope file", () => {
+  it("leaves the project rules and the build entry to coding-init", () => {
     const skill = readFileSync(join(SKILL, "SKILL.md"), "utf8");
-    const reference = readFileSync(join(SKILL, "references/board-project.md"), "utf8");
-    for (const name of ["create-card.md", "issue-tracker.md", "triage-labels.md", "domain.md", "decision-policy.md"]) {
-      assert.ok(reference.includes(name), `board-project.md names ${name}`);
-    }
-    assert.doesNotMatch(
-      reference,
-      /### `docs\/agents\/(?:acceptance-mode|epic-cards)\.md`/,
-      "the retired pair is not a document to write",
-    );
-    assert.match(reference, /no project default/i, "acceptance has no project default");
-    assert.match(reference, /outside the roles is outside the board/i, "the card scope has a rule");
-    assert.match(reference, /references\/scenarios\/create\.md/, "the default manual is named");
-    assert.match(
-      reference,
-      /agent-dir>?\/skills\/meerkat\/references\/scenarios\/create\.md/,
-      "the installed path is spelled out",
-    );
-    assert.match(reference, /copies differ/i, "a multi-kind divergence is surfaced");
-    assert.match(reference, /only their answers/i, "the page records choices, not a copy");
-    assert.match(reference, /earlier (?:run|setup)/i, "an existing project's pair is migrated");
-    assert.doesNotMatch(reference, /card-scope\.md/, "card scope is not a separate document");
-    assert.match(skill, /docs\/agents\//);
-    assert.match(skill, /create-card\.md/);
-    assert.doesNotMatch(skill, /acceptance-mode\.md|epic-cards\.md/);
-    assert.match(reference, /epic-graphs\.md/, "the optional graph document is offered");
-    assert.doesNotMatch(reference, /epic-splitting boundary/i, "the old epic boundary is gone");
-    assert.doesNotMatch(skill, /epic-splitting boundary/i, "the setup skill no longer asks for it");
-    assert.match(skill, /assets\/epic-graphs\.md/, "the bundled default template is named");
-    const asset = readFileSync(join(SKILL, "assets/epic-graphs.md"), "utf8");
-    for (const graph of ["dev-verify", "requirement"]) {
-      assert.match(asset, new RegExp(`^## ${graph}$`, "m"), `the default template carries ${graph}`);
-    }
-    for (const stage of ["design", "test-design", "test-exec", "product-acceptance"]) {
-      assert.match(asset, new RegExp(`### stage ${stage}`), `requirement carries the ${stage} stage`);
-    }
-    assert.match(asset, /^Epic mode: auto$/m, "the default template carries the epic mode");
-  });
-
-  it("keeps the director policy a pointer, never a copy", () => {
-    const skill = readFileSync(join(SKILL, "SKILL.md"), "utf8");
-    const reference = readFileSync(join(SKILL, "references/director-project.md"), "utf8");
-    assert.match(skill, /docs\/agents\/decision-policy\.md/);
-    assert.match(skill, /never copy it|never copy/i, "the policy is a pointer");
-    assert.match(reference, /E1[–-]E5/);
-    assert.match(reference, /only the items the user changed/i, "only changed items are written");
-    assert.match(reference, /never the full default table|never a wholesale copy/i);
-    assert.match(reference, /never copy the installed/i, "the installed policy is not copied");
+    assert.match(skill, /The scaffold and its Makefile build entry/i);
+    assert.match(skill, /`docs\/agents\/` project rules/i);
+    assert.doesNotMatch(skill, /## \d\. The director's project rules/);
+    assert.doesNotMatch(skill, /## \d\. The board skill's project rules/);
   });
 
   it("routes every work shape to exactly one accountable role", () => {
@@ -343,7 +276,7 @@ describe("skill frontmatter and the six-step shape", () => {
   it("keeps the skill-creator eval prompts parseable", () => {
     const evals = JSON.parse(readFileSync(join(SKILL, "evals", "evals.json"), "utf8"));
     assert.equal(evals.skill_name, "setup-meerkat");
-    assert.equal(evals.evals.length, 14);
+    assert.equal(evals.evals.length, 10);
     for (const entry of evals.evals) {
       assert.equal(typeof entry.prompt, "string");
       assert.ok(entry.prompt.length > 20, `eval ${entry.id}: prompt`);
@@ -356,23 +289,23 @@ describe("skill frontmatter and the six-step shape", () => {
       "move-role-between-platforms",
       "decision-round",
       "reviewer-catches-omission",
-      "card-scope",
       "security-toolchain-install",
       "init-writes-requirements",
-      "project-review-scenarios",
     ]) {
       assert.ok(names.has(name), `eval ${name} must exist`);
+    }
+    for (const moved of ["card-scope", "project-review-scenarios", "existing-tracker", "worktree-guard-is-an-optional-step-4-step"]) {
+      assert.equal(names.has(moved), false, `eval ${moved} moved to coding-init`);
     }
     const init = evals.evals.find((entry) => entry.name === "init-writes-requirements");
     const text = init.assertions.join("\n");
     assert.match(text, /CLAUDE\.md|AGENTS\.md/, "the eval names the host instruction file");
     assert.match(text, /\/meerkat/);
     assert.match(text, /docs\/agents\//);
-    assert.match(text, /card scope/i);
     assert.match(text, /init/i);
     assert.match(text, /role skill/i, "the eval names the card-less role-skill trigger");
-    assert.match(text, /review-scenarios\//, "the eval names the project scenario directory");
-    assert.match(text, /every scenario file/i, "the eval names every scenario file");
+    assert.match(text, /coding-init/, "the eval names the other skill's scope");
+    assert.doesNotMatch(text, /every scenario file/i, "the scenario list is coding-init's");
 
     const interview = evals.evals.find((entry) => entry.name === "setup-interview");
     const interviewText = interview.assertions.join("\n");

@@ -137,7 +137,8 @@ that already carry them (a fresh role defaults to the primary kind).
 The runtime finds the director wherever it is installed, so its location is never a config
 value.
 
-System initialization is not this step's: the scaffold, project documents, agent instructions,
+Project initialization is not this step's: the scaffold and its build entry, the project
+documents, the `docs/agents/` project rules, agent instructions, the worktree rules and guard,
 CI gates and security toolchain ship with **`coding-init`**. Point at
 `<coding-init-skill-dir>/scripts/security-tools.mjs --check` and let the human run
 `/coding-init` after the architecture is approved.

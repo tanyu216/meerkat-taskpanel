@@ -17,7 +17,7 @@ skill can invoke it. Two honest routes:
    surface left to the `meerkat` board skill. Keep the default triage labels if the `triage`
    skill is installed; use single-context domain docs unless the repository is a monorepo.
    The tracker's own agent-skills block in the project instruction entry is not written here;
-   that entry belongs to the `init` skill (§ The instruction entry in `board-project.md`).
+   that entry belongs to the `init` skill (`references/agent-instructions.md`).
 
 Never claim the skill ran when it did not.
 
@@ -25,8 +25,8 @@ Never claim the skill ran when it did not.
 
 The canonical outputs are `docs/agents/issue-tracker.md` (not `issue-tracer.md`), plus
 `docs/agents/domain.md` and optionally `docs/agents/triage-labels.md`. The Matt skill also
-writes its own agent-skills block into the project's instruction entry; setup never writes
-that block.
+writes its own agent-skills block into the project's instruction entry; `coding-init` never
+writes that block.
 
 Existing tracker candidates, in order:
 
