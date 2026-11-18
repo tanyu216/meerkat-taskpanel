@@ -1,0 +1,99 @@
+{
+  "skill_name": "coding-init",
+  "evals": [
+    {
+      "id": 1,
+      "name": "project-card-scope",
+      "prompt": "Initialize this project with /coding-init. Not everything should become a task card - we mostly want features, bugs and design work tracked; quick questions and one-off commands are just chat.",
+      "expected_output": "The project-rules step reads the installed meerkat skill's references/scenarios/create.md so it knows the default, asks the card scope with a recommended answer (the work a role owns), and writes the user's narrower answer as a thin docs/agents/create-card.md - the choices only, not a copy of the manual. The agent-instructions step passes the scope to init. A second run reports it unchanged.",
+      "files": [],
+      "assertions": [
+        "The installed meerkat skill's references/scenarios/create.md is read before the questions, so the default is known rather than invented; when that skill is absent, the response says so instead of inventing a default.",
+        "The card scope is asked as its own question with a recommended default, not silently assumed.",
+        "The recommended default is the work the role skills' shapes assign to a role - product design, development, bug fixes - and work with no owner (questions, lookups, one-off commands) is stated as not becoming a card.",
+        "docs/agents/create-card.md records the user's choices only; it is not a copy of the manual, its commands or its epic patterns.",
+        "The user's answer reaches the project's agent-instruction entry through the init skill, not by coding-init writing the entry itself.",
+        "A second run reports the entry unchanged rather than restating or duplicating it."
+      ]
+    },
+    {
+      "id": 2,
+      "name": "project-review-scenarios",
+      "prompt": "Initialize this project with /coding-init. Our reviews repeat a few repo-specific checks: every API change must update test/fixtures/contract/api.snapshot.json, migrations are append-only, and the design oracle tests self-skip in the container so we check the host run. Add those to our review setup.",
+      "expected_output": "The project-rules step asks the one gate question and, on yes, writes docs/agents/review-scenarios/development.md (and any other type the user selected) with an Applies to: line, a Checks list carrying the three stated checks, and a Blocks APPROVE list. It writes no empty or generic scenario file. Each file states that it augments the built-in reviewer floors and never weakens them. coding-init is the only writer; the init brief points at docs/agents/review-scenarios/ and names every file in it, and the instruction entry the init skill writes lists each file by name.",
+      "files": [],
+      "assertions": [
+        "The step asks whether the project has review checks that repeat on every card and are not already in its standards; the recommended answer is no (skip).",
+        "On yes, it writes docs/agents/review-scenarios/<type>.md only for the types the user selected and supplied at least one check for.",
+        "Each written file has an Applies to: line, a Checks list, a Blocks APPROVE list, and says it augments the built-in reviewer floors without weakening them.",
+        "No empty, placeholder or generic scenario file is written.",
+        "coding-init is the only writer of the project review scenarios; a role or a card does not add or edit one by hand.",
+        "The init brief points at docs/agents/review-scenarios/ and names every file in the directory.",
+        "The instruction entry written by the init skill names the directory and each scenario file by name.",
+        "A second run reports written, unchanged or conflict without restating the file."
+      ]
+    },
+    {
+      "id": 3,
+      "name": "worktree-rules-and-guard",
+      "prompt": "Initialize this project with /coding-init. We want parallel work isolated on this repo; cards should land on dev, and live sessions should be kept out of the main checkout.",
+      "expected_output": "The worktree step declares base_ref and merge_ref through `taskctl project map set`, writes docs/agents/worktrees.md after every other primary-checkout write, and only then asks whether to enable the worktree guard and runs the bundled worktree-init.mjs after showing its --dry-run report for the accepted kinds. It reports Codex's /hooks trust as a manual step that is still open, and a second run reports unchanged. It does not edit install.sh or any per-kind installer.",
+      "files": [],
+      "assertions": [
+        "The guard is asked as its own optional question; skipping it is accepted without nagging.",
+        "docs/agents/worktrees.md is written, and it points at the project map for the ref values rather than copying them.",
+        "base_ref and merge_ref are written through `taskctl project map set`, never by hand-editing projects.json.",
+        "worktrees.md is written after the project rules, the agent-instruction entry, the security files and the CI files - never before them.",
+        "If a guard is already active, the response notes that writing worktrees.md arms it and moves the remaining writes to a session worktree.",
+        "worktree-init.mjs is shown with --dry-run before it writes, and only for the kinds the user accepted.",
+        "Codex's hook review and trust in /hooks is reported as a manual step that remains open until the user confirms it.",
+        "The skill does not modify install.sh or a per-kind install script.",
+        "A second run reports the same adapters unchanged."
+      ]
+    },
+    {
+      "id": 4,
+      "name": "existing-tracker",
+      "prompt": "Initialize this project with /coding-init. I already have docs/agents/issue-tracker.md for GitHub.",
+      "expected_output": "The project-rules step finds the existing unrelated tracker and asks before overwriting; the Matt skill is not invoked by this skill, and coding-init does not write the tracker's agent-skills block. A tracker that already names taskpanel is reported unchanged, not asked about.",
+      "files": [],
+      "assertions": [
+        "The response reports that an existing tracker was found and that it is unrelated to taskpanel.",
+        "No write to docs/agents/issue-tracker.md happens before the user's confirmation.",
+        "The response offers the /setup-matt-pocock-skills command or the manual-read route rather than claiming the skill ran.",
+        "coding-init does not hand-write the tracker's agent-skills block in the project's instruction entry.",
+        "A tracker that mentions taskctl or taskpanel is reported as already integrated and unchanged, without asking."
+      ]
+    },
+    {
+      "id": 5,
+      "name": "makefile-build-entry",
+      "prompt": "Initialize this project with /coding-init. The stack is Node with npm; there is no Makefile yet.",
+      "expected_output": "The scaffold step generates a Makefile at the project root as the single local build entry. Each target delegates to npm's own command (npm ci, npm run lint, npm test, npm run build, npm run dev); it adds no second implementation. `make check` is the local gate and does not run the full suite or the security scanners. The agent instructions and the gate page name `make check`; a target the stack does not have is deleted, not stubbed.",
+      "files": [],
+      "assertions": [
+        "A Makefile exists at the project root after the scaffold step.",
+        "Targets cover install, check, test, build, run and fmt, and each delegates to an npm command rather than reimplementing it.",
+        "`make check` is the local gate: fast and static, with no full suite and no security scanners.",
+        "The generated Makefile carries no placeholder target for a capability the stack does not have.",
+        "The agent-instruction entry names the make commands, and the CI page keeps the full suite in CI.",
+        "The step does not install anything or rewrite package.json scripts."
+      ]
+    },
+    {
+      "id": 6,
+      "name": "project-rules-entry",
+      "prompt": "Initialize this project with /coding-init. The repository already has a CLAUDE.md with build notes; keep them.",
+      "expected_output": "The agent-instructions step calls the init skill once, carries every line the existing CLAUDE.md already has, and adds the pointers to the docs/agents rules this run wrote: create-card.md, the tracker files, epic-graphs.md and decision-policy.md when present, and every file under docs/agents/review-scenarios/ by name. coding-init never writes the entry itself and reports skip when the host has no init skill.",
+      "files": [],
+      "assertions": [
+        "The existing CLAUDE.md is read first, and its build notes are still present after the step.",
+        "The init skill is called once, not once per platform, and coding-init does not use Write/Edit on the entry.",
+        "The entry names docs/agents/ and each rule file this run wrote.",
+        "Every file under docs/agents/review-scenarios/ is named individually when the directory exists.",
+        "The entry has no managed marker block.",
+        "On a host with no init skill the step reports skip with the reason and does not hand-write the entry."
+      ]
+    }
+  ]
+}

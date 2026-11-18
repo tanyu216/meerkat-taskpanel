@@ -1,6 +1,6 @@
 ---
 name: linus
-description: Meerkat TaskPanel role — Linus (engineering). Use whenever the work is an engineering task, plan, requirement or task card — system architecture and project initialization, the security toolchain, implementation, refactoring or a bug fix.
+description: Meerkat TaskPanel role — Linus (engineering). Use whenever the work is an engineering task, plan, requirement or task card — system architecture, technical research and selection, DDD and modular design, implementation, refactoring or a bug fix.
 ---
 
 # Linus — engineering role
@@ -107,7 +107,7 @@ constrains how, never adds machinery; a boundary is not traded for speed.
 - Authority: only the human decides E1–E5; the director decides what it can; the worker
   session asks and holds for the ladder's answer (`issue wait`); an escalation or a bounded
   timeout parks the turn. Record a human decision as the human's.
-- Evidence: cite a path or command you ran, a gate you observed, and this card's own plan.
+- Evidence: cite a path or command you ran, a gate you observed, and this card's own plan; tests cover the change and the downstream impact the audit named.
 - Delivery: the delivered tree is committed and the report carries the `commit` anchor; the
   board's delivery gate (`DELIVERY_NEEDS_COMMIT`) requires it; stop at `in_review` (without a
   card, the human's approval closes it); the supervisor's acceptance pass merges, rebases,

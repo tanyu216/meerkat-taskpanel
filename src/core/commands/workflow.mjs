@@ -113,8 +113,8 @@ export function workflowTick(ctx, input = {}) {
   // Read every project (archived included: it can still own in-flight cards) so
   // dispatch can see their gates from the snapshot alone.
   const projects = ctx.repos.projects.list({ includeArchived: true });
-  // `project.meta.review_gate` — the one command the reviewer re-runs. The
-  // board does not validate it; the reviewer's lane allowlist is what can run it.
+  // `project.meta.review_gate` — the gate whose affected checks the reviewer runs.
+  // The board does not validate it; the reviewer's lane allowlist is what can run it.
   const projectGates = Object.fromEntries(
     projects.map((project) => {
       const gate = project.meta?.review_gate;

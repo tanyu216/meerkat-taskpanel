@@ -4,6 +4,10 @@
 
 Accepted — 2026-10-31.
 
+> **Note (2026-11-19):** **Superseded in part by ADR 0031.** System initialization and the
+> security toolchain live in the command-only `coding-init` skill; Linus designs the architecture.
+> The rest stands.
+
 ## Context
 
 The standard team existed only as a **template** inside `setup-meerkat`
