@@ -6,7 +6,7 @@
  *   1. the generic layer carries no design/verification classification — the
  *      create manual, the board skill and `taskctl doctor` no longer demand it;
  *   2. a project's `docs/agents/epic-graphs.md` is the only content source, and it is
- *      absent by default — `setup-meerkat` installs a default only after a user says yes;
+ *      absent by default — `coding-init` installs a default only after a user says yes;
  *   3. the `meerkat` skill's epic page owns the mechanics: read the graph, create the
  *      epic, create `backlog` children with `--parent` + `--target`, add explicit edges,
  *      release to `todo`, then read the whole graph back.
@@ -29,7 +29,7 @@ const MEERKAT = read("skills/meerkat/SKILL.md");
 const CREATE = read("skills/meerkat/references/scenarios/create.md");
 const EPIC = read("skills/meerkat/references/scenarios/epic.md");
 const DOC = read("docs/agents/epic-graphs.md");
-const ASSET = read("skills/setup-meerkat/assets/epic-graphs.md");
+const ASSET = read("skills/coding-init/assets/epic-graphs.md");
 const TRIAGE = read("skills/meerkat-director/references/triage.md");
 const ADMIN = read("docs/agents/create-card.md");
 
@@ -61,7 +61,7 @@ describe("generic layer: no classification contract", () => {
 describe("epic graph: one source, absent by default", () => {
   it("ships this project's graph and the setup default asset", () => {
     assert.ok(existsSync(join(ROOT, "docs/agents/epic-graphs.md")));
-    assert.ok(existsSync(join(ROOT, "skills/setup-meerkat/assets/epic-graphs.md")));
+    assert.ok(existsSync(join(ROOT, "skills/coding-init/assets/epic-graphs.md")));
     for (const graph of ["dev-verify", "requirement"]) {
       assert.match(DOC, new RegExp(`^## ${graph}$`, "m"));
       assert.match(ASSET, new RegExp(`^## ${graph}$`, "m"));
@@ -110,7 +110,7 @@ describe("epic graph recipe", () => {
     assert.match(EPIC, /taskctl project dir <p> --json/);
     assert.match(EPIC, /docs\/agents\/epic-graphs\.md/);
     assert.match(EPIC, /File missing: \*\*stop\*\*/);
-    assert.match(EPIC, /setup-meerkat/);
+    assert.match(EPIC, /coding-init/);
     assert.match(EPIC, /Never fall back to a built-in graph/);
   });
 

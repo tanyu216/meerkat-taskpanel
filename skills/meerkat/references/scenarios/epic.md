@@ -68,8 +68,8 @@ stacked on each other's branches, and `test-design` must land green with `dev` a
 deliverable is independent of the feature (a test inventory, an acceptance-to-test trace, fixtures,
 or cases against an interface that is already merged). If it would author executable tests that
 import the new module, it is not a sibling: fold that work into `dev`, or let `test-execution`
-author and run the tests after `dev` lands. Check by running the suite on the `test-design`
-branch before merging it.
+author and run the tests after `dev` lands. Check by running the affected suite on the
+`test-design` branch before merging it.
 
 `test-execution` lands only after both are on the base branch, so its branch carries no unmerged
 sibling commit. One more trap: `issue candidates` withholds a card whose `blocks` predecessor is
@@ -106,7 +106,7 @@ graph's *content* belongs to the project. No graph is built in here.
 `taskctl project dir <p> --json` and read `<dir>/docs/agents/epic-graphs.md`.
 
 - File missing: **stop**. Say the project has no epic graph, that it is the only source for
-  multi-role epics, and point at `setup-meerkat` to install one from its default template
+  multi-role epics, and point at `coding-init` to install one from its default template
   after the user confirms. Never fall back to a built-in graph.
 - Named graph missing: stop and list the graph names the file does carry.
 - Validate the generic structure: one `Epic mode: <auto|human|off>` line (the epic's

@@ -24,8 +24,8 @@ the target card's worktree, reads them at the delivered sha, and applies every f
 `Applies to:` line matches the card. A project scenario may name a target type no built-in
 scenario names — that is the supported way to add a bespoke audit floor.
 
-The installed `setup-meerkat` skill's Step 4 is the **only** writer of these files: a role, a
-card or a session creates or edits one by hand only through that step. It asks for the
+The installed `coding-init` skill's project-rules step is the **only** writer of these files: a
+role, a card or a session creates or edits one by hand only through that step. It asks for the
 project's checks, writes only the types the project selects, and updates the project's
 agent-instruction entry so it names the directory and every file in it.
 

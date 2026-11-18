@@ -19,8 +19,9 @@ place:
   kind(s) that already carry it and are in `--target`. Installation location is the platform
   the role runs on.
 - **`setup-meerkat`** (`skills/setup-meerkat/`) — the user-invoked `/setup-meerkat`
-  command: it detects what is installed, repairs what is missing, offers the Matt Pocock
-  issue-tracker integration, and moves role skills between platforms. The bash installer
+  command: it detects what is installed, repairs what is missing, and moves role skills
+  between platforms. Project initialization — the scaffold, the `docs/agents/` project rules
+  and the worktree guard — is `/coding-init`. The bash installer
   copies it **on the primary kind only**; the repository bundle and marketplace still carry
   it for the other agent kinds.
 
@@ -53,10 +54,11 @@ There are three layers, and it is worth keeping them straight:
    it; it prints the command and you run it once. The repository root *is* the board's
    plugin root (`.claude-plugin/plugin.json`), which is what lets every harness share the
    one `skills/` tree instead of receiving a copy. The marketplace has a single entry —
-   `meerkat-taskpanel`, sourced at `./`. `meerkat-director`, `meerkat-chat`, the role skills
-   and `setup-meerkat` are **not** separate marketplace plugins: the root bundle carries them
-   from the same tree, and `install.sh` copies the director, chat console, setup command and
-   roles into the **primary** agent kind's skill directory only.
+   `meerkat-taskpanel`, sourced at `./`. `meerkat-director`, `meerkat-chat`, the role skills,
+   `setup-meerkat` and `coding-init` are **not** separate marketplace plugins: the root bundle
+   carries them from the same tree, and `install.sh` copies the director, chat console, setup
+   command, system-initialization command and roles into the **primary** agent kind's skill
+   directory only.
 
 > **Status: the engine has landed in full.** The skill is discoverable, the `taskctl`
 > commands it describes are implemented, and the board backend (`src/server/`, HTTP + SSE)
@@ -207,17 +209,17 @@ match the assignee the board uses for it; it defaults to `Worker`.
 
 ## Where things land
 
-| Agent | `--target` | Board skill | Director + chat + setup | Role skills |
+| Agent | `--target` | Board skill | Director + chat + setup + init | Role skills |
 |---|---|---|---|---|
-| Claude Code | `claude` | `~/.claude/skills/meerkat` | `~/.claude/skills/{meerkat-director,meerkat-chat,setup-meerkat}` **when primary** | `~/.claude/skills/<role>` when the role is assigned there |
-| Codex | `codex` | `~/.codex/skills/meerkat` | `~/.codex/skills/{meerkat-director,meerkat-chat,setup-meerkat}` **when primary** | `~/.codex/skills/<role>` when the role is assigned there |
-| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat` | `~/.agents/skills/{meerkat-director,meerkat-chat,setup-meerkat}` **when primary** | `~/.agents/skills/<role>` when the role is assigned there |
+| Claude Code | `claude` | `~/.claude/skills/meerkat` | `~/.claude/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.claude/skills/<role>` when the role is assigned there |
+| Codex | `codex` | `~/.codex/skills/meerkat` | `~/.codex/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.codex/skills/<role>` when the role is assigned there |
+| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat` | `~/.agents/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.agents/skills/<role>` when the role is assigned there |
 
 **The primary kind** is the explicit `--supervisor=enable` actor kind when one is named,
 else the first `claude|codex|pi` in normalized `--target` order — `--target all` → `claude`;
 `--target codex,pi` → `codex`. It is the same primary `--supervisor=enable` acts on. The
-director, the chat console, `setup-meerkat` and a fresh install's role skills go there, and
-nowhere else. `--supervisor=disable`/`status` name no primary, so the first loop kind leads.
+director, the chat console, `setup-meerkat`, `coding-init` and a fresh install's role skills go
+there, and nowhere else. `--supervisor=disable`/`status` name no primary, so the first loop kind leads.
 
 **Roles on an upgrade.** `install.sh` scans `<home>/{.claude,.codex,.agents}/skills/<role>/`
 for each role. Every kind that already carries the role **and is in `--target`** is refreshed;
@@ -276,7 +278,7 @@ The two bundle agent kinds write more than the skill. **Claude** additionally wr
 and `~/.claude/bin/taskctl`. **Codex** writes `~/.codex/AGENTS.md` (a claim-first snippet),
 the scheduling units under `~/.codex/scheduling/`, and `~/.codex/bin/taskctl`.
 (Their shims are the same file described above — every agent kind gets one.) The bundle writes
-only Claude's `SessionStart` hook; setup-meerkat's optional worktree round may merge
+only Claude's `SessionStart` hook; coding-init's worktree step may merge
 `PreToolUse` guard entries (and a Codex `hooks.json` entry) afterward.
 
 The kind is not decoration. It is what the board reads to tell a person from an agent:
@@ -346,6 +348,7 @@ claimable.
 | director skill | `<primary-agent-dir>/skills/meerkat-director/` | the decision hub as a skill: its `SKILL.md` plus the decision policy and operator view. The execution body is `taskctl run` in the runtime tree, not a copy. Always **copied**, never symlinked; the runtime finds it wherever it is installed |
 | chat skill | `<primary-agent-dir>/skills/meerkat-chat/` | the human's console as a skill: its `SKILL.md` plus the console, answering and acceptance references. It carries no execution body; every write is the `meerkat` board skill's command. Always **copied**, never symlinked |
 | setup skill | `<primary-agent-dir>/skills/setup-meerkat/` | `/setup-meerkat`: detect, repair, and move a role between kinds. Always **copied**, never symlinked |
+| init skill | `<primary-agent-dir>/skills/coding-init/` | `/coding-init`: scaffold, project documents and `docs/agents/` rules, agent instructions, worktree rules and guard, security toolchain and CI gates. Always **copied**, never symlinked |
 | role skills | `<agent-dir>/skills/<role>/` for every discovered role (the standard five are jobs, linus, turing, reviewer, worker) | each role's workflow, `role.json` and references. The list is data (`scripts/install/lib/role-skills.mjs`), not a hard-coded set. Always **copied**; where a role is installed is the platform that runs it |
 | loop state | `<config root>/loop/` | the loop's runtime state — queue, ledger, locks, `sessions.state.json`, worker transcripts, `continue.state.json` (see [`scheduling.md §The loop's state directory`](../scheduling.md#the-loops-state-directory)) |
 | launchd | `<agent-dir>/scheduling/launchd/com.meerkat-taskpanel.{session,ping,continue,subscribe}.plist` | `KeepAlive` for the resident pool and the event subscriber; `StartInterval` 60 / 600 for the two clocks |
@@ -708,6 +711,19 @@ lives (`MEERKAT_TASKPANEL_REPO=<runtime tree>`) — a key the installer adds whe
 missing, so an install made before that key existed still learns it (see
 [`scheduling.md §The loop's state directory`](../scheduling.md#the-loops-state-directory)).
 
+The fleet's card-session cap follows the machine it was installed on:
+
+```ini
+MEERKAT_TASKPANEL_MAX_CONCURRENCY=8
+```
+
+`install.sh` reads the host's online vCPU count (`nproc`, `sysctl hw.ncpu`, else
+`getconf _NPROCESSORS_ONLN`) and records one card session per vCPU, clamped to 2..16 —
+two so a worker and a reviewer can coexist on a single-core box, sixteen because memory
+and disk bind before CPU past that. The key is added only when missing, so an operator's
+explicit value wins; an unreadable count writes nothing and the code default (8) applies.
+It belongs in the per-kind config, never the board `.env`, whose loader refuses loop keys.
+
 The same merge rule covers the workflow channel's key, written with its default when
 the file is created and added only when missing on an upgrade:
 
@@ -925,7 +941,7 @@ claude plugin uninstall meerkat-taskpanel@meerkat-taskpanel-marketplace   # if y
 claude plugin uninstall meerkat-taskpanel@meerkat-taskpanel-marketplace
 claude plugin marketplace remove meerkat-taskpanel-marketplace
 rm -rf ~/.claude/skills/meerkat ~/.claude/skills/{meerkat-director,meerkat-chat} ~/.claude/skills/{jobs,linus,turing,reviewer,worker} \
-       ~/.claude/skills/setup-meerkat \
+       ~/.claude/skills/{setup-meerkat,coding-init} \
        ~/.claude/commands/{board,claim,deliver}.md \
        ~/.claude/hooks/meerkat-taskpanel-session-start.sh ~/.claude/bin/taskctl \
        ~/.claude/scheduling
@@ -974,7 +990,7 @@ Step 1 writes, merge-style and idempotently: the skill, a claim-first snippet ap
 `~/.codex/AGENTS.md` (existing content is preserved), the `taskctl` shim at
 `~/.codex/bin/taskctl`, and the scheduling set (`~/.codex/scheduling/*`). The per-kind
 config is separate: `<program root>/.env.codex`. The bundle writes no Codex hooks (Codex 0.161+
-supports them; setup-meerkat's optional worktree round may add a guard adapter), so scheduling
+supports them; coding-init's worktree step may add a guard adapter), so scheduling
 is the auto-claim mechanism — load one of the units (see
 [Scheduling units](#scheduling-units-claude-codex-pi)). `--no-automation` (or its environment
 form `MEERKAT_TASKPANEL_NO_AUTOMATION=1`) skips the scheduling set.
@@ -984,7 +1000,7 @@ Uninstall:
 ```bash
 codex plugin remove meerkat-taskpanel
 codex plugin marketplace remove meerkat-taskpanel-marketplace
-rm -rf ~/.codex/skills/meerkat ~/.codex/skills/{meerkat-director,meerkat-chat,setup-meerkat} ~/.codex/skills/{jobs,linus,turing,reviewer,worker} \
+rm -rf ~/.codex/skills/meerkat ~/.codex/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init} ~/.codex/skills/{jobs,linus,turing,reviewer,worker} \
        ~/.codex/bin/taskctl \
        ~/.codex/scheduling ~/.codex/meerkat-taskpanel
 ```
@@ -1013,7 +1029,7 @@ the same directory at runtime through Pi's `resources_discover` event. Those are
 four resource fields Pi reads from a package's `pi` object (`extensions`, `skills`,
 `prompts`, `themes`), which is why the board needs no Pi bundle directory of its own. The
 same extension forwards `tool_call` to `taskctl worktree guard --runtime pi`; a project opts
-into the guard with `docs/agents/worktrees.md` (setup-meerkat's optional worktree round).
+into the guard with `docs/agents/worktrees.md` (coding-init's worktree step).
 
 Pi has no timer of its own, so step 1 also drops the units under
 `~/.agents/scheduling/`; load one of them to run the supervisor (see
@@ -1037,7 +1053,7 @@ Uninstall:
 
 ```bash
 pi remove "$PWD"
-rm -rf ~/.agents/skills/meerkat ~/.agents/skills/{meerkat-director,meerkat-chat,setup-meerkat} ~/.agents/skills/{jobs,linus,turing,reviewer,worker} \
+rm -rf ~/.agents/skills/meerkat ~/.agents/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init} ~/.agents/skills/{jobs,linus,turing,reviewer,worker} \
        ~/.agents/scheduling
 ```
 
@@ -1110,8 +1126,8 @@ It installs into a throwaway prefix (never `$HOME`), replaces the generated `tas
 shim with a canned one — it records every argv — then drives the generated SessionStart
 hook, asserting the **actual invocation** (exit code + argv + output), not just "it ran".
 This is the step that covers the claim path in CI, where the real CLIs are absent. The full
-matrix and the per-agent-kind coverage boundary (the bundle writes no hook for Pi; setup-meerkat's
-optional worktree round can install a `tool_call` extension) are in
+matrix and the per-agent-kind coverage boundary (the bundle writes no hook for Pi;
+coding-init's worktree step can install a `tool_call` extension) are in
 [`scheduling.md`](../scheduling.md#verifying-the-generated-hook).
 
 ## Isolated installs and testing
@@ -1140,10 +1156,10 @@ Each agent kind's section above lists the plugin/bundle removal command. The ski
 are removed by deleting their destinations:
 
 ```bash
-rm -rf ~/.claude/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,jobs,linus,turing,reviewer,worker}  # claude
+rm -rf ~/.claude/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker}  # claude
 rm -rf ~/.openclaw/skills/{meerkat,meerkat-chat}                   # OpenClaw manual install, if present
-rm -rf ~/.codex/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,jobs,linus,turing,reviewer,worker}   # codex
-rm -rf ~/.agents/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,jobs,linus,turing,reviewer,worker} # pi
+rm -rf ~/.codex/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker}   # codex
+rm -rf ~/.agents/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker} # pi
 ```
 
 The loop's runtime state is separate: it lives at `<config root>/loop/`, so deleting the

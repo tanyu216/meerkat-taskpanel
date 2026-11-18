@@ -62,9 +62,9 @@ report's claim.
 **Do.** Review only on the target card's worktree/branch (the handoff's `targetDir`). Read this
 round's `commit` with `git -C <targetDir> show <sha>:<path>` and `git diff <sha>^ <sha>` (or
 `git show <sha> -- <path>`); record the sha. Multiple reviewers run in parallel: the primary checkout, another card's worktree and a fixed scratch path stay untouched, the review checks
-out nothing and switches no branch, and the shared tree stays read-only. Run a write-heavy
-declared gate in the target worktree; if it needs a clean tree or an environment the target
-worktree lacks, record the CI run for the sha instead. In shared mode, confirm the
+out nothing and switches no branch, and the shared tree stays read-only. Run the affected
+tests in the target worktree; if a check needs a clean tree or an environment the target
+worktree lacks, record `n/a — gate unobservable in lane`. In shared mode, confirm the
 current checkout is the target branch and keep it in place.
 **Watch for.** A claim visible only in the working tree — unverified; a `path` anchor absent at
 the sha — fabricated, a `REJECT`; a tree moved past the sha — state it.
@@ -95,32 +95,29 @@ the director's disposition. An omitted acceptance item is a `REJECT`.
 **Watch for.** A prior finding answered by silence (a `REJECT`); a missing acceptance item
 softened into a deferral; a leftover invented to avoid a `REJECT`.
 
-## 7. Run the declared gate and the security audit
+## 7. Run the affected checks and the security audit
 
-**Purpose.** Test the delivery with the project's own gate and its security surface.
-**Do.** Run the project's declared review gate (`meta.review_gate`) at the delivered sha and
-record the command, exit code and coverage — or `n/a — none declared` plus targeted checks. A
-red gate is a `REJECT` (TS-34), not a note; attribute a failure against the baseline, which
-changes ownership, not the verdict. Host-static checks are corroboration, not the declared gate.
-When the lane has no way to run it, record the CI run for the sha; record only a run you observed.
-**An environmental gap is a decision, not a defect.** When the gate is the push-time container
-gate (TS-34), outside the lane's reach and with the branch unpushed — so no CI run exists —
-record `n/a — gate unobservable in lane` and, if a frozen acceptance item demands it, raise an
-E4 decision instead of a must-fix. A red gate you actually observed is still a `REJECT`. Run
-the documented scans — dependency audit (`osv-scanner` by default), secret scan, SAST — and
-record a read-only arm with its CI job and sha. Check waivers and the target ASVS level the
-project records in its `docs/tech-spec.md` (default **L2** where none is recorded); a valid
-recorded human waiver can accept risk, and an
-expired or invalid waiver is a `REJECT`. Walk
-every row of `references/security-checklist.md`; it is a floor, not a ceiling — add any surface
-check the change calls for (threat model, authorization matrix, abuse cases, concurrency and
-resources, supply chain, data protection). For a code-changing delivery the verdict carries the
-row table: every Tier 1 row, each Tier 2 row the surface touches, Tier 3 at the target level
-(default **L2** where the project records none), each with a disposition and an anchor. A blank
-row, an unwalked tier or a missing table is a `REJECT`; a documentation-only delivery records
-one `n/a — <reason>` per tier.
-**Watch for.** Inventing a gate; describing a scan report you read as a run; a blank row;
-assuming a worker self-check covered security — the manual rows are yours.
+**Purpose.** Test the change with the checks it needs and its security surface.
+**Do.** The project's declared gate (`meta.review_gate`) names the checks; run the subset the
+change and its impact need at the delivered sha, and record the command, exit code and coverage
+— or `n/a — none declared` plus targeted checks. A red affected check is a `REJECT` (TS-34), not
+a note; attribute a failure against the baseline, which changes ownership, not the verdict.
+Host-static checks are corroboration, not the declared gate. The full run is the remote push's.
+**An environmental gap is a decision, not a defect.** When the full gate is the remote push's
+and outside the lane's reach, record `n/a — gate outside lane` and, if a frozen acceptance item
+demands it, raise an E4 decision instead of a must-fix. A red affected check you actually
+observed is still a `REJECT`. Check waivers and the target ASVS level the project records in its
+`docs/tech-spec.md` (default **L2** where none is recorded); a valid recorded human waiver can
+accept risk, and an expired or invalid waiver is a `REJECT`. Walk every row of
+`references/security-checklist.md`; it is a floor, not a ceiling — add any surface check the
+change calls for (threat model, authorization matrix, abuse cases, concurrency and resources,
+supply chain, data protection). For a code-changing delivery the verdict carries the row table:
+every Tier 1 row, each Tier 2 row the surface touches, Tier 3 at the target level (default
+**L2** where the project records none), each with a disposition and an anchor. A blank row, an
+unwalked tier or a missing table is a `REJECT`; a documentation-only delivery records one
+`n/a — <reason>` per tier.
+**Watch for.** Inventing a gate; a blank row; assuming a worker self-check covered security —
+the manual rows are yours.
 
 ## 8. Apply the scenario floors and the project's own standards
 

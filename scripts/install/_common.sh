@@ -7,13 +7,14 @@
 #
 #   * `meerkat` — the board. Every agent kind installs it (`install_skill`). It was
 #     `meerkat-taskpanel` before the rename; `install_skill` migrates a legacy directory.
-#   * `meerkat-director`, `meerkat-chat`, `setup-meerkat` — the team layer. They follow the
-#     **primary** agent kind (`install_team_skills`): the explicit `--supervisor=enable`
-#     actor kind when one is named, else the first claude|codex|pi in normalized --target
-#     order.
+#   * `meerkat-director`, `meerkat-chat`, `setup-meerkat`, `coding-init` — the team layer.
+#     They follow the **primary** agent kind (`install_team_skills`): the explicit
+#     `--supervisor=enable` actor kind when one is named, else the first claude|codex|pi in
+#     normalized --target order.
 #   * the role skills (`skills/*/role.json`) — `install.sh` assigns each role to the kinds
-#     that already carry it (a fresh role defaults to the primary kind). director/chat/setup
-#     are never detected: the runtime finds the director wherever its skill is installed.
+#     that already carry it (a fresh role defaults to the primary kind). director/chat/setup/
+#     coding-init are never detected: the runtime finds the director wherever its skill is
+#     installed.
 #
 # Each agent-kind script sources this file and calls the pieces it needs. The two bundle agent kinds
 # (claude, codex) add the config / command / trigger helpers below; the skill-only agent kind
@@ -204,13 +205,14 @@ resolve_agent_cli_dir() {
   esac
 }
 
-# board_skill_name / chat_skill_name / director_skill_name / setup_skill_name — the skills
-# this installer distributes. The setup skill is copied only for the Claude bundle (see
-# claude.sh).
+# board_skill_name / chat_skill_name / director_skill_name / setup_skill_name /
+# coding_init_skill_name — the skills this installer distributes. coding-init is the
+# command-only system-initialization skill; it follows the primary kind with the team layer.
 board_skill_name() { printf '%s\n' "meerkat"; }
 chat_skill_name() { printf '%s\n' "meerkat-chat"; }
 director_skill_name() { printf '%s\n' "meerkat-director"; }
 setup_skill_name() { printf '%s\n' "setup-meerkat"; }
+coding_init_skill_name() { printf '%s\n' "coding-init"; }
 
 # role_skill_names — the role skills this repository ships, discovered from
 # `role.json` under `skills/` (the same `meerkat-role` marker the supervisor and
@@ -1019,6 +1021,41 @@ strip_env_key() {
   echo "install.sh: removed the retired $key from $file"
 }
 
+# cpu_count — the host's online vCPU count: `nproc` on Linux, `sysctl hw.ncpu` on
+# macOS, `getconf` as the POSIX fallback. Prints nothing and fails when none reads.
+cpu_count() {
+  n=""
+  if command -v nproc >/dev/null 2>&1; then
+    n="$(nproc 2>/dev/null || true)"
+  fi
+  if [ -z "$n" ] && [ "$(uname -s 2>/dev/null)" = "Darwin" ]; then
+    n="$(sysctl -n hw.ncpu 2>/dev/null || true)"
+  fi
+  if [ -z "$n" ]; then
+    n="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+  fi
+  case "$n" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  [ "$n" -gt 0 ] || return 1
+  printf '%s\n' "$n"
+}
+
+# max_concurrency_for_cpus <count> — one card session per vCPU, clamped to 2..16.
+# Two keeps a worker and a reviewer alive on a single-core box; above 16 memory
+# and disk bind before CPU does. An unreadable count prints nothing and fails, so
+# the caller leaves the key unset and the code default applies.
+max_concurrency_for_cpus() {
+  case "${1:-}" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  n="$1"
+  [ "$n" -gt 0 ] || return 1
+  if [ "$n" -lt 2 ]; then n=2; fi
+  if [ "$n" -gt 16 ]; then n=16; fi
+  printf '%s\n' "$n"
+}
+
 # seed_env_file — create the install-root `.env` on a fresh install.
 #
 # The board-facing file, read by taskd and taskctl (and the loop's SSE subscriber). It is
@@ -1079,6 +1116,14 @@ ensure_agent_config_keys() {
   ensure_env_key "MEERKAT_TASKPANEL_PING_INTERVAL" "$TP_PING_INTERVAL"
   ensure_env_key "MEERKAT_TASKPANEL_CONTINUE_INTERVAL" "$TP_CONTINUE_INTERVAL"
   ensure_env_key "MEERKAT_TASKPANEL_CONTINUE" "$TP_CONTINUE"
+  # The fleet cap follows this host: one card session per vCPU, clamped 2..16
+  # (`max_concurrency_for_cpus`). It belongs in the per-kind config, never the
+  # board `.env` — that loader refuses loop keys. `ensure_env_key` never
+  # overwrites, so an operator's explicit value survives; an unreadable count
+  # leaves the key unset and the code default applies.
+  if cpus="$(cpu_count)" && cap="$(max_concurrency_for_cpus "$cpus")"; then
+    ensure_env_key "MEERKAT_TASKPANEL_MAX_CONCURRENCY" "$cap"
+  fi
   # A relocated loop state must be named in the per-kind config too: the units
   # carry `--state-dir`, but a manual `taskctl loop` reads the config, and
   # the two answering differently is exactly the drift this key prevents.
@@ -1370,6 +1415,7 @@ install_team_skills() {
     install_skill "$team_agent_dir" "$team_label" "$(director_skill_name)" copy
     install_skill "$team_agent_dir" "$team_label" "$(chat_skill_name)" copy
     install_skill "$team_agent_dir" "$team_label" "$(setup_skill_name)" copy
+    install_skill "$team_agent_dir" "$team_label" "$(coding_init_skill_name)" copy
   fi
   for team_role in $team_roles; do
     install_skill "$team_agent_dir" "$team_label" "$team_role" copy

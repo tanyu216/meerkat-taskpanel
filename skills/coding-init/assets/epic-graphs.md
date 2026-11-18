@@ -46,7 +46,8 @@ Epic mode: auto
 - Title: Verify <the change>
 - Acceptance:
   - Every acceptance item has a test or real behaviour evidence.
-  - The full matrix runs on dev's delivery commit; commands and exit codes are recorded.
+  - The affected matrix runs on dev's delivery commit; commands and exit codes are recorded,
+    and CI runs the full matrix.
   - Coverage is at the project floor, or the exception is justified.
   - The report names the dev card and its evidence.
 
@@ -89,7 +90,8 @@ Epic mode: human
 ### stage test-exec
 - Title: Execute the tests for <the requirement>
 - Acceptance:
-  - The full matrix runs on dev's delivery commit; commands and exit codes are recorded.
+  - The affected matrix runs on dev's delivery commit; commands and exit codes are recorded,
+    and CI runs the full matrix.
   - Coverage is at the project floor.
   - A failure names the fix card or the accepted exception.
   - Security evidence is recorded, or `n/a — <reason>`.

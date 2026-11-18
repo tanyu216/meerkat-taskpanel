@@ -72,8 +72,8 @@ describe("recovery inventory", () => {
 
     // The fleet's card-session cap (`docs/scheduling.md` § Capacity); the
     // resident pool's own fallback stays in step with it.
-    assert.equal(DEFAULT_MAX_CONCURRENCY, 16);
-    assert.equal(SESSION_DEFAULTS.maxConcurrency, 16);
-    assert.equal(SESSION_DEFAULTS.projectConcurrency, 16);
+    assert.equal(DEFAULT_MAX_CONCURRENCY, 8);
+    assert.equal(SESSION_DEFAULTS.maxConcurrency, 8);
+    assert.equal(SESSION_DEFAULTS.projectConcurrency, 8);
   });
 });

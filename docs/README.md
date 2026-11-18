@@ -23,9 +23,10 @@ only:
 - **Deployed artifacts — `skills/**`, `src/**` and the installer scripts.** Copied to agent homes
   and run. A skill is self-contained after install: it may point at another installed skill or
   at the target project's own documents, never back into this repository's design docs.
-- **Per-project initialization — the project's `CLAUDE.md` / `AGENTS.md`.** Written by the
-  host's `init` skill; `setup-meerkat` supplies the requirements (it points at the installed
-  skills and the project's own `docs/agents/`, never at this tree).
+- **Per-project initialization — the project's `CLAUDE.md` / `AGENTS.md` and `docs/agents/`.**
+  Written by the host's `init` skill behind `/coding-init`; each installed skill supplies the
+  pointers it owns (they point at the installed skills and the project's own `docs/agents/`,
+  never at this tree).
 
 A design page may name a deployed artifact in a clearly labelled "deployed contract" pointer;
 it must not present that artifact as the authority for a design rule. Comments in `src/**` and

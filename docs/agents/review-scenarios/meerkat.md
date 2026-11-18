@@ -4,8 +4,8 @@
 
 This is this project's scenario under `docs/agents/review-scenarios/`. It adds to the
 reviewer's built-in floors; it never weakens them. A different project supplies its own
-equivalent. New or changed scenario files are written through the installed `setup-meerkat`
-skill's Step 4, never by a role or a card by hand.
+equivalent. New or changed scenario files are written through the installed `coding-init`
+skill's project-rules step, never by a role or a card by hand.
 
 ## Checks
 
@@ -21,9 +21,9 @@ skill's Step 4, never by a role or a card by hand.
   `design/DESIGN.md` owns states, tokens, accessibility and themes; `data-theme-mode`, i18n
   parity and the `design/contracts/*` legs apply. The container build context drops `design/`,
   so those tests self-skip there; a skip is not a pass — find the host or CI run at the sha.
-- **Security.** `node scripts/security/scan-gate.mjs --input <report.json> --waivers
-  scripts/security/waivers.json` (no input exits 2); the thresholds live in
-  `docs/tech-spec.md` § Security toolchain and the reviewer's `security-checklist.md`.
+- **Security.** Walk the reviewer's `security-checklist.md`; the change supplies the evidence
+  and the reviewer classifies each row. The thresholds live in `docs/tech-spec.md`
+  § Security toolchain. The documented scanners are the remote push's final gate.
 - **Evidence.** `git -C <targetDir> show <sha>:<path>`, `git diff <sha>^ <sha>` and
   `node --test` are the read-only lane. Say which actually ran: a host-static check is
   corroboration, not the pre-push container gate.

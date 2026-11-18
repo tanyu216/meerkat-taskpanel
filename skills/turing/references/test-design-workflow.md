@@ -54,22 +54,22 @@ Purpose: prove the inventory is complete and honest; leave behind the checked ma
 coverage reading and the review findings in `test-plan.md`. Every acceptance item has a
 test; a test that still passes when the behaviour regresses is not evidence. Traceability,
 test quality, missing branches, data isolation and determinism are reviewed. Resolve a
-blocker before the full run.
+blocker before the affected run.
 
 ### 5. Execute
 
 Purpose: validate the tests themselves; leave behind command, exit code, coverage and
-evidence rows. Run the unit, integration, API and browser suites. This validates the tests,
-not the delivery — the reviewer re-runs the gate.
+evidence rows. Run the suites covering the change and its blast radius — unit, integration,
+API and browser as applicable — not the whole project. This validates the tests, not the
+delivery.
 
 ### 6. Security
 
-Purpose: cover the change's security surface; leave behind findings with severity and the
-scan command or `n/a — <reason>`. Cover authorization, input validation, secrets, injection,
-path traversal and SSRF, including API authentication; the dependency audit defaults to
-`osv-scanner`. A serious finding blocks delivery — raise it as a question, not a leftover.
-The manual checklist is the reviewer's; deliver findings, and leave the security verdict to
-the reviewer.
+Purpose: cover the change's security surface with test scenarios; leave behind the cases and
+their evidence. Cover authorization, input validation, secrets, injection, path traversal and
+SSRF, including API authentication. The documented scan is the CI final gate and the manual
+checklist is the reviewer's audit; this card records `n/a — reviewer's audit` and leaves the
+verdict to the reviewer.
 
 ### 7. Regression
 

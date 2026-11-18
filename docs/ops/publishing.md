@@ -326,9 +326,10 @@ does not hand its workflows). They are stated as policy, with the human steps th
    The underlying jobs still appear in the UI under the names they declare: `check (22)`,
    `check (24)`, `docker`, `contract`. Requiring the aggregate rather than each job is the
    point: a renamed, removed or silently skipped job fails the aggregate instead of leaving
-   the protection rule waiting on a check that will never report. Requiring the scan is safe
-   by design — that job is alert-only (`SCAN_STRICT` off), so a known advisory does not red
-   the build; requiring it makes the scan's *presence* non-optional, not its verdict.
+   the protection rule waiting on a check that will never report. The scan is strict by
+   default (`SCAN_STRICT=1`), so requiring `security-success` makes both its presence and its
+   verdict non-optional: an unwaived High/Critical fails the run. A dispatch may set
+   `strict: false` for an alert-only run.
 3. **A version tag is cut only from a commit on `main`.** A tag is pushed, not merged, so
    the checks above ran on the pull request that produced its commit; §3.1's CHANGELOG rule
    still guards the version string itself.
@@ -442,9 +443,9 @@ supported answer.
 
 The loop used to be a second entry, sourced at a `plugins/loop` bundle that carried the loop
 skill and nothing else so it could be installed alone. That bundle is gone: the director,
-the chat console, `setup-meerkat` and the role skills are installed by `install.sh` on the
-**primary** agent kind, and a marketplace install of the board brings the shared tree with
-it (it is not filtered per entry).
+the chat console, `setup-meerkat`, `coding-init` and the role skills are installed by
+`install.sh` on the **primary** agent kind, and a marketplace install of the board brings the
+shared tree with it (it is not filtered per entry).
 
 ```bash
 # consumer: register this repository as the marketplace
