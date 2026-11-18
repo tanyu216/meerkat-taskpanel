@@ -19,6 +19,10 @@ a value the caller can assert on:
 - `src/foundation/role-migrate.mjs` — moving one role skill between agent kinds (copy,
   confirmed source removal, generated native-definition pruning).
 - `src/foundation/loop-state.mjs` — `poolVerdict`, `wedgeKillAction`.
+- `src/orchestrator/queue.mjs` — `planDeadRowRecovery`: the dead-row judgement takes the
+  row, its durable session record and the liveness facts as arguments and returns
+  `{action, reason, code?, parkedBy?}`; the executor `recoverDeadRows` carries it out through
+  the existing mutators and returns counts (ADR [0030](../adr/0030-dead-rows-recover-immediately.md)).
 - `src/foundation/cycle-status.mjs` — `cycleVerdict`, `CYCLE_LEVELS`.
 - `src/foundation/role-tools.mjs` — the lane → tools table.
 

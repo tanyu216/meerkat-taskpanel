@@ -133,6 +133,15 @@ export const POOL_WEDGE_MARGIN_MS = 2 * 60_000;
 export const POOL_REATTACH_MAX_MS = 2 * 60_000;
 
 /**
+ * How often the resident pool scans for dead rows. A `processing` row whose
+ * worker process is gone returns to `pending` on this clock instead of waiting
+ * for `recoverStaleCards`'s `2 × turn` fallback; a live process is never
+ * touched. It is a dead-worker bound, not a turn bound: one second keeps the
+ * recovery inside the card's stated promise and well below the pool heartbeat.
+ */
+export const DEAD_ROW_SCAN_MS = 1_000;
+
+/**
  * The grace an outside authority gives a wedged phase before it acts. The
  * verdict calls a phase `wedged` at its deadline; the ping waits one more
  * minute so a legitimate turn that is merely finishing is never killed.
