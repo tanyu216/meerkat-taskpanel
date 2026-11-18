@@ -1,0 +1,31 @@
+#!/bin/sh
+# <project> — pre-push. The fast static gate; the full suite and the security arms are CI's.
+#
+# Git passes "<local ref> <local sha> <remote ref> <remote sha>" lines on stdin.
+# A branch push runs `make check`; a tag push runs `make release-check`; a deletion moves
+# no tree and is skipped. Escape: `git push --no-verify`.
+#
+# A container suite here is an explicit project decision with a named cost (a Docker daemon
+# and minutes per push). It is not the template default.
+set -eu
+
+branch=0
+tag=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/tags/*) tag=1 ;;
+    *)
+      # An all-zero local sha is a branch deletion, which changes no tree.
+      if [ "$local_sha" != "0000000000000000000000000000000000000000" ]; then
+        branch=1
+      fi
+      ;;
+  esac
+done
+
+if [ "$branch" = 1 ]; then
+  make check
+fi
+if [ "$tag" = 1 ]; then
+  make release-check
+fi

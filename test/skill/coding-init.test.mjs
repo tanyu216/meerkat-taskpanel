@@ -10,7 +10,8 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
@@ -68,6 +69,10 @@ describe("coding-init: a command-only project-initialization skill", () => {
       "assets/security/github/sast.yml",
       "assets/security/github/sbom.yml",
       "assets/ci/github-test.yml",
+      "assets/ci/gitlab-ci.yml",
+      "assets/hooks/pre-commit",
+      "assets/hooks/pre-push",
+      "assets/hooks/pre-tag",
       "assets/epic-graphs.md",
       "assets/build/Makefile",
       "evals/evals.json",
@@ -91,7 +96,8 @@ describe("coding-init: a command-only project-initialization skill", () => {
 
     const template = read("assets/ci/github-test.yml");
     assert.match(template, /^name: check$/m);
-    assert.match(template, /test:coverage/);
+    assert.match(template, /make test-full/, "the coverage leg is the same target the hooks call");
+    assert.match(template, /make check/);
     assert.match(template, /ci-success:/);
     assert.match(template, /contains\(needs\.\*\.result, 'failure'\)/);
   });
@@ -103,13 +109,86 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(scaffold, /delegates to the stack's own command|Delegate, never reimplement/i);
     assert.match(scaffold, /`make check` is the local gate/);
     assert.match(scaffold, /n\/a — <reason>/, "a platform without make records n/a");
+    assert.match(scaffold, /assets\/hooks\//, "the scaffold names the hook templates");
 
     const makefile = read("assets/build/Makefile");
-    for (const target of ["install", "check", "test", "build", "run", "fmt", "security"]) {
+    for (const target of [
+      "install",
+      "install-hooks",
+      "check",
+      "test",
+      "test-full",
+      "build",
+      "run",
+      "fmt",
+      "release-check",
+      "security",
+    ]) {
       assert.match(makefile, new RegExp(`^${target}:`, "m"), `the template carries ${target}`);
     }
     assert.match(makefile, /delegates to the\s+stack's own command/);
     assert.match(makefile, /make check/i);
+  });
+
+  it("defines one gate list and three local layers", () => {
+    const gates = read("references/ci-gates.md");
+    for (const layer of ["pre-commit", "pre-push", "pre-tag"]) {
+      assert.match(gates, new RegExp(layer, "i"), `the layers name ${layer}`);
+    }
+    assert.match(gates, /staged/i, "pre-commit is staged-only");
+    assert.match(gates, /`make check`/, "pre-push runs the local gate");
+    assert.match(gates, /make release-check/, "a tag push runs the release check");
+    assert.match(gates, /the same (?:commands|targets)|same gate list/i, "one gate list");
+    assert.match(gates, /--no-verify/, "the escape hatch is named");
+    assert.match(gates, /fresh clone|no hooks/i, "a fresh clone has no hooks");
+    assert.match(gates, /never only in a hook|CI is the authorit|authoritative gate/i);
+  });
+
+  it("maps the hosts and their aggregate checks", () => {
+    const gates = read("references/ci-gates.md");
+    for (const host of ["GitHub", "GitLab", "Gitea", "Forgejo", "Bitbucket", "Jenkins"]) {
+      assert.match(gates, new RegExp(host), `the matrix names ${host}`);
+    }
+    assert.match(gates, /ci-success/, "GitHub's aggregate is named");
+    assert.match(gates, /Pipelines must succeed/i, "GitLab's aggregate is named");
+    assert.match(gates, /required builds|required checks|branch protection/i);
+    assert.match(gates, /assets\/ci\/gitlab-ci\.yml/, "the GitLab template is routed");
+    assert.match(gates, /n\/a — <reason>|n\/a — no CI/i, "a host without CI is recorded, not claimed");
+  });
+
+  it("ships hook templates that fail closed and never rewrite", () => {
+    const preCommit = read("assets/hooks/pre-commit");
+    assert.match(preCommit, /git diff --cached/, "pre-commit reads the staged set");
+    assert.match(preCommit, /--no-verify/, "the skip switch is documented");
+    assert.doesNotMatch(preCommit, /\bgit add\b/, "a hook never restages a rewrite");
+    assert.match(preCommit, /secret/i, "the staged secret scan is named");
+
+    const prePush = read("assets/hooks/pre-push");
+    assert.match(prePush, /while read/, "pre-push reads the pushed refs from stdin");
+    assert.match(prePush, /make check/);
+    assert.match(prePush, /make release-check/);
+    assert.match(prePush, /refs\/tags\//, "a tag push takes the release branch");
+
+    const preTag = read("assets/hooks/pre-tag");
+    assert.match(preTag, /make release-check/);
+
+    for (const name of ["pre-commit", "pre-push", "pre-tag"]) {
+      const path = join(SKILL, "assets", "hooks", name);
+      const parsed = spawnSync("sh", ["-n", path], { encoding: "utf8" });
+      assert.equal(parsed.status, 0, `${name} parses as sh: ${parsed.stderr}`);
+      assert.ok((statSync(path).mode & 0o111) !== 0, `${name} is executable`);
+    }
+  });
+
+  it("ships a GitLab pipeline for the same gate list", () => {
+    const gitlab = read("assets/ci/gitlab-ci.yml");
+    assert.match(gitlab, /^stages:/m);
+    assert.match(gitlab, /merge_request_event/);
+    assert.match(gitlab, /coverage_report/);
+    assert.match(gitlab, /make check/);
+    assert.match(gitlab, /make test-full/);
+    assert.doesNotMatch(gitlab, /ci-success/, "GitLab has no aggregate job");
+    assert.doesNotMatch(gitlab, /latest/, "nothing runs from an unpinned latest");
   });
 
   it("initializes the documents, baseline and release/deploy paths", () => {
