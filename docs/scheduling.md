@@ -231,7 +231,8 @@ Guards:
 - **De-dup by card.** The queue coalesces a `(card, role)` pair that is still pending or
   processing; a card offered twice in one tick is claimed once. The legacy one-shot path
   keeps the process registry (`supervisor.state.json`) for operators who still use it.
-- **Cap by count.** Poll's claim budget is `max-concurrency − queued cards` (default 8) —
+- **Cap by count.** Poll's claim budget is `max-concurrency − queued cards` (default 8;
+  `install.sh` seeds one session per vCPU, clamped 2..16, into the per-kind config) —
   a pending or processing handoff row is the whole load, because a card session holds its
   slot through its own row; no live-ledger count is subtracted. Each project directory has
   its own cap (`--project-concurrency`). Workers and reviewers draw from the same budget —

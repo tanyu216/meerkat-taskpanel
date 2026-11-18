@@ -709,6 +709,19 @@ lives (`MEERKAT_TASKPANEL_REPO=<runtime tree>`) — a key the installer adds whe
 missing, so an install made before that key existed still learns it (see
 [`scheduling.md §The loop's state directory`](../scheduling.md#the-loops-state-directory)).
 
+The fleet's card-session cap follows the machine it was installed on:
+
+```ini
+MEERKAT_TASKPANEL_MAX_CONCURRENCY=8
+```
+
+`install.sh` reads the host's online vCPU count (`nproc`, `sysctl hw.ncpu`, else
+`getconf _NPROCESSORS_ONLN`) and records one card session per vCPU, clamped to 2..16 —
+two so a worker and a reviewer can coexist on a single-core box, sixteen because memory
+and disk bind before CPU past that. The key is added only when missing, so an operator's
+explicit value wins; an unreadable count writes nothing and the code default (8) applies.
+It belongs in the per-kind config, never the board `.env`, whose loader refuses loop keys.
+
 The same merge rule covers the workflow channel's key, written with its default when
 the file is created and added only when missing on an upgrade:
 
