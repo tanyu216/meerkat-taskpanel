@@ -772,9 +772,25 @@ The failures are not alike:
 
   The same ledger carries the two **state** holds that are active on sight rather than after a
   streak: `kind: conflict` (the verdict is kept and a resolution is in progress) and
-  `kind: unlanded` (a card reached `done` with no lane branch to merge). An unlanded card is
-  terminal, so the console and the doctor's `landing_blocked` deliberately include it instead
-  of filtering it as history; the doctor's `unlanded` check remains the branch-level oracle.
+  `kind: unlanded` (a card reached `done` with no lane branch to merge). An `unlanded` hold is
+  *about* a terminal card, so the patrol's terminal-card prune alone cannot drop it. Instead the
+  patrol judges it against git on every cleanup pass: when the delivery round's lane branch tip
+  is already an ancestor of `merge_ref`, or no delivery-round lane branch exists, there is
+  nothing left to merge and the record is dropped (`landing-hold: dropping <ref> (landed)`); a
+  lane branch that still carries unmerged commits keeps it, and so does a git that cannot answer
+  (a missing checkout, an unreadable ref, a git that will not start) — a transient failure is
+  never a settlement. A record past the seven-day retention is dropped regardless. The branch is
+  the registry's record for the delivery round, else the canonical
+  `lane/<ref>[-r<N>][-<slug>]` name.
+
+  The console and the doctor distinguish the two sides. A dirty checkout or a merge conflict is
+  operator work on the project's own tree and is listed with its `project_dir` and files — the
+  console as a `blocked-external` question, the doctor under `landing_blocked`. A terminal
+  `unlanded` record is the landing side's own bookkeeping and is **not** a question: the console
+  and the doctor's `landing_blocked` skip it, and a lane that really is still unmerged stays
+  visible through the doctor's branch-level `unlanded` report. Every hold is cleared the moment
+  its landing succeeds; the settle judgement is the second, git-based removal for a card that is
+  already terminal and will never retry.
 
 Cleanup (worktree first, then the merged branch) happens only when the card is terminal.
 A card a human closes directly is merged by the patrol before cleanup, under the same

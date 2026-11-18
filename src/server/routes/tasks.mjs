@@ -341,6 +341,7 @@ export function registerTaskRoutes(router, surface) {
       // ADR 0027 — the evolution brief (human-only in the command layer).
       aim: body.aim,
       criterion: body.criterion,
+      criterionCommands: body.criterion_commands,
       maxRounds: body.max_rounds,
       actor,
     });
@@ -448,6 +449,7 @@ export function registerTaskRoutes(router, surface) {
       // cadence; evolution_freeze writes the person's confirmation).
       aim: body.aim,
       criterion: body.criterion,
+      criterionCommands: body.criterion_commands,
       sliceRounds: body.slice_rounds,
       maxRounds: body.max_rounds,
       evolutionFreeze: body.evolution_freeze === true,

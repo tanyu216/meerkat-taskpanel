@@ -183,6 +183,35 @@ describe("web/i18n — one code, more than one shape", () => {
     }
   });
 
+  it("splits the evolution gate's two reasons off the generic coverage sentence", () => {
+    // ADR 0027 §6.1 — the refusal carries a `reason`; the reader gets the
+    // repair, not the generic "does not cover every criterion".
+    assert.equal(
+      errorTextKey({ code: "ACCEPTANCE_INCOMPLETE", details: { reason: "evolution_criterion_na" } }),
+      "error.evolutionCriterionNa",
+    );
+    assert.equal(
+      errorTextKey({ code: "ACCEPTANCE_INCOMPLETE", details: { reason: "evolution_evaluation_missing" } }),
+      "error.evolutionEvaluationMissing",
+    );
+    // Every other shape — a partial answer, a wire older than the field — keeps
+    // the code's own sentence.
+    const generic = ERROR_TEXT_KEYS.ACCEPTANCE_INCOMPLETE;
+    for (const details of [undefined, {}, { reason: "something_new" }]) {
+      assert.equal(errorTextKey({ code: "ACCEPTANCE_INCOMPLETE", details }), generic);
+    }
+    for (const language of LANGUAGES) {
+      assert.notEqual(
+        resolveText(language, "error.evolutionCriterionNa"),
+        resolveText(language, generic),
+      );
+      assert.notEqual(
+        resolveText(language, "error.evolutionEvaluationMissing"),
+        resolveText(language, generic),
+      );
+    }
+  });
+
   it("fires only when both halves of a rule hold", () => {
     // `ancestor` on another field, or a near-miss value, is not this refusal.
     assert.equal(errorTextKey({ code: "RELATION_CYCLE", details: { chained: "ancestor" } }), ERROR_TEXT_KEYS.RELATION_CYCLE);

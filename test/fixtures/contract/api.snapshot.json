@@ -1013,6 +1013,12 @@
               },
               "type": "array"
             },
+            "criterion_commands": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "description": {
               "type": "string"
             },
@@ -1150,6 +1156,12 @@
               "type": "string"
             },
             "criterion": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "criterion_commands": {
               "items": {
                 "type": "string"
               },

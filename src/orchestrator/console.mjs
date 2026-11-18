@@ -19,8 +19,10 @@
  *     agent and no board decision can move (a real host, a manual acceptance,
  *     a restart), listed whether or not a question is present;
  *   * `in_review` cards whose acceptance landing is held on a dirty project
- *     checkout — the same operator work, read from the loop's landing-hold
- *     ledger rather than a board status (the card must stay `in_review`).
+ *     checkout or a merge conflict — the same operator work, read from the
+ *     loop's landing-hold ledger rather than a board status (the card must stay
+ *     `in_review`). A terminal `unlanded` record is the landing side's own
+ *     bookkeeping, not a question; the patrol prunes it once its lane settles.
  * `in_review` cards are listed as pending acceptance. The card's own
  * `acceptance_mode` says who closes it — the loop for `off`/`auto`, a person
  * for `human` — so the list is a reading, not a claim about who owes the act.
@@ -197,27 +199,33 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
   // no board decision can move it. The card stays `in_review` — the delivery is
   // waiting, not reworked — so it is listed as an external block rather than as
   // a board status. A missing ledger on a fresh install is not an error.
+  //
+  // An `unlanded` hold is the landing side's own bookkeeping about a card the
+  // board already closed. The patrol judges it against git and drops it once
+  // its lane has settled; a lane that is genuinely unmerged is the doctor's
+  // branch-level `unlanded` report, not a question in the human's queue. A
+  // dirty checkout or a merge conflict still is one, with the target and files.
   if (typeof opts.state === "string" && opts.state !== "") {
     const read = readLandingHoldLedger(dirname(String(opts.state)));
     if (read.error !== null) errors.push(`landing holds: ${read.error}`);
     const inReviewByRef = new Map(inReview.tasks.map((task) => [task.identifier, task]));
     for (const entry of activeLandingHolds(read.value)) {
+      if (entry.kind === "unlanded") continue;
       const task = inReviewByRef.get(entry.identifier) ?? null;
-      // A successful read is the filter: a terminal card or a superseded round
-      // is history. The one terminal state that *is* the hold is `unlanded`: a
-      // done card whose lane never merged, which the in_review read cannot see.
-      // When the read failed, the ledger is the only evidence and the hold is
-      // shown rather than hidden.
-      if (inReview.error === null && task === null && entry.kind !== "unlanded") continue;
+      // A successful read is the filter: a superseded round is history. When the
+      // read failed, the ledger is the only evidence and the hold is shown
+      // rather than hidden.
+      if (inReview.error === null && task === null) continue;
       const since = entry.first_at ?? entry.last_at ?? null;
       questions.push({
         ref: entry.identifier,
         title: task?.title ?? null,
-        status: task?.status ?? (entry.kind === "unlanded" ? "done" : "in_review"),
+        status: task?.status ?? "in_review",
         blocked_reason: "external",
         code: entry.code ?? null,
         project_dir: entry.project_dir ?? null,
         dirty: Array.isArray(entry.dirty) ? entry.dirty : [],
+        conflicts: Array.isArray(entry.conflicts) ? entry.conflicts : [],
         count: entry.count ?? null,
         question: landingHoldText(entry),
         asked_at: since,

@@ -504,3 +504,122 @@ describe("core/commands/evolution — update", () => {
     });
   });
 });
+
+describe("core/commands/evolution — the evaluation commands (ADR 0027 §6.1)", () => {
+  const command = "node --test test/x.test.mjs";
+
+  it("lets a human freeze one criterion as a command at creation", async () => {
+    await board(({ commands, repos }) => {
+      const created = createEvolution(commands, {
+        criterionCommands: [`first criterion=${command}`],
+      });
+      assert.deepEqual(created.evolution.evaluation, {
+        "first criterion": `command:${command}`,
+        "second criterion": "review",
+      });
+      assert.deepEqual(repos.tasks.get(created.id).evolution.evaluation, created.evolution.evaluation);
+    });
+  });
+
+  it("refuses an agent that writes a command — including through an intake draft", async () => {
+    await board(({ commands }) => {
+      assert.throws(
+        () => createEvolution(commands, { actor: AGENT, criterionCommands: [`first criterion=${command}`] }),
+        { code: "VALIDATION_FAILED" },
+      );
+      // The intake draft lets an agent quote the person's aim and criteria; a
+      // command is not a quote, so it stays the person's even there.
+      assert.throws(
+        () =>
+          commands.createTask({
+            projectId: "proj",
+            title: "An outcome from intake",
+            kind: "evolution",
+            status: "backlog",
+            meta: { intake_request: "IN-1" },
+            aim: "the outcome",
+            criterion: ["the person's own criterion"],
+            criterionCommands: [`the person's own criterion=${command}`],
+            actor: AGENT,
+          }),
+        { code: "VALIDATION_FAILED" },
+      );
+    });
+  });
+
+  it("lets a human set a command on an existing criterion, and refuses an unknown one", async () => {
+    await board(({ commands }) => {
+      const created = createEvolution(commands);
+      const updated = commands.updateTask({
+        id: created.id,
+        criterionCommands: [`second criterion=${command}`],
+        actor: HUMAN,
+        ifVersion: created.version,
+      });
+      assert.equal(updated.evolution.evaluation["second criterion"], `command:${command}`);
+      assert.equal(updated.evolution.evaluation["first criterion"], "review", "the others are untouched");
+      assert.throws(
+        () =>
+          commands.updateTask({
+            id: created.id,
+            criterionCommands: [`a criterion the brief does not carry=${command}`],
+            actor: HUMAN,
+          }),
+        { code: "VALIDATION_FAILED" },
+      );
+    });
+  });
+
+  it("applies an append and its command in one update", async () => {
+    await board(({ commands }) => {
+      const created = createEvolution(commands);
+      const updated = commands.updateTask({
+        id: created.id,
+        criterion: ["third criterion"],
+        criterionCommands: [`third criterion=${command}`],
+        actor: HUMAN,
+        ifVersion: created.version,
+      });
+      assert.deepEqual(updated.evolution.criteria, [
+        "first criterion",
+        "second criterion",
+        "third criterion",
+      ]);
+      assert.equal(updated.evolution.evaluation["third criterion"], `command:${command}`);
+    });
+  });
+
+  it("refuses an agent, a non-evolution card and a locked round", async () => {
+    await board(({ commands, repos }) => {
+      const created = createEvolution(commands);
+      assert.throws(
+        () => commands.updateTask({ id: created.id, criterionCommands: [`first criterion=${command}`], actor: AGENT }),
+        { code: "VALIDATION_FAILED" },
+      );
+      const task = commands.createTask({ projectId: "proj", title: "plain", actor: AGENT });
+      assert.throws(
+        () => commands.updateTask({ id: task.id, criterionCommands: [`x=${command}`], actor: HUMAN }),
+        { code: "VALIDATION_FAILED" },
+      );
+
+      // The verdict is written over the report a reviewer read; the evaluation
+      // must not change under it.
+      repos.reports.insert({
+        taskId: created.id,
+        round: 1,
+        conclusion: "seeded",
+        acceptance: [],
+        evidence: [],
+        isRollup: true,
+        authorKind: "human",
+        authorId: created.reporterId,
+        createdAt: TS,
+      });
+      repos.tasks.moveCas({ id: created.id, to: "in_review", now: TS });
+      assert.throws(
+        () => commands.updateTask({ id: created.id, criterionCommands: [`first criterion=${command}`], actor: HUMAN }),
+        { code: "ACCEPTANCE_LOCKED" },
+      );
+    });
+  });
+});

@@ -4997,6 +4997,14 @@
               "short": null
             },
             {
+              "flag": "criterion-command",
+              "as": "string",
+              "value": "<text>=<cmd>",
+              "required": false,
+              "repeat": true,
+              "short": null
+            },
+            {
               "flag": "description",
               "as": "string",
               "value": "<text>",
@@ -5572,6 +5580,14 @@
               "flag": "criterion",
               "as": "string",
               "value": "<text>",
+              "required": false,
+              "repeat": true,
+              "short": null
+            },
+            {
+              "flag": "criterion-command",
+              "as": "string",
+              "value": "<text>=<cmd>",
               "required": false,
               "repeat": true,
               "short": null

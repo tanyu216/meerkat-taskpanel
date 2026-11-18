@@ -145,6 +145,15 @@ tests, docs, rollout/back-out and states), and **simplicity** (the smallest reli
 each dependency's failure mode and each abstraction's forcing function named). A gap is a
 finding; a gap that leaves an acceptance item unprovable or a surface unhandled is **blocking**.
 
+**Evolution synthesis refinement (`kind: evolution`).** Judge the frozen criteria at this height;
+the children's reviews already judged their diffs. Read their reports, verdicts and the rollup.
+Work in the **project directory** (an evolution has no lane). Run each `command:<cmd>` criterion
+verbatim there, inside the review turn's timeout, and record `{kind:"command", cmd, exit_code}`
+and its output; a missing or failed run is not evidence. A criterion answered `not_applicable`
+is not proof — a cancelled child proves nothing — so `APPROVE` requires every criterion `met` and
+every frozen command exiting 0. A metric (`meta.metric`/`metric_command`/`metric_round`) is
+optional and gates nothing. A `REJECT`'s must-fix items are this round's (`round_digest`).
+
 ## 9. Write the verdict, run the self-check and deliver
 
 **Purpose.** End in exactly one verdict on the review card.
