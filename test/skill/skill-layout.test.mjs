@@ -243,8 +243,11 @@ describe("board skill: the scenario layout", () => {
     // 244,593 B and d04da144 at 244,636 B, each under the 245 KB cap, the union
     // at 245,175 B — so neither lane owned the overrun. The measured union is
     // the number the cap follows. The cap still bounds growth; it is not a
-    // target.
-    assert.ok(total <= 246_000, `the skill's markdown totals ${total} B (≤ 246 KB)`);
+    // target. Raised 246 -> 247 KB for TP-0283: the shipped wire page had to
+    // state the pid+start-token liveness rule (a reused pid is dead) instead of
+    // the old pid-alive rule, and `dev` was already 16 B under the cap
+    // (245,984 B). The measured tree is 246,277 B; the cap follows it.
+    assert.ok(total <= 247_000, `the skill's markdown totals ${total} B (≤ 247 KB)`);
   });
 
   it("keeps the scenario pages self-contained for their operation", () => {
