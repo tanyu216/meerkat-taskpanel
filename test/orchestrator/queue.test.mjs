@@ -15,9 +15,11 @@ import {
   completeCards,
   enqueueCard,
   readCards,
+  recoverDeadRows,
   recoverStaleCards,
   reownCards,
   requeueCards,
+  planDeadRowRecovery,
   pruneCards,
   questionDispatches,
   rowDispatches,
@@ -705,5 +707,333 @@ describe("card queue timeouts", () => {
     const result = timeoutCards(dir, [row.id], { now: NOW });
     assert.equal(result.ok, false);
     assert.match(result.error, /locked by another loop process/);
+  });
+});
+
+describe("dead-row recovery — the process is gone, the row is work again", () => {
+  const POOL_PID = 4242;
+  const NOW = "2026-01-01T00:00:00.000Z";
+
+  /** A `processing` worker row with every field the decision reads. */
+  function processingRow(overrides = {}) {
+    return {
+      id: "T-1-worker",
+      card: "T-1",
+      role: "worker",
+      queue_kind: "handoff",
+      worker_key: "worker:T-1:r1",
+      status: "processing",
+      claimedBy: "/work/app",
+      claimedByPid: POOL_PID,
+      target_dir: "/work/app",
+      attempts: 0,
+      recoveries: 0,
+      ...overrides,
+    };
+  }
+
+  function decide(row, extra = {}) {
+    return planDeadRowRecovery({
+      row,
+      isAlive: () => false,
+      poolPid: POOL_PID,
+      ...extra,
+    });
+  }
+
+  describe("planDeadRowRecovery — one pure decision per state", () => {
+    it("skips a row that is not processing", () => {
+      assert.equal(decide(processingRow({ status: "pending" })).action, "skip");
+      assert.equal(decide(processingRow({ status: "done" })).action, "skip");
+    });
+
+    it("skips a question row — the director lane owns its own clock", () => {
+      const decision = decide(processingRow({ queue_kind: "question", worker_key: null }));
+      assert.equal(decision.action, "skip");
+      assert.match(decision.reason, /question/);
+    });
+
+    it("skips a row claimed by another live pool", () => {
+      const decision = decide(processingRow({ claimedByPid: 777 }), { isAlive: (pid) => pid === 777 });
+      assert.equal(decision.action, "skip");
+      assert.match(decision.reason, /another live pool/);
+    });
+
+    it("does not skip a row whose other claimant is dead", () => {
+      const decision = decide(processingRow({ claimedByPid: 777 }), { isAlive: () => false });
+      assert.equal(decision.action, "requeue");
+    });
+
+    it("skips a blocked session record", () => {
+      const decision = decide(processingRow(), { workerRecord: { blocked: true, pid: 123 } });
+      assert.equal(decision.action, "skip");
+      assert.match(decision.reason, /blocked/);
+    });
+
+    it("re-owns a row whose recorded worker process is alive", () => {
+      const decision = decide(processingRow(), {
+        workerRecord: { pid: 123 },
+        isAlive: (pid) => pid === 123,
+      });
+      assert.equal(decision.action, "reown");
+      assert.match(decision.reason, /alive/);
+    });
+
+    it("resumes a row whose recorded worker process is gone", () => {
+      const decision = decide(processingRow(), { workerRecord: { pid: 123 } });
+      assert.equal(decision.action, "resume");
+    });
+
+    it("requeues a row with no record and no live owner", () => {
+      const decision = decide(processingRow({ worker_key: null }));
+      assert.equal(decision.action, "requeue");
+      assert.match(decision.reason, /no session record/);
+    });
+
+    it("parks when the recovery counter would reach its cap", () => {
+      const decision = decide(processingRow({ recoveries: 2 }), { workerRecord: { pid: 123 } });
+      assert.equal(decision.action, "park");
+      assert.equal(decision.parkedBy, "recoveries");
+      assert.equal(decision.code, "WORKER_SESSION_UNRESTORABLE");
+    });
+
+    it("parks a reviewer with its own code", () => {
+      const decision = decide(processingRow({ role: "reviewer", recoveries: 2 }), {
+        workerRecord: { pid: 123 },
+      });
+      assert.equal(decision.code, "REVIEW_SESSION_UNRESTORABLE");
+    });
+
+    it("parks when the attempt counter would reach its cap", () => {
+      const decision = decide(processingRow({ worker_key: null, attempts: 2 }));
+      assert.equal(decision.action, "park");
+      assert.equal(decision.parkedBy, "attempts");
+      assert.equal(decision.code, "STALE_CLAIM_EXHAUSTED");
+    });
+
+    it("re-owns a no-record row a live owner and ledger prove is working", () => {
+      const decision = decide(processingRow({ worker_key: null }), {
+        liveOwner: true,
+        ledgerOwns: true,
+      });
+      assert.equal(decision.action, "reown");
+    });
+
+    it("skips a live owner the ledger does not back", () => {
+      const decision = decide(processingRow({ worker_key: null }), { liveOwner: true });
+      assert.equal(decision.action, "skip");
+      assert.match(decision.reason, /live owner/);
+    });
+
+    it("re-owns a no-record row the ledger alone says is live", () => {
+      const decision = decide(processingRow({ worker_key: null }), { ledgerOwns: true });
+      assert.equal(decision.action, "reown");
+    });
+  });
+
+  describe("recoverDeadRows — one queue read, one record read, the existing mutators", () => {
+    function executorFixture(t) {
+      const dir = dirFor(t);
+      return { dir };
+    }
+
+    /** Put a claimed row and its session state on disk. */
+    function claimRow(dir, extra = {}) {
+      enqueueCard(dir, {
+        card: "T-1",
+        role: extra.role ?? "worker",
+        agent: "alice",
+        target_dir: "/work/app",
+        worker_key: extra.worker_key ?? "worker:T-1:r1",
+      });
+      const [row] = claimCards(dir, { claimedBy: "/work/app", pid: POOL_PID, limit: 1 }).cards;
+      return row;
+    }
+
+    function writeSessions(dir, projects) {
+      writeFileSync(
+        join(dir, "sessions.state.json"),
+        JSON.stringify({ version: 3, projects }),
+      );
+    }
+
+    function rowOf(dir) {
+      return readCards(dir).value.cards[0];
+    }
+
+    it("requeues a row with no record when its owner is gone", (t) => {
+      const { dir } = executorFixture(t);
+      claimRow(dir);
+      const result = recoverDeadRows(dir, { isAlive: () => false, poolPid: POOL_PID, now: NOW });
+
+      assert.equal(result.ok, true);
+      assert.equal(result.requeued, 1);
+      assert.equal(result.reowned, 0);
+      assert.equal(result.resumed, 0);
+      assert.equal(result.parked, 0);
+      assert.equal(rowOf(dir).status, "pending");
+      assert.equal(rowOf(dir).attempts, 1, "a requeue is a delivery attempt");
+      assert.equal(rowOf(dir).recoveries, 0);
+    });
+
+    it("resumes a row whose recorded worker is dead", (t) => {
+      const { dir } = executorFixture(t);
+      const row = claimRow(dir);
+      writeSessions(dir, { [row.worker_key]: { pid: 999_998, status: "running" } });
+      const result = recoverDeadRows(dir, { isAlive: () => false, poolPid: POOL_PID, now: NOW });
+
+      assert.equal(result.resumed, 1);
+      assert.equal(result.requeued, 0);
+      assert.equal(rowOf(dir).status, "pending");
+      assert.equal(rowOf(dir).recoveries, 1, "a crash is not a delivery attempt");
+      assert.equal(rowOf(dir).attempts, 0);
+    });
+
+    it("re-owns a row whose recorded worker is alive, and leaves it processing", (t) => {
+      const { dir } = executorFixture(t);
+      const row = claimRow(dir);
+      writeSessions(dir, { [row.worker_key]: { pid: 123 } });
+      const result = recoverDeadRows(dir, {
+        isAlive: (pid) => pid === 123,
+        poolPid: POOL_PID,
+        now: NOW,
+      });
+
+      assert.equal(result.reowned, 1);
+      assert.equal(rowOf(dir).status, "processing");
+      assert.equal(rowOf(dir).claimedByPid, POOL_PID);
+      assert.equal(rowOf(dir).recoveries, 0);
+      assert.equal(rowOf(dir).attempts, 0);
+    });
+
+    it("leaves a row claimed by another live pool alone", (t) => {
+      const { dir } = executorFixture(t);
+      claimRow(dir);
+      const file = join(dir, "cards.queue.json");
+      const value = JSON.parse(readFileSync(file, "utf8"));
+      value.cards[0].claimedByPid = 777;
+      writeFileSync(file, JSON.stringify(value), "utf8");
+      writeSessions(dir, {});
+
+      const result = recoverDeadRows(dir, {
+        isAlive: (pid) => pid === 777,
+        poolPid: POOL_PID,
+        now: NOW,
+      });
+      assert.equal(result.requeued, 0, "not ours to recover");
+      assert.equal(result.scanned, 1);
+      assert.equal(rowOf(dir).status, "processing");
+    });
+
+    it("skips a blocked record", (t) => {
+      const { dir } = executorFixture(t);
+      const row = claimRow(dir);
+      writeSessions(dir, { [row.worker_key]: { pid: 123, blocked: true } });
+      const result = recoverDeadRows(dir, { isAlive: () => false, poolPid: POOL_PID, now: NOW });
+      assert.equal(result.requeued, 0);
+      assert.equal(result.resumed, 0);
+      assert.equal(rowOf(dir).status, "processing");
+    });
+
+    it("skips question rows", (t) => {
+      const { dir } = executorFixture(t);
+      enqueueCard(dir, { id: "question:T-2:q-1", queue_kind: "question", role: "question", card: "T-2" });
+      const [row] = claimCards(dir, { claimedBy: "/work/app", pid: 777, limit: 1 }).cards;
+      assert.equal(row.status, "processing");
+      const result = recoverDeadRows(dir, { isAlive: () => false, poolPid: POOL_PID, now: NOW });
+      assert.equal(result.scanned, 0);
+      assert.equal(rowOf(dir).status, "processing");
+    });
+
+    it("honors the in-flight row and busy-key skips", (t) => {
+      const { dir } = executorFixture(t);
+      const row = claimRow(dir);
+      writeSessions(dir, {});
+      const result = recoverDeadRows(dir, {
+        isAlive: () => false,
+        poolPid: POOL_PID,
+        now: NOW,
+        skipIds: [row.id],
+        skipKeys: [row.worker_key],
+      });
+      assert.equal(result.requeued, 0);
+      assert.equal(rowOf(dir).status, "processing");
+    });
+
+    it("parks a row whose crash recoveries are exhausted", (t) => {
+      const { dir } = executorFixture(t);
+      const row = claimRow(dir);
+      writeSessions(dir, { [row.worker_key]: { pid: 999_998 } });
+      const file = join(dir, "cards.queue.json");
+      const value = JSON.parse(readFileSync(file, "utf8"));
+      value.cards[0].recoveries = 2;
+      writeFileSync(file, JSON.stringify(value), "utf8");
+
+      const result = recoverDeadRows(dir, { isAlive: () => false, poolPid: POOL_PID, now: NOW });
+      assert.equal(result.parked, 1);
+      assert.equal(result.resumed, 0);
+      assert.deepEqual(result.failed, [
+        { id: row.id, card: "T-1", code: "WORKER_SESSION_UNRESTORABLE", reason: "worker session recovery exhausted" },
+      ]);
+      assert.equal(rowOf(dir).status, "failed");
+    });
+
+    it("parks a row whose delivery attempts are exhausted", (t) => {
+      const { dir } = executorFixture(t);
+      const row = claimRow(dir);
+      writeSessions(dir, {});
+      const file = join(dir, "cards.queue.json");
+      const value = JSON.parse(readFileSync(file, "utf8"));
+      value.cards[0].attempts = 2;
+      writeFileSync(file, JSON.stringify(value), "utf8");
+
+      const result = recoverDeadRows(dir, { isAlive: () => false, poolPid: POOL_PID, now: NOW });
+      assert.equal(result.parked, 1);
+      assert.equal(result.requeued, 0);
+      assert.deepEqual(result.failed, [
+        { id: row.id, card: "T-1", code: "STALE_CLAIM_EXHAUSTED", reason: "stale claim recovery exhausted" },
+      ]);
+      assert.equal(rowOf(dir).status, "failed");
+    });
+
+    it("re-owns a no-record row a live owner and ledger prove is working", (t) => {
+      const { dir } = executorFixture(t);
+      claimRow(dir, { worker_key: null });
+      writeSessions(dir, { "/work/app": { pid: 123, cwd: "/work/app" } });
+      writeFileSync(
+        join(dir, "subagents.state.json"),
+        JSON.stringify({
+          version: 1,
+          subagents: [{ queueId: "T-1-worker", card: "T-1", role: "worker", status: "running" }],
+        }),
+      );
+      const result = recoverDeadRows(dir, {
+        isAlive: (pid) => pid === 123,
+        poolPid: POOL_PID,
+        now: NOW,
+      });
+      assert.equal(result.reowned, 1);
+      assert.equal(result.requeued, 0);
+      assert.equal(rowOf(dir).status, "processing");
+    });
+
+    it("is a no-op on the second call", (t) => {
+      const { dir } = executorFixture(t);
+      claimRow(dir);
+      const first = recoverDeadRows(dir, { isAlive: () => false, poolPid: POOL_PID, now: NOW });
+      const second = recoverDeadRows(dir, { isAlive: () => false, poolPid: POOL_PID, now: NOW });
+      assert.equal(first.requeued, 1);
+      assert.equal(second.requeued, 0);
+      assert.equal(second.reowned, 0);
+      assert.equal(rowOf(dir).attempts, 1, "the second scan never spends another attempt");
+    });
+
+    it("reports an unreadable queue without throwing", (t) => {
+      const { dir } = executorFixture(t);
+      writeFileSync(join(dir, "cards.queue.json"), "{not json");
+      const result = recoverDeadRows(dir, { isAlive: () => false, poolPid: POOL_PID, now: NOW });
+      assert.equal(result.ok, false);
+      assert.match(result.error, /cards\.queue\.json/);
+    });
   });
 });

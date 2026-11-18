@@ -1187,13 +1187,15 @@ svg[data-token-icon][hidden] { display: none; }
    chip, so the running conversation is stated in the place the reader is
    already looking.
 
-   The dot is solid and still; a wave leaves it — a ring that grows outward and
-   fades — on the topbar dot's own 2s infinite rhythm (`.td-live-dot`'s
-   `td-pulse`, a `box-shadow` spread). The ring is a shadow and nothing else
-   moves, so the 6px box keeps its seat in the foot and the head row and nothing
-   reflows at any phase. The shadow's colour is `currentColor`, so the wave can
-   never drift from the dot it leaves. A reader who asked for reduced motion
-   gets the resting face below. */
+   The dot is solid and still; a **ring leaves it** — a bordered circle on the
+   dot's own `::after`, scaled outward and faded — on a 1.6s infinite loop. The
+   dot is the wave's source: the ring's border is `currentColor`, so the two can
+   never drift, and only `transform`/`opacity` move (both interpolate on the
+   compositor), so the 6px box keeps its seat in the foot and the head row and
+   nothing reflows at any phase. A `box-shadow` ring was tried first and was
+   invisible: a shadow whose colour comes from `color-mix()` did not interpolate
+   in Chromium — it jumped straight to the end frame, a fully transparent ring.
+   A reader who asked for reduced motion gets the resting face below. */
 .td-card-live {
   @apply inline-flex items-center gap-1 whitespace-nowrap;
   font-size: var(--text-11);
@@ -1202,25 +1204,38 @@ svg[data-token-icon][hidden] { display: none; }
 }
 .td-card-live-dot {
   @apply rounded-[999px];
+  position: relative;
   width: 6px;
   height: 6px;
   background: currentColor;
-  animation: td-live-ripple 2s var(--ease-brand) infinite;
 }
-@keyframes td-live-ripple {
+.td-card-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1.5px solid currentColor;
+  opacity: 0;
+  animation: td-live-wave 1.6s ease-out infinite;
+}
+@keyframes td-live-wave {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent);
+    transform: scale(0.6);
+    opacity: 0.9;
   }
   70% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 0%, transparent);
+    transform: scale(2.2);
+    opacity: 0.2;
   }
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 0%, transparent);
+    transform: scale(2.8);
+    opacity: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .td-card-live-dot {
+  .td-card-live-dot::after {
     animation: none;
+    opacity: 0;
   }
 }
 
