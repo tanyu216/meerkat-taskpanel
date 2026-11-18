@@ -1187,10 +1187,12 @@ svg[data-token-icon][hidden] { display: none; }
    chip, so the running conversation is stated in the place the reader is
    already looking.
 
-   The dot breathes — it shrinks and grows — on the prototype's own 2s
-   infinite rhythm (`.td-live-dot`'s `td-pulse`). `transform` is the only
-   property that moves, so the 6px box keeps its seat in the foot and the head
-   row and nothing reflows at any phase. A reader who asked for reduced motion
+   The dot is solid and still; a wave leaves it — a ring that grows outward and
+   fades — on the topbar dot's own 2s infinite rhythm (`.td-live-dot`'s
+   `td-pulse`, a `box-shadow` spread). The ring is a shadow and nothing else
+   moves, so the 6px box keeps its seat in the foot and the head row and nothing
+   reflows at any phase. The shadow's colour is `currentColor`, so the wave can
+   never drift from the dot it leaves. A reader who asked for reduced motion
    gets the resting face below. */
 .td-card-live {
   @apply inline-flex items-center gap-1 whitespace-nowrap;
@@ -1203,15 +1205,17 @@ svg[data-token-icon][hidden] { display: none; }
   width: 6px;
   height: 6px;
   background: currentColor;
-  animation: td-live-breathe 2s var(--ease-brand) infinite;
+  animation: td-live-ripple 2s var(--ease-brand) infinite;
 }
-@keyframes td-live-breathe {
-  0%,
-  100% {
-    transform: scale(0.85);
+@keyframes td-live-ripple {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent);
   }
-  50% {
-    transform: scale(1.35);
+  70% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 0%, transparent);
   }
 }
 @media (prefers-reduced-motion: reduce) {

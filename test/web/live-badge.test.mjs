@@ -13,9 +13,10 @@
  * can prove from source, before `web/dist` exists (same precedent as
  * `test/web/kind-badge.test.mjs`).
  *
- * The dot breathes — it shrinks and grows — and `transform` is the only
- * property that moves, so the 6px box never reflows the card foot or the head
- * row it sits in. `prefers-reduced-motion` states the resting face.
+ * The dot is solid and still; a wave leaves it — an expanding `box-shadow`
+ * ring that fades as it travels. Neither the dot nor its box moves, so the
+ * card foot and the head row never reflow. `prefers-reduced-motion` states the
+ * resting face.
  */
 
 import assert from "node:assert/strict";
@@ -114,16 +115,21 @@ describe("web · the Live marker", () => {
     );
   });
 
-  it("breathes: the dot shrinks and grows on an infinite loop", () => {
+  it("ripples: the solid dot keeps its seat and a ring grows outward", () => {
     const dot = blockAt(CSS, ".td-card-live-dot");
     assert.ok(dot, "app.css lost the .td-card-live-dot rule");
     const name = dot.match(/animation:\s*([A-Za-z0-9_-]+)/)?.[1];
     assert.ok(name, "the dot declares no animation");
-    assert.match(dot, /animation:[^;]*\binfinite\b/, "the pulse must loop");
+    assert.match(dot, /animation:[^;]*\binfinite\b/, "the ripple must loop");
 
     const keyframes = blockAt(CSS, `@keyframes ${name}`);
     assert.ok(keyframes, `app.css declares no @keyframes ${name}`);
-    assert.match(keyframes, /transform:\s*scale\(/, "the pulse must scale the dot, not move the box");
+    // The wave is a ring around the solid dot: a box-shadow that starts flush
+    // and grows a non-zero spread, fading as it goes. The dot itself is the
+    // anchor — it must not scale or move.
+    assert.match(keyframes, /box-shadow:/, "the ripple is a box-shadow ring, not a transform");
+    assert.match(keyframes, /box-shadow:[^;]*\s[1-9]\d*(?:\.\d+)?px\b/, "the ring must expand outward (a non-zero spread)");
+    assert.doesNotMatch(keyframes, /transform:/, "the dot stays still — the wave moves, not the dot");
   });
 
   it("rests under prefers-reduced-motion", () => {

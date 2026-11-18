@@ -559,11 +559,12 @@ element with a zero maximum is a dividing error.
 **TP-0260 — `Live` is a running conversation, not a claim.** A card whose
 `live_session` wire field is true draws `[data-card-live]` in the foot's right
 cluster: a 6px green dot (`[data-card-live-dot]`, the theme's `--color-success`)
-plus the word `Live` (`[data-card-live-label]`). The dot **breathes** — it
-shrinks to `scale(0.85)` and grows to `scale(1.35)` on the topbar dot's own 2s
-infinite rhythm (`td-live-breathe`) — and only `transform` moves, so the 6px box
-never reflows the foot; `prefers-reduced-motion: reduce` states the resting
-face. The field is
+plus the word `Live` (`[data-card-live-label]`). The dot is **solid and still**
+and a **wave leaves it** — a `box-shadow` ring that grows from flush to a 4px
+spread and fades to nothing on the topbar dot's own 2s infinite rhythm
+(`td-live-ripple`) — so the 6px box never reflows the foot and the dot is the
+wave's own source (`currentColor`); `prefers-reduced-motion: reduce` states the
+resting face. The field is
 **derived**, never stored: the card has an `agent_sessions` row with
 `status='running'` whose recorded pid is alive. A claim or a heartbeat alone is
 `false`, so the marker separates "picked up" from "actually running". The visible
@@ -710,7 +711,7 @@ prototype.
 the reader who opens a card with a running conversation reads the same fact in
 the head, right after the status it explains. It is gated on the same **derived**
 `live_session` field, wears the same `.td-card-live` classes (dot + word, the
-dot breathing), and is patched into an open drawer by the same
+dot rippling), and is patched into an open drawer by the same
 `session_registered` / `session_closed` card refresh that moves the board's
 badge — so the two seats can never disagree. When no conversation runs, the
 badge is absent from the document rather than hidden.
