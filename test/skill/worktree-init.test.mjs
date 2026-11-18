@@ -1,5 +1,5 @@
 /**
- * `skills/setup-meerkat/scripts/worktree-init.mjs` — the Step 4 initializer.
+ * `skills/coding-init/scripts/worktree-init.mjs` — the worktree initializer.
  *
  * The merge contract is the point: unrelated hooks survive, a second run is a
  * no-op, a dry run writes nothing, and a generated file is never clobbered
@@ -20,7 +20,7 @@ import {
   mergeHooksFile,
   renderPiExtension,
   writeGenerated,
-} from "../../skills/setup-meerkat/scripts/worktree-init.mjs";
+} from "../../skills/coding-init/scripts/worktree-init.mjs";
 
 const tempDirs = [];
 function tempDir(prefix = "worktree-init-") {

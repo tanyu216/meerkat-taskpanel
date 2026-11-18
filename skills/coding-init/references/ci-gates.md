@@ -28,8 +28,9 @@ A scan that produced no readable report is not a pass.
 
 The local gate is fast and static: parse, lint, format check, typecheck and the contract or path
 checks that need no service. It does not run the full suite and does not run the security
-scanners. Pre-commit, pre-push and pre-tag run it and print what they run; an escape hatch must
-be explicit and announced.
+scanners. Its entry is `make check` (the scaffold's build entry, `references/scaffold.md`);
+pre-commit, pre-push and pre-tag run the same target and print what they run; an escape hatch
+must be explicit and announced.
 
 ## Gate honesty
 
