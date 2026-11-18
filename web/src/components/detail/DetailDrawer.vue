@@ -1413,6 +1413,25 @@ async function submitComment() {
           <span class="td-status-dot" aria-hidden="true"></span>
           <span data-detail-status-chip-label>{{ $t(`status.${statusValue}`) }}</span>
         </span>
+        <!-- TP-0260's live-session marker, in its second seat: the board card's
+             foot states a running conversation, and the reader who opens that
+             card reads the same fact in the head, right after the status it
+             explains. Same badge, same classes (`td-card-live` + the breathing
+             dot), same accessibility shape. Gated on the **derived**
+             `live_session` field — a claim or a heartbeat is not a running
+             conversation — and the field is patched into the open drawer by the
+             same `session_registered` / `session_closed` refresh that moves the
+             board's badge, so the two can never disagree. -->
+        <span
+          v-if="task?.live_session"
+          class="td-card-live"
+          data-detail-live
+          role="status"
+          :aria-label="$t('card.live')"
+        >
+          <span class="td-card-live-dot" data-detail-live-dot aria-hidden="true"></span>
+          <span data-detail-live-label>Live</span>
+        </span>
         <!-- TP-0075 ① / TP-0234 — what the card *is*, on the identifier/status
              row. The badge reads the stored kind: Epic, Review (ADR 0014 — a
              review card is `kind='review'`; the `review_of` marker stays its
