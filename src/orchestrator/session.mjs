@@ -2996,40 +2996,6 @@ export function createSessionPool(input = {}) {
    * failed marker write does not stop the park — the question is the human's,
    * and the phase's own marker check is a second guard.
    */
-  /**
-   * Apply a settled checkpoint's **epoch** decision (ADR 0027 §6.3, TP-0233).
-   *
-   * `continue` and `adjust` renew the slice: the loop writes
-   * `meta.checkpoint_round = round - 1` (the round before the one the decision
-   * audited), so the next slice's replan is not immediately another checkpoint.
-   * The write is idempotent (a replay writes the same value) and best-effort: a
-   * concurrent edit that loses the CAS is logged, and the decision itself is
-   * already the board's record. `stop` and `escalate` write nothing here — the
-   * workflow phase owns both (no plan; one `escalation` hold).
-   *
-   * @param {object} row the settled queue row (`card`, `round`)
-   * @param {unknown} decision the probe's decision
-   */
-  function applyCheckpointEpoch(row, decision) {
-    const what = typeof decision === "string" ? decision.trim() : "";
-    if (what !== "continue" && what !== "adjust") return;
-    const ref = String(row?.card ?? "");
-    const round = Number(row?.round ?? row?.delivery_round);
-    if (ref === "" || !Number.isFinite(round) || round < 1) return;
-    const written = runCli(
-      opts,
-      BOARD_ACTOR_ID,
-      ["issue", "meta", ref, "--meta", `checkpoint_round=${round - 1}`],
-      { actorKind: SYSTEM_KIND },
-    );
-    if (!written.ok) {
-      log(
-        `checkpoint ${ref}: the new slice baseline could not be written (${written.error})`,
-        { level: "warn" },
-      );
-    }
-  }
-
   function holdEvolutionNoPlan(row, reason) {
     const ref = String(row?.card ?? "");
     if (ref === "") return;
@@ -3062,6 +3028,40 @@ export function createSessionPool(input = {}) {
       blockedReason: "decision",
       body,
     });
+  }
+
+  /**
+   * Apply a settled checkpoint's **epoch** decision (ADR 0027 §6.3, TP-0233).
+   *
+   * `continue` and `adjust` renew the slice: the loop writes
+   * `meta.checkpoint_round = round - 1` (the round before the one the decision
+   * audited), so the next slice's replan is not immediately another checkpoint.
+   * The write is idempotent (a replay writes the same value) and best-effort: a
+   * concurrent edit that loses the CAS is logged, and the decision itself is
+   * already the board's record. `stop` and `escalate` write nothing here — the
+   * workflow phase owns both (no plan; one `escalation` hold).
+   *
+   * @param {object} row the settled queue row (`card`, `round`)
+   * @param {unknown} decision the probe's decision
+   */
+  function applyCheckpointEpoch(row, decision) {
+    const what = typeof decision === "string" ? decision.trim() : "";
+    if (what !== "continue" && what !== "adjust") return;
+    const ref = String(row?.card ?? "");
+    const round = Number(row?.round ?? row?.delivery_round);
+    if (ref === "" || !Number.isFinite(round) || round < 1) return;
+    const written = runCli(
+      opts,
+      BOARD_ACTOR_ID,
+      ["issue", "meta", ref, "--meta", `checkpoint_round=${round - 1}`],
+      { actorKind: SYSTEM_KIND },
+    );
+    if (!written.ok) {
+      log(
+        `checkpoint ${ref}: the new slice baseline could not be written (${written.error})`,
+        { level: "warn" },
+      );
+    }
   }
 
   function parkCard(ref, reason, blockedReason = "resource", code = "WORKER_SESSION_UNRESTORABLE") {
