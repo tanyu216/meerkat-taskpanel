@@ -281,7 +281,8 @@ for that state, because silence is the implemented behaviour. An `off` card may 
 - **REJECT on an epic** — the loop creates and links a **fix child** first, then reopens the
   container to `in_progress`; the open child stops `reconcile` from re-closing the container.
 - **REJECT on an evolution** — the loop comments the findings, writes `meta.rework_round`, and
-  moves the evolution `in_review → in_progress → todo` (`reject_evolution`); the review card is
+  detaches the round's children, then moves the evolution `in_review → in_progress → todo` and
+  enqueues the director's `replan` row (`replan_evolution`); the review card is
   closed last. The numbered must-fix items stay with **this round**: the replan folds them into
   `meta.round_digest`, and they are never appended to the evolution's frozen criteria.
 

@@ -20,11 +20,16 @@ import {
   evolutionCriteriaOf,
   evolutionFromJson,
   evolutionIsFrozen,
+  evolutionPlanHash,
+  EVOLUTION_MUST_FIX_CHARS,
+  EVOLUTION_MUST_FIX_MAX,
   evolutionVerdictGapOf,
   freezeEvolution,
+  metaObjectOf,
   normalizeBoundedInteger,
   normalizeCriterionCommands,
   normalizeEvolutionCriteria,
+  roundDigestOf,
   withEvolutionAim,
   withEvolutionMaxRounds,
   withEvolutionSliceRounds,
@@ -212,6 +217,115 @@ describe("core/domain/evolution — edits", () => {
     assert.deepEqual(evolutionFromJson('{"aim":"x"}'), { aim: "x" });
     assert.deepEqual(evolutionCriteriaOf({ criteria: ["a", 2, "b"] }), ["a", "b"]);
     assert.deepEqual(evolutionCriteriaOf({}), []);
+  });
+});
+
+describe("core/domain/evolution — the increment's content hash", () => {
+  /** One child of an increment, as the wire carries it. */
+  const child = (overrides = {}) => ({
+    id: "T-10",
+    identifier: "PROJ-0010",
+    title: "build the thing",
+    status: "todo",
+    assignee: { id: "linus", display_name: "linus", kind: "agent" },
+    acceptance: ["it works"],
+    meta: { plan_round: "2" },
+    ...overrides,
+  });
+
+  it("is the same for the same content under different refs and rounds", () => {
+    const first = evolutionPlanHash([child()]);
+    const renamed = evolutionPlanHash([
+      child({ id: "T-77", identifier: "PROJ-0077", meta: { plan_round: "5" } }),
+    ]);
+    assert.equal(first, renamed, "refs and plan_round are not part of the content");
+  });
+
+  it("moves when the role, the title or the acceptance keys change", () => {
+    const base = evolutionPlanHash([child()]);
+    assert.notEqual(
+      evolutionPlanHash([child({ assignee: { id: "turing", display_name: "turing", kind: "agent" } })]),
+      base,
+    );
+    assert.notEqual(evolutionPlanHash([child({ title: "build another thing" })]), base);
+    assert.notEqual(evolutionPlanHash([child({ acceptance: ["it works", "it is fast"] })]), base);
+    assert.equal(
+      evolutionPlanHash([child({ title: "  Build   the THING " })]),
+      base,
+      "title comparison is NFKC, whitespace-collapsed and case-folded",
+    );
+    assert.notEqual(evolutionPlanHash([child()]), evolutionPlanHash([child(), child({ id: "T-11", identifier: "PROJ-0011" })]));
+  });
+
+  it("reads the blocks structure by relative index, not by ref", () => {
+    const a = child({ id: "T-10", identifier: "PROJ-0010", title: "a" });
+    const b = child({ id: "T-11", identifier: "PROJ-0011", title: "b" });
+    const edges = [{ source: "T-10", target: "T-11" }];
+    assert.equal(
+      evolutionPlanHash([a, b], { blockEdges: edges }),
+      evolutionPlanHash(
+        [child({ id: "T-90", identifier: "PROJ-0090", title: "a" }), child({ id: "T-91", identifier: "PROJ-0091", title: "b" })],
+        { blockEdges: [{ source: "T-90", target: "T-91" }] },
+        ),
+      "a re-created increment with the same shape hashes the same",
+    );
+    assert.notEqual(
+      evolutionPlanHash([a, b], { blockEdges: edges }),
+      evolutionPlanHash([a, b]),
+      "the edges are part of the plan",
+    );
+    assert.notEqual(
+      evolutionPlanHash([a, b], { blockEdges: edges }),
+      evolutionPlanHash([a, b], { blockEdges: [{ source: "T-11", target: "T-10" }] }),
+      "the direction matters",
+    );
+  });
+
+  it("has no hash for an empty increment", () => {
+    assert.equal(evolutionPlanHash([]), null);
+    assert.equal(evolutionPlanHash(undefined), null);
+  });
+});
+
+describe("core/domain/evolution — the round digest", () => {
+  it("bounds the must-fix list and each item", () => {
+    const items = Array.from({ length: 12 }, (_, i) => `fix ${i} ${"x".repeat(600)}`);
+    const digest = roundDigestOf({
+      round: 3,
+      counts: { met: 1, partial: 2, not_met: 3 },
+      evalDigest: "abc",
+      planHash: "def",
+      refs: ["PROJ-0001", "PROJ-0002"],
+      mustFix: items,
+    });
+    assert.equal(digest.round, 3);
+    assert.deepEqual({ met: digest.met, partial: digest.partial, not_met: digest.not_met }, { met: 1, partial: 2, not_met: 3 });
+    assert.equal(digest.must_fix.length, EVOLUTION_MUST_FIX_MAX);
+    for (const item of digest.must_fix) {
+      assert.ok(item.length <= EVOLUTION_MUST_FIX_CHARS, "each item is bounded");
+    }
+    assert.deepEqual(digest.refs, ["PROJ-0001", "PROJ-0002"]);
+    assert.equal(digest.plan_hash, "def");
+    assert.equal(digest.eval_digest, "abc");
+    assert.equal(digest.metric, null, "a round without a metric says so");
+  });
+
+  it("drops blanks and normalises absent counters", () => {
+    const digest = roundDigestOf({ round: 1, mustFix: ["  ", "", "one"] });
+    assert.deepEqual(digest.must_fix, ["one"]);
+    assert.deepEqual([digest.met, digest.partial, digest.not_met], [0, 0, 0]);
+    assert.deepEqual(digest.refs, []);
+  });
+});
+
+describe("core/domain/evolution — meta object decoding", () => {
+  it("reads an object or a JSON string, and nothing else", () => {
+    assert.deepEqual(metaObjectOf({ round: 2 }), { round: 2 });
+    assert.deepEqual(metaObjectOf('{"round":"2","refs":["A-1"]}'), { round: "2", refs: ["A-1"] });
+    assert.deepEqual(metaObjectOf("not json"), {});
+    assert.deepEqual(metaObjectOf("[1,2]"), {});
+    assert.deepEqual(metaObjectOf(null), {});
+    assert.deepEqual(metaObjectOf(7), {});
   });
 });
 

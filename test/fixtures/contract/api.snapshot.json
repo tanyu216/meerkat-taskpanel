@@ -2186,6 +2186,17 @@
     },
     {
       "fields": {
+        "decision": "string",
+        "dispatch_key": "string",
+        "original_ref": "string",
+        "project_id": "string",
+        "round": "number",
+        "type": "string"
+      },
+      "shape": "workflow_plan.action_dispatch_evolution"
+    },
+    {
+      "fields": {
         "blocked_reason": "string",
         "close_review": "boolean",
         "code": "string",
@@ -2277,6 +2288,25 @@
     },
     {
       "fields": {
+        "close_review": "boolean",
+        "decision": "string",
+        "digest": "object",
+        "dispatch_key": "string",
+        "findings": "string",
+        "held": "boolean",
+        "must_fix": "array",
+        "original_ref": "string",
+        "project_id": "string",
+        "review_ref": "string",
+        "review_status": "string",
+        "rework_round": "number",
+        "round": "number",
+        "type": "string"
+      },
+      "shape": "workflow_plan.action_replan_evolution"
+    },
+    {
+      "fields": {
         "original": "string",
         "review": "string",
         "type": "string"
@@ -2315,6 +2345,9 @@
         "alerts": "number",
         "approved": "number",
         "auto_accepted": "number",
+        "checkpointed": "number",
+        "evolution_planned": "number",
+        "evolution_replanned": "number",
         "held": "number"
       },
       "shape": "workflow_plan.summary"

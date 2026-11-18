@@ -1,0 +1,276 @@
+/**
+ * The evolution's decision rows: how the loop proves a director settled one.
+ *
+ * A replan or checkpoint row is a decision row, so the question lane's "the card
+ * is not `in_progress`" rule says nothing (ADR 0027 §6.2). The proof is on the
+ * card: a planned round with a current increment, or a checkpoint decision for
+ * the row's round. A turn that writes nothing must stay **unsettled** — that is
+ * the whole retry path.
+ *
+ * Run with: node --test
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+
+import { buildQuestionPrompt } from "../../src/foundation/scheduling.mjs";
+import { readCheckpointOutcome, readReplanOutcome } from "../../src/orchestrator/runtime.mjs";
+
+const dirs = [];
+function tempDir() {
+  const dir = mkdtempSync(join(tmpdir(), "tp-evolution-replan-"));
+  dirs.push(dir);
+  return dir;
+}
+after(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+const noopLog = () => {};
+
+/**
+ * A `taskctl` stand-in: `issue get` answers `task`, `issue list` answers
+ * `tasks`. `argv` is what the loop actually passes, so the two reads are told
+ * apart the way the real CLI is.
+ */
+function sentinel(dir, { task = {}, tasks = [] } = {}) {
+  const script = join(dir, "replan-cli.mjs");
+  writeFileSync(
+    script,
+    [
+      "const args = process.argv.slice(2);",
+      `const task = ${JSON.stringify(task)};`,
+      `const tasks = ${JSON.stringify(tasks)};`,
+      "const listing = args.includes('list');",
+      "process.stdout.write(JSON.stringify({ ok: true, data: listing ? { tasks } : { task } }));",
+    ].join("\n"),
+  );
+  return script;
+}
+
+function optsFor(script) {
+  return { cli: script, actorKind: "claude", agents: ["alice"], boardLimit: 50 };
+}
+
+const child = (planRound, extra = {}) => ({
+  id: `T-${planRound}-${extra.n ?? 0}`,
+  identifier: `PROJ-00${planRound}${extra.n ?? 0}`,
+  status: "todo",
+  meta: planRound === null ? {} : { plan_round: String(planRound) },
+});
+
+describe("evolution replan: the increment is the proof", () => {
+  it("stays unsettled when the director planned nothing", () => {
+    const dir = tempDir();
+    const result = readReplanOutcome(
+      optsFor(sentinel(dir, { task: { status: "todo", delivery_round: 2, meta: {} } })),
+      { card: "E-1", round: 2 },
+      noopLog,
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.settled, false);
+    assert.equal(result.stale, false);
+  });
+
+  it("settles on a plan marker plus at least one current child", () => {
+    const dir = tempDir();
+    const result = readReplanOutcome(
+      optsFor(
+        sentinel(dir, {
+          task: {
+            status: "todo",
+            delivery_round: 2,
+            meta: { round_plan: JSON.stringify({ round: 2, refs: ["PROJ-0001"] }) },
+          },
+          tasks: [child(2)],
+        }),
+      ),
+      { card: "E-1", round: 2 },
+      noopLog,
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.settled, true);
+    assert.equal(result.children, 1);
+  });
+
+  it("reads the same marker as an object (a domain-written meta)", () => {
+    const dir = tempDir();
+    const result = readReplanOutcome(
+      optsFor(
+        sentinel(dir, {
+          task: { status: "todo", delivery_round: 2, meta: { round_plan: { round: 2 } } },
+          tasks: [child(2)],
+        }),
+      ),
+      { card: "E-1", round: 2 },
+      noopLog,
+    );
+    assert.equal(result.settled, true);
+  });
+
+  it("stays unsettled while a child from an older round is still attached", () => {
+    const dir = tempDir();
+    const result = readReplanOutcome(
+      optsFor(
+        sentinel(dir, {
+          task: {
+            status: "todo",
+            delivery_round: 3,
+            meta: { round_plan: JSON.stringify({ round: 3 }) },
+          },
+          tasks: [child(3), child(2, { n: 1 })],
+        }),
+      ),
+      { card: "E-1", round: 3 },
+      noopLog,
+    );
+    assert.equal(result.settled, false, "the finished increment was not detached before planning");
+  });
+
+  it("marks a row stale when the card already moved past its round", () => {
+    const dir = tempDir();
+    const result = readReplanOutcome(
+      optsFor(
+        sentinel(dir, {
+          task: {
+            status: "todo",
+            delivery_round: 3,
+            meta: { round_plan: JSON.stringify({ round: 3 }) },
+          },
+          tasks: [child(3)],
+        }),
+      ),
+      { card: "E-1", round: 2 },
+      noopLog,
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.settled, false);
+    assert.equal(result.stale, true, "a newer delivery owns the decision");
+  });
+
+  it("survives a failed read without throwing", () => {
+    const dir = tempDir();
+    const script = join(dir, "broken-cli.mjs");
+    writeFileSync(script, "process.stdout.write('not json'); process.exit(1);");
+    const result = readReplanOutcome(optsFor(script), { card: "E-1", round: 1 }, noopLog);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /./);
+  });
+});
+
+describe("evolution checkpoint: the decision marker is the proof", () => {
+  it("settles only on a decision for this round", () => {
+    const dir = tempDir();
+    const settled = readCheckpointOutcome(
+      optsFor(
+        sentinel(dir, {
+          task: {
+            status: "todo",
+            delivery_round: 12,
+            meta: { checkpoint: JSON.stringify({ round: 12, decision: "continue" }) },
+          },
+        }),
+      ),
+      { card: "E-1", round: 12 },
+      noopLog,
+    );
+    assert.equal(settled.ok, true);
+    assert.equal(settled.settled, true);
+    assert.equal(settled.decision, "continue");
+
+    const undecided = readCheckpointOutcome(
+      optsFor(
+        sentinel(dir, {
+          task: {
+            status: "todo",
+            delivery_round: 12,
+            meta: { checkpoint: JSON.stringify({ round: 12 }) },
+          },
+        }),
+      ),
+      { card: "E-1", round: 12 },
+      noopLog,
+    );
+    assert.equal(undecided.settled, false, "a marker with no decision is not a decision");
+
+    const otherRound = readCheckpointOutcome(
+      optsFor(
+        sentinel(dir, {
+          task: {
+            status: "todo",
+            delivery_round: 12,
+            meta: { checkpoint: JSON.stringify({ round: 6, decision: "continue" }) },
+          },
+        }),
+      ),
+      { card: "E-1", round: 12 },
+      noopLog,
+    );
+    assert.equal(otherRound.settled, false, "another round's decision does not settle this row");
+  });
+
+  it("stays unsettled, not stale, when the card is still at the row's round", () => {
+    const dir = tempDir();
+    const result = readCheckpointOutcome(
+      optsFor(sentinel(dir, { task: { status: "todo", delivery_round: 4, meta: {} } })),
+      { card: "E-1", round: 4 },
+      noopLog,
+    );
+    assert.equal(result.settled, false);
+    assert.equal(result.stale, false);
+    assert.equal(result.decision, null);
+  });
+});
+
+describe("evolution replan: the director prompt", () => {
+  it("names the increment, the parent edge and the round marker — never a placeholder", () => {
+    const prompt = buildQuestionPrompt(
+      [
+        {
+          replan: true,
+          card: "E-1",
+          agent: "alice",
+          round: 2,
+          project: "P",
+          target_dir: "/tmp/project",
+        },
+      ],
+      { actorKind: "claude" },
+    );
+    assert.match(prompt, /--agent Director --actor-kind claude/);
+    assert.match(prompt, /evolution replan \(round 2\)/);
+    assert.match(prompt, /issue get E-1 .*--include relations --include reports/);
+    assert.match(prompt, /taskctl issue list --parent E-1/);
+    assert.match(prompt, /meta\.round_digest/);
+    assert.match(prompt, /must-fix/);
+    assert.match(prompt, /--meta evolution_of=E-1 --meta plan_round=2/);
+    assert.match(prompt, /--idem "evolution\|E-1\|r2\|<n>"/);
+    assert.match(prompt, /taskctl relation add E-1 --type parent --target <child>/, "the edge, not --parent");
+    assert.match(prompt, /round_plan=\{"round":2/);
+    assert.match(prompt, /Never append must-fix to the card's acceptance/);
+    assert.match(prompt, /never create placeholder cards/, "the loop expects no placeholder card");
+  });
+
+  it("asks a checkpoint row for its decision before the next slice", () => {
+    const prompt = buildQuestionPrompt(
+      [
+        {
+          checkpoint: true,
+          card: "E-1",
+          agent: "alice",
+          round: 13,
+          project: "P",
+          target_dir: "/tmp/project",
+        },
+      ],
+      { actorKind: "claude" },
+    );
+    assert.match(prompt, /evolution checkpoint \(round 13\)/);
+    assert.match(prompt, /checkpoint=\{"round":13,"decision":"continue"/);
+    assert.match(prompt, /continue \| stop \| adjust \| escalate/);
+    assert.match(prompt, /never edit aim\/criteria\/max_rounds/);
+  });
+});

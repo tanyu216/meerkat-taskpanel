@@ -456,7 +456,16 @@ export function collectWire() {
       },
     ],
     changes: [{ epic: "E-1", action: "close", reason: "all_children_terminal" }],
-    summary: { approved: 1, actions: 3, alerts: 1, autoAccepted: 1, held: 1 },
+    summary: {
+      approved: 1,
+      actions: 3,
+      alerts: 1,
+      autoAccepted: 1,
+      held: 1,
+      evolutionPlanned: 1,
+      evolutionReplanned: 0,
+      checkpointed: 0,
+    },
   });
   const shapes = {
     activity: activityToWire(PROBE_ACTIVITY),
@@ -580,6 +589,62 @@ export function collectWire() {
             // The planner's gap line; the field is why this probe exists — the
             // `approve` action `workflow_plan.action` reflects never carries it.
             note: "Verdict could not be applied (evidence_missing); re-dispatching for review attempt 1 of 2.\nAcceptance items whose \"met\" cites no evidence anchor: \"npm run check\".",
+          },
+        ],
+      }).actions[0],
+    ),
+  });
+  // ADR 0027 — the evolution's two decisions. `workflow_plan.action` is frozen
+  // from an `approve`; these would otherwise never appear in the snapshot.
+  out.push({
+    shape: "workflow_plan.action_replan_evolution",
+    fields: fieldTypes(
+      workflowToWire({
+        actions: [
+          {
+            type: "replan_evolution",
+            reviewStatus: "in_review",
+            reviewRef: "T-2",
+            originalRef: "E-1",
+            round: 1,
+            reworkRound: 2,
+            findings: "1. the gate is red",
+            mustFix: ["the gate is red"],
+            // The bounded cache of the reviewed round; the next no-progress
+            // check reads it instead of an archived review card.
+            digest: {
+              round: 1,
+              met: 0,
+              partial: 1,
+              not_met: 1,
+              eval_digest: "0f1e2d3c4b5a6978",
+              metric: null,
+              plan_hash: "8899aabbccddeeff",
+              refs: ["T-10"],
+              must_fix: ["the gate is red"],
+            },
+            decision: "replan",
+            dispatchKey: "replan|E-1|r2",
+            projectId: "proj",
+            closeReview: true,
+            held: false,
+          },
+        ],
+      }).actions[0],
+    ),
+  });
+  out.push({
+    shape: "workflow_plan.action_dispatch_evolution",
+    fields: fieldTypes(
+      workflowToWire({
+        actions: [
+          {
+            type: "dispatch_evolution_plan",
+            originalRef: "E-1",
+            round: 1,
+            decision: "checkpoint",
+            projectId: "proj",
+            dispatchKey: "checkpoint|E-1|r1",
           },
         ],
       }).actions[0],

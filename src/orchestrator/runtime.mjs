@@ -427,6 +427,142 @@ export function readTriageOutcome(opts, ref, round, log = () => {}, run = runCli
 }
 
 /**
+ * A structured `meta` marker as an object.
+ *
+ * The CLI's `--meta` values are strings, so the board stores `round_plan`,
+ * `round_digest` and `checkpoint` as JSON text. This is a local copy of the
+ * domain's decoder rather than an import: the orchestrator may import only
+ * `foundation` (`test/orchestrator/imports.test.mjs`), and a marker is read, not
+ * decided, here.
+ *
+ * @param {unknown} value
+ * @returns {object}
+ */
+function metaMarkerOf(value) {
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) return value;
+  if (typeof value !== "string" || value.trim() === "") return {};
+  try {
+    const parsed = JSON.parse(value);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Did the director actually plan the evolution's round?
+ *
+ * The settle rule is the increment, not the turn: `meta.round_plan.round` is the
+ * round the director claims, **at least one child is attached**, and no child
+ * names an older `meta.plan_round` (a leftover of a crash window before detach
+ * is not a planned increment). A turn that exits 0 with nothing on the board
+ * leaves the row unsettled, so the lane retries it once and then parks the
+ * evolution as `no_plan`.
+ *
+ * The row is **stale** when the card's `delivery_round` already moved past the
+ * row's round: a newer delivery owns the decision, and replaying this round's
+ * plan would overwrite it.
+ *
+ * @param {object} opts
+ * @param {{card: string, round: number|string}} input
+ * @param {(line: string) => void} [log]
+ * @param {Function} [run]
+ * @returns {{ok: boolean, settled?: boolean, stale?: boolean, planned?: boolean, children?: number, status?: string|null, error: string|null}}
+ */
+export function readReplanOutcome(opts, input = {}, log = () => {}, run = runCli) {
+  const agent = Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents[0] : null;
+  if (agent === null) return { ok: false, error: "no agent configured" };
+  const card = String(input.card ?? "");
+  const round = Number(input.round);
+  if (card === "" || !Number.isFinite(round)) return { ok: false, error: "no card or round" };
+  const read = run(opts, agent, ["issue", "get", card, "--json"]);
+  if (!read.ok) {
+    log(`replan check for ${card} failed: ${read.error}`);
+    return { ok: false, error: read.error };
+  }
+  const task = read.data?.task ?? {};
+  const status = typeof task.status === "string" ? task.status : null;
+  const liveRound = Number(task.delivery_round);
+  if (Number.isFinite(liveRound) && liveRound !== round) {
+    return { ok: true, settled: false, stale: true, planned: false, status, error: null };
+  }
+  const plan = metaMarkerOf(task.meta?.round_plan);
+  if (Number(plan.round) !== round) {
+    return { ok: true, settled: false, stale: false, planned: false, status, error: null };
+  }
+  const listed = run(opts, agent, ["issue", "list", "--parent", card, "--json", "--limit", "100"]);
+  if (!listed.ok) {
+    log(`replan check for ${card} could not list the increment: ${listed.error}`);
+    return { ok: false, error: listed.error };
+  }
+  const children = Array.isArray(listed.data?.tasks) ? listed.data.tasks : [];
+  if (children.length === 0) {
+    return { ok: true, settled: false, stale: false, planned: true, children: 0, status, error: null };
+  }
+  const staleChild = children.some((child) => {
+    const planRound = Number(child?.meta?.plan_round);
+    return Number.isFinite(planRound) && planRound < round;
+  });
+  return {
+    ok: true,
+    settled: !staleChild,
+    stale: false,
+    planned: true,
+    children: children.length,
+    status,
+    error: null,
+  };
+}
+
+/**
+ * Did the director settle a checkpoint row?
+ *
+ * The proof is the decision marker, never the turn's exit code: a checkpoint row
+ * is a decision row, so "the card is not `in_progress`" says nothing.
+ * `meta.checkpoint.round` names the round the decision audited and
+ * `meta.checkpoint.decision` names what was decided (continue / stop / escalate /
+ * adjust). A card that already moved past the row's round makes the row stale.
+ *
+ * @param {object} opts
+ * @param {{card: string, round: number|string}} input
+ * @param {(line: string) => void} [log]
+ * @param {Function} [run]
+ * @returns {{ok: boolean, settled?: boolean, stale?: boolean, decision?: string|null, status?: string|null, error: string|null}}
+ */
+export function readCheckpointOutcome(opts, input = {}, log = () => {}, run = runCli) {
+  const agent = Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents[0] : null;
+  if (agent === null) return { ok: false, error: "no agent configured" };
+  const card = String(input.card ?? "");
+  const round = Number(input.round);
+  if (card === "" || !Number.isFinite(round)) return { ok: false, error: "no card or round" };
+  const read = run(opts, agent, ["issue", "get", card, "--json"]);
+  if (!read.ok) {
+    log(`checkpoint check for ${card} failed: ${read.error}`);
+    return { ok: false, error: read.error };
+  }
+  const task = read.data?.task ?? {};
+  const status = typeof task.status === "string" ? task.status : null;
+  const liveRound = Number(task.delivery_round);
+  if (Number.isFinite(liveRound) && liveRound !== round) {
+    return { ok: true, settled: false, stale: true, decision: null, status, error: null };
+  }
+  const checkpoint = metaMarkerOf(task.meta?.checkpoint);
+  const decision =
+    typeof checkpoint.decision === "string" && checkpoint.decision.trim() !== ""
+      ? checkpoint.decision.trim()
+      : null;
+  const sameRound = Number(checkpoint.round) === round;
+  return {
+    ok: true,
+    settled: sameRound && decision !== null,
+    stale: false,
+    decision: sameRound ? decision : null,
+    status,
+    error: null,
+  };
+}
+
+/**
  * The human/project answer that caused a same-round re-dispatch.
  *
  * Any **human** comment newer than the latest agent question counts, whatever

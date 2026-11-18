@@ -131,7 +131,7 @@ The plan is snake_case (`workflowToWire`). Action `type`s the loop executes:
 | `auto_accept` | close a no-review original (`original_ref`, `accepted_by`, `round`) |
 | `approve` | apply an APPROVE verdict to an `auto` original and close its review card (`close_review` follows last) |
 | `record_verdict` | record an APPROVE verdict on a `human` original (`review_verdict` / `review_verdict_round`) and close its review card, without moving the original; a person closes it later |
-| `reject_task` / `reject_epic` / `reject_evolution` / `reject_task_finish` | apply a REJECT verdict; the epic form also creates a fix child. `must_fix[]` is the reviewer's numbered list (or one pointer item when the findings are prose); the loop appends each item to the original's frozen baseline after the rework move, so the next round's report template and the next review card both carry it. The **evolution** form is the exception: its frozen criteria are permanent, so `must_fix[]` rides the action into the replan's `meta.round_digest` and is never appended |
+| `reject_task` / `reject_epic` / `replan_evolution` / `reject_task_finish` | apply a REJECT verdict; the epic form also creates a fix child. `must_fix[]` is the reviewer's numbered list (or one pointer item when the findings are prose); the loop appends each item to the original's frozen baseline after the rework move, so the next round's report template and the next review card both carry it. The **evolution** form is the exception: its frozen criteria are permanent, so `must_fix[]` rides the action into the replan's `meta.round_digest` and is never appended; it also detaches the round's children, two-hops the card, enqueues the director's `replan` row and closes the review last |
 | `close_review` / `cancel_review` | close the review card last |
 
 Alert `type`s include `original_unseen`, `verdict_unreadable`, `verdict_incomplete`,
@@ -164,7 +164,7 @@ An **evolution** rolls up the same way, but its review is a **synthesis**: it ju
 criteria at the evolution's height rather than re-reading the children's diffs. Its review
 baseline is the criteria plus a 7-item checklist; an `APPROVE` needs every criterion `met` (no
 `not_applicable`) and every `command:<cmd>` criterion backed by a successful `command` anchor.
-A `REJECT` yields `reject_evolution`, whose `must_fix[]` is this round's, not a new criterion.
+A `REJECT` yields `replan_evolution`, whose `must_fix[]` is this round's, not a new criterion.
 
 ## 7. Workflow writes
 
