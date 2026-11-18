@@ -198,7 +198,7 @@ meerkat-taskpanel/
 │   └── .vendor/npm-cache/  # the committed offline cache the image's webbuild stage installs from
 ├── skills/             # authored skills — never generated: meerkat (board), meerkat-director,
 │                       #   meerkat-chat (the human's live console), jobs/linus/turing/reviewer/
-│                       #   worker (role skills), setup-meerkat, coding-init (system initialization)
+│                       #   worker (role skills), setup-meerkat, coding-init (project initialization)
 ├── scripts/            # build / install / release / verify / security checkers
 ├── docker/             # Dockerfile, compose files, verify-in-container.sh, profiles/
 ├── monitoring/         # the metrics sidecar (Prometheus / OTLP)

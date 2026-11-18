@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
@@ -20,7 +21,7 @@ import { slaEnvDefaults } from "../../src/foundation/sla-config.mjs";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const { makeTempDir, runInstall, cleanup } = createInstallHarness({ prefix: "meerkat-taskpanel-env-seed-" });
+const { makeTempDir, kindConfigDirFor, runInstall, cleanup } = createInstallHarness({ prefix: "meerkat-taskpanel-env-seed-" });
 
 after(cleanup);
 
@@ -48,6 +49,22 @@ function runCommon(snippet, { args = [], env = {} } = {}) {
     { encoding: "utf8", env: { ...process.env, ...env } },
   );
 }
+
+describe("_common.sh: the install-time fleet cap follows the host", () => {
+  it("maps the vCPU count to one card session per core, clamped to 2..16", () => {
+    const run = runCommon(
+      'for n in 1 2 4 8 16 32 64; do printf "%s=%s\\n" "$n" "$(max_concurrency_for_cpus "$n")"; done',
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim(), "1=2\n2=2\n4=4\n8=8\n16=16\n32=16\n64=16");
+  });
+
+  it("declines an unreadable count instead of inventing one", () => {
+    const run = runCommon('max_concurrency_for_cpus "" || echo fallback', { args: [] });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim(), "fallback");
+  });
+});
 
 describe("_common.sh: ensure_file_key keeps an existing .env intact", () => {
   it("appends a missing key", () => {
@@ -100,6 +117,20 @@ describe("install.sh: the install-root .env", () => {
     assert.match(readFileSync(envFile, "utf8"), /^TASKD_URL=http:\/\/localhost:9527$/m);
   });
 
+  it("seeds the fleet cap from this host's vCPU count into the per-kind config", () => {
+    const home = makeTempDir();
+    const dataDir = makeTempDir();
+    const envFile = join(dataDir, ".env");
+    assert.equal(install(home, dataDir, envFile).status, 0);
+    const expected = Math.max(2, Math.min(16, availableParallelism()));
+    assert.match(
+      readFileSync(join(kindConfigDirFor(home), ".env.claude"), "utf8"),
+      new RegExp(`^MEERKAT_TASKPANEL_MAX_CONCURRENCY=${expected}$`, "m"),
+    );
+    // The board `.env` must not carry it: its loader refuses loop keys.
+    assert.doesNotMatch(readFileSync(envFile, "utf8"), /MEERKAT_TASKPANEL_MAX_CONCURRENCY/);
+  });
+
   it("keeps an existing file, even with --force", () => {
     const home = makeTempDir();
     const dataDir = makeTempDir();
@@ -110,6 +141,7 @@ describe("install.sh: the install-root .env", () => {
     const text = readFileSync(envFile, "utf8");
     assert.match(text, /^TASKD_URL=http:\/\/board\.example:9600$/m, "the operator's value survives");
     assert.doesNotMatch(text, /^TASKD_URL=http:\/\/localhost:9527$/m);
+    assert.doesNotMatch(text, /MEERKAT_TASKPANEL_MAX_CONCURRENCY/, "an existing file is never seeded");
   });
 
   it("--dry-run prints the path and writes nothing", () => {
