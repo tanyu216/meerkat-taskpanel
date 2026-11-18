@@ -9,6 +9,8 @@ import test, { describe, it } from "node:test";
 
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
 import {
+  CPU_SAMPLE_WINDOW_MS,
+  DEFAULT_CPU_PAUSE_PCT,
   LIVE_STATUSES,
   OPENER_TIMEOUT_MS,
   POOL_HEARTBEAT_MS,
@@ -85,6 +87,10 @@ describe("loop-state — the loop's state vocabulary", () => {
       "wedged",
       "gone",
     ]);
+    // The host CPU gate: a 5 s window and 90 % — the window absorbs spikes, and
+    // there is deliberately no hysteresis band.
+    assert.equal(CPU_SAMPLE_WINDOW_MS, 5_000);
+    assert.equal(DEFAULT_CPU_PAUSE_PCT, 90);
     assert.deepEqual(SESSION_DEFAULTS, {
       maxConcurrency: 16,
       projectConcurrency: 16,
@@ -93,6 +99,7 @@ describe("loop-state — the loop's state vocabulary", () => {
       sessionMaxAgeMs: 24 * 60 * 60 * 1000,
       turnTimeoutMs: 60 * 60 * 1000,
       pollMs: 1000,
+      cpuPausePct: 90,
     });
   });
 });
