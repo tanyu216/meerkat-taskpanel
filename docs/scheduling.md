@@ -503,7 +503,9 @@ line) double-starts work. Guards:
   one-shot path keeps the process registry (`supervisor.state.json`: card →
   `{agent, pid, startedAt}`) for operators who still use it.
 - **Cap by count.** Poll's claim budget is
-  `max-concurrency − live subagents − queued cards` (default 16), and each project
+  `max-concurrency − queued cards` (default 16) — a pending or processing handoff
+  row is the whole load, because a card session holds its slot through its own row;
+  no live-ledger count is subtracted. Each project
   directory has its own cap (`--project-concurrency`). Workers and reviewers draw
   from the same budget — there is no per-role reservation; whichever cards are
   offered first take the slots. The candidate read is **weight-ordered**, so
@@ -539,7 +541,7 @@ that is not ready. So the scan is a **plain CLI process** —
 poll entry
  ├─ resident?  sessions.state.json: pool pid + fresh heartbeat → no? claim nothing, alert once
  ├─ scan       taskctl issue candidates …        → no candidates? stop. 0 handoffs
- ├─ budget     max-concurrency − live − queued   → 0? defer, claim nothing
+ ├─ budget     max-concurrency − queued          → 0? defer, claim nothing
  ├─ admit      project → target_dir + per-project cap → no directory? defer before the claim
  ├─ brief      register the watch → .meerkat/<id>/card.md → failed? defer unclaimed
  ├─ claim      taskctl issue claim …             → refused? stop. no handoff
@@ -609,8 +611,9 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   itself, because no opener message exists to carry it; the **review** envelope never does —
   the system prompt injected at open already carries them. The session's cwd is the card's
   admitted worktree, and
-  its id is persisted **before** the turn so a crash can resume it. The key includes the
-  actor kind: a role migrated between platforms never resumes the old platform's native
+  its id is persisted **before** the turn so a crash can resume it. The stored actor kind
+  is compared at resume time and a mismatch opens a fresh generation, so a role migrated
+  between platforms never resumes the old platform's native
   session. A changed installed skill reopens the lane the same way on every kind.
 - **Reviewer sessions** — keyed per review card, exactly like a worker
   (`worker:<card>:r<round>`), opened only when a review card is queued and evicted by the
@@ -679,15 +682,16 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   subagent id, role, card, status. A worker session writes only a **terminal** audit row
   (`type: "worker-session"`) when its turn ends; its live concurrency slot is the
   processing queue row, so one worker turn is never counted twice.
-- **Capacity** — `--max-concurrency` bounds worker sessions and running reviewer
-  subagents together; poll's claim budget is `max-concurrency − live subagents − queued
-  cards`, and at zero it claims nothing and says so. The supervisor reserves no slots per
+- **Capacity** — `--max-concurrency` bounds worker and reviewer card sessions together;
+  poll's claim budget is `max-concurrency − queued cards`, and at zero it claims nothing
+  and says so. The supervisor reserves no slots per
   role, so a review backlog may take the whole cap. The **director lane does not consume a
   worker slot**; it is bounded by `--project-concurrency`, so it cannot starve workers.
   When open worker sessions reach the cap, the pool closes the **least recently used idle**
   one and keeps its session id, so the next dispatch resumes it. `--session-pool-max` (8)
-  bounds the non-worker lanes (reviewer and director sessions) and does not count worker
-  sessions; `--project-concurrency` (default `--max-concurrency`) still caps one project's
+  bounds the pool's non-card lanes (the director lane; reviewer sessions are card sessions
+  keyed `worker:<card>:r<round>` and count against `--max-concurrency`) and does not count
+  worker sessions; `--project-concurrency` (default `--max-concurrency`) still caps one project's
   in-flight cards across its worktrees. An idle worker closes after `--project-idle-ms`
   (30 min) and keeps its session id; past `--session-max-age` (24 h) it is marked
   `needsReplay`, so the next dispatch replays rather than starting a silent new worker.
