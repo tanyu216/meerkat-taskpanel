@@ -281,6 +281,7 @@ describe("no entry point reverts to a symlink-fragile guard", () => {
     "scripts/install/lib/native-agents.mjs",
     "scripts/install/lib/role-record.mjs",
     "skills/coding-init/scripts/security-tools.mjs",
+    "skills/coding-init/scripts/worktree-init.mjs",
     "web/scripts/dom-smoke.mjs",
   ];
 

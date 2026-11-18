@@ -1,27 +1,25 @@
 ---
 name: setup-meerkat
-description: Install, upgrade, configure and extend Meerkat TaskPanel on this machine, one capability at a time — taskctl/taskd install and upgrade, taskctl/taskd configuration and conflict repair, meerkat-director project rules, meerkat project rules under docs/agents, moving Jobs/Linus/Turing/custom roles between agent platforms, and creating a new role from the shipped template. Use whenever the user runs /setup-meerkat or asks to set up, upgrade, repair, configure, migrate or extend Meerkat TaskPanel, even if they do not name the skill.
+description: Install, upgrade, configure and extend Meerkat TaskPanel on this machine, one capability at a time — taskctl/taskd install and upgrade, taskctl/taskd configuration and conflict repair, moving Jobs/Linus/Turing/custom roles between agent platforms, and creating a new role from the shipped template. Use whenever the user runs /setup-meerkat or asks to set up, upgrade, repair, configure, migrate or extend Meerkat TaskPanel, even if they do not name the skill. Project initialization — scaffold, build entry, documents, docs/agents rules, worktrees — is coding-init's.
 disable-model-invocation: true
 ---
 
 # setup-meerkat
 
-Six capabilities, worked as **six steps in a fixed order**, one step at a time:
+Four capabilities, worked as **four steps in a fixed order**, one step at a time:
 
 1. **Install and upgrade** — `taskctl`, the local `taskd`, and the agent skill bundle.
 2. **Configuration** — taskctl/taskd env layers, conflict repair and parameter tuning.
-3. **The director's project rules** — E1–E5 refinements in `docs/agents/decision-policy.md`.
-4. **The board skill's project rules** — `docs/agents/*.md`, the optional
-   `docs/agents/review-scenarios/` files, then one `init` call for the project's
-   agent-instruction entry.
-5. **Roles across agent platforms** — which kind carries which role skill, and moves.
-6. **Create a role** — a new role skill in an installed agent tree, from the shipped template.
+3. **Roles across agent platforms** — which kind carries which role skill, and moves.
+4. **Create a role** — a new role skill in an installed agent tree, from the shipped template.
 
 Load only the reference a step needs; detection runs once, before Step 1. This skill is
 **command-only** (`disable-model-invocation: true`) because it installs software and writes
-files. Card operations are the `meerkat` board skill's contract; system initialization and the
-security toolchain are `coding-init`'s. This skill installs and configures, and ships no copy of
-a role's prose.
+files. Card operations are the `meerkat` board skill's contract. **Project initialization is
+`coding-init`'s**: the scaffold and its Makefile build entry, the project documents, the
+`docs/agents/` project rules, the agent-instruction baseline, the worktree rules and guard, and
+the security toolchain. This skill installs and configures, points at `coding-init` for those,
+and ships no copy of a role's prose.
 
 In the commands below, `<skill-dir>` is the directory containing this `SKILL.md` and
 `<checkout>` is the detected source tree. Run the bundled scripts and `install.sh` by
@@ -41,7 +39,7 @@ user's language; the skill source stays English.
 | `--human-name <name>` | the fixed human name, rendered into `TASKCTL_HUMAN` |
 | `--yes` | accept the recommended non-destructive answers only |
 
-`--yes` never authorizes a daemon, a different existing file, an unrelated tracker, or a
+`--yes` never authorizes a daemon, a different existing file, a role the user did not name, or a
 remote board the user did not name.
 
 ## How a run is structured
@@ -52,7 +50,7 @@ Run detection once, with autostart disabled so a probe never starts a board:
 TASKD_NO_AUTOSTART=1 node <skill-dir>/scripts/detect.mjs --json --project <dir> --actor-kind all
 ```
 
-Do not re-detect per step; re-read only the field that step needs. Then work Steps 1 → 6 in
+Do not re-detect per step; re-read only the field that step needs. Then work Steps 1 → 4 in
 order. Each step has three beats:
 
 1. **Say the facts.** One or two plain-language facts from detection that decide this step,
@@ -73,27 +71,26 @@ order. Each step has three beats:
 
 **Safety confirmations are always asked**, even when detection says the end state is already
 correct: starting or enabling the daemon or supervisor, `--force` replacing different
-content, removing a source role copy, deleting old documents, installing runtime hooks, and
-any destructive or remote action. `--yes` accepts recommended non-destructive answers only.
+content, removing a source role copy, installing runtime hooks, and any destructive or remote
+action. `--yes` accepts recommended non-destructive answers only.
 
 ### Fast path
 
 When the request names no specific change (for example "set up meerkat"), a run may stop
 early. After the single detection run, take the fast path only when the facts show the
 machine and project are already set up: `missing` is empty, `actions` is empty, the fixed
-human name is configured, every `docs/agents/` document this run would write already exists
-with the same content, and the agent-instruction entry already points card work at
-`/meerkat`, the board rules at `docs/agents/`, states the chosen card scope, and names each
-file under `docs/agents/review-scenarios/` when that directory exists. Report every
-step as `unchanged` in one short block, then go straight to **Verify and finish**. A missing
-or different document is not "already set up": run that step. The fast path never skips a
+human name is configured, and the agent-instruction entry already points card work at
+`/meerkat` and the board rules at `docs/agents/`. Report every step as `unchanged` in one
+short block, then go straight to **Verify and finish**. The fast path never skips a
 safety confirmation. If the user names one capability or one change, run that step only and
-leave the rest `skipped`.
+leave the rest `skipped`. **The `docs/agents/` files and the entry's rules pointers are
+`coding-init`'s**: this run does not compare or write them; report that project initialization
+is available through `/coding-init`.
 
 A later step may depend on an earlier one: a remote board removes the server half of Steps 1
-and 2; the approved role set decides Step 6's write locations. `--yes` accepts the
+and 2; the approved role set decides Step 4's write locations. `--yes` accepts the
 recommended **non-destructive** answers only. It never authorizes starting a daemon,
-replacing different content, overwriting an unrelated tracker, or a remote server the user
+replacing different content, removing a role the user did not name, or a remote server the user
 did not name.
 
 There is **no state file**. Every run re-detects: finished steps report `unchanged`, a skipped
@@ -132,6 +129,16 @@ bash <checkout>/install.sh --target <kind> --agent-name <name> --dry-run
 After the run, verify `kindConfig.programRoot`, `kindConfig.path`, `.env.<kind>` and the
 shim's `exec node` line all name the installed tree.
 
+Then point the project's entry at the board just installed. Call the `init` skill for the
+project's agent-instruction entry once, asking only for the pointers this skill owns: card work
+goes through the `/meerkat` board skill, the project's board rules live in `docs/agents/`, and a
+task or plan that is **not** a card is still role work — load the matching role skill (`jobs`,
+`linus` or `turing`) before the first edit. Read the existing entry first and carry every line it already has;
+the `docs/agents/` rule pointers, the card scope and the review-scenario names belong to
+`coding-init`'s run and stay untouched. Never write an entry yourself; report `skip` with the
+reason when the host has no `init` skill. The entry is project content shared by every platform:
+call `init` once, never copy it per platform.
+
 ## 2. Configuration
 
 Read `references/config.md`.
@@ -152,87 +159,7 @@ duplicated key is removed with `--remove`. Keep `MEERKAT_TASKPANEL_CLAIM_UNASSIG
 is claimed as `Worker`, never as whichever role scans first. When the board is remote, skip
 `TASKD_HOST/PORT/DATA_DIR/ALLOW_*`; only the address, token and per-kind loop keys apply.
 
-## 3. The director's project rules
-
-Read `references/director-project.md`.
-
-The only project hook the director reads is `docs/agents/decision-policy.md`. Report the
-E1–E5 defaults and any entries the project already carries as facts, and ask one gate: "Does
-this project change any of the director's five decision areas?" Recommended: no — keep the
-defaults and write nothing. If yes, ask only the items the user names. For each item offer:
-**Keep the default (recommended)** — same behaviour, no entry; **Change the subject** — the
-project's wording, same decider; **Make it director-decided** — the director answers without
-stopping for the human; **Make it human** — every such decision stops for a person. Ask
-whether a project-specific reserved matter should join the human list. Write **only the items
-the user changed**, never the whole default table; the codes stay E1–E5 and the ladder,
-round protocol and recording rules are fixed. Point at the installed `meerkat-director` skill's
-`references/decision-policy.md`; never copy the default policy into the project.
-
-## 4. The board skill's project rules
-
-Read `references/board-project.md`.
-
-Work in this order — the order matters, because the worktree guard blocks writes to the
-primary checkout once `docs/agents/worktrees.md` exists.
-
-1. Write `create-card.md` and the tracker files (`issue-tracker.md`, `triage-labels.md`,
-   `domain.md`) through the Matt Pocock process. Read the installed `meerkat` skill's
-   `references/scenarios/create.md` first so you know the default answer, then ask which card shapes
-   take `human` or `off` (there is **no project default**; omitted falls back to `auto`) and
-   the card scope (the default is the work a role owns; a question, a lookup or a one-off
-   command has no owner and is not a card). Write only the user's answers into
-   `create-card.md` — not a copy of that manual — and skip any item the user declines.
-2. Offer `docs/agents/epic-graphs.md`: show the bundled `assets/epic-graphs.md` default
-   template (`dev-verify` and `requirement`) and ask which graphs to keep or change. Write
-   **only on an explicit yes**; the file is absent by default, and a re-run reports
-   `written` / `unchanged` / `conflict`.
-3. Offer `docs/agents/review-scenarios/`: the project's own reviewer refinements, discovered
-   by the installed `reviewer` role skill at the delivered sha. Read that skill's
-   `references/scenarios/README.md` first. Ask one gate: does this project have review checks
-   that repeat on every card and are not already written in the project's own standards?
-   **No (recommended)** — skip, and write nothing; the built-in scenarios plus the project's
-   standards already apply. **Yes** — ask which scenario types carry project-specific checks
-   (project-wide, product planning, prototype, development, test-case authoring, test
-   execution, epic/rollup, generic), and for each selected type write
-   `docs/agents/review-scenarios/<type>.md` with the user's answers only: an `Applies to:`
-   line taken from that built-in scenario, a `## Checks` list, and a `## Blocks APPROVE`
-   list. Write a file only for a type the user selected and gave at least one check for.
-   State in each file that it augments the reviewer's built-in floors and never weakens
-   them. setup-meerkat is the **only** writer of project scenarios: a role, a card or a
-   session that needs one routes the change through this step rather than writing the file
-   directly. A re-run reports `written` / `unchanged` / `conflict`; a conflict is backed up
-   and merged only with consent.
-4. Declare the project's rules in the map:
-   `taskctl project map set <id> --base-ref <ref> --merge-ref <ref>` (recommended:
-   `base_ref = merge_ref =` the integration branch). The refs are probed at write time; a bad
-   value is `PROJECT_REF_UNRESOLVED`. The page points at the map, never copies the values.
-5. Call the `init` skill for the project's agent-instruction entry, and require it to point
-   card work at the `/meerkat` skill and board rules at `docs/agents/` (`create-card.md`,
-   `worktrees.md`, `issue-tracker.md`, `triage-labels.md`, `domain.md`, `epic-graphs.md`
-   when present, and `decision-policy.md` when present), and to name **every** scenario file
-   under `docs/agents/review-scenarios/` when the directory exists — the directory and each
-   file by name, not the directory alone — and to state this step's card scope.
-   It must also say that a task or plan which is **not** a card is still role work:
-   load the matching role skill (`jobs`, `linus` or `turing`) before the first edit, not only
-   when a card handoff names it.
-   The entry and the rules are project content shared by every platform: call `init` once,
-   write the rules once under `docs/agents/`, never copy them per platform, and never write an entry yourself; report `skip` when the host has no `init` skill.
-   When a later run adds or removes a scenario file, the entry's list is stale: call `init`
-   again with the new list, after the same separate yes an entry change always needs.
-6. Write `worktrees.md` (see `references/worktree-guard.md`), after every other
-   primary-checkout write. The page points at the map, never copies the ref values.
-7. Only then, if the user accepts, install the worktree guard through
-   `scripts/worktree-init.mjs` (show its `--dry-run` report first). This is the only
-   initialization point — never add the wiring to an installer. Codex hooks must be reviewed
-   and trusted in `/hooks`; report that step as still open until the user confirms it. The
-   script merges hooks and writes the pi extension; it never writes `docs/agents/worktrees.md`
-   (that page is the project's rule, written above).
-
-If a guard is already active from an earlier run, writing `docs/agents/worktrees.md` arms it
-immediately. Finish the remaining writes from a session worktree under `.worktrees/<slug>` if
-a primary-checkout write is denied; the guard is a guardrail, not a sandbox.
-
-## 5. Roles across agent platforms
+## 3. Roles across agent platforms
 
 Read `references/roles-platforms.md`.
 
@@ -280,7 +207,7 @@ created. Retired `meerkat-loop` trees are reported, never read or deleted.
 `MEERKAT_TASKPANEL_ROLES_DIR` pointing at directories that carry `role.json` is still a valid
 discovery override, not a retired key.
 
-## 6. Create a role
+## 4. Create a role
 
 Read `references/new-role.md`.
 
@@ -322,25 +249,23 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
 - **Card operations belong to the `meerkat` board skill.** A card is created and claimed
   through it, kept alive with a heartbeat, and delivered to `in_review`; acceptance moves it
   to `done`. Never restate its verbs here or invent a side-channel queue.
-- **The decision ladder is worker → director → human**, owned by `meerkat-director`'s
-  `references/decision-policy.md`. Point at it; never copy it, and never record a human
+- **The decision ladder is worker → director → human**, and its round protocol and recording
+  rules are `meerkat-director`'s. Point at them; never copy them, and never record a human
   decision as an agent's.
 - **The roles are standalone skills; installation location is the routing.** This skill
   ships **no copy of their content** — no role workflow, self-check or reviewer protocol.
-  A project's `docs/agents/review-scenarios/` files are the project's own checks, written
-  from the user's answers; they are not a copy of the reviewer's built-in scenarios.
-- **System initialization is `coding-init`'s.** The scaffold, project documents, agent
-  instructions, CI gates and security toolchain ship with `coding-init`; point at it rather than
-  installing a scanner here.
-- **Second run changes no managed content.** Role skills, env keys, docs and the
-  instruction entry report `unchanged` rather than being restated.
+- **Project initialization is `coding-init`'s.** The scaffold and its Makefile build entry, the
+  project documents, the `docs/agents/` project rules (including `review-scenarios/`), the agent
+  instructions, the worktree rules and guard, the CI gates and the security toolchain belong to
+  `coding-init`; point at it and run none of it here.
+- **Second run changes no managed content.** Role skills, env keys and the entry pointers this
+  step owns report `unchanged` rather than being restated.
 
 ## Verify and finish
 
 1. Re-run `detect.mjs --json`; report every discovered role with `installedOn`, `effective`
    and `fallback`, and the platform facts each step touched.
-2. Check `docs/agents/decision-policy.md` as project content, and that the `meerkat` skill
-   is installed on every kind the user expects to use.
+2. Check that the `meerkat` skill is installed on every kind the user expects to use.
 3. Read-only check only: show the installer's plan with
    `bash <checkout>/install.sh --target <primary-kind> --dry-run` if a plan is needed, and
    read `taskctl loop --actor-kind <kind>`: the scan set must name Worker and every
@@ -348,25 +273,24 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
    Do not use `--supervisor=status` as a read-only check: it still walks the install path and
    writes. A daemon starts or is enabled only in Step 1, after a separate explicit yes.
 4. Re-read the project's agent-instruction entry: the `init` step ran, and it points card
-   work at `/meerkat`, the rules at `docs/agents/`, and every project review-scenario file
-   under `docs/agents/review-scenarios/` by name. If `init` was unavailable, report `skip`
-   with the reason — never claim it ran.
+   work at `/meerkat` and the rules at `docs/agents/`. If `init` was unavailable, report
+   `skip` with the reason — never claim it ran. The `docs/agents/` files themselves and every
+   pointer beyond these two belong to `coding-init`; report that project rules are initialized
+   with `/coding-init` when they are absent.
 5. Summarize: what was installed or changed, where, each role's effective platform and any
-   fallback, the human name, the docs written, what was skipped and why. Name open items:
-   Codex `/hooks` trust, an old hand-installed guard kept as a second layer, and any taskd
-   guard plist the installer left unrefreshed.
+   fallback, the human name, what was skipped and why, and that project initialization is
+   `coding-init`'s. Name open items: any taskd guard plist the installer left unrefreshed, and
+   any role placement the user deferred.
 
 ## Files
 
 ```text
 skills/setup-meerkat/
 ├── SKILL.md
-├── references/{detection,install-upgrade,config,director-project,board-project,
-│               worktree-guard,roles-platforms,new-role,matt-pocock,evals}.md
-├── assets/epic-graphs.md
+├── references/{detection,install-upgrade,config,roles-platforms,new-role,evals}.md
 ├── assets/role-template/{SKILL.md,role.json,references/{workflow,self-check,reviewer-handoff}.md}
 ├── evals/evals.json
-├── scripts/{detect,configure-env,audit-config,scaffold-role,worktree-init}.mjs
+├── scripts/{detect,configure-env,audit-config,scaffold-role}.mjs
 └── scripts/lib/{agent-kinds,atomic,env-merge,entry-guard,role-catalog-read}.mjs
 ```
 

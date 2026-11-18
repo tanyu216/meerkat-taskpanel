@@ -58,7 +58,7 @@
 #                                                      on the kind(s) that already
 #                                                      carry it, within --target)
 #   setup-meerkat      install/repair + migration   → the primary kind only
-#   coding-init        system initialization         → the primary kind only
+#   coding-init        project initialization        → the primary kind only
 #
 # The primary kind is the explicit --supervisor=enable actor kind when one was named,
 # else the first claude|codex|pi in normalized --target order (`--target all` → claude).

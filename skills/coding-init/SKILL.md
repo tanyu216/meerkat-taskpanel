@@ -1,129 +1,124 @@
 ---
 name: coding-init
-description: Meerkat TaskPanel command — system initialization. Use after the architecture package is approved to scaffold a project, initialize its documents and agent instructions, install the security toolchain, and wire the full-suite and security CI gates. Human-invoked, never a card role.
+description: Meerkat TaskPanel command — project initialization. Use after the architecture package is approved to scaffold a project and its Makefile build entry, initialize its documents, its docs/agents project rules (card scope and acceptance mode, tracker files, epic graphs, reviewer scenarios, the director's decision policy), its agent instructions, the worktree rules and guard, the security toolchain, and the CI gates, then record release/deploy and verify. Human-invoked, never a card role.
 disable-model-invocation: true
 ---
 
-# coding-init — system initialization
+# coding-init — project initialization
 
-Turns an approved architecture package into a running project skeleton. The package is the
-input: it names the stack, the directory tree, the contract, the configuration surface, the
-technical standard, the gate policy, the release and deploy paths, the community posture and
-the agent-instruction content. This command **instantiates** that package; it does not re-decide
-it. A missing or contradictory fact is a question to the human or the architecture owner, not a
-choice made here.
-
-This command is human-invoked (`/coding-init`). A card does not call it, and this command does
-not claim, heartbeat or deliver a card. Board operations, when a card is involved, are the
-`meerkat` board skill's contract.
+Instantiates an approved architecture package. The package is the input: the command writes what
+it records and never re-decides it — a missing or contradictory fact is a question for the
+architecture owner. Board installation, configuration and roles are `setup-meerkat`'s; card
+mechanics are the `meerkat` board skill's. Human-invoked (`/coding-init`): a card never calls it.
 
 ## Steps at a glance
 
 1. Read the architecture package.
-2. Scaffold the project.
+2. Scaffold the project and its build entry.
 3. Initialize the project documents.
-4. Initialize the agent instructions.
-5. Install the security toolchain.
-6. Initialize the CI and local gates.
-7. Record release and deploy, then verify.
+4. Initialize the project rules under `docs/agents/`.
+5. Initialize the agent instructions.
+6. Install the security toolchain.
+7. Initialize the CI and local gates.
+8. Record release and deploy.
+9. Initialize the worktree rules and guard, then verify.
 
 ## 1. Read the architecture package
 
-**Purpose.** Know every fact the scaffold must instantiate before writing a file.
+Read the package and its `## Handoff` — `docs/architecture.md`, `docs/tech-spec.md`, the stack
+table, the style ADR, the directory tree, the contract, the configuration surface, the gate and
+coverage policy, the release/deploy policy, the community posture and the agent-instruction
+content. Every path resolves before the next step; a missing one is a question.
 
-**Do.** Read the architecture package and its `## Handoff`: `docs/architecture.md`,
-`docs/tech-spec.md`, the stack table, the style ADR, the directory tree, the contract artifact,
-the configuration surface, the gate and coverage policy, the release and deploy policy, the
-community posture and the agent-instruction content. Resolve every path; a missing path is a
-question.
+## 2. Scaffold the project and its build entry
 
-**Essentials.** The fact list and its source path; the open questions.
-
-## 2. Scaffold the project
-
-**Purpose.** Instantiate exactly the recorded stack and tree.
-
-**Do.** Follow `references/scaffold.md`: the tree and entry points, the project standard, the
-contract artifacts, the configuration surface, constants and enumerations, logging, build and
-manifests, quality tooling, the test harness, the local run, the container path and the version
-control ignore rules. On an existing project this step observes and improves in place; a
-substitution is a recorded decision.
-
-**Essentials.** Every scaffold row has its artifact or a recorded `n/a — <reason>`.
+Follow `references/scaffold.md`: tree and entry points, standard, contracts, configuration,
+constants and enumerations, logging, build and manifests, **the `Makefile` build entry** from
+`assets/build/Makefile`, quality tooling, tests, local run, container, ignore rules. Each target
+delegates to the stack's own command; `make check` is the local gate. An existing project is
+improved in place; a substitution is a recorded decision. Every row ends with its artifact or
+`n/a — <reason>`, and `make check` resolves.
 
 ## 3. Initialize the project documents
 
-**Purpose.** Give the project its one-source-of-truth document set.
+Follow `references/project-documents.md`: `README.md`, `GLOSSARY.md`, `CONTRIBUTING.md`,
+`CHANGELOG.md` and the community files the posture requires. Add a missing document as a change,
+never a rewrite; each ends with its file or `n/a — <reason>`.
 
-**Do.** Follow `references/project-documents.md`: `README.md`, `GLOSSARY.md`, `CONTRIBUTING.md`,
-`CHANGELOG.md`, and the community files the posture requires. Add a missing document as a change,
-not a rewrite.
+## 4. Initialize the project rules under `docs/agents/`
 
-**Essentials.** The document set, or the recorded `n/a — <reason>` per absent document.
+Follow `references/project-rules.md`: `create-card.md` and the tracker files through
+`references/matt-pocock.md`, then `epic-graphs.md` from `assets/epic-graphs.md` and
+`review-scenarios/<type>.md`, both only on request. Read the installed `meerkat`/`reviewer`
+manual first; when it is absent, say so and use the built-in default.
 
-## 4. Initialize the agent instructions
+Only when the project changes one of the director's five decision areas, follow
+`references/decision-policy.md` and write `docs/agents/decision-policy.md` with those items
+alone — never the default table, and never copy the installed policy into the project.
 
-**Purpose.** Produce the baseline every session reads first.
+Ask before writing and report `written` / `unchanged` / `skip` / `conflict`, backing a conflict
+up before merging it with consent. This step is the only writer of project review scenarios.
 
-**Do.** Follow `references/agent-instructions.md`; call the host's `init` step to write
-`CLAUDE.md` or `AGENTS.md`. Resolve every command and path against the real tree, and leave the
-task entry to the install skill.
+## 5. Initialize the agent instructions
 
-**Essentials.** The instruction file, its pointers and the commands it carries; the `init` call.
+Follow `references/agent-instructions.md` and call the host's `init` step once to write
+`CLAUDE.md` or `AGENTS.md`. The entry names every rule written in Step 4 — and every
+`review-scenarios/` file by name — points card work at the `meerkat` board skill, carries every
+line the existing entry already has, and resolves every command and path it states.
 
-## 5. Install the security toolchain
+## 6. Install the security toolchain
 
-**Purpose.** Make the recorded security posture runnable.
+Follow `references/security-tools.md`: run `scripts/security-tools.mjs --check`, show the plan,
+install only what is missing, then write the CI arms (`--ci-plan`, `--ci-write`). Ask before
+changing the host; an offline host records `n/a — offline`. Done when each of the four arms
+names its tool, command, report path and waiver policy.
 
-**Do.** Follow `references/security-tools.md`: run `<skill-dir>/scripts/security-tools.mjs
---check`, print the plan, install only what is missing (`--install <tool>`), then plan and write
-the CI arms (`--ci-plan`, `--ci-write`). Ask before changing the host; an offline host records
-`n/a — offline`.
+## 7. Initialize the CI and local gates
 
-**Essentials.** The arm table (tool, version floor, command, report path, waiver policy), and the
-CI arm files or the recorded `n/a`.
+Follow `references/ci-gates.md`: one gate list as `make` targets, three local layers from
+`assets/hooks/` (pre-commit staged-only, pre-push = `make check`, a tag push = `make
+release-check`), installed with `make install-hooks`, and the full CI behind one required
+aggregate check — `assets/ci/github-test.yml` for GitHub, Gitea and Forgejo,
+`assets/ci/gitlab-ci.yml` for GitLab, composed at that moment for any other host. CI runs on a
+remote push; it is not a lane step. Done when every gate names its command and failure probe.
 
-## 6. Initialize the CI and local gates
+## 8. Record release and deploy
 
-**Purpose.** Make the remote push the final full-suite and security gate.
+Follow `references/release-deploy.md`: both paths, or their `n/a`, carrying the healthcheck,
+rollback and post-deploy check a deploy requires.
 
-**Do.** Follow `references/ci-gates.md`: write the full CI (install from the lockfile → lint →
-format check → typecheck → tests with the coverage floor → contract checks → build → security
-arms), aggregate its jobs into one required check, and keep the local gate to fast static checks.
-CI runs on push and pull request to the remote; it is the final gate, not a lane step.
+## 9. Initialize the worktree rules and guard, then verify
 
-**Essentials.** The CI workflow, its aggregate check, each gate's command and failure probe, and
-the local gate path.
-
-## 7. Record release and deploy, then verify
-
-**Purpose.** Leave the project initialized, verifiable and ready for its first change.
-
-**Do.** Follow `references/release-deploy.md` to record the release and deploy paths, or their
-`n/a`. Then run `references/self-check.md` in full.
-
-**Essentials.** The release/deploy record; the self-check table with one disposition per row;
-the paths and commands the human can re-run.
+Follow `references/worktrees.md`, **after every other primary-checkout write**: declare the refs
+with `taskctl project map set <id> --base-ref <ref> --merge-ref <ref>`, write
+`docs/agents/worktrees.md`, then offer the guard and run `scripts/worktree-init.mjs` only after
+its `--dry-run` is shown and the kinds accepted. Writing the page arms an already-installed
+guard; if a write is then denied, finish from `.worktrees/<slug>`. Codex hooks stay open until
+the user trusts them in `/hooks`. Then run `references/self-check.md` in full.
 
 ## Boundaries
 
-- Instantiate the approved package; an architecture or standard change is a question, not an edit.
-- Write project files; product behaviour belongs to the implementation owner.
-- Show every host-changing plan before it runs; install only what is missing.
+- An architecture or standard change is a question, not an edit; product behaviour belongs to the
+  implementation owner.
+- Show any host-changing plan before it runs; install only what is missing.
 - Keep secrets out of files, logs and commands; a credential is a finding.
-- Leave the task entry and card mechanics to the install and board skills.
-- Record an absent capability as `n/a — <reason>`; an empty file is not a capability.
+- Leave board installation and roles to `setup-meerkat` and card mechanics to the board skill.
 
 ## Files
 
 ```text
 skills/coding-init/
 ├── SKILL.md
-├── references/{scaffold,project-documents,agent-instructions,security-tools,
-│               ci-gates,release-deploy,self-check}.md
+├── references/{scaffold,project-documents,project-rules,decision-policy,matt-pocock,
+│               agent-instructions,security-tools,ci-gates,release-deploy,worktrees,
+│               self-check,evals}.md
+├── evals/evals.json
 ├── scripts/security-tools.mjs
+├── scripts/worktree-init.mjs
 ├── scripts/lib/{atomic,entry-guard}.mjs
-└── assets/
-    ├── security/{toolchain.json,github/{dependency-audit,secret-scan,sast,sbom}.yml}
-    └── ci/github-test.yml
+├── assets/epic-graphs.md
+├── assets/build/Makefile
+├── assets/hooks/{pre-commit,pre-push,pre-tag}
+├── assets/security/{toolchain.json,github/{dependency-audit,secret-scan,sast,sbom}.yml}
+└── assets/ci/{github-test,gitlab-ci}.yml
 ```

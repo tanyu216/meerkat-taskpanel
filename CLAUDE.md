@@ -35,14 +35,17 @@ cost, never a silent drift.
   installed copy is authoritative. Card operations go through `/meerkat`, and this project's
   board rules live in `docs/agents/` (`create-card.md`, `worktrees.md`, `issue-tracker.md`,
   `triage-labels.md`, `domain.md`, `decision-policy.md`, `review-scenarios/`).
-- System initialization is the command-only `/coding-init` skill: scaffold, documents, agent
-  instructions, CI full-suite and security configuration, the security toolchain and
+- Project initialization is the command-only `/coding-init` skill: scaffold and the Makefile
+  build entry, documents, the `docs/agents/` project rules, agent instructions, the worktree
+  rules and guard, CI full-suite and security configuration, the security toolchain and
   release/deploy. Linus designs the architecture and hands off to it. A lane role runs only the
   checks its change needs; the full suite and the security scans run in CI on a remote push.
+  `/setup-meerkat` installs and configures the board and manages roles; it writes no project
+  rules.
 - Reviewer scenarios live in `docs/agents/review-scenarios/` — currently `meerkat.md` and
   `evolution.md` — and
   the reviewer reads every file there at the delivered sha. Add or change one through the
-  installed `setup-meerkat` skill's Step 4, never by a role or a card by hand; the
+  installed `coding-init` skill's project-rules step, never by a role or a card by hand; the
   agent-instruction entry names the directory and every file in it.
 - Card scope is the work a role owns. Outside the roles is outside the board: a question, a
   lookup, a one-off command, a scratch experiment or the change already being made in this

@@ -2,10 +2,11 @@
 
 This is the **pre-coding architecture design** flow, not a feature or module design and not a
 scaffold: it decides the system whole — its style, stack, boundaries, contracts, configuration,
-directory design and technical standard — before any code is written. The scaffold, CI, security
-toolchain and project documents are instantiated by the command-only `coding-init` skill from the
-package this flow produces. A feature, module or behaviour change inside the recorded architecture
-belongs to `implementation-workflow.md`. The architecture direction is **E5**: the director
+directory design and technical standard — before any code is written. The scaffold and its build
+entry, the `docs/agents/` project rules, CI, the security toolchain and the project documents are
+instantiated by the command-only `coding-init` skill from the package this
+flow produces. A feature, module or behaviour change inside the recorded architecture belongs to
+`implementation-workflow.md`. The architecture direction is **E5**: the director
 reviews it and the human decides it. Product behaviour belongs to the implementation branch.
 
 Board operations are the `meerkat` board skill's contract; decisions follow the loop's
@@ -206,8 +207,9 @@ line and names its `enforcement point` — a test, lint rule, gate or `review`; 
 (`TS-01`, …). One rule names one enforcement point; two enforcement points are one rule, not
 two. Changing a rule is a recorded decision (ADR + human E5), never a silent edit.
 
-The scaffold, the project documents, the agent instructions, the security toolchain, the CI
-gates and the release/deploy files are `coding-init`'s. This flow records the package that
+The scaffold and its Makefile build entry, the project documents, the `docs/agents/` project
+rules, the agent instructions, the security toolchain, the CI gates and the release/deploy
+files are `coding-init`'s. This flow records the package that
 command instantiates; a missing fact is a question, not a scaffold decision.
 
 ### 4. Self-check

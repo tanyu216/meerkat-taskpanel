@@ -2,14 +2,16 @@
  * The coding-init skill's deterministic surface.
  *
  * coding-init is command-only: it turns an approved architecture package into the
- * project scaffold, documents, agent instructions, security toolchain and CI gates.
- * Linus designs the architecture; this skill instantiates it.
+ * project scaffold (with a Makefile build entry), documents, docs/agents project
+ * rules, agent instructions, worktree rules and guard, security toolchain and CI
+ * gates. Linus designs the architecture; this skill instantiates it.
  *
  * Run with: node --test test/skill/coding-init.test.mjs
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
@@ -18,7 +20,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SKILL = join(ROOT, "skills", "coding-init");
 const read = (rel = "SKILL.md") => readFileSync(join(SKILL, rel), "utf8");
 
-describe("coding-init: a command-only system-initialization skill", () => {
+describe("coding-init: a command-only project-initialization skill", () => {
   it("opens with its own frontmatter and is command-only", () => {
     const text = read();
     const frontmatter = text.slice(0, text.indexOf("\n---", 4));
@@ -29,28 +31,36 @@ describe("coding-init: a command-only system-initialization skill", () => {
     assert.match(frontmatter, /\ndisable-model-invocation: true/);
   });
 
-  it("works the seven steps in order and routes every reference", () => {
+  it("works the nine steps in order and routes every reference", () => {
     const text = read();
     const glance = text.slice(text.indexOf("## Steps at a glance"), text.indexOf("\n## ", text.indexOf("## Steps at a glance") + 1));
     const listed = [...glance.matchAll(/^(\d+)\. /gm)].map((match) => Number(match[1]));
-    assert.deepEqual(listed, [1, 2, 3, 4, 5, 6, 7], "the skill lists seven steps");
+    assert.deepEqual(listed, [1, 2, 3, 4, 5, 6, 7, 8, 9], "the skill lists nine steps");
     for (const rel of [
       "references/scaffold.md",
       "references/project-documents.md",
+      "references/project-rules.md",
+      "references/decision-policy.md",
+      "references/matt-pocock.md",
       "references/agent-instructions.md",
       "references/security-tools.md",
       "references/ci-gates.md",
       "references/release-deploy.md",
+      "references/worktrees.md",
       "references/self-check.md",
     ]) {
       assert.ok(text.includes(rel), `SKILL.md routes to ${rel}`);
       assert.ok(existsSync(join(SKILL, rel)), `${rel} exists`);
     }
+    for (const rel of ["references/evals.md", "evals/evals.json"]) {
+      assert.ok(existsSync(join(SKILL, rel)), `${rel} ships`);
+    }
   });
 
-  it("ships the scaffold, CI template and the security toolchain", () => {
+  it("ships the scaffold, CI template, security toolchain, project-rule assets and the guard", () => {
     for (const rel of [
       "scripts/security-tools.mjs",
+      "scripts/worktree-init.mjs",
       "scripts/lib/atomic.mjs",
       "scripts/lib/entry-guard.mjs",
       "assets/security/toolchain.json",
@@ -59,9 +69,18 @@ describe("coding-init: a command-only system-initialization skill", () => {
       "assets/security/github/sast.yml",
       "assets/security/github/sbom.yml",
       "assets/ci/github-test.yml",
+      "assets/ci/gitlab-ci.yml",
+      "assets/hooks/pre-commit",
+      "assets/hooks/pre-push",
+      "assets/hooks/pre-tag",
+      "assets/epic-graphs.md",
+      "assets/build/Makefile",
+      "evals/evals.json",
     ]) {
       assert.ok(existsSync(join(SKILL, rel)), `${rel} ships with coding-init`);
     }
+    assert.equal(existsSync(join(ROOT, "skills", "setup-meerkat", "assets", "epic-graphs.md")), false);
+    assert.equal(existsSync(join(ROOT, "skills", "setup-meerkat", "scripts", "worktree-init.mjs")), false);
   });
 
   it("makes the remote push the full-suite and security gate", () => {
@@ -73,12 +92,103 @@ describe("coding-init: a command-only system-initialization skill", () => {
     assert.match(gates, /ci-success/, "the suite has one aggregate check");
     assert.match(gates, /separate workflows/i, "each security arm is its own check");
     assert.match(gates, /local gate/i, "the local gate stays fast and static");
+    assert.match(gates, /`make check`/, "the local gate has one entry");
 
     const template = read("assets/ci/github-test.yml");
     assert.match(template, /^name: check$/m);
-    assert.match(template, /test:coverage/);
+    assert.match(template, /make test-full/, "the coverage leg is the same target the hooks call");
+    assert.match(template, /make check/);
     assert.match(template, /ci-success:/);
     assert.match(template, /contains\(needs\.\*\.result, 'failure'\)/);
+  });
+
+  it("generates a Makefile build entry that delegates", () => {
+    const scaffold = read("references/scaffold.md");
+    assert.match(scaffold, /Build entry/);
+    assert.match(scaffold, /`Makefile`/);
+    assert.match(scaffold, /delegates to the stack's own command|Delegate, never reimplement/i);
+    assert.match(scaffold, /`make check` is the local gate/);
+    assert.match(scaffold, /n\/a — <reason>/, "a platform without make records n/a");
+    assert.match(scaffold, /assets\/hooks\//, "the scaffold names the hook templates");
+
+    const makefile = read("assets/build/Makefile");
+    for (const target of [
+      "install",
+      "install-hooks",
+      "check",
+      "test",
+      "test-full",
+      "build",
+      "run",
+      "fmt",
+      "release-check",
+      "security",
+    ]) {
+      assert.match(makefile, new RegExp(`^${target}:`, "m"), `the template carries ${target}`);
+    }
+    assert.match(makefile, /delegates to the\s+stack's own command/);
+    assert.match(makefile, /make check/i);
+  });
+
+  it("defines one gate list and three local layers", () => {
+    const gates = read("references/ci-gates.md");
+    for (const layer of ["pre-commit", "pre-push", "pre-tag"]) {
+      assert.match(gates, new RegExp(layer, "i"), `the layers name ${layer}`);
+    }
+    assert.match(gates, /staged/i, "pre-commit is staged-only");
+    assert.match(gates, /`make check`/, "pre-push runs the local gate");
+    assert.match(gates, /make release-check/, "a tag push runs the release check");
+    assert.match(gates, /the same (?:commands|targets)|same gate list/i, "one gate list");
+    assert.match(gates, /--no-verify/, "the escape hatch is named");
+    assert.match(gates, /fresh clone|no hooks/i, "a fresh clone has no hooks");
+    assert.match(gates, /never only in a hook|CI is the authorit|authoritative gate/i);
+  });
+
+  it("maps the hosts and their aggregate checks", () => {
+    const gates = read("references/ci-gates.md");
+    for (const host of ["GitHub", "GitLab", "Gitea", "Forgejo", "Bitbucket", "Jenkins"]) {
+      assert.match(gates, new RegExp(host), `the matrix names ${host}`);
+    }
+    assert.match(gates, /ci-success/, "GitHub's aggregate is named");
+    assert.match(gates, /Pipelines must succeed/i, "GitLab's aggregate is named");
+    assert.match(gates, /required builds|required checks|branch protection/i);
+    assert.match(gates, /assets\/ci\/gitlab-ci\.yml/, "the GitLab template is routed");
+    assert.match(gates, /n\/a — <reason>|n\/a — no CI/i, "a host without CI is recorded, not claimed");
+  });
+
+  it("ships hook templates that fail closed and never rewrite", () => {
+    const preCommit = read("assets/hooks/pre-commit");
+    assert.match(preCommit, /git diff --cached/, "pre-commit reads the staged set");
+    assert.match(preCommit, /--no-verify/, "the skip switch is documented");
+    assert.doesNotMatch(preCommit, /\bgit add\b/, "a hook never restages a rewrite");
+    assert.match(preCommit, /secret/i, "the staged secret scan is named");
+
+    const prePush = read("assets/hooks/pre-push");
+    assert.match(prePush, /while read/, "pre-push reads the pushed refs from stdin");
+    assert.match(prePush, /make check/);
+    assert.match(prePush, /make release-check/);
+    assert.match(prePush, /refs\/tags\//, "a tag push takes the release branch");
+
+    const preTag = read("assets/hooks/pre-tag");
+    assert.match(preTag, /make release-check/);
+
+    for (const name of ["pre-commit", "pre-push", "pre-tag"]) {
+      const path = join(SKILL, "assets", "hooks", name);
+      const parsed = spawnSync("sh", ["-n", path], { encoding: "utf8" });
+      assert.equal(parsed.status, 0, `${name} parses as sh: ${parsed.stderr}`);
+      assert.ok((statSync(path).mode & 0o111) !== 0, `${name} is executable`);
+    }
+  });
+
+  it("ships a GitLab pipeline for the same gate list", () => {
+    const gitlab = read("assets/ci/gitlab-ci.yml");
+    assert.match(gitlab, /^stages:/m);
+    assert.match(gitlab, /merge_request_event/);
+    assert.match(gitlab, /coverage_report/);
+    assert.match(gitlab, /make check/);
+    assert.match(gitlab, /make test-full/);
+    assert.doesNotMatch(gitlab, /ci-success/, "GitLab has no aggregate job");
+    assert.doesNotMatch(gitlab, /latest/, "nothing runs from an unpinned latest");
   });
 
   it("initializes the documents, baseline and release/deploy paths", () => {
@@ -88,10 +198,102 @@ describe("coding-init: a command-only system-initialization skill", () => {
     }
     const instructions = read("references/agent-instructions.md");
     assert.match(instructions, /init/i, "the host's init step writes the baseline");
-    assert.match(instructions, /task entry/i, "the task entry stays with the install skill");
+    assert.match(instructions, /carry every line it already has/i, "an existing entry is carried forward");
+    assert.match(instructions, /docs\/agents\//, "the baseline points at the project rules");
+    assert.match(instructions, /review-scenarios\//, "the baseline names the scenario directory");
+    assert.match(instructions, /every file in it by name/i, "the baseline names every scenario file");
     const release = read("references/release-deploy.md");
     assert.match(release, /healthcheck/i);
     assert.match(release, /rollback/i);
     assert.match(release, /post-deploy check/i);
+  });
+
+  it("owns the project rules under docs/agents", () => {
+    const skill = read();
+    const reference = read("references/project-rules.md");
+    for (const name of ["create-card.md", "issue-tracker.md", "triage-labels.md", "domain.md", "epic-graphs.md"]) {
+      assert.ok(reference.includes(name), `project-rules.md names ${name}`);
+    }
+    assert.match(reference, /coding-init is the only writer of project scenarios/i);
+    assert.match(reference, /references\/scenarios\/README\.md/, "the installed scenario manual is named");
+    assert.match(reference, /No \(recommended\)/, "the gate defaults to skip");
+    assert.match(reference, /only for a type the user selected/i, "only selected types are written");
+    assert.match(reference, /the user's answers only/i, "the file records answers, not a template");
+    assert.match(reference, /augments the reviewer's built-in floors and never weakens/i);
+    assert.match(reference, /## Checks/, "the template names its checks");
+    assert.match(reference, /## Blocks APPROVE/, "the template names the blocking list");
+    assert.match(reference, /<project>\.md/, "a project-wide file is named after the project");
+    assert.match(reference, /no project default/i, "acceptance has no project default");
+    assert.match(reference, /outside the roles is outside the board/i, "the card scope has a rule");
+    assert.match(reference, /references\/scenarios\/create\.md/, "the default manual is named");
+    assert.match(reference, /copies differ/i, "a multi-kind divergence is surfaced");
+    assert.match(reference, /only their answers/i, "the page records choices, not a copy");
+    assert.match(reference, /earlier (?:run|setup)/i, "an existing project's pair is migrated");
+    assert.doesNotMatch(reference, /card-scope\.md/, "card scope is not a separate document");
+    assert.match(skill, /assets\/epic-graphs\.md/, "the bundled default template is named");
+    const asset = read("assets/epic-graphs.md");
+    for (const graph of ["dev-verify", "requirement"]) {
+      assert.match(asset, new RegExp(`^## ${graph}$`, "m"), `the default template carries ${graph}`);
+    }
+    for (const stage of ["design", "test-design", "test-exec", "product-acceptance"]) {
+      assert.match(asset, new RegExp(`### stage ${stage}`), `requirement carries the ${stage} stage`);
+    }
+    assert.match(asset, /^Epic mode: auto$/m, "the default template carries the epic mode");
+  });
+
+  it("keeps the director policy a pointer, never a copy", () => {
+    const skill = read();
+    const reference = read("references/decision-policy.md");
+    assert.match(skill, /docs\/agents\/decision-policy\.md/);
+    assert.match(skill, /never copy/i, "the policy is a pointer");
+    assert.match(reference, /E1[–-]E5/);
+    assert.match(reference, /only the items the user changed/i, "only changed items are written");
+    assert.match(reference, /never the full default table|never a wholesale copy/i);
+    assert.match(reference, /never copy the installed/i, "the installed policy is not copied");
+  });
+
+  it("owns the worktree rules, the project map and the guard", () => {
+    const skill = read();
+    const reference = read("references/worktrees.md");
+    assert.match(skill, /docs\/agents\/worktrees\.md/);
+    assert.match(skill, /taskctl project map set/);
+    assert.match(reference, /taskctl project map set/);
+    assert.match(reference, /never hand-edit\s+`projects\.json`/, "the map is the only writer");
+    assert.match(reference, /Install it last/i, "the guard is written last");
+    assert.match(reference, /worktree-init\.mjs/, "the bundled writer is named");
+    assert.match(reference, /--dry-run/, "the writer is previewed");
+    assert.match(reference, /`written`\s*\/\s*`unchanged`\s*\/\s*`skipped`\s*\/\s*`conflict`/);
+    assert.match(reference, /Codex/, "the Codex trust step is named");
+    assert.match(reference, /\/hooks/, "the trust happens in /hooks");
+    assert.match(reference, /from `\.worktrees\/<slug>`/i, "a mid-run arming has a path");
+    assert.match(reference, /Off switch/i);
+    assert.match(reference, /never add this wiring to the installer|only initialization point/i);
+  });
+
+  it("keeps the eval prompts parseable and trigger coding-init", () => {
+    const evals = JSON.parse(read("evals/evals.json"));
+    assert.equal(evals.skill_name, "coding-init");
+    assert.equal(evals.evals.length, 6);
+    for (const entry of evals.evals) {
+      assert.equal(typeof entry.prompt, "string");
+      assert.ok(entry.prompt.length > 20, `eval ${entry.id}: prompt`);
+      assert.ok(Array.isArray(entry.assertions) && entry.assertions.length > 0, `eval ${entry.id}: assertions`);
+      assert.match(entry.prompt, /\/coding-init/, `eval ${entry.id}: the prompt names the command`);
+    }
+    const names = new Set(evals.evals.map((entry) => entry.name));
+    for (const name of [
+      "project-card-scope",
+      "project-review-scenarios",
+      "worktree-rules-and-guard",
+      "existing-tracker",
+      "makefile-build-entry",
+      "project-rules-entry",
+    ]) {
+      assert.ok(names.has(name), `eval ${name} must exist`);
+    }
+    const index = read("references/evals.md");
+    assert.match(index, /## 1\. Project card scope/);
+    assert.match(index, /## 6\. Project rules entry/);
+    assert.match(index, /setup-meerkat/, "the index points at the other skill's eval set");
   });
 });
