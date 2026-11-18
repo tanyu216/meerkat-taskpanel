@@ -630,6 +630,70 @@ describe("repositories/tasks", () => {
     });
   });
 
+  it("keeps the resolution card a live review names, even after the original went terminal", async () => {
+    await board(({ repos }) => {
+      // TP-0271 — the delta review audits its resolution by meta, not by a live
+      // relation. When the original is already terminal the
+      // `landing_resolution_of` arm drops the resolution, and the planner read
+      // `undefined.status`. The reverse edge keeps it auditable.
+      const original = makeTask(repos, { id: "original", status: "done", title: "Landed" });
+      makeTask(repos, {
+        id: "resolution",
+        status: "done",
+        title: "Resolve the landing conflict",
+        meta: { landing_resolution_of: original.identifier, landing_resolution_attempt: "1" },
+      });
+      const review = makeReview(repos, { id: "delta-review", status: "in_review", reviewOfId: original.id, reviewRound: 1 });
+      repos.tasks.updateCas({
+        id: review.id,
+        patch: { meta: { landing_resolution_ref: "PROJ-0002", review_scope: "merge_resolution" } },
+        now: TS2,
+      });
+      // A reference held by a terminal review plans nothing, so it must not
+      // pull its card in — the snapshot stays bounded by live work.
+      const closed = makeTask(repos, { id: "closed", status: "done", title: "Closed" });
+      makeTask(repos, {
+        id: "resolution-closed",
+        status: "done",
+        title: "Resolve a closed conflict",
+        meta: { landing_resolution_of: closed.identifier },
+      });
+      const doneReview = makeReview(repos, { id: "done-review", status: "done", reviewOfId: closed.id, reviewRound: 1 });
+      repos.tasks.updateCas({
+        id: doneReview.id,
+        patch: { meta: { landing_resolution_ref: "PROJ-0005" } },
+        now: TS2,
+      });
+
+      const ids = repos.tasks.listWorkflowSnapshot().map((task) => task.id).sort();
+      assert.deepEqual(ids, ["delta-review", "original", "resolution"]);
+    });
+  });
+
+  it("keeps an archived resolution card a live review names", async () => {
+    await board(({ repos }) => {
+      const original = makeTask(repos, { id: "original", status: "done", title: "Landed" });
+      const resolution = makeTask(repos, {
+        id: "resolution",
+        status: "done",
+        title: "Resolve the landing conflict",
+        meta: { landing_resolution_of: original.identifier },
+      });
+      const review = makeReview(repos, { id: "delta-review", status: "in_review", reviewOfId: original.id, reviewRound: 1 });
+      repos.tasks.updateCas({
+        id: review.id,
+        patch: { meta: { landing_resolution_ref: resolution.identifier } },
+        now: TS2,
+      });
+      repos.tasks.archive({ id: resolution.id, now: TS2 });
+
+      // The live delta review still has to audit it; dropping it would send the
+      // planner down the missing branch and close a review that has a target.
+      const ids = repos.tasks.listWorkflowSnapshot().map((task) => task.id).sort();
+      assert.deepEqual(ids, ["delta-review", "original", "resolution"]);
+    });
+  });
+
   it("keeps an archived row out of the workflow snapshot, like every board read", async () => {
     await board(({ repos }) => {
       const live = makeTask(repos, { id: "live" });

@@ -2163,6 +2163,32 @@ describe("landing resolutions", () => {
     assert.equal(result.actions[0].resolutionRef, "T-3");
   });
 
+  it("treats a resolution missing from the snapshot as missing, never as a crash", () => {
+    // TP-0271 — the snapshot can lack the resolution card: the live delta
+    // review names it by meta, but the card belongs to a terminal original and
+    // was not collected. `byRef.get` is then `undefined`; the missing branch
+    // must absorb both absent shapes (unknown must not become silence), and the
+    // orphan review is closed rather than applied.
+    const result = planReviewOutcomes({
+      tasks: [resolving(), reviewCard(), deltaReview()],
+      verdicts: {
+        "T-2": { ok: true, verdict: "APPROVE", findings: "", report: REVIEWER_REPORT },
+        "T-4": approveDelta,
+      },
+      config: CONFIG,
+    });
+    assert.deepEqual(types(result), ["close_review"]);
+    assert.equal(result.actions[0].reviewRef, "T-4");
+    assert.equal(result.actions[0].reason, "resolution_missing");
+    assert.equal(result.actions[0].closeReview, true);
+    assert.ok(
+      result.alerts.some(
+        (alert) => alert.type === "landing_resolution_missing" && alert.resolution === "T-3",
+      ),
+      "the missing resolution is reported, not swallowed",
+    );
+  });
+
   it("reworks only the resolution card on a delta REJECT", () => {
     const result = planReviewOutcomes({
       tasks: [resolving(), reviewCard(), resolutionCard(), deltaReview()],

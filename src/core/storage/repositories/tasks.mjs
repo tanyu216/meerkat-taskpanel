@@ -99,13 +99,24 @@ export function createTasksRepository(db) {
   //     container's rollup must describe all of its children, including the
   //     done ones.
   //
-  // Archived rows stay out, exactly as `list` keeps them out — with one
-  // exception: every resolution card of a live original, archived or not. The
-  // landing attempt counter is history, so the done attempts are what make the
-  // next one `a2`; dropping an archived one resets the count and reuses a
-  // finished attempt's idem/target (TP-0221). A resolution card of a terminal
-  // original is never planned again, so its archived history stays out. The
-  // terminal pair mirrors the idempotency read above and the domain's status set.
+  // Archived rows stay out, exactly as `list` keeps them out — with two
+  // exceptions, both resolution cards, archived or not:
+  //
+  //   * every resolution card of a live original. The landing attempt counter
+  //     is history, so the done attempts are what make the next one `a2`;
+  //     dropping an archived one resets the count and reuses a finished
+  //     attempt's idem/target (TP-0221).
+  //   * every card a live review names through `meta.landing_resolution_ref`
+  //     (TP-0271) — the reverse of the edge above. The delta review audits its
+  //     resolution by meta, so when the original went terminal first, the
+  //     resolution card is exactly the one the planner must still read. Without
+  //     it the card is outside the snapshot and `planReviewOutcomes` sees an
+  //     absent resolution; the row is terminal, so this changes the ledger, not
+  //     the action.
+  //
+  // A resolution card of a terminal original that no live review names is never
+  // planned again, so its archived history stays out. The terminal pair mirrors
+  // the idempotency read above and the domain's status set.
   const selectWorkflowSnapshot = db.prepare(`SELECT ${SELECT_LIST} FROM tasks
     WHERE (
         archived_at IS NULL
@@ -136,6 +147,15 @@ export function createTasksRepository(db) {
           SELECT identifier FROM tasks
            WHERE archived_at IS NULL AND status NOT IN ('done', 'canceled')
         )
+      )
+      OR identifier IN (
+        SELECT trim(CAST(json_extract(r.meta_json, '$.landing_resolution_ref') AS TEXT))
+          FROM tasks r
+         WHERE r.archived_at IS NULL
+           AND r.review_of_id IS NOT NULL
+           AND r.status NOT IN ('done', 'canceled')
+           AND json_valid(r.meta_json)
+           AND trim(CAST(json_extract(r.meta_json, '$.landing_resolution_ref') AS TEXT)) <> ''
       )
     ORDER BY sort_order ASC, created_at ASC, project_id ASC, identifier ASC`);
 
