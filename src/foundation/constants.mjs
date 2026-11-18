@@ -470,6 +470,19 @@ export const LABEL_GC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const LABEL_MAX_LEN = 64;
 
 // ---------------------------------------------------------------------------
+// Sessions — the board's own dead-row reaper (ADR 0032)
+// ---------------------------------------------------------------------------
+
+/** How often `taskd` closes a `running` session row whose process is gone (15 s). */
+export const SESSION_REAP_INTERVAL_MS = 15_000;
+/**
+ * How old a `running` row must be before the reaper may judge it (30 s): two
+ * missed pool heartbeats, so a registration whose pid the platform could not
+ * read yet is not closed on the first tick.
+ */
+export const SESSION_REAP_GRACE_MS = 30_000;
+
+// ---------------------------------------------------------------------------
 // Relations (ARCHITECTURE §4.2)
 // ---------------------------------------------------------------------------
 

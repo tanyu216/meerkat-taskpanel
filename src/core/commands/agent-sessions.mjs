@@ -3,15 +3,42 @@
  * trail, and the resume key (§4.1).
  */
 
+import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { isProcessAlive } from "../storage/writer-lock.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
 import { BOARD_ACTOR, actorOf } from "./context.mjs";
 
 /**
- * The cards whose session is genuinely live: a `running` row whose recorded pid
- * still exists (`isProcessAlive`: `ESRCH` dead, `EPERM` alive, anything else —
- * including a null pid — "not proven").
+ * Is this session row a conversation that is running *right now*?
+ *
+ * The **one** liveness predicate. A row qualifies when it is `running`, records
+ * a pid, and that pid is still the process the row was registered for:
+ * `pidMatches` compares the live process's start token with the one recorded at
+ * registration (`meta.pid_start`), so a reused pid is dead to this row. A
+ * missing token — a row written before tokens existed, or a platform that
+ * cannot report one — degrades to the pid-only answer, the behaviour before the
+ * token existed.
+ *
+ * `isAlive` is injectable so a caller (a test) answers liveness without a real
+ * process; production uses the repo's `process.kill(pid, 0)` rule (`ESRCH`
+ * dead, `EPERM` alive, anything else — including a null pid — "not proven").
+ *
+ * @param {object} row an `agent_sessions` row (camelCase fields)
+ * @param {{isAlive?: (pid: number) => boolean}} [options]
+ * @returns {boolean}
+ */
+export function isSessionLive(row, options = {}) {
+  if (row === null || row === undefined || row.status !== "running") return false;
+  if (row.pid === null || row.pid === undefined) return false;
+  return pidMatches(row.pid, row.meta?.pid_start, {
+    isAlive: typeof options.isAlive === "function" ? options.isAlive : isProcessAlive,
+  });
+}
+
+/**
+ * The cards whose session is genuinely live — the batch form of
+ * `isSessionLive`.
  *
  * This is the **one** derivation of the wire's `live_session`. It reads the
  * board's own `agent_sessions` rows and nothing the loop keeps privately, and it
@@ -25,7 +52,7 @@ import { BOARD_ACTOR, actorOf } from "./context.mjs";
 export function liveSessionTaskIds(repos, taskIds) {
   const live = new Set();
   for (const row of repos.sessions.listRunningByTasks(taskIds)) {
-    if (isProcessAlive(row.pid)) live.add(row.taskId);
+    if (isSessionLive(row)) live.add(row.taskId);
   }
   return live;
 }
@@ -37,6 +64,16 @@ export function liveSessionTaskIds(repos, taskIds) {
 export function registerSession(ctx, input) {
   const actor = actorOf(input.actor ?? { kind: BOARD_ACTOR.kind, id: input.owner ?? BOARD_ACTOR.id });
   const now = ctx.now();
+  const pid = input.pid ?? null;
+  // The pid alone cannot survive reuse, so the row records the process's start
+  // token beside it. No pid means nothing to identify and the key is not written
+  // at all; a platform that cannot report a token writes `null`, which
+  // `isSessionLive` reads as the pid-only fallback. Writing the value — even
+  // null — on every registration is deliberate: a token left from a previous
+  // process at the same pid would be a false mismatch.
+  const meta = pid === null
+    ? input.meta
+    : { ...(input.meta ?? {}), pid_start: processStartToken(pid) };
 
   return transaction(
     ctx.db,
@@ -49,7 +86,7 @@ export function registerSession(ctx, input) {
         ownerKind: input.ownerKind,
         sessionId: input.sessionId,
         phase: input.phase ?? null,
-        pid: input.pid ?? null,
+        pid,
         status: input.status ?? "running",
         ts: now,
         // Pass `undefined` through: the repository keeps the recorded goal on a
@@ -57,7 +94,7 @@ export function registerSession(ctx, input) {
         goal: input.goal,
         // The same rule for meta: an omitted object keeps the recorded keys, a
         // supplied one merges into them.
-        meta: input.meta,
+        meta,
       });
       ctx.repos.activities.append({
         taskId: task.id,
@@ -108,6 +145,46 @@ export function closeSession(ctx, input) {
     },
     { op: "sessions.close" },
   );
+}
+
+/**
+ * Close the `running` session rows whose process is gone.
+ *
+ * This is the board's own answer to "nobody survived to write `session_closed`":
+ * a pool killed with `SIGKILL`, a board write that failed, a machine that went
+ * away. It is not a second status source — it closes through `closeSession`, so
+ * the row and its `session_closed` activity are exactly what a live writer would
+ * have produced, and the existing SSE cursor delivers the frame with no client
+ * change.
+ *
+ * Four conditions, in this order: `running` (the repository read), a non-null
+ * pid (nothing can prove a pid-less row dead), a row at least `graceMs` old
+ * (`ts` is the last registration), and the shared `isSessionLive` judgment. The
+ * grace window is what keeps a just-registered row from being judged on a pid
+ * the platform could not read yet.
+ *
+ * The closing rows are `failed`, never `closed`: a conversation that died
+ * without saying goodbye is not a clean end.
+ *
+ * @param {object} ctx
+ * @param {{graceMs?: number}} [input] `graceMs` defaults to 0 (tests decide; the
+ *   daemon passes `SESSION_REAP_GRACE_MS`)
+ * @returns {{scanned: number, reaped: object[]}} the rows it closed
+ */
+export function reapDeadSessions(ctx, input = {}) {
+  const graceMs = Number.isFinite(input.graceMs) ? Math.max(0, input.graceMs) : 0;
+  const cutoff = Date.parse(ctx.now()) - graceMs;
+  const rows = ctx.repos.sessions.listRunning();
+  const reaped = [];
+  for (const row of rows) {
+    if (row.pid === null || row.pid === undefined) continue;
+    const registeredAt = Date.parse(row.ts);
+    // An unreadable or future stamp is not proof of age; leave the row alone.
+    if (!Number.isFinite(registeredAt) || registeredAt > cutoff) continue;
+    if (isSessionLive(row)) continue;
+    reaped.push(closeSession(ctx, { sessionId: row.id, status: "failed" }));
+  }
+  return { scanned: rows.length, reaped };
 }
 
 /**

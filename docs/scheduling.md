@@ -673,7 +673,10 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   turn is in flight, `closed` on success, `failed` on every failure branch. A crash leaves a
   `running` row; the next start reconciles it away unless its loop id, live key or pid says
   it belongs to a live conversation. The writes are best-effort (5 s bound, one warning per
-  process) and a board failure never fails a turn; the director lane writes no row.
+  process) and a board failure never fails a turn; the director lane writes no row. When the
+  writer is gone entirely, **the board reaps the row itself**: `taskd` runs a 15 s reaper that
+  closes a `running` row older than 30 s whose pid is dead — or alive but a different process,
+  judged by the start token recorded at registration — as `failed` (ADR 0032).
 - **Ledger** (`subagents.state.json`) — the application-level record of each reviewer
   subagent: `sessionKey` (the project directory), `lane` (`worker`/`reviewer`), actor kind,
   subagent id, role, card, status. A worker session writes only a **terminal** audit row

@@ -209,6 +209,19 @@ export function createAgentSessionsRepository(db) {
     },
 
     /**
+     * Every `running` row, oldest first — the board's dead-row reaper reads this
+     * and closes the ones whose process is gone. Unlike `list` it is not paged:
+     * a reaper that silently skipped the rows past a page would leave exactly
+     * the stale rows it exists to collect.
+     */
+    listRunning() {
+      return db
+        .prepare("SELECT * FROM agent_sessions WHERE status = 'running' ORDER BY ts ASC")
+        .all()
+        .map(agentSessionFromRow);
+    },
+
+    /**
      * Sessions across cards, newest first — the global read. Filters are exact
      * matches; `limit` defaults to 200 (a non-positive value is treated as the
      * default, because SQLite reads a negative LIMIT as "no limit").

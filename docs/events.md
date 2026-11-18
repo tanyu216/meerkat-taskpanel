@@ -405,7 +405,10 @@ The loop does write the **board** session row, though: every turn boundary goes 
 stable row per card per segment means a rework round updates `meta.round` on the same row
 instead of emitting a new conversation. Both events are excluded from the human feed (§5.3)
 and drive the drawer's `sessions` refetch (`web/src/lib/events.js`); the audit trail keeps
-them, which is what makes the Sessions tab live.
+them, which is what makes the Sessions tab live. When no writer survives to close a row — a
+killed pool, a failed board write — `taskd`'s own dead-row reaper closes it as `failed`
+through the same `closeSession` command, so the frame is the ordinary `session_closed`
+(ADR 0032).
 
 Everything else is named in `IGNORED_EVENTS`. `epic_auto_start` is board-authored (`Board`),
 which actor suppression already ignores; listing it as a dispatch was a contradiction, not a
@@ -667,7 +670,7 @@ should expect a new one.
 | `relation_removed` | `commands/relations.mjs` | **target** | `relationId`, `type`, `source`, `target` | yes |
 | `label_gc` | `commands/labels.mjs` | none | `archived`, `kept`, `mismatched`, `reason`, `ttlDays` | yes |
 | `session_registered` | `commands/agent-sessions.mjs` | task | `sessionId`, `seg`, `ownerKind`, `phase` | yes |
-| `session_closed` | `commands/agent-sessions.mjs` | task | `sessionId`, `status` | yes |
+| `session_closed` | `commands/agent-sessions.mjs` (`closeSession`; also `taskd`'s dead-row reaper) | task | `sessionId`, `status` | yes |
 | `progress` | historical import | task | `line`, `seq` | yes |
 | `attachment_added` | `commands/attachments.mjs` | task | `attachmentId`, `filename`, `content_type`, `size` | yes |
 | `attachment_updated` | `commands/attachments.mjs` (content PUT) | task | same, with the new `size` | yes |
@@ -790,6 +793,7 @@ freeze the routes and commands that expose the log and the stream. A change to
 | Per-board hub keyed by URL + token fingerprint | one shared connection per host (plus one per watched project), and a rotated token cannot reuse a stale authenticated stream | an extra process and a pointer/lock lifecycle; a new address needs a new registration |
 | Bounded replay ring, live fallback | bounded memory; no pretend-replay | a local consumer away too long gets latency, not history |
 | Time conditions stay on the clock | thresholds have no write to hang an event on | the loop must still poll; the event stream is latency, not liveness |
+| The board reaps its own dead session rows | when the writer is gone, nobody else can announce the death; the board still owns the table | a 15 s timer in `taskd` maintains a second table, and a dead row can read Live for up to 30 s grace + 15 s scan (ADR 0032) |
 
 ## 12. Extending the vocabulary
 
