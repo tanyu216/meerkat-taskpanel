@@ -280,7 +280,7 @@ describe("no entry point reverts to a symlink-fragile guard", () => {
     "skills/setup-meerkat/scripts/scaffold-role.mjs",
     "scripts/install/lib/native-agents.mjs",
     "scripts/install/lib/role-record.mjs",
-    "skills/linus/scripts/security-tools.mjs",
+    "skills/coding-init/scripts/security-tools.mjs",
     "web/scripts/dom-smoke.mjs",
   ];
 

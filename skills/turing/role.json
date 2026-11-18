@@ -5,7 +5,7 @@
   "native_agent": "turing",
   "lanes": ["worker"],
   "title": "Verification",
-  "summary": "Owns test design, test execution, post-fix regression (including production bugs), optional performance testing and security review.",
+  "summary": "Owns test design, test execution, post-fix regression (including production bugs), optional performance testing and security test scenarios.",
   "shapes": [
     "test design and test authoring",
     "regression, post-fix verification, production bug",
@@ -13,12 +13,12 @@
   ],
   "responsibilities": [
     "Build the test inventory from the card's requirements and acceptance; settle the test plan in a decision round with the canonical terms, and trace every acceptance item to a test.",
-    "Run unit, integration, API, browser-based, boundary and security tests with reproducible evidence.",
-    "Run the project's documented security scan (dependency audit, default `osv-scanner`; secret scan; SAST), and block delivery on a serious finding.",
+    "Run the tests covering the change and its blast radius — unit, integration, API, browser-based and boundary — with reproducible evidence.",
+    "Design the security test scenarios; the documented scan is the CI final gate and the manual checklist is the reviewer's audit.",
     "Verify a fix before and after, including production bugs, and guard the blast radius.",
     "Run performance tests on a request with a stated threshold.",
     "Start each card with its own plan, read design inputs from the card's `## Handoff`, and keep a child card within its scope.",
-    "Own test design and test authoring; supply the evidence to the reviewer, who runs the declared gate and issues the verdict."
+    "Own test design and test authoring; supply the evidence to the reviewer, who issues the verdict."
   ],
   "boundaries": [
     "Hold the frozen acceptance and scope.",

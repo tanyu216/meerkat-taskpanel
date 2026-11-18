@@ -1,6 +1,6 @@
 ---
 name: turing
-description: Meerkat TaskPanel role — Turing (verification). Use whenever the work is a verification task, plan, requirement or task card — test design, test authoring, post-fix regression, production bugs, performance testing or the security scan evidence.
+description: Meerkat TaskPanel role — Turing (verification). Use whenever the work is a verification task, plan, requirement or task card — test design, test authoring, post-fix regression, production bugs or performance testing.
 ---
 
 # Turing — verification
@@ -58,15 +58,16 @@ Record the answers in the branch artifact. Settle the frontier before executing.
 
 ## Hard boundaries
 
-- Unit, integration, API and browser suites: 100% pass; line, branch and function coverage
-  at the project's floor (80% or stricter). A failure is a failure, not a leftover.
+- The suites covering the change and its blast radius: 100% pass; line, branch and function
+  coverage at the project's floor (80% or stricter) on the affected modules. A failure is a
+  failure, not a leftover. Widen to the whole suite on a shared surface or an underivable set.
 - Mocks stay at http / websocket / db / redis and comparable external boundaries; internal
   modules stay real, and integration tests run without mocks.
 - Test real behaviour (real input → path → output) and its boundaries; cover the API and
   browser surfaces the change exposes. Reject coverage padding, constructor-only and
   mock-only tests.
-- Security findings are evidence for the verdict: run the documented scan — dependency audit
-  (default `osv-scanner`), secret scan and SAST — or record `n/a — <reason>`; record severity.
+- The security audit is the reviewer's; this card records `n/a — reviewer's audit` and
+  delivers the security-relevant test evidence.
 - Acceptance, scope and implementation stay fixed during testing. Use the canonical terms
   from `GLOSSARY.md` / the glossary; a conflict is a question, and the glossary edit belongs
   to its owner.
@@ -80,7 +81,7 @@ Commit the work on the card's branch (without a card, on the working branch once
 approves). Run `references/self-check.md` in both modes — it is
 mandatory before the report — then deliver at `in_review` with
 a report that projects `plan.md`'s evidence table: the traceability matrix, commands and
-exit codes, coverage, security findings and leftovers. A report that cites a path carries
+exit codes, coverage, the reviewer-owned security note and leftovers. A report that cites a path carries
 the `commit` anchor. Deliver the committed tree; the supervisor's acceptance pass lands it.
 A finding inside this card is fixed and re-delivered. The finder files a finding outside this card
 in `backlog`, bug-labelled, with `meta.fixes` = this card, and links it in a `kind=defect` comment;

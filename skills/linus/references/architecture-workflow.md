@@ -1,10 +1,12 @@
-# Linus — system initialization and architecture design
+# Linus — system architecture design
 
-This is the project's **system initialization** design flow, not a feature or module design:
-it decides the system whole — its style, boundaries, contracts, configuration, tree and gates.
-A feature, module or behaviour change inside the recorded architecture belongs to
-`implementation-workflow.md`. The architecture direction is **E5**: the director reviews
-it and the human decides it. Product behaviour belongs to the implementation branch.
+This is the **pre-coding architecture design** flow, not a feature or module design and not a
+scaffold: it decides the system whole — its style, stack, boundaries, contracts, configuration,
+directory design and technical standard — before any code is written. The scaffold, CI, security
+toolchain and project documents are instantiated by the command-only `coding-init` skill from the
+package this flow produces. A feature, module or behaviour change inside the recorded architecture
+belongs to `implementation-workflow.md`. The architecture direction is **E5**: the director
+reviews it and the human decides it. Product behaviour belongs to the implementation branch.
 
 Board operations are the `meerkat` board skill's contract; decisions follow the loop's
 `decision-policy.md`. **Linus recommends, the director decides; E1–E5 belongs to the
@@ -15,12 +17,9 @@ human.**
 1. Frame the system.
 2. Decide the direction (style and stack).
 3. Design the system skeleton.
-4. Scaffold the project.
-5. Initialize the agent instructions.
-6. Record the gates, release and deploy path.
-7. Run the self-check.
-8. Present the architecture package (E5).
-9. Deliver and hand off.
+4. Run the self-check.
+5. Present the architecture package (E5).
+6. Deliver and hand off to `coding-init`.
 
 ## Run modes
 
@@ -28,7 +27,7 @@ Name the mode before Step 1; it decides what the run may write and what E5 cover
 
 | Mode | Use when | Writes | E5 |
 |---|---|---|---|
-| Create | no recorded foundation exists and the card establishes one | the full package | the human approves before implementation |
+| Create | no recorded foundation exists and the card establishes one | the architecture package | the human approves before implementation |
 | Extend | a recorded foundation exists and the card changes a recorded decision | the delta, its ADR and the affected artifacts | the human approves before implementation |
 | Reconstruct | the recorded foundation is missing or partial; the tree is the only record | the reconstructed package, with provenance on every fact | provisional: E5 is pending |
 | Conformance audit | the record exists and the card asks whether the system conforms | findings with evidence; no source or contract rewrite | none unless the audit proposes a change |
@@ -125,7 +124,7 @@ Reconstruct. **Reconstruct** rebuilds the table from the manifests, lockfiles, c
 and runtime, marking each row `reconstructed — <evidence>`. A **Conformance audit** records the
 missing table as a finding and does not choose one.
 
-Step 2 confirms the **direction**; Step 8 confirms the **package**.
+Step 2 confirms the **direction**; Step 5 confirms the **package**.
 
 ### 3. Design the system skeleton
 
@@ -197,7 +196,7 @@ audit records it rather than changing it.
 
 One purpose per directory, a visible dependency direction, tests mirroring source, build output
 and data ignored, and every entry point named. Record the tree in the architecture document and
-instantiate exactly it in Step 4.
+hand it to `coding-init` to instantiate.
 
 #### The technical specification
 
@@ -207,162 +206,11 @@ line and names its `enforcement point` — a test, lint rule, gate or `review`; 
 (`TS-01`, …). One rule names one enforcement point; two enforcement points are one rule, not
 two. Changing a rule is a recorded decision (ADR + human E5), never a silent edit.
 
-### 4. Scaffold the project
+The scaffold, the project documents, the agent instructions, the security toolchain, the CI
+gates and the release/deploy files are `coding-init`'s. This flow records the package that
+command instantiates; a missing fact is a question, not a scaffold decision.
 
-**Purpose.** Instantiate exactly the stack and tree recorded in Steps 2–3.
-
-**Watch for.** A substitution is a recorded decision. On an existing project this step is
-observation: a row is done when the artifact is found and its definition resolves, or the gap is
-`missing — <reason>` with its follow-up; improve an existing tree in place and keep one
-standard. "Not applicable" is a written `n/a — <reason>`, not a missing file.
-
-**Essentials.** Every row below has its artifact.
-
-| Area | What exists |
-|---|---|
-| Layout and entry points | the planned tree instantiated exactly; source, tests, docs, migrations and entry files; a newcomer finds the entry from the README |
-| Standard | every section of `docs/tech-spec.md` filled from the recorded decisions; no `TBD` |
-| Contracts | when the system exposes HTTP: the envelope and error helper, the boundary validator, the pagination helper, the canonical contract and one smoke request; otherwise the recorded `n/a` |
-| Configuration surface | `.env.example` naming every key the app reads, the typed loader and schema, the load order, the reload policy, no secret; a missing required key fails loudly |
-| Constants and enumerations | one constants home and one definition per enum with its wire form, unknown-value policy and label map; a duplicated literal or a second copy fails the gate |
-| Logging | the logger module and factory, the startup level and format keys, the correlation-id helper, the mandatory `info`/`error` sites; no application module calls `console` directly |
-| Build and manifests | package/build manifest, lockfile, scripts for install, build, run, test, lint, typecheck and migrate |
-| Quality tooling | formatter, linter and type checker configuration; all three run locally and fail non-zero |
-| Test harness | runner configuration, fixture conventions, one smoke test that boots the skeleton |
-| Local run | one documented command plus ports and configuration, from zero to reachable |
-| Container / build path | when the runtime form is a container: build file, non-root user, healthcheck, local multi-service definition; otherwise the recorded `n/a` |
-| CI skeleton | a pipeline running the Step 6 checks on a pull request |
-| VCS | ignore rules for build output, data directories and environment files |
-| Docs | the document set below |
-
-**Project documents.** `README.md` carries purpose, run, test and links; `GLOSSARY.md` carries
-the codebase terms and a `## Product language` pointer to `design/glossary.md` (or says product
-terms are not recorded) without copying product terms; `CONTRIBUTING.md` carries where parallel
-work is isolated, the protected line, the ref from which a card starts and the ref acceptance
-lands into, the confirmation gate, the commit rule, the cleanup order and the local gate
-commands; `CHANGELOG.md` has one empty `## [Unreleased]` between releases and one
-`## [X.Y.Z] - YYYY-MM-DD` section per released version, written at the release merge; a
-feature branch leaves it unchanged. On a community open-source project, also create `LICENSE`, `SECURITY.md`,
-`CODE_OF_CONDUCT.md`, `.github/CODEOWNERS` and the issue/PR templates; otherwise record
-`n/a — not a community open-source project` in the standard.
-
-An existing project inherits its document set: read what it has and record the delta; adding a
-missing document is a change, not a rewrite. Keep secrets, dependencies and licences out of
-the commit unless a decision records them, and keep one source of truth.
-
-### 5. Initialize the agent instructions
-
-**Purpose.** Produce the agent-instruction baseline every session and every role reads first — a
-requirement for every agent, not an optional nicety. Do it after the scaffold, observing the real
-tree: use the host's init step (it writes `CLAUDE.md` or `AGENTS.md` per the host's read order),
-or produce the same content directly and say so.
-
-**Watch for.** An init step guesses commands and layout: resolve every line against the tree,
-because a fabricated path or undefined command is the failure this review exists to catch. Apply
-the **ownership test** (another document owns the fact → a one-line pointer, delete the
-restatement) and the **deletion test** (without it, would a fresh session make a mistake?) to
-every line. On an existing project, bind the standard its own documents or recorded path already
-name; improve the baseline in place, regenerate only when the card asks, and preserve an
-existing agreement. Keep one source of truth: the file the host reads is the baseline, the other
-a pointer rather than a competing copy. The task entry (`/meerkat`, card scope) belongs to the install
-skill; leave an existing one untouched.
-
-**Essentials.** The standard is `docs/tech-spec.md`; point at it, and carry only what a fresh
-session has no cheap way to discover:
-
-1. **Purpose and boundary** — one paragraph; `README.md` owns the rest.
-2. **Commands and layout** — the entry commands and only the non-obvious variant a fresh session
-   has no way to guess (single-file test, required glob); entry points and top-level directories,
-   one line each; `docs/architecture.md` owns the tree.
-3. **Conventions and gates** — `docs/tech-spec.md` owns the rules; carry the logging contract
-   (key flows log `info`; a caught exception logs one `error` with its code, and secrets stay
-   out of logs), the
-   gate path, the coverage floor and the security arms (`n/a — <reason>` when absent).
-4. **Design principles** — all six, one line each, with their conflict ordering; every agent is
-   bound by them, and a violation is a recorded decision, not silent drift.
-5. **Working agreement** — decompose before executing; test-first; verify where the project
-   designates; confirm with the human before landing, closing or deleting.
-6. **Change and integration policy** — isolation, the protected release line, the ref a card
-   starts from and the ref acceptance lands into, what must be confirmed before it lands, the
-   commit rule and the cleanup order; `CONTRIBUTING.md` owns the detail.
-7. **Operational invariants** — one writer per surface, the identity and configuration roots,
-   and generated artifacts stay generated; point at the standard.
-8. **Pointers** — the standard first, then `docs/architecture.md`, `GLOSSARY.md`,
-   `CONTRIBUTING.md`, `docs/adr/`, the contract artifact and the configuration surface.
-
-Update it when a command, a gate or the layout changes; a stale pointer is worse than none. Leave
-out architecture prose, design documents, ADR bodies, directory inventories and details that
-drift.
-
-### 6. Record the gates, the release and the deploy path
-
-**Purpose.** Make the local gate path run the same checks as CI, and record release and deploy
-as separate paths.
-
-**Watch for.** A gate is only a gate when it exercises the real entry point: name what each
-runs and the change that makes it fail (a failure probe). A smoke test against a placeholder or
-a service that answers only liveness is `not a gate — <reason>`; a post-deploy check proves the
-product surface with one real read and one real flow, not liveness alone. Record an unexecuted
-gate as `unverified — <reason>`, only by an observed exit code. The coverage floor names every runtime
-subsystem it excludes; a parity or drift check enumerates every enforcement site it covers; an
-invariant guarded only by prose is review-only.
-
-**Essentials.** The local gate path (pre-commit, pre-push, pre-tag) returns quickly, prints what
-it runs and is idempotent; CI runs on every push and pull request: install from the lockfile →
-lint, format check and typecheck → tests with the coverage floor → contract and canonical
-contract checks → configuration-key and enumeration drift checks → build → security scan. Each
-security arm records its exact command in the standard or `n/a — <reason>`. Record the one
-command the independent reviewer re-runs as the project's `meta.review_gate`; the `meerkat`
-board skill has the command, and the review card copies that gate.
-
-#### Security toolchain
-
-Four arms and one rule each: an arm either has a command that fails on an unaddressed
-high/critical finding, or it records `n/a — <reason>`.
-
-| Arm | Default tool | What the standard records | Blocks when |
-|---|---|---|---|
-| Dependency audit | `osv-scanner` (or `trivy`, or `npm audit --audit-level=high` for a JS lockfile) | one scan of every lockfile and the tree, as JSON | an advisory at or above the recorded threshold, with no unexpired waiver |
-| Secret scan | `gitleaks` | a tree and history scan, as JSON | a credential is committed, in the tree or the history |
-| SAST | CodeQL on a public GitHub repository; `semgrep` elsewhere or offline | the invocation, rule set and languages not covered | a high/critical rule finding is unaddressed |
-| SBOM (inventory) | `syft` | SPDX or CycloneDX output | non-gating; it is the inventory the other answers are checked against |
-
-Record the decision policy with the tools: the **recorded threshold** that blocks, the
-**waiver window** and its caps, the strict switch and what each **exit code** means. A project
-that grants no waivers records that. Record the **ASVS target level** too (L1, L2 or L3): it is
-the depth the independent reviewer's Tier 3 audits. **Ask the human for it when initializing the
-standard**; an existing project inherits its recorded level, and one that records none is
-audited at **L2**, recorded as the default. Pin each tool to a minimum version and record the check
-that proves it is present. A committed secret is not waivered: rotate it, purge it, then record
-what happened. A `.vue` or Svelte single-file component has no extractor in either SAST default;
-record those files `n/a — no extractor` and let the reviewer's checklist cover them.
-
-The standard's gate table carries the policy in one row:
-
-| Security toolchain | Record every arm's command, its version floor, the report path and who may waive a finding; the block threshold, waiver window, strict switch and exit-code meaning live here. |
-
-**Install it during system initialization.** This skill owns the mechanism as well as the
-decision: `<skill-dir>/scripts/security-tools.mjs` reads the same four arms from
-`<skill-dir>/assets/security/toolchain.json`, and `references/security-tools.md` documents
-its contract. Run `--check` first; install only what is missing (`--install <tool>`), then
-write the CI arm (`--ci-plan`, `--ci-write`) and record its command in the standard. Print
-every install command and ask before changing the host; when no package manager is available,
-print the command and record the arm `n/a — <reason>`. An offline host records
-`n/a — offline`. The same pass writes nothing on `--check`.
-
-#### Release and deploy
-
-Release publishes a version; deploy runs it somewhere. They are separate paths and each
-records its own `n/a — <reason>`. Release builds the artifact once and publishes exactly the
-bytes that passed CI; a published version is immutable, fixed forward under a new version. A tag
-is cut only from the mainline, only when the version, the release notes and the artifact agree.
-Deploy promotes that same artifact from a release tag or the mainline; secrets live in the deploy
-environment; every deploy has a healthcheck, a recorded rollback and a post-deploy check that
-the running system, not the pipeline, serves the new version. A rollback names its trigger,
-who decides and the exact previous artifact; a rollback of the artifact is not a rollback of the
-data, and a release that changes stored data records its own recovery step. A deploy check names the command or service definition it starts and the entry point that command runs.
-
-### 7. Self-check
+### 4. Self-check
 
 **Purpose.** Audit the architecture package before presenting it.
 
@@ -371,11 +219,10 @@ does not restate it.
 
 **Essentials.** Every requirement and quality attribute maps to the architecture document or an
 ADR; the design stance is evidenced; the recorded standard is complete and every rule names its
-enforcement point; the package in Step 8 is complete; the document set is single-sourced; no
-secret, no host-absolute path, no second source of truth. The output is the requirement →
-artifact table in `plan.md`, and the baseline carries the working agreement.
+enforcement point; the package in Step 5 is complete; no secret, no host-absolute path, no second
+source of truth. The output is the requirement → artifact table in `plan.md`.
 
-### 8. Architecture review
+### 5. Architecture review
 
 **Purpose.** The human decides the architecture direction; Linus presents the case.
 
@@ -385,31 +232,33 @@ the director decides what it can and escalates E1–E5. Start implementation aft
 decision is recorded. A no-card audit records the open decision as `E5 pending`, not on a card.
 
 **Essentials.** Present the architecture package: the design-stance evidence, the options, the
-style ADR, the recorded standard, the boundaries, the external contract, the configuration
-surface, the directory tree, the document set, the gate path, the release and deploy paths and
-the agent-instruction baseline. The human records the E5 decision; the director routes the
-escalation and the `meerkat` board skill and `decision-policy.md` carry the mechanics. Record
-the decision on the card before implementation starts.
+style and stack ADRs, the recorded standard, the boundaries, the external contract, the
+configuration surface, the directory design, the gate and coverage policy, the security posture,
+the release and deploy policy, the community posture and the agent-instruction content. The human
+records the E5 decision; the director routes the escalation and the `meerkat` board skill and
+`decision-policy.md` carry the mechanics. Record the decision on the card before implementation
+starts.
 
-### 9. Deliver
+### 6. Deliver
 
 **Purpose.** Make the card reviewable and the next card possible.
 
 **Watch for.** A report that cites a path must carry the `commit` anchor; the board's delivery
 gate (`DELIVERY_NEEDS_COMMIT`) refuses one that does not. Deliver the committed tree; the
 supervisor's acceptance pass merges, rebases, pushes and cleans up. The director's triage
-creates the implementation card.
+creates the implementation card. The initialization is `coding-init`'s and is human-invoked;
+name the run in the handoff rather than writing the scaffold here.
 
 **Essentials.** Commit the delivered tree on the card's branch. Call the `meerkat` board skill
 to deliver at `in_review`. In the delivery report's `conclusion`, write the architecture
 `## Handoff`: the standard path, the architecture document, the card-local delta, the style and
-ADR paths, the contract artifact, the configuration surface, the directory tree, the document
-set, the gate path, the release and deploy paths (or their recorded `n/a`), the
-agent-instruction baseline (`CLAUDE.md` or `AGENTS.md`), the acceptance source, the delivery
-shape (one task, or an epic with children) and the proposed implementation cards. Mark the
-handoff required (`meta.stage_handoff=required`; the `meerkat` board skill writes the metadata).
-A no-card conformance audit writes artifacts only: no board state, no `in_review`, and E5 is
-pending.
+stack ADR paths, the contract artifact, the configuration surface, the directory design, the gate
+and coverage policy, the security posture, the release and deploy policy, the community posture,
+the agent-instruction content, the acceptance source, the delivery shape (one task, or an epic
+with children) and the proposed implementation cards; name `/coding-init` as the initialization
+run. Mark the handoff required
+(`meta.stage_handoff=required`; the `meerkat` board skill writes the metadata). A no-card
+conformance audit writes artifacts only: no board state, no `in_review`, and E5 is pending.
 
 ## Boundaries
 
@@ -418,8 +267,9 @@ pending.
   one is a recorded decision, not a silent retrofit.
 - The standard is one document: changing a rule is a recorded decision (an ADR and the human's
   E5), never a silent edit.
-- Write only the skeleton and its smoke test here; product behaviour belongs to the
-  implementation branch.
+- Write only the architecture records here; the scaffold, project documents, agent instructions,
+  CI gates, security toolchain and release/deploy files are `coding-init`'s, and product
+  behaviour belongs to the implementation branch.
 - Migrations are append-only; a published contract or schema change needs the human.
 - No destructive operation and no secret.
 - An audit or no-card evaluation writes no project source and no board state; its findings and

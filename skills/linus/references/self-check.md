@@ -40,18 +40,18 @@ IDs: `S` shared, `A` architecture, `R` reconstruction/audit, `I` implementation,
 ## Mandatory gates
 
 A card that changes code runs these before delivery; a design-only or documentation card
-records `n/a` and does not run them.
+records `n/a` and does not run them. Test scope is the change and the plan audit's downstream impact.
 
 | Gate | Threshold |
 |---|---|
-| Test suites | unit, integration, **API** and **browser**-based (where applicable): **100%** pass; any failure is a failure |
-| Coverage | line, branch and function all **≥80%** (or the project's stricter floor) |
+| Test suites | the suites covering the changed files and the plan audit's downstream impact — unit, integration, API and browser as applicable, plus reachable consumers, contracts, migrations, config and data: **100%** pass; any failure is a failure; widen to the whole suite on a shared contract, schema, migration, config key, entry point or an underivable set |
+| Coverage | line, branch and function all **≥80%** over the changed and affected modules (or the project's stricter floor) |
 | Mocks | only at http / websocket / db / redis and comparable external boundaries; internal modules stay real |
-| Security scan | the project's documented scan — dependency audit (default `osv-scanner`), secret scan, SAST — each arm with the command the standard records or its recorded `n/a — <reason>`; no unaddressed high/critical |
+| Security audit | the reviewer's audit — this card records `n/a — reviewer's audit`; the security checklist is the reviewer's |
 
-A gate outside the lane's reach — the push-time container gate (TS-34) with an unpushed branch
-and no CI run — is recorded as `n/a — gate unobservable in lane`. Record it, deliver the rest
-of the evidence, and leave the push-time run to the pre-push hook.
+A gate outside the lane's reach — the full CI gate on a remote push — is recorded as
+`n/a — gate outside lane`. Record it, deliver the rest of the evidence, and leave the full
+run to the remote push.
 
 ## Architecture branch
 
@@ -60,13 +60,13 @@ of the evidence, and leave the push-time run to the pre-push hook.
 - **A2.** The `## Tech stack` table in `docs/tech-spec.md` has its four core layers, pinned
   versions, and a container base image that matches the backend runtime. No row says `TBD`; a
   choice outside the recommended baseline carries the human's E5.
-- **A3.** The skeleton builds, the smoke test passes, the documented local run works, and the
-  container build file builds when the runtime form is a container.
-- **A4.** The project's gate path exists and fires on a scratch change, and it is idempotent. No
-  secret, no host-absolute path, no generated file is committed.
+- **A3.** The handoff names the skeleton's entry point, build, local run, smoke test and container
+  path, each with a command or a recorded `n/a`; `coding-init` proves them.
+- **A4.** The handoff names the gate path, the coverage floor and the failure probe that makes the
+  gate red; `coding-init` initializes it. No secret, host-absolute path or generated file is committed.
 - **A5.** The E5 architecture decision is recorded before implementation starts.
-- **A6.** The root `GLOSSARY.md` carries the `## Product language` pointer (or says product
-  terms are not recorded) and does not copy product terms; ADRs live at `docs/adr/NNNN-<slug>.md`.
+- **A6.** The handoff names the `GLOSSARY.md` content and the `## Product language` pointer, and
+  ADRs live at `docs/adr/NNNN-<slug>.md`; the document itself is `coding-init`'s.
 - **A7.** The **design stance** is evidenced: the simplest reliable option was chosen, every
   abstraction and dependency names its forcing function, no layer exists only for symmetry, and
   each module has one reason to change with dependencies pointing one way.
@@ -79,48 +79,41 @@ of the evidence, and leave the push-time run to the pre-push hook.
 - **A10.** The **configuration surface** is recorded: `.env.example` names every key the
   application reads, the loader fails loudly on a missing required key, and the reload policy
   lists reloadable and restart-required keys; otherwise the `n/a` is recorded.
-- **A11.** The **directory tree** is planned and scaffolded exactly, and the
-  **agent-instruction baseline** (`CLAUDE.md` or `AGENTS.md`) exists as the file every role
-  reads, carrying the entry points and non-obvious top-level directories plus a pointer to the
-  full tree — not a copy. Every command and pointer **resolves**.
+- **A11.** The **directory tree** is designed and handed to `coding-init` exactly, and the
+  **agent-instruction content** (entry points, non-obvious directories, pointers) is in the
+  handoff; the `init` skill writes the file.
 - **A12.** `docs/tech-spec.md` is complete: every section filled, the stack table there and
   nowhere else, every rule naming its **enforcement point**.
 - **A13.** The **design principles** bind **every agent** — simple, reliable, efficient,
   elegant, not over-engineered, high cohesion and low coupling, with the conflict ordering.
-- **A14.** The **logging** contract holds: one logger module, key flows emit an `info` line,
-  every caught exception emits one `error` line with its code and correlation id, and no secret
-  or personal data is logged; otherwise the recorded `n/a`.
-- **A15.** The release and deploy paths are recorded separately, each with its `n/a` when
-  absent; a published version is immutable (fix forward), and every deploy has a healthcheck, a
-  post-deploy check and a recorded rollback, with the data-recovery step when the release
-  changes stored data. The one command the independent reviewer re-runs is recorded as the
-  project's `meta.review_gate`.
-- **A16.** The baseline states the **working agreement**, the **change and integration policy**
-  and the **operational invariants**.
-- **A17.** The baseline names where a card **starts from** and **lands into**, the protected
-  line, the isolation for parallel work and the **commit rule** that makes a delivery
-  verifiable.
+- **A14.** The **logging** contract is recorded: one logger module, the `info`/`error` sites, the
+  correlation id and the no-secret rule; `coding-init` creates the module.
+- **A15.** The release and deploy paths are recorded separately, each with its `n/a` when absent;
+  a published version is immutable (fix forward), and every deploy has a healthcheck, a post-deploy
+  check and a recorded rollback, with the data-recovery step when the release changes stored data.
+  The gate command that names the independent reviewer's checks is recorded as `meta.review_gate`.
+- **A16.** The handoff carries the **working agreement**, the **change and integration policy** and
+  the **operational invariants**; `coding-init` writes them into the baseline.
+- **A17.** The handoff names where a card **starts from** and **lands into**, the protected line,
+  the isolation for parallel work and the **commit rule** that makes a delivery verifiable;
+  `CONTRIBUTING.md` carries the detail.
 - **A18.** **Constants and enumerations** have one home each: a deployment-dependent value is a
   configuration key, not a literal; each enum has one definition with a wire form and an
   unknown-value policy, and the database constraint, the contract and the label map agree;
   otherwise the recorded `n/a`.
-- **A19.** The **security toolchain** is complete: every arm names a free tool, its version
-  floor, one local command, one CI command, the report it writes and who may waive a finding;
-  a `.vue` or Svelte component is named as uncovered, not assumed scanned. The missing tools
-  were installed during initialization and `scripts/security-tools.mjs --check` passes — or
-  the host is offline and the arm records `n/a — offline`.
-- **A20.** The document set is complete and single-sourced: `README.md`, `GLOSSARY.md`,
-  `CONTRIBUTING.md` and `CHANGELOG.md` exist; the community group exists or the standard
-  records `n/a — not a community open-source project`; the changelog has one empty unreleased
-  section between releases; the baseline points at `CONTRIBUTING.md` instead of restating the
-  change policy; and no two documents own the same rule.
+- **A19.** The **security posture** is recorded: each arm's tool, version floor, command, report and
+  waiver policy, the block threshold, the waiver window, the strict switch, the exit codes and the
+  ASVS level, or its `n/a — <reason>`. `coding-init` installs the toolchain and writes the CI arms.
+- **A20.** The document set is planned and single-sourced in the handoff: `README.md`, `GLOSSARY.md`,
+  `CONTRIBUTING.md`, `CHANGELOG.md`, and the community group or its `n/a`; `coding-init` writes the
+  files, and no two documents own the same rule.
 
 ## Reconstruction and audit
 
 - **R1.** Every derived fact carries its disposition (`inherited — <path>`,
   `reconstructed — <evidence>`, `not recorded — review question`, `n/a — <reason>`), and a
   reconstruction names the E5 it awaits.
-- **R2.** Step 4 was observed, not re-scaffolded: each recorded row maps to an artifact that
+- **R2.** The scaffold was observed, not re-run: each recorded row maps to an artifact that
   resolves, or to `missing — <reason>` with its follow-up.
 - **R3.** Gate honesty: every gate names the real entry point and a failure probe; a
   placeholder or liveness-only service is `not a gate — <reason>`; an unexecuted gate is

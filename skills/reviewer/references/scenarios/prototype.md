@@ -19,7 +19,7 @@ product is an artefact a person will see and use.
 - Themes and locales: the declared theme mode, i18n parity and the project's language copies.
 - Screenshots and measurements carry provenance (sha, environment, viewport). A prototype
   behaviour with no repository test is judged from the page, screenshots and measurements.
-- The project's machine-check legs ran, or the skip records the host/CI run at the sha.
+- The project's machine-check legs ran, or the skip records the host run at the sha.
 - Where the acceptance prose and the prototype oracle disagree, the project's oracle rule wins
   and the conflict is recorded; the design direction belongs to the human.
 
