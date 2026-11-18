@@ -476,6 +476,28 @@ const SCENARIOS = [
     expectedOrder: REJECT_EPIC_ORDER,
   },
   {
+    // A crash after the evolution's round bump must not append the must-fix
+    // either: the recovery path finishes the two-hop, nothing else.
+    name: "reject_task_finish (evolution, no baseline append)",
+    tasks: (() => {
+      const original = card({
+        kind: "evolution",
+        acceptance: ["criterion one"],
+        status: "in_progress",
+        delivery_round: 2,
+        meta: { rework_round: "2" },
+      });
+      const review = reviewCard(original, { review_round: 1 });
+      return [original, review];
+    })(),
+    expectedAction: "reject_task_finish",
+    expectedOrder: [
+      "move:PROJ-0001:todo",
+      "comment:PROJ-0002:note",
+      "move:PROJ-0002:done",
+    ],
+  },
+  {
     name: "reject_task_finish (crash after the rework marker)",
     tasks: (() => {
       const original = card({ status: "in_progress", delivery_round: 2, meta: { rework_round: "2" } });

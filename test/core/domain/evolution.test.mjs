@@ -23,9 +23,11 @@ import {
   evolutionPlanHash,
   EVOLUTION_MUST_FIX_CHARS,
   EVOLUTION_MUST_FIX_MAX,
+  evolutionVerdictGapOf,
   freezeEvolution,
   metaObjectOf,
   normalizeBoundedInteger,
+  normalizeCriterionCommands,
   normalizeEvolutionCriteria,
   roundDigestOf,
   withEvolutionAim,
@@ -324,5 +326,197 @@ describe("core/domain/evolution — meta object decoding", () => {
     assert.deepEqual(metaObjectOf("[1,2]"), {});
     assert.deepEqual(metaObjectOf(null), {});
     assert.deepEqual(metaObjectOf(7), {});
+  });
+});
+
+describe("core/domain/evolution — command evaluations", () => {
+  const base = buildEvolution({
+    aim: "goal",
+    criteria: ["tests pass", "a person signs off"],
+    frozenBy: "Terry",
+    frozenAt: "x",
+  });
+
+  it("splits at the first '=' and keeps the command verbatim", () => {
+    assert.deepEqual(
+      normalizeCriterionCommands(["tests pass=node --test test/x.test.mjs"]),
+      [{ criterion: "tests pass", command: "node --test test/x.test.mjs" }],
+    );
+    // A command may carry '='; only the first one separates the criterion.
+    assert.deepEqual(
+      normalizeCriterionCommands(["tests pass=grep -q A=B artifact.txt"]),
+      [{ criterion: "tests pass", command: "grep -q A=B artifact.txt" }],
+    );
+  });
+
+  it("refuses a malformed pair, a repeated target and an empty command", () => {
+    for (const value of ["no separator", "=cmd", "tests pass=", "tests pass=   "]) {
+      assert.throws(
+        () => normalizeCriterionCommands([value]),
+        { code: "VALIDATION_FAILED" },
+        JSON.stringify(value),
+      );
+    }
+    assert.throws(
+      () => normalizeCriterionCommands(["tests pass=one", "  tests   pass =two"]),
+      { code: "VALIDATION_FAILED" },
+      "the same criterion twice",
+    );
+  });
+
+  it("builds the evaluation from the criterion list, defaulting the rest to review", () => {
+    const evolution = buildEvolution({
+      aim: "goal",
+      criteria: ["tests pass", "a person signs off"],
+      criterionCommands: ["tests pass=node --test test/x.test.mjs"],
+      frozenBy: "Terry",
+      frozenAt: "x",
+    });
+    assert.deepEqual(evolution.criteria, ["tests pass", "a person signs off"]);
+    assert.deepEqual(evolution.evaluation, {
+      "tests pass": "command:node --test test/x.test.mjs",
+      "a person signs off": "review",
+    });
+    // A command for a criterion the brief does not carry is a caller error.
+    assert.throws(
+      () =>
+        buildEvolution({
+          aim: "goal",
+          criteria: ["tests pass"],
+          criterionCommands: ["some other thing=cmd"],
+          frozenBy: "Terry",
+          frozenAt: "x",
+        }),
+      { code: "VALIDATION_FAILED" },
+    );
+    assert.deepEqual(base.evaluation, { "tests pass": "review", "a person signs off": "review" });
+  });
+});
+
+describe("core/domain/evolution — the verdict gate", () => {
+  const criteria = ["tests pass", "a person signs off"];
+  const evaluation = { "tests pass": "command:node --test test/x.test.mjs", "a person signs off": "review" };
+  const commandAnchor = { kind: "command", cmd: "node --test test/x.test.mjs", exit_code: 0 };
+  const commandNote = (index = 1) => `evidence[${index}] — the recorded run`;
+  const items = () => [
+    { text: "tests pass", status: "met", note: commandNote(1) },
+    { text: "a person signs off", status: "met", note: "evidence[2] — the note" },
+  ];
+  const evidence = () => [commandAnchor, { kind: "commit", sha: "dcd7d15" }];
+
+  it("passes when every criterion is met and the command ran successfully", () => {
+    assert.deepEqual(
+      evolutionVerdictGapOf({ criteria, evaluation, items: items(), evidence: evidence() }),
+      {
+        ok: true,
+        criterionCount: 2,
+        missingCriteria: [],
+        duplicateCriteria: [],
+        notApplicableCriteria: [],
+        unmetCriteria: [],
+        missingCommandCriteria: [],
+        failedCommandCriteria: [],
+      },
+    );
+  });
+
+  it("refuses not_applicable and any non-met answer", () => {
+    const na = items();
+    na[0] = { text: "tests pass", status: "not_applicable", note: "canceled the child" };
+    assert.deepEqual(
+      evolutionVerdictGapOf({ criteria, evaluation, items: na, evidence: evidence() }).notApplicableCriteria,
+      ["tests pass"],
+    );
+    const partial = items();
+    partial[1] = { text: "a person signs off", status: "partial", note: "waiting" };
+    const gap = evolutionVerdictGapOf({ criteria, evaluation, items: partial, evidence: evidence() });
+    assert.equal(gap.ok, false);
+    assert.deepEqual(gap.unmetCriteria, [{ text: "a person signs off", status: "partial" }]);
+  });
+
+  it("requires a command anchor whose cmd matches, normalized, and exited 0", () => {
+    // No command anchor at all.
+    let gap = evolutionVerdictGapOf({
+      criteria,
+      evaluation,
+      items: items(),
+      evidence: [{ kind: "commit", sha: "dcd7d15" }],
+    });
+    assert.deepEqual(gap.missingCommandCriteria, [
+      { text: "tests pass", command: "node --test test/x.test.mjs" },
+    ]);
+    // A command anchor for a different command is no evidence.
+    gap = evolutionVerdictGapOf({
+      criteria,
+      evaluation,
+      items: items(),
+      evidence: [{ kind: "command", cmd: "npm run check", exit_code: 0 }],
+    });
+    assert.equal(gap.missingCommandCriteria.length, 1);
+    // The right command, but it failed.
+    gap = evolutionVerdictGapOf({
+      criteria,
+      evaluation,
+      items: items(),
+      evidence: [{ kind: "command", cmd: "node --test test/x.test.mjs", exit_code: 1 }],
+    });
+    assert.deepEqual(gap.failedCommandCriteria, [
+      { text: "tests pass", command: "node --test test/x.test.mjs", exitCodes: [1] },
+    ]);
+    // Whitespace/NFKC differences do not hide the run.
+    gap = evolutionVerdictGapOf({
+      criteria,
+      evaluation,
+      items: items(),
+      evidence: [{ kind: "command", cmd: "  node   --test  test/x.test.mjs ", exit_code: 0 }],
+    });
+    assert.equal(gap.ok, true);
+  });
+
+  it("merges a repeated line by its worst status, in either order", () => {
+    const metThenNa = [
+      ...items(),
+      { text: "tests pass", status: "not_applicable", note: "a later duplicate" },
+    ];
+    let gap = evolutionVerdictGapOf({
+      criteria,
+      evaluation,
+      items: metThenNa,
+      evidence: evidence(),
+    });
+    assert.equal(gap.ok, false);
+    assert.deepEqual(gap.notApplicableCriteria, ["tests pass"]);
+    assert.deepEqual(gap.duplicateCriteria, ["tests pass"]);
+
+    const naThenMet = [
+      { text: "tests pass", status: "not_applicable", note: "the first line" },
+      ...items(),
+    ];
+    gap = evolutionVerdictGapOf({ criteria, evaluation, items: naThenMet, evidence: evidence() });
+    assert.equal(gap.ok, false);
+    assert.deepEqual(gap.notApplicableCriteria, ["tests pass"]);
+
+    const metThenNotMet = [...items(), { text: "tests pass", status: "not_met", note: "a later duplicate" }];
+    gap = evolutionVerdictGapOf({
+      criteria,
+      evaluation,
+      items: metThenNotMet,
+      evidence: evidence(),
+    });
+    assert.deepEqual(gap.unmetCriteria, [{ text: "tests pass", status: "not_met" }]);
+  });
+
+  it("refuses a missing criterion and reports a duplicate line", () => {
+    const missing = items().slice(0, 1);
+    assert.deepEqual(
+      evolutionVerdictGapOf({ criteria, evaluation, items: missing, evidence: evidence() }).missingCriteria,
+      ["a person signs off"],
+    );
+    const duplicated = [...items(), { text: "tests pass", status: "met", note: commandNote(1) }];
+    assert.deepEqual(
+      evolutionVerdictGapOf({ criteria, evaluation, items: duplicated, evidence: evidence() })
+        .duplicateCriteria,
+      ["tests pass"],
+    );
   });
 });

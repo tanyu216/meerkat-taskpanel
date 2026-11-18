@@ -409,7 +409,7 @@ The board's plan is a function of the **original's mode** and the verdict:
 
 | Original | APPROVE | REJECT |
 |---|---|---|
-| `auto` | `approve`: close the original, close the review | `reject_task` / `reject_epic`, then close the review |
+| `auto` | `approve`: close the original, close the review | `reject_task` / `reject_epic` / `replan_evolution`, then close the review |
 | `human` | `record_verdict`: record the round-scoped verdict, close the review, leave the original `in_review` | same rejection path; a later `APPROVE` is recorded, never applied |
 | `off` | `close_review` only (an ad-hoc review card; the mode owns acceptance) | same |
 
@@ -443,6 +443,13 @@ The executor sequences each one so a crash leaves a recoverable, re-plannable st
 - **`reject_epic`** — create and link a non-terminal **fix child** first, then reopen the
   container. Without the child, the very next `reconcile` would see every child terminal and
   re-close the container before the fix could be worked.
+- **`replan_evolution`** — detach the round's children, write `meta.rework_round` and
+  `meta.round_digest`, comment the findings, move the evolution `in_review → in_progress →
+  todo`, enqueue the director's `replan` row, then close the review card. A frozen evolution's
+  criteria are its permanent baseline, so the must-fix items are **not** appended: they ride
+  the action into the replan's `meta.round_digest` (ADR 0027 §6.2). A crash after the markers
+  landed but before the moves re-emits the action with `held` and replays only the two-hop and
+  the close; the evolution phase re-enqueues a lost row.
 
 The loop always closes the review card it dispatched. A `canceled` original cancels the
 review. A review that audited a round the original has moved past is closed as history

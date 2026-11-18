@@ -285,6 +285,19 @@ describe("the live-session console", () => {
             first_at: "2025-12-31T23:50:00Z",
             last_at: "2025-12-31T23:55:00Z",
           },
+          // QT-0336's shape: a merge conflict the loop is resolving in a lane.
+          "T-11": {
+            identifier: "T-11",
+            round: 1,
+            kind: "conflict",
+            code: "WORKSPACE_MERGE_CONFLICT",
+            project_dir: "/repo",
+            dirty: [],
+            conflicts: ["web/src/components/system/AuditLogPanel.vue"],
+            count: 2,
+            first_at: "2025-12-31T20:00:00Z",
+            last_at: "2025-12-31T23:00:00Z",
+          },
         },
       }),
     );
@@ -312,9 +325,22 @@ describe("the live-session console", () => {
       false,
       "below the threshold the retry is not a wait item",
     );
+
+    const conflict = result.questions.find(
+      (entry) => entry.ref === "T-11" && entry.kind === "blocked-external",
+    );
+    assert.ok(conflict, "a landing conflict is still operator work");
+    assert.equal(conflict.code, "WORKSPACE_MERGE_CONFLICT");
+    assert.equal(conflict.project_dir, "/repo");
+    assert.deepEqual(
+      conflict.conflicts,
+      ["web/src/components/system/AuditLogPanel.vue"],
+      "the conflict row names the files to resolve",
+    );
+    assert.match(conflict.question, /AuditLogPanel\.vue/);
   });
 
-  it("shows a done-but-unlanded card even though the in_review read cannot see it", async () => {
+  it("does not turn a done-but-unlanded landing record into a human question", async () => {
     const dir = tempDir();
     const { script } = sentinelCli(dir, {
       allTasks: [
@@ -346,13 +372,14 @@ describe("the live-session console", () => {
       isAlive: () => false,
       now: () => NOW,
     });
-    const item = result.questions.find(
-      (entry) => entry.ref === "T-5" && entry.kind === "blocked-external",
+    // The hold is the landing side's own bookkeeping: the patrol drops it once
+    // its lane is settled, and `taskctl doctor` keeps reporting a genuinely
+    // unmerged lane through its branch-level `unlanded` check.
+    assert.equal(
+      result.questions.some((entry) => entry.ref === "T-5" && entry.kind === "blocked-external"),
+      false,
+      "a done-but-unlanded record is not a blocked-external question",
     );
-    assert.ok(item, "a done card with an unlanded branch is operator work");
-    assert.equal(item.status, "done");
-    assert.equal(item.code, "WORKSPACE_UNLANDED");
-    assert.match(item.question, /done but not landed/);
   });
 
   it("explains an empty dispatch queue with the root cards that hold the todo work", async () => {

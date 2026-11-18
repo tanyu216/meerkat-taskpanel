@@ -26,6 +26,7 @@ import {
   pruneLandingHolds,
   readLandingHoldLedger,
   recordLandingHold,
+  unlandedHoldSettled,
   writeLandingHoldLedger,
 } from "../../src/orchestrator/landing-holds.mjs";
 
@@ -223,7 +224,7 @@ describe("landing-holds — conflict and unlanded hold on sight", () => {
     assert.match(text, /docs\/tech-spec\.md/);
   });
 
-  it("keeps a terminal card's unlanded hold through the patrol prune", () => {
+  it("keeps a terminal card's unlanded hold while no settle judge runs", () => {
     const dir = tempDir();
     record(dir, {
       code: "WORKSPACE_UNLANDED",
@@ -236,12 +237,79 @@ describe("landing-holds — conflict and unlanded hold on sight", () => {
       tasks: [{ identifier: "T-1", status: "done", delivery_round: 1 }],
       nowMs: Date.parse(at(60)),
     });
-    assert.deepEqual(pruned.dropped, [], "a done card is the whole point of the hold");
+    assert.deepEqual(pruned.dropped, [], "without a git answer the hold is kept");
     assert.ok(pruned.ledger.cards["T-1"], "the unlanded hold survives the prune");
     assert.match(landingHoldText(pruned.ledger.cards["T-1"]), /done but not landed/);
     assert.deepEqual(
       activeLandingHolds(pruned.ledger).map((entry) => entry.identifier),
       ["T-1"],
+    );
+  });
+
+  it("drops a terminal unlanded hold once its lane has settled", () => {
+    const dir = tempDir();
+    record(dir, { code: "WORKSPACE_UNLANDED", kind: "unlanded", dirty: [], conflicts: [] });
+    const ledger = readLandingHoldLedger(dir).value;
+    const seen = [];
+    const pruned = pruneLandingHolds(ledger, {
+      tasks: [{ identifier: "T-1", status: "done", delivery_round: 1 }],
+      nowMs: Date.parse(at(60)),
+      unlandedSettled: (entry, task) => {
+        seen.push([entry.identifier, task.identifier]);
+        return true;
+      },
+    });
+    assert.deepEqual(pruned.dropped, [{ identifier: "T-1", why: "landed" }]);
+    assert.deepEqual(pruned.ledger.cards, {});
+    assert.deepEqual(seen, [["T-1", "T-1"]], "the judge sees the hold and the terminal card");
+  });
+
+  it("keeps a terminal unlanded hold while the lane still carries unmerged work", () => {
+    const dir = tempDir();
+    record(dir, { code: "WORKSPACE_UNLANDED", kind: "unlanded", dirty: [], conflicts: [] });
+    const pruned = pruneLandingHolds(readLandingHoldLedger(dir).value, {
+      tasks: [{ identifier: "T-1", status: "done", delivery_round: 1 }],
+      nowMs: Date.parse(at(60)),
+      unlandedSettled: () => false,
+    });
+    assert.deepEqual(pruned.dropped, []);
+    assert.ok(pruned.ledger.cards["T-1"]);
+  });
+
+  it("never asks the settle judge about a dirty or conflict hold", () => {
+    const dir = tempDir();
+    record(dir, { identifier: "T-1", code: "WORKSPACE_UNLANDED", kind: "unlanded", dirty: [], conflicts: [] });
+    record(dir, { identifier: "T-2", code: "WORKSPACE_TARGET_DIRTY" });
+    // The QT-0336 shape: a conflict on a live card, resolved in a lane.
+    record(dir, {
+      identifier: "T-3",
+      code: "WORKSPACE_MERGE_CONFLICT",
+      kind: "conflict",
+      conflicts: ["web/src/components/system/AuditLogPanel.vue"],
+      dirty: [],
+    });
+    const asked = [];
+    const pruned = pruneLandingHolds(readLandingHoldLedger(dir).value, {
+      tasks: [
+        { identifier: "T-1", status: "done", delivery_round: 1 },
+        { identifier: "T-2", status: "done", delivery_round: 1 },
+        { identifier: "T-3", status: "in_review", delivery_round: 1 },
+      ],
+      nowMs: Date.parse(at(60)),
+      unlandedSettled: (entry) => {
+        asked.push(entry.identifier);
+        return true;
+      },
+    });
+    assert.deepEqual(asked, ["T-1"], "only an unlanded hold is judged against git");
+    assert.deepEqual(pruned.dropped.sort((a, b) => a.identifier.localeCompare(b.identifier)), [
+      { identifier: "T-1", why: "landed" },
+      { identifier: "T-2", why: "terminal" },
+    ]);
+    assert.ok(pruned.ledger.cards["T-3"], "QT-0336 keeps driving its resolution");
+    assert.deepEqual(
+      activeLandingHolds(pruned.ledger).map((entry) => entry.identifier),
+      ["T-3"],
     );
   });
 
@@ -263,5 +331,143 @@ describe("landing-holds — conflict and unlanded hold on sight", () => {
       nowMs: Date.parse(at(0)) + LANDING_HOLD_RETENTION_MS + 1,
     });
     assert.deepEqual(pruned.dropped, [{ identifier: "T-1", why: "stale" }]);
+  });
+});
+
+describe("landing-holds — is the terminal card's lane settled?", () => {
+  const OK = (stdout = "") => ({ status: 0, stdout, stderr: "" });
+  const FAIL = (stderr = "", status = 1) => ({ status, stdout: "", stderr });
+
+  /** A project checkout the judge can probe; every git answer is injected. */
+  function checkout() {
+    const dir = tempDir();
+    writeFileSync(join(dir, ".git"), "");
+    return dir;
+  }
+
+  function projectsJsonFor(dir) {
+    const file = join(tempDir(), "projects.json");
+    writeFileSync(
+      file,
+      JSON.stringify({ projects: [{ project: "P", local_path: dir, base_ref: "dev", merge_ref: "dev" }] }),
+    );
+    return file;
+  }
+
+  function recorder(responses = []) {
+    const calls = [];
+    const run = (cmd, argv) => {
+      calls.push(argv.join(" "));
+      const key = argv.join(" ");
+      for (const [match, result] of responses) {
+        if (key.includes(match)) return result;
+      }
+      return OK("");
+    };
+    return { run, calls };
+  }
+
+  const entry = (projectDir) => ({
+    identifier: "T-1",
+    round: 1,
+    kind: "unlanded",
+    code: "WORKSPACE_UNLANDED",
+    project_dir: projectDir,
+    dirty: [],
+    conflicts: [],
+    count: 1,
+    first_at: T0,
+    last_at: T0,
+  });
+  const task = { identifier: "T-1", status: "done", project_id: "P", title: null, delivery_round: 1 };
+
+  it("settles the hold when the lane tip is already on the integration branch", () => {
+    const projectDir = checkout();
+    const stateDir = tempDir();
+    const { run } = recorder([
+      ["rev-parse --verify --quiet refs/heads/lane/T-1^{commit}", OK("abc123")],
+      ["rev-parse --verify --quiet refs/heads/lane/T-1", OK("")],
+      ["merge-base --is-ancestor abc123 dev", OK("")],
+    ]);
+    assert.equal(
+      unlandedHoldSettled({
+        stateDir,
+        entry: entry(projectDir),
+        task,
+        projectsJson: projectsJsonFor(projectDir),
+        run,
+      }),
+      true,
+    );
+  });
+
+  it("settles the hold when the lane branch is gone", () => {
+    const projectDir = checkout();
+    const { run } = recorder([
+      ["rev-parse --verify --quiet refs/heads/lane/T-1", FAIL("", 1)],
+    ]);
+    assert.equal(
+      unlandedHoldSettled({
+        stateDir: tempDir(),
+        entry: entry(projectDir),
+        task,
+        projectsJson: projectsJsonFor(projectDir),
+        run,
+      }),
+      true,
+    );
+  });
+
+  it("keeps the hold while the lane branch still carries unmerged work", () => {
+    const projectDir = checkout();
+    const { run } = recorder([
+      ["refs/heads/lane/T-1^{commit}", OK("abc123")],
+      ["rev-parse --verify --quiet refs/heads/lane/T-1", OK("")],
+      ["merge-base --is-ancestor abc123 dev", FAIL("", 1)],
+    ]);
+    assert.equal(
+      unlandedHoldSettled({
+        stateDir: tempDir(),
+        entry: entry(projectDir),
+        task,
+        projectsJson: projectsJsonFor(projectDir),
+        run,
+      }),
+      false,
+    );
+  });
+
+  it("keeps the hold when git cannot answer, and falls back to the recorded project_dir", () => {
+    const projectDir = checkout();
+    assert.equal(
+      unlandedHoldSettled({
+        stateDir: tempDir(),
+        entry: entry(projectDir),
+        task,
+        projectsJson: join(tempDir(), "missing-projects.json"),
+        run: () => null,
+      }),
+      false,
+      "an unreadable project map and no git answer is not a settlement",
+    );
+
+    // No projects.json: the recorded target directory is probed, and the
+    // integration ref falls back to that checkout's current branch.
+    const { run } = recorder([
+      ["rev-parse --abbrev-ref HEAD", OK("dev\n")],
+      ["refs/heads/lane/T-1^{commit}", OK("abc123")],
+      ["rev-parse --verify --quiet refs/heads/lane/T-1", OK("")],
+      ["merge-base --is-ancestor abc123 dev", OK("")],
+    ]);
+    assert.equal(
+      unlandedHoldSettled({
+        stateDir: tempDir(),
+        entry: entry(projectDir),
+        task: { ...task, project_id: "" },
+        projectsJson: join(tempDir(), "missing-projects.json"),
+        run,
+      }),
+      true,
+    );
   });
 });

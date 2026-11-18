@@ -78,6 +78,13 @@ export const SPELLING = Object.freeze({
       value: "<text>",
       summary: "An evolution criterion (repeatable, at most 20); a human freezes it at creation.",
     },
+    criterion_commands: {
+      flag: "criterion-command",
+      value: "<text>=<cmd>",
+      summary:
+        'Give one criterion a command the reviewer runs in the project directory ("criterion=command"; ' +
+        "repeatable; a human decision, never an agent's).",
+    },
     max_rounds: {
       value: "<n>",
       summary: "The evolution's safety cap (1..64, default 12); a human decision.",
@@ -125,6 +132,12 @@ export const SPELLING = Object.freeze({
     criterion: {
       value: "<text>",
       summary: "Append an evolution criterion (human only; after the freeze the list only grows).",
+    },
+    criterion_commands: {
+      flag: "criterion-command",
+      value: "<text>=<cmd>",
+      summary:
+        'Set a criterion\'s evaluation command (human only; "criterion=command"; refused while the card is in review).',
     },
     slice_rounds: {
       flag: "evolution-slice-rounds",

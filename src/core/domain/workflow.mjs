@@ -1081,6 +1081,28 @@ function reviewAction(task, ref, round, reviewer, gate = null) {
       "If plan.md does not exist, say so and fall back to the description and",
       "acceptance snapshot; absence alone is not a reject.",
       "",
+      // ADR 0027 §6.1 — an evolution's review is a synthesis, not a re-review of
+      // its children. The card states the height, the working directory and the
+      // command/verdict rules, so the reviewer does not have to infer them.
+      ...(task.kind === "evolution"
+        ? [
+            "This is an evolution SYNTHESIS review: judge the frozen criteria at this height.",
+            "Do NOT re-review the children's diffs — read each current child's report and",
+            "verdict, the rollup, and the child evidence they cite.",
+            "A criterion evaluated as `command:<cmd>` is proven only by running that command",
+            "verbatim in the PROJECT directory (not a child's worktree), inside this review",
+            "turn's timeout, and recording {kind:\"command\", cmd, exit_code} plus what you",
+            "observed. A failed or missing run is not evidence.",
+            "A frozen criterion can never be answered not_applicable. APPROVE requires every",
+            "criterion met and every command exit 0.",
+            "A metric is optional observation, never a gate: if a metric command was used,",
+            "write meta.metric / meta.metric_command / meta.metric_round on THIS review card;",
+            "no APPROVE or next round depends on it.",
+            "A REJECT's must-fix items belong to this round (the replan's round_digest); they",
+            "are not appended to the evolution's frozen criteria.",
+            "",
+          ]
+        : []),
       gate === null
         ? "No gate is declared for this project: record `n/a — none declared` and do the"
         : `Declared gate: ${gate}`,
@@ -1556,8 +1578,9 @@ export function planReviewOutcomes(input = {}) {
             // that have not been author-checked, so only the pointer item is
             // re-proposed; the board's dedupe makes a completed append a no-op.
             // An evolution never appends must-fix (ADR 0027 §6.2): its findings
-            // live in the round digest, and the next decision row is enqueued by
-            // the evolution phase, which is the crash-recovery net.
+            // live in the round digest — a must-fix is the round's, never a new
+            // permanent criterion — and the next decision row is enqueued by the
+            // evolution phase, which is the crash-recovery net.
             mustFix:
               original.kind === "evolution"
                 ? []
@@ -3158,7 +3181,8 @@ export function planWorkflowTick(input = {}) {
       // so only land/move/close remain. It is a different count from a new
       // hold, and both stay on the wire.
       held_recovered: actions.filter((action) => action.held === true).length,
-      rejected: count("reject_task") + count("reject_task_finish") + count("reject_epic"),
+      rejected:
+        count("reject_task") + count("reject_task_finish") + count("reject_epic"),
       // Dispatch-only: a delta review is also a `create_review` action, but it
       // is not a review dispatch of a newly delivered card.
       dispatched: dispatch.actions.filter((action) => action.type === "create_review").length,

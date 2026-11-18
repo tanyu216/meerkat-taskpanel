@@ -30,9 +30,9 @@ reviews, a live original's resolution cards, live-epic children), and returns
 `{alerts, actions, changes, summary}`.
 
 Actions are decisions, not effects. The **loop** executes `create_review`, `approve`,
-`record_verdict`, `reject_task`, `reject_epic`, `reject_task_finish`, `close_review` and
-`cancel_review`; the review card closes **last**, so a crash is recovered next pass. The board
-never moves a review card.
+`record_verdict`, `reject_task`, `reject_epic`, `replan_evolution`, `reject_task_finish`,
+`dispatch_evolution_plan`, `close_review` and `cancel_review`; the review card closes **last**,
+so a crash is recovered next pass. The board never moves a review card.
 
 The fail-safe rules are part of the decision:
 
@@ -50,7 +50,9 @@ The fail-safe rules are part of the decision:
 `approve` actions carry `acceptedBy: loop-review`. A `reject_task` / `reject_epic` action
 carries `mustFix[]` — the reviewer's numbered findings, or one pointer item when the findings
 are prose — and the loop appends each item to the original's frozen acceptance after the move
-to `in_progress` (the round bump is what unlocks the baseline). An `APPROVE` whose report
+to `in_progress` (the round bump is what unlocks the baseline). `replan_evolution` carries the
+same list but never appends it: an evolution's frozen criteria are permanent, and the round's
+findings are recorded in the replan's `meta.round_digest`. An `APPROVE` whose report
 fails the board's own checks — a `met` with no resolvable `evidence[n]`, or no `command`
 anchor at all — is not planned: the loop raises `verdict_unsupported` and reopens the review
 card under the same bound as an incomplete verdict.

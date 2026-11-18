@@ -137,6 +137,10 @@ const CREATE = Object.freeze([
   // them); `slice_rounds` is the director's cadence and is not a create field.
   both("aim"),
   both("criterion", { repeat: true }),
+  // ADR 0027 §6.1 — the human's evaluation command for one criterion:
+  // `"<criterion>=<command>"`. The command is frozen verbatim and run by the
+  // independent reviewer in the project directory.
+  both("criterion_commands", { repeat: true }),
   both("max_rounds", { type: INTEGER }),
   wireOnly("identifier"),
   wireOnly("source_path"),
@@ -167,6 +171,7 @@ const UPDATE = Object.freeze([
   // directly).
   both("aim"),
   both("criterion", { repeat: true }),
+  both("criterion_commands", { repeat: true }),
   both("slice_rounds", { type: INTEGER }),
   both("max_rounds", { type: INTEGER }),
   both("evolution_freeze", { type: BOOLEAN }),
