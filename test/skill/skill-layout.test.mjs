@@ -207,9 +207,9 @@ describe("board skill: the scenario layout", () => {
     }
 
     const total = markdownFiles(SKILL).reduce((sum, file) => sum + size(file), 0);
-    // The cap bounds growth; it is not a target. Over it, trim (prefer
-    // cross-file duplicates) or record a waiver — the raise history and that
-    // rule live in `docs/maintenance/skill-budget.md`, not here.
+    // The cap is 246,000 B; it bounds growth, it is not a target. The raise
+    // history and the over-cap rule (trim, or a recorded waiver) live in
+    // `docs/maintenance/skill-budget.md`, not here.
     assert.ok(total <= 246_000, `the skill's markdown totals ${total} B (≤ 246 KB)`);
   });
 
