@@ -17,15 +17,22 @@
  *     branch) is advanced to that merge commit. The human's checkout is never
  *     merged into, so an uncommitted change cannot block the *merge* and never
  *     leaves a conflict there. Publishing writes the checkout only when it
- *     holds the integration branch **and is clean** (`git merge --ff-only`);
- *     a dirty one is left untouched and the landing defers (`TARGET_BUSY`, an
- *     environmental retry). When it holds another branch the ref is moved with
+ *     holds the integration branch **and the write touches none of the human's
+ *     work** (`git merge --ff-only`): a tracked change, or an untracked file
+ *     inside the incoming delta, defers as `TARGET_BUSY` (an environmental
+ *     retry) and writes nothing. An untracked file outside that delta is left
+ *     in place. When the checkout holds another branch the ref is moved with
  *     an old-value-checked `update-ref` and no checkout is written. A branch
  *     checked out in a *third* worktree is left alone
  *     (`WORKSPACE_TARGET_IN_USE`).
  *   * `checkout` — the old behaviour, kept for a project that wants it: merge
- *     directly in the project checkout, refusing a dirty one
- *     (`WORKSPACE_TARGET_DIRTY`).
+ *     directly in the project checkout, refusing a tracked change or an
+ *     untracked file the incoming diff writes (`WORKSPACE_TARGET_DIRTY`).
+ *
+ * Both strategies ask the same question of the same predicate
+ * (`landingBlockers`): a tracked change always blocks, and an untracked file
+ * blocks only where the incoming diff would write it. Git's own "untracked
+ * working tree file would be overwritten" is the last safety net.
  *
  * Every landing failure is a coded result with its own retry semantics: a merge
  * conflict is rework (the lane must merge the integration branch), while
@@ -538,10 +545,113 @@ function dirtyPaths(stdout) {
 }
 
 /**
+ * The status lines that actually block a landing.
+ *
+ * A **tracked** change is the human's work and always blocks. An **untracked**
+ * file is only unsafe when the incoming diff writes it — its path, a path
+ * beneath it, or a path it stands in the way of as a directory. Anything else
+ * is left where it is: git's own "untracked working tree file would be
+ * overwritten" stays the last safety net.
+ *
+ * An unreadable incoming diff (`incoming === null`) blocks every untracked
+ * path: the conservative side of the same rule, which defers the landing
+ * instead of risking a file the loop does not own. An unreadable untracked set
+ * answers with the tracked lines when there are any (the landing is refused
+ * either way), `null` otherwise.
+ *
+ * @param {{
+ *   projectDir: string, range: string, tracked: string[], run: Function,
+ * }} input
+ * @returns {string[]|null} porcelain-style lines, or `null` when git cannot
+ *   answer the untracked question
+ */
+function landingBlockers({ projectDir, range, tracked, run }) {
+  const untracked = untrackedPaths({ projectDir, run });
+  if (untracked === null) return tracked.length > 0 ? tracked : null;
+  if (untracked.length === 0) return tracked;
+  const incoming = incomingPaths({ projectDir, range, run });
+  const blocked = untracked.filter((path) => untrackedBlocks(path, incoming)).map((path) => `?? ${path}`);
+  return [...tracked, ...blocked];
+}
+
+/**
+ * The untracked paths of a project tree, verbatim.
+ *
+ * `git ls-files --others --exclude-standard -z` answers this instead of the
+ * status text: `git status --porcelain` quotes a path with a space or a
+ * non-ASCII byte, and matching that quoted text would defer a landing for a
+ * file the incoming diff never writes (TP-0295). The loop's own `.worktrees/`
+ * is excluded here for the same reason `dirtyPaths` excludes it.
+ *
+ * @returns {string[]|null} `null` when git cannot read the untracked set
+ */
+function untrackedPaths({ projectDir, run }) {
+  const read = run("git", ["-C", String(projectDir), "ls-files", "--others", "--exclude-standard", "-z"]);
+  if (read === null || read.status !== 0) return null;
+  return String(read.stdout ?? "")
+    .split("\0")
+    .filter((path) => path !== "" && path !== ".worktrees" && !path.startsWith(".worktrees/"));
+}
+
+/** Does this untracked path collide with one the incoming diff writes? */
+function untrackedBlocks(path, incoming) {
+  // An unreadable diff blocks: the landing defers rather than overwrite a file
+  // the loop does not own.
+  if (!(incoming instanceof Set)) return true;
+  for (const candidate of incoming) {
+    if (candidate === path) return true;
+    if (candidate.startsWith(`${path}/`)) return true;
+    if (path.startsWith(`${candidate}/`)) return true;
+  }
+  return false;
+}
+
+/**
+ * The paths an incoming diff writes, both ends of a rename or a copy.
+ *
+ * `range` is a git diff range: `HEAD...<lane>` for the checkout strategy (the
+ * lane side of the merge base, since the target side is already tracked in
+ * HEAD) and `<tip>..<merge>` for the integration strategy (the exact
+ * fast-forward delta). `-z` keeps the paths verbatim, so a name with a space or
+ * a non-ASCII byte still compares. `null` when git cannot answer.
+ */
+function incomingPaths({ projectDir, range, run }) {
+  const read = run("git", [
+    "-C",
+    String(projectDir),
+    "diff",
+    "--name-status",
+    "-M",
+    "-z",
+    String(range),
+  ]);
+  if (read === null || read.status !== 0) return null;
+  const tokens = String(read.stdout ?? "").split("\0");
+  const paths = new Set();
+  for (let i = 0; i < tokens.length; i += 1) {
+    const status = tokens[i];
+    if (status === "") continue;
+    if (status[0] === "R" || status[0] === "C") {
+      if (tokens[i + 1]) paths.add(tokens[i + 1]);
+      if (tokens[i + 2]) paths.add(tokens[i + 2]);
+      i += 2;
+    } else {
+      if (tokens[i + 1]) paths.add(tokens[i + 1]);
+      i += 1;
+    }
+  }
+  return paths;
+}
+
+/**
  * Merge the lane branch into the project's checked-out branch.
  *
- * The project checkout must be clean: merging into a tree someone else is
- * editing is the same class of accident this module exists to prevent. A
+ * The project checkout must carry **no tracked change**: that is a human's work
+ * in progress, and merging into a tree someone else is editing is the same
+ * class of accident this module exists to prevent. An untracked file blocks
+ * only when the incoming diff writes its path — anything else is left where it
+ * is, so an editor or agent runtime's own dot-directory cannot stall a landing
+ * (TP-0295; the deliberate narrowing of the old "any dirty line" rule). A
  * conflict is aborted and reported with its files; the lane branch and the
  * worktree survive for a human, and the caller must not move the card to `done`.
  *
@@ -553,7 +663,9 @@ export function mergeWorkspace({ workspace, run = runGit, entry = null }) {
   const branch = String(workspace.branch ?? "");
   const identifier = String(workspace.identifier ?? branch);
 
-  const status = run("git", ["-C", projectDir, "status", "--porcelain"]);
+  // Tracked change and untracked collision are two reads: status answers the
+  // first, `ls-files` (verbatim) the second.
+  const status = run("git", ["-C", projectDir, "status", "--porcelain", "--untracked-files=no"]);
   if (status === null || status.status !== 0) {
     return {
       ok: false,
@@ -561,7 +673,19 @@ export function mergeWorkspace({ workspace, run = runGit, entry = null }) {
       message: `cannot read the status of ${projectDir}`,
     };
   }
-  const dirty = dirtyPaths(status.stdout);
+  const dirty = landingBlockers({
+    projectDir,
+    range: `HEAD...${branch}`,
+    tracked: dirtyPaths(status.stdout),
+    run,
+  });
+  if (dirty === null) {
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.TARGET_UNREADABLE,
+      message: `cannot read the untracked files of ${projectDir}`,
+    };
+  }
   if (dirty.length > 0) {
     return {
       ok: false,
@@ -763,8 +887,8 @@ function isOwnWorktree({ path, projectDir, run }) {
 /**
  * The landing strategy: merge in the project's own integration worktree, then
  * advance `merge_ref` — the human's checkout is not written, except that a
- * checkout that holds the integration branch and is clean may be fast-forwarded
- * so it sees the landing.
+ * checkout that holds the integration branch and whose incoming delta touches
+ * none of the human's work may be fast-forwarded so it sees the landing.
  *
  * Sequence:
  *   1. resolve the target branch (`merge_ref`, else the checkout's branch);
@@ -773,7 +897,8 @@ function isOwnWorktree({ path, projectDir, run }) {
  *   4. merge the lane with `--no-ff` *there*; a conflict is aborted there and
  *      never reaches the human's tree;
  *   5. publish the merge commit: when the primary checkout holds the target
- *      branch, fast-forward it only if it is clean — a dirty one defers
+ *      branch, fast-forward it only when the delta touches none of the human's
+ *      work — a tracked change, or an untracked file inside the delta, defers
  *      (`TARGET_BUSY`) and is not written; otherwise move the branch with an
  *      old-value-checked `update-ref` and leave every checkout untouched.
  *
@@ -936,24 +1061,19 @@ export function integrateWorkspace(input) {
   }
 
   if (primaryHoldsTarget) {
-    // The human's checkout is written only when it is **clean**: the frozen
-    // rule says it is not written, and the one allowance is a checkout with
-    // nothing uncommitted. A safe fast-forward past unrelated edits would still
-    // move HEAD and the index under the human, so it is not enough.
+    // The human's checkout is not written, and the one allowance is a
+    // fast-forward that touches none of their work: no tracked change (moving
+    // HEAD and the index under an edit is exactly what this rule prevents) and
+    // no untracked file inside the incoming delta. An untracked file outside
+    // that delta is left untouched and does not defer the landing — the
+    // deliberate narrowing of the old "must be completely clean" rule
+    // (TP-0295): a runtime's `.claude/` or an editor's scratch file is not a
+    // reason to stall an approved card for hours.
     //
-    // `.worktrees/` is excluded because the loop's own integration tree lives
-    // there: a project that missed the ignore entry must not read as
-    // permanently dirty.
-    const status = run("git", [
-      "-C",
-      projectDir,
-      "status",
-      "--porcelain",
-      "--untracked-files=all",
-      "--",
-      ".",
-      ":(exclude).worktrees",
-    ]);
+    // `.worktrees/` is excluded by the untracked read because the loop's own
+    // integration tree lives there: a project that missed the ignore entry must
+    // not read as permanently dirty.
+    const status = run("git", ["-C", projectDir, "status", "--porcelain", "--untracked-files=no"]);
     if (status === null || status.status !== 0) {
       return {
         ok: false,
@@ -961,14 +1081,29 @@ export function integrateWorkspace(input) {
         message: `cannot read the state of ${projectDir}: ${String(status?.stderr ?? "git did not start").trim()}`,
       };
     }
-    const dirty = dirtyPaths(status.stdout);
+    // The delta this fast-forward writes is the target tip against the merge
+    // commit; an untracked file outside it is none of the landing's business.
+    const dirty = landingBlockers({
+      projectDir,
+      range: `${oldTip}..${sha}`,
+      tracked: dirtyPaths(status.stdout),
+      run,
+    });
+    if (dirty === null) {
+      return {
+        ok: false,
+        code: WORKSPACE_CODES.TARGET_UNREADABLE,
+        message: `cannot read the untracked files of ${projectDir}`,
+      };
+    }
     if (dirty.length > 0) {
       return {
         ok: false,
         code: WORKSPACE_CODES.TARGET_BUSY,
         message:
           `${projectDir} holds '${target.ref}' but has uncommitted changes; ` +
-          "the checkout is only fast-forwarded when clean — commit or stash them and the next tick retries",
+          "the checkout is only fast-forwarded over work it does not touch — " +
+          "commit, stash or move them and the next tick retries",
         // The same list the checkout strategy reports: the caller's hold ledger
         // carries it to `taskctl console` / `taskctl doctor`.
         dirty,
