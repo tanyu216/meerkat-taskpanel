@@ -1,0 +1,9 @@
+#!/bin/sh
+# <project> — pre-tag. Run by hand before `git tag`; git has no pre-tag event.
+#
+# The release surface: version carriers agree, the tag names the tree's version and sits on
+# the release line, and the changelog section for it is filled. `make release-check` holds
+# the commands; a project with no release line deletes this file and the target.
+set -eu
+
+make release-check

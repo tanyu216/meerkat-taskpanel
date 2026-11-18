@@ -30,10 +30,10 @@ change to the command, a gate or the layout.
 ## What it carries
 
 1. **Purpose and boundary** — one paragraph; `README.md` owns the rest.
-2. **Commands and layout** — the build entry (`make check`, `make test`, `make build`, `make run`)
-   and only the non-obvious variant a fresh session cannot guess (single-file test, required
-   glob); entry points and top-level directories, one line each; `docs/architecture.md` owns the
-   tree.
+2. **Commands and layout** — the build entry (`make install-hooks` once per clone, then `make
+   check`, `make test`, `make test-full`, `make build`, `make run`) and only the non-obvious
+   variant a fresh session cannot guess (single-file test, required glob); entry points and
+   top-level directories, one line each; `docs/architecture.md` owns the tree.
 3. **Conventions and gates** — `docs/tech-spec.md` owns the rules; carry the logging contract, the
    local gate path, the coverage floor and the security arms (`n/a — <reason>` when absent).
 4. **Design principles** — all six, one line each, with their conflict ordering; every agent is

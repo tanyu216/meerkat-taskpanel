@@ -53,7 +53,7 @@ Recognised, in priority order: `.github/workflows/*.ya?ml` (GitHub Actions), `.g
 not judge — `.cirrus.yml`, `appveyor.yml`, `cloudbuild.*`, `buildspec.*`, `.woodpecker.yml`,
 `.drone.yml`, `.teamcity/` — are reported `unknown` with the file named, and the arms stay
 unjudged. No CI file at all is `absent`: an absence this skill reports but does not treat as
-its own finding, because creating the pipeline belongs to `coding-init` Step 6.
+its own finding, because creating the pipeline belongs to `coding-init` Step 7.
 
 Coverage is text matching, not YAML parsing: full-line comments are skipped and each arm's
 `ciMatch` tokens (in `assets/security/toolchain.json`) are matched case-insensitively, with
