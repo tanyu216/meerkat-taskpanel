@@ -42,8 +42,8 @@ table's "one card per shape" sizes a **role** handoff, not a technical layer.
 
 ## Epic patterns
 
-A pattern is a shape, not a quota. Every child still has to answer the four questions above; if
-one cannot land alone, it is not a child — fold it into the card whose scope it is.
+A pattern is a shape, not a quota. Every child must still answer the four questions; if one
+cannot land alone, it is not a child — fold it into the card whose scope it is.
 
 ### Pattern 1: build and test design in parallel
 
@@ -65,11 +65,11 @@ taskctl relation add <test-design> --type blocks --target <test-execution>
 
 **The precondition is what makes the split legal.** Parallel means scheduled together, never
 stacked on each other's branches, and `test-design` must land green with `dev` absent — its
-deliverable is independent of the feature (a test inventory, an acceptance-to-test trace, fixtures,
-or cases against an interface that is already merged). If it would author executable tests that
-import the new module, it is not a sibling: fold that work into `dev`, or let `test-execution`
-author and run the tests after `dev` lands. Check by running the affected suite on the
-`test-design` branch before merging it.
+deliverable is independent of the feature (a test inventory, an acceptance-to-test trace,
+fixtures, or cases against an already-merged interface). If it would author executable tests
+importing the new module, it is not a sibling: fold that work into `dev`, or let
+`test-execution` author and run the tests after `dev` lands. Check by running the affected
+suite on its branch first.
 
 `test-execution` lands only after both are on the base branch, so its branch carries no
 unmerged sibling commit. One trap: `issue candidates` withholds a card whose `blocks`
