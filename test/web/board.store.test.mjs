@@ -1773,13 +1773,14 @@ describe("web/board — filtered board (visible branches)", () => {
     assert.equal(visibleTasks.value.length, 1);
   });
 
-  it("filters by kind, reading an absent kind as task and review only under all", async () => {
-    // TP-0234 — kind is the board's identity axis, so it narrows independently
-    // of the status axis. `task` is the default word (a row without a kind is
-    // one), `review` is deliberately not a Kind row: ADR 0014's switch is the
-    // one way to show review cards, and the filter must not become a second.
+  it("filters by kind, reading an absent kind as task and review as its own value", async () => {
+    // TP-0234 / TP-0261 — kind is the board's identity axis, so it narrows
+    // independently of the status axis. `task` is the default word (a row
+    // without a kind is one); `review` is the fifth kind and a Kind row of its
+    // own since TP-0261 removed the separate review switch. The control's row
+    // order is the card's: All | Epic | Evolution | Task | Review.
     const { board, visibleTasks, writeKindFilter, kindFilterValue, KIND_FILTER_VALUES } = await freshBoard();
-    assert.deepEqual(KIND_FILTER_VALUES, ["all", "task", "epic", "evolution"]);
+    assert.deepEqual(KIND_FILTER_VALUES, ["all", "epic", "evolution", "task", "review"]);
     board.tasks = [
       { id: "1", identifier: "TD-1", title: "Task", status: "todo", priority: "high", labels: [], kind: "task", assignee: null },
       { id: "2", identifier: "TD-2", title: "Epic", status: "todo", priority: "high", labels: [], kind: "epic", assignee: null },
@@ -1789,7 +1790,11 @@ describe("web/board — filtered board (visible branches)", () => {
     ];
 
     assert.equal(kindFilterValue(), "all");
-    assert.equal(visibleTasks.value.length, 4, "the review card is hidden by ADR 0014's switch");
+    assert.deepEqual(
+      visibleTasks.value.map((t) => t.identifier),
+      ["TD-1", "TD-2", "TD-3", "TD-4", "TD-5"],
+      "the resting All now includes the review card",
+    );
 
     writeKindFilter("evolution");
     assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-3"]);
@@ -1797,17 +1802,10 @@ describe("web/board — filtered board (visible branches)", () => {
     assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-2"]);
     writeKindFilter("task");
     assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-1", "TD-5"]);
-
-    // The switch shows the review card, but no Kind row names it: it appears
-    // only under `all`.
-    board.showReviews = true;
-    assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-1", "TD-5"]);
-    writeKindFilter("all");
-    assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-1", "TD-2", "TD-3", "TD-4", "TD-5"]);
+    writeKindFilter("review");
+    assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-4"]);
 
     // An unknown value is not a filter: the control reads and writes `all`.
-    writeKindFilter("review");
-    assert.equal(kindFilterValue(), "all");
     board.filters.kind = "mystery";
     assert.equal(kindFilterValue(), "all");
     assert.equal(visibleTasks.value.length, 5);
@@ -1818,6 +1816,8 @@ describe("web/board — filtered board (visible branches)", () => {
     assert.equal(activeFilterCount.value, 0);
     writeKindFilter("evolution");
     assert.equal(activeFilterCount.value, 1);
+    writeKindFilter("review");
+    assert.equal(activeFilterCount.value, 1, "Review is one filter, like every other Kind value");
     writeKindFilter("all");
     assert.equal(activeFilterCount.value, 0);
   });
@@ -1861,12 +1861,12 @@ describe("web/board — filtered board (visible branches)", () => {
     assert.deepEqual(columns.value.find((c) => c.status === "blocked").tasks, []);
   });
 
-  it("hides review-kind cards by default, and the switch counts them honestly", async () => {
-    // ADR 0014 — a review card is a stored type now, so the board and list hide
-    // it by default; `board.tasks` still holds it because the waiting queue and
-    // the drawer read the whole reading. The count's denominator follows the
-    // switch, or a visible "3 of 4" would name a card the reader cannot see.
-    const { board, boardTaskTotal, visibleTasks } = await freshBoard();
+  it("renders review-kind cards at rest, and a filter still narrows the reading", async () => {
+    // TP-0261 — the board no longer hides the review kind. There is one
+    // dimension (Kind) and its resting value is All, which includes review; the
+    // count's denominator is the whole reading, never a count of cards the
+    // reader cannot see.
+    const { board, totalVisible, visibleTasks } = await freshBoard();
     const review = {
       id: "4",
       identifier: "TD-4",
@@ -1881,18 +1881,15 @@ describe("web/board — filtered board (visible branches)", () => {
     };
     board.tasks = [...tasks, review];
 
-    assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-1", "TD-2", "TD-3"]);
-    assert.equal(boardTaskTotal.value, 3);
-
-    board.showReviews = true;
     assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-1", "TD-2", "TD-3", "TD-4"]);
-    assert.equal(boardTaskTotal.value, 4);
+    assert.equal(totalVisible.value, 4);
 
-    // A filter still narrows; the denominator is the unfiltered reading behind
-    // the switch, never the filtered count.
+    // A filter still narrows; the denominator is the whole reading, never the
+    // filtered count.
     board.filters.search = "TD-4";
     assert.deepEqual(visibleTasks.value.map((t) => t.identifier), ["TD-4"]);
-    assert.equal(boardTaskTotal.value, 4);
+    assert.equal(totalVisible.value, 1);
+    assert.equal(board.tasks.length, 4);
   });
 });
 

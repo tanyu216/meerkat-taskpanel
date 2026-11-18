@@ -229,10 +229,11 @@ export const DOMAINS = Object.freeze({
   KIND: Object.freeze(["epic", "task", "review", "evolution"]),
   /**
    * B04 — the Kind control's own domain: the four card kinds plus the resting
-   * `all`. `all` is a value of its own because `task` is a real row; `review`
-   * is absent because ADR 0014's switch is the one way to show review cards.
+   * `all`, in the control's fixed row order (TP-0261). `all` is a value of its
+   * own because `task` is a real row; `review` is a row too (the ADR 0014
+   * switch it used to sit behind is gone), and it is last.
    */
-  KIND_FILTER: Object.freeze(["all", "task", "epic", "evolution"]),
+  KIND_FILTER: Object.freeze(["all", "epic", "evolution", "task", "review"]),
   /**
    * B09 — the evolution criteria ledger's closed status vocabulary. The same
    * four words the acceptance list uses, but `not_applicable` is not one of
@@ -996,26 +997,19 @@ const BLOCKS = [
       "[data-filter-label-summary]",
       "[data-filter-label-search]",
       "[data-filter-label-option]",
-      // TP-0234 — the fifth field, Kind (single choice; `review` is deliberately
-      // not a row because ADR 0014's switch already governs it).
+      // TP-0234 — the fifth field, Kind (single choice over the four card kinds
+      // plus `all`; TP-0261 made `review` a row and removed the switch).
       "[data-filter-kind]",
       "[data-filter-kind-value]",
       "[data-filter-kind-summary]",
       "[data-filter-kind-text]",
       "[data-filter-kind-option]",
-      // ADR 0014 — the implementation-only review switch (the prototype has no
-      // review card). It sits beside the filters but is not one: it changes
-      // what the board is, so it stays out of `activeFilterCount`.
-      "[data-filter-reviews]",
-      "[data-filter-reviews-switch]",
       "[data-filter-clear]",
       "[data-filter-count]",
     ],
     states: [],
     rules: [
       { kind: "count", selector: "[data-filters]", equals: 1 },
-      { kind: "count", selector: "[data-filter-reviews]", equals: 1 },
-      { kind: "count", selector: "[data-filter-reviews-switch]", equals: 1 },
       // R15 ② — `[data-filter-clear]` is no longer the document's only one: the
       // activity bar's tail carries B04's control too (B26), and the two are
       // told apart by **the bar the press came from** rather than by a second
@@ -1163,15 +1157,15 @@ const BLOCKS = [
       { kind: "count", selector: "[data-filter-priority-option][aria-current=\"true\"]", equals: 1 },
 
       /* ---- TP-0234 · the Kind field, the bar's third scalar ----------------
-         Single choice over `all | task | epic | evolution`; the trigger states
-         the chosen row as plain text and each row carries its own `aria-pressed`
-         (the status set's carrier, used here because the chosen row is written in
-         the same pass). `review` is not a row: ADR 0014's switch is the one way
-         to show review cards, and a second control must not become a second
-         entry point. The fourth value is `evolution` (ADR 0027's container). */
+         Single choice over `all | epic | evolution | task | review` in the
+         control's fixed row order (TP-0261); the trigger states the chosen row
+         as plain text and each row carries its own `aria-pressed` (the status
+         set's carrier, used here because the chosen row is written in the same
+         pass). `review` is an ordinary row — the ADR 0014 switch that used to
+         govern it is gone, and All includes review cards. */
       { kind: "count", selector: "[data-filter-kind]", equals: 1 },
       { kind: "count", selector: "[data-filter-kind][data-dismiss-on-outside]", equals: 1 },
-      { kind: "count", selector: "[data-filter-kind-option]", equals: 4 },
+      { kind: "count", selector: "[data-filter-kind-option]", equals: 5 },
       {
         kind: "order",
         selector: "[data-filter-kind-option]",
@@ -1186,6 +1180,12 @@ const BLOCKS = [
       },
       { kind: "count", selector: "[data-filter-kind-option][aria-pressed=\"true\"]", equals: 1 },
       { kind: "text", probe: "[data-filter-kind-text]", oneOf: ["Kind: All", "类型：全部"] },
+      // TP-0261 — the new fifth row states its own sentence in both languages.
+      {
+        kind: "text",
+        probe: '[data-filter-kind-option][data-kind-value="review"]',
+        oneOf: ["Kind: Review", "类型：Review"],
+      },
       { kind: "computed", probe: "[data-filter-kind-summary]", property: "height", equalsPx: 32 },
 
       /* ---- R13 · the named assignee, and no `x` --------------------------
