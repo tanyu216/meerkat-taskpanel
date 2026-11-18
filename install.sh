@@ -58,6 +58,7 @@
 #                                                      on the kind(s) that already
 #                                                      carry it, within --target)
 #   setup-meerkat      install/repair + migration   → the primary kind only
+#   coding-init        system initialization         → the primary kind only
 #
 # The primary kind is the explicit --supervisor=enable actor kind when one was named,
 # else the first claude|codex|pi in normalized --target order (`--target all` → claude).
@@ -200,11 +201,11 @@ Destinations:
   pi         <home>/.agents/skills/meerkat
 
 The **board** skill goes to every selected agent kind. The **team skills** — the
-director, the human console, the setup command and every role skill (`skills/*/role.json`)
-— go to the **primary kind only**: the first claude|codex|pi in --target order
-(`--target all` → claude).
+director, the human console, the setup command, the system-initialization command and every
+role skill (`skills/*/role.json`) — go to the **primary kind only**: the first claude|codex|pi
+in --target order (`--target all` → claude).
 
-  primary    <home>/<agent-dir>/skills/{meerkat-director,meerkat-chat,setup-meerkat,<roles>}
+  primary    <home>/<agent-dir>/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init,<roles>}
   others     — the board skill only. An upgrade refreshes a role on every kind that
               already carries it and is in --target; a role whose only home is outside
               --target is reported and left alone.
@@ -949,7 +950,7 @@ EOF
       pi) legacy_dir=".agents" ;;
     esac
     legacy=""
-    for team_skill in "$(director_skill_name)" "$(chat_skill_name)" "$(setup_skill_name)"; do
+    for team_skill in "$(director_skill_name)" "$(chat_skill_name)" "$(setup_skill_name)" "$(coding_init_skill_name)"; do
       [ -d "$TARGET_HOME/$legacy_dir/skills/$team_skill" ] || continue
       legacy="${legacy:+$legacy, }$team_skill"
     done

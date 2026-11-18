@@ -17,7 +17,7 @@ name: security-scan
 #
 #   * `pull_request` — the change is scanned when it is proposed;
 #   * `push` of a `v*` tag — the release artefact gets a bill of materials;
-#   * a weekly full scan and a daily incremental alert;
+#   * a weekly full scan and a daily incremental scan;
 #   * `workflow_dispatch`.
 #
 # There is deliberately no branch-push trigger: a lockfile change is scanned on
@@ -29,10 +29,10 @@ name: security-scan
 #      hanging off the release pipeline. Pull requests do not regenerate it — the
 #      SBOM describes a release, and the release pipeline is where it matters. On a
 #      tag it is also attached to the GitHub Release if one already exists.
-#   2. A finding never fails the run on its own: the scanner steps are `continue-on-error`
-#      and the gate exits 0 unless `SCAN_STRICT=1` (a repository variable) or a dispatch
-#      sets `strict: true`. Alerting stays useful; only an explicit opt-in turns a known
-#      advisory into a red build.
+#   2. A finding fails the run by default: the scanner steps are `continue-on-error`, but
+#      the gate runs with `SCAN_STRICT=1`, so an unwaived High/Critical turns the required
+#      check red. A dispatch may set `strict: false` to alert only. This is the final
+#      security gate on a remote push; a lane does not read its result.
 #
 # What is scanned: this repository ships zero runtime dependencies, so the supply chain is
 # its **build chain** — `web/`'s build-time devDependencies, pinned by the one committed
@@ -50,7 +50,7 @@ on:
     # Weekly, full: every lockfile in the tree, plus the SBOM.
     # Day-of-week is 0-6 in Actions (Sunday is 0), so 1 is Monday.
     - cron: "17 3 * * 1"
-    # Daily, incremental: only what changed in the last 24 hours — alert-only.
+    # Daily, incremental: only what changed in the last 24 hours.
     # The remaining six days: 0 is Sunday, 2-6 are Tuesday..Saturday. Writing
     # `2-7` here is not a near miss — Actions refuses the *whole file* over an
     # out-of-range day-of-week, and the run then reports zero jobs with no
@@ -64,9 +64,9 @@ on:
         options: [auto, full, incremental]
         default: auto
       strict:
-        description: "Fail the run when an unwaived High/Critical advisory is found"
+        description: "Fail the run when an unwaived High/Critical advisory is found (default: on)"
         type: boolean
-        default: false
+        default: true
 
 # Nothing here writes to the repository except the SBOM job, which needs `contents: write`
 # to attach an asset to an existing GitHub Release.
@@ -193,8 +193,8 @@ jobs:
             ${{ steps.targets.outputs.targets }}
 
       # `npm audit` reads the committed lockfile — no install, so this stays honest about
-      # the repository's no-dependency policy. It exits non-zero on a finding, which is why
-      # the step is alert-only; the JSON report is what the gate reads.
+      # the repository's no-dependency policy. It exits non-zero on a finding, so the step
+      # is continue-on-error; the JSON report is what the strict gate reads.
       - name: npm audit (web/ build-time devDependencies)
         if: steps.detect.outputs.scan == 'true'
         continue-on-error: true
@@ -209,11 +209,11 @@ jobs:
           printf '{"results":[]}\n' > osv-results.json
           printf '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{}}}\n' > npm-audit.json
 
-      # The only step that can fail the run, and only when strict is asked for. It
-      # always runs, so the required check always reports.
-      - name: Threshold gate (CVSS >= 7.0 blocks; SCAN_STRICT=1 enforces)
+      # The only step that can fail the run. Strict is the default; a dispatch may set
+      # strict=false for an alert-only run. It always runs, so the required check reports.
+      - name: Threshold gate (CVSS >= 7.0 blocks; strict by default)
         env:
-          SCAN_STRICT: ${{ (github.event.inputs.strict == 'true' || vars.SCAN_STRICT == '1') && '1' || '' }}
+          SCAN_STRICT: ${{ github.event.inputs.strict == 'false' && '' || '1' }}
         run: |
           node scripts/security/scan-gate.mjs \
             --input osv-results.json \
@@ -256,7 +256,7 @@ jobs:
       # forced because an empty report is otherwise shapeless.
       - name: Secret gate (a committed secret is never waivable)
         env:
-          SCAN_STRICT: ${{ (github.event.inputs.strict == 'true' || vars.SCAN_STRICT == '1') && '1' || '' }}
+          SCAN_STRICT: ${{ github.event.inputs.strict == 'false' && '' || '1' }}
         run: |
           node scripts/security/scan-gate.mjs \
             --input gitleaks-report.json \

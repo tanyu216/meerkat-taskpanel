@@ -24,10 +24,10 @@ own evidence in the report — and still return one verdict.
 
 - **TDD and regression evidence.** Red before green: the test fails when the change is
   reverted; a bug fix is red at the parent and green at the delivery. A read-only reviewer uses
-  the worker's before/after output, the parent-sha CI run, or `git archive <parent>` into a
-  unique temp directory; worktrees and branches stay untouched.
+  the worker's before/after output or `git archive <parent>` into a unique temp directory;
+  worktrees and branches stay untouched.
 - **Unit tests.** Domain behaviour, branches, error codes and invariants; the test mirrors the
-  subject; no I/O leakage.
+  subject; no I/O leakage. Run the suites covering the change and its impact, not the whole project.
 - **Integration tests against the contract.** Real boundaries, not a mocked-away contract:
   API/CLI snapshots, the declared request schema, the error envelope, storage and domain
   vocabulary parity, wire fields. Mocks only at external boundaries. A surface change without a
@@ -40,8 +40,8 @@ own evidence in the report — and still return one verdict.
   compatibility, dead code, readability, test quality, unrelated changes. Every finding names a
   rule, a reproducible failure or a missing case; a preference without a declared standard is
   not a must-fix.
-- **Security scan.** The declared arms plus every `security-checklist.md` row; the checklist is
-  a floor, not a ceiling, so add the surface security checks and record them.
+- **Security checklist.** Every `security-checklist.md` row; the checklist is a floor, not a
+  ceiling, so add the surface security checks and record them.
 - **Coverage and performance.** A reproducible coverage source; a performance claim names the
   number, method and bound.
 - **Follow-up.** A report or leftover that names a downstream follow-up card sets

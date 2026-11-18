@@ -392,6 +392,12 @@ describe("install.sh: the team skills' distribution", () => {
       assert.ok(existsSync(setup), `${kind}: setup-meerkat follows the primary kind`);
       assert.ok(existsSync(join(setup, "scripts", "detect.mjs")), `${kind}: the setup scripts must land`);
       assert.ok(existsSync(join(setup, "evals", "evals.json")), `${kind}: the setup evals must land`);
+      const codingInit = join(home, agentDir, "skills", "coding-init");
+      assert.ok(existsSync(join(codingInit, "SKILL.md")), `${kind}: coding-init follows the primary kind`);
+      assert.ok(
+        existsSync(join(codingInit, "scripts", "security-tools.mjs")),
+        `${kind}: the coding-init toolchain check must land`,
+      );
       assert.equal(
         existsSync(join(setup, "assets", "team")),
         false,
@@ -407,7 +413,7 @@ describe("install.sh: the team skills' distribution", () => {
 
     assert.match(run.stdout, /install\.sh: primary agent kind: claude/);
     assert.match(run.stdout, /install\.sh: roles:/);
-    for (const skill of ["meerkat-director", "meerkat-chat", "setup-meerkat", ...ROLE_SKILLS]) {
+    for (const skill of ["meerkat-director", "meerkat-chat", "setup-meerkat", "coding-init", ...ROLE_SKILLS]) {
       assert.ok(
         existsSync(join(home, ".claude", "skills", skill, "SKILL.md")),
         `.claude must carry ${skill}`,
@@ -443,7 +449,7 @@ describe("install.sh: the team skills' distribution", () => {
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /install\.sh: primary agent kind: codex/);
 
-    for (const skill of ["meerkat-director", "meerkat-chat", "setup-meerkat", ...ROLE_SKILLS]) {
+    for (const skill of ["meerkat-director", "meerkat-chat", "setup-meerkat", "coding-init", ...ROLE_SKILLS]) {
       assert.ok(existsSync(join(home, ".codex", "skills", skill, "SKILL.md")), `.codex ${skill}`);
       assert.equal(existsSync(join(home, ".agents", "skills", skill)), false, `.agents ${skill}`);
     }

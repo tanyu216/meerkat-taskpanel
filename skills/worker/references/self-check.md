@@ -24,8 +24,9 @@ skill's — this file audits the work, not those contracts.
 
 - **W4.** The change is the smallest correct one; no unrelated edit rides along.
 - **W5.** The tree is coherent at every commit the report names.
-- **W6.** Tests, the project's declared gate and the security scan (when the project declares
-  one) were run against the delivered tree; a red is a blocker, not a leftover.
+- **W6.** The tests covering the change and its downstream impact, plus the checks this card
+  declares, were run against the delivered tree; the security audit is the reviewer's; a red is
+  a blocker, not a leftover.
 - **W7.** The work stayed inside the card's scope; a scope expansion is an E1 question.
 
 ## Delivery
