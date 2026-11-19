@@ -4136,6 +4136,78 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     assert.equal(result.ok, false, "a live pool is not ours to announce");
     assert.deepEqual(readState(f), live, "the live pool's file is untouched");
   });
+
+  it("survives a failed state write on the heartbeat clock and keeps beating", async (t) => {
+    const f = fixture(t);
+    const home = join(f.dir, "home");
+    recordCli(f);
+    for (const name of ["meerkat", "meerkat-director"]) {
+      const dir = join(home, ".claude", "skills", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    }
+    // A state write fails when its own clock does: `writeJsonFile` reports its
+    // errors, so this is the one failure `persistState()` cannot absorb.
+    let clock = Date.parse("2026-01-01T00:00:00.000Z");
+    let armed = false;
+    const now = () => {
+      if (armed) {
+        armed = false;
+        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      }
+      clock += 1_000;
+      return clock;
+    };
+    const logs = [];
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const running = runSession(
+      { ...optsFor(f), home, actorKind: "claude", sessionPollMs: 10_000 },
+      {
+        log: (line, meta) => logs.push({ line, meta }),
+        kindPool: fakePool(),
+        signal: controller.signal,
+        poolHeartbeatMs: 25,
+        now,
+      },
+    );
+    assert.equal(
+      await waitFor(() => logs.some((entry) => /pool started/.test(entry.line))),
+      true,
+      logs.map((entry) => entry.line).join("\n"),
+    );
+    // Let the startup pass (drain, reattach, drain) finish: in an idle pool only
+    // the heartbeat clock calls the injected clock afterwards.
+    await waitMs(150);
+    const before = readState(f).heartbeatAt;
+    armed = true;
+
+    assert.equal(
+      await waitFor(() => logs.some((entry) => entry.meta?.event === "pool_heartbeat_failed")),
+      true,
+      `no pool_heartbeat_failed record: ${JSON.stringify(logs)}`,
+    );
+    const failures = logs.filter((entry) => entry.meta?.event === "pool_heartbeat_failed");
+    assert.equal(failures.length, 1, "one record per failed beat");
+    assert.equal(failures[0].meta.level, "error");
+    assert.equal(failures[0].meta.code, "ENOSPC");
+    assert.match(failures[0].line, /ENOSPC/);
+    assert.equal(
+      logs.some((entry) => entry.meta?.event === "process_crash"),
+      false,
+      "a failed beat is never a crash",
+    );
+
+    // The next beat writes again: the timer was never disarmed.
+    assert.equal(
+      await waitFor(() => readState(f).heartbeatAt !== before),
+      true,
+      "the pool kept publishing its liveness after the failure",
+    );
+
+    controller.abort();
+    assert.equal(await running, 0);
+  });
 });
 
 describe("pool startup reaps the previous incarnation's children", () => {

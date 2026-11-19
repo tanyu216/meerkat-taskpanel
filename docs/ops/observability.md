@@ -55,7 +55,7 @@ stdout is the data plane and its stderr is the product's error surface.
 | `command` | debug | a command succeeded |
 | `command_failed` | warn (4xx) / error (5xx or unmapped) | a command was refused or failed |
 | `schema_stale`, `writer_lock_stale`, `writer_lock_release_failed`, `label_gc_mismatch`, `reattach_timeout`, `allow_list_invalid`, `sla_config_invalid`, `log_level_invalid` | warn | recovered, deferred or suspicious, but the process carries on |
-| `request_failed`, `startup_failed`, `shutdown_failed`, `board_open_failed`, `migration_failed`, `sse_stream_failed`, `label_gc_failed`, `container_sweep_failed`, `session_reaper_failed`, `server_error` | error | an exception boundary |
+| `request_failed`, `startup_failed`, `shutdown_failed`, `board_open_failed`, `migration_failed`, `sse_stream_failed`, `label_gc_failed`, `container_sweep_failed`, `session_reaper_failed`, `pool_heartbeat_failed`, `health_probe_failed`, `server_error` | error | an exception boundary |
 | `process_crash` | error | the process-level boundary caught an escaped exception or rejection; one record, then exit 1 |
 | `crash_loop` | error | a long-lived loop entry has failed more than three boots without completing a first tick; the `supervisor.health.json` record is written and the restart is delayed 5/15/60/300 s |
 | `pool_killed` | error | the ping clock's only enforcement: a pool past a phase deadline plus one minute — SIGTERM once per wedge, then SIGKILL on a later ping; `wedgedKillAt`/`wedgedSigkillAt` are in `pool-wedge.json` |

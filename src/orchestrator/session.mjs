@@ -3839,7 +3839,9 @@ export function createSessionPool(input = {}) {
  * use; production passes only `opts`.
  *
  * @param {object} opts
- * @param {{log?: (line: string) => void, kindPool?: object, now?: () => number, isAlive?: (pid: number) => boolean, signal?: AbortSignal, onFirstTick?: () => void}} [deps]
+ * @param {{log?: (line: string, meta?: object) => void, kindPool?: object, now?: () => number,
+ *   isAlive?: (pid: number) => boolean, signal?: AbortSignal, onFirstTick?: () => void,
+ *   deadRowScanMs?: number, poolHeartbeatMs?: number, stopDrainMs?: number}} [deps]
  */
 export async function runSession(opts, deps = {}) {
   const log = deps.log ?? (() => {});
@@ -3953,8 +3955,24 @@ export async function runSession(opts, deps = {}) {
       });
   }, Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs)));
   // The heartbeat is independent of the tick: while a turn is in flight the
-  // state file must still say "the pool is here".
-  const heartbeat = setInterval(() => pool.persistState(), POOL_HEARTBEAT_MS);
+  // state file must still say "the pool is here". A failed write (a full disk,
+  // an I/O error, a throwing clock) is one record, not a dead pool: the next
+  // beat retries and every other clock keeps running.
+  const heartbeatMs =
+    Number.isFinite(deps.poolHeartbeatMs) && deps.poolHeartbeatMs > 0
+      ? Number(deps.poolHeartbeatMs)
+      : POOL_HEARTBEAT_MS;
+  const heartbeat = setInterval(() => {
+    try {
+      pool.persistState();
+    } catch (err) {
+      log(`session: pool heartbeat failed: ${err?.message ?? String(err)}`, {
+        level: "error",
+        event: "pool_heartbeat_failed",
+        code: err?.code ?? null,
+      });
+    }
+  }, heartbeatMs);
   // TP-0125 — the interrupt clock. It is deliberately its own interval: a tick
   // awaits every turn, and a turn is exactly what an interrupt must stop. It
   // runs on the same cadence as the question router (1 s by default).
