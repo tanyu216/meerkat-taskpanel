@@ -60,6 +60,7 @@ import {
   relationsEmptyOf,
 } from "../../lib/detail-relations.js";
 import { assigneeEditable } from "../../lib/detail-edit.js";
+import { subtaskProgressOf } from "../../lib/card-progress.js";
 import {
   evolutionChildGroupsOf,
   evolutionCriteriaRows,
@@ -483,14 +484,28 @@ const isEvolution = computed(() => kindValue.value === "evolution");
  * is the other container kind; `evolution` is this card's.
  */
 const isContainer = computed(() => isEvolution.value || isEpic.value);
-const evolutionChildren = computed(() => {
+/**
+ * The card's **direct** children in the loaded reading. An evolution counts
+ * its current increment from here; any other card with children states its
+ * subtask ratio from here (`lib/card-progress.js`). A child that is a parent
+ * itself rolls its own meter, so a grandchild is never counted twice.
+ */
+const cardChildren = computed(() => {
   const current = task.value;
-  if (!current || !isEvolution.value) return [];
+  if (!current) return [];
   return board.tasks.filter((item) => item.parent_id === current.id);
 });
 const evolutionProgress = computed(() =>
-  evolutionProgressOf(task.value, { report: latestReport.value, children: evolutionChildren.value }),
+  evolutionProgressOf(task.value, { report: latestReport.value, children: cardChildren.value }),
 );
+/**
+ * The subtask Progress section. It renders on data, never on kind: any card
+ * that is not the evolution container and has direct children states the same
+ * `done / total` line in the Evolution section's own shape. The evolution
+ * container keeps its round/criteria block, so the two can never double up.
+ */
+const subtaskProgress = computed(() => subtaskProgressOf(cardChildren.value));
+const showSubtaskProgress = computed(() => !isEvolution.value && subtaskProgress.value.total > 0);
 const evolutionRows = computed(() => evolutionCriteriaRows(task.value, latestReport.value));
 const evolutionAim = computed(() => {
   const aim = evolutionOf(task.value).aim;
@@ -1934,6 +1949,32 @@ async function submitComment() {
                  Children group, grouped by round and drawn with the same
                  identifier/title/stage row (see `childGroups`). -->
           </template>
+        </div>
+      </section>
+
+      <!-- B09 — a card with subtasks states how far they got, in the Evolution
+           section's own shape: the `done / total` line above the shared thin
+           meter (`card.subtasks`, the same sentence the board card uses). The
+           section renders on data, never on kind, so an epic and a plain parent
+           task state it the same way; an evolution container keeps its own
+           round/criteria block above, and a childless card draws nothing. -->
+      <section v-if="showSubtaskProgress" class="td-section" data-detail-progress>
+        <h3 class="td-section-title" data-i18n="evo.progress">{{ $t("evo.progress") }}</h3>
+        <div class="td-evo-block">
+          <div class="td-evo-progress-head">
+            <span class="td-evo-strong" data-progress-text>
+              {{ $t("card.subtasks", subtaskProgress.done, subtaskProgress.total) }}
+            </span>
+          </div>
+          <progress
+            class="td-progress-meter"
+            data-progress-meter
+            :data-done="subtaskProgress.done"
+            :data-total="subtaskProgress.total"
+            :value="subtaskProgress.done"
+            :max="subtaskProgress.total"
+            aria-hidden="true"
+          ></progress>
         </div>
       </section>
 
