@@ -319,9 +319,12 @@ the director could idle without a plan. A row that fails twice fails, and the ev
 - **Intake creates a draft.** When the director reads a description as an outcome (multiple
   rounds, criteria spanning several deliverables), it creates a `backlog` evolution carrying
   `meta.intake_request` and the verbatim criteria; derived criteria are only a
-  `confirm_request` proposal. A person confirms; the director writes the freeze and moves the
-  card to `todo`. An unconfirmed evolution stays in `backlog`, visible through the confirmation
-  SLA row and the console, and never enters `todo` on its own.
+  `confirm_request` proposal. Before the confirm request, the director reads the aim against
+  the stated criteria and proposes a criterion — with its evaluation method — for each property
+  the list leaves unmeasured; only the person's confirmed text freezes. A person confirms; the
+  director writes the freeze and moves the card to `todo`. An unconfirmed evolution stays in
+  `backlog`, visible through the confirmation SLA row and the console, and never enters `todo`
+  on its own.
 - **A single-deliverable description keeps today's intake behaviour**: task cards, no
   evolution.
 - A replan/checkpoint row follows the intake row's admission: it is a project session turn,
@@ -485,8 +488,11 @@ archived review card.
   slice boundary is reached, the loop enqueues a director **checkpoint** row carrying the
   metric trend (when present), the rounds used, the plans tried, the unmet criteria and gaps,
   and the remaining cap. The **director** decides continue / stop / adjust the plan / adjust
-  the metric or slice, writing `meta.checkpoint` + a `decision` comment. A normal checkpoint
-  does not block the card and does not interrupt a person; only a director escalation does.
+  the metric or slice, writing `meta.checkpoint` + a `decision` comment. The checkpoint turn
+  also reads the aim against the frozen criteria: at most five evidenced candidates, each with
+  one disposition in the decision comment; a proposed criterion, aim change or raised cap
+  escalates to the person (E2). A normal checkpoint does not block the card and does not
+  interrupt a person; only a director escalation does.
 - **The loop's defaults fill a missing value, never override a frozen one.** The two keys are
   `MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS` (flag `--evolution-slice-rounds`; 1..12, default
   12) and `MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS` (flag `--evolution-max-rounds`; 1..64,

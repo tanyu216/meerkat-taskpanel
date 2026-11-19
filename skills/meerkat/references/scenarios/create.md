@@ -46,6 +46,13 @@ An unresolved kind is one question, not the default — asking is not amending. 
 intake files the unclaimable `backlog` draft (`meerkat-director` `intake.md`), or a person
 creates `issue create --kind evolution --aim "…" --criterion "…"` directly, frozen into `todo`.
 
+## Test the aim against the criteria
+
+At the freeze — once, not once a round — name the criterion measuring each property the aim
+promises; a property none measures is a gap. Propose each gap as a criterion in the person's
+words with its evaluation method (`review`, or `command:<cmd>`); the person confirms it, and
+only confirmed text freezes.
+
 ## The create
 
 `issue create` is the whole handoff: the card lands in `todo` — the queue the loop's poll

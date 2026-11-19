@@ -74,6 +74,24 @@ describe("board skill: creating a card", () => {
     assert.match(create, /没有 bug|持续优化|发布生产/, "the example is shown in the language people use");
   });
 
+  it("tests the aim against the criteria once, at the freeze", () => {
+    // The criterion list is the only definition of "done" an evolution has. A list
+    // that leaves an aim-implied property unmeasured makes the card reach `done`
+    // early; the test is the creator's job, at the freeze, and the person confirms.
+    const heading = "## Test the aim against the criteria";
+    const body = section(create, heading.slice(3));
+    assert.ok(
+      create.indexOf(heading) < create.indexOf("## The create"),
+      "the aim test sits between the kind decision and the create call",
+    );
+    assert.match(body, /aim/i, "the aim is the input");
+    assert.match(body, /criterion/i, "each promise maps to a criterion");
+    assert.match(body, /evaluation method/i, "a criterion carries how it is judged");
+    assert.match(body, /command:/i, "the command form is named");
+    assert.match(body, /person confirms/i, "the person freezes the proposal");
+    assert.match(body, /once/, "the red team runs at the freeze, not every round");
+  });
+
   it("states the epic creation and child-splitting principles", () => {
     assert.match(create, /## When the work is an epic/);
     assert.match(create, /## A child is a deliverable, not a layer/);
