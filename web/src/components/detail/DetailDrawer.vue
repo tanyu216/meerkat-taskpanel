@@ -44,7 +44,7 @@ import {
 } from "../../stores/board.js";
 import { acceptanceRowsFor, deliverySummaryOf } from "../../lib/acceptance.js";
 import { askConfirm } from "../../stores/confirm.js";
-import { reviewRoundsFor } from "../../lib/review.js";
+import { reviewRoundsFor, reviewTargetOf } from "../../lib/review.js";
 import { isAcceptanceWaiting } from "../../lib/waiting-queue.js";
 import { resolveDetailTab } from "../../lib/activity-feed.js";
 import { renderMarkdown } from "../../lib/markdown.js";
@@ -610,13 +610,13 @@ const labelOptions = computed(() => labelRoster.value.map((name) => ({ name })))
 const descriptionHtml = computed(() => (task.value?.description ? renderMarkdown(task.value.description) : ""));
 
 /**
- * TP-0075 — the Relations area's projections. The area is four explicit groups
- * now: Parent, Children (the **whole** descendant tree from the server),
- * Depends on (rows plus an add-only box) and Related. Each group renders on its
- * own data, never on the card's kind: an evolution's increment is a descendant
- * list exactly like an epic's children. `lib/
- * detail-relations.js` owns the pure half (grouping, roster fallbacks, empty
- * predicate); this component only feeds it the current card's reads.
+ * TP-0075 — the Relations area's projections. The area is five explicit groups
+ * now: Reviews (the audited card, TP-0339), Parent, Children (the **whole**
+ * descendant tree from the server), Depends on (rows plus an add-only box) and
+ * Related. Each group renders on its own data, never on the card's kind: an
+ * evolution's increment is a descendant list exactly like an epic's children.
+ * `lib/detail-relations.js` owns the pure half (grouping, roster fallbacks,
+ * empty predicate); this component only feeds it the current card's reads.
  *
  * The roster is the same one the drawer has always resolved ids against; a card
  * off the loaded page still renders its identifier (the title half is empty),
@@ -629,6 +629,12 @@ const kindValue = computed(() => detailKind(task.value?.kind));
 const isEpic = computed(() => kindValue.value === "epic");
 const relationEdges = computed(() => detail.value?.relations?.relations ?? []);
 const parentRow = computed(() => parentRowOf(relationEdges.value, task.value?.id, rosterLookup));
+/**
+ * TP-0339 — the card this review audits. The same projection the board card
+ * uses (`lib/review.js#reviewTargetOf`): the roster row when it is loaded, the
+ * mirror's reference when it is not, and nothing at all when neither resolves.
+ */
+const reviewOfRow = computed(() => reviewTargetOf(task.value, board.tasks));
 // The roster is the status's live half: a child's own `task_moved` patches
 // `board.tasks`, while the relations snapshot only refetches for relation
 // events. An off-page descendant falls back to the row the server sent.
@@ -655,6 +661,7 @@ const relationsEmpty = computed(() =>
     children: childGroups.value.flatMap((group) => group.cards),
     depends: dependsRows.value,
     related: relatedRows.value,
+    reviewOf: reviewOfRow.value,
   }),
 );
 
@@ -2187,7 +2194,7 @@ async function submitComment() {
 
       </div><!-- /Details panel -->
 
-      <!-- The Relations tab — the four groups the Details panel used to end on.
+      <!-- The Relations tab — the groups the Details panel used to end on.
            It is the implementation's own tab (`design/BLOCKS.md` §B09
            supplement): the groups are structural reads across the card tree,
            and a reader wants them without scrolling past the description. -->
@@ -2195,7 +2202,7 @@ async function submitComment() {
 
       <section class="td-section" data-dv-tab-block="relations">
         <h3 class="td-section-title" data-i18n="drawer.relations">{{ $t("drawer.relations") }}</h3>
-        <!-- TP-0075 ②③ — four explicit groups, one card row each (identifier +
+        <!-- TP-0075 ②③ — explicit groups, one card row each (identifier +
              title). Parent and Related read the card's own edges; Children is
              the card's whole recursive descendant tree, served by the relations
              route (`relations.descendants`), so a grandchild is a row without
@@ -2208,10 +2215,38 @@ async function submitComment() {
              carries `-value` (the identifier) and `-title`. -->
         <div class="td-rel" data-detail-relations>
           <!-- The area's own empty state: no parent, no descendant, no
-               dependency and no related edge. The Depends group still renders
+               dependency, no related edge and no audited card. The Depends group still renders
                below because it owns the add box — this span describes what the
                card has, not what the section draws. -->
           <span v-if="relationsEmpty" class="td-rel-empty" data-i18n="relations.none">{{ $t("relations.none") }}</span>
+
+          <!-- TP-0339 — what this review audits. A review card's own Relations
+               tab used to be blank: the audited card was named only on *that*
+               card's Acceptance tab. The row takes the Children group's card
+               shape (identifier + title + stage chip pinned right), so a review
+               reads the same way as an epic's subtasks. No group when the
+               marker resolves to nothing a person can read — the internal
+               `td_…` id never reaches this row. -->
+          <div v-if="reviewOfRow" class="td-rel-group" data-rel-group="review-of" data-detail-review-of>
+            <span class="td-rel-group-title" data-i18n="relations.reviews">{{ $t("relations.reviews") }}</span>
+            <ul class="td-dv-list">
+              <li class="td-dv-item">
+                <span class="td-dv-text td-dv-card-row">
+                  <span class="td-mono" data-detail-review-of-value>{{ reviewOfRow.identifier }}</span>
+                  <span class="td-dv-card-title" data-detail-review-of-title :title="reviewOfRow.title">{{ reviewOfRow.title }}</span>
+                  <span
+                    v-if="reviewOfRow.status"
+                    class="badge badge-sm td-chip td-chip-status ms-auto shrink-0"
+                    data-detail-review-of-status
+                    :data-status="reviewOfRow.status"
+                  >
+                    <span class="td-status-dot" aria-hidden="true"></span>
+                    <span data-detail-review-of-status-label>{{ $t(`status.${reviewOfRow.status}`) }}</span>
+                  </span>
+                </span>
+              </li>
+            </ul>
+          </div>
 
           <div v-if="parentRow" class="td-rel-group" data-rel-group="parent">
             <span class="td-rel-group-title" data-i18n="relations.parent">{{ $t("relations.parent") }}</span>

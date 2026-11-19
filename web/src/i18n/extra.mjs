@@ -195,6 +195,15 @@ export const EXTRA = {
     "drawer.children": "Children",
     "drawer.childrenEmpty": "No child cards",
     "relations.depends": "Depends on",
+    // TP-0339 — the epic card's progress line and the review card's target.
+    // `done` counts both `done` and `canceled` (the epic's closing vocabulary).
+    "epic.subtasks.one": "%s subtask",
+    "epic.subtasks.many": "%s subtasks",
+    "epic.done": "%s done",
+    "review.reviews": "Reviews %s",
+    "review.round": "Round %s",
+    // …and the drawer's fifth Relations group, which lists the audited card.
+    "relations.reviews": "Reviews",
     // The drawer's third author word. The prototype knows only `comment.agent`
     // and `comment.human`; the board's own writes carry the `system` kind, and
     // saying "human" for them is the lie this key exists to stop.
@@ -382,6 +391,14 @@ export const EXTRA = {
     "drawer.children": "子任务",
     "drawer.childrenEmpty": "暂无子任务",
     "relations.depends": "前置依赖",
+    // TP-0339 —— epic 卡的进度行与 review 卡的被审对象;done 含 done + canceled。
+    "epic.subtasks.one": "%s 个子任务",
+    "epic.subtasks.many": "%s 个子任务",
+    "epic.done": "%s 个已完成",
+    "review.reviews": "审核 %s",
+    "review.round": "第 %s 轮",
+    // ……以及抽屉 Relations 的第五组:被审卡片。
+    "relations.reviews": "审核对象",
     "comment.system": "系统",
     "drawer.report.round": "第 %s 轮",
     "drawer.reports.empty": "暂无报告。",

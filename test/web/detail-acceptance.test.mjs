@@ -30,7 +30,7 @@ import {
   deliverySummaryOf,
   PENDING_STATUS,
 } from "../../web/src/lib/acceptance.js";
-import { currentReviewRoundOf, reviewRoundsFor } from "../../web/src/lib/review.js";
+import { currentReviewRoundOf, reviewRoundsFor, reviewTargetOf } from "../../web/src/lib/review.js";
 import { EXTRA } from "../../web/src/i18n/extra.mjs";
 
 const report = (text, status, note = "") => ({ text, status, note });
@@ -240,6 +240,96 @@ describe("web/review — the Acceptance tab's review rounds", () => {
       assert.ok(EXTRA.en[key], `en is missing ${key}`);
       assert.ok(EXTRA.zh[key], `zh is missing ${key}`);
     }
+  });
+});
+
+describe("web/review — the card's and the drawer's review target (TP-0339)", () => {
+  const target = {
+    id: "td_1",
+    identifier: "TD-1",
+    title: "Draft the onboarding copy",
+    status: "backlog",
+  };
+  const review = {
+    id: "td_rev",
+    identifier: "TD-REV",
+    kind: "review",
+    status: "done",
+    review_of_id: "td_1",
+    review_of: "TD-1",
+    review_round: 1,
+  };
+
+  it("resolves the audited card from the reading, with its title, status and round", () => {
+    assert.deepEqual(reviewTargetOf(review, [review, target]), {
+      id: "td_1",
+      identifier: "TD-1",
+      title: "Draft the onboarding copy",
+      status: "backlog",
+      round: 1,
+    });
+  });
+
+  it("falls back to the review_of mirror when the audited card is off the page", () => {
+    // The identity is settled by `review_of_id`; only the row is missing. The
+    // mirror still names the card, so the line states the reference and says
+    // nothing it cannot prove.
+    assert.deepEqual(reviewTargetOf(review, [review]), {
+      id: "",
+      identifier: "TD-1",
+      title: "",
+      status: "",
+      round: 1,
+    });
+  });
+
+  it("resolves by the mirror alone for a legacy review row", () => {
+    const legacy = { id: "legacy", identifier: "PROJ-6", kind: "task", review_of: "TD-1", review_round: 2 };
+    assert.deepEqual(reviewTargetOf(legacy, [legacy, target]), {
+      id: "td_1",
+      identifier: "TD-1",
+      title: "Draft the onboarding copy",
+      status: "backlog",
+      round: 2,
+    });
+  });
+
+  it("has no target for a card that reviews nothing", () => {
+    assert.equal(reviewTargetOf({ id: "plain", identifier: "TD-2", status: "todo" }, [target]), null);
+    assert.equal(reviewTargetOf({ id: "plain", review_of_id: null, review_of: "" }, [target]), null);
+  });
+
+  it("never falls back to the internal id when neither marker resolves", () => {
+    // `review_of_id` alone, with no row behind it, is not a reference a person
+    // can read — and the internal `td_…` id must never reach the line.
+    const dangling = { id: "rev", identifier: "TD-R", review_of_id: "td_missing", review_of: null };
+    assert.equal(reviewTargetOf(dangling, [dangling]), null);
+  });
+
+  it("refuses a self-review rather than stating the card audits itself", () => {
+    const selfId = { id: "rev", identifier: "TD-R", review_of_id: "rev", review_round: 1 };
+    assert.equal(reviewTargetOf(selfId, [selfId]), null);
+    const selfRef = { id: "rev", identifier: "TD-R", review_of: "TD-R", review_round: 1 };
+    assert.equal(reviewTargetOf(selfRef, [selfRef]), null);
+  });
+
+  it("has a null round when the wire carries none, and tolerates no reading", () => {
+    const noRound = { id: "rev", identifier: "TD-R", review_of_id: "td_1" };
+    assert.deepEqual(reviewTargetOf(noRound, [target]), {
+      id: "td_1",
+      identifier: "TD-1",
+      title: "Draft the onboarding copy",
+      status: "backlog",
+      round: null,
+    });
+    assert.equal(reviewTargetOf(null, [target]), null);
+    assert.deepEqual(reviewTargetOf(review, undefined), {
+      id: "",
+      identifier: "TD-1",
+      title: "",
+      status: "",
+      round: 1,
+    });
   });
 });
 

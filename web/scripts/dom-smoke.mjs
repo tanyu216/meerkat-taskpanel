@@ -3158,6 +3158,36 @@ export async function run() {
     r14Check(dependsRefused.alertHidden === false, "a refused dependency did not open [data-detail-save-error]");
     r14Check(dependsRefused.toasts.length > 0, "a refused dependency produced no danger toast");
 
+    /* ---- TP-0339 — the epic card's subtask progress ------------------------ */
+    // TD-14's tree: TD-15 (todo) and TD-16 (in_progress) are direct children;
+    // TD-17 is a grandchild and must not be counted. So 2 subtasks · 0 done.
+    const epicSummary = await page.evaluate(() => {
+      const card = [...document.querySelectorAll("[data-card]")].find(
+        (el) => (el.querySelector("[data-card-identifier]")?.textContent ?? "").trim() === "TD-14",
+      );
+      const summary = card?.querySelector("[data-epic-summary]");
+      const meter = card?.querySelector("[data-epic-meter]");
+      return {
+        total: summary?.getAttribute("data-epic-total") ?? null,
+        done: summary?.getAttribute("data-epic-done") ?? null,
+        value: meter ? meter.value : null,
+        max: meter ? meter.max : null,
+        metrics: (summary?.querySelector("[data-epic-metrics]")?.textContent ?? "").trim(),
+        height: meter ? getComputedStyle(meter).height : null,
+      };
+    });
+    r14Check(epicSummary.total === "2", `the epic card counts ${JSON.stringify(epicSummary.total)} subtasks, expected 2`);
+    r14Check(epicSummary.done === "0", `the epic card counts ${JSON.stringify(epicSummary.done)} done, expected 0`);
+    r14Check(
+      epicSummary.value === 0 && epicSummary.max === 2,
+      `the epic meter reads ${JSON.stringify([epicSummary.value, epicSummary.max])}, expected [0, 2]`,
+    );
+    r14Check(
+      epicSummary.metrics.includes("2 subtasks") && epicSummary.metrics.includes("0 done"),
+      `the epic line reads ${JSON.stringify(epicSummary.metrics)}, expected "2 subtasks · 0 done"`,
+    );
+    r14Check(epicSummary.height === "4px", `the epic meter is ${JSON.stringify(epicSummary.height)} tall, expected 4px`);
+
     /* ---- TP-0075 ①② — the epic's badge and recursive Children group -------- */
     await page.evaluate(() => {
       const card = [...document.querySelectorAll("[data-card]")].find(
@@ -3311,9 +3341,20 @@ export async function run() {
     await page.evaluate(() => document.querySelector('[data-lang-option="zh"]')?.click());
     await page.waitForTimeout(150);
     const langAfterZh = await page.evaluate(() => document.documentElement.getAttribute("lang"));
+    // TP-0339 — the epic line is a computed over the language ref, so the same
+    // card re-words without a reload: the numbers stay, the words change.
+    const epicLineIn = () =>
+      page.evaluate(() => {
+        const card = [...document.querySelectorAll("[data-card]")].find(
+          (el) => (el.querySelector("[data-card-identifier]")?.textContent ?? "").trim() === "TD-14",
+        );
+        return (card?.querySelector("[data-epic-metrics]")?.textContent ?? "").trim();
+      });
+    const epicLineZh = await epicLineIn();
     await page.evaluate(() => document.querySelector('[data-lang-option="en"]')?.click());
     await page.waitForTimeout(150);
     const langAfterEn = await page.evaluate(() => document.documentElement.getAttribute("lang"));
+    const epicLineEn = await epicLineIn();
 
     // P1 — a card that stopped for a human opens where the question and the
     // comment box are. The composer sits above the newest-first list, and the
@@ -5127,9 +5168,10 @@ export async function run() {
       const epic = [...document.querySelectorAll("[data-card]")].find(
         (el) => el.getAttribute("data-identifier") === "TD-14",
       );
-      // B07 — the subtask meter. TD-15 is a direct child of the epic **and** a
-      // parent itself (TD-17 is its child), so the pair proves direct-children
-      // semantics: the epic counts two children, TD-15 counts one.
+      // B07 — the subtask meter. TD-15 is the epic's direct child **and** a
+      // parent itself (TD-17 is its child), so it proves direct-children
+      // semantics: the epic counts two children, TD-15 counts one. The epic
+      // itself draws the TP-0339 line instead, never this generic meter.
       const child15 = [...document.querySelectorAll("[data-card]")].find(
         (el) => el.getAttribute("data-identifier") === "TD-15",
       );
@@ -5197,21 +5239,15 @@ export async function run() {
     );
     // B07 — the subtask meter: a card with children states `done / total`, the
     // same ratio the evolution drawer states for criteria. It is excluded from
-    // the evolution container (which has its own round line) and from a
-    // childless card (which would be an empty promise).
+    // the evolution container (which has its own round line), from the epic
+    // (whose confirmed TP-0339 line owns the slot, with a different closing
+    // vocabulary — `done` + `canceled`; two bars would state two numbers) and
+    // from a childless card (which would be an empty promise).
     evoCheck(evoCard.progress.evolution === null, "an evolution card drew the subtask meter; its round line already owns that slot");
     evoCheck(evoCard.progress.task === null, "a childless task card drew a subtask meter");
     evoCheck(
-      evoCard.progress.epic?.done === "0" && evoCard.progress.epic?.total === "2",
-      `the epic's subtask ratio is ${JSON.stringify(evoCard.progress.epic)}; expected 0 / 2`,
-    );
-    evoCheck(
-      evoCard.progress.epic?.meter?.value === "0" && evoCard.progress.epic?.meter?.max === "2",
-      `the epic's subtask meter reads value/max ${JSON.stringify(evoCard.progress.epic?.meter)}`,
-    );
-    evoCheck(
-      /0 of 2 subtasks done|已完成 0 \/ 2 个子任务/.test(evoCard.progress.epic?.text ?? ""),
-      `the epic's subtask line reads ${JSON.stringify(evoCard.progress.epic?.text)}`,
+      evoCard.progress.epic === null,
+      "the epic card drew the generic subtask meter; its [data-epic-summary] line (TP-0339) owns that slot",
     );
     evoCheck(
       evoCard.progress.child?.done === "0" && evoCard.progress.child?.total === "1",
@@ -5875,6 +5911,9 @@ export async function run() {
       themeRun,
       langZh: langAfterZh === "zh",
       langEn: langAfterEn === "en",
+      // TP-0339 — the epic's progress line re-words with the language.
+      epicLineZh: epicLineZh === "2 个子任务 · 0 个已完成",
+      epicLineEn: epicLineEn === "2 subtasks · 0 done",
     };
 
     /* ---- R11 ①/② · R13 — the status filter, the roster press and the assignee
@@ -9030,6 +9069,36 @@ export async function run() {
         `the Kind trigger says ${JSON.stringify(reviewNarrowed.value)} / ${JSON.stringify(reviewNarrowed.text)}`,
       );
 
+      // TP-0339 — the review card names the card it audits. TD-REV audits
+      // TD-1, round 1, and the line states the reference, never the internal id.
+      const reviewLine = await page.evaluate(() => {
+        const card = document.querySelector('[data-card][data-identifier="TD-REV"]');
+        const summary = card?.querySelector("[data-review-summary]");
+        const html = summary?.innerHTML ?? "";
+        return {
+          of: summary?.getAttribute("data-review-of") ?? null,
+          round: summary?.getAttribute("data-review-round") ?? null,
+          metrics: (summary?.querySelector("[data-review-metrics]")?.textContent ?? "").trim(),
+          leaksInternalId: /td_[A-Za-z0-9_]+/.test(html),
+        };
+      });
+      acceptanceActCheck(
+        reviewLine.of === "TD-1",
+        `the review line names ${JSON.stringify(reviewLine.of)}, expected TD-1`,
+      );
+      acceptanceActCheck(
+        reviewLine.round === "1",
+        `the review line states round ${JSON.stringify(reviewLine.round)}, expected 1`,
+      );
+      acceptanceActCheck(
+        reviewLine.metrics.includes("Reviews TD-1") && reviewLine.metrics.includes("Round 1"),
+        `the review line reads ${JSON.stringify(reviewLine.metrics)}, expected "Reviews TD-1 · Round 1"`,
+      );
+      acceptanceActCheck(
+        reviewLine.leaksInternalId === false,
+        "the review line leaks an internal id",
+      );
+
       // The drawer speaks the same discriminant word as the board and the
       // list: a review card's badge reads Review, never Task.
       await page.evaluate(() => {
@@ -9054,6 +9123,40 @@ export async function run() {
       acceptanceActCheck(
         ["Review", "审核"].includes(reviewKind.label),
         `a review card's kind badge reads ${JSON.stringify(reviewKind.label)}, expected Review`,
+      );
+
+      // TP-0339 — the drawer's fifth Relations group lists the audited card:
+      // reference, title and stage chip. TD-REV has no other relation, so this
+      // is also the case that used to say "no relations".
+      await page.click('[data-detail-tab="relations"]');
+      await page.waitForTimeout(150);
+      const reviewOfGroup = await page.evaluate(() => ({
+        title: (document.querySelector('[data-rel-group="review-of"] .td-rel-group-title')?.textContent ?? "").trim(),
+        value: (document.querySelector("[data-detail-review-of-value]")?.textContent ?? "").trim(),
+        ofTitle: (document.querySelector("[data-detail-review-of-title]")?.textContent ?? "").trim(),
+        status: document.querySelector("[data-detail-review-of-status]")?.getAttribute("data-status") ?? null,
+        statusLabel: (document.querySelector("[data-detail-review-of-status-label]")?.textContent ?? "").trim(),
+        none: document.querySelector('[data-detail-relations] [data-i18n="relations.none"]') !== null,
+      }));
+      acceptanceActCheck(
+        ["Reviews", "审核对象"].includes(reviewOfGroup.title),
+        `the review-of group is titled ${JSON.stringify(reviewOfGroup.title)}, expected Reviews`,
+      );
+      acceptanceActCheck(
+        reviewOfGroup.value === "TD-1",
+        `the review-of row names ${JSON.stringify(reviewOfGroup.value)}, expected TD-1`,
+      );
+      acceptanceActCheck(
+        reviewOfGroup.ofTitle === "Draft the onboarding copy",
+        `the review-of row's title is ${JSON.stringify(reviewOfGroup.ofTitle)}, expected "Draft the onboarding copy"`,
+      );
+      acceptanceActCheck(
+        reviewOfGroup.status === "backlog" && reviewOfGroup.statusLabel.length > 0,
+        `the review-of row's chip is ${JSON.stringify([reviewOfGroup.status, reviewOfGroup.statusLabel])}, expected backlog + a status word`,
+      );
+      acceptanceActCheck(
+        reviewOfGroup.none === false,
+        "a card whose only relation is the audited card still shows relations.none",
       );
       await closeDrawer();
 
@@ -9551,7 +9654,9 @@ if (isEntryPoint) run().then(
       report.interactions.statusMenuFiltered &&
       report.interactions.themeCycleReturns &&
       report.interactions.langZh &&
-      report.interactions.langEn;
+      report.interactions.langEn &&
+      report.interactions.epicLineZh &&
+      report.interactions.epicLineEn;
     const ok =
       report.failures.length === 0 &&
       report.consoleErrors.length === 0 &&

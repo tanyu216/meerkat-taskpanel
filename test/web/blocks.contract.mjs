@@ -1405,9 +1405,18 @@ const BLOCKS = [
       // switch) and the card lists only facts the board read can prove.
       "[data-evo-summary]",
       "[data-evo-metrics]",
+      // TP-0339 — the epic's subtask progress and the review's audited card.
+      // Both exist only on their kind, so they are volatile hooks too; the
+      // numbers ride the summary's attributes so one writer re-words them.
+      "[data-epic-summary]",
+      "[data-epic-meter]",
+      "[data-epic-metrics]",
+      "[data-review-summary]",
+      "[data-review-metrics]",
       // B07 — a card's subtask meter. It exists only on a card with direct
       // children (and never on the evolution container, whose round line owns
-      // that slot), so it is volatile, not a resting hook.
+      // that slot, nor on an epic, whose TP-0339 line owns it), so it is
+      // volatile, not a resting hook.
       "[data-card-progress]",
       "[data-card-progress-text]",
       "[data-card-progress-meter]",
@@ -1740,6 +1749,14 @@ const BLOCKS = [
       "[data-detail-child-title]",
       "[data-detail-child-status]",
       "[data-detail-child-status-label]",
+      // TP-0339 — the fifth group: the card this review audits. Exists only on
+      // a review card whose marker resolves, and takes the Children group's row
+      // shape (identifier + title + stage chip).
+      "[data-detail-review-of]",
+      "[data-detail-review-of-value]",
+      "[data-detail-review-of-title]",
+      "[data-detail-review-of-status]",
+      "[data-detail-review-of-status-label]",
       // An evolution's children carry the round that planned them: the current
       // increment leads, earlier increments (found through `meta.evolution_of` +
       // `meta.plan_round`, never the detached parent edge) follow newest-first.

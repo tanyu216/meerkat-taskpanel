@@ -552,7 +552,7 @@ element with a zero maximum is a dividing error.
 |---|---|
 | Root | `article.td-card[data-card]`, `draggable="true"` on every task card (an evolution card is a container: never draggable, never claimable) |
 | Scalars | `data-kind` (`task \| epic \| evolution`; absent reads `task`, TP-0234) `data-identifier` `data-id` `data-status` `data-priority` `data-project` `data-assignee` (role handle) `data-assignee-kind` (`human\|agent`) `data-reporter` `data-labels` `data-version` `data-comments` `data-attachments` `data-relations-parent` `data-relations-blocks` `data-relations-related` `data-done` `data-canceled` |
-| Parts | `[data-card-stripe]` · `[data-card-identifier]` · `[data-card-title]` (a real `<button>`) · `[data-card-labels]` → `[data-label]` · `[data-card-priority]` · `[data-card-assignee]` (monogram avatar) · `[data-card-agent-badge]` (`data-agent-platform`) · `[data-card-agent-role]` · `[data-card-comment-count]` · `[data-card-attachment-count]` · **live session** `[data-card-live]` → `[data-card-live-dot]` + `[data-card-live-label]` (`Live`) · `[data-card-relations]` → `[data-relation-parent \| blocks \| related]` · `[data-card-menu]` · **kind** `[data-kind]` → `.td-kind-glyph` + `[data-i18n="kind.evolution"]` · **evolution progress** `[data-evo-summary]` (`data-evo-round` `data-evo-max-rounds` `data-evo-met` `data-evo-total` `data-evo-slice` `data-evo-increment`) → `[data-evo-meter]` (a `<progress>`) + `[data-evo-metrics]` · **subtask progress** `[data-card-progress]` (`data-done` `data-total`) → `[data-card-progress-text]` + `[data-card-progress-meter]` (a `<progress>`) |
+| Parts | `[data-card-stripe]` · `[data-card-identifier]` · `[data-card-title]` (a real `<button>`) · `[data-card-labels]` → `[data-label]` · `[data-card-priority]` · `[data-card-assignee]` (monogram avatar) · `[data-card-agent-badge]` (`data-agent-platform`) · `[data-card-agent-role]` · `[data-card-comment-count]` · `[data-card-attachment-count]` · **live session** `[data-card-live]` → `[data-card-live-dot]` + `[data-card-live-label]` (`Live`) · `[data-card-relations]` → `[data-relation-parent \| blocks \| related]` · `[data-card-menu]` · **kind** `[data-kind]` → `.td-kind-glyph` + `[data-i18n="kind.evolution"]` · **evolution progress** `[data-evo-summary]` (`data-evo-round` `data-evo-max-rounds` `data-evo-met` `data-evo-total` `data-evo-slice` `data-evo-increment`) → `[data-evo-meter]` (a `<progress>`) + `[data-evo-metrics]` · **subtask progress** `[data-card-progress]` (`data-done` `data-total`) → `[data-card-progress-text]` + `[data-card-progress-meter]` (a `<progress>`) · **epic progress** `[data-epic-summary]` (`data-epic-total` `data-epic-done`) → `[data-epic-meter]` (a `<progress>`) + `[data-epic-metrics]` · **review target** `[data-review-summary]` (`data-review-of` `data-review-round`) → `[data-review-metrics]` |
 | Identity slot | human card → monogram avatar visible, badge and role empty+hidden. Agent card → avatar hidden but still carrying the monogram, `[data-card-agent-badge]` **and** `[data-card-agent-role]` visible, so every card states both the platform and the role name. |
 | States | default · `:hover` · `:focus-within` · `aria-selected="true"` · `data-dragging="true"` · `data-done="true"` · `data-canceled="true"` · live-session badge present |
 
@@ -604,14 +604,28 @@ switch. Progress reads only existing authority (`delivery_round`, `slice_rounds`
 `max_rounds`, the increment's child count) — no epoch counter is invented.
 
 **B07 — a card with subtasks states its ratio.** Any card that is not the evolution
-container and has **direct** children draws `[data-card-progress]` in the evolution
-summary's slot: the `done / total` subtask line (`[data-card-progress-text]`, the
-implementation-only `card.subtasks` copy) above `[data-card-progress-meter]`, a
-`<progress>` sharing the evolution meter's declarations so the two bars cannot drift
-(`value = done`, `max = total`). The denominator is every direct child — a canceled
-subtask stays in it, so abandonment never reads as progress; a child that is a parent
-itself rolls its own meter up instead of counting twice. A card with no children draws
-nothing: the hook is volatile, never a resting element.
+container **and not an epic** and has **direct** children draws `[data-card-progress]`
+in the evolution summary's slot: the `done / total` subtask line
+(`[data-card-progress-text]`, the implementation-only `card.subtasks` copy) above
+`[data-card-progress-meter]`, a `<progress>` sharing the evolution meter's
+declarations so the two bars cannot drift (`value = done`, `max = total`). The
+denominator is every direct child — a canceled subtask stays in it, so abandonment
+never reads as progress; a child that is a parent itself rolls its own meter up
+instead of counting twice. A card with no children draws nothing: the hook is
+volatile, never a resting element.
+
+**B07 — the epic and the review state their own line (TP-0339).** The epic card's
+progress was confirmed against its own shape, not this generic meter: it draws
+`[data-epic-summary]` (`data-epic-total` `data-epic-done`) → `[data-epic-meter]`
+(a `<progress>`, `value = done`, `max = total || 1`) + `[data-epic-metrics]`, reading
+"`<total>` subtasks · `<done>` done" / "`<total>` 个子任务 · `<done>` 个已完成". Its
+closing vocabulary is `done` **or** `canceled` (the epic's rollup rule), so the
+generic `done`-only meter is not drawn on an epic — two bars must never state two
+numbers for one card. A review card draws `[data-review-summary]`
+(`data-review-of` `data-review-round`) → `[data-review-metrics]`, reading
+"Reviews `<ref>` · Round `<n>`" / "审核 `<ref>` · 第 `<n>` 轮"; it renders only when
+the audited card resolves (`review_of_id`, then the `review_of` mirror), and the
+internal `td_…` id never reaches it.
 
 ## B08 · List view
 
@@ -693,8 +707,8 @@ the distinction.
 | Head | `[data-detail-identifier]` (**R12**: the whole id, carrying `.td-id-full`) · `[data-detail-title]` · `[data-detail-status-chip]` → `[data-detail-status-chip-label]` · **live** `[data-detail-live]` (the card's `live_session`, ahead of every other badge) → `[data-detail-live-dot]` + `[data-detail-live-label]` (`Live`) · **kind** `[data-detail-kind]` (`data-kind="task\|epic\|review\|evolution"`, TP-0234; every kind draws its word, `task` included) → `[data-detail-kind-label]` · `[data-detail-close]`. Since TP-0075 the tab strip also lives here, directly under the title (see the supplement below) |
 | Save state (R10) | `[data-detail-save][data-save-state="idle \| saving \| saved \| error"]` (attribute carrier, `hidden`, no copy of its own) · `[data-detail-save-error][role="alert"]` (its only visible half) |
 | Properties | `[data-detail-props]` → status `[data-detail-status]` / `[data-detail-status-label]` · priority `[data-detail-priority]` / `[data-detail-priority-label]` · assignee `[data-detail-assignee]` / `[data-detail-assignee-avatar]` / `[data-detail-assignee-label]` (**an input while the card is `backlog`/`todo`, else a disabled box**, see B22 and the round-2 supplement) / `[data-detail-assignee-platform]` (platform badge, hidden for the human owner) · **reporter** `[data-detail-reporter]` / `[data-detail-reporter-avatar]` / `[data-detail-reporter-label]` (**read-only name + avatar since TP-0075 round 2** — see the supplement) · project `[data-detail-project]` / `[data-detail-project-label]` · **acceptance** `[data-detail-acceptance-mode]` (`data-acceptance-mode="off\|auto\|human"`, read-only — 0038: the card's acceptance mode, set at creation and changed only through the audited `--acceptance-mode` override) · **labels** `[data-detail-labels]` (editable label combo — see B25). The internal id (`[data-detail-id]` / `[data-detail-id-copy]`) and `[data-detail-version]` rows were **removed** by TP-0075; the head's human identifier is the identity |
-| Tabs | `[data-detail-tabs][role="tablist"]` → `[data-detail-tab]` ×7 (`details` · `relations` · `activity` · `reports` · `acceptance` · `leftovers` · `sessions`) → `[data-detail-panel]` ×7. **Since TP-0075 the strip sits inside `.td-drawer-head`, directly under `[data-detail-title]`** (`design/BLOCKS.md` §B09 supplement). Details holds Properties / Description / Attachments; **Relations (implementation-only, see the supplement) holds Parent / Children / Depends on / Related**; Activity holds Comments + Activity; Sessions holds the Agent-session trail; Reports / Acceptance / Leftovers read `task_reports`. `sessions` is hidden when the card has no session rows; the other six are always present |
-| Body | `[data-detail-description]` (rendered GFM) · `[data-detail-relations]` → four `[data-rel-group]` containers (`parent` · `children` · `depends` · `related`; TP-0075), each card row carrying `-value` (identifier) / `-title`; the Children group of an **evolution** additionally wraps its rows in `[data-detail-child-round][data-round]` with `[data-detail-child-round-label]` (current increment first, earlier rounds newest-first); the Related group keeps `[data-relation-link]` · `[data-detail-agent-session]` → `[data-detail-agent-session-body]` → `[data-agent-session]` (**inside the Sessions panel**) · `[data-detail-attachments]` · `[data-detail-comments]` · `[data-comment-form]` → `[data-comment-input]`, `[data-comment-submit]` · `[data-detail-activity]` · **evolution** `[data-detail-evolution]` → `[data-detail-evolution-body]` (TP-0234; hidden for every card without an evolution slot; the earlier increments live in Relations, see the deviation below) · **subtask progress** `[data-detail-progress]` → `[data-progress-text]` + `[data-progress-meter]` (a non-evolution card with direct children) |
+| Tabs | `[data-detail-tabs][role="tablist"]` → `[data-detail-tab]` ×7 (`details` · `relations` · `activity` · `reports` · `acceptance` · `leftovers` · `sessions`) → `[data-detail-panel]` ×7. **Since TP-0075 the strip sits inside `.td-drawer-head`, directly under `[data-detail-title]`** (`design/BLOCKS.md` §B09 supplement). Details holds Properties / Description / Attachments; **Relations (implementation-only, see the supplement) holds Reviews / Parent / Children / Depends on / Related**; Activity holds Comments + Activity; Sessions holds the Agent-session trail; Reports / Acceptance / Leftovers read `task_reports`. `sessions` is hidden when the card has no session rows; the other six are always present |
+| Body | `[data-detail-description]` (rendered GFM) · `[data-detail-relations]` → five `[data-rel-group]` containers (`review-of` · `parent` · `children` · `depends` · `related`; TP-0075, the review's audited card TP-0339), each card row carrying `-value` (identifier) / `-title`; the Children group of an **evolution** additionally wraps its rows in `[data-detail-child-round][data-round]` with `[data-detail-child-round-label]` (current increment first, earlier rounds newest-first); the Related group keeps `[data-relation-link]` · `[data-detail-agent-session]` → `[data-detail-agent-session-body]` → `[data-agent-session]` (**inside the Sessions panel**) · `[data-detail-attachments]` · `[data-detail-comments]` · `[data-comment-form]` → `[data-comment-input]`, `[data-comment-submit]` · `[data-detail-activity]` · **evolution** `[data-detail-evolution]` → `[data-detail-evolution-body]` (TP-0234; hidden for every card without an evolution slot; the earlier increments live in Relations, see the deviation below) · **subtask progress** `[data-detail-progress]` → `[data-progress-text]` + `[data-progress-meter]` (a non-evolution card with direct children) |
 | Source | `template[data-detail-for="TD-…"]` holds one `[data-slot="description \| relations \| agent-session \| attachments \| comments \| activity \| evolution"]` per card, wrapped by `[data-detail-templates]` |
 
 **TP-0234 — the evolution brief is a Details section, not a seventh tab.** An
@@ -783,7 +797,8 @@ badge is absent from the document rather than hidden.
    the default word makes an ordinary card read as if its kind were unknown.
    This reverses TP-0234's hidden-task rule; the prototype baseline keeps it
    hidden and is not rewritten.
-2. **Relations is four groups.** `[data-detail-relations]` now holds
+2. **Relations is five groups.** `[data-detail-relations]` now holds
+   `[data-rel-group="review-of"]` (a review card's audited card, TP-0339),
    `[data-rel-group="parent"]`, `"children"`, `"depends"`, `"related"`. Parent
    and Related read the card's edges; **Children is the whole recursive
    descendant list** served by `GET /api/v1/tasks/:ref/relations` →
@@ -825,8 +840,8 @@ badge is absent from the document rather than hidden.
    (`padding-bottom: 0`, the head's own border is the divider); the loading
    skeleton head mirrors the seven pills, so the card's arrival does not move
    them. The strip no longer draws its own hairline or margin.
-7. **Relations is its own tab.** The four groups (Parent / Children / Depends
-   on / Related) moved out of Details into
+7. **Relations is its own tab.** The groups (Reviews (TP-0339) / Parent /
+   Children / Depends on / Related) moved out of Details into
    `[data-detail-panel="relations"]`, directly after Details — the order is
    `details` · `relations` · `activity` · `reports` · `acceptance` ·
    `leftovers` · `sessions`. The groups are structural reads across the card
@@ -926,7 +941,9 @@ prototype does not carry this mechanism.
 
 **R14 — the relations area names its kinds.** `[data-detail-relations]` groups its
 rows by kind, each group led by that kind's own name. R14's three kinds were
-`parent` | `blocks` | `related`; **TP-0075** renders the same facts as four groups:
+`parent` | `blocks` | `related`; **TP-0075** renders the same facts as explicit groups,
+and **TP-0339** adds the review's audited card as a fifth:
+`review-of` (`relations.reviews` — `Reviews` / `审核对象`),
 `parent` (`relations.parent` — `Parent` / `父任务`), `children` (the card's
 recursive descendants, whatever its kind, `drawer.children` — `Children` /
 `子任务`; an evolution's list adds one dimension — the round that planned each
@@ -937,7 +954,8 @@ card, current increment first, earlier increments newest-first, each round led b
 the same edges B07's counters carry
 (`data-relations-parent` | `data-relations-blocks` | `data-relations-related`), so
 a card and the drawer it opens spell a kind identically; an area holding no
-relation at all reads `relations.none` (`No relations` / `暂无关联`).
+relation at all reads `relations.none` (`No relations` / `暂无关联`) — a review
+card whose only row is its audited card is not empty.
 实测：`index.html` 里 `relations.parent` 有 4 座、`relations.blocks`
 6 座，`relations.related` **0 座** —— 三处 `Related`（`[data-slot="relations"]` ×3：4793 /
 4885 / 5253）仍是内联、无 `data-i18n` 的旧标记，本节先把第三个名字定在目录里，座位留给

@@ -15,8 +15,10 @@
 import { computed } from "vue";
 
 import { subtaskProgressOf } from "../../lib/card-progress.js";
+import { epicProgressOf } from "../../lib/epic.js";
 import { cardKind, evolutionProgressOf } from "../../lib/evolution.js";
 import { identifierText } from "../../lib/identifier.js";
+import { reviewTargetOf } from "../../lib/review.js";
 import { t, unit } from "../../i18n/index.js";
 import {
   allowedTargets,
@@ -58,6 +60,7 @@ const awaiting = computed(() => isAwaiting(props.task));
  */
 const kind = computed(() => cardKind(props.task));
 const isEvolutionCard = computed(() => kind.value === "evolution");
+const isEpicCard = computed(() => kind.value === "epic");
 /**
  * The card's **direct** children in the loaded reading. Every kind is read the
  * same way: an evolution counts its current increment from here, and any other
@@ -70,9 +73,17 @@ const progress = computed(() => evolutionProgressOf(props.task, { children: chil
  * The subtask meter. An evolution card keeps its own round/criteria line (it is
  * a container, not a parent task), so the meter belongs to every *other* card
  * that has children; the ratio is `done / all children` (`lib/card-progress.js`).
+ *
+ * **The epic is the other exception (TP-0339 merged from its lane).** The epic
+ * card states its own confirmed line — `N subtasks · M done` with `done` +
+ * `canceled` as the closing vocabulary — in `[data-epic-summary]`. This generic
+ * meter counts `done` only, so drawing both would put two bars with different
+ * numbers on one card. The epic keeps its line; this meter skips it.
  */
 const subtaskProgress = computed(() => subtaskProgressOf(children.value));
-const hasSubtaskProgress = computed(() => !isEvolutionCard.value && subtaskProgress.value.total > 0);
+const hasSubtaskProgress = computed(
+  () => !isEvolutionCard.value && !isEpicCard.value && subtaskProgress.value.total > 0,
+);
 /**
  * The card's progress line: the three facts the list read can prove without a
  * per-card report request — the round in force, the checkpoint cadence and the
@@ -88,6 +99,41 @@ const metrics = computed(() => {
     t("evo.everyRounds", unit(value.sliceRounds, "evo.rounds.one", "evo.rounds.many")),
     unit(value.increment, "evo.cards.one", "evo.cards.many"),
   ].join(" · ");
+});
+
+/**
+ * TP-0339 — the epic's subtask progress. Derived from the loaded reading by the
+ * same rule the evolution card uses for its increment: the list read already
+ * carries `parent_id`, so the count is a filter and never a request. The
+ * one-page bound (a terminal child off the load is not counted) is the same
+ * one the increment carries and is stated in `lib/epic.js`.
+ */
+const epicProgress = computed(() =>
+  isEpicCard.value ? epicProgressOf(props.task, board.tasks) : { total: 0, done: 0 },
+);
+const epicMetrics = computed(() =>
+  [
+    unit(epicProgress.value.total, "epic.subtasks.one", "epic.subtasks.many"),
+    t("epic.done", epicProgress.value.done),
+  ].join(" · "),
+);
+
+/**
+ * TP-0339 — what this review audits. Rendered whenever the marker resolves, not
+ * only for `kind === "review"`: an unresolvable legacy mirror stays a `task`
+ * row and still shows its reference. A card that reviews nothing (or whose
+ * marker resolves to nothing a person can read) gets no line.
+ */
+const reviewTarget = computed(() => reviewTargetOf(props.task, board.tasks));
+const reviewMetrics = computed(() => {
+  const value = reviewTarget.value;
+  if (value === null) return "";
+  return [
+    t("review.reviews", value.identifier),
+    value.round === null ? null : t("review.round", value.round),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 });
 
 const assigneeName = computed(() => props.task.assignee?.display_name ?? "");
@@ -234,10 +280,51 @@ function onMenu(event) {
       </div>
     </div>
 
+    <!-- TP-0339 — an epic's subtask progress. Two facts the loaded reading can
+         prove: how many direct children it has and how many are finished
+         (`done` + `canceled`, the epic's closing vocabulary). The meter is the
+         finished share; `max` never reaches 0, so an empty epic reads as an
+         empty track rather than a full bar. The generic `[data-card-progress]`
+         meter below skips epics, so this line is the card's only progress bar. -->
+    <div
+      v-if="isEpicCard"
+      class="td-card-progress"
+      data-epic-summary
+      :data-epic-total="epicProgress.total"
+      :data-epic-done="epicProgress.done"
+    >
+      <div class="td-card-progress-line">
+        <progress
+          class="td-card-meter"
+          data-epic-meter
+          aria-hidden="true"
+          :value="epicProgress.done"
+          :max="epicProgress.total || 1"
+        ></progress>
+        <span class="td-card-progress-metrics" data-epic-metrics>{{ epicMetrics }}</span>
+      </div>
+    </div>
+
+    <!-- TP-0339 — what a review audits. The reference rides the summary's
+         attributes and the words ride one line, so a language switch re-words
+         the line without re-reading anything. No line when the marker resolves
+         to nothing a person can read. -->
+    <div
+      v-if="reviewTarget"
+      class="td-card-progress"
+      data-review-summary
+      :data-review-of="reviewTarget.identifier"
+      :data-review-round="reviewTarget.round ?? ''"
+      :title="reviewTarget.title || undefined"
+    >
+      <span class="td-card-progress-metrics" data-review-metrics>{{ reviewMetrics }}</span>
+    </div>
+
     <!-- B07 — a card with subtasks states how far they got, in the evolution
          drawer's own shape: a `done / total` line above the same thin meter.
          Direct children only (a child with children draws its own meter); an
-         evolution container keeps its round/criteria line instead. -->
+         evolution container keeps its round/criteria line instead, and an epic
+         keeps its own confirmed TP-0339 line, so neither draws this one. -->
     <div
       v-if="hasSubtaskProgress"
       class="td-progress"
