@@ -50,7 +50,8 @@ project gets one only by choosing it. Show this skill's `assets/epic-graphs.md` 
 template with `dev-verify` and `requirement` — and ask which graphs to keep or change. **Write
 only on an explicit yes**; the file is absent by default. A re-run reports `written` /
 `unchanged` / `conflict`, and never creates the default silently. The `meerkat` skill's
-`references/scenarios/epic.md` reads this file at creation time; `coding-init` only installs it.
+`references/scenarios/create.md` and `references/lifecycle/epic-splitting.md` read this file at
+creation time; `coding-init` only installs it.
 
 ### `docs/agents/review-scenarios/<type>.md` (optional)
 
