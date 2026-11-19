@@ -1081,12 +1081,20 @@ export function readPeerLastOk(path) {
  * `log(line)` — and its `supervisor: ` prefix, which the loop's own tests read.
  * A failure site may mark its line with a second argument
  * (`log(line, { level: "warn" })`); an injected plain function ignores it.
+ * **Every field the caller names rides into the record** as a logfmt field —
+ * `{ event: "skill_opener", outcome: "ok", duration_ms: 42 }` is parsed, not
+ * folded into `msg` — so an existing event's call-site fields
+ * (`reattach_timeout.cards`, `pool_killed.{phase,age_ms}`,
+ * `crash_loop.{boot_failures,delay_ms,started_at,health_path}`) are on the line
+ * without an extra registry. `level` and `event` are the only keys the logger
+ * interprets: `level` defaults to `info`, and `event` is emitted only when it is
+ * a non-empty name. `message` always wins over a caller-supplied `message`.
  *
  * Logging must never take the loop down: a failed write is swallowed by the
  * sinks, and the file is rotated rather than growing without bound.
  *
  * @param {{log: string, dryRun?: boolean, logLevel?: string, actorKind?: string}} opts
- * @returns {((line: string, meta?: {level?: string}) => void) & {close: () => void}}
+ * @returns {((line: string, meta?: {level?: string, event?: string, [field: string]: unknown}) => void) & {close: () => void}}
  */
 export function createLogger(opts) {
   const level = opts.logLevel ?? levelFromEnv(process.env).level;
