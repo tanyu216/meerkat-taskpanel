@@ -122,7 +122,7 @@ describe("log — the callable contract", () => {
     assert.equal(levelOf(lines[0]), "error");
   });
 
-  it("catalogues the nine operational events and never as activities", () => {
+  it("catalogues the eleven operational events and never as activities", () => {
     // The self-heal/observability vocabulary: each name is a log record with a
     // level, and none is board state — the activity trail is business facts.
     const operational = {
@@ -135,6 +135,8 @@ describe("log — the callable contract", () => {
       crash_loop: "error",
       event_loop_blocked: "error",
       board_unresponsive: "error",
+      pool_heartbeat_failed: "error",
+      health_probe_failed: "error",
     };
     for (const [name, level] of Object.entries(operational)) {
       assert.equal(EVENT_LEVELS[name], level, `${name} is catalogued at ${level}`);

@@ -106,6 +106,12 @@ export const EVENT_LEVELS = Object.freeze({
   // A worker turn could not be started at all — one error per failed spawn,
   // never a silent retry.
   turn_spawn_failed: "error",
+  // The pool's state write failed inside its heartbeat timer: one record, and
+  // the pool's other clocks keep running.
+  pool_heartbeat_failed: "error",
+  // The health probe's own timer threw before it could measure: one record, and
+  // the next probe tick still runs.
+  health_probe_failed: "error",
   // The board's own event loop was blocked past the probe threshold. It cannot
   // heal itself while blocked; the record is written when it frees up.
   event_loop_blocked: "error",
