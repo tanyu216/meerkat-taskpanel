@@ -37,6 +37,10 @@ person will judge on the result rather than on one card's diff, is an evolution,
   `--criterion …` entries (kept exactly as stated — they are frozen text);
 - a criterion the report only implies is **derived**: propose it in a `confirm_request`
   comment, and the frozen list carries only what the person stated;
+- the aim read against those criteria: each property the aim promises names the criterion that
+  measures it, and a property the list leaves unmeasured becomes a proposed criterion in the
+  `confirm_request`, in the person's words and with its evaluation method — the person confirms
+  it with the rest of the freeze;
 - `--meta intake_request=<id>` and `--idem "intake|<id>|0"`;
 - no acceptance mode of your own: the standard create rule resolves it.
 

@@ -83,6 +83,23 @@ nothing.
 An aim change, a criterion change, a raised cap and the move to done belong to the person:
 escalate those. When the aim needs to change, or the round is at the cap, escalate.
 
+## Look past the criteria at a checkpoint
+
+The review judges the frozen criteria; a checkpoint is the one moment the iteration reads the
+aim against them. Before recording `continue`, build a bounded divergence from the aim, the
+frozen criteria, the round digests and the plans already tried:
+
+- at most five candidates, each one property the aim names that the criteria leave unmeasured,
+  or one evidenced risk the increment leaves open;
+- each candidate carries its evidence — a review observation, a digest, a plan diff, a
+  production signal — and the evaluation method a criterion would use;
+- each candidate ends with one disposition in the decision comment: **created** in the next
+  increment, **declined** with the reason, or **escalated** — a criterion, the aim or the cap is
+  the person's (E2), through `escalation.md`.
+
+A candidate that repeats an earlier plan's content is declined, and a checkpoint with nothing
+new says so in one line and continues.
+
 ## Boundaries
 
 The person owns the goal and the hard cap; the director owns the iteration inside them. A plan
