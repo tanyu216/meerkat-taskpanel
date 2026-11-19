@@ -34,9 +34,9 @@ the installer scripts may cite a design page as provenance, but nothing read at 
 this tree. The reverse is never allowed: an installed skill that cites `docs/scheduling.md`,
 `docs/lifecycle.md` or another repository-only page dangles after installation
 (`test/skill/installability.test.mjs`), even in a comment. The whole of `docs/maintenance/` is
-repository-only, as are `docs/ops/install.md`, `docs/ops/observability.md` and
-`docs/ops/publishing.md`; a target project may supply a file at the same path, but this
-repository's copy is not its documentation. `docs/agents/` is the home of a project's own board
+repository-only, as are `docs/ops/crash-contract.md`, `docs/ops/install.md`,
+`docs/ops/observability.md` and `docs/ops/publishing.md`; a target project may supply a file at
+the same path, but this repository's copy is not its documentation. `docs/agents/` is the home of a project's own board
 rules (`issue-tracker.md`, the historical `issue-tracer.md`, `triage-labels.md`, `domain.md`,
 `create-card.md`, the optional `decision-policy.md`, and the `review-scenarios/` directory of
 reviewer refinements); those are project

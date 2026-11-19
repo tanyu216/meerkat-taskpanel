@@ -23,7 +23,7 @@ still runs; the recovery rows prove the recovery itself.
 | Fault class | Caught at | Record | Proof |
 | --- | --- | --- | --- |
 | A request handler throws, or an unmapped failure reaches the request boundary | the server's one request exit (`src/server/index.mjs`) | `request_failed` at `error`, with `method`, `path`, `status`, `request_id`; the client gets a 5xx envelope | `test/server/logging.test.mjs` (A1), `test/server/error-envelope.test.mjs` (A2, A4, A5) |
-| The caller is at fault (a 4xx `DomainError`, a malformed body, an oversized body, a refused command) | the command and request boundaries | `command_failed` at `warn` for a 4xx; a body that is not JSON is refused without a server-side failure record | `test/server/error-envelope.test.mjs` (A4), `test/foundation/log.test.mjs` |
+| The caller is at fault (a 4xx `DomainError`, a malformed body, an oversized body, a refused command) | the command and request boundaries | `command_failed` at `warn` for a 4xx; a body that is not JSON is refused without a server-side failure record | `test/server/error-envelope.test.mjs` (A4: the malformed body records no failure), `test/core/commands/commands-logging.test.mjs` ("records a 4xx refusal as warn, keeping its code and rethrowing it") |
 | A connection dies mid-request, so the body reader's promise rejects | the request boundary | `request_failed` at `error`, one record; the socket is already gone | `test/server/error-envelope.test.mjs` (A2) |
 | An SSE stream's poll or write fails | `openEventStream`'s session, through its `onError` callback | `sse_stream_failed` at `error`; the response is ended and no timer throws | `test/server/sse-stream.test.mjs` |
 | A background timer callback throws: label GC, container sweep, dead-session reaper | the timer wrapper (`startLabelGc`, `startContainerSweep`, `startSessionReaper`) | `label_gc_failed`, `container_sweep_failed`, `session_reaper_failed` at `error`; the interval stays armed and the next tick is a real one | `test/server/main.test.mjs` (A3, the failed-sweep and failed-reaper cases) |
@@ -145,6 +145,7 @@ Layer 1:
 ```bash
 node --test test/server/logging.test.mjs test/server/error-envelope.test.mjs \
   test/server/sse-stream.test.mjs test/server/main.test.mjs
+node --test test/core/commands/commands-logging.test.mjs   # the 4xx warn, 5xx error levels
 node --test test/orchestrator/loop-entries.test.mjs
 node --test test/concurrency/writer-guard.test.mjs   # the stale-lock takeover
 ```
