@@ -308,6 +308,11 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
     const dir = tempDir();
     const { projectDir, path } = repository();
     seedRecord(dir, { projectDir, path });
+    // An untracked file blocks only when the incoming delta writes it (TP-0295):
+    // the lane commits the very path the shared checkout keeps uncommitted.
+    writeFileSync(join(path, "notes.txt"), "lane\n");
+    git(path, "add", "notes.txt");
+    git(path, "commit", "-m", "lane: notes");
     writeFileSync(join(projectDir, "notes.txt"), "uncommitted\n");
 
     await run(dir, "worktree");
@@ -324,6 +329,9 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
     assert.equal(commentWrites(dir, "PROJ-0001", "change").length, 1, "a retry stays silent");
 
     // New paths are new information: one more comment that names them.
+    writeFileSync(join(path, "more.txt"), "lane\n");
+    git(path, "add", "more.txt");
+    git(path, "commit", "-m", "lane: more");
     writeFileSync(join(projectDir, "more.txt"), "also uncommitted\n");
     await run(dir, "worktree");
     const changed = commentWrites(dir, "PROJ-0001", "change");
