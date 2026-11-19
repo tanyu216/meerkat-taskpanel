@@ -418,7 +418,11 @@ svg[data-token-icon][hidden] { display: none; }
   display: grid;
   gap: 4px;
 }
-.td-evo-meter {
+/* TP-0339 — the epic card's progress line and the review card's target line
+   share the evolution card's shape; the meter rules are shared rather than
+   copied, so all three progress bars keep one height and one colour pair. */
+.td-evo-meter,
+.td-card-meter {
   width: 100%;
   height: 4px;
   border: 0;
@@ -426,22 +430,33 @@ svg[data-token-icon][hidden] { display: none; }
   background-color: var(--brand-active);
   appearance: none;
 }
-.td-evo-meter::-webkit-progress-bar {
+.td-evo-meter::-webkit-progress-bar,
+.td-card-meter::-webkit-progress-bar {
   border-radius: var(--radius-full);
   background-color: var(--brand-active);
 }
-.td-evo-meter::-webkit-progress-value {
+.td-evo-meter::-webkit-progress-value,
+.td-card-meter::-webkit-progress-value {
   border-radius: var(--radius-full);
   background-color: var(--brand-accent);
 }
-.td-evo-meter::-moz-progress-bar {
+.td-evo-meter::-moz-progress-bar,
+.td-card-meter::-moz-progress-bar {
   border-radius: var(--radius-full);
   background-color: var(--brand-accent);
 }
-.td-evo-metrics {
+.td-evo-metrics,
+.td-card-progress-metrics {
   font-size: 11px;
   line-height: 1.35;
   color: var(--brand-text-3);
+}
+.td-card-progress {
+  margin-top: 6px;
+}
+.td-card-progress-line {
+  display: grid;
+  gap: 4px;
 }
 .td-evo-block {
   margin-top: 12px;

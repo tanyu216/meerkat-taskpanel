@@ -1405,6 +1405,14 @@ const BLOCKS = [
       // switch) and the card lists only facts the board read can prove.
       "[data-evo-summary]",
       "[data-evo-metrics]",
+      // TP-0339 — the epic's subtask progress and the review's audited card.
+      // Both exist only on their kind, so they are volatile hooks too; the
+      // numbers ride the summary's attributes so one writer re-words them.
+      "[data-epic-summary]",
+      "[data-epic-meter]",
+      "[data-epic-metrics]",
+      "[data-review-summary]",
+      "[data-review-metrics]",
     ],
     rules: [
       { kind: "identical-hookset", selector: "[data-card]", when: "board view" },
@@ -1734,6 +1742,14 @@ const BLOCKS = [
       "[data-detail-child-title]",
       "[data-detail-child-status]",
       "[data-detail-child-status-label]",
+      // TP-0339 — the fifth group: the card this review audits. Exists only on
+      // a review card whose marker resolves, and takes the Children group's row
+      // shape (identifier + title + stage chip).
+      "[data-detail-review-of]",
+      "[data-detail-review-of-value]",
+      "[data-detail-review-of-title]",
+      "[data-detail-review-of-status]",
+      "[data-detail-review-of-status-label]",
       // M2 · data-driven rows. They exist only while a task is open, so they are
       // asserted in the driven pass (`when: "drawer open"`) below.
       "[data-attachment-row]",

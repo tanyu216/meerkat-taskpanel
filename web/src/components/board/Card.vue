@@ -14,8 +14,10 @@
  */
 import { computed } from "vue";
 
+import { epicProgressOf } from "../../lib/epic.js";
 import { cardKind, evolutionProgressOf } from "../../lib/evolution.js";
 import { identifierText } from "../../lib/identifier.js";
+import { reviewTargetOf } from "../../lib/review.js";
 import { t, unit } from "../../i18n/index.js";
 import {
   allowedTargets,
@@ -57,6 +59,7 @@ const awaiting = computed(() => isAwaiting(props.task));
  */
 const kind = computed(() => cardKind(props.task));
 const isEvolutionCard = computed(() => kind.value === "evolution");
+const isEpicCard = computed(() => kind.value === "epic");
 const children = computed(() =>
   isEvolutionCard.value ? board.tasks.filter((item) => item.parent_id === props.task.id) : [],
 );
@@ -76,6 +79,41 @@ const metrics = computed(() => {
     t("evo.everyRounds", unit(value.sliceRounds, "evo.rounds.one", "evo.rounds.many")),
     unit(value.increment, "evo.cards.one", "evo.cards.many"),
   ].join(" · ");
+});
+
+/**
+ * TP-0339 — the epic's subtask progress. Derived from the loaded reading by the
+ * same rule the evolution card uses for its increment: the list read already
+ * carries `parent_id`, so the count is a filter and never a request. The
+ * one-page bound (a terminal child off the load is not counted) is the same
+ * one the increment carries and is stated in `lib/epic.js`.
+ */
+const epicProgress = computed(() =>
+  isEpicCard.value ? epicProgressOf(props.task, board.tasks) : { total: 0, done: 0 },
+);
+const epicMetrics = computed(() =>
+  [
+    unit(epicProgress.value.total, "epic.subtasks.one", "epic.subtasks.many"),
+    t("epic.done", epicProgress.value.done),
+  ].join(" · "),
+);
+
+/**
+ * TP-0339 — what this review audits. Rendered whenever the marker resolves, not
+ * only for `kind === "review"`: an unresolvable legacy mirror stays a `task`
+ * row and still shows its reference. A card that reviews nothing (or whose
+ * marker resolves to nothing a person can read) gets no line.
+ */
+const reviewTarget = computed(() => reviewTargetOf(props.task, board.tasks));
+const reviewMetrics = computed(() => {
+  const value = reviewTarget.value;
+  if (value === null) return "";
+  return [
+    t("review.reviews", value.identifier),
+    value.round === null ? null : t("review.round", value.round),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 });
 
 const assigneeName = computed(() => props.task.assignee?.display_name ?? "");
@@ -220,6 +258,45 @@ function onMenu(event) {
       <div class="td-evo-line">
         <span class="td-evo-metrics" data-evo-metrics>{{ metrics }}</span>
       </div>
+    </div>
+
+    <!-- TP-0339 — an epic's subtask progress. Two facts the loaded reading can
+         prove: how many direct children it has and how many are finished
+         (`done` + `canceled`, the epic's closing vocabulary). The meter is the
+         finished share; `max` never reaches 0, so an empty epic reads as an
+         empty track rather than a full bar. -->
+    <div
+      v-if="isEpicCard"
+      class="td-card-progress"
+      data-epic-summary
+      :data-epic-total="epicProgress.total"
+      :data-epic-done="epicProgress.done"
+    >
+      <div class="td-card-progress-line">
+        <progress
+          class="td-card-meter"
+          data-epic-meter
+          aria-hidden="true"
+          :value="epicProgress.done"
+          :max="epicProgress.total || 1"
+        ></progress>
+        <span class="td-card-progress-metrics" data-epic-metrics>{{ epicMetrics }}</span>
+      </div>
+    </div>
+
+    <!-- TP-0339 — what a review audits. The reference rides the summary's
+         attributes and the words ride one line, so a language switch re-words
+         the line without re-reading anything. No line when the marker resolves
+         to nothing a person can read. -->
+    <div
+      v-if="reviewTarget"
+      class="td-card-progress"
+      data-review-summary
+      :data-review-of="reviewTarget.identifier"
+      :data-review-round="reviewTarget.round ?? ''"
+      :title="reviewTarget.title || undefined"
+    >
+      <span class="td-card-progress-metrics" data-review-metrics>{{ reviewMetrics }}</span>
     </div>
 
     <div class="td-card-labels" data-card-labels>

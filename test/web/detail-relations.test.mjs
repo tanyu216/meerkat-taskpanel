@@ -131,6 +131,15 @@ describe("web/detail-relations — the area's empty predicate", () => {
     assert.equal(relationsEmptyOf({ ...empty, related: [{ id: "x" }] }), false);
     assert.equal(relationsEmptyOf(), true, "a missing argument reads as no relations");
   });
+
+  it("counts the review target as a fifth thing the card has (TP-0339)", () => {
+    // A review card with no parent/child/dependency/related edge is not
+    // relation-less: it names the card it audits, and saying "no relations"
+    // beside that row was the defect.
+    assert.equal(relationsEmptyOf({ ...empty, reviewOf: { id: "td_1" } }), false);
+    assert.equal(relationsEmptyOf({ ...empty, reviewOf: null }), true);
+    assert.equal(relationsEmptyOf({ ...empty, reviewOf: undefined }), true);
+  });
 });
 
 describe("web/detail-relations — the new copy", () => {
@@ -149,5 +158,34 @@ describe("web/detail-relations — the new copy", () => {
   it("names the review kind in both languages, following GLOSSARY.md's 审核卡", () => {
     assert.equal(EXTRA.en["kind.review"], "Review");
     assert.equal(EXTRA.zh["kind.review"], "审核");
+  });
+
+  it("names the epic progress and the review target line in both languages (TP-0339)", () => {
+    for (const key of [
+      "epic.subtasks.one",
+      "epic.subtasks.many",
+      "epic.done",
+      "review.reviews",
+      "review.round",
+      "relations.reviews",
+    ]) {
+      assert.ok(EXTRA.en[key], `en is missing ${key}`);
+      assert.ok(EXTRA.zh[key], `zh is missing ${key}`);
+    }
+    // The copy the card is accepted against: "2 subtasks · 0 done" and
+    // "Reviews TD-1 · Round 1" — one `%s` per number, both languages.
+    assert.deepEqual(
+      ["epic.subtasks.one", "epic.subtasks.many", "epic.done", "review.reviews", "review.round", "relations.reviews"].map(
+        (key) => [EXTRA.en[key], EXTRA.zh[key]],
+      ),
+      [
+        ["%s subtask", "%s 个子任务"],
+        ["%s subtasks", "%s 个子任务"],
+        ["%s done", "%s 个已完成"],
+        ["Reviews %s", "审核 %s"],
+        ["Round %s", "第 %s 轮"],
+        ["Reviews", "审核对象"],
+      ],
+    );
   });
 });

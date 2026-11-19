@@ -2,8 +2,9 @@
  * B09 · the drawer's relation-area projections (TP-0075).
  *
  * The Relations section used to be three read-only kind groups plus a
- * multi-chip `depends_on` control. It is now four explicit groups — Parent,
- * Children, Depends on, Related — each one row per card (identifier + title).
+ * multi-chip `depends_on` control. It is now explicit groups — Reviews (the
+ * audited card, TP-0339), Parent, Children, Depends on, Related — each one row
+ * per card (identifier + title).
  * The epic's whole descendant tree arrives from the server
  * (`GET /tasks/:ref/relations` → `descendants`), because the browser's roster is
  * one page and the drawer must not page it to find a grandchild.
@@ -105,14 +106,26 @@ export function relatedRowsOf(relations, taskId, lookup) {
 
 /**
  * Is the whole Relations area empty? True only when there is no parent, no
- * descendant, no dependency and no related edge — the four groups' data, not
- * their containers. The Depends-on group always renders (it owns the add box),
- * so the predicate is about what the card has, never what is on screen.
+ * descendant, no dependency, no related edge and no review target — the groups'
+ * data, not their containers. The Depends-on group always renders (it owns the
+ * add box), so the predicate is about what the card has, never what is on
+ * screen.
  *
- * @param {{parent?: object|null, children?: unknown[], depends?: unknown[], related?: unknown[]}} [groups]
+ * The review target joined the list in TP-0339: a review card with no edge of
+ * its own still names the card it audits, so saying "no relations" beside that
+ * row was the defect.
+ *
+ * @param {{parent?: object|null, children?: unknown[], depends?: unknown[], related?: unknown[],
+ *   reviewOf?: object|null}} [groups]
  * @returns {boolean}
  */
 export function relationsEmptyOf(groups = {}) {
-  const { parent = null, children = [], depends = [], related = [] } = groups;
-  return parent === null && children.length === 0 && depends.length === 0 && related.length === 0;
+  const { parent = null, children = [], depends = [], related = [], reviewOf = null } = groups;
+  return (
+    parent === null &&
+    children.length === 0 &&
+    depends.length === 0 &&
+    related.length === 0 &&
+    reviewOf === null
+  );
 }
