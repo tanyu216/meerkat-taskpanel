@@ -433,7 +433,7 @@ and never executes work itself: the director plans its children, workers do them
 evaluates the round and the loop writes. It is a second container kind beside `epic` — an epic
 aggregates cards that already exist; an evolution replans the next set of cards from an
 evaluation.
-_中文_: 演化
+_中文_: 持续改进
 _Avoid_: objective, goal, loop (all three are taken — see *Aim* and *Evolution round*),
 sprint, iteration
 
@@ -450,7 +450,7 @@ One `plan → execute → evaluate → decide` pass of an evolution. It is the e
 not a **delivery round** (that is the storage counter one card's evidence is keyed to), not a
 **decision round** (the director's question frontier) and not an **Iteration** (time-boxed
 grouping, which does not exist).
-_中文_: 演化轮
+_中文_: 持续改进轮
 _Avoid_: iteration, cycle, sprint, delivery round (the counter, not the meaning)
 
 **Increment**:
@@ -482,7 +482,7 @@ The rounds between a hold (or creation) and the next stop; an epoch is a sequenc
 and the safety cap (`max_rounds`, default 12, hard 64) is never reset by a release. A person
 moving the card out of a hold starts a new epoch; an epoch is never renewed automatically
 (ADR 0009).
-_中文_: 演化纪元
+_中文_: 持续改进纪元
 _Avoid_: cycle, attempt, grace period
 
 ## The loop

@@ -40,6 +40,7 @@ import {
   isGitCheckout,
   recordPatrolAdmissionFailure,
   reassignCard,
+  runPatrolOnce,
   settlePatrolDispatchFailure,
 } from "../../src/orchestrator/passes.mjs";
 import { createDeferralRecorder, readDeferralLedger } from "../../src/orchestrator/deferrals.mjs";
@@ -3619,5 +3620,207 @@ describe("patrol admission settlement", () => {
       "issue", "move", "T-2", "blocked", "--blocked-reason", "external",
     ]);
     assert.equal(readDeferralLedger(f.dir).value.cards["T-2"], undefined);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The fault-injection matrix, supervisor-tick surface (TP-0335)
+// ---------------------------------------------------------------------------
+//
+// One cell per fault class, driven through the real `runContinue` tick (or, for
+// the clock's own IO failure, the real one-shot ping entry). Each asserts the
+// same three facts: the tick/process continues, exactly one structured record
+// describes the injection, and no `process_crash` happened.
+
+describe("continue — a failed pass is one record, not a dead tick (TP-0335 matrix)", () => {
+  const opts = (dir, over = {}) => ({
+    agents: ["alice"],
+    actorKind: "claude",
+    home: dir,
+    repo: dir,
+    state: join(dir, "supervisor.state.json"),
+    continueState: join(dir, "continue.state.json"),
+    continueInterval: 600,
+    boardLimit: 50,
+    cli: join(dir, "unused-cli.mjs"),
+    ...over,
+  });
+
+  const recorder = () => {
+    const logs = [];
+    return { logs, log: (line, meta) => logs.push({ line, meta: meta ?? {} }) };
+  };
+  const errorsOf = (logs) => logs.filter((entry) => entry.meta.level === "error");
+  const crashed = (logs) => logs.some((entry) => /process_crash/.test(entry.line));
+
+  it("B1 · a synchronous throw in a pass is one error record and the next tick runs", async () => {
+    const dir = tempDir("tp-tick-sync-");
+    const first = recorder();
+    const ran = [];
+    const code = await runContinue(opts(dir), {
+      runPatrol: () => {
+        throw new Error("patrol threw");
+      },
+      runWorkflow: async () => ran.push("workflow"),
+      runPoll: async () => ran.push("poll"),
+      log: first.log,
+    });
+
+    assert.equal(code, 1, "the failed tick reports failure");
+    assert.deepEqual(ran, [], "a throw ends that tick before workflow/poll");
+    const errors = errorsOf(first.logs);
+    assert.equal(errors.length, 1, JSON.stringify(first.logs));
+    assert.match(errors[0].line, /tick: pass failed: patrol threw/);
+    assert.equal(existsSync(join(dir, "continue.state.json")), false, "the tick lock is released");
+    assert.equal(crashed(first.logs), false);
+
+    // The next tick is a full one: all three passes, no error record.
+    const second = recorder();
+    const ranAgain = [];
+    const codeAgain = await runContinue(opts(dir), {
+      runPatrol: async () => ranAgain.push("patrol"),
+      runWorkflow: async () => ranAgain.push("workflow"),
+      runPoll: async () => ranAgain.push("poll"),
+      log: second.log,
+    });
+    assert.equal(codeAgain, 0);
+    assert.deepEqual(ranAgain, ["patrol", "workflow", "poll"]);
+    assert.equal(errorsOf(second.logs).length, 0);
+    assert.equal(crashed(second.logs), false);
+  });
+
+  it("B2 · a rejected pass promise is one error record and the next tick runs", async () => {
+    const dir = tempDir("tp-tick-async-");
+    const first = recorder();
+    const ran = [];
+    const code = await runContinue(opts(dir), {
+      runPatrol: async () => ran.push("patrol"),
+      runWorkflow: async () => {
+        throw new Error("workflow rejected");
+      },
+      runPoll: async () => ran.push("poll"),
+      log: first.log,
+    });
+
+    assert.equal(code, 1);
+    assert.deepEqual(ran, ["patrol"], "the poll after the rejected workflow does not run");
+    const errors = errorsOf(first.logs);
+    assert.equal(errors.length, 1, JSON.stringify(first.logs));
+    assert.match(errors[0].line, /tick: pass failed: workflow rejected/);
+    assert.equal(existsSync(join(dir, "continue.state.json")), false, "the tick lock is released");
+    assert.equal(crashed(first.logs), false);
+
+    const second = recorder();
+    const ranAgain = [];
+    const codeAgain = await runContinue(opts(dir), {
+      runPatrol: async () => ranAgain.push("patrol"),
+      runWorkflow: async () => ranAgain.push("workflow"),
+      runPoll: async () => ranAgain.push("poll"),
+      log: second.log,
+    });
+    assert.equal(codeAgain, 0);
+    assert.deepEqual(ranAgain, ["patrol", "workflow", "poll"]);
+    assert.equal(errorsOf(second.logs).length, 0);
+  });
+
+  it("B4 · a malformed board response is one record and the next tick patrols", async () => {
+    const dir = tempDir("tp-tick-malformed-");
+    const bad = join(dir, "bad-cli.mjs");
+    writeFileSync(bad, 'process.stdout.write("this is not a json envelope\\n");\n', "utf8");
+
+    // The real patrol builds its own logger from `opts.log`; the structured
+    // record is read back from that file, exactly as an operator would.
+    const logLines = (path) =>
+      existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
+    const errorLines = (lines) => lines.filter((line) => /(^|\s)level=error(\s|$)/.test(line));
+
+    const firstLog = join(dir, "supervisor-1.log");
+    const ran = [];
+    const code = await runContinue(opts(dir, { cli: bad, log: firstLog }), {
+      runPatrol: (o, e) => runPatrolOnce(o, e),
+      runWorkflow: async () => ran.push("workflow"),
+      runPoll: async () => ran.push("poll"),
+    });
+
+    assert.equal(code, 0, "a failed pass does not fail the tick");
+    assert.deepEqual(ran, ["workflow", "poll"], "the tick continues after patrol refuses");
+    const firstLines = logLines(firstLog);
+    const errors = errorLines(firstLines);
+    assert.equal(errors.length, 1, firstLines.join("\n"));
+    assert.match(errors[0], /patrol scan failed/);
+    assert.equal(existsSync(join(dir, "continue.state.json")), false);
+    assert.doesNotMatch(firstLines.join("\n"), /process_crash/);
+
+    // The repaired CLI makes the next patrol read succeed.
+    const good = sentinelCli(dir);
+    const secondLog = join(dir, "supervisor-2.log");
+    const ranAgain = [];
+    const codeAgain = await runContinue(
+      opts(dir, { cli: good.script, log: secondLog, cliEnv: { TP_SENTINEL: good.record } }),
+      {
+        runPatrol: (o, e) => runPatrolOnce(o, e),
+        runWorkflow: async () => ranAgain.push("workflow"),
+        runPoll: async () => ranAgain.push("poll"),
+      },
+    );
+    assert.equal(codeAgain, 0);
+    assert.deepEqual(ranAgain, ["workflow", "poll"]);
+    assert.equal(errorLines(logLines(secondLog)).length, 0, logLines(secondLog).join("\n"));
+    assert.equal(existsSync(join(dir, "continue.state.json")), false);
+  });
+
+  it("B5 · one IO failure on the ping tick is one record and the next tick prunes", () => {
+    const base = tempDir("tp-ping-io-");
+    const stateDir = join(base, "state");
+    mkdirSync(stateDir, { recursive: true });
+    const state = join(stateDir, "state.json");
+    const deadPid = spawnSync(process.execPath, ["-e", ""], { encoding: "utf8" }).pid;
+    assert.ok(Number.isInteger(deadPid) && deadPid > 1);
+    writeFileSync(state, JSON.stringify({ version: 1, running: { "T-1": { pid: deadPid } } }), "utf8");
+
+    const run = () =>
+      spawnSync(
+        process.execPath,
+        [
+          join(ROOT, "src", "orchestrator", "supervisor.mjs"),
+          "--ping-only",
+          "--once",
+          "--actor-kind", "claude",
+          "--agent", "alice",
+          "--home", base,
+          "--repo", ROOT,
+          "--url", "http://127.0.0.1:1",
+          "--state", state,
+          "--log", join(base, "supervisor.log"),
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            MEERKAT_TASKPANEL_CONFIG_DIR: base,
+            TASKD_NO_AUTOSTART: "1",
+          },
+        },
+      );
+
+    // The one IO failure: the registry write cannot happen.
+    chmodSync(stateDir, 0o555);
+    let first;
+    try {
+      first = run();
+    } finally {
+      chmodSync(stateDir, 0o755);
+    }
+    assert.equal(first.status, 1, first.stderr);
+    assert.match(first.stderr, /ping error/);
+    assert.equal((first.stderr.match(/level=error/g) ?? []).length, 1, first.stderr);
+    assert.doesNotMatch(first.stderr, /process_crash/);
+
+    // The next tick, with the directory writable again, prunes the dead pid.
+    const second = run();
+    assert.equal(second.status, 0, second.stderr);
+    assert.doesNotMatch(second.stderr, /level=error/, second.stderr);
+    const registry = JSON.parse(readFileSync(state, "utf8"));
+    assert.deepEqual(Object.keys(registry.running), [], "the next tick pruned the dead pid");
   });
 });

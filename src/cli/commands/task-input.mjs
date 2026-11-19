@@ -68,7 +68,12 @@ export const SPELLING = Object.freeze({
     description: { value: "<text>" },
     status: { value: "<status>" },
     priority: { value: "<low|medium|high|urgent>" },
-    kind: { value: "<task|epic|review|evolution>" },
+    kind: {
+      value: "<task|epic|review|evolution>",
+      summary:
+        "The stored kind; default task. Create-only: an outcome judged over unknown " +
+        "plan → execute → evaluate rounds is an evolution.",
+    },
     labels: { flag: "label", value: "<label>" },
     aim: {
       value: "<text>",

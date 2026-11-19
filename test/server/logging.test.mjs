@@ -266,7 +266,10 @@ describe("server/logging — failures", () => {
     assert.equal(events.some((event) => event.event === "request_failed"), false);
   });
 
-  it("records an unmapped failure as request_failed at error", async () => {
+  it("records an unmapped failure as request_failed at error, and the board keeps serving", async () => {
+    // A1 of the TP-0335 matrix: a synchronous throw on the request path. The
+    // boundary's own contract is three facts — one record, a live process, no
+    // `process_crash`.
     const events = [];
     const board = await start(events, {
       authorize: () => {
@@ -276,8 +279,9 @@ describe("server/logging — failures", () => {
     try {
       const response = await fetch(`${board.url}/api/v1/tasks`);
       assert.equal(response.status, 500);
-      const failed = events.find((event) => event.event === "request_failed");
-      assert.ok(failed, "the failure is recorded");
+      const failures = events.filter((event) => event.event === "request_failed");
+      assert.equal(failures.length, 1, "one throw is one record");
+      const [failed] = failures;
       assert.equal(failed.level, "error");
       assert.equal(failed.status, 500);
       assert.equal(failed.code, "VALIDATION_FAILED");
@@ -285,6 +289,12 @@ describe("server/logging — failures", () => {
       assert.equal(failed.path, "/api/v1/tasks");
       assert.ok(failed.request_id, "a failure carries the request it belongs to");
       assert.doesNotMatch(failed.message, /Check constraint failed/, "no engine text on the log");
+      assert.equal(events.some((event) => event.event === "process_crash"), false);
+
+      // The process is alive: `/health` bypasses the injected authorize, and a
+      // 200 from it is what a service manager's probe would read.
+      const health = await fetch(`${board.url}/health`);
+      assert.equal(health.status, 200);
     } finally {
       await board.close();
     }

@@ -2,7 +2,8 @@
 
 This project's only source for multi-role epic construction. A graph is guidance, not board
 data: `taskd` never reads it, nothing is stored or inherited. The recipe that instantiates a
-graph is the `meerkat` skill's `references/scenarios/epic.md`.
+graph is the `meerkat` skill's `references/scenarios/create.md` and its
+`references/lifecycle/epic-splitting.md`.
 
 ## Format
 

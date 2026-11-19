@@ -3,7 +3,7 @@
  *
  * A card whose `live_session` is true has a conversation running on it. TP-0260
  * put the marker (`Live` plus a green dot) in the board card's foot; this file
- * owns its second seat — the drawer head, right after the status chip — and the
+ * owns its second seat — the drawer head, ahead of every other badge — and the
  * dot's motion.
  *
  * The mark is **one component, not two**: both seats wear `.td-card-live` and
@@ -91,7 +91,7 @@ describe("web · the Live marker", () => {
     }
   });
 
-  it("puts the drawer's badge in the head, right after the status chip", () => {
+  it("puts the drawer's badge in the head, ahead of every other badge", () => {
     const headStart = DRAWER.indexOf('<header v-else class="td-drawer-head');
     assert.ok(headStart > -1, "the drawer's real head is gone");
     const headEnd = DRAWER.indexOf("</header>", headStart);
@@ -100,9 +100,14 @@ describe("web · the Live marker", () => {
     const status = head.indexOf("data-detail-status-chip");
     const live = head.indexOf("data-detail-live");
     const kind = head.indexOf("data-detail-kind");
-    assert.ok(status > -1 && live > -1 && kind > -1, "the head lost one of status / live / kind");
-    assert.ok(status < live, "the Live badge must follow the status chip");
+    const readonly = head.indexOf("data-detail-readonly");
+    assert.ok(
+      status > -1 && live > -1 && kind > -1 && readonly > -1,
+      "the head lost one of status / live / kind / readonly",
+    );
+    assert.ok(live < status, "the Live badge must precede the status chip");
     assert.ok(live < kind, "the Live badge must precede the kind badge");
+    assert.ok(live < readonly, "the Live badge must precede the read-only badge");
   });
 
   it("shows the drawer's badge only while the card's conversation runs", () => {

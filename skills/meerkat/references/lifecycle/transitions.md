@@ -39,14 +39,10 @@ answer is complete, and an incomplete or ambiguous one sends the card back to `a
 `decision` / `confirm` / `change` kind remains the explicit I5 record, not the resume gate, and
 an answer is not a reopen: the delivery round stays where it was.
 
-- **`done` and `canceled` are terminal, but may be reopened to `todo`.** The reopen is audited
-  (`issue reopen <ref> --reason "<why>"`, at least 8 characters), starts a **new delivery
-  round**, clears the archive and releases the idempotency key. `in_progress` is deliberately
-  not a reopen target: a reopened card has no claim holder and must be claimed again.
-  Review cards are refused — reopen the card they review, and the loop issues the next round's
-  review.
-- `kind` changes one thing: an **`epic`** has one extra edge (`todo → in_review`) and is never
-  claimable. A `task` follows the ordinary table below.
+- **`done` and `canceled` are terminal, with one audited exit to `todo`** (`issue reopen`,
+  §2a). Review cards are refused — reopen the card they review.
+- `kind` changes the container edges: an **`epic`** has one extra edge (`todo → in_review`);
+  `epic` and `evolution` are never claimable. A `task` follows the ordinary table below.
 
 ## 2. The whitelist
 

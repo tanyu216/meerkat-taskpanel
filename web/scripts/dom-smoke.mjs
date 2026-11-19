@@ -1743,8 +1743,8 @@ export async function run() {
         `the cards carrying a live badge are ${JSON.stringify(atRest.liveCards)}, expected ["TD-5"]`,
       );
 
-      /* The same marker in its drawer seat — the card's head, right after the
-       * status chip. It is the board badge one click away, so it wears the same
+      /* The same marker in its drawer seat — the card's head, ahead of every
+       * other badge. It is the board badge one click away, so it wears the same
        * classes (and therefore the same ripple on its dot) and is gated on the same
        * derived field. The drawer stays open across the session close, because
        * the card refresh that clears the board badge must also patch the open
@@ -1765,6 +1765,7 @@ export async function run() {
         const badge = document.querySelector("[data-detail-drawer] [data-detail-live]");
         const chip = document.querySelector("[data-detail-drawer] [data-detail-status-chip]");
         const kind = document.querySelector("[data-detail-drawer] [data-detail-kind]");
+        const readonly = document.querySelector("[data-detail-drawer] [data-detail-readonly]");
         const dot = badge?.querySelector("[data-detail-live-dot]") ?? null;
         const after = (first, second) =>
           first !== null && second !== null &&
@@ -1774,7 +1775,7 @@ export async function run() {
           label: badge?.querySelector("[data-detail-live-label]")?.textContent?.trim() ?? null,
           ariaLabel: badge?.getAttribute("aria-label") ?? null,
           dot: dot !== null,
-          afterStatusBeforeKind: after(chip, badge) && after(badge, kind),
+          beforeEveryBadge: after(badge, chip) && after(badge, kind) && after(badge, readonly),
           dotAnimation: dot === null ? null : getComputedStyle(dot).animationName,
           waveAnimation: dot === null ? null : getComputedStyle(dot, "::after").animationName,
           waveContent: dot === null ? null : getComputedStyle(dot, "::after").content,
@@ -1787,7 +1788,7 @@ export async function run() {
         `the drawer badge's aria-label is ${JSON.stringify(drawerLive.ariaLabel)}, expected "Live session"`,
       );
       liveSessionCheck(drawerLive.dot, "the drawer badge carries no dot");
-      liveSessionCheck(drawerLive.afterStatusBeforeKind, "the drawer's Live badge is not between the status chip and the kind badge");
+      liveSessionCheck(drawerLive.beforeEveryBadge, "the drawer's Live badge is not ahead of every other badge");
       // The dot is the anchor and must stay still; the wave is its `::after`.
       // A dot carrying the animation is the regression this leg exists to catch.
       liveSessionCheck(
@@ -5264,11 +5265,13 @@ export async function run() {
       return {
         sectionShown: painted(drawer?.querySelector("[data-detail-evolution]")),
         kindShown: painted(drawer?.querySelector("[data-detail-kind]")),
+        kindText: drawer?.querySelector("[data-detail-kind-label]")?.textContent.trim() ?? null,
         assigneeShown: painted(drawer?.querySelector("[data-detail-assignee][data-detail-assignee-row]")),
       };
     });
     evoCheck(taskDrawer.sectionShown === false, "an ordinary card must not paint the evolution section");
-    evoCheck(taskDrawer.kindShown === false, "a task card must not paint a kind badge");
+    evoCheck(taskDrawer.kindShown === true, "a task card must paint its kind badge");
+    evoCheck(["Task", "任务"].includes(taskDrawer.kindText), `a task card's kind badge reads ${JSON.stringify(taskDrawer.kindText)}, expected Task`);
     evoCheck(taskDrawer.assigneeShown === true, "an ordinary card must keep its Assignee row");
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);

@@ -91,6 +91,16 @@ describe("web · TP-0259 — every card states its kind", () => {
 });
 
 describe("web · TP-0259 — the drawer's kind word", () => {
+  it("draws the chip for every kind, task included (no task exemption)", () => {
+    const drawerChip = DRAWER.match(/<span\b[^>]*\bdata-detail-kind(?=[\s>])[^>]*>/s)?.[0] ?? "";
+    assert.ok(drawerChip, "DetailDrawer.vue no longer carries a [data-detail-kind] chip");
+    assert.doesNotMatch(
+      drawerChip,
+      /:hidden="kindValue === 'task'"|(?<!\S)hidden(?=[\s>])/,
+      "the drawer still exempts `task` from the kind chip",
+    );
+  });
+
   it("resolves the capitalised Epic, never the raw lowercase value", () => {
     assert.equal(resolveText("en", "kind.epic"), "Epic");
     assert.match(

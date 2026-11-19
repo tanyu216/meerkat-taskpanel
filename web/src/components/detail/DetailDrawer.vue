@@ -572,7 +572,7 @@ const descriptionHtml = computed(() => (task.value?.description ? renderMarkdown
  */
 const rosterLookup = (id) => board.tasks.find((item) => item.id === id);
 
-/** The head badge's word: `epic` for an epic, `task` for every ordinary/review card. */
+/** The head badge's word: the stored kind, an absent/unknown one reading as `task`. */
 const kindValue = computed(() => detailKind(task.value?.kind));
 const isEpic = computed(() => kindValue.value === "epic");
 const relationEdges = computed(() => detail.value?.relations?.relations ?? []);
@@ -1414,21 +1414,15 @@ async function submitComment() {
              its being the whole id now is a coincidence of this round, not a
              licence to parse it (R8 §2.3, restated in R12 §2.1). -->
         <span class="td-mono text-xs text-(--brand-text-3) td-id td-id-full" data-detail-identifier :title="identifier">{{ identifier }}</span>
-        <!-- The status chip is a dot **and** a word (B09/§2.4: colour is never
-             the only signal). daisyUI's `badge-sm` owns the box, `td-chip` the
-             brand's metrics, `td-chip-status` the 6px dot. -->
-        <span class="badge badge-sm td-chip td-chip-status" data-detail-status-chip :data-status="statusValue">
-          <span class="td-status-dot" aria-hidden="true"></span>
-          <span data-detail-status-chip-label>{{ $t(`status.${statusValue}`) }}</span>
-        </span>
         <!-- TP-0260's live-session marker, in its second seat: the board card's
              foot states a running conversation, and the reader who opens that
-             card reads the same fact in the head, right after the status it
-             explains. Same badge, same classes (`td-card-live` + the ripple on
-             its dot), same accessibility shape. Gated on the **derived**
-             `live_session` field — a claim or a heartbeat is not a running
-             conversation — and the field is patched into the open drawer by the
-             same `session_registered` / `session_closed` refresh that moves the
+             card reads the same fact in the head ahead of every other badge,
+             so a card that is being worked on says so first. Same badge, same
+             classes (`td-card-live` + the ripple on its dot), same
+             accessibility shape. Gated on the **derived** `live_session` field
+             — a claim or a heartbeat is not a running conversation — and the
+             field is patched into the open drawer by the same
+             `session_registered` / `session_closed` refresh that moves the
              board's badge, so the two can never disagree. -->
         <span
           v-if="task?.live_session"
@@ -1440,18 +1434,25 @@ async function submitComment() {
           <span class="td-card-live-dot" data-detail-live-dot aria-hidden="true"></span>
           <span data-detail-live-label>Live</span>
         </span>
+        <!-- The status chip is a dot **and** a word (B09/§2.4: colour is never
+             the only signal). daisyUI's `badge-sm` owns the box, `td-chip` the
+             brand's metrics, `td-chip-status` the 6px dot. -->
+        <span class="badge badge-sm td-chip td-chip-status" data-detail-status-chip :data-status="statusValue">
+          <span class="td-status-dot" aria-hidden="true"></span>
+          <span data-detail-status-chip-label>{{ $t(`status.${statusValue}`) }}</span>
+        </span>
         <!-- TP-0075 ① / TP-0234 — what the card *is*, on the identifier/status
-             row. The badge reads the stored kind: Epic, Review (ADR 0014 — a
-             review card is `kind='review'`; the `review_of` marker stays its
-             identity) or Evolution (ADR 0027's container). `task` is the default
-             word and draws no chip: a badge on every card would spend the head's
-             width saying nothing. The word is the catalogue's, so the marker is
-             never colour-only. -->
+             row. The badge reads the stored kind: Task, Epic, Review (ADR 0014
+             — a review card is `kind='review'`; the `review_of` marker stays
+             its identity) or Evolution (ADR 0027's container). Every kind says
+             its word, the board card's own rule (TP-0259): the drawer head is
+             where a reader confirms what they opened, and omitting the default
+             word makes an ordinary card read as if its kind were unknown. The
+             word is the catalogue's, so the marker is never colour-only. -->
         <span
           class="badge badge-sm td-chip td-kind"
           data-detail-kind
           :data-kind="kindValue"
-          :hidden="kindValue === 'task'"
         >
           <svg v-if="isEvolution" class="td-kind-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path d="M20 12a8 8 0 1 1-2.34-5.66" />

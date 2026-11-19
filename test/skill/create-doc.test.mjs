@@ -43,8 +43,8 @@ describe("board skill: creating a card", () => {
     join(ROOT, "skills/meerkat/references/scenarios/create.md"),
     "utf8",
   );
-  const epic = readFileSync(
-    join(ROOT, "skills/meerkat/references/scenarios/epic.md"),
+  const splitting = readFileSync(
+    join(ROOT, "skills/meerkat/references/lifecycle/epic-splitting.md"),
     "utf8",
   );
 
@@ -53,6 +53,48 @@ describe("board skill: creating a card", () => {
       SKILL.indexOf("## Creating a card") < SKILL.indexOf("## Claim one card"),
       "creation is read before claiming — the order a reader works in",
     );
+  });
+
+  it("resolves the kind before acceptance and does not let the noun decide it", () => {
+    const kind = create.indexOf("## Resolve the kind");
+    assert.ok(kind !== -1, "the kind decision has its own step");
+    assert.ok(kind < create.indexOf("## Resolve the acceptance mode"), "kind precedes acceptance");
+    assert.ok(kind < create.indexOf("## The create"), "kind precedes the create call");
+    assert.match(create, /before you write acceptance items/i, "acceptance follows the kind");
+    assert.match(create, /every run or every input/i, "the universal-signal test is named");
+    assert.match(create, /永远/, "the signal is shown in the language people use");
+    assert.match(create, /create-only/i, "the kind is irreversible");
+    assert.match(create, /one question, not the default/i, "ambiguity is a question, not a default");
+    assert.match(create, /asking is not amending/i, "asking does not take the person's decision");
+    assert.match(create, /omitting `--kind` stores `task`/i, "the mechanical default is named");
+    assert.match(create, /--kind task --assignee <role>/, "the route example names the kind");
+    assert.match(create, /bug-free/i, "the bug-free outcome is an example");
+    assert.match(create, /production-releasable|production-ready/i, "release readiness is an example");
+    assert.match(create, /continuously improve/i, "continuous improvement is an example");
+    assert.match(create, /没有 bug|持续优化|发布生产/, "the example is shown in the language people use");
+  });
+
+  it("states the epic creation and child-splitting principles", () => {
+    assert.match(create, /## When the work is an epic/);
+    assert.match(create, /## A child is a deliverable, not a layer/);
+    assert.match(create, /sum of the work/i, "the title is the sum, not one deliverable");
+    assert.match(create, /listed now|listable now/i, "the deliverables are known before work starts");
+    assert.match(create, /never claimable/i, "the container holds no claim");
+    assert.match(create, /base branch alone/i, "the first splitting question");
+    assert.match(create, /tree coherent|tree stays coherent/i, "the landing leaves the tree coherent");
+    assert.match(create, /outcome visible|visible result/i, "the child is a visible outcome");
+    assert.match(create, /cleanup card/i, "no child owes a cleanup card");
+    assert.match(create, /layers of one change/i, "the layers are scope, not children");
+    assert.match(create, /role handoff/i, "a role handoff is not a technical layer");
+    assert.match(create, /blocks. edge|blocks. edges/i, "dependencies are blocks edges");
+  });
+
+  it("names both container kinds as never claimable", () => {
+    const transitions = readFileSync(
+      join(ROOT, "skills/meerkat/references/lifecycle/transitions.md"),
+      "utf8",
+    );
+    assert.match(transitions, /`epic` and `evolution` are never claimable/);
   });
 
   it("says the create itself queues the card in todo", () => {
@@ -101,17 +143,22 @@ describe("board skill: creating a card", () => {
     assert.doesNotMatch(create, /design_stage|product_change/, "no classification meta at the create");
     assert.doesNotMatch(create, /unclassified/i, "a card with no meta is not a defect");
     assert.match(create, /docs\/agents\/epic-graphs\.md/, "the project graph is the content source");
-    assert.match(create, /epic\.md/, "the recipe is the mechanics source");
+    assert.match(
+      create,
+      /lifecycle\/epic-splitting\.md/,
+      "the mechanics have one deep source",
+    );
     const doc = readFileSync(join(ROOT, "docs/agents/create-card.md"), "utf8");
     assert.doesNotMatch(doc, /## When this project uses an epic/, "the epic section moved out");
     assert.doesNotMatch(doc, /epic-splitting boundary|epic patterns/i);
   });
 
   it("files a defect follow-up in backlog with the source reference", () => {
-    const start = create.indexOf("## File a defect follow-up");
-    assert.notEqual(start, -1, "the page carries the defect recipe");
-    assert.ok(start < create.indexOf("<!-- read-next:begin -->"), "the recipe precedes read-next");
-    const section = create.slice(start);
+    const body = section(create, "File a defect follow-up");
+    assert.ok(
+      create.indexOf("## File a defect follow-up") < create.indexOf("<!-- read-next:begin -->"),
+      "the recipe precedes read-next",
+    );
     for (const phrase of [
       "--status backlog",
       "--label bug",
@@ -122,10 +169,10 @@ describe("board skill: creating a card", () => {
       "never claimable",
       "dispatcher or human releases",
     ]) {
-      assert.ok(section.includes(phrase), `the recipe names ${phrase}`);
+      assert.ok(body.includes(phrase), `the recipe names ${phrase}`);
     }
     assert.doesNotMatch(
-      section,
+      body,
       /--parent|--as-human/,
       "the follow-up is neither a child nor a human-filed card",
     );
@@ -191,12 +238,12 @@ describe("board skill: creating a card", () => {
   });
 
   it("states the parallel build-and-test pattern with its landing precondition", () => {
-    assert.match(epic, /## Epic patterns/, "the pattern section is present");
-    assert.match(epic, /test-design/, "the test-design child is named");
-    assert.match(epic, /test-execution/, "the execution child is named");
-    assert.match(epic, /--type blocks/, "the dependency direction is spelled out");
-    assert.match(epic, /land green with `dev` absent/i, "the split is only legal while test-design can land without the feature");
-    assert.match(epic, /fold that work into `dev`|author and run the tests after `dev`/i, "the honest alternative is stated");
+    assert.match(splitting, /## Epic patterns/, "the pattern section is present");
+    assert.match(splitting, /test-design/, "the test-design child is named");
+    assert.match(splitting, /test-execution/, "the execution child is named");
+    assert.match(splitting, /--type blocks/, "the dependency direction is spelled out");
+    assert.match(splitting, /land green with `dev` absent/i, "the split is only legal while test-design can land without the feature");
+    assert.match(splitting, /fold that work into `dev`|author and run the tests after `dev`/i, "the honest alternative is stated");
   });
 });
 

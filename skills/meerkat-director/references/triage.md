@@ -49,7 +49,8 @@ project graph only when the project's `docs/agents/epic-graphs.md` says so.
 
 Resolve the project directory and read `<dir>/docs/agents/epic-graphs.md`. It is the project's
 only source for multi-role epic shapes; the generic mechanics and the exact commands are the
-`meerkat` skill's `references/scenarios/epic.md`. The graph is guidance; the document is its
+`meerkat` skill's `references/scenarios/create.md` and its `references/lifecycle/epic-splitting.md`.
+The graph is guidance; the document is its
 only home.
 
 1. Match the producer to one graph and one stage by its role and delivery shape — for example a

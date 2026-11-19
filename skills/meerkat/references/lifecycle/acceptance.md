@@ -1,6 +1,6 @@
 # Acceptance: one mode per card
 
-> Section 7. The delivery gate is `delivery.md`; the review protocol is `../review-protocol.md`.
+> Section 7. The delivery gate is `delivery.md`; the review card's contract is `review.md`.
 
 ## 7. Acceptance: one mode per card
 

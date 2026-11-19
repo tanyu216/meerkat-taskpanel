@@ -341,8 +341,8 @@ export const EXTRA = {
     "error.reviewPending": "%s 本轮仍有一张未解决的审核卡 —— 请先完成或取消它。",
     "error.childrenOpen": "%s 仍有未完成的子任务卡 —— 请先完成或取消它。",
     "error.acceptanceIncomplete": "本轮报告未能满足全部冻结的验收判据。",
-    "error.evolutionCriterionNa": "冻结的演化判据不能用“不适用”作答 —— 请给出证据，或驳回本轮。",
-    "error.evolutionEvaluationMissing": "以命令评估的演化判据缺少成功运行记录 —— 请执行该命令并记录退出码。",
+    "error.evolutionCriterionNa": "冻结的持续改进判据不能用“不适用”作答 —— 请给出证据，或驳回本轮。",
+    "error.evolutionEvaluationMissing": "以命令评估的持续改进判据缺少成功运行记录 —— 请执行该命令并记录退出码。",
     "error.relationCycle": "该依赖会形成环 —— 卡片不能等待自己。",
     // 同上：`RELATION_CYCLE` 的第三种形状（祖先/后代），与「环 / 自环」那句分开。
     "error.relationAncestor": "该依赖会把祖先与后代连起来 —— 同一条父链上的卡片不能互相依赖。",

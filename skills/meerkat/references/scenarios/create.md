@@ -1,36 +1,56 @@
-# Creating a card
+# Creating a card, or splitting it into an epic
 
-This page is complete for creating a card; do not read the other scenario pages.
+This page is complete for creating a card or splitting it into an epic; do not read the other
+scenario pages.
 
 ## When this applies
 
 You are filing a new card with `issue create`, not claiming or delivering one (`execute.md`).
-A card that is or becomes an epic also reads `epic.md` for the split; a project's multi-role
-epic shape is its `docs/agents/epic-graphs.md`.
+Splitting an epic is covered below; a project's multi-role epic shape is its
+`docs/agents/epic-graphs.md`.
 
-## Choose the kind
+## Resolve the kind first
 
 Four kinds exist; `review` is created only by `review_of` (ADR 0014), so a create picks one:
 
-- **task** — one deliverable one role lands alone.
-- **epic** — an aggregate of deliverables you can list now; the split is known before work
-  starts and the epic is accepted by its rollup.
-- **evolution** — a container around an **outcome** the person judges, iterated in rounds.
-  Create one only when all three answers are yes: (1) the criteria cannot be verified by one
-  delivery; (2) several `plan → execute → evaluate` rounds are expected, each a fresh
-  increment; (3) a failed evaluation replaces the increment, rather than reworking this card.
-  One **no** makes it a `task`, or an `epic` when its deliverables are listable. The aim and
-  criteria are the person's words and are frozen, and the kind is **create-only** (`issue
-  update --kind` cannot move into or out of it). Entry: the person's intake files the
-  `backlog` draft (`meerkat-director` `intake.md`), or an explicit `issue create --kind
-  evolution --aim "…" --criterion "…"`; it stays a draft, never claimed, until a person
-  freezes it.
+| Scenario | Kind | What to do |
+|---|---|---|
+| "Fix the login redirect" | `task` | one deliverable one role lands alone |
+| "Ship CSV and PDF exports" | `epic` | deliverables you can list now; split below |
+| "Make taskd never crash" | `evolution` | a universal reliability outcome; one delivery samples it |
+| "Make XX bug-free" / 没有 bug | `evolution` | a quality bar over unknown runs; the person's criteria |
+| "Continuously improve XX's feature details" / 持续优化 | `evolution` | ongoing rounds; each evaluation replaces the increment |
+| "Turn XX into a production-releasable system" / 真正能发布生产 | `evolution` | a release-readiness outcome judged over rounds |
+| already an `epic` | — | add children; never convert it |
+| `task`, no parent, the whole job | `epic` | promote in place (below) |
+| `task`, no parent, one deliverable among several | `epic` | create a new container; link it and the new children |
+| `task`, with a parent, the whole job | `epic` | promote to a nested epic; the parent edge stays |
+| `task`, with a parent, one deliverable among several | `epic` | keep it as a child; add siblings under the same parent |
+| `task`, one increment of an outcome over rounds | `evolution` | create the container; the task keeps its kind |
+| `in_review`, `done`, `canceled` or archived | — | create a new container; link the old card |
+| a review card | — | split a separate container |
+
+The evolution test: create one only when all three answers are yes: (1) the criteria cannot be
+verified by one delivery; (2) several `plan → execute → evaluate` rounds are expected, each a
+fresh increment; (3) a failed evaluation replaces the increment, rather than reworking this
+card. One **no** makes it a `task`, or an `epic` when its deliverables are listable.
+
+Resolve the kind **before you write acceptance items**: a list written first makes the test
+confirm itself. A statement true for **every run or every input** — "never crashes", "no bugs",
+"production-ready", 永远, 任何 — answers question (1): one delivery only samples it; ask
+questions (2) and (3). Continuous improvement is the same shape over time. The person's noun is
+not the kind: 任务 and "task" are generic, and omitting `--kind` stores `task`.
+
+The aim and criteria are the person's words and are frozen; the kind is **create-only**.
+An unresolved kind is one question, not the default — asking is not amending. The director's
+intake files the unclaimable `backlog` draft (`meerkat-director` `intake.md`), or a person
+creates `issue create --kind evolution --aim "…" --criterion "…"` directly, frozen into `todo`.
 
 ## The create
 
 `issue create` is the whole handoff: the card lands in `todo` — the queue the loop's poll
-reads — in the same call. The queue is per assignee, not global; an unassigned card is the
-public pool, and only `--status backlog` keeps a card out of a queue. The INSERT gate:
+reads. An unassigned card is the public pool; only `--status backlog` keeps it out of a
+queue. The INSERT gate:
 [`../lifecycle/transitions.md#8-creating-a-card-in-a-status`](../lifecycle/transitions.md#8-creating-a-card-in-a-status).
 
 ## Resolve the acceptance mode
@@ -52,7 +72,8 @@ otherwise the two defaults are the rule. Never invent a project default or store
 project row.
 
 The board requires no classification meta at creation: a card inside a project epic graph
-carries `meta.epic_graph` and `meta.epic_stage` (recipe: `epic.md`), and one outside a graph is
+carries `meta.epic_graph` and `meta.epic_stage` (recipe: `../lifecycle/epic-splitting.md`), and
+one outside a graph is
 classified by its description and frozen acceptance — a role that cannot classify it asks and
 holds.
 
@@ -62,40 +83,75 @@ The create *is* the routing decision: when a role skill fits the card's work sha
 role's `SKILL.md` lists its shapes), name that one accountable role in the same call:
 
 ```bash
-taskctl issue create --project <p> --title "…" --assignee <role> --assignee-kind agent --acceptance "…"
+taskctl issue create --project <p> --title "…" --kind task --assignee <role> --assignee-kind agent --acceptance "…"
 ```
 
 An unassigned card is **unowned**, not handed off: the supervisor's pool claim can take it as
 the Worker role, or the `meerkat-director` routes it. A shape no role describes goes to the
-Worker role, named explicitly. **With no role installed, do not invent a role name** — leave
-it unassigned or name your own identity. Ambiguous between two shapes: split it into one card
-per **role** shape — a handoff boundary, not a technical layer — or leave routing to the
-director.
+Worker role. **With no role installed, do not invent a role name** — leave it unassigned or
+name your own identity. Ambiguous between two shapes: split per **role** shape — a handoff
+boundary, not a layer — or leave routing to the director.
 
 ## File it in the human's name
 
 File a card in the human's name when you are in an interactive session with the human, or
 when the instruction to create this card comes explicitly from them. Either one is enough:
-`--as-human` records that human as both the writer and the reporter. Do not use it when you
-are working from a loop handoff or a card brief with no explicit human instruction, when you
-file a card yourself outside a human conversation, or for your own claim, heartbeat, delivery or review. If the human asked but `--as-human` is unavailable, pass `--reporter <name>` for
-the create.
+`--as-human` records that human as both the writer and the reporter. Do not use it for a
+loop handoff or a card brief with no explicit human instruction, when you file a card yourself
+outside a human conversation, or for your own claim, heartbeat, delivery or review. If
+`--as-human` is unavailable, pass `--reporter <name>` for the create.
 
 ## Attach the document
 
 A document the work must follow is attached, not retyped. When the human points at a file —
 a plan, a spec, a vendor's PDF to read closely — that pointing *is* the instruction; nobody says "upload it". Attach it straight after the create, and when the file is the plan itself,
-store it as `plan.md` whatever it is called on disk:
+store it as `plan.md`:
 
 ```bash
-taskctl --as-human issue create --project <p> --title "…" [--assignee <role>] --acceptance "…"
+taskctl --as-human issue create --project <p> --title "…" --kind task [--assignee <role>] --acceptance "…"
 taskctl attachment add <ref> --file <path> --name plan.md   # the plan's one name; create has no --file
 ```
 
-Anything else keeps its own name (a non-text plan keeps its extension). The worker reads the
-card, never this conversation: attach the file and point `--description` at it. A file
-named without a path gets one question for the path — never go hunting the tree for a document
-nobody named.
+Anything else keeps its own name. The worker reads the card, never this conversation: attach
+the file and point `--description` at it. A file named without a path gets one question for
+the path — never go hunting the tree for a document nobody named.
+
+## When the work is an epic
+
+An epic exists only where someone named one; splitting is the `meerkat-director`'s scope
+decision. A worker that finds several deliverables writes an agent `question` describing the
+pieces, keeps the card `in_progress`, and **holds** with `issue wait`.
+
+- **The title is the sum of the work.** One deliverable is a `task`; the sum is the container.
+- **The deliverables are listable now.** The split is known before work starts. An outcome
+  judged over unknown rounds is an evolution.
+- **The epic is a container.** It is never claimable; the children are.
+- **Promote before delivery.** `issue update <ref> --kind epic` keeps the status; a delivered
+  card starts a new container. `kind` moves only between `task` and `epic`.
+
+## A child is a deliverable, not a layer
+
+Ask four questions of every proposed child:
+
+1. **Can it land on the base branch alone?** Its branch merges without carrying a sibling's
+   unmerged commit.
+2. **Does landing it leave the tree coherent?** Every surface it touches — core, CLI, web, docs and fixtures — is updated in the same card, and the suite is green.
+3. **Is the outcome visible?** A reader of the epic sees a result, not "the CLI flag" or the
+   docs.
+4. **Does it owe a cleanup card?** No fixture sweep or documentation catch-up exists only to
+   pay its debt.
+
+A later child may build on an earlier child already on the base branch; a stack on an unmerged
+sibling is not. The layers of one change are its **scope**: enforcing the
+1-4 character project prefix on every create path is one child, not five. The role routing
+table's "one card per shape" sizes a **role handoff**, not a technical layer. Dependencies use `blocks` edges: the
+predecessor lands first, the edge is created explicitly, and the child is released only after
+its edges exist.
+
+Promote before the card delivers its current-round report; a delivered card starts a new
+container — do **not** promote it. The epic patterns, the project epic-graph recipe, the
+promotion mechanics and the rollup are in
+[`../lifecycle/epic-splitting.md`](../lifecycle/epic-splitting.md).
 
 ## File a defect follow-up
 
@@ -117,5 +173,5 @@ Say the outcome in one line, then stop: the identifier, that it is queued, and t
 you attached one — `已建卡 PROJ-0007，已排队处理（附 spec.pdf）`. Do not ask whether to start.
 
 <!-- read-next:begin -->
-- [`../lifecycle/transitions.md#8-creating-a-card-in-a-status`](../lifecycle/transitions.md#8-creating-a-card-in-a-status)
+- [`../lifecycle/containers.md#6-containers`](../lifecycle/containers.md#6-containers)
 <!-- read-next:end -->

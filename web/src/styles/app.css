@@ -1198,8 +1198,8 @@ svg[data-token-icon][hidden] { display: none; }
    bottom-right corner) and states the fact twice: the dot and the word `Live`,
    so the marker is never colour-only. Green is the theme's own success token
    (the one the topbar's connection dot and the done stage already use) — no new
-   colour literal. The drawer head wears the same badge, right after the status
-   chip, so the running conversation is stated in the place the reader is
+   colour literal. The drawer head wears the same badge ahead of every other
+   badge, so the running conversation is stated in the place the reader is
    already looking.
 
    The dot is solid and still; a **ring leaves it** — a bordered circle on the

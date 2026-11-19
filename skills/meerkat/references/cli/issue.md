@@ -99,7 +99,8 @@ executor and their lock. The claim is held in `in_progress`, `awaiting`, `in_rev
 
 ### Promoting an existing card to an epic
 
-`kind` is patchable, and a card filed from the web UI is always a `task`:
+`kind` is patchable between `task` and `epic` (an evolution is create-only); the web UI's task
+face files an intake request, and its evolution face creates an evolution card:
 
 ```bash
 taskctl issue update PROJ-0007 --kind epic
@@ -211,4 +212,4 @@ Four creation invariants (`VALIDATION_FAILED`): `review_of` must name a card tha
 `review_round` may not be stale or future; and a review card is `kind=review` (the marker
 forces it; an epic cannot be claimed, so an epic review card would never be woken). A review card in `in_review`
 is canceled in one move: `in_review → canceled` (TP-0125). Detection and the two-round model:
-[`review-protocol.md`](../review-protocol.md).
+[`review.md`](../lifecycle/review.md).

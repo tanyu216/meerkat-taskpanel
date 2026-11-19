@@ -207,6 +207,21 @@ describe("director skill: references", () => {
     assert.match(route, /role catalog/i);
   });
 
+  it("reads a universal outcome as an evolution candidate, not a task", () => {
+    const intake = ref("intake.md");
+    assert.match(intake, /\*every run\*/, "the universal signal is named");
+    assert.match(intake, /永远/, "the signal is shown in the language people use");
+    assert.match(intake, /evolution candidate/, "the reading is named");
+    assert.match(intake, /no bugs/i, "the bug-free outcome is a signal");
+    assert.match(intake, /production-ready/i, "release readiness is a signal");
+    assert.match(intake, /continuously improve/i, "continuous improvement is a signal");
+    assert.match(
+      intake,
+      /unclaimable[\s\S]{0,120}costs nothing until a person confirms/i,
+      "an ambiguous description takes the free draft path",
+    );
+  });
+
   it("puts the triage markers and the E1 check in triage.md", () => {
     const triage = ref("triage.md");
     assert.match(triage, /handoff_consumed_round/, "the triage marker has one home");
@@ -368,7 +383,13 @@ describe("board skill: references resolve where the skill is installed", () => {
   const references = readdirSync(join(skillDir, "references"))
     .filter((name) => name.endsWith(".md"))
     .map((name) => `references/${name}`);
-  const files = ["SKILL.md", ...references];
+  // The lifecycle pages are a second level; scanning it keeps the moved review page's own
+  // links checked. Do not widen this to every deep directory: `cli/` and `scenarios/` carry
+  // `../../` links by design, and this test forbids them.
+  const lifecycle = readdirSync(join(skillDir, "references/lifecycle"))
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => `references/lifecycle/${name}`);
+  const files = ["SKILL.md", ...references, ...lifecycle];
   const read = (rel) => readFileSync(join(skillDir, rel), "utf8");
 
   it("has no link that climbs out of the skill into the repository root", () => {
@@ -466,7 +487,7 @@ describe("board skill: references resolve where the skill is installed", () => {
     assert.match(text, /flow B/i, "the flow vocabulary is present");
     assert.match(
       text,
-      /references\/review-protocol\.md/,
+      /references\/lifecycle\/review\.md/,
       "the main prompt links the full protocol",
     );
   });
@@ -543,7 +564,7 @@ describe("board skill: the acceptance matrix has one home", () => {
   const END = "<!-- acceptance-matrix:end -->";
   const copies = [
     ["lifecycle/acceptance.md", join(ROOT, "skills/meerkat/references/lifecycle/acceptance.md")],
-    ["review-protocol.md", join(ROOT, "skills/meerkat/references/review-protocol.md")],
+    ["lifecycle/review.md", join(ROOT, "skills/meerkat/references/lifecycle/review.md")],
     ["docs/acceptance.md", join(ROOT, "docs/acceptance.md")],
   ];
 
@@ -640,7 +661,10 @@ describe("board skill: the acceptance list rule", () => {
   });
 
   it("says an epic's acceptance is its children", () => {
-    const epic = readFileSync(join(ROOT, "skills/meerkat/references/scenarios/epic.md"), "utf8");
+    const epic = readFileSync(
+      join(ROOT, "skills/meerkat/references/lifecycle/epic-splitting.md"),
+      "utf8",
+    );
     assert.match(epic, /epic[^\n]*child/i);
     assert.match(epic, /rollup/);
   });
@@ -686,7 +710,10 @@ describe("board skill: the language of a card", () => {
 });
 
 describe("board skill: the container decision", () => {
-  const manual = readFileSync(join(ROOT, "skills/meerkat/references/scenarios/epic.md"), "utf8");
+  const manual = readFileSync(
+    join(ROOT, "skills/meerkat/references/scenarios/create.md"),
+    "utf8",
+  );
   const lifecycle = readFileSync(
     join(ROOT, "skills/meerkat/references/lifecycle/containers.md"),
     "utf8",
@@ -728,6 +755,6 @@ describe("board skill: the container decision", () => {
     assert.match(manual, /core, CLI, web, docs and fixtures/);
     assert.match(manual, /not a technical layer/i);
     assert.match(lifecycle, /not schema-enforced/i);
-    assert.match(lifecycle, /scenarios\/epic\.md#a-child-is-a-deliverable-not-a-layer/);
+    assert.match(lifecycle, /scenarios\/create\.md#a-child-is-a-deliverable-not-a-layer/);
   });
 });
