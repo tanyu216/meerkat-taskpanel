@@ -566,7 +566,9 @@ installer and the JavaScript callers, so the two cannot drift.
 The guard is a service-manager unit that keeps the **board server** alive. It is not a
 scheduled tick: it does not tick the loop, and it owns the data directory's write lock. A
 unit's definition is read once, when it is loaded; editing the file afterwards changes
-nothing until the job is reloaded.
+nothing until the job is reloaded. This section owns the unit definitions; the contract they
+serve — which faults recover in place, which exit, and the supervisor's real crash-to-ready
+window — is [the two-layer crash contract](ops/crash-contract.md).
 
 #### launchd unit (macOS)
 
@@ -889,6 +891,8 @@ real board's claim semantics (`scripts/verify/install-e2e.sh`).
 - [`evolutions.md`](evolutions.md) — the Evolution container.
 - [`ops/install.md`](ops/install.md) — installing, enabling and the per-kind table.
 - [`ops/observability.md`](ops/observability.md) — logs, metrics and the SLO.
+- [`ops/crash-contract.md`](ops/crash-contract.md) — the two-layer crash contract and the real
+  restart window.
 - [`maintenance/seams.md`](maintenance/seams.md) — decision / execute / observe modules.
 - `src/orchestrator/session.mjs`, `passes.mjs`, `queue.mjs` — the implementation.
 - `test/orchestrator/time-contract.test.mjs`, `test/contract/recovery-inventory.test.mjs` —

@@ -46,6 +46,7 @@ const REPOSITORY_ONLY = [
   "docs/ops/install.md",
   "docs/ops/observability.md",
   "docs/ops/publishing.md",
+  "docs/ops/crash-contract.md",
   "ARCHITECTURE.md",
 ];
 

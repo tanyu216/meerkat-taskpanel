@@ -34,9 +34,9 @@ the installer scripts may cite a design page as provenance, but nothing read at 
 this tree. The reverse is never allowed: an installed skill that cites `docs/scheduling.md`,
 `docs/lifecycle.md` or another repository-only page dangles after installation
 (`test/skill/installability.test.mjs`), even in a comment. The whole of `docs/maintenance/` is
-repository-only, as are `docs/ops/install.md`, `docs/ops/observability.md` and
-`docs/ops/publishing.md`; a target project may supply a file at the same path, but this
-repository's copy is not its documentation. `docs/agents/` is the home of a project's own board
+repository-only, as are `docs/ops/crash-contract.md`, `docs/ops/install.md`,
+`docs/ops/observability.md` and `docs/ops/publishing.md`; a target project may supply a file at
+the same path, but this repository's copy is not its documentation. `docs/agents/` is the home of a project's own board
 rules (`issue-tracker.md`, the historical `issue-tracer.md`, `triage-labels.md`, `domain.md`,
 `create-card.md`, the optional `decision-policy.md`, and the `review-scenarios/` directory of
 reviewer refinements); those are project
@@ -103,6 +103,7 @@ Installing, releasing and watching a deployment.
 | [install.md](ops/install.md) | Installing: `npx` / npm and source-checkout methods, the server runtime tree at `~/.meerkat-taskpanel`, and installing the skill into Claude Code, Codex or Pi; OpenClaw's manual two-skill route; `install.sh` usage, the per-agent-kind table and flags. |
 | [publishing.md](ops/publishing.md) | Releasing a version: npm packaging / publish (the tarball is a runnable board carrying `web/dist`), the git tag + GitHub Release pipeline, and the per-agent publication steps (Claude Code marketplace / Codex / Pi; OpenClaw is not a publication target). |
 | [observability.md](ops/observability.md) | The metrics sidecar (`/metrics`, the SLO `/health` verdict, Prometheus rules, OTLP export) and the processes' own structured logs: levels, the text line, request correlation, redaction, `taskd.log` ownership and rotation, and the `TASKD_LOG_*` keys. |
+| [crash-contract.md](ops/crash-contract.md) | The two-layer crash contract: the fault classes recovered in place and their records, the process boundary (one `process_crash`, bounded cleanup, exit 1), the exits that are not crashes, and the real crash-to-ready window for launchd, systemd and compose — with the per-layer commands that re-run the proof. |
 
 The agent-facing skill definitions live beside the skills themselves:
 [`../skills/meerkat/SKILL.md`](../skills/meerkat/SKILL.md) and
