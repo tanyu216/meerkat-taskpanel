@@ -20,8 +20,8 @@ Three layers:
 
 - **This page** — what every operation shares.
 - **`references/scenarios/<operation>.md`** — the runbook for one operation.
-- **`references/lifecycle/`, `references/schema/`, `references/cli/`, `review-protocol.md`,
-  `projects-json.md`, `capabilities.md`** — the deep authorities.
+- **`references/lifecycle/`, `references/schema/`, `references/cli/`, `projects-json.md`,
+  `capabilities.md`** — the deep authorities.
 
 Open exactly one scenario page for the card in hand, then only the deep section that page
 names. **Do not read `cli.md`, `lifecycle/*` or `schema/*` end to end**: the board is the
@@ -152,9 +152,9 @@ review card's first line stays exactly `VERDICT: APPROVE` or `VERDICT: REJECT`.
 once at creation in the card's language (rule 2); each report entry's `text` repeats it
 character for character, because the gate matches by normalised text. Write the `note`,
 `conclusion` and `leftovers` in the card's language, never the item. Another author's or frozen
-text stays as it is. Baseline and reviewer contract:
+text stays as it is. Baseline and review-card contract:
 [`references/lifecycle/delivery.md#4a-the-acceptance-baseline`](references/lifecycle/delivery.md#4a-the-acceptance-baseline),
-[`references/review-protocol.md#3-the-reviewers-protocol`](references/review-protocol.md#3-the-reviewers-protocol).
+[`references/lifecycle/review.md`](references/lifecycle/review.md).
 
 **Prose fields are Markdown** — a comment's `body`, a report's conclusion/leftovers and an
 acceptance `note` render as Markdown; the item's `text` stays plain
@@ -212,7 +212,7 @@ is never reviewed again. One the supervisor dispatched is already claimed by the
 heartbeat it, do not re-claim, deliver a report **on this card** whose first line is exactly
 `VERDICT: APPROVE` or `VERDICT: REJECT`, and move neither card. Entry sequence:
 [`references/scenarios/review.md`](references/scenarios/review.md); protocol:
-[`references/review-protocol.md`](references/review-protocol.md).
+[`references/lifecycle/review.md`](references/lifecycle/review.md).
 
 ## Waiting
 
@@ -254,8 +254,8 @@ Read only the section a scenario page names.
 | the board's workflow plan | `references/lifecycle/workflow.md` |
 | commands, flags, exit codes | `references/cli.md` |
 | command semantics, JSON envelope, returns | `references/cli/` |
-| the state model, delivery, acceptance, containers, refusals | `references/lifecycle/` |
+| the state model, delivery, review, acceptance, containers, refusals | `references/lifecycle/` |
 | the wire object, records, identifiers, blocked reasons | `references/schema/` |
-| the review protocol and verdict | `references/review-protocol.md` |
+| the review card, its verdict and the loop's response | `references/lifecycle/review.md` |
 | the project ↔ directory map | `references/projects-json.md` |
 | supervisor bindings and live events | `references/capabilities.md` |

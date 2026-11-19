@@ -6,11 +6,12 @@ Two flows share that machinery: a **flow-A** card is the work; a **flow-B** card
 independent review of one delivery of it. This page is the design of both flows and of the
 workflow channel that joins them.
 
-It is a design page, not a procedure. The state model and the reviewer's protocol are stated
-here; the installed board skill ships them as its **deployed contracts**
-([`lifecycle/transitions.md`](../skills/meerkat/references/lifecycle/transitions.md), its
-sibling `lifecycle/` pages, and
-[`review-protocol.md`](../skills/meerkat/references/review-protocol.md)). The acceptance model
+It is a design page, not a procedure. The state model is stated here; the installed board
+skill ships the board's side of it as its **deployed contracts**
+([`lifecycle/transitions.md`](../skills/meerkat/references/lifecycle/transitions.md) and its
+sibling `lifecycle/` pages, including
+[`lifecycle/review.md`](../skills/meerkat/references/lifecycle/review.md)), and the `reviewer`
+role skill ships the reviewer's own protocol. The acceptance model
 is [acceptance.md](acceptance.md); when the passes run is [scheduling.md](scheduling.md); the
 wait-time watcher is [sla.md](sla.md). This page states what each mechanism guarantees, where
 the guarantee lives, and why it is shaped that way.
@@ -802,7 +803,7 @@ while identity stays in the marker so every claim/heartbeat/report path remains 
 | What happens after a delivery? | `src/core/domain/workflow.mjs` |
 | Who performs the writes? | `src/orchestrator/runners.mjs` |
 | When do the passes run? | [scheduling.md](scheduling.md) |
-| What does the agent do? | Its **deployed contracts**: [`lifecycle/transitions.md`](../skills/meerkat/references/lifecycle/transitions.md) and its sibling `lifecycle/` pages, [`review-protocol.md`](../skills/meerkat/references/review-protocol.md), [`cli.md`](../skills/meerkat/references/cli.md) |
+| What does the agent do? | Its **deployed contracts**: [`lifecycle/transitions.md`](../skills/meerkat/references/lifecycle/transitions.md) and its sibling `lifecycle/` pages (including [`lifecycle/review.md`](../skills/meerkat/references/lifecycle/review.md)), [`cli.md`](../skills/meerkat/references/cli.md) |
 
 ## See also
 

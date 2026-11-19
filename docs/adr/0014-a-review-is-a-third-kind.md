@@ -9,7 +9,7 @@
 - **Supersedes**: the "a review is an ordinary `kind=task` card" rule in
   `docs/lifecycle.md` (D3 and the rejected "A `kind=review`" option),
   `docs/scheduling.md`, `GLOSSARY.md` ("Review card"), and
-  `skills/meerkat/references/review-protocol.md`; it also replaces the
+  `skills/meerkat/references/lifecycle/review.md`; it also replaces the
   "`kind=review` is only a marker filter" statement in
   `docs/maintenance/contract.md`.
 
@@ -106,7 +106,7 @@ audited" because the database CHECK ties them together.
 - **Documents replaced.** The "review is an ordinary `kind=task`" rule is
   replaced in these five records: `docs/lifecycle.md` (D3 and the rejected
   "A `kind=review`" option), `docs/scheduling.md` ("There is no `kind=review`"),
-  `GLOSSARY.md` "Review card", `skills/meerkat/references/review-protocol.md`,
+  `GLOSSARY.md` "Review card", `skills/meerkat/references/lifecycle/review.md`,
   and `docs/maintenance/contract.md`. The create/list vocabulary in
   `src/core/README.md`, `skills/meerkat/references/cli.md` and
   `skills/meerkat/references/capabilities.md` moves with them;

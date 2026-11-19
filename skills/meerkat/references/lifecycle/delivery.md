@@ -88,7 +88,7 @@ description replacement, human prune) is [`../scenarios/edit.md`](../scenarios/e
   the review card's own) before it can close anything, and the review report must carry at
   least one `command` anchor — the reviewer runs the checks itself, so an APPROVE that
   ran nothing is refused (`ACCEPTANCE_INCOMPLETE`, `details.reason = "no_command_evidence"`); see
-  [`review-protocol.md`](../review-protocol.md).
+  [`review.md`](review.md).
 - **Epics.** For the delivery/done gate only, a container's own snapshot is informational;
   its acceptance fact there is the current round's rollup over its children (§6). The
   review-verdict gate (`assertReviewEvidence`) still enforces it: an `APPROVE` on a review of

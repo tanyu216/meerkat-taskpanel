@@ -35,10 +35,11 @@ tree moved past the sha.
 
 **Purpose.** Judge from the sources, not from the report's summary of them.
 **Do.** Read the description, every comment, the frozen acceptance (the original's list plus
-this review card's generic items), the brief and `plan.md`, this round's report and evidence,
-prior findings, and the `## Handoff` block. The block sits in the original's description when a
-design stage adopted it, and in this round's report when `meta.stage_handoff=required`; take its
-paths from the block rather than the task id. A loop-created rework/fix child (`meta.rework_of`)
+this review card's generic items), the brief (`.meerkat/<original>/card.md`) and `plan.md`, this
+round's report and evidence, prior findings, and the `## Handoff` block. The block sits in the
+original's description when a design stage adopted it, and in this round's report when
+`meta.stage_handoff=required`; take its paths from the block rather than the task id. A
+loop-created rework/fix child (`meta.rework_of`)
 inherits its parent epic's handoff. Discover the project's own standards: `CLAUDE.md` /
 `AGENTS.md`, `docs/tech-spec.md`, `docs/architecture.md`, `CONTRIBUTING.md`, ADRs, the glossary,
 `design/contracts/`, `docs/agents/` (including `review-scenarios/`), `docs/ops/`.

@@ -1,8 +1,9 @@
 # Reviewing a delivered card (flow B)
 
-This page is the entry card for a review; do not read the other scenario pages. The protocol
-itself is `../review-protocol.md` — this page only tells you when it applies and what the
-delivery must start with.
+This page is the entry card for a review; do not read the other scenario pages. The reviewer's
+own procedure is the `reviewer` role skill's `references/review-protocol.md`; the board's side
+is `../lifecycle/review.md` — this page only tells you when it applies and what the delivery
+must start with.
 
 ## Is this a review card?
 
@@ -27,7 +28,7 @@ candidates` is claimed like any `todo` card.
 5. Move neither card — the loop applies the verdict and closes the review card.
 
 <!-- read-next:begin -->
-- [`../review-protocol.md#2-the-review-cards-identity`](../review-protocol.md#2-the-review-cards-identity)
-- [`../review-protocol.md#3-the-reviewers-protocol`](../review-protocol.md#3-the-reviewers-protocol)
-- [`../review-protocol.md#6-what-happens-after-a-delivery`](../review-protocol.md#6-what-happens-after-a-delivery)
+- [`../lifecycle/review.md#the-review-cards-identity`](../lifecycle/review.md#the-review-cards-identity)
+- [`../lifecycle/review.md#the-verdict-and-the-boards-response`](../lifecycle/review.md#the-verdict-and-the-boards-response)
+- [`../lifecycle/review.md#what-happens-after-a-delivery`](../lifecycle/review.md#what-happens-after-a-delivery)
 <!-- read-next:end -->

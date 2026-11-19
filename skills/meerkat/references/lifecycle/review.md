@@ -1,10 +1,10 @@
-# The review protocol — flow A, flow B, and the verdict contract
+# Review cards: flow B, identity and the board's response
 
-> One delivery, one independent review, one verdict. the `lifecycle/` pages are the state
-> model; `cli.md` is the command surface. This page is the agent-facing contract: what a
-> review card is, how to recognise one, what a reviewer writes, and who may close what.
+> The review card is the object of flow B. The delivery gate is `delivery.md`; the acceptance
+> modes are `acceptance.md`; the reviewer's own procedure is the `reviewer` role skill's
+> `references/review-protocol.md`.
 
-## 1. Two flows
+## Two flows
 
 | Flow | What it is | Who writes the marker |
 |---|---|---|
@@ -25,7 +25,7 @@
   (fail-safe — an unknown card is not exempted from review), and detection reads the
   structural marker below.
 
-## 2. The review card's identity
+## The review card's identity
 
 A review card is `kind='review'` (ADR 0014). Its identity is still two **immutable
 columns**:
@@ -64,109 +64,13 @@ A re-delivery after a rejection is a **new round of the original**, so it needs 
 card**. One review card covers one `(original, delivery round)` pair; the loop's idempotency
 key is `loop-review|<original-ref>|r<round>`.
 
-## 3. The reviewer's protocol
+## The verdict and the board's response
 
-### Step 0 — the review is still valid
+The board parses the verdict and the loop performs the writes. This section is what the board
+requires and does; the reviewer's own steps — the ledger, the delivered sha, the anchors and
+the security audit — are the `reviewer` role skill's `references/review-protocol.md`.
 
-```bash
-taskctl issue get <original> --json --actor-kind <kind> --agent <reviewer>
-```
-
-If the original is no longer `in_review`, or its `delivery_round` is not the round recorded
-on the review card:
-
-1. leave a `note` comment on the review card saying so;
-2. stop. Do **not** deliver a verdict, and never move either card.
-
-What the loop does next depends on why the target moved:
-
-- **The original was canceled** — the loop cancels the review card (`cancel_review`).
-- **The original is on a later round** — the verdict is history; the loop closes the review
-  card (`round_mismatch`) without touching the original. A review card that is not `in_review`
-  is canceled rather than closed, because `done` is reachable only from `in_review`.
-- **The original is `done` at the same round** — the loop raises `verdict_unreadable` and
-  leaves the review card open. A human cancels it in one move: `in_review → canceled`
-  (TP-0125).
-- **The verdict cannot be read, or an `APPROVE` does not cover its baseline** — the loop
-  re-dispatches the review card for a second review (`meta.review_retry`, at most two
-  reopens). A reopen is the two-hop `in_review → in_progress → todo`; the card is claimed
-  again and reviewed from scratch. When the bound is reached the loop raises
-  `review_retries_exhausted` and leaves the card for a human. A done original is not
-  reopened: there is nothing left to review.
-
-### Read
-
-- the original's description and every acceptance item — the **frozen snapshot** (`acceptance`
-  in `issue get --json`); `meta.acceptance` / `meta.acceptance_legacy` only fill in for a
-  grandfathered card whose snapshot was never seeded;
-- `.meerkat/<original>/card.md` (the authoritative brief) and `.meerkat/<original>/plan.md`
-  (the worker's plan, if it exists), plus the notes, evidence, report drafts and attachments
-  in that directory;
-- the current round's delivery report and its evidence anchors;
-- the comment trail, looking for decision / defect entries and their resolution — a recorded
-  decision, a linked filed follow-up card, or the director's disposition;
-- for an epic: the rollup report and each child's state.
-
-An `APPROVE` is checked against **two** baselines before it can close anything: the review
-report must cover every item of the original's snapshot and of the review card's own snapshot
-(the original's list plus the generic review items). A `REJECT` is never checked for coverage
-— `partial` / `not_met` is its normal shape. If the baseline itself is wrong, rework the
-original (a new round re-freezes it); a reviewer cannot edit it. The pass/fail rules for an
-item, and the omission check's `meta.acceptance_derived` flag, are in
-[`lifecycle/delivery.md` §4a](lifecycle/delivery.md#4a-the-acceptance-baseline).
-
-For an **epic**, the rollup is the delivery. An `APPROVE` additionally needs the epic's
-current-round rollup (`is_rollup = 1`) to still match its children; a missing rollup is
-`rollup_unverified`, a stale one is `rollup_stale` (both are log-only alerts — the loop plans
-no approval). The repair is a rework of the epic, which starts a new round and a fresh
-rollup. The rollup's own shape is in
-[`lifecycle/containers.md` §6](lifecycle/containers.md#6-containers).
-
-For an **evolution**, the review is a **synthesis review**, not a re-review of its children's
-diffs: read each current child's report and verdict and the rollup, then judge the frozen
-criteria at the evolution's height. Run every `command:<cmd>` criterion **verbatim in the
-project directory** (an evolution has no lane), inside the review turn's timeout, and record
-`{kind:"command", cmd, exit_code}` plus what you observed; a missing or failed run is not
-evidence. A frozen criterion is never `not_applicable` — a cancelled child is not proof — and an
-`APPROVE` needs every criterion `met` with every frozen command exiting 0. A metric is optional
-observation: `meta.metric` / `meta.metric_command` / `meta.metric_round` on the review card, never
-a verdict condition.
-
-The omission check is unconditional: every requirement in the description, comments and plan
-must map to an acceptance item and to evidence, or be explicitly deferred with a recorded
-decision. A narrowed acceptance list, an unexplained deviation from `plan.md`, or a missing
-requirement is grounds for `VERDICT: REJECT`. If `plan.md` does not exist, say so and fall back
-to the description and acceptance snapshot; absence alone is not a reject. For an epic, check
-that the children cover the epic's description and that no child is omitted from the rollup.
-
-### What an APPROVE must contain
-
-The board checks an APPROVE against the original's snapshot and the review card's own
-baseline. It also refuses one it cannot check:
-
-- **the ledger** — every requirement in the description, comments, `plan.md` and the handoff
-  mapped to an acceptance item *and* an implementation (`path:line`, a test, a visible
-  behaviour); an uncovered row is a `VERDICT: REJECT`, not a note;
-- **the delivered sha** — the report names the `commit` it verified, and every `path` anchor
-  exists at that sha (`git show <sha>:<path>`); a claim visible only in the live working tree
-  is unverified (another lane may be writing there), and a `path` anchor absent at the sha is
-  a fabricated anchor;
-- **an anchor per claim** — each `met` cites `evidence[n]` from the review report's own
-  `evidence[]`. A `met` with no reference (`no_anchor`) or one that points past the list
-  (`dangling_anchor`) is `ACCEPTANCE_INCOMPLETE`. The report must also carry at least one
-  `command` anchor, because the reviewer runs the affected checks itself
-  (`details.reason = "no_command_evidence"`);
-- **the earlier findings** — every item the baseline carries from an earlier round is
-  resolved with its evidence or explicitly deferred; a silent drop is a `REJECT`;
-- **the gate** — the checks `meta.review_gate` names, their exit codes and coverage, or
-  `n/a — none declared` with the targeted checks named.
-
-A `met` that cannot be reproduced is `not_met`; `partial` never softens a requirement that
-was not implemented. These are the same rules the role assets state
-(`skills/reviewer/references/security-checklist.md`), and the supervisor mirrors them before it
-plans an `approve` (`verdict_unsupported`, then the bounded `reopen_review`).
-
-### Deliver
+### Writing it
 
 Write the verdict **on the review card**, not on the original:
 
@@ -179,26 +83,61 @@ The report's `conclusion` must have **`VERDICT: APPROVE`** or **`VERDICT: REJECT
 **first line**. Everything after that line is carried into the rework comment, together with
 the report's `leftovers` — this is where the reviewer writes its findings once.
 
-### Do not move
+Do not claim or heartbeat the original, and do not move either card: the board parses the
+verdict and the loop performs the writes, so a reviewer that moves a card is racing the
+acceptor.
 
-- Do not claim or heartbeat the original.
-- Do not move the original.
-- Do not move the review card. The loop applies the verdict and closes the review card.
+### What the board checks
 
-The board parses the verdict and the loop performs the writes. A reviewer that moves a card
-is racing the acceptor.
+An `APPROVE` is checked against **two** baselines before it can close anything: the original's
+frozen snapshot (`acceptance` in `issue get --json`) and the review card's own snapshot (the
+original's list plus the generic review items). A `REJECT` is never coverage-checked —
+`partial` / `not_met` is its normal shape. If the baseline itself is wrong, rework the
+original (a new round re-freezes it); a reviewer cannot edit it. The pass/fail rule for an
+item, and the omission check's `meta.acceptance_derived` flag, are in
+[`delivery.md` §4a](delivery.md#4a-the-acceptance-baseline).
 
-### An APPROVE the board refuses
+On an `auto` or `human` card the board also refuses, at write time, an `APPROVE` whose
+current-round delivery report cannot close the card — a criterion left `partial` / `not_met`,
+or a `met` naming no evidence anchor. That is `ACCEPTANCE_INCOMPLETE` with the items named,
+and re-delivering the same verdict is refused again: write **`VERDICT: REJECT`** instead,
+with those items as findings. A recorded `APPROVE` over such a report has no exit (the report
+binds its round), so the board will not let you create one.
 
-On an `auto` or `human` card the board checks, when the verdict is **written**, that the original's
-current-round delivery report can still close the card. If it cannot — a criterion left
-`partial`/`not_met`, or a `met` naming no evidence anchor — the delivery is refused with
-`ACCEPTANCE_INCOMPLETE`, naming the items. That is not a transient error and re-delivering the
-same verdict will be refused again: write **`VERDICT: REJECT`** instead, with those items as
-your findings. A recorded APPROVE over such a report has no exit (the report binds its round),
-so the board will not let you create one.
+The supervisor mirrors these checks before it plans an `approve`: it raises
+`verdict_unsupported` first, and only then the bounded `reopen_review`.
 
-## 4. Acceptance mode
+### If the review no longer stands
+
+```bash
+taskctl issue get <original> --json --actor-kind <kind> --agent <reviewer>
+```
+
+If the original is no longer `in_review`, or its `delivery_round` is not the round recorded
+on the review card: leave a `note` comment on the review card saying so, deliver no verdict,
+and move neither card. What the loop does next depends on why the target moved:
+
+- **The original was canceled** — the loop cancels the review card (`cancel_review`).
+- **The original is on a later round** — the verdict is history; the loop closes the review
+  card (`round_mismatch`) without touching the original. A review card that is not `in_review`
+  is canceled rather than closed, because `done` is reachable only from `in_review`.
+- **The original is `done` at the same round** — the loop raises `verdict_unreadable` and
+  leaves the review card open. A human cancels it in one move: `in_review → canceled`.
+- **The verdict cannot be read, or an `APPROVE` does not cover its baseline** — the loop
+  re-dispatches the review card for a second review (`meta.review_retry`, at most two
+  reopens); when the bound is reached it raises `review_retries_exhausted` and leaves the card
+  for a human. A done original is not reopened: there is nothing left to review.
+
+### Epic rollups
+
+An `APPROVE` on an epic additionally needs the epic's current-round rollup (`is_rollup = 1`)
+to still match its children; a missing rollup is `rollup_unverified` and a stale one is
+`rollup_stale` — both log-only alerts, and the loop plans no approval on either. The repair
+is a rework of the epic, which starts a new round and a fresh rollup. The checks the rollup
+must pass are the `reviewer` role's `references/scenarios/epic-rollup.md`; its shape is in
+[`containers.md` §6](containers.md#6-containers).
+
+## Acceptance mode
 
 The card's own `acceptance_mode` is the whole rule; there is no policy, no project default
 and no scope. It selects the closer, not the review: `auto` and `human` both produce a review
@@ -235,9 +174,9 @@ finished. A reviewer never closes the card it reviewed.
 
 The board enforces the mode; `ACCEPTANCE_FORBIDDEN` carries `mode` and `reviewCard` in its
 `details`. What the matrix means for the loop is in
-[`lifecycle/acceptance.md` §7](lifecycle/acceptance.md#7-acceptance-one-mode-per-card).
+[`acceptance.md` §7](acceptance.md#7-acceptance-one-mode-per-card).
 
-## 5. The human's side
+## The human's side
 
 - **`REVIEW_PENDING`** — a human closing a **`human`** card while a **current-round** review
   card is still open. Let the review finish (or cancel an abandoned review card) first.
@@ -250,7 +189,7 @@ The board enforces the mode; `ACCEPTANCE_FORBIDDEN` carries `mode` and `reviewCa
 - **Reopen the original, never the review card.** A review card is a loop artefact and cannot
   be reopened; reopening the original produces the next round's review.
 
-## 6. What happens after a delivery
+## What happens after a delivery
 
 ```text
 worker delivers            original in_review (round N)
@@ -290,7 +229,7 @@ Failure isolation is the loop's: one action failing never stops the rest, and th
 is closed last, so a crash between the original's move and the card's close is recovered on
 the next pass.
 
-## 7. Review-side refusals
+## Review-side refusals
 
 A review card can be refused by the same codes as any other card — `REPORT_REQUIRED`,
 `REPORT_ROUND_MISMATCH`, `ACCEPTANCE_FORBIDDEN`, `REVIEW_PENDING`, `REVIEW_REQUIRED`,
@@ -298,9 +237,9 @@ A review card can be refused by the same codes as any other card — `REPORT_REQ
 (`in_review → canceled` is legal since TP-0125.) The reopen, parent/child and review-of-review refusals are
 also database triggers, so a raw writer cannot bypass the command layer. The full
 table, with when each fires, is in
-[`lifecycle/refusals.md` §9](lifecycle/refusals.md#9-refusals).
+[`refusals.md` §9](refusals.md#9-refusals).
 
-## 8. Boundaries
+## Boundaries
 
 - A review card is `kind='review'` (ADR 0014): it is claimable, heartbeat-able, and delivered like any
   other card. It is special only in what its report must contain and in who may close it.
