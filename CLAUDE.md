@@ -42,7 +42,8 @@ cost, never a silent drift.
   checks its change needs; the full suite and the security scans run in CI on a remote push.
   `/setup-meerkat` installs and configures the board and manages roles; it writes no project
   rules.
-- Reviewer scenarios live in `docs/agents/review-scenarios/` — currently `meerkat.md` — and
+- Reviewer scenarios live in `docs/agents/review-scenarios/` — currently `meerkat.md` and
+  `evolution.md` — and
   the reviewer reads every file there at the delivered sha. Add or change one through the
   installed `coding-init` skill's project-rules step, never by a role or a card by hand; the
   agent-instruction entry names the directory and every file in it.

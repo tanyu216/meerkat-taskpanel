@@ -61,6 +61,7 @@ this repository's own.
 | [triage-labels.md](agents/triage-labels.md) | The five canonical triage roles and the label strings this repository uses for them. |
 | [create-card.md](agents/create-card.md) | This project's own card-creation choices — scope, acceptance-mode selection and the epic boundary; a thin override of the `meerkat` skill's manual, never board data. |
 | [review-scenarios/meerkat.md](agents/review-scenarios/meerkat.md) | This project's reviewer scenario — the concrete contract, data, design, security and evidence checks a review runs here, discovered under `docs/agents/review-scenarios/`. |
+| [review-scenarios/evolution.md](agents/review-scenarios/evolution.md) | This project's reviewer scenario for an evolution's synthesis review — the frozen criteria, the round digest, the two-section rollup and the unobservable-command refusal, discovered under the same directory. |
 
 ## Repository maintenance
 
@@ -74,6 +75,7 @@ never installed and a target project does not receive them.
 | [contract.md](maintenance/contract.md) | The contract snapshots — the HTTP API (routes, error codes, wire fields) and the CLI surface (`taskctl` commands, flags, envelope keys): what each freezes, the `--update` workflow, and the pre-push / pre-tag / CI gates. |
 | [migration.md](maintenance/migration.md) | The append-only SQL schema gate, and the note recording the MCP integration's removal. |
 | [seams.md](maintenance/seams.md) | The loop's decision / execute / observe seams: which modules judge, which write, which only read, and the rule for a mixed module. |
+| [skill-budget.md](maintenance/skill-budget.md) | The `skills/meerkat/` markdown cap: the current bound, the raise history, and the over-cap rule (trim, or a recorded waiver — never a silent raise). |
 
 ## Design
 
@@ -82,7 +84,7 @@ How the product behaves, and why.
 | Document | Contents |
 |---|---|
 | [lifecycle.md](lifecycle.md) | The card lifecycle: flow A (create, claim, wait, deliver, accept), the delivery round and the delivery gate, flow B (the review card's identity, dispatch, verdict and outcomes), the workflow pass, containers, the enforcement layers, the standing states, and the decisions and limits behind them. |
-| [evolutions.md](evolutions.md) | The proposed Evolution container (ADR 0027): its vocabulary, the fourth kind and its data model, the one round/hold state, the lifecycle and workflow phase, the synthesis evaluation gate, replanning by detaching the current increment, the slice/safety budget, failure modes and non-goals. A design page — the behaviour lands in later cards. |
+| [evolutions.md](evolutions.md) | The Evolution container (ADR 0027): its vocabulary, the fourth kind and its data model, the one round/hold state, the lifecycle and workflow phase, the synthesis evaluation gate, replanning by detaching the current increment, the slice/safety budget, failure modes and non-goals. Current behaviour, implemented across the engine, CLI, contract and web. |
 | [acceptance.md](acceptance.md) | The acceptance model — who may close a card: the single-layer card vocabulary (`off | auto | human`), resolution at creation and why the fallback is `auto`, the three modes, review's independence from the closer, the standing states, the three enforcement layers, and the known limits. |
 | [scheduling.md](scheduling.md) | The scheduling model: the ping/continue clocks, the deterministic loop passes, the fire-only cost gate, the atomic-claim dispatch, the event subscriber, and the three-agent-kind trigger differences. |
 | [sla.md](sla.md) | The SLA design: the wait-time model, why the board computes and the loop notifies, the threshold table and tier ladder, the working-hours basis, the alert tuple, the row detectors, de-duplication and pre-emit re-check, the peer watchdog, and the decisions with their costs. |

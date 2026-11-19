@@ -53,6 +53,7 @@ import {
   isHumanComment,
   isQuestionComment,
   newestQuestion,
+  questionOpen,
 } from "./questions.mjs";
 
 // ---------------------------------------------------------------------------
@@ -349,6 +350,45 @@ export function readCardForRedispatch(opts, ref, log = () => {}, run = runCli) {
   }
   const status = read.data?.task?.status;
   return { ok: true, status: typeof status === "string" ? status : null, error: null };
+}
+
+/**
+ * Does one card still carry an **open** agent question?
+ *
+ * The worker turn's second proof. A turn that exits 0 with the card still
+ * `in_progress` delivered nothing — unless it asked and held with
+ * `issue wait`, which leaves the card `in_progress` by design. One read
+ * (`issue get --include comments`) carries both the card and its trail, and
+ * the settle rule is the shared `questionOpen` predicate — the same one the
+ * question lane, the CLI and the SLA patrol use.
+ *
+ * A failed read is returned, never thrown: the caller treats it as unknown and
+ * does not punish the turn for a board it could not see.
+ *
+ * @param {object} opts
+ * @param {string} ref
+ * @param {(message: string) => void} [log]
+ * @param {Function} [run] the `runCli` seam, injectable for tests
+ * @returns {{ok: boolean, open: boolean|null, error: string|null}}
+ */
+export function readOpenQuestionForCard(opts, ref, log = () => {}, run = runCli) {
+  const agent = Array.isArray(opts.agents) && opts.agents.length > 0 ? opts.agents[0] : null;
+  if (agent === null) return { ok: false, open: null, error: "no agent configured" };
+  const read = run(opts, agent, [
+    "issue",
+    "get",
+    String(ref),
+    "--include",
+    "comments",
+    "--json",
+  ]);
+  if (!read.ok) {
+    log(`open-question check for ${ref} failed: ${read.error}`);
+    return { ok: false, open: null, error: read.error };
+  }
+  const task = read.data?.task ?? {};
+  const comments = Array.isArray(read.data?.comments) ? read.data.comments : [];
+  return { ok: true, open: questionOpen(task, newestQuestion(comments)), error: null };
 }
 
 /**

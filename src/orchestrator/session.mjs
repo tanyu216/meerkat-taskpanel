@@ -22,6 +22,7 @@ import { basename, dirname, join } from "node:path";
 import { cardDirRel, cardFileRel } from "../foundation/card-brief.mjs";
 import { BOARD_ACTOR_ID, DIRECTOR_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
+import { createCpuSampler } from "../foundation/host-cpu.mjs";
 import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
 import {
   loadRoles,
@@ -50,7 +51,7 @@ import {
 } from "./interrupts.mjs";
 import { createKindPool } from "./kind-session.mjs";
 import { agentPaths } from "./options.mjs";
-import { drainInFlight, readCardForRedispatch, readCheckpointOutcome, readIntakeOutcome, readQuestionOutcome, readRedispatchContext, readReplanOutcome, readRouteOutcome, readTriageOutcome, runCli, runCliAsync, settleIntakeExhausted } from "./runtime.mjs";
+import { drainInFlight, readCardForRedispatch, readCheckpointOutcome, readIntakeOutcome, readOpenQuestionForCard, readQuestionOutcome, readRedispatchContext, readReplanOutcome, readRouteOutcome, readTriageOutcome, runCli, runCliAsync, settleIntakeExhausted } from "./runtime.mjs";
 import { createBoardSession } from "./board-session.mjs";
 import { isTurnTimeoutError } from "./turn-errors.mjs";
 import {
@@ -119,7 +120,9 @@ export {
 } from "../foundation/loop-state.mjs";
 import { resolveLoopState } from "../foundation/state-dir.mjs";
 import {
+  CPU_SAMPLE_WINDOW_MS,
   DEAD_ROW_SCAN_MS,
+  DEFAULT_CPU_PAUSE_PCT,
   OPENER_TIMEOUT_MS,
   POOL_HEARTBEAT_MS,
   POOL_REATTACH_MAX_MS,
@@ -383,6 +386,12 @@ export function createSessionPool(input = {}) {
   // A retry must re-read the board: a worker can deliver (or a human can move
   // the card) while the turn that was about to be retried is still unwinding.
   const revalidateCard = typeof input.revalidateCard === "function" ? input.revalidateCard : null;
+  // A successful worker turn has to prove it moved the card. `issue wait` is
+  // the one legitimate reason a worker leaves it `in_progress`, so the card's
+  // open question is read before a still-`in_progress` turn is called a miss.
+  // Null in tests that do not inject a board.
+  const readOpenQuestion =
+    typeof input.readOpenQuestion === "function" ? input.readOpenQuestion : null;
   // A director turn's exit code is not evidence: the card must be re-read to
   // prove it was released. Null in tests that do not inject a board.
   const questionOutcome =
@@ -422,6 +431,19 @@ export function createSessionPool(input = {}) {
   const sessionMaxAgeMs = Number(opts.sessionMaxAgeMs ?? SESSION_DEFAULTS.sessionMaxAgeMs);
   const turnTimeoutMs = Number(opts.sessionTurnTimeoutMs ?? SESSION_DEFAULTS.turnTimeoutMs);
   const pollMs = Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs);
+  // TP-0278 — the whole-host CPU gate. One reading per planning pass; the
+  // threshold is a percentage of the machine, and an unreadable reading opens
+  // the gate. `input.cpuSampler` wins, then `opts.cpuSampler` (the tests'
+  // seam), and a real 5 s sampler is the production default.
+  const cpuSampler =
+    typeof input.cpuSampler?.sample === "function"
+      ? input.cpuSampler
+      : typeof opts.cpuSampler?.sample === "function"
+        ? opts.cpuSampler
+        : createCpuSampler({ windowMs: CPU_SAMPLE_WINDOW_MS });
+  const cpuPausePct = Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT);
+  // Set while the gate holds; the resume line reports how long it held.
+  let cpuPausedSince = null;
 
   // One session's kind environment: the kind's own `bin/` leads PATH so its
   // `taskctl` shim (which bakes `--actor-kind`) is the one a tool call finds, and
@@ -1672,6 +1694,10 @@ export function createSessionPool(input = {}) {
    * spawned, no ledger row is written, and the subagent budget is untouched.
    */
   async function routeQuestions(rows) {
+    // TP-0278 — a director turn is a new turn. Paused means no session opens
+    // and no question row is claimed; the rows stay `pending`, their attempt
+    // counter untouched, and are routed on the next interval.
+    if (cpuGatePaused(rows.length)) return 0;
     const groups = new Map();
     for (const row of rows) {
       const dir = String(row.target_dir ?? "");
@@ -1984,6 +2010,50 @@ export function createSessionPool(input = {}) {
   }
 
   /**
+   * Take one whole-host CPU reading and say whether new turns are paused.
+   *
+   * Called once per planning pass and once per question-routing pass. `null`
+   * (an unreadable reading) opens the gate: a failed measurement must never
+   * stop the board. Transitions are `info`; a pass that is merely still paused
+   * is `debug`, so a long pause leaves two informative lines, not a flood. The
+   * gate only stops *starting* a turn — in-flight turns, settlements,
+   * interrupts and recovery are untouched.
+   *
+   * @param {number} pendingRows rows still waiting to dispatch, for the report
+   * @returns {boolean} true when no new turn may start
+   */
+  function cpuGatePaused(pendingRows) {
+    const usage = cpuSampler.sample();
+    const usageText = usage === null ? "unknown" : `${Math.round(usage)}%`;
+    const paused = usage !== null && usage >= cpuPausePct;
+    if (!paused) {
+      if (cpuPausedSince !== null) {
+        const pausedMs = Math.max(0, now() - cpuPausedSince);
+        cpuPausedSince = null;
+        log(
+          `session: cpu gate resumed (usage ${usageText} < ${cpuPausePct}%) — ` +
+            `dispatching again (paused_ms ${pausedMs}, ${pendingRows} row(s) pending)`,
+        );
+      }
+      return false;
+    }
+    if (cpuPausedSince === null) {
+      cpuPausedSince = now();
+      log(
+        `session: cpu gate paused (usage ${usageText} >= ${cpuPausePct}%, ` +
+          `window ${CPU_SAMPLE_WINDOW_MS / 1000}s) — no new sessions`,
+      );
+    } else {
+      log(
+        `session: cpu gate held (usage ${usageText} >= ${cpuPausePct}%) — ` +
+          `${pendingRows} row(s) pending, ${Math.max(0, now() - cpuPausedSince)}ms paused`,
+        { level: "debug" },
+      );
+    }
+    return true;
+  }
+
+  /**
    * Route pending question rows only.
    *
    * This runs on its own interval, not inside the dispatch tick: the tick awaits
@@ -2057,6 +2127,12 @@ export function createSessionPool(input = {}) {
       return { ok: false, error: read.error, jobs: [], sends: [] };
     }
     const pending = read.value.cards.filter((card) => card.status === "pending");
+    // TP-0278 — the gate sits after recovery/prune and before any session opens
+    // or any row is claimed: a paused pass leaves every row `pending` with its
+    // counters untouched, and touches neither in-flight turns nor the
+    // settlement chain. The reading is taken on every pass — even an empty
+    // queue — so a pause/resume transition is never delayed by an idle board.
+    const cpuPaused = cpuGatePaused(pending.length);
     if (pending.length === 0) {
       return { ok: true, jobs: [], sends: [] };
     }
@@ -2073,6 +2149,11 @@ export function createSessionPool(input = {}) {
     const questionRows = pending.filter(isQuestionRow);
     const handoffRows = pending.filter((row) => !isQuestionRow(row) && due(row));
     if (handoffRows.length === 0) {
+      return { ok: true, jobs: [], sends: [] };
+    }
+    if (cpuPaused) {
+      // Nothing is claimed and no session is opened; the rows wait here with
+      // `attempts`/`recoveries` unchanged — a pause is not a failed attempt.
       return { ok: true, jobs: [], sends: [] };
     }
     const questionCards = new Set(questionRows.map((row) => String(row.card ?? "")));
@@ -2781,6 +2862,37 @@ export function createSessionPool(input = {}) {
           closeBoardSession(entry, "failed");
           persistState();
           return dispatched;
+        }
+      }
+      // P7 — a worker turn's deliverable is the card's move: delivered
+      // (`in_review`), parked with a question, or handed off. Left
+      // `in_progress`, the turn is checked for the one legitimate hold —
+      // `issue wait` — before it is called a miss and requeued under the same
+      // attempt bound as any other failed handoff. An unreadable card or
+      // question read stays fail-soft: silence is not proof of a missing
+      // delivery, so the row closes exactly as it did before.
+      if (!review && revalidateCard !== null) {
+        const live = await revalidateCard({ card: row.card, row });
+        if (live?.ok === true && live.status === "in_progress") {
+          const question =
+            readOpenQuestion === null ? null : await readOpenQuestion({ card: row.card, row });
+          if (question === null || question.ok !== true) {
+            log(
+              `session: worker ${row.card} stayed in_progress and its question state is ` +
+                `${question === null ? "not injected" : "unreadable"} — handoff closed`,
+              { level: "warn" },
+            );
+          } else if (question.open === true) {
+            log(`session: worker ${row.card} asked a question and held — handoff closed`);
+          } else {
+            const error = "worker turn ended without delivering or asking";
+            await settleFailedHandoff(row, false, error);
+            entry.worker.status = "idle";
+            entry.worker.lastError = error;
+            closeBoardSession(entry, "failed");
+            persistState();
+            return dispatched;
+          }
         }
       }
       appendWorkerTurn(stateDir, job.key, { kind: "result", text: String(outcome.result ?? "") });
@@ -3760,6 +3872,7 @@ export async function runSession(opts, deps = {}) {
     now: deps.now,
     isAlive: deps.isAlive,
     revalidateCard: (input) => readCardForRedispatch(opts, input.card, log),
+    readOpenQuestion: (input) => readOpenQuestionForCard(opts, input.card, log),
     readQuestionOutcome: (input) =>
       readQuestionOutcome(opts, input.card, input.questionId, log),
     routeOutcome: (input) => readRouteOutcome(opts, input.card, log),

@@ -15,8 +15,8 @@ IDs: `S` shared, `A` architecture, `R` reconstruction/audit, `I` implementation,
 
 ## Shared checks
 
-- **S1.** Re-read the card, its brief, the frozen `acceptance` and this card's `plan.md` — without
-  a card, the handed work and the artifact.
+- **S1.** Re-read the card, its brief, the frozen `acceptance` and `plan.md` — without a card,
+  the handed work and the artifact.
 - **S2.** The mapping covers every description requirement, comment decision, acceptance item
   and touched error/boundary/regression scenario, and each row was written when observed. A row
   added at delivery is a recollection, not evidence.
@@ -28,10 +28,10 @@ IDs: `S` shared, `A` architecture, `R` reconstruction/audit, `I` implementation,
   Reconstruction rows are prefixed `reconstructed — <evidence>`.
 - **S4.** A **leftover** is work the card surfaced but does not own: outside the frozen
   acceptance, with the item, its owner and the follow-up card; a non-defect leftover outside
-  the board's scope names why no card is needed. An out-of-scope defect is filed
-  by its finder in `backlog`, bug-labelled and `meta.fixes` = this card, and named here. A
-  blocker, not a leftover: a red gate, a security finding, a missing acceptance item, a missing
-  or invalid handoff path, or a published contract, schema or migration change.
+  the board's scope names why no card is needed. An out-of-scope defect is filed by its finder in `backlog`,
+  bug-labelled and `meta.fixes` = this card, and named here. A blocker, not a leftover: a red gate,
+  a security finding, a missing acceptance item, a missing handoff path, or a published contract,
+  schema or migration change.
 - **S5.** Re-run the gates you claim; a red gate is a blocker, not a leftover. The decision
   round is closed: every item answered or explicitly deferred, no frontier open.
 - **S6.** If the card has a `## Handoff` block or a project epic graph's stage row, every named
@@ -162,6 +162,7 @@ Confirm the report gives every baseline item its status and falsifiable evidence
 leftover its owner and follow-up. The report is `plan.md`'s table projected onto the card's
 acceptance — not a narrative rewritten at delivery. A card with an open omission, a red gate or
 an unanswered question is not delivered: close it and re-run, or ask and keep the card open.
+**A red acceptance item is fixed inside this turn**, not shipped as a `not_met` note.
 The delivered tree is committed on the card's branch and the report carries the `commit` anchor.
 The project's integration branch was merged into the lane before delivery, with any conflicts
 resolved and the checks re-run; nothing was merged, rebased or pushed from this card — landing

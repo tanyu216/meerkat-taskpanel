@@ -26,7 +26,9 @@ skill's — this file audits the work, not those contracts.
 - **W5.** The tree is coherent at every commit the report names.
 - **W6.** The tests covering the change and its downstream impact, plus the checks this card
   declares, were run against the delivered tree; the security audit is the reviewer's; a red is
-  a blocker, not a leftover.
+  a blocker, not a leftover. The card's acceptance items were run too; a red one is fixed
+  **inside this turn** and the check re-run before delivery. The turn timeout is the bound — a
+  turn that runs out is the outer loop's timeout, not a delivery.
 - **W7.** The work stayed inside the card's scope; a scope expansion is an E1 question.
 
 ## Delivery

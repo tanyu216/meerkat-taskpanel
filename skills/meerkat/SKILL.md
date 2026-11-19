@@ -163,22 +163,11 @@ acceptance `note` render as Markdown; the item's `text` stays plain
 
 ## Claim one card, deliver it, stop
 
-Read the claimable set for *you*, take exactly one, then work it:
-
-```bash
-taskctl issue candidates --assignee <me>       # read-only: what may I claim?
-taskctl issue move <ref> in_progress           # claim exactly one
-taskctl issue get <ref> --json                 # description + the frozen acceptance snapshot
-taskctl issue heartbeat <ref>                  # keep the claim fresh (at least every 10 minutes)
-taskctl report template <ref>                  # fill the TODO lines
-taskctl issue deliver <ref> --report-file -    # report + in_review, one transaction
-```
-
-Then **stop**: acceptance is somebody else's act. A card held by someone else, or still in
-`backlog`, is not yours; the board refuses.
-
-The dependency exclusion, heartbeat semantics, delivery round, waiver and evidence anchors
-are in [`references/scenarios/execute.md`](references/scenarios/execute.md).
+Read the claimable set for *you* (`issue candidates`), take exactly one (`issue move <ref>
+in_progress`), work it, deliver with `issue deliver --report-file -`, then **stop**:
+acceptance is somebody else's act, and a card held by someone else or still in `backlog` is not
+yours. The commands, dependency exclusion, heartbeat, delivery round, waiver and evidence
+anchors are in [`references/scenarios/execute.md`](references/scenarios/execute.md).
 
 ### The acceptance list is the contract
 
@@ -213,19 +202,17 @@ An imported checkbox list freezes as plain items: a tick is intent, not evidence
 An epic exists only where someone named one; splitting is a scope decision that belongs to the
 `meerkat-director`. The recipe, the promotion rule and the silent traps are in
 [`references/scenarios/epic.md`](references/scenarios/epic.md); the board's container rules are
-[`references/lifecycle/containers.md#6-containers-epic`](references/lifecycle/containers.md#6-containers-epic).
+[`references/lifecycle/containers.md#6-containers`](references/lifecycle/containers.md#6-containers).
 
 ## Review cards (flow B)
 
-A card is a review card when `issue get <ref> --json` carries `review_of_id` / `review_round`
-(or `issue candidates --json` carries `review_of` / `review_round`). The `review` label is a
-discovery aid, never the predicate. `meta.flow` absent means flow A; a flow-B card is never
-reviewed again. A review card the supervisor dispatched is already claimed by the loop:
-heartbeat it, do not re-claim. Deliver a report **on this card** whose first line is exactly
-`VERDICT: APPROVE` or `VERDICT: REJECT`, and move neither card.
-
-The entry sequence is [`references/scenarios/review.md`](references/scenarios/review.md); the
-full protocol is [`references/review-protocol.md`](references/review-protocol.md).
+A review card is the one whose `issue get <ref> --json` carries `review_of_id` /
+`review_round`; the `review` label is a discovery aid, never the predicate, and a flow-B card
+is never reviewed again. One the supervisor dispatched is already claimed by the loop:
+heartbeat it, do not re-claim, deliver a report **on this card** whose first line is exactly
+`VERDICT: APPROVE` or `VERDICT: REJECT`, and move neither card. Entry sequence:
+[`references/scenarios/review.md`](references/scenarios/review.md); protocol:
+[`references/review-protocol.md`](references/review-protocol.md).
 
 ## Waiting
 
