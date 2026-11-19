@@ -73,7 +73,10 @@ component=supervisor msg="…"`), and marks a failure with the same levels: `ses
 failed`, `continue error`, `workflow: … failed`, `subscribe: dispatch failed` are `error`;
 a recoverable one (`notify failed`, a refused question enqueue) is `warn`. Some exceptions name
 their event: a resident pool whose `start()` throws writes `event=pool_start_failed` (one
-`error` line, exit 2), a long-lived entry past the boot-failure threshold writes
+`error` line, exit 2), a state publish that **reports** not-ok (a full disk, an I/O error —
+`writeJsonFile` returns `{ok:false}`, it does not throw) writes `event=pool_heartbeat_failed`
+with `reason` and `code` and leaves the beat running, a long-lived entry past the boot-failure
+threshold writes
 `event=crash_loop` at `error` before it delays its own restart, an agent CLI that cannot
 be spawned writes `event=turn_spawn_failed`, and every role-skill opener send writes
 `event=skill_opener` (see the catalogue) so a session's skill-load time is measurable rather
