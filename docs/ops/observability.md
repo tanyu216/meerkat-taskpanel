@@ -80,6 +80,14 @@ late, and the ping writes `event=board_unresponsive` after three consecutive fai
 probes. A missing skill and an unsupported Node exit 78 (`EX_CONFIG`), which systemd is told
 not to restart.
 
+The host CPU gate (`cpu_gate`) is one such free-form pair: `session: cpu gate paused (usage
+N% >= T%, window 5s) — no new sessions` when the pool starts holding, and `session: cpu gate
+resumed (usage N% < T%) — dispatching again (paused_ms M, R row(s) pending)` when it releases.
+A pass that is merely still paused logs `session: cpu gate held` at `debug`, so a long pause is
+two `info` lines rather than a flood. The live value is also on `taskctl loop --json` under
+`host` (`cpu_pct`, `cpu_pause_pct`, `cpu_paused`), which is the cheapest way to answer "why is
+nothing starting?" without grepping the log.
+
 The loop's logger passes **every field the call site names** through as a logfmt field, so an
 event's data is on the line rather than folded into the prose: `reattach_timeout` carries
 `cards` (the timed-out card ids), `pool_killed` carries `phase` and `age_ms`, and `crash_loop`

@@ -89,6 +89,15 @@ export const STATE_FILES = Object.freeze({
 /** Statuses a legacy ledger row may carry while it still claims a concurrency slot. */
 export const LIVE_STATUSES = Object.freeze(["spawned", "running", "reattaching"]);
 
+/**
+ * The host CPU gate's two numbers. The window absorbs a momentary spike (a
+ * build, an editor) without adding the hysteresis band the design rejects: the
+ * load that matters changes on the scale of a turn, not a second. The threshold
+ * is the default; `MEERKAT_TASKPANEL_CPU_PAUSE_PCT` overrides it.
+ */
+export const CPU_SAMPLE_WINDOW_MS = 5_000;
+export const DEFAULT_CPU_PAUSE_PCT = 90;
+
 /** The resident pool's defaults; every CLI flag overrides one. */
 export const SESSION_DEFAULTS = Object.freeze({
   maxConcurrency: 8,
@@ -98,6 +107,7 @@ export const SESSION_DEFAULTS = Object.freeze({
   sessionMaxAgeMs: 24 * 60 * 60 * 1000,
   turnTimeoutMs: 60 * 60 * 1000,
   pollMs: 1000,
+  cpuPausePct: DEFAULT_CPU_PAUSE_PCT,
 });
 
 /** The pool's exclusive lock, beside the queue files. */
