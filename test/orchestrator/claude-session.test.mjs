@@ -47,6 +47,25 @@ rl.on("line", (line) => {
     }) + "\\n");
   }
   if (text.includes("HANG")) return;
+  if (text.includes("ERR_SUCCESS_SUBTYPE")) {
+    process.stdout.write(JSON.stringify({
+      type: "result", subtype: "success", is_error: true, session_id: sid,
+      result: "API Error: 402 Insufficient Balance",
+    }) + "\\n");
+    return;
+  }
+  if (text.includes("ERR_NAMED_SUBTYPE")) {
+    process.stdout.write(JSON.stringify({
+      type: "result", subtype: "error_during_execution", is_error: true, session_id: sid, result: "",
+    }) + "\\n");
+    return;
+  }
+  if (text.includes("ERR_NO_SUBTYPE")) {
+    process.stdout.write(JSON.stringify({
+      type: "result", is_error: true, session_id: sid, result: "",
+    }) + "\\n");
+    return;
+  }
   process.stdout.write(JSON.stringify({
     type: "result", subtype: "success", is_error: false, session_id: sid, result: "done",
   }) + "\\n");
@@ -213,6 +232,43 @@ describe("claude resident session", () => {
     assert.equal(outcome.sessionId, "sid-old");
     const argv = JSON.parse(readFileSync(f.argvFile, "utf8").trim().split("\n")[0]);
     assert.equal(argv[argv.indexOf("--resume") + 1], "sid-old");
+    await session.close();
+  });
+
+  it("names the contradictory is_error + subtype=success result instead of echoing \"success\"", async (t) => {
+    // The CLI reports an API-level failure as `is_error: true` with
+    // `subtype: "success"`. Taking the subtype at face value wrote the literal
+    // `success` into every failure line (TP-0291 leftovers L2).
+    const f = fixture(t);
+    const pool = createClaudePool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await session.send("ERR_SUCCESS_SUBTYPE", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, false, "is_error still fails the turn");
+    assert.notEqual(outcome.error, "success", "the subtype named no error; it must not be echoed");
+    assert.equal(outcome.error, "is_error with subtype success");
+    await session.close();
+  });
+
+  it("keeps a named error subtype as the error text", async (t) => {
+    const f = fixture(t);
+    const pool = createClaudePool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await session.send("ERR_NAMED_SUBTYPE", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.error, "error_during_execution");
+    await session.close();
+  });
+
+  it("falls back to a generic error name when the result has no subtype", async (t) => {
+    const f = fixture(t);
+    const pool = createClaudePool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await session.send("ERR_NO_SUBTYPE", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.error, "error");
     await session.close();
   });
 

@@ -10,7 +10,16 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -359,6 +368,44 @@ describe("orchestrator/workspace — create and remove", () => {
     assert.equal(result.worktreeRemoved, false);
     assert.equal(result.branchRemoved, false);
     assert.equal(calls.some((call) => call.argv.includes("branch") && call.argv.includes("-d")), false);
+    assert.equal(
+      calls.some((call) => call.argv.includes("--force")),
+      false,
+      "a refusal is never forced",
+    );
+  });
+
+  it("clears only a link to this project's own artifact — never a real directory or a foreign link", () => {
+    const root = mkdtempSync(join(tmpdir(), "meerkat-artifact-links-"));
+    const project = join(root, "project");
+    const lane = join(root, "lane");
+    const fail = () => FAIL("contains modified or untracked files");
+    try {
+      mkdirSync(join(project, "web", "node_modules"), { recursive: true });
+      mkdirSync(join(lane, "web", "node_modules"), { recursive: true });
+      const directory = ws.removeWorkspace({
+        workspace: { path: lane, branch: "lane/TP-0001", project_dir: project },
+        run: fail,
+      });
+      assert.deepEqual(directory.cleared, [], "a real directory is source, not a build link");
+      assert.ok(existsSync(join(lane, "web", "node_modules")));
+
+      rmSync(join(lane, "web", "node_modules"), { recursive: true });
+      symlinkSync(join(root, "nowhere"), join(lane, "web", "node_modules"));
+      const foreign = ws.removeWorkspace({
+        workspace: { path: lane, branch: "lane/TP-0001", project_dir: project },
+        run: fail,
+      });
+      assert.deepEqual(foreign.cleared, [], "a link to another target is left alone");
+      assert.equal(lstatSync(join(lane, "web", "node_modules")).isSymbolicLink(), true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    const noProject = ws.removeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "" },
+      run: fail,
+    });
+    assert.deepEqual(noProject.cleared, [], "no project directory, no deletion");
   });
 
   it("removes the worktree but keeps an unmerged branch, and says why", () => {
@@ -1416,7 +1463,9 @@ describe("orchestrator/workspace — real git", () => {
     execFileSync("git", ["init", "-q", "-b", "dev", project]);
     execFileSync("git", ["-C", project, "config", "user.email", "test@example.com"]);
     execFileSync("git", ["-C", project, "config", "user.name", "Test"]);
-    writeFileSync(join(project, ".gitignore"), ".worktrees/\n");
+    // `node_modules/` ends in a slash: it ignores a directory, not a symlink of
+    // that name — the production rule that makes a host-built lane block removal.
+    writeFileSync(join(project, ".gitignore"), ".worktrees/\nnode_modules/\n");
     writeFileSync(join(project, "a.txt"), "a\n");
     execFileSync("git", ["-C", project, "add", ".gitignore", "a.txt"]);
     execFileSync("git", ["-C", project, "commit", "-q", "-m", "base"]);
@@ -1438,6 +1487,125 @@ describe("orchestrator/workspace — real git", () => {
     execFileSync("git", ["-C", created.workspace.path, "commit", "-q", "-m", "work"]);
     return created.workspace;
   }
+  /** makeRepo with a tracked `web/` and the project's installed `web/node_modules`. */
+  function makeWebRepo(prefix) {
+    const { root, project } = makeRepo(prefix);
+    mkdirSync(join(project, "web"), { recursive: true });
+    writeFileSync(join(project, "web", "package.json"), "{}\n");
+    execFileSync("git", ["-C", project, "add", "web/package.json"]);
+    execFileSync("git", ["-C", project, "commit", "-q", "-m", "web"]);
+    mkdirSync(join(project, "web", "node_modules"), { recursive: true });
+    return { root, project };
+  }
+
+  it("removes a clean merged lane and its branch", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-lane-clean-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      ws.mergeWorkspace({ workspace: lane });
+      const removed = ws.removeWorkspace({ workspace: lane });
+      assert.equal(removed.ok, true, removed.reason);
+      assert.deepEqual(removed.cleared, [], "nothing had to be cleared");
+      assert.equal(existsSync(lane.path), false, "the worktree is gone");
+      assert.equal(git(project, "branch", "--list", lane.branch), "", "the merged branch is gone");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("clears the project's build-artifact link, then removes the merged lane", { skip: !gitAvailable }, () => {
+    const { root, project } = makeWebRepo("meerkat-lane-artifact-link-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      symlinkSync(join(project, "web", "node_modules"), join(lane.path, "web", "node_modules"));
+      assert.match(
+        git(lane.path, "status", "--porcelain"),
+        /web\/node_modules/,
+        "the link is untracked even though node_modules/ is ignored",
+      );
+      ws.mergeWorkspace({ workspace: lane });
+
+      const removed = ws.removeWorkspace({ workspace: lane });
+      assert.equal(removed.ok, true, removed.reason);
+      assert.equal(removed.reason, null, "the removal no longer hits contains modified or untracked files");
+      assert.deepEqual(removed.cleared, [join("web", "node_modules")]);
+      assert.equal(existsSync(lane.path), false, "the worktree is gone");
+      assert.equal(git(project, "branch", "--list", lane.branch), "", "the merged branch is gone");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("logs the cleared link, never a refusal, when the sweep removes a merged lane", { skip: !gitAvailable }, () => {
+    const { root, project } = makeWebRepo("meerkat-sweep-artifact-link-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-sweep-artifact-state-"));
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      symlinkSync(join(project, "web", "node_modules"), join(lane.path, "web", "node_modules"));
+      ws.mergeWorkspace({ workspace: lane });
+      ws.upsertWorkspaceRecord(stateDir, { ...lane, project: "P" });
+      const lines = [];
+      const result = ws.sweepWorkspaces({
+        stateDir,
+        tasks: [{ identifier: "TP-0001", status: "canceled" }],
+        log: (line) => lines.push(line),
+      });
+      assert.equal(result.removed.length, 1);
+      assert.equal(existsSync(lane.path), false);
+      assert.ok(
+        lines.some((line) => /cleared the build-artifact link web\/node_modules/.test(line)),
+        `the clear is announced: ${JSON.stringify(lines)}`,
+      );
+      assert.equal(
+        lines.some((line) => /contains modified or untracked files|was not removed/.test(line)),
+        false,
+        "the removed lane is not reported as refused",
+      );
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves a link that points anywhere but the project checkout, and keeps the lane", { skip: !gitAvailable }, () => {
+    const { root, project } = makeWebRepo("meerkat-lane-other-link-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      const elsewhere = join(root, "elsewhere");
+      mkdirSync(elsewhere);
+      symlinkSync(elsewhere, join(lane.path, "web", "node_modules"));
+      ws.mergeWorkspace({ workspace: lane });
+
+      const removed = ws.removeWorkspace({ workspace: lane });
+      assert.equal(removed.ok, false, "only the project's own artifact link is cleared");
+      assert.deepEqual(removed.cleared, []);
+      assert.match(removed.reason, /web\/node_modules/, "the blocking link is named");
+      assert.ok(existsSync(join(lane.path, "web", "node_modules")), "the link is untouched");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a lane with a real change or another untracked file, naming every blocker", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-lane-blockers-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      ws.mergeWorkspace({ workspace: lane });
+      writeFileSync(join(lane.path, "a.txt"), "changed\n");
+      writeFileSync(join(lane.path, "notes.txt"), "human notes\n");
+
+      const removed = ws.removeWorkspace({ workspace: lane });
+      assert.equal(removed.ok, false);
+      assert.equal(removed.worktreeRemoved, false, "a dirty tree is never forced away");
+      assert.equal(removed.branchRemoved, false);
+      assert.match(removed.reason, /a\.txt/, "the tracked change is named");
+      assert.match(removed.reason, /notes\.txt/, "the other untracked file is named");
+      assert.ok(existsSync(join(lane.path, "a.txt")), "the work is still there");
+      assert.notEqual(git(project, "branch", "--list", lane.branch), "", "the lane branch survives");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it("lands in the integration worktree, then fast-forwards a clean checkout", { skip: !gitAvailable }, () => {
     const { root, project } = makeRepo("meerkat-land-clean-");
