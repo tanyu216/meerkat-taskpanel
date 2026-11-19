@@ -224,12 +224,47 @@ row remains in the log; this is a projection decision, not a storage one.
 The same exclusion is reused where a heartbeat would otherwise inflate a human-facing count: the
 project activity windows (`a7`/`a30`) join the log and exclude the noise set.
 
-### 4.4 Backpressure and shutdown
+### 4.4 Backpressure, resource bounds and shutdown
 
 The stream writes with `res.write`; a `false` return means the socket buffer is full, so the
 stream pauses and resumes on `drain`. Only one flush runs at a time, so the poll timer and an
 initial replay cannot interleave frames. Timers are `unref`'d: they never keep a Node process
 alive on their own.
+
+#### The declared bounds
+
+A stream is one socket plus one buffer, and an unbounded version of either is how a local daemon
+dies quietly. Taskd therefore declares four ceilings. They are **fixed constants**, not
+configuration keys: this is a local-first, single-process board, and a safety ceiling is not a
+per-deployment tuning knob. Every key is a new contract surface (TS-26), so the values live once
+in `src/foundation/constants.mjs` and are recorded here with the reason they were chosen.
+
+| Resource | Constant(s) | Bound | Why this number | On exceed: degrade | On exceed: record (once) |
+|---|---|---|---|---|---|
+| Slow consumer: frames/bytes buffered ahead of the peer | `SSE_STREAM_MAX_BUFFERED_FRAMES`, `SSE_STREAM_MAX_BUFFERED_BYTES`, `SSE_STREAM_SLOW_MS` | 256 frames, 256 KiB, 30 s | a little over half a replay page (`SSE_REPLAY_LIMIT` 500) at a typical frame size, so a healthy catch-up pauses at most once; 30 s is two heartbeat intervals — a peer that took nothing for two beats is gone | the stream stops writing at the bound (pause); one that has not drained its buffer within 30 s is **closed** (the client reconnects with `Last-Event-ID`) | `sse_stream_limited` warn, `reason=slow_consumer`, with `frames`, `bytes`, `paused_ms` and the bounds |
+| Concurrent streams | `SSE_MAX_CONCURRENT_STREAMS` | 64 | above the realistic local observers (a tab, the hub's per-projection connections, a CLI tail) and below the descriptor budget | a **new** stream is refused: `503` `SSE_LIMIT_REACHED`, `Retry-After: 5` | `sse_stream_limited` warn, `reason=streams` |
+| Open file descriptors | `TASKD_MAX_OPEN_FDS` | 192 | below macOS launchd's 256 soft default (`launchctl limit maxfiles`) and above the 64 stream sockets plus the board's own ~12 (SQLite, listen socket, log) | a new stream is refused, same `503` | `sse_stream_limited` warn, `reason=fds` |
+| Process memory (RSS) | `TASKD_MAX_RSS_BYTES` | 512 MiB | ~8× an idle board's ~45 MiB: a growth ceiling, not a working set | a new stream is refused, same `503` | `sse_stream_limited` warn, `reason=memory` |
+
+The bound on a stream's own buffer is enforced **before** a frame that would cross it is written,
+so the cursor does not advance past an unsent row: the resume re-reads it. A pause at the bound
+is ordinary backpressure and writes nothing; only the close of a stream that could not drain is
+the degradation, and it writes exactly one record for that stream. The descriptor and memory
+bounds are checked **when a new stream is admitted**, and a refusal is recorded once per
+over-limit **episode** — a client retrying against a saturated board must not flood the log. The
+stream cap, the descriptor refusal and the memory refusal are all additive: no live subscriber is
+ever killed to make room.
+
+Below every bound the behaviour is unchanged: frames flow, the pause/resume is the existing
+`drain` path, and nothing is recorded. None of these paths exits the process or raises
+`process_crash`; a bound hit is a degrade, and `/health` keeps answering.
+
+The descriptor probe reads `/dev/fd` (the process's own table on macOS, a symlink to
+`/proc/self/fd` on Linux). Where it cannot be read it reports "not measured" and the check is
+skipped — the concurrent-stream cap remains the descriptor bound, so the failure mode is a
+narrower bound, never an absent one.
+
+#### Shutdown
 
 A **client-initiated** end writes nothing. A **read failure** closes silently — a `shutdown` frame
 would reset the client's backoff and turn a broken board into a hot reconnect loop. A

@@ -253,6 +253,16 @@ export const ERROR_CODES = Object.freeze({
   // that is already terminal converge on the row instead of naming this code;
   // only a missing id reaches it.
   INTAKE_NOT_FOUND: spec(404, "No such intake request."),
+  // TP-0344 — the board's declared SSE resource bound was hit, so a *new*
+  // stream was refused. A 503 (the board is fine; the SSE surface is at its
+  // ceiling) and not `DB_BUSY`: the database is answering. `details.reason`
+  // names which bound (`streams`, `fds`, `memory`); the refusal is recorded
+  // once per episode and the process carries on.
+  SSE_LIMIT_REACHED: spec(
+    503,
+    "The board is at its declared SSE resource bound; the stream was not opened — retry later.",
+    { fix: "close an unused board tab, or wait for the board to recover; see docs/events.md §4.4" },
+  ),
 
   // ---- Attachments (the write surface, T-20261014-212017-4) ------------------
   // The two refusals the upload path can decide on its own. `content_type` used
@@ -446,6 +456,10 @@ export const JS_ONLY_CODES = Object.freeze([
   // 0007 — an unknown intake id is a service-layer lookup miss; no CHECK or
   // trigger can raise it.
   "INTAKE_NOT_FOUND",
+  // TP-0344 — the admission check lives in the server layer (it reads the live
+  // stream registry and the process's own resource use); no table or trigger
+  // can raise it.
+  "SSE_LIMIT_REACHED",
 ]);
 
 /**

@@ -321,6 +321,10 @@
       "http": 500
     },
     {
+      "code": "SSE_LIMIT_REACHED",
+      "http": 503
+    },
+    {
       "code": "TERMINAL_STATE",
       "http": 409
     },

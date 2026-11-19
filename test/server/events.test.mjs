@@ -52,9 +52,9 @@ after(async () => {
  * A minimal SSE reader: open a stream, collect `data:` payloads until a
  * predicate is satisfied (or the timeout fires and the test fails loudly).
  */
-async function subscribe(path = "/api/v1/events", headers = {}) {
+async function subscribe(path = "/api/v1/events", headers = {}, origin = base) {
   const controller = new AbortController();
-  const response = await fetch(`${base}${path}`, {
+  const response = await fetch(`${origin}${path}`, {
     signal: controller.signal,
     headers: { accept: "text/event-stream", ...headers },
   });
@@ -102,6 +102,16 @@ async function subscribe(path = "/api/v1/events", headers = {}) {
 }
 
 const revision = async () => (await (await fetch(`${base}/health`)).json()).data.revision;
+
+/** Poll until `predicate()` holds (the server writes its records asynchronously). */
+async function waitFor(predicate, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  return false;
+}
 
 describe("server/events — the unit rules", () => {
   it("names heartbeat-only activities as noise", () => {
@@ -374,6 +384,130 @@ describe("server/events — increments over a real socket", () => {
       assert.deepEqual(stream.frames, []);
     } finally {
       stream.close();
+    }
+  });
+});
+
+// TP-0344 — the admission bounds. Unlike the per-stream buffer bound (an engine
+// concern proven in `sse-stream.test.mjs`), these refuse a *new* stream and are
+// enforced by the board, so they are driven over a real socket with injected
+// probes: a test cannot genuinely exhaust the process's descriptors or RSS.
+describe("server/events — the declared resource bounds", () => {
+  /** A board with the SSE polling speed a test needs and a collecting logger. */
+  async function startBounded(options, events) {
+    const dir = mkdtempSync(join(tmpdir(), "meerkat-taskpanel-sse-limit-"));
+    tempDirs.push(dir);
+    return createTaskd({
+      dataDir: dir,
+      host: "127.0.0.1",
+      port: 0,
+      env: {},
+      eventsPollMs: 10,
+      eventsHeartbeatMs: 50,
+      logger: (event) => events.push(event),
+      ...options,
+    });
+  }
+
+  const limited = (events) => events.filter((event) => event.event === "sse_stream_limited");
+
+  it("refuses a new stream at the stream cap, records one episode and keeps serving", async () => {
+    const events = [];
+    const board = await startBounded({ eventsMaxStreams: 1 }, events);
+    const controller = new AbortController();
+    try {
+      const first = await fetch(`${board.url}/api/v1/events`, {
+        signal: controller.signal,
+        headers: { accept: "text/event-stream" },
+      });
+      assert.equal(first.status, 200);
+      assert.ok(await waitFor(() => events.some((entry) => entry.event === "sse_stream_opened")));
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const refused = await fetch(`${board.url}/api/v1/events`, {
+          headers: { accept: "text/event-stream" },
+        });
+        assert.equal(refused.status, 503);
+        assert.equal(refused.headers.get("retry-after"), "5", "the client is told when to come back");
+        const body = await refused.json();
+        assert.equal(body.ok, false);
+        assert.equal(body.error.code, "SSE_LIMIT_REACHED");
+        assert.equal(body.error.details.reason, "streams");
+        assert.equal(body.error.details.limit, 1);
+        assert.equal(body.error.details.observed, 1);
+      }
+
+      assert.equal(limited(events).length, 1, "one record per over-limit episode, not one per retry");
+      assert.equal(limited(events)[0].reason, "streams");
+      assert.equal(limited(events)[0].level, undefined, "severity comes from EVENT_LEVELS");
+
+      const health = await fetch(`${board.url}/health`);
+      assert.equal(health.status, 200, "a refusal degrades, it does not crash the board");
+    } finally {
+      controller.abort();
+      await board.close();
+    }
+  });
+
+  it("refuses at the file-descriptor bound", async () => {
+    const events = [];
+    const board = await startBounded(
+      { eventsMaxFds: 192, openFdCount: () => 192, eventsMaxStreams: 64 },
+      events,
+    );
+    try {
+      const refused = await fetch(`${board.url}/api/v1/events`, { headers: { accept: "text/event-stream" } });
+      assert.equal(refused.status, 503);
+      const body = await refused.json();
+      assert.equal(body.error.code, "SSE_LIMIT_REACHED");
+      assert.equal(body.error.details.reason, "fds");
+      assert.equal(body.error.details.observed, 192);
+      assert.equal(limited(events).length, 1);
+      assert.equal(limited(events)[0].reason, "fds");
+    } finally {
+      await board.close();
+    }
+  });
+
+  it("refuses at the process-memory bound", async () => {
+    const events = [];
+    const board = await startBounded(
+      { eventsMaxRssBytes: 512 * 1024 * 1024, rssUsage: () => 600 * 1024 * 1024 },
+      events,
+    );
+    try {
+      const refused = await fetch(`${board.url}/api/v1/events`, { headers: { accept: "text/event-stream" } });
+      assert.equal(refused.status, 503);
+      const body = await refused.json();
+      assert.equal(body.error.code, "SSE_LIMIT_REACHED");
+      assert.equal(body.error.details.reason, "memory");
+      assert.equal(limited(events).length, 1);
+      assert.equal(limited(events)[0].reason, "memory");
+    } finally {
+      await board.close();
+    }
+  });
+
+  it("admits and serves a stream below the bounds, with no limit record", async () => {
+    const events = [];
+    const board = await startBounded(
+      { eventsMaxStreams: 4, eventsMaxFds: 1000, eventsMaxRssBytes: 1_000, openFdCount: () => 20, rssUsage: () => 1 },
+      events,
+    );
+    try {
+      board.board.commands.createProject({ id: "proj", name: "P", actor: AGENT });
+      const stream = await subscribe("/api/v1/events", {}, board.url);
+      try {
+        assert.equal(stream.status, 200);
+        const task = board.board.commands.createTask({ projectId: "proj", title: "bounded", actor: AGENT });
+        const frame = await stream.next((entry) => entry.task_id === task.id);
+        assert.equal(frame.event, "task_created");
+      } finally {
+        stream.close();
+      }
+      assert.equal(limited(events).length, 0, "below the bounds nothing is recorded");
+    } finally {
+      await board.close();
     }
   });
 });
