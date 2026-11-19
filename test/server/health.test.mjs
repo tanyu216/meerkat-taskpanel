@@ -193,4 +193,48 @@ describe("server/health — event-loop lag", () => {
     probe.stop();
     assert.equal(cleared, 1, "a second stop is a no-op");
   });
+
+  it("turns a throwing tick into one record and keeps the interval alive", () => {
+    let clock = START;
+    let armed = false;
+    const logs = [];
+    let callback = null;
+    const probe = createHealthProbe({
+      db: fakeDb(),
+      logger: (record) => logs.push(record),
+      now: () => {
+        if (armed) {
+          armed = false;
+          throw Object.assign(new Error("clock unavailable"), { code: "ECLOCK" });
+        }
+        return clock;
+      },
+      setIntervalFn: (fn) => {
+        callback = fn;
+        return { unref: () => {} };
+      },
+      clearIntervalFn: () => {},
+    });
+    probe.start();
+
+    clock = START + HEALTH_PROBE_INTERVAL_MS;
+    assert.equal(callback().db, "ok", "an ordinary tick is unchanged");
+
+    // One failing tick: the throw stops at the timer, and it is recorded once.
+    armed = true;
+    clock = START + HEALTH_PROBE_INTERVAL_MS * 2;
+    assert.doesNotThrow(() => callback(), "a thrown tick must not escape the timer");
+    assert.equal(logs.length, 1, `exactly one record: ${JSON.stringify(logs)}`);
+    assert.equal(logs[0].event, "health_probe_failed");
+    assert.equal(logs[0].level, "error");
+    assert.equal(logs[0].code, "ECLOCK");
+    assert.match(logs[0].message, /clock unavailable/);
+
+    // The next firing measures again: the timer is alive, not a crashed process.
+    clock = START + HEALTH_PROBE_INTERVAL_MS * 3;
+    const recovered = callback();
+    assert.equal(recovered.db, "ok");
+    assert.equal(recovered.lastOkAt, iso(clock), "the recovery tick is a real measurement");
+    assert.equal(logs.length, 1, "one record for the one failure");
+  });
 });

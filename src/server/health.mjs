@@ -126,9 +126,34 @@ export function createHealthProbe(options = {}) {
     return check(atMs);
   };
 
+  /**
+   * One timer firing. The probe must never be the reason the process ends: a
+   * throw (a clock, a logger call) stops here as one structured record, and the
+   * next firing measures again. A broken sink loses the record and nothing else.
+   */
+  const onInterval = () => {
+    try {
+      return tick();
+    } catch (err) {
+      try {
+        if (typeof logger === "function") {
+          logger({
+            event: "health_probe_failed",
+            level: "error",
+            code: err?.code ?? null,
+            message: err?.message ?? String(err),
+          });
+        }
+      } catch {
+        /* see above: the probe outranks its own record */
+      }
+      return snapshot();
+    }
+  };
+
   const start = () => {
     if (timer !== null) return;
-    timer = setIntervalFn(() => tick(), intervalMs);
+    timer = setIntervalFn(onInterval, intervalMs);
     if (typeof timer?.unref === "function") timer.unref();
   };
 
