@@ -1,6 +1,6 @@
 # The board's workflow decisions
 
-> Section 11. The review protocol is `../review-protocol.md`.
+> Section 11. The review card's protocol is `review.md`.
 
 ## 11. The board's workflow decisions
 
@@ -14,7 +14,7 @@ structural marker is the predicate: `meta.flow` is **not** a policy input, so a 
 `flow=B` on an ordinary card cannot exempt it from dispatch or auto-accept. One review card
 covers one `(original, delivery round)` pair, so a re-delivery after a rejection needs a new
 one. The identity marker, the two-round model and the reviewer's protocol are in
-[`review-protocol.md`](../review-protocol.md).
+[`review.md`](review.md).
 
 The board decides what happens after a delivery; the loop executes. One command,
 `taskctl issue reconcile --workflow` (flags: `../cli.md`). Without `--workflow` it only

@@ -368,7 +368,13 @@ describe("board skill: references resolve where the skill is installed", () => {
   const references = readdirSync(join(skillDir, "references"))
     .filter((name) => name.endsWith(".md"))
     .map((name) => `references/${name}`);
-  const files = ["SKILL.md", ...references];
+  // The lifecycle pages are a second level; scanning it keeps the moved review page's own
+  // links checked. Do not widen this to every deep directory: `cli/` and `scenarios/` carry
+  // `../../` links by design, and this test forbids them.
+  const lifecycle = readdirSync(join(skillDir, "references/lifecycle"))
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => `references/lifecycle/${name}`);
+  const files = ["SKILL.md", ...references, ...lifecycle];
   const read = (rel) => readFileSync(join(skillDir, rel), "utf8");
 
   it("has no link that climbs out of the skill into the repository root", () => {
@@ -466,7 +472,7 @@ describe("board skill: references resolve where the skill is installed", () => {
     assert.match(text, /flow B/i, "the flow vocabulary is present");
     assert.match(
       text,
-      /references\/review-protocol\.md/,
+      /references\/lifecycle\/review\.md/,
       "the main prompt links the full protocol",
     );
   });
@@ -543,7 +549,7 @@ describe("board skill: the acceptance matrix has one home", () => {
   const END = "<!-- acceptance-matrix:end -->";
   const copies = [
     ["lifecycle/acceptance.md", join(ROOT, "skills/meerkat/references/lifecycle/acceptance.md")],
-    ["review-protocol.md", join(ROOT, "skills/meerkat/references/review-protocol.md")],
+    ["lifecycle/review.md", join(ROOT, "skills/meerkat/references/lifecycle/review.md")],
     ["docs/acceptance.md", join(ROOT, "docs/acceptance.md")],
   ];
 

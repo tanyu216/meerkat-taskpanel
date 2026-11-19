@@ -142,7 +142,7 @@ describe("board skill: the scenario layout", () => {
 
     for (const file of [
       join(SKILL, "references/lifecycle/acceptance.md"),
-      join(SKILL, "references/review-protocol.md"),
+      join(SKILL, "references/lifecycle/review.md"),
       join(ROOT, "docs/acceptance.md"),
     ]) {
       const text = read(file);
@@ -162,7 +162,7 @@ describe("board skill: the scenario layout", () => {
       assert.ok(table.includes(dir), `the deep references table names ${dir}`);
     }
     for (const file of [
-      "references/review-protocol.md",
+      "references/lifecycle/review.md",
       "references/projects-json.md",
       "references/capabilities.md",
     ]) {
