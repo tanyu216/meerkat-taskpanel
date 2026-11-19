@@ -35,9 +35,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, test } from "node:test";
 
+import { acquireWriterLock, readRuntimePointer } from "../../src/core/index.mjs";
+import { processStartToken } from "../../src/foundation/daemon-state.mjs";
+import { SESSION_LOCK_FILE } from "../../src/foundation/loop-state.mjs";
+import { WRITER_LOCK_FILENAME } from "../../src/foundation/constants.mjs";
+import { logFilePath } from "../../src/foundation/runtime-locator.mjs";
 import { readCards, recoverDeadRows, recoverStaleCards } from "../../src/orchestrator/queue.mjs";
 import { runContinue } from "../../src/orchestrator/runners.mjs";
 import {
@@ -620,4 +626,364 @@ test("8. the dead-row scan returns a SIGKILLed row to pending and never touches 
   assert.equal(byCard.get("TP-9103").claimedByPid, process.pid);
   assert.equal(byCard.get("TP-9103").recoveries, 0);
   assert.equal(byCard.get("TP-9103").attempts, 0);
+});
+
+// ---------------------------------------------------------------------------
+// 9–11. The fatal leg (TP-0335): a real child crashes, an external restarter
+// brings it back inside a declared window, and the next incarnation recovers
+// what the crash left behind.
+// ---------------------------------------------------------------------------
+
+const MAIN_ENTRY = join(ROOT, "src", "server", "main.mjs");
+const SUPERVISOR_ENTRY = join(ROOT, "src", "orchestrator", "supervisor.mjs");
+
+/** Spawn a tracked child and collect its stderr for the crash records. */
+function spawnCapturing(command, args, env) {
+  const child = track(
+    spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] }),
+  );
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const exited = new Promise((resolveExit) => {
+    child.once("exit", (code, signal) => resolveExit({ code, signal }));
+  });
+  return { child, exited, stderr: () => stderr };
+}
+
+/** The crash preload read by `node --import`; it never touches production code. */
+function writeCrashPreload(path, check) {
+  writeFileSync(
+    path,
+    [
+      'import { existsSync, readFileSync } from "node:fs";',
+      "const timer = setInterval(() => {",
+      "  try {",
+      `    if (!(${check})) return;`,
+      "  } catch {",
+      "    return;",
+      "  }",
+      "  clearInterval(timer);",
+      `  setTimeout(() => { throw new Error("injected fatal fault"); }, 100);`,
+      "}, 10);",
+      "",
+    ].join("\n"),
+  );
+  return pathToFileURL(path).href;
+}
+
+/** Wait until the pointer names a live board that answers /health with 200. */
+async function waitBoardReady(pointerPath, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (existsSync(pointerPath)) {
+      const pointer = readRuntimePointer({ path: pointerPath });
+      if (typeof pointer?.url === "string") {
+        try {
+          const response = await fetch(`${pointer.url}/health`);
+          if (response.status === 200) return pointer;
+        } catch {
+          /* the socket is not up yet */
+        }
+      }
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, 25));
+  }
+  return null;
+}
+
+/** One daemon's environment: a private data dir and a private pointer. */
+function taskdEnv(dir) {
+  return {
+    ...process.env,
+    TASKD_DATA_DIR: dir,
+    TASKD_RUNTIME_POINTER: join(dir, "runtime.json"),
+    TASKD_PORT: "0",
+    TASKD_HOST: "127.0.0.1",
+    TASKD_NO_AUTOSTART: "1",
+  };
+}
+
+/** The applied-migration ledger, read straight from the board. */
+function readSchema(dir) {
+  const db = new DatabaseSync(join(dir, "board.sqlite"));
+  try {
+    return db
+      .prepare("SELECT version, checksum, applied_at FROM schema_migrations ORDER BY version")
+      .all()
+      .map((row) => ({ ...row }));
+  } finally {
+    db.close();
+  }
+}
+
+test("9. a crashing taskd is one process_crash, a bounded cleanup and exit 1", async () => {
+  const dir = tempDir("meerkat-fatal-taskd-");
+  const pointerPath = join(dir, "runtime.json");
+  const preload = writeCrashPreload(join(dir, "inject-taskd-crash.mjs"), [
+    'process.env.TASKD_RUNTIME_POINTER !== undefined',
+    "existsSync(process.env.TASKD_RUNTIME_POINTER)",
+  ].join(" && "));
+
+  const startedAt = Date.now();
+  const run = spawnCapturing(process.execPath, ["--import", preload, MAIN_ENTRY], taskdEnv(dir));
+  const outcome = await run.exited;
+  const elapsed = Date.now() - startedAt;
+  const stderr = run.stderr();
+
+  assert.equal(outcome.signal, null, "the boundary exits the process; no signal ended it");
+  assert.equal(outcome.code, 1, `a crash is a controlled non-zero exit:\n${stderr}`);
+  assert.ok(elapsed < 10_000, `the crash exit is bounded (took ${elapsed}ms)`);
+
+  const records = stderr.split("\n").filter((line) => line.includes("event=process_crash"));
+  assert.equal(records.length, 1, `exactly one crash record, got:\n${stderr}`);
+  assert.match(records[0], /level=error/);
+  assert.match(records[0], /entry=taskd/);
+  assert.match(records[0], /reason=uncaughtException/);
+  assert.match(records[0], /injected fatal fault/);
+
+  assert.equal(existsSync(pointerPath), false, "this board's runtime pointer is removed");
+  assert.equal(
+    existsSync(join(dir, WRITER_LOCK_FILENAME)),
+    false,
+    "the write lock is released",
+  );
+  const log = readFileSync(logFilePath(dir), "utf8");
+  assert.match(log, /event=shutdown_complete/, "the board was closed through the shutdown path");
+  assert.doesNotMatch(log, /event=shutdown_failed/, "the bounded cleanup did not fail");
+});
+
+test("10. the external restarter brings taskd back inside the declared window, and the restart is idempotent", async () => {
+  const dir = tempDir("meerkat-fatal-taskd-restart-");
+  const pointerPath = join(dir, "runtime.json");
+  const preload = writeCrashPreload(join(dir, "inject-taskd-crash.mjs"), [
+    'process.env.TASKD_RUNTIME_POINTER !== undefined',
+    "existsSync(process.env.TASKD_RUNTIME_POINTER)",
+  ].join(" && "));
+
+  const crashed = spawnCapturing(
+    process.execPath,
+    ["--import", preload, MAIN_ENTRY],
+    taskdEnv(dir),
+  );
+  const outcome = await crashed.exited;
+  assert.equal(outcome.code, 1, "precondition: the first incarnation crashed");
+  assert.equal(existsSync(pointerPath), false, "precondition: the crash cleaned its pointer");
+  assert.equal(existsSync(join(dir, WRITER_LOCK_FILENAME)), false, "precondition: the lock is gone");
+
+  // The schema the crashed incarnation applied is the durable record the
+  // restart must not re-apply.
+  const schemaBefore = readSchema(dir);
+  assert.ok(schemaBefore.length > 0, "the crashed incarnation applied the schema");
+
+  // The test is the external restarter: the service manager's next start.
+  const exitAt = Date.now();
+  const restarted = spawnCapturing(process.execPath, [MAIN_ENTRY], taskdEnv(dir));
+  const pointer = await waitBoardReady(pointerPath, 5_000);
+  const readyMs = Date.now() - exitAt;
+
+  try {
+    assert.ok(pointer !== null, "the restarted board publishes its pointer and serves /health");
+    assert.ok(readyMs < 5_000, `the declared restart window is 5 s; measured ${readyMs}ms`);
+    assert.equal(pointer.dataDir, dir);
+    assert.equal(pointer.pid, restarted.child.pid, "the pointer names the new incarnation");
+
+    // The writer lock recovered with the board: the new daemon holds it.
+    assert.throws(
+      () => acquireWriterLock(dir),
+      (err) => err?.code === "BOARD_ALREADY_RUNNING",
+      "a second writer is refused while the restarted board lives",
+    );
+
+    // A real read is served by the restarted board, not only the liveness probe.
+    const response = await fetch(`${pointer.url}/health`);
+    assert.equal((await response.json()).data.status, "ok");
+  } finally {
+    restarted.child.kill("SIGTERM");
+    const stopped = await waitExit(restarted.child, 10_000);
+    assert.equal(stopped.code, 0, "the restarted board stops cleanly");
+  }
+
+  assert.equal(existsSync(pointerPath), false, "a clean stop removes its pointer");
+  assert.equal(existsSync(join(dir, WRITER_LOCK_FILENAME)), false, "a clean stop releases the lock");
+
+  const schemaAfter = readSchema(dir);
+  assert.deepEqual(
+    schemaAfter,
+    schemaBefore,
+    "the restart applied no migration again (same versions, checksums and applied_at)",
+  );
+});
+
+test("11. the external restarter brings the supervisor pool back; lock, rows and orphans recover", async () => {
+  const dir = tempDir("meerkat-fatal-pool-");
+  const home = join(dir, "home");
+  const stateDir = join(dir, "state");
+  const projectDir = join(dir, "project");
+  const logPath = join(dir, "logs", "supervisor.log");
+  const statePath = join(stateDir, "supervisor.state.json");
+  const sessionStatePath = join(stateDir, "sessions.state.json");
+  const lockPath = join(stateDir, SESSION_LOCK_FILE);
+  for (const one of [
+    join(home, ".claude", "skills", "meerkat-director"),
+    join(home, ".claude", "skills", "meerkat"),
+    stateDir,
+    projectDir,
+  ]) {
+    mkdirSync(one, { recursive: true });
+  }
+  writeFileSync(join(home, ".claude", "skills", "meerkat-director", "SKILL.md"), "---\nname: meerkat-director\n---\n");
+  writeFileSync(join(home, ".claude", "skills", "meerkat", "SKILL.md"), "---\nname: meerkat\n---\n");
+
+  // The dead pool that left the queue row behind.
+  const deadPool = await startSleeper();
+  const deadPoolPid = deadPool.pid;
+  deadPool.kill("SIGKILL");
+  await waitExit(deadPool, 5_000);
+  assert.equal(isProcessAlive(deadPoolPid), false, "precondition: the previous pool is dead");
+  writeProcessingRow(stateDir, { card: "TP-9335", projectDir, poolPid: deadPoolPid });
+  writeState(stateDir, {
+    version: 3,
+    poolPid: deadPoolPid,
+    phase: "running",
+    heartbeatAt: new Date().toISOString(),
+    projects: {},
+  });
+
+  const preload = writeCrashPreload(
+    join(dir, "inject-supervisor-crash.mjs"),
+    [
+      `existsSync(${JSON.stringify(lockPath)})`,
+      `JSON.parse(readFileSync(${JSON.stringify(sessionStatePath)}, "utf8")).phase === "running"`,
+    ].join(" && "),
+  );
+  const poolEnv = {
+    ...process.env,
+    MEERKAT_TASKPANEL_CONFIG_DIR: dir,
+    TASKD_NO_AUTOSTART: "1",
+  };
+  const poolArgs = (parent) => [
+    ...parent,
+    SUPERVISOR_ENTRY,
+    "--session",
+    "--actor-kind",
+    "claude",
+    "--agent",
+    "alice",
+    "--home",
+    home,
+    "--repo",
+    ROOT,
+    "--state",
+    statePath,
+    "--log",
+    logPath,
+    // One tick would dispatch; the test window owns the row instead.
+    "--session-poll-ms",
+    "60000",
+  ];
+
+  const crashed = spawnCapturing(process.execPath, poolArgs(["--import", preload]), poolEnv);
+  const running = await waitFor(
+    () => {
+      try {
+        return JSON.parse(readFileSync(sessionStatePath, "utf8")).phase === "running";
+      } catch {
+        return false;
+      }
+    },
+    15_000,
+  );
+  assert.equal(running, true, "precondition: the crashed incarnation started its pool");
+  const outcome = await crashed.exited;
+  const stderr = crashed.stderr();
+  assert.equal(outcome.signal, null, "the boundary exits the process; no signal ended it");
+  assert.equal(outcome.code, 1, `the pool crash is a controlled non-zero exit:\n${stderr}`);
+  const crashRecords = stderr.split("\n").filter((line) => line.includes("event=process_crash"));
+  assert.equal(crashRecords.length, 1, `exactly one crash record, got:\n${stderr}`);
+  assert.match(crashRecords[0], /level=error/);
+  assert.match(crashRecords[0], /entry=supervisor/);
+
+  // The crash left the lock behind, owned by a pid that is now dead.
+  assert.equal(existsSync(lockPath), true, "the crash leaves its session lock for the restart");
+  const staleLock = JSON.parse(readFileSync(lockPath, "utf8"));
+  assert.equal(staleLock.pid, crashed.child.pid, "the stale lock names the crashed pool");
+  assert.equal(isProcessAlive(staleLock.pid), false, "the stale owner is dead");
+
+  // A crash also leaves a child of the dead pool running: the restart must reap it.
+  const orphan = await startSleeper();
+  const persisted = JSON.parse(readFileSync(sessionStatePath, "utf8"));
+  persisted.projects = {
+    ...(persisted.projects ?? {}),
+    [projectDir]: {
+      actorKind: "claude",
+      cwd: projectDir,
+      sessionId: "orphan-session",
+      pid: orphan.pid,
+      pidStart: processStartToken(orphan.pid),
+      startedAt: new Date().toISOString(),
+      lastHeartbeatAt: new Date().toISOString(),
+    },
+  };
+  writeFileSync(sessionStatePath, `${JSON.stringify(persisted, null, 2)}\n`);
+  assert.equal(isProcessAlive(orphan.pid), true, "precondition: the orphan child is alive");
+
+  // The test is the external restarter.
+  const exitAt = Date.now();
+  const restarted = spawnCapturing(process.execPath, poolArgs([]), poolEnv);
+  const reclaimed = await waitFor(
+    () => {
+      try {
+        if (JSON.parse(readFileSync(sessionStatePath, "utf8")).phase !== "running") return false;
+        if (JSON.parse(readFileSync(sessionStatePath, "utf8")).poolPid !== restarted.child.pid) return false;
+        return JSON.parse(readFileSync(lockPath, "utf8")).pid === restarted.child.pid;
+      } catch {
+        return false;
+      }
+    },
+    15_000,
+  );
+  const readyMs = Date.now() - exitAt;
+
+  try {
+    assert.equal(reclaimed, true, "the restarted pool took the dead lock and published itself");
+    assert.ok(readyMs < 15_000, `the declared restart window is 15 s; measured ${readyMs}ms`);
+
+    // No orphan: the restart killed the previous incarnation's live child.
+    assert.equal(
+      await waitFor(() => !isProcessAlive(orphan.pid), 5_000),
+      true,
+      "the orphaned agent child is reaped by the restart",
+    );
+
+    // The queue row is recoverable: exactly one row, returned to work.
+    assert.equal(
+      await waitFor(() => {
+        const rows = readCards(stateDir).value.cards;
+        return rows.length === 1 && rows[0].status === "pending";
+      }, 10_000),
+      true,
+      "the dead pool's processing row is recovered to pending",
+    );
+    const rows = readCards(stateDir).value.cards;
+    assert.equal(rows.length, 1, "no duplicate row was created");
+    assert.equal(rows[0].id, "TP-9335-worker");
+    assert.equal(rows[0].attempts, 1, "one recovery, not a redispatch loop");
+
+    // Startup idempotency: a second pool on the same state dir is refused while
+    // the first lives, and it does not reap or disturb it.
+    const second = spawnCapturing(process.execPath, poolArgs([]), poolEnv);
+    const secondExit = await waitExit(second.child, 20_000);
+    assert.equal(secondExit.code, 1, `a second pool exits non-zero:\n${second.stderr()}`);
+    assert.match(second.stderr(), /session pool already running/, "the refusal names the holder");
+    assert.equal(isProcessAlive(restarted.child.pid), true, "the refusal left the live pool alone");
+    assert.equal(JSON.parse(readFileSync(lockPath, "utf8")).pid, restarted.child.pid);
+  } finally {
+    restarted.child.kill("SIGTERM");
+    const stopped = await waitExit(restarted.child, 10_000);
+    assert.equal(stopped.code, 0, "the restarted pool stops cleanly");
+  }
+  assert.equal(existsSync(lockPath), false, "a clean pool stop releases its lock");
 });

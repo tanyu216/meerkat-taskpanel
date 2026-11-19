@@ -228,6 +228,7 @@ describe("server/health — event-loop lag", () => {
     assert.equal(logs[0].event, "health_probe_failed");
     assert.equal(logs[0].level, "error");
     assert.equal(logs[0].code, "ECLOCK");
+    assert.equal(logs.some((record) => record.event === "process_crash"), false);
     assert.match(logs[0].message, /clock unavailable/);
 
     // The next firing measures again: the timer is alive, not a crashed process.

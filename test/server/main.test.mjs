@@ -473,6 +473,51 @@ describe("server/index — the label GC timer (F1-C)", () => {
     }
   });
 
+  it("A3 · one throwing timer callback is one record, and the daemon keeps serving", async () => {
+    // The timer/callback class of the TP-0335 matrix, on the real daemon: the
+    // unref'd label-GC interval fires a sweep that throws. The interval must
+    // survive, the daemon must still answer, and no `process_crash` may appear.
+    const logs = [];
+    const taskd = await createTaskd({
+      dataDir: tempDir(),
+      host: "127.0.0.1",
+      port: 0,
+      env: {},
+      logger: (event) => logs.push(event),
+      gcIntervalMs: 25,
+      gcTtlDays: 0,
+    });
+    try {
+      const { commands } = taskd.board;
+      const real = commands.collectUnusedLabels;
+      commands.collectUnusedLabels = () => {
+        commands.collectUnusedLabels = real;
+        throw new Error("the sweep timer blew up");
+      };
+
+      const deadline = Date.now() + 3_000;
+      while (Date.now() < deadline && !logs.some((entry) => entry.event === "label_gc_failed")) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      const failures = logs.filter((entry) => entry.event === "label_gc_failed");
+      assert.equal(failures.length, 1, `one failure is one record: ${JSON.stringify(failures)}`);
+      assert.match(failures[0].message ?? "", /blew up/);
+      assert.equal(logs.some((entry) => entry.event === "process_crash"), false);
+
+      // The daemon still serves a real request...
+      const health = await fetch(`${taskd.url}/health`);
+      assert.equal(health.status, 200);
+
+      // ...and the timer was never disarmed: the next tick sweeps for real.
+      const next = taskd.labelGc.run();
+      assert.equal(next.failed, undefined, "the next sweep is a real one");
+      assert.deepEqual(next.mismatched, []);
+      assert.equal(logs.filter((entry) => entry.event === "label_gc_failed").length, 1, "no second record");
+    } finally {
+      await taskd.close();
+    }
+  });
+
   it("logs a failed sweep instead of taking the daemon down", () => {
     const logs = [];
     const gc = startLabelGc({
@@ -690,6 +735,7 @@ describe("server/index — the dead-session reaper (ADR 0035)", () => {
     assert.equal(reaper.run().failed, true);
     const failure = logs.find((entry) => entry.event === "session_reaper_failed");
     assert.equal(failure?.level, "error");
+    assert.equal(logs.some((entry) => entry.event === "process_crash"), false);
     reaper.stop();
   });
 });
