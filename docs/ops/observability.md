@@ -81,6 +81,11 @@ late, and the ping writes `event=board_unresponsive` after three consecutive fai
 probes. A missing skill and an unsupported Node exit 78 (`EX_CONFIG`), which systemd is told
 not to restart.
 
+Which faults the process contains and which cross the process boundary — and who restarts it,
+inside what window — is one contract: [the two-layer crash contract](crash-contract.md). This
+catalogue names the events; the contract owns their classification and the restart bound, so it
+is not restated here.
+
 The host CPU gate (`cpu_gate`) is one such free-form pair: `session: cpu gate paused (usage
 N% >= T%, window 5s) — no new sessions` when the pool starts holding, and `session: cpu gate
 resumed (usage N% < T%) — dispatching again (paused_ms M, R row(s) pending)` when it releases.

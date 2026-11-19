@@ -340,6 +340,7 @@ describe("skill frontmatter and the four-step shape", () => {
         "docs/ops/install.md",
         "docs/ops/observability.md",
         "docs/ops/publishing.md",
+        "docs/ops/crash-contract.md",
         "ARCHITECTURE.md",
       ]) {
         assert.ok(!text.includes(name), `${file} must not point at ${name}`);
