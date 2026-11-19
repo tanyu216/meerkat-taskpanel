@@ -84,12 +84,12 @@
 | 切换 | `[data-create-kind-option]` × 2，各带 `aria-pressed` |
 | 面板 | `[data-create-panel="task"]` / `[data-create-panel="evolution"]`，`hidden` 互斥 |
 | 标题/提交词 | `[data-create-task-title]` / `[data-create-task-submit]` 由 `writeCreateKind` 跟随 kind |
-| 判据行 | `[data-create-evo-criterion]` 初始 2 行；`[data-create-evo-add]` 上限 20；`[data-create-evo-criterion-remove]` 至少留 1 行（最后一行只清空） |
+| 判据行 | `[data-create-evo-criterion]` 初始 2 行；`[data-create-evo-add]` 上限 128；`[data-create-evo-criterion-remove]` 至少留 1 行（最后一行只清空） |
 | 评估 | `[data-create-evo-criterion-eval]` = `review \| command`；选 `command` 才显示 `[data-create-evo-criterion-command]` |
 | 预算 | `[data-create-evo-slice]` 1–12（默认 12）· `[data-create-evo-max]` 1–64（默认 12） |
 | 收据 | `toast.evolutionCreated`（人自己完成的创建） |
 
-**`口径`：** 创建面的边界值来自领域而非布局——判据上限 20、slice 1–12、max 1–64 与
+**`口径`：** 创建面的边界值来自领域而非布局——判据上限 128、slice 1–12、max 1–64 与
 `src/core/domain/evolution.mjs` 的 `EVOLUTION_CRITERIA_MAX` /
 `EVOLUTION_SLICE_ROUNDS_MAX` / `EVOLUTION_MAX_ROUNDS_CAP` 一致；原型不另造数字。
 

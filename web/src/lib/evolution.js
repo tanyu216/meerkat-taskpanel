@@ -31,7 +31,7 @@ export const EVOLUTION_SLICE_ROUNDS_MAX = 12;
 export const EVOLUTION_MAX_ROUNDS_DEFAULT = 12;
 export const EVOLUTION_MAX_ROUNDS_CAP = 64;
 /** The most criteria one evolution may freeze. */
-export const EVOLUTION_CRITERIA_MAX = 20;
+export const EVOLUTION_CRITERIA_MAX = 128;
 
 /** The ledger's closed status vocabulary (`data-evo-status`, BLOCKS.md §B09). */
 export const EVOLUTION_LEDGER_STATUSES = Object.freeze(["met", "partial", "not_met", "pending"]);

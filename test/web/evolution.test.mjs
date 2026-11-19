@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  EVOLUTION_CRITERIA_MAX,
   EVOLUTION_MAX_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_DEFAULT,
   cardKind,
@@ -102,6 +103,12 @@ describe("lib/evolution — the frozen brief", () => {
     assert.equal(evolutionEvaluationOf(task, "Board first paint under 1s"), "review");
     assert.equal(evolutionEvaluationOf(task, "No filter drops the queue"), "review");
     assert.equal(evolutionEvaluationOf({ evolution: { evaluation: { x: "command" } } }, "x"), "command");
+  });
+
+  it("mirrors the domain's criterion ceiling", () => {
+    // The add-row button and the panel's hint both read this copy; the core's
+    // `EVOLUTION_CRITERIA_MAX` and the database trigger are the authority.
+    assert.equal(EVOLUTION_CRITERIA_MAX, 128);
   });
 });
 

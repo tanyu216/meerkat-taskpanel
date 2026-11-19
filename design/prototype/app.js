@@ -4886,7 +4886,7 @@
 
     $("[data-create-task-form]").on("click", "[data-create-evo-add]", function () {
       var $rows = $("[data-create-evo-criteria] [data-create-evo-criterion]");
-      if ($rows.length >= 20) return; // the domain's ceiling, not a layout cap
+      if ($rows.length >= 128) return; // the domain's ceiling, not a layout cap
       var $clone = $rows.first().clone();
       resetCriterionRow($clone);
       $("[data-create-evo-criteria]").append($clone);

@@ -43,7 +43,7 @@ Rules that are enforced, not just documented:
   the acceptance baseline's key list and `commands/tasks.mjs` writes one string to
   both. The goal, criteria, safety cap and the freeze are human-only; `slice_rounds`
   is the director's checkpoint cadence and a director writes the freeze only
-  holding the person's `confirm`; the cap is bounded at 64 and criteria at 20, and
+  holding the person's `confirm`; the cap is bounded at 64 and criteria at 128, and
   0010 refuses to release an unfrozen draft from `backlog`. The
   kind is **create-only** — `UPDATABLE_KINDS` stays `task|epic` — and the parent
   matrix is `epic → task|epic|evolution`, `evolution → task` (a review card is
