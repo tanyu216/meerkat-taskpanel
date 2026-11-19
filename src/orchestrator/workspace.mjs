@@ -57,8 +57,17 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { MEERKAT_PROCESS_DIR, taskDirName } from "../foundation/card-brief.mjs";
 import { probeGitRef, probeLocalBranch, readCurrentBranch } from "../foundation/git-ref.mjs";
@@ -476,21 +485,127 @@ function removeDirSync(dir) {
 }
 
 /**
+ * The build-artifact links a host-side web build leaves in a lane.
+ *
+ * `web/`'s dependencies are installed once, in the project checkout; a lane
+ * that ran the host build linked them into its own tree. The list is one known
+ * path on purpose — see `clearBuildArtifactLinks`.
+ */
+const BUILD_ARTIFACT_LINKS = Object.freeze([join("web", "node_modules")]);
+
+/**
+ * Whether two absolute paths name the same file, resolving symlinks when the
+ * filesystem can answer.
+ *
+ * @param {string} fromLink
+ * @param {string} expected
+ * @returns {boolean}
+ */
+function samePath(fromLink, expected) {
+  const wanted = resolve(expected);
+  if (fromLink === wanted) return true;
+  try {
+    return realpathSync(fromLink) === realpathSync(wanted);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Remove the build-artifact symlinks a host-side web build leaves in a lane.
+ *
+ * A lane is a worktree of the project checkout, and `web/node_modules` lives in
+ * that checkout; a lane that ran the host build linked it in
+ * (`web/node_modules -> <project checkout>/web/node_modules`). Git's
+ * `.gitignore` rule is `node_modules/` — a trailing slash matches a directory,
+ * not a symlink — so git reads the link as untracked and `git worktree remove`
+ * refuses. That refusal is the only reason a merged lane can be kept forever.
+ *
+ * The boundary is deliberately narrow. Only the known build-artifact link is
+ * considered, only when it is a real symlink, only when its `web/` parent is a
+ * real directory, and only when the target resolves to this project checkout's
+ * own artifact. Everything else is left alone: this is not a "clean untracked
+ * files" switch, and a removal that still cannot run is never forced.
+ *
+ * @param {{path: string, projectDir: string}} input
+ * @returns {string[]} the cleared links, relative to the lane
+ */
+function clearBuildArtifactLinks({ path, projectDir }) {
+  const cleared = [];
+  // An empty side would make join() relative and could reach the process's own
+  // tree; a missing path is git's business below.
+  if (path === "" || projectDir === "") return cleared;
+  for (const relative of BUILD_ARTIFACT_LINKS) {
+    const linkPath = join(path, relative);
+    let stats;
+    try {
+      stats = lstatSync(linkPath);
+    } catch {
+      continue; // absent: nothing to clear
+    }
+    if (!stats.isSymbolicLink()) continue;
+    let parent;
+    let target;
+    try {
+      parent = lstatSync(dirname(linkPath));
+      target = resolve(dirname(linkPath), readlinkSync(linkPath));
+    } catch {
+      continue;
+    }
+    // lstat does not follow: a symlinked `web/` is not a lane's own directory.
+    if (!parent.isDirectory()) continue;
+    if (!samePath(target, join(projectDir, relative))) continue;
+    try {
+      unlinkSync(linkPath);
+      cleared.push(relative);
+    } catch {
+      // Best effort: git's own refusal below is the backstop.
+    }
+  }
+  return cleared;
+}
+
+/**
+ * The refusal reason, with every blocking path appended.
+ *
+ * Git's own message is generic ("contains modified or untracked files"); the
+ * owner needs the paths, so the lane's own `status --porcelain` is read and each
+ * entry is named. A git that cannot answer leaves the original reason intact.
+ *
+ * @param {{path: string, removed: object|null, run: Function}} input
+ * @returns {string}
+ */
+function removalReason({ path, removed, run }) {
+  const reason = String(removed?.stderr ?? "git worktree remove did not start").trim();
+  if (path === "" || removed === null) return reason;
+  const status = run("git", ["-C", path, "status", "--porcelain"]);
+  if (status === null || status.status !== 0) return reason;
+  const blockers = String(status.stdout ?? "")
+    .split("\n")
+    .map((line) => line.replace(/\s+$/, ""))
+    .filter((line) => line !== "");
+  if (blockers.length === 0) return reason;
+  return `${reason}; blocking paths: ${blockers.map((line) => JSON.stringify(line)).join(", ")}`;
+}
+
+/**
  * Remove the worktree, then its branch. The order is load-bearing: git refuses
  * to delete a branch that is still checked out in a worktree.
  *
- * The loop's own process directory inside the tree is cleared first so a card
- * brief cannot make every cleanup fail; any *other* dirt is left in place and
- * its branch is kept — the owner may still need the changes, and a removal that
- * cannot run is never forced.
+ * The narrow build-artifact link is cleared first (see
+ * `clearBuildArtifactLinks`). The loop's own process directory inside the tree
+ * is cleared on a retry so a card brief cannot make every cleanup fail; any
+ * *other* dirt is left in place and its branch is kept — the owner may still
+ * need the changes, and a removal that cannot run is never forced.
  *
  * @param {{workspace: object, run?: Function, removeDir?: Function}} input
- * @returns {{ok: boolean, worktreeRemoved: boolean, branchRemoved: boolean, reason: string|null}}
+ * @returns {{ok: boolean, worktreeRemoved: boolean, branchRemoved: boolean, cleared: string[], reason: string|null}}
  */
 export function removeWorkspace({ workspace, run = runGit, removeDir = removeDirSync }) {
   const projectDir = String(workspace.project_dir ?? "");
   const path = String(workspace.path ?? "");
   const branch = String(workspace.branch ?? "");
+  const cleared = clearBuildArtifactLinks({ path, projectDir });
 
   let removed = run("git", ["-C", projectDir, "worktree", "remove", path]);
   if ((removed === null || removed.status !== 0) && path !== "") {
@@ -506,7 +621,8 @@ export function removeWorkspace({ workspace, run = runGit, removeDir = removeDir
       ok: false,
       worktreeRemoved: false,
       branchRemoved: false,
-      reason: String(removed?.stderr ?? "git worktree remove did not start").trim(),
+      cleared,
+      reason: removalReason({ path, removed, run }),
     };
   }
 
@@ -516,11 +632,12 @@ export function removeWorkspace({ workspace, run = runGit, removeDir = removeDir
       ok: false,
       worktreeRemoved: true,
       branchRemoved: false,
+      cleared,
       // `-d` refuses an unmerged branch on purpose; the lane stays for a human.
       reason: String(deleted?.stderr ?? "git branch -d did not start").trim(),
     };
   }
-  return { ok: true, worktreeRemoved: true, branchRemoved: true, reason: null };
+  return { ok: true, worktreeRemoved: true, branchRemoved: true, cleared, reason: null };
 }
 
 /**
@@ -1440,6 +1557,9 @@ export function sweepWorkspaces({
       }
     }
     const result = removeWorkspace({ workspace: record, run });
+    for (const relative of result.cleared) {
+      log(`workspace: ${record.path}: cleared the build-artifact link ${relative}`);
+    }
     if (result.ok || result.worktreeRemoved) {
       removed.push(record);
       if (!result.branchRemoved) {
