@@ -16,16 +16,14 @@ everything you run is `taskctl`.
 
 ## How this skill is organized
 
-Three layers:
+Three layers: this page (what every operation shares), `references/scenarios/<operation>.md`
+(the runbook for one operation), and the deep authorities in `references/lifecycle/`,
+`references/schema/`, `references/cli/`, `review-protocol.md`, `projects-json.md` and
+`capabilities.md`.
 
-- **This page** — what every operation shares.
-- **`references/scenarios/<operation>.md`** — the runbook for one operation.
-- **`references/lifecycle/`, `references/schema/`, `references/cli/`, `review-protocol.md`,
-  `projects-json.md`, `capabilities.md`** — the deep authorities.
-
-Open exactly one scenario page for the card in hand, then only the deep section that page
-names. **Do not read `cli.md`, `lifecycle/*` or `schema/*` end to end**: the board is the
-authority and the refusal is the instruction.
+Open exactly one scenario page, then only the deep section it names. **Do not read `cli.md`,
+`lifecycle/*` or `schema/*` end to end**: the board is the authority and the refusal is the
+instruction.
 
 ## Start here
 
@@ -34,14 +32,14 @@ authority and the refusal is the instruction.
 | creating a card | [`references/scenarios/create.md`](references/scenarios/create.md) |
 | claiming and delivering | [`references/scenarios/execute.md`](references/scenarios/execute.md) |
 | adding or changing requirements on an existing card | [`references/scenarios/edit.md`](references/scenarios/edit.md) |
-| splitting or building an epic | [`references/scenarios/epic.md`](references/scenarios/epic.md) |
+| splitting or building an epic | [`references/scenarios/create.md`](references/scenarios/create.md) |
 | reviewing a delivered card | [`references/scenarios/review.md`](references/scenarios/review.md) |
 | waiting on the director, a human, or blocked | [`references/scenarios/wait.md`](references/scenarios/wait.md) |
 | resolving a project directory, owning a session worktree, or watching a brief | [`references/scenarios/setup.md`](references/scenarios/setup.md) |
 | a read-only lookup | this page's read table |
 
-The table is a **selector, not a reading list**. The universal core below is not a procedure:
-open the matching scenario page before the first write.
+The table is a **selector, not a reading list**: open the matching scenario page before the
+first write.
 
 ## Running the CLI
 
@@ -110,9 +108,10 @@ and leaves the work orphaned.
 ## Creating a card
 
 `issue create` is the whole handoff: the card lands in `todo` — the queue the loop's poll
-reads — and the create is the routing decision. The acceptance mode defaults to `auto`; a
-product planning or design card is `off`, and `human` needs a declared rule. The detail,
-routing, attribution, attachments and the one-line outcome are in
+reads — and the create is the kind and routing decision. `kind` is create-only
+(`task`/`epic`/`evolution`), resolved before acceptance items; the acceptance mode defaults to
+`auto`, a product planning or design card is `off`, and `human` needs a declared rule. The
+detail, routing, attribution, attachments and the one-line outcome are in
 [`references/scenarios/create.md`](references/scenarios/create.md).
 
 ## Stage markers
@@ -200,8 +199,11 @@ An imported checkbox list freezes as plain items: a tick is intent, not evidence
 ## Containers: when the card is an epic
 
 An epic exists only where someone named one; splitting is a scope decision that belongs to the
-`meerkat-director`. The recipe, the promotion rule and the silent traps are in
-[`references/scenarios/epic.md`](references/scenarios/epic.md); the board's container rules are
+`meerkat-director`. The split principles are in
+[`references/scenarios/create.md`](references/scenarios/create.md); the patterns, graph recipe
+and promotion mechanics are in
+[`references/lifecycle/epic-splitting.md`](references/lifecycle/epic-splitting.md); the board's
+container rules are
 [`references/lifecycle/containers.md#6-containers`](references/lifecycle/containers.md#6-containers).
 
 ## Review cards (flow B)

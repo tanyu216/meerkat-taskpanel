@@ -50,5 +50,5 @@ Skill prose is written against this split:
 | “Read candidates, then claim” | **practice** — only the claim gate is enforced |
 | `depends_on` blocks claiming | **read rule** — candidates filters only |
 
-The working list of silent traps is in [`epic.md`](../scenarios/epic.md); this section is the
+The working list of silent traps is in [`epic-splitting.md`](epic-splitting.md); this section is the
 classification they belong to.

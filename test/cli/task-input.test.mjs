@@ -55,6 +55,14 @@ describe("cli/commands/task-input — the CLI side of the declaration", () => {
     }
   });
 
+  it("names the kind test at the create surface", () => {
+    const spec = projectFlags(TASK_OPS.create).find((flag) => flag.flag === "kind");
+    assert.ok(spec !== undefined, "the create exposes --kind");
+    assert.match(spec.summary ?? "", /default task/i);
+    assert.match(spec.summary ?? "", /create-only/i);
+    assert.match(spec.summary ?? "", /evolution/i);
+  });
+
   it("has no dead spelling entry", () => {
     for (const op of OPS) {
       const known = new Set(inputOf(op).fields.map((field) => field.key));

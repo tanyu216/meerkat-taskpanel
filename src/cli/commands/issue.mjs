@@ -299,9 +299,9 @@ function taskHuman(task, extra) {
 export const COMMANDS = [
   {
     name: "create",
-    summary: "Create a task.",
+    summary: "Create a card.",
     op: TASK_OPS.create,
-    usage: "issue create --project <id> --title <text> [--acceptance-mode off|auto|human] [--assignee <name>]",
+    usage: "issue create --project <id> --title <text> [--kind task|epic|evolution] [--acceptance-mode off|auto|human] [--assignee <name>]",
     positionals: [],
     // The flags and the body are both projected from the command's input
     // declaration (`core/commands/tasks-input.mjs`), so neither is a second

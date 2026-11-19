@@ -99,7 +99,8 @@ executor and their lock. The claim is held in `in_progress`, `awaiting`, `in_rev
 
 ### Promoting an existing card to an epic
 
-`kind` is patchable, and a card filed from the web UI is always a `task`:
+`kind` is patchable between `task` and `epic` (an evolution is create-only); the web UI's task
+face files an intake request, and its evolution face creates an evolution card:
 
 ```bash
 taskctl issue update PROJ-0007 --kind epic

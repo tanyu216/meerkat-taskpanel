@@ -301,7 +301,8 @@ or edit loop state. Field-by-field map and the triage playbook:
 - **Other edits** — reassign, re-prioritise, relabel, reopen, cancel, link relations — are the
   board skill's commands. Read the refusal rather than pre-checking from a document.
 - **Start a multi-role epic.** Use the `meerkat` skill's graph recipe
-  (`references/scenarios/epic.md`) as the human (`--as-human`), showing the whole graph before
+  (`references/scenarios/create.md` + `references/lifecycle/epic-splitting.md`) as the human
+  (`--as-human`), showing the whole graph before
   any card is created. A project with no `docs/agents/epic-graphs.md` is pointed at
   `coding-init`; no graph is invented here.
 

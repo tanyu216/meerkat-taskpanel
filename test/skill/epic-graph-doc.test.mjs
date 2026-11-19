@@ -27,7 +27,7 @@ const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
 
 const MEERKAT = read("skills/meerkat/SKILL.md");
 const CREATE = read("skills/meerkat/references/scenarios/create.md");
-const EPIC = read("skills/meerkat/references/scenarios/epic.md");
+const EPIC = read("skills/meerkat/references/lifecycle/epic-splitting.md");
 const DOC = read("docs/agents/epic-graphs.md");
 const ASSET = read("skills/coding-init/assets/epic-graphs.md");
 const TRIAGE = read("skills/meerkat-director/references/triage.md");

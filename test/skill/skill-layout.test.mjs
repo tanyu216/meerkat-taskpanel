@@ -21,7 +21,7 @@ const SKILL = join(ROOT, "skills/meerkat");
 const SCENARIOS = join(SKILL, "references/scenarios");
 const SKILL_MD = join(SKILL, "SKILL.md");
 const CLI_MD = join(SKILL, "references/cli.md");
-const NAMES = ["create", "edit", "execute", "epic", "review", "wait", "setup"];
+const NAMES = ["create", "edit", "execute", "review", "wait", "setup"];
 
 const read = (path) => readFileSync(path, "utf8");
 const tokens = (bytes) => Math.ceil(bytes / 4);
@@ -106,7 +106,7 @@ describe("board skill: the scenario layout", () => {
       "## Promote before delivery",
       "## The rollup",
     ]) {
-      assert.equal(skill.includes(heading), false, `${heading} moved to epic.md`);
+      assert.equal(skill.includes(heading), false, `${heading} moved to the create page`);
     }
   });
 
@@ -222,10 +222,11 @@ describe("board skill: the scenario layout", () => {
         "docs/agents/create-card.md",
         "--status backlog",
         "--meta fixes",
+        "land on the base branch alone",
+        "same card",
       ],
       edit: ["--as-human", "--acceptance", "--description", "ACCEPTANCE_LOCKED", "issue assign"],
       execute: ["heartbeat", "--no-report", "depends_on", "evidence[n]"],
-      epic: ["land on the base branch alone", "same card", "relation add --type parent"],
       review: ["review_of_id", "VERDICT: APPROVE", "move neither card"],
       wait: ["issue wait", "E1", "blocked"],
       setup: ["projects.json", "export watch", "session id"],

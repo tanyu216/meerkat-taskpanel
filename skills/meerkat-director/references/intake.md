@@ -40,6 +40,11 @@ person will judge on the result rather than on one card's diff, is an evolution,
 - `--meta intake_request=<id>` and `--idem "intake|<id>|0"`;
 - no acceptance mode of your own: the standard create rule resolves it.
 
+A universal or ongoing statement — *always*, *every run*, *any input*, *no bugs*,
+*production-ready*, *continuously improve*, 永远, 任何 — names an outcome over unknown runs:
+read it as an evolution candidate. When the description is ambiguous, file the `backlog`
+draft: it is unclaimable, and it costs nothing until a person confirms it.
+
 The card is a **draft** until a person confirms it: the freeze stamps `frozen_by` / `frozen_at`
 and the move to `todo` is the person's (the intake lane records their `confirm`; you write only
 what they confirmed). A `backlog` evolution is then planned by a replan row, exactly like a
