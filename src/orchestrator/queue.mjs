@@ -119,7 +119,8 @@ export function readJsonFile(file, fallback = null) {
  *
  * @param {string} file
  * @param {*} value
- * @returns {{ok: boolean, error: string|null}}
+ * @returns {{ok: boolean, error: string|null, code: string|null}} the errno
+ *   (`ENOSPC`, `EISDIR`, …) of a refused write, so the caller can record it.
  */
 export function writeJsonFile(file, value) {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
@@ -127,14 +128,14 @@ export function writeJsonFile(file, value) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
     renameSync(tmp, file);
-    return { ok: true, error: null };
+    return { ok: true, error: null, code: null };
   } catch (err) {
     try {
       rmSync(tmp, { force: true });
     } catch {
       // A stale temp file must not hide the real write error.
     }
-    return { ok: false, error: `${file}: ${err.message}` };
+    return { ok: false, error: `${file}: ${err.message}`, code: err?.code ?? null };
   }
 }
 
