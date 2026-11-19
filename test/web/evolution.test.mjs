@@ -27,6 +27,7 @@ import {
   evolutionEvaluationOf,
   evolutionChildGroupsOf,
   evolutionHistoryOf,
+  evolutionLedgerOf,
   evolutionOf,
   evolutionProgressOf,
   isEvolution,
@@ -186,6 +187,107 @@ describe("lib/evolution — the criteria ledger", () => {
       rows.map((row) => row.text),
       ["Same criterion", "Other"],
     );
+  });
+});
+
+describe("lib/evolution — the ledger's verdict authority (TP-0352)", () => {
+  // The reported shape (TP-0331): six frozen criteria, a delivery report that
+  // answered all six `partial`, and a review report that answered all six `met`
+  // — the APPROVE the board actually accepted. The ledger is the review's, and
+  // the delivery count is kept so the surface can state the disagreement.
+  const SIX = [
+    "Criterion one",
+    "Criterion two",
+    "Criterion three",
+    "Criterion four",
+    "Criterion five",
+    "Criterion six",
+  ];
+  const task = evolutionTask({ acceptance: [...SIX], delivery_round: 2 });
+  const report = (status, round = 2) => ({
+    round,
+    acceptance: SIX.map((text) => ({ text, status })),
+  });
+
+  it("prefers the current round's review verdict and keeps the delivery count", () => {
+    const ledger = evolutionLedgerOf(task, {
+      deliveryReport: report("partial", 2),
+      reviewReport: report("met", 1),
+    });
+    assert.equal(ledger.source, "review");
+    assert.deepEqual([ledger.met, ledger.total], [6, 6]);
+    assert.deepEqual(ledger.delivery, { met: 0, total: 6 });
+    assert.deepEqual(ledger.review, { met: 6, total: 6 });
+    assert.equal(ledger.split, true, "0/6 vs 6/6 is a disagreement the surface must show");
+    assert.deepEqual(
+      ledger.rows.map((row) => row.status),
+      ["met", "met", "met", "met", "met", "met"],
+    );
+  });
+
+  it("states one number when the delivery and the review agree", () => {
+    const ledger = evolutionLedgerOf(task, {
+      deliveryReport: report("met", 2),
+      reviewReport: report("met", 1),
+    });
+    assert.equal(ledger.source, "review");
+    assert.deepEqual([ledger.met, ledger.total], [6, 6]);
+    assert.equal(ledger.split, false);
+  });
+
+  it("falls back to the delivery report when this round has no review report", () => {
+    const ledger = evolutionLedgerOf(task, { deliveryReport: report("partial", 2), reviewReport: null });
+    assert.equal(ledger.source, "delivery");
+    assert.deepEqual([ledger.met, ledger.total], [0, 6]);
+    assert.equal(ledger.review, null);
+    assert.equal(ledger.split, false);
+    assert.deepEqual(
+      ledger.rows.map((row) => row.status),
+      ["partial", "partial", "partial", "partial", "partial", "partial"],
+    );
+  });
+
+  it("states the review's number alone when there is no delivery report to disagree with", () => {
+    const ledger = evolutionLedgerOf(task, { deliveryReport: null, reviewReport: report("met", 1) });
+    assert.equal(ledger.source, "review");
+    assert.deepEqual([ledger.met, ledger.total], [6, 6]);
+    assert.equal(ledger.delivery, null, "an absent delivery report is not a self-assessment of 0");
+    assert.equal(ledger.split, false);
+  });
+
+  it("stamps the review's rows with the round it answered, not the review card's own round", () => {
+    // The review card's report is stamped with its own delivery round (1); the
+    // criterion answer belongs to the evolution's round 2.
+    const ledger = evolutionLedgerOf(task, {
+      deliveryReport: report("partial", 2),
+      reviewReport: report("met", 1),
+    });
+    assert.deepEqual(
+      ledger.rows.map((row) => row.round),
+      [2, 2, 2, 2, 2, 2],
+    );
+  });
+
+  it("leaves a criterion the review did not answer pending, never met", () => {
+    const review = {
+      round: 1,
+      acceptance: SIX.slice(0, 5).map((text) => ({ text, status: "met" })),
+    };
+    const ledger = evolutionLedgerOf(task, { deliveryReport: report("met", 2), reviewReport: review });
+    assert.deepEqual([ledger.met, ledger.total], [5, 6]);
+    assert.equal(ledger.rows[5].status, "pending");
+    assert.equal(ledger.split, true);
+  });
+
+  it("is what progress reads: the review's count, with the delivery as fallback", () => {
+    const reviewed = evolutionProgressOf(task, {
+      report: report("partial", 2),
+      reviewReport: report("met", 1),
+    });
+    assert.equal(reviewed.met, 6);
+    assert.equal(reviewed.total, 6);
+    const fallback = evolutionProgressOf(task, { report: report("partial", 2), reviewReport: null });
+    assert.equal(fallback.met, 0);
   });
 });
 

@@ -293,6 +293,26 @@ export function fixtureApi() {
     // `evolution` field. TD-6 is its current increment (round 2) and TD-4 its
     // detached round-1 increment — the fixture states what the board read can
     // prove rather than inventing a demo.
+    // TP-0352 — the review card that audits TD-EVO's current round (2). Its own
+    // report answers all three frozen criteria `met`, while TD-EVO's delivery
+    // report above answers them `partial`/`met`/absent: the drawer's ledger must
+    // state the review's 3/3 and the disagreement (`Delivery 1 / 3 · Review 3 / 3`).
+    // It is an ordinary done review row on the board (TP-0261), exactly like
+    // TD-REV, so the fixture states the review the route's `review_of` filter
+    // would return rather than inventing a second reading.
+    fixture("p1", "done", {
+      identifier: "TD-EVO-REV",
+      title: "Review the responsive board round",
+      kind: "review",
+      role: "review",
+      review_of: "TD-EVO",
+      review_of_id: "td_TD_EVO",
+      review_round: 2,
+      acceptance_mode: "off",
+      labels: [],
+      assignee: AGENT.claude,
+      status_changed_at: "2026-10-02T00:00:00Z",
+    }),
     fixture("p1", "in_progress", {
       identifier: "TD-EVO",
       title: "Keep the board responsive at 500 cards",
@@ -662,6 +682,33 @@ export function fixtureApi() {
         created_at: minutes(20),
       },
     ],
+    // TP-0352 — TD-EVO's current-round review (TP-0351's shape): its report is
+    // stamped with the review card's own round (1) and answers all three frozen
+    // criteria `met`; the evolution's delivery report above is the producer's
+    // self-assessment (1/3). The drawer's ledger must state the review's answer
+    // and stamp the rows with the round it audited (2), not with 1.
+    td_TD_EVO_REV: [
+      {
+        id: "rp-evo-rev-1",
+        task_id: "td_TD_EVO_REV",
+        round: 1,
+        seg: "1",
+        session_id: null,
+        conclusion: "VERDICT: APPROVE\n\nAll three frozen criteria reproduce.",
+        acceptance: [
+          { text: "Board first paint under 1s", status: "met", note: "measured 420 ms (evidence[1])" },
+          { text: "List keeps server pagination", status: "met", note: "evidence[2]" },
+          { text: "No filter drops the queue", status: "met", note: "evidence[3]" },
+        ],
+        evidence: [],
+        evidence_truncated: false,
+        leftovers: null,
+        author_kind: "agent",
+        author_id: "a2",
+        author: { id: "a2", display_name: "jobs", kind: "agent" },
+        created_at: minutes(15),
+      },
+    ],
     // TP-0037 · `act-7` (TD-5's `task_delivered`) names `rp-2`; the delivery row
     // must land Reports on a report that is actually loaded.
     td_TD_5: [
@@ -889,6 +936,12 @@ export function startServer() {
       // `src/server/routes/tasks.mjs` does; the list's Kind reload is read from
       // the wire, so the fixture must answer the request it is handed.
       const kind = url.searchParams.get("kind");
+      // TP-0352 — the drawer's evolution read asks for a card's reviews by ref
+      // (`GET /tasks?review_of=`), the route's structural marker filter. The
+      // mock answers it from the same rows: the identifier mirror or the id it
+      // derives, exactly as `resolveTask` resolves either spelling.
+      const reviewOf = url.searchParams.get("review_of");
+      const reviewOfId = reviewOf === null ? null : `td_${reviewOf.replace(/[^A-Za-z0-9]/g, "_")}`;
       const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
       const assigneeKind = url.searchParams.get("assignee_kind");
       const matchesQ = (task) =>
@@ -913,6 +966,7 @@ export function startServer() {
           (priority === null || task.priority === priority) &&
           (label === null || (task.labels ?? []).includes(label)) &&
           (kind === null || task.kind === kind) &&
+          (reviewOf === null || task.review_of === reviewOf || task.review_of_id === reviewOfId) &&
           matchesQ(task) &&
           matchesAssigneeKind(task),
       );
@@ -1672,9 +1726,10 @@ export async function run() {
 
     // TP-0092 — the board reads a working set: `board=1&limit=500`, the active
     // cards first, then done/canceled by finish time (TD-11 10-05 → TD-12 10-03
-    // → TD-REV 10-01 → TD-10 09-28). The fixture's p1 is smaller than the page,
-    // so every card loads and the banner stays down. Since TP-0261 the done
-    // review card TD-REV is an ordinary row, so it is in the done column's order.
+    // → TD-EVO-REV 10-02 → TD-REV 10-01 → TD-10 09-28). The fixture's p1 is
+    // smaller than the page, so every card loads and the banner stays down.
+    // Since TP-0261 a done review card is an ordinary row, so TD-REV and
+    // TP-0352's TD-EVO-REV are in the done column's order.
     const boardWorkingSet = await page.evaluate(() => {
       const columnIds = (status) =>
         [...document.querySelectorAll(`[data-column][data-status="${status}"] [data-card]`)].map((card) =>
@@ -1705,9 +1760,9 @@ export async function run() {
       ...(boardWorkingSet.firstStatus !== null && !["done", "canceled"].includes(boardWorkingSet.firstStatus)
         ? []
         : [`the first card's status is ${boardWorkingSet.firstStatus}, expected an active one`]),
-      ...(JSON.stringify(boardWorkingSet.done) === JSON.stringify(["TD-12", "TD-REV", "TD-10"])
+      ...(JSON.stringify(boardWorkingSet.done) === JSON.stringify(["TD-12", "TD-EVO-REV", "TD-REV", "TD-10"])
         ? []
-        : [`the done column is [${boardWorkingSet.done.join(", ")}], expected [TD-12, TD-REV, TD-10]`]),
+        : [`the done column is [${boardWorkingSet.done.join(", ")}], expected [TD-12, TD-EVO-REV, TD-REV, TD-10]`]),
       ...(JSON.stringify(boardWorkingSet.canceled) === JSON.stringify(["TD-11"])
         ? []
         : [`the canceled column is [${boardWorkingSet.canceled.join(", ")}], expected [TD-11]`]),
@@ -1990,7 +2045,9 @@ export async function run() {
       await waitForList("TD-");
       await page.waitForTimeout(150);
       const backOnP1 = await listSnapshot();
-      listPagingCheck(backOnP1.rows === 20, `p1's list holds ${backOnP1.rows} rows, expected 20`);
+      // TP-0352 adds TD-EVO-REV to p1; since TP-0261 a review card is an
+      // ordinary list row, so p1's list is 21 rows.
+      listPagingCheck(backOnP1.rows === 21, `p1's list holds ${backOnP1.rows} rows, expected 21`);
 
       // TP-0235 round 2 — a Kind press is a **server** read on the list: the
       // view's watcher used to carry its own filter list without Kind, so
@@ -2025,7 +2082,7 @@ export async function run() {
       await page.click("[data-filters] [data-filter-clear]");
       await page.waitForTimeout(500);
       const clearedByKind = await listSnapshot();
-      listPagingCheck(clearedByKind.rows === 20, `the bar Clear left ${clearedByKind.rows} rows, expected 20`);
+      listPagingCheck(clearedByKind.rows === 21, `the bar Clear left ${clearedByKind.rows} rows, expected 21`);
       const clearListRead = [...taskListRequests]
         .reverse()
         .map((raw) => new URL(raw))
@@ -5255,6 +5312,11 @@ export async function run() {
         sectionShown: painted(section),
         aim: drawer?.querySelector(".td-evo-aim")?.textContent.trim() ?? null,
         criteriaMet: drawer?.querySelector("[data-evo-criteria-met]")?.textContent.trim() ?? null,
+        // TP-0352 — the ledger's verdict source and the two halves' counts ride
+        // the same hook, so the split line and its data cannot disagree.
+        criteriaSource: drawer?.querySelector("[data-evo-criteria-met]")?.getAttribute("data-evo-criteria-source") ?? null,
+        deliveryMet: drawer?.querySelector("[data-evo-criteria-met]")?.getAttribute("data-evo-delivery-met") ?? null,
+        reviewMet: drawer?.querySelector("[data-evo-criteria-met]")?.getAttribute("data-evo-review-met") ?? null,
         round: drawer?.querySelector("[data-evo-round]")?.textContent.trim() ?? null,
         slice: drawer?.querySelector("[data-evo-slice]")?.textContent.trim() ?? null,
         increment: drawer?.querySelector("[data-evo-increment]")?.textContent.trim() ?? null,
@@ -5280,18 +5342,28 @@ export async function run() {
     evoCheck(evoDrawer.state === "open" && evoDrawer.identifier === "TD-EVO", `the drawer did not open the evolution card (${JSON.stringify(evoDrawer.state)} / ${JSON.stringify(evoDrawer.identifier)})`);
     evoCheck(evoDrawer.sectionShown === true, "the evolution section is not painted for an evolution card");
     evoCheck(/500 cards/.test(evoDrawer.aim ?? ""), `the section's Aim is ${JSON.stringify(evoDrawer.aim)}`);
-    evoCheck(evoDrawer.criteriaMet === "1 of 3 criteria met", `criteria met/total is ${JSON.stringify(evoDrawer.criteriaMet)}`);
+    // TP-0352 — the verdicts are the review's (all three met), not the delivery
+    // report's self-assessment (partial / met / unanswered = 1 of 3), and the
+    // disagreement is stated in full rather than showing one half.
+    evoCheck(
+      evoDrawer.criteriaMet === "Delivery 1 / 3 · Review 3 / 3",
+      `criteria met/total is ${JSON.stringify(evoDrawer.criteriaMet)}, expected the delivery/review split`,
+    );
+    evoCheck(
+      evoDrawer.criteriaSource === "review" && evoDrawer.deliveryMet === "1" && evoDrawer.reviewMet === "3",
+      `the ledger's source/halves are ${JSON.stringify([evoDrawer.criteriaSource, evoDrawer.deliveryMet, evoDrawer.reviewMet])}`,
+    );
     evoCheck(evoDrawer.round === "Round 2 of 24", `the drawer states ${JSON.stringify(evoDrawer.round)}`);
     evoCheck(evoDrawer.slice === "Every 6 rounds" && evoDrawer.increment === "1 card", `checkpoint/increment ${JSON.stringify([evoDrawer.slice, evoDrawer.increment])}`);
     evoCheck(evoDrawer.max === "24 rounds" && evoDrawer.frozen === "Terry · 2026-11-16", `budget ${JSON.stringify([evoDrawer.max, evoDrawer.frozen])}`);
-    evoCheck(evoDrawer.meter?.value === "1" && evoDrawer.meter?.max === "3", `the meter is ${JSON.stringify(evoDrawer.meter)}`);
+    evoCheck(evoDrawer.meter?.value === "3" && evoDrawer.meter?.max === "3", `the meter is ${JSON.stringify(evoDrawer.meter)}, expected the review's 3/3`);
     evoCheck(
-      JSON.stringify(evoDrawer.rows.map((row) => row.status)) === JSON.stringify(["partial", "met", "pending"]),
-      `the ledger statuses are ${JSON.stringify(evoDrawer.rows.map((row) => row.status))}`,
+      JSON.stringify(evoDrawer.rows.map((row) => row.status)) === JSON.stringify(["met", "met", "met"]),
+      `the ledger statuses are ${JSON.stringify(evoDrawer.rows.map((row) => row.status))}, expected the review's answers`,
     );
     evoCheck(
-      JSON.stringify(evoDrawer.rows.map((row) => row.note)) === JSON.stringify(["Round 2", "Round 2", null]),
-      `the ledger round notes are ${JSON.stringify(evoDrawer.rows.map((row) => row.note))}`,
+      JSON.stringify(evoDrawer.rows.map((row) => row.note)) === JSON.stringify(["Round 2", "Round 2", "Round 2"]),
+      `the ledger round notes are ${JSON.stringify(evoDrawer.rows.map((row) => row.note))}; the review's answers belong to round 2`,
     );
     evoCheck(evoDrawer.history === 0, `the Evolution section renders ${evoDrawer.history} retired [data-evo-history] blocks; earlier increments now live in Relations`);
     evoCheck(evoDrawer.kindBadge.shown === true && evoDrawer.kindBadge.kind === "evolution" && evoDrawer.kindBadge.text === "Evolution", `the head badge is ${JSON.stringify(evoDrawer.kindBadge)}`);
@@ -8947,9 +9019,11 @@ export async function run() {
         value: document.querySelector("[data-filter-kind]")?.getAttribute("data-filter-kind-value") ?? null,
         text: document.querySelector("[data-filter-kind-text]")?.textContent.trim() ?? null,
       }));
+      // TP-0352 adds TD-EVO-REV (the evolution's round-2 review). Both are
+      // review rows; the filter narrows to exactly that kind, in board order.
       acceptanceActCheck(
-        JSON.stringify(reviewNarrowed.ids) === JSON.stringify(["TD-REV"]),
-        `Kind → Review left ${reviewNarrowed.ids.join(",")} on the board, expected TD-REV alone`,
+        JSON.stringify(reviewNarrowed.ids) === JSON.stringify(["TD-EVO-REV", "TD-REV"]),
+        `Kind → Review left ${reviewNarrowed.ids.join(",")} on the board, expected TD-EVO-REV and TD-REV`,
       );
       acceptanceActCheck(
         reviewNarrowed.value === "review" && ["Kind: Review", "类型：Review"].includes(reviewNarrowed.text),

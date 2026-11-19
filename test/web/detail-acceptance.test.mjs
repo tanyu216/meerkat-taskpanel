@@ -30,7 +30,7 @@ import {
   deliverySummaryOf,
   PENDING_STATUS,
 } from "../../web/src/lib/acceptance.js";
-import { reviewRoundsFor } from "../../web/src/lib/review.js";
+import { currentReviewRoundOf, reviewRoundsFor } from "../../web/src/lib/review.js";
 import { EXTRA } from "../../web/src/i18n/extra.mjs";
 
 const report = (text, status, note = "") => ({ text, status, note });
@@ -240,5 +240,45 @@ describe("web/review — the Acceptance tab's review rounds", () => {
       assert.ok(EXTRA.en[key], `en is missing ${key}`);
       assert.ok(EXTRA.zh[key], `zh is missing ${key}`);
     }
+  });
+});
+
+describe("web/review — the round's review card (TP-0352)", () => {
+  const card = { id: "orig", identifier: "PROJ-1", delivery_round: 2 };
+  const review = (identifier, round) => ({
+    id: `rev-${identifier}`,
+    identifier,
+    kind: "review",
+    status: "done",
+    review_of_id: "orig",
+    review_of: "PROJ-1",
+    review_round: round,
+  });
+
+  it("picks the review card of the current delivery round", () => {
+    const current = currentReviewRoundOf(card, [
+      review("PROJ-2", 1),
+      review("PROJ-3", 2),
+      review("PROJ-4", 3),
+    ]);
+    assert.equal(current?.identifier, "PROJ-3");
+  });
+
+  it("prefers a review named with the round over a legacy null round", () => {
+    const current = currentReviewRoundOf(card, [review("PROJ-2", null), review("PROJ-3", 2)]);
+    assert.equal(current?.identifier, "PROJ-3");
+  });
+
+  it("accepts a legacy null-round review when it is the only match", () => {
+    assert.equal(currentReviewRoundOf(card, [review("PROJ-2", null)])?.identifier, "PROJ-2");
+  });
+
+  it("has no current review when every review audits another round or card", () => {
+    assert.equal(currentReviewRoundOf(card, [review("PROJ-5", 1), review("PROJ-6", 3)]), null);
+    assert.equal(currentReviewRoundOf(card, []), null);
+    // The server filter serves the card's own reviews, but the marker is the
+    // identity: a stray row of another card never becomes this round's review.
+    const other = { ...review("PROJ-7", 2), review_of_id: "other", review_of: "PROJ-8" };
+    assert.equal(currentReviewRoundOf(card, [other]), null);
   });
 });
