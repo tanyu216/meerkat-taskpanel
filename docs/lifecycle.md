@@ -422,8 +422,9 @@ The executor sequences each one so a crash leaves a recoverable, re-plannable st
   per-card worktree lanes, a **landing** step runs first. The default `integration` strategy
   merges the lane in the project's own `.worktrees/.integration` worktree and advances the
   integration branch (`merge_ref`); the human's checkout is fast-forwarded only when it holds
-  that branch and is clean, and is otherwise not written — a dirty one postpones the landing
-  instead (an environmental retry). `--landing=checkout` restores the old direct
+  that branch and the fast-forward touches none of the human's work (no tracked change, no
+  untracked file the delta writes), and is otherwise not written — a tracked change postpones
+  the landing instead (an environmental retry). `--landing=checkout` restores the old direct
   merge into the project checkout. A **content conflict** is deterministic — re-planning
   re-runs the same merge — so the card is routed back for a merge-resolution round (see below);
   the environmental failures (a dirty checkout holding the integration branch, a checkout that

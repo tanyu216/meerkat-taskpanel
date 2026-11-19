@@ -229,8 +229,10 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
       const dir = tempDir();
       const { projectDir, path } = repository();
       seedRecord(dir, { projectDir, path });
-      // The project's shared checkout is dirty: the landing cannot publish, and
-      // `checkout` cannot merge at all.
+      // The project's shared checkout carries a tracked edit: the landing cannot
+      // publish, and `checkout` cannot merge at all. An untracked file sits
+      // beside it and is not itself a reason to defer (TP-0295).
+      writeFileSync(join(projectDir, "README.md"), "# p\nhuman edit\n");
       writeFileSync(join(projectDir, "notes.txt"), "uncommitted\n");
 
       const first = await run(dir, "worktree", landing);
@@ -240,10 +242,10 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
       assert.equal(entry.count, 1, code);
       assert.equal(entry.code, code, `${code}: the strategy's own refusal code is the hold's`);
       assert.equal(entry.project_dir, projectDir, code);
-      assert.deepEqual(entry.dirty, ["?? notes.txt"], code);
+      assert.deepEqual(entry.dirty, [" M README.md"], `${code}: the tracked path is the blocker`);
       assert.match(
         first.logs.find((line) => /landing .* blocked/.test(line)) ?? "",
-        /notes\.txt/,
+        /README\.md/,
         `${code}: the log names the dirty file`,
       );
 
@@ -253,8 +255,9 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
       assert.equal(third.result.blocked, 1, `${code}: the held retry is no longer a failure`);
       assert.equal(third.result.failed, 0, code);
 
-      // The human cleans the checkout; the next tick's landing is the recovery.
-      rmSync(join(projectDir, "notes.txt"));
+      // The human reverts the tracked edit; the next tick's landing is the
+      // recovery. The untracked file stays and is left alone by the landing.
+      git(projectDir, "checkout", "--", "README.md");
       const recovered = await run(dir, "worktree", landing);
       assert.equal(recovered.result.executed, 1, `${code}: the acceptance now lands`);
       assert.equal(holds(dir).cards["PROJ-0001"], undefined, `${code}: the clean landing clears the hold`);
