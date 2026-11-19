@@ -275,6 +275,9 @@ describe("the ping's one kill authority", () => {
     assert.equal(h.logs[0].event, "pool_killed");
     assert.equal(h.logs[0].level, "error");
     assert.match(h.logs[0].line, /SIGTERM/);
+    assert.equal(h.logs[0].phase, "tick");
+    assert.equal(h.logs[0].age_ms, killDeadlineMs(TURN) + 1_000);
+    assert.equal(h.logs[0].pool_pid, 4242);
   });
 
   it("does not act twice in one ping cadence", () => {
@@ -319,6 +322,33 @@ describe("the ping's one kill authority", () => {
     assert.deepEqual(h.markers, [], "no marker for a signal that did not go out");
     assert.equal(h.logs[0].level, "error");
     assert.match(h.logs[0].line, /EPERM/);
+    // The failure record carries the same facts as the acted one, so one
+    // `pool_killed` shape answers phase, age and pid whatever the outcome.
+    assert.equal(h.logs[0].event, "pool_killed");
+    assert.equal(h.logs[0].phase, "tick");
+    assert.equal(h.logs[0].age_ms, killDeadlineMs(TURN) + 1_000);
+    assert.equal(h.logs[0].pool_pid, 4242);
+  });
+
+  it("keeps the acted record's fields when the marker write throws", () => {
+    const h = harness({
+      saveMarker: () => {
+        throw new Error("EACCES");
+      },
+    });
+    const result = h.run();
+    assert.equal(result.acted, true);
+    assert.equal(h.logs[0].level, "error");
+    assert.match(h.logs[0].line, /EACCES/);
+    assert.equal(h.logs[0].event, "pool_killed");
+    assert.equal(h.logs[0].phase, "tick");
+    assert.equal(h.logs[0].age_ms, killDeadlineMs(TURN) + 1_000);
+    assert.equal(h.logs[0].pool_pid, 4242);
+    const acted = h.logs.at(-1);
+    assert.equal(acted.event, "pool_killed");
+    assert.equal(acted.phase, "tick");
+    assert.equal(acted.age_ms, killDeadlineMs(TURN) + 1_000);
+    assert.equal(acted.pool_pid, 4242);
   });
 });
 

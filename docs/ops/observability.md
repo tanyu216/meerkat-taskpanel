@@ -91,7 +91,9 @@ nothing starting?" without grepping the log.
 
 The loop's logger passes **every field the call site names** through as a logfmt field, so an
 event's data is on the line rather than folded into the prose: `reattach_timeout` carries
-`cards` (the timed-out card ids), `pool_killed` carries `phase` and `age_ms`, and `crash_loop`
+`cards` (the timed-out card ids), `pool_killed` carries `phase`, `age_ms` and `pool_pid` —
+on every record, including the two failure branches (a signal that throws, a marker write
+that throws) — and `crash_loop`
 carries `boot_failures`, `delay_ms`, `started_at` and `health_path`. A caller adds a field by
 naming it at the call site; there is no separate field registry to update.
 

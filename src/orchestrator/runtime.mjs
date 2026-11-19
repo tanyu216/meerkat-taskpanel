@@ -1084,7 +1084,7 @@ export function readPeerLastOk(path) {
  * **Every field the caller names rides into the record** as a logfmt field —
  * `{ event: "skill_opener", outcome: "ok", duration_ms: 42 }` is parsed, not
  * folded into `msg` — so an existing event's call-site fields
- * (`reattach_timeout.cards`, `pool_killed.{phase,age_ms}`,
+ * (`reattach_timeout.cards`, `pool_killed.{phase,age_ms,pool_pid}`,
  * `crash_loop.{boot_failures,delay_ms,started_at,health_path}`) are on the line
  * without an extra registry. `level` and `event` are the only keys the logger
  * interprets: `level` defaults to `info`, and `event` is emitted only when it is
@@ -1172,12 +1172,17 @@ export function killWedgedPool(input = {}) {
     return { acted: false, action: "none", reason: decision.reason };
   }
   const signal = decision.action === "sigterm" ? "SIGTERM" : "SIGKILL";
+  // Every `pool_killed` record carries the same three facts whatever its
+  // outcome, so an alert reader parses one shape: who was judged, in which
+  // phase and how old the wedge was.
+  const fields = { phase: decision.phase, age_ms: decision.ageMs, pool_pid: decision.poolPid };
   try {
     kill(decision.poolPid, signal);
   } catch (err) {
     log(`ping: could not stop wedged pool ${decision.poolPid} with ${signal}: ${err.message}`, {
       level: "error",
       event: "pool_killed",
+      ...fields,
     });
     return {
       acted: false,
@@ -1193,6 +1198,7 @@ export function killWedgedPool(input = {}) {
     log(`ping: could not record the wedge for pid ${decision.poolPid}: ${err.message}`, {
       level: "error",
       event: "pool_killed",
+      ...fields,
     });
   }
   log(
@@ -1200,7 +1206,7 @@ export function killWedgedPool(input = {}) {
       ? `ping: pool pid ${decision.poolPid} is wedged (${decision.reason}) — ` +
           "sent SIGTERM; the service manager restarts it"
       : `ping: pool pid ${decision.poolPid} survived SIGTERM (${decision.reason}) — sent SIGKILL`,
-    { level: "error", event: "pool_killed", phase: decision.phase, age_ms: decision.ageMs },
+    { level: "error", event: "pool_killed", ...fields },
   );
   return {
     acted: true,
