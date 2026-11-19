@@ -63,7 +63,7 @@ import { assigneeEditable } from "../../lib/detail-edit.js";
 import { subtaskProgressOf } from "../../lib/card-progress.js";
 import {
   evolutionChildGroupsOf,
-  evolutionCriteriaRows,
+  evolutionLedgerOf,
   evolutionOf,
   evolutionProgressOf,
   isReviewEvaluation,
@@ -469,9 +469,10 @@ const acceptanceRows = computed(() =>
  *
  * The section is **card data**, so it renders only for the evolution kind — an
  * ordinary task has no aim, criteria ledger or round budget, and an empty
- * section would be a lie. The drawer already reads the card's reports, so the
- * ledger's verdicts and the criteria `met / total` come from `latestReport`
- * (the Acceptance tab's own reading), never from a second request.
+ * section would be a lie. The ledger's verdicts come from `evolutionLedger`:
+ * the current round's review report when the store found one (it rides the
+ * review card, so the store reads it on open), else this card's latest delivery
+ * report — the same acceptance `latestReport` the Acceptance tab pairs against.
  *
  * The section is resident in the document (`:hidden`, not `v-if`) so the
  * contract can count its hooks while the drawer is closed, like every other
@@ -495,8 +496,25 @@ const cardChildren = computed(() => {
   if (!current) return [];
   return board.tasks.filter((item) => item.parent_id === current.id);
 });
+/**
+ * TP-0352 — the criterion ledger's verdict authority is the current round's
+ * **review** report (ADR 0027 §6.1: an APPROVE answers every frozen criterion
+ * `met`), which the store reads off the review card; the delivery report is the
+ * fallback when no review report exists. The same two reports feed the rows,
+ * the `met / total` line and the meter, so the three can never disagree.
+ */
+const evolutionLedger = computed(() =>
+  evolutionLedgerOf(task.value, {
+    deliveryReport: latestReport.value,
+    reviewReport: detail.value?.reviewReport ?? null,
+  }),
+);
 const evolutionProgress = computed(() =>
-  evolutionProgressOf(task.value, { report: latestReport.value, children: cardChildren.value }),
+  evolutionProgressOf(task.value, {
+    report: latestReport.value,
+    reviewReport: detail.value?.reviewReport ?? null,
+    children: cardChildren.value,
+  }),
 );
 /**
  * The subtask Progress section. It renders on data, never on kind: any card
@@ -506,7 +524,26 @@ const evolutionProgress = computed(() =>
  */
 const subtaskProgress = computed(() => subtaskProgressOf(cardChildren.value));
 const showSubtaskProgress = computed(() => !isEvolution.value && subtaskProgress.value.total > 0);
-const evolutionRows = computed(() => evolutionCriteriaRows(task.value, latestReport.value));
+const evolutionRows = computed(() => evolutionLedger.value.rows);
+/**
+ * The `met / total` line: one number when the delivery and the review agree,
+ * both when they do not (`Delivery 0 / 6 · Review 6 / 6`, TP-0352). The
+ * attributes on the same element carry each half, so the numbers the reader
+ * sees and the numbers a test reads are the one projection.
+ */
+const evolutionCriteriaText = computed(() => {
+  const ledger = evolutionLedger.value;
+  if (ledger.split) {
+    return t(
+      "evo.criteriaSplit",
+      ledger.delivery.met,
+      ledger.delivery.total,
+      ledger.review.met,
+      ledger.review.total,
+    );
+  }
+  return t("evo.criteriaMet", ledger.met, ledger.total);
+});
 const evolutionAim = computed(() => {
   const aim = evolutionOf(task.value).aim;
   return typeof aim === "string" ? aim : "";
@@ -1843,9 +1880,9 @@ async function submitComment() {
            section here rather than a seventh tab. The whole section is card
            data: it hides for every card without an evolution slot, because an
            ordinary task has no aim, criteria ledger or round budget. The
-           numbers are read from the card's own frozen fields and its latest
-           report — the same authority the Acceptance tab pairs against — so no
-           counter is invented here. -->
+           numbers are read from the card's own frozen fields and this round's
+           verdict — the review report when it exists, else the latest delivery
+           report (TP-0352) — so no counter is invented here. -->
       <section class="td-section" data-detail-evolution :hidden="!isEvolution">
         <h3 class="td-section-title" data-i18n="evo.title">{{ $t("evo.title") }}</h3>
         <div data-detail-evolution-body>
@@ -1858,9 +1895,16 @@ async function submitComment() {
             <div class="td-evo-block">
               <span class="td-evo-label" data-i18n="evo.progress">{{ $t("evo.progress") }}</span>
               <div class="td-evo-progress-head">
-                <span class="td-evo-strong" data-evo-criteria-met>
-                  {{ $t("evo.criteriaMet", evolutionProgress.met, evolutionProgress.total) }}
-                </span>
+                <!-- TP-0352 — the verdict source and each half's count ride the
+                     one hook: a review-backed ledger states its source, and a
+                     disagreement states both numbers in the copy above. -->
+                <span
+                  class="td-evo-strong"
+                  data-evo-criteria-met
+                  :data-evo-criteria-source="evolutionLedger.source"
+                  :data-evo-delivery-met="evolutionLedger.split ? evolutionLedger.delivery.met : undefined"
+                  :data-evo-review-met="evolutionLedger.split ? evolutionLedger.review.met : undefined"
+                >{{ evolutionCriteriaText }}</span>
                 <span class="td-evo-muted" data-evo-round>
                   {{ $t("evo.round", evolutionProgress.round, evolutionProgress.maxRounds) }}
                 </span>

@@ -131,13 +131,23 @@ function ledgerStatus(status) {
  * not part of the frozen ledger and are dropped: the evolution's criteria are
  * immutable, so such a row is not a criterion of this evolution.
  *
+ * `options.round` re-stamps the answered rows. A review report is stamped with
+ * the review card's own delivery round, but its answers belong to the
+ * evolution's round it audited — the caller passes that round so the ledger
+ * never credits the wrong one (TP-0352).
+ *
  * @param {object} task
  * @param {{acceptance?: unknown[], round?: number}|null|undefined} report
+ * @param {{round?: number}} [options]
  * @returns {{id: string, text: string, status: string, evaluation: string, round: number|null, note: string}[]}
  */
-export function evolutionCriteriaRows(task, report) {
+export function evolutionCriteriaRows(task, report, options = {}) {
   const rows = acceptanceRowsFor(evolutionCriteriaOf(task), report?.acceptance ?? []);
-  const round = Number.isInteger(report?.round) ? report.round : null;
+  const round = Number.isInteger(options.round)
+    ? options.round
+    : Number.isInteger(report?.round)
+      ? report.round
+      : null;
   return rows
     .filter((row) => !row.extra)
     .map((row) => ({
@@ -150,25 +160,87 @@ export function evolutionCriteriaRows(task, report) {
     }));
 }
 
+/** The two numbers one row set states. */
+function tally(rows) {
+  return { met: rows.filter((row) => row.status === "met").length, total: rows.length };
+}
+
+/**
+ * The ledger the drawer states for one evolution (TP-0352).
+ *
+ * **The review is the verdict authority.** ADR 0027 §6.1 makes an APPROVE
+ * answer every frozen criterion `met`, so the review report is what closed the
+ * card; the producer's delivery report is a self-assessment and can disagree
+ * with it on the same frozen baseline (TP-0331: 0/6 delivered, 6/6 approved).
+ * The surface must state the review's rows, and when the two counts differ it
+ * must keep both numbers: hiding one half is how a `done` card came to read
+ * "0 of 6 criteria met".
+ *
+ * The review is used only when this round's review **report** exists; with no
+ * review card or no report the delivery report is the honest fallback. The two
+ * numbers are stated side by side only when both reports exist and differ: an
+ * absent delivery report is not a self-assessment of 0, so it is never shown as
+ * one half of a disagreement.
+ *
+ * @param {object} task
+ * @param {{deliveryReport?: object|null, reviewReport?: object|null}} [reports]
+ * @returns {{source: "review"|"delivery",
+ *   rows: {id: string, text: string, status: string, evaluation: string, round: number|null, note: string}[],
+ *   met: number, total: number,
+ *   delivery: {met: number, total: number}|null,
+ *   review: {met: number, total: number}|null,
+ *   split: boolean}}
+ */
+export function evolutionLedgerOf(task, reports = {}) {
+  const deliveryRows = evolutionCriteriaRows(task, reports.deliveryReport ?? null);
+  const answeredRound = Math.max(0, Math.trunc(Number(task?.delivery_round) || 0));
+  const reviewRows = reports.reviewReport == null
+    ? null
+    : evolutionCriteriaRows(task, reports.reviewReport, { round: answeredRound });
+  // No delivery report → no delivery count. `deliveryRows` still carries the
+  // frozen criteria (all `pending`) for the fallback reading.
+  const delivery = reports.deliveryReport == null ? null : tally(deliveryRows);
+  const review = reviewRows === null ? null : tally(reviewRows);
+  const chosen = review ?? delivery ?? tally(deliveryRows);
+  return {
+    source: review === null ? "delivery" : "review",
+    rows: reviewRows ?? deliveryRows,
+    met: chosen.met,
+    total: chosen.total,
+    delivery,
+    review,
+    split:
+      delivery !== null &&
+      review !== null &&
+      (review.met !== delivery.met || review.total !== delivery.total),
+  };
+}
+
 /**
  * The card's and the drawer's shared numbers.
  *
+ * The criteria half is `evolutionLedgerOf`'s: this round's review report when
+ * it exists, the delivery report otherwise (TP-0352).
+ *
  * @param {object} task
- * @param {{report?: object|null, children?: object[]}} [context]
+ * @param {{report?: object|null, reviewReport?: object|null, children?: object[]}} [context]
  *   `children` is the current increment — the cards whose `parent_id` is this
  *   evolution's id in the loaded reading.
  * @returns {{round: number, maxRounds: number, sliceRounds: number, total: number, met: number, increment: number}}
  */
 export function evolutionProgressOf(task, context = {}) {
   const evolution = evolutionOf(task);
-  const rows = evolutionCriteriaRows(task, context.report);
+  const ledger = evolutionLedgerOf(task, {
+    deliveryReport: context.report ?? null,
+    reviewReport: context.reviewReport ?? null,
+  });
   const children = Array.isArray(context.children) ? context.children : [];
   return {
     round: Math.max(0, Math.trunc(Number(task?.delivery_round) || 0)),
     maxRounds: positiveInt(evolution.max_rounds, EVOLUTION_MAX_ROUNDS_DEFAULT),
     sliceRounds: positiveInt(evolution.slice_rounds, EVOLUTION_SLICE_ROUNDS_DEFAULT),
-    total: rows.length,
-    met: rows.filter((row) => row.status === "met").length,
+    total: ledger.total,
+    met: ledger.met,
     increment: children.length,
   };
 }
