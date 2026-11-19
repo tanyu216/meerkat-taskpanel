@@ -680,7 +680,7 @@ the distinction.
 |---|---|
 | Root | `aside[data-detail-drawer][data-state="closed\|open\|closing"]` (`role="dialog"`, `aria-modal="true"`) |
 | Scrim | `[data-detail-overlay][data-state]` |
-| Head | `[data-detail-identifier]` (**R12**: the whole id, carrying `.td-id-full`) · `[data-detail-title]` · `[data-detail-status-chip]` → `[data-detail-status-chip-label]` · **live** `[data-detail-live]` (the card's `live_session`, right after the status chip) → `[data-detail-live-dot]` + `[data-detail-live-label]` (`Live`) · **kind** `[data-detail-kind]` (`data-kind="task\|epic\|review\|evolution"`, TP-0234; hidden when `task`) → `[data-detail-kind-label]` · `[data-detail-close]`. Since TP-0075 the tab strip also lives here, directly under the title (see the supplement below) |
+| Head | `[data-detail-identifier]` (**R12**: the whole id, carrying `.td-id-full`) · `[data-detail-title]` · `[data-detail-status-chip]` → `[data-detail-status-chip-label]` · **live** `[data-detail-live]` (the card's `live_session`, ahead of every other badge) → `[data-detail-live-dot]` + `[data-detail-live-label]` (`Live`) · **kind** `[data-detail-kind]` (`data-kind="task\|epic\|review\|evolution"`, TP-0234; every kind draws its word, `task` included) → `[data-detail-kind-label]` · `[data-detail-close]`. Since TP-0075 the tab strip also lives here, directly under the title (see the supplement below) |
 | Save state (R10) | `[data-detail-save][data-save-state="idle \| saving \| saved \| error"]` (attribute carrier, `hidden`, no copy of its own) · `[data-detail-save-error][role="alert"]` (its only visible half) |
 | Properties | `[data-detail-props]` → status `[data-detail-status]` / `[data-detail-status-label]` · priority `[data-detail-priority]` / `[data-detail-priority-label]` · assignee `[data-detail-assignee]` / `[data-detail-assignee-avatar]` / `[data-detail-assignee-label]` (**an input while the card is `backlog`/`todo`, else a disabled box**, see B22 and the round-2 supplement) / `[data-detail-assignee-platform]` (platform badge, hidden for the human owner) · **reporter** `[data-detail-reporter]` / `[data-detail-reporter-avatar]` / `[data-detail-reporter-label]` (**read-only name + avatar since TP-0075 round 2** — see the supplement) · project `[data-detail-project]` / `[data-detail-project-label]` · **acceptance** `[data-detail-acceptance-mode]` (`data-acceptance-mode="off\|auto\|human"`, read-only — 0038: the card's acceptance mode, set at creation and changed only through the audited `--acceptance-mode` override) · **labels** `[data-detail-labels]` (editable label combo — see B25). The internal id (`[data-detail-id]` / `[data-detail-id-copy]`) and `[data-detail-version]` rows were **removed** by TP-0075; the head's human identifier is the identity |
 | Tabs | `[data-detail-tabs][role="tablist"]` → `[data-detail-tab]` ×7 (`details` · `relations` · `activity` · `reports` · `acceptance` · `leftovers` · `sessions`) → `[data-detail-panel]` ×7. **Since TP-0075 the strip sits inside `.td-drawer-head`, directly under `[data-detail-title]`** (`design/BLOCKS.md` §B09 supplement). Details holds Properties / Description / Attachments; **Relations (implementation-only, see the supplement) holds Parent / Children / Depends on / Related**; Activity holds Comments + Activity; Sessions holds the Agent-session trail; Reports / Acceptance / Leftovers read `task_reports`. `sessions` is hidden when the card has no session rows; the other six are always present |
@@ -709,10 +709,11 @@ was 780px; TP-0075 narrowed it). The `100vw` ceiling keeps a narrow viewport
 full-width exactly as before; every other box in this block follows the
 prototype.
 
-**The live marker repeats B07's badge beside the status chip.** 〔原型措辞未含〕
+**The live marker repeats B07's badge ahead of every other badge.** 〔原型措辞未含〕
 `[data-detail-live]` is the board card's own `Live` badge in its second seat:
 the reader who opens a card with a running conversation reads the same fact in
-the head, right after the status it explains. It is gated on the same **derived**
+the head before any other badge, so a card that is being worked on says so
+first. It is gated on the same **derived**
 `live_session` field, wears the same `.td-card-live` classes (dot + word, the
 dot rippling), and is patched into an open drawer by the same
 `session_registered` / `session_closed` card refresh that moves the board's
@@ -729,7 +730,11 @@ badge is absent from the document rather than hidden.
    `review_of` marker stays its identity) reads **Review**. The word is a
    catalogue seat (`kind.task` / `kind.epic` / `kind.review`, zh `任务` /
    `epic` / `审核` — GLOSSARY keeps `epic` in English and names a review card
-   审核卡), never colour-only.
+   审核卡), never colour-only. The chip is visible for every kind, `task`
+   included: the head is where a reader confirms what they opened, and omitting
+   the default word makes an ordinary card read as if its kind were unknown.
+   This reverses TP-0234's hidden-task rule; the prototype baseline keeps it
+   hidden and is not rewritten.
 2. **Relations is four groups.** `[data-detail-relations]` now holds
    `[data-rel-group="parent"]`, `"children"`, `"depends"`, `"related"`. Parent
    and Related read the card's edges; **Children is the whole recursive
