@@ -36,12 +36,12 @@ Rules that are enforced, not just documented:
   `kind=task` no longer returns review cards, and create/update cannot move a card
   between review and non-review;
 * an **evolution** is the fourth kind (ADR 0027): a non-executable container whose
-  frozen brief lives in `tasks.evolution_json` — `aim`, `criteria[]`,
+  frozen brief lives in `tasks.evolution_json` — `goal`, `criteria[]`,
   `evaluation{}` keyed by criterion text, `slice_rounds`, `max_rounds`,
   `frozen_by`, `frozen_at` (absent on an intake draft until a person confirms);
   every other kind carries `'{}'`. The criteria are also
   the acceptance baseline's key list and `commands/tasks.mjs` writes one string to
-  both. The aim, criteria, safety cap and the freeze are human-only; `slice_rounds`
+  both. The goal, criteria, safety cap and the freeze are human-only; `slice_rounds`
   is the director's checkpoint cadence and a director writes the freeze only
   holding the person's `confirm`; the cap is bounded at 64 and criteria at 20, and
   0010 refuses to release an unfrozen draft from `backlog`. The

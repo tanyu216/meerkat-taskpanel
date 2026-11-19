@@ -23,7 +23,11 @@
  * Pure: no `node:` specifiers, no clock.
  */
 
-import { ROLLUP_NO_EVIDENCE_NOTE } from "../../foundation/constants.mjs";
+import {
+  ACCEPTANCE_AUTHOR_MAX_ITEMS,
+  ACCEPTANCE_MAX_ITEMS,
+  ROLLUP_NO_EVIDENCE_NOTE,
+} from "../../foundation/constants.mjs";
 import { ACCEPTANCE_STATUSES } from "./enums.mjs";
 
 /** Statuses that make a delivery incomplete. */
@@ -78,7 +82,10 @@ export function acceptanceKey(value) {
  * @returns {string[]}
  */
 export function normalizeAcceptanceList(values, options = {}) {
-  const maxItems = Number.isInteger(options.maxItems) && options.maxItems > 0 ? options.maxItems : 60;
+  const maxItems =
+    Number.isInteger(options.maxItems) && options.maxItems > 0
+      ? options.maxItems
+      : ACCEPTANCE_AUTHOR_MAX_ITEMS;
   const list = Array.isArray(values) ? values : [];
   const seen = new Set();
   const out = [];
@@ -108,11 +115,11 @@ export function normalizeAcceptanceList(values, options = {}) {
  * @returns {string[]}
  */
 export function acceptanceFromJson(value) {
-  if (Array.isArray(value)) return normalizeAcceptanceList(value, { maxItems: 64 });
+  if (Array.isArray(value)) return normalizeAcceptanceList(value, { maxItems: ACCEPTANCE_MAX_ITEMS });
   if (typeof value !== "string" || value.trim() === "") return [];
   try {
     const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? normalizeAcceptanceList(parsed, { maxItems: 64 }) : [];
+    return Array.isArray(parsed) ? normalizeAcceptanceList(parsed, { maxItems: ACCEPTANCE_MAX_ITEMS }) : [];
   } catch {
     return [];
   }
@@ -372,7 +379,7 @@ export function rollupEvidenceOf(entries) {
  * }}
  */
 export function coverageOf(input = {}) {
-  const baseline = normalizeAcceptanceList(input.baseline ?? [], { maxItems: 64 });
+  const baseline = normalizeAcceptanceList(input.baseline ?? [], { maxItems: ACCEPTANCE_MAX_ITEMS });
   const includeExtras = input.includeExtras !== false;
   const items = mergeReportItems(input.reportItems ?? []);
   const baselineKeys = new Set(baseline.map((text) => acceptanceKey(text)));
@@ -544,7 +551,7 @@ export function rollupGapOf(input = {}) {
  * per frozen criterion (judged here, **joined by text and carrying no `ref`**).
  * The second group exists because the criteria are the evolution's own
  * acceptance baseline; without it the rollup would describe the increment and
- * never the aim.
+ * never the goal.
  *
  * The status rule follows the card's acceptance mode:
  *
@@ -572,7 +579,7 @@ export function rollupGapOf(input = {}) {
  * }}
  */
 export function evolutionRollupGapOf(input = {}) {
-  const criteria = normalizeAcceptanceList(input.criteria ?? [], { maxItems: 64 });
+  const criteria = normalizeAcceptanceList(input.criteria ?? [], { maxItems: ACCEPTANCE_MAX_ITEMS });
   const requireMet = input.requireMet === true;
   const allowed = requireMet ? ["met"] : ["met", "partial"];
   const expected = requireMet ? "met" : "partial or met";

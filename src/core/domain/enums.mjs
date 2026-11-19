@@ -127,7 +127,7 @@ export const PRIORITY = Object.freeze({
  * unit.
  *
  * ADR 0027 adds the fourth kind: `evolution` is a self-iterating container
- * carrying an aim, frozen criteria, their evaluation and a safety cap. It is
+ * carrying a goal, frozen criteria, their evaluation and a safety cap. It is
  * created through `issue create --kind evolution` only — an update never moves
  * a card into or out of it (`UPDATABLE_KINDS`).
  *

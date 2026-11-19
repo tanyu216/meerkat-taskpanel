@@ -27,9 +27,10 @@ export const VERSION = "0.3.0";
  * (`scripts/verify/contract.mjs` reads it, it is not a second copy), and
  * `taskctl --version --json` publishes it, so a consumer can read the provider's
  * declared number **at runtime** instead of hard-coding one that silently drifts.
- * Bump it when the snapshot's own layout changes shape — see `docs/maintenance/contract.md`.
+ * Bump it when the contract breaks a client — a layout change, or a wire field
+ * renamed rather than added — see `docs/maintenance/contract.md`.
  */
-export const CONTRACT_SCHEMA_VERSION = 4;
+export const CONTRACT_SCHEMA_VERSION = 5;
 
 // ---------------------------------------------------------------------------
 // Data directory & files (ARCHITECTURE §7.1, plan §2 F8)
@@ -497,13 +498,30 @@ export const RELATION_FANIN_MAX = 32;
 export const RELATION_ANCESTOR_CAP = 64;
 
 // ---------------------------------------------------------------------------
-// Reports (plan §3.5)
+// The acceptance baseline (0032) and reports (plan §3.5)
 // ---------------------------------------------------------------------------
 
+/**
+ * The hard ceiling on one card's frozen acceptance baseline
+ * (`tasks.acceptance_json`). It is global — every kind, not only an evolution —
+ * because the baseline is one list with one reader.
+ *
+ * 192 is the evolution ceiling plus room for the review checklist: a card may
+ * freeze at most 128 evolution criteria (`EVOLUTION_CRITERIA_MAX`), and a review
+ * card's own baseline is the original's snapshot plus the generic checklist.
+ */
+export const ACCEPTANCE_MAX_ITEMS = 192;
+
+/**
+ * A non-review card's creation and append ceiling: four slots stay free for the
+ * checklist a review card adds to its copy of the baseline.
+ */
+export const ACCEPTANCE_AUTHOR_MAX_ITEMS = ACCEPTANCE_MAX_ITEMS - 4;
+
 /** Maximum serialised size of `acceptance_json` + `evidence_json`. */
-export const REPORT_MAX_BYTES = 64 * 1024;
+export const REPORT_MAX_BYTES = 256 * 1024;
 /** Maximum number of acceptance items / evidence anchors per report. */
-export const REPORT_MAX_ITEMS = 64;
+export const REPORT_MAX_ITEMS = 192;
 /** Maximum length of a report conclusion (characters). */
 export const REPORT_MAX_CONCLUSION_CHARS = 16_384;
 /**

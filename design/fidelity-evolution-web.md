@@ -19,7 +19,7 @@
 - **② 筛选栏加第 5 个字段 Kind。** 单选 `all | task | epic | evolution`，沿用 R15 的
   `dropdown` 家族；**review 不在 Kind 里**，仍由 ADR 0014 的既有开关管辖。
 - **③ 创建面用同一个对话框内的 kind 切换。** Task 面保持 R18/R19 的一段描述；Evolution
-  面收 Aim、逐行判据（`review` / `command` 评估）、检查点间隔 1–12、安全上限 1–64，
+  面收 Goal、逐行判据（`review` / `command` 评估）、检查点间隔 1–12、安全上限 1–64，
   并在提交前明示冻结。
 - **④ 抽屉把 brief 与进度放进 Details 的新 section。** 不新增第七个 tab；普通卡整节隐藏，
   容器的 Assignee 行整体离开。
@@ -36,7 +36,7 @@
 | task 是否也显示徽章 | **不显示** | 默认值不是需要声明的事实；每张卡挂「任务」只花掉首行宽度 |
 | filter 形态 | 单选 `All / Tasks / Epics / Evolutions` | 多选：一张卡只有一个 kind；把 review 并入：会成第二个「显示 review」的入口 |
 | create 入口 | 同一对话框内的 kind 切换 | 第二枚顶栏按钮把「交给团队」与「冻结目标」混成同级；菜单会藏起唯一入口 |
-| evolution create 的结构化字段 | Aim + Criteria + Evaluation + Slice/Max | 一段描述无法稳定推导机器逐轮评估的冻结判据 |
+| evolution create 的结构化字段 | Goal + Criteria + Evaluation + Slice/Max | 一段描述无法稳定推导机器逐轮评估的冻结判据 |
 | 抽屉位置 | Details 内的 Evolution section | 第七个 tab：brief/进度属于「这张卡是什么」，不是另一册记录 |
 | 进度模型 | `round / max_rounds` + criteria `met/total` + `slice` + 当前增量数 | epoch 计数器：checkpoint 的推导，第二计数源会和 `delivery_round` 打架 |
 
@@ -72,7 +72,7 @@
 |---|---|
 | 头徽章 | `[data-detail-kind]`（`data-kind` 与卡一致；`task` 时 `hidden`）→ `[data-detail-kind-label]` |
 | 节 | `[data-detail-evolution]` 位于 Properties 之后、Description 之前；无 slot 时整节 `hidden` |
-| 内容 | Aim · Progress（`[data-evo-criteria-met]` / `[data-evo-round]` / `[data-evo-meter]` / `[data-evo-slice]` / `[data-evo-increment]`）· 判据台账 `[data-evo-criterion]`（`data-evo-status="met\|partial\|not_met\|pending"` + 评估词 + `[data-evo-round-note]`）· Budget `[data-evo-max]` / `[data-evo-frozen]`。**历史增量不在本节**：作为子任务卡迁入 Relations 的 Children 分组，按轮次分组（`[data-detail-child-round]`，本轮在前、旧轮由新到旧）并沿用统一的 ID/标题/状态行；原型里的 `<details class="td-evo-history">` / `[data-evo-history]` 已退役（与原型的有意偏差，见 BLOCKS.md §B09） |
+| 内容 | Goal · Progress（`[data-evo-criteria-met]` / `[data-evo-round]` / `[data-evo-meter]` / `[data-evo-slice]` / `[data-evo-increment]`）· 判据台账 `[data-evo-criterion]`（`data-evo-status="met\|partial\|not_met\|pending"` + 评估词 + `[data-evo-round-note]`）· Budget `[data-evo-max]` / `[data-evo-frozen]`。**历史增量不在本节**：作为子任务卡迁入 Relations 的 Children 分组，按轮次分组（`[data-detail-child-round]`，本轮在前、旧轮由新到旧）并沿用统一的 ID/标题/状态行；原型里的 `<details class="td-evo-history">` / `[data-evo-history]` 已退役（与原型的有意偏差，见 BLOCKS.md §B09） |
 | 容器行 | `[data-detail-assignee-row]` 同时落在 label 与 value 上，二者一起离开 |
 | slot | `template[data-detail-for="TD-135"]` 内 `[data-slot="evolution"]`，由 `openDetail` 拷入 |
 
@@ -117,7 +117,7 @@
 |---|---|---|
 | badge | 演化卡存在、徽章文字、卡上计量 | `Evolution`；`2 of 5 criteria met · Round 2 of 12`；`value=2 max=5` |
 | filter | 选 Evolution / Task / All | 只剩 1 张演化卡；`showing 1 of 13`；Task 后 12 张；trigger 复述 `Kind: Evolution` |
-| drawer | 徽章、Assignee 行、Evolution 节、5 条判据、进度文案、历史 | 徽章可见；Assignee 行隐藏；Aim 含「500 cards」；`met,met,partial,pending,pending`；`2 of 5 criteria met` / `Round 2 of 12` / `Every 12 rounds` / `4 cards` / `12 rounds`；`Round 1 · 3 cards`；历史可展开 |
+| drawer | 徽章、Assignee 行、Evolution 节、5 条判据、进度文案、历史 | 徽章可见；Assignee 行隐藏；Goal 含「500 cards」；`met,met,partial,pending,pending`；`2 of 5 criteria met` / `Round 2 of 12` / `Every 12 rounds` / `4 cards` / `12 rounds`；`Round 1 · 3 cards`；历史可展开 |
 | 普通卡 | 三面隐藏 | Evolution 节、kind 徽章隐藏；Assignee 行保留 |
 | create | 切换、标题、提交词、2 行判据、command 行、提交收据 | `New evolution` / `Create evolution`；command 字段出现；toast 含 `Evolution created — criteria frozen`；dialog 关闭 |
 | zh | 卡、筛选、抽屉、历史 | `已达成 2 / 5 条判据 · 第 2 轮 / 共 12 轮`；`演化`；`类型：全部`；`第 1 轮 · 3 张卡` |
@@ -136,7 +136,7 @@
   与状态标记、抽屉的 head/section 结构、创建对话框的 shell 与 project 字段全部沿用；
   新增类只用既有 token，无颜色字面量、无新 CSS 变量。
 - **`缺`：** 本轮不新增 board/CLI 契约、不新增迁移、不新增字段；进度数字全部读既有权威。
-- **`简化`：** Evolution 面只保留冻结必需的四类输入（aim、判据、评估、预算）；判据台账
+- **`简化`：** Evolution 面只保留冻结必需的四类输入（goal、判据、评估、预算）；判据台账
   只显示权威状态，不显示自造的轮次进度百分比。
 - **`自创`：** 无。`command` 评估与命令行是 P3（TP-0231）已规划的能力，原型按终态设计，
   并在 §2.4 记录实现侧的 P3 前置条件。

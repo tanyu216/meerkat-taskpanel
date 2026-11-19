@@ -75,13 +75,13 @@ export const SPELLING = Object.freeze({
         "plan → execute → evaluate rounds is an evolution.",
     },
     labels: { flag: "label", value: "<label>" },
-    aim: {
+    goal: {
       value: "<text>",
-      summary: "An evolution's aim — one sentence; a human decision written at creation.",
+      summary: "An evolution's goal — one sentence; a human decision written at creation.",
     },
     criterion: {
       value: "<text>",
-      summary: "An evolution criterion (repeatable, at most 20); a human freezes it at creation.",
+      summary: "An evolution criterion (repeatable, at most 128); a human freezes it at creation.",
     },
     criterion_commands: {
       flag: "criterion-command",
@@ -130,9 +130,9 @@ export const SPELLING = Object.freeze({
     kind: { value: "<task|epic>" },
     labels: { flag: "label", value: "<label>" },
     meta: { as: "kv" },
-    aim: {
+    goal: {
       value: "<text>",
-      summary: "An evolution's aim (human only; the aim is the person's goal).",
+      summary: "An evolution's goal (human only; the goal is the person's own).",
     },
     criterion: {
       value: "<text>",

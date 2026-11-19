@@ -158,7 +158,7 @@
         text-transform: uppercase;
         color: var(--color-td-ink-3);
       }
-      .td-evo-aim {
+      .td-evo-goal {
         margin: 0;
         font-size: 13px;
         line-height: 1.55;
@@ -4130,7 +4130,7 @@
 
         <!-- TP-0234 — the evolution brief and its progress. Filled from the
              card's own `data-slot="evolution"` by openDetail and hidden for
-             every other kind: an ordinary task has no aim, criteria ledger or
+             every other kind: an ordinary task has no goal, criteria ledger or
              round budget, so an empty section would be a lie. The brief is the
              card's *definition* (Details), not another record — which is why it
              is a section here rather than a seventh tab. -->
@@ -4475,7 +4475,7 @@
          Task (the default) keeps R18/R19's one-description composer: the
          decision lane decides the card's fields, so the human states the
          outcome and picks the project. Evolution is the one creation path that
-         cannot stay a description: its aim and criteria are the frozen contract
+         cannot stay a description: its goal and criteria are the frozen contract
          every round is evaluated against, and no agent may edit them after the
          freeze — so that panel keeps structured fields. Both submit through the
          same form, and the project belongs to both.
@@ -4515,20 +4515,20 @@
           </div>
 
           <div data-create-panel="evolution" hidden>
-            <p class="td-evo-lead" data-i18n="createTask.evolution.lead">An evolution repeats plan → deliver → evaluate until every criterion is met or the safety cap is reached. You freeze the aim and the criteria; agents cannot change them.</p>
+            <p class="td-evo-lead" data-i18n="createTask.evolution.lead">An evolution repeats plan → deliver → evaluate until every criterion is met or the safety cap is reached. You freeze the goal and the criteria; agents cannot change them.</p>
 
             <label class="td-field">
-              <span class="td-field-label" data-i18n="createTask.evolution.aim">Aim</span>
+              <span class="td-field-label" data-i18n="createTask.evolution.goal">Goal</span>
               <textarea
                 class="td-textarea"
                 rows="3"
-                data-create-evo-aim
-                data-i18n-placeholder="createTask.evolution.aimPlaceholder"
-                data-i18n-aria-label="createTask.evolution.aim"
+                data-create-evo-goal
+                data-i18n-placeholder="createTask.evolution.goalPlaceholder"
+                data-i18n-aria-label="createTask.evolution.goal"
                 placeholder="Say what should be true when this evolution is done…"
-                aria-label="Aim"
+                aria-label="Goal"
               ></textarea>
-              <span class="td-field-hint" data-i18n="createTask.evolution.aimHint">One sentence the evaluator can hold the work to.</span>
+              <span class="td-field-hint" data-i18n="createTask.evolution.goalHint">One sentence the evaluator can hold the work to.</span>
             </label>
 
             <div class="td-field">
@@ -4559,7 +4559,7 @@
               </div>
               <div class="td-evo-add-row">
                 <button type="button" class="btn btn-outline btn-xs" data-create-evo-add data-i18n="createTask.evolution.addCriterion">Add criterion</button>
-                <span class="td-field-hint" data-i18n="createTask.evolution.criteriaHint">Each criterion is evaluated every round; at most 20.</span>
+                <span class="td-field-hint" data-i18n="createTask.evolution.criteriaHint">Each criterion is evaluated every round; at most 128.</span>
               </div>
             </div>
 
@@ -5034,8 +5034,8 @@
       <template data-detail-for="TD-135">
         <div data-slot="evolution">
           <div class="td-evo-block">
-            <span class="td-evo-label" data-i18n="evo.aim">Aim</span>
-            <p class="td-evo-aim">The board stays responsive and accurate with 500 cards loaded, without adding a second source of truth.</p>
+            <span class="td-evo-label" data-i18n="evo.goal">Goal</span>
+            <p class="td-evo-goal">The board stays responsive and accurate with 500 cards loaded, without adding a second source of truth.</p>
           </div>
 
           <div class="td-evo-block">

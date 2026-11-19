@@ -2,7 +2,7 @@
  * The evolution card through the service layer (ADR 0027, P1).
  *
  * The database proves the shape (`test/contract/evolution-shape.test.mjs`).
- * This file proves the *decisions* the schema cannot see: the aim, criteria and
+ * This file proves the *decisions* the schema cannot see: the goal, criteria and
  * safety cap are human-only, the create and update vocabularies differ, an
  * update's criterion append keeps the acceptance baseline in step, and every
  * write rides the caller's `ifVersion`.
@@ -40,7 +40,7 @@ const createEvolution = (commands, overrides = {}) =>
     projectId: "proj",
     title: "Reach the goal",
     kind: "evolution",
-    aim: "the goal is reached",
+    goal: "the goal is reached",
     criterion: ["first criterion", "second criterion"],
     actor: HUMAN,
     ...overrides,
@@ -65,7 +65,7 @@ describe("core/commands/evolution — create", () => {
       const task = repos.tasks.get(created.id);
       assert.equal(task.kind, "evolution");
       assert.equal(task.status, "todo");
-      assert.equal(task.evolution.aim, "the goal is reached");
+      assert.equal(task.evolution.goal, "the goal is reached");
       assert.deepEqual(task.evolution.criteria, ["first criterion", "second criterion"]);
       assert.deepEqual(task.evolution.evaluation, {
         "first criterion": "review",
@@ -94,7 +94,7 @@ describe("core/commands/evolution — create", () => {
 
   it("refuses an agent that writes the human's decision", async () => {
     await board(({ commands }) => {
-      for (const field of [{ aim: "an agent's goal" }, { criterion: ["c"] }, { maxRounds: 3 }]) {
+      for (const field of [{ goal: "an agent's goal" }, { criterion: ["c"] }, { maxRounds: 3 }]) {
         assert.throws(() => createEvolution(commands, { ...field, actor: AGENT }), {
           code: "VALIDATION_FAILED",
         });
@@ -102,14 +102,14 @@ describe("core/commands/evolution — create", () => {
     });
   });
 
-  it("refuses an evolution with no aim and an aim on a plain task", async () => {
+  it("refuses an evolution with no goal and a goal on a plain task", async () => {
     await board(({ commands }) => {
       assert.throws(
-        () => createEvolution(commands, { aim: undefined }),
+        () => createEvolution(commands, { goal: undefined }),
         { code: "VALIDATION_FAILED" },
       );
       assert.throws(
-        () => commands.createTask({ projectId: "proj", title: "plain", aim: "x", actor: HUMAN }),
+        () => commands.createTask({ projectId: "proj", title: "plain", goal: "x", actor: HUMAN }),
         { code: "VALIDATION_FAILED" },
       );
     });
@@ -129,7 +129,7 @@ describe("core/commands/evolution — the intake draft and the freeze", () => {
     kind: "evolution",
     status: "backlog",
     meta: { intake_request: "IN-1" },
-    aim: "the outcome the person asked for",
+    goal: "the outcome the person asked for",
     criterion: ["the person's own criterion"],
     actor: AGENT,
     ...overrides,
@@ -411,7 +411,7 @@ describe("core/commands/evolution — update", () => {
     });
   });
 
-  it("lets a director record the checkpoint cadence, but not touch the aim", async () => {
+  it("lets a director record the checkpoint cadence, but not touch the goal", async () => {
     await board(({ commands }) => {
       const created = createEvolution(commands);
       const sliced = commands.updateTask({
@@ -422,7 +422,7 @@ describe("core/commands/evolution — update", () => {
       });
       assert.equal(sliced.evolution.slice_rounds, 6);
       assert.throws(
-        () => commands.updateTask({ id: created.id, aim: "a new goal", actor: AGENT }),
+        () => commands.updateTask({ id: created.id, goal: "a new goal", actor: AGENT }),
         { code: "VALIDATION_FAILED" },
       );
     });
@@ -469,9 +469,9 @@ describe("core/commands/evolution — update", () => {
     });
   });
 
-  it("refuses a 21st criterion", async () => {
+  it("refuses a 129th criterion", async () => {
     await board(({ commands }) => {
-      const criteria = Array.from({ length: 20 }, (_, i) => `criterion ${i}`);
+      const criteria = Array.from({ length: 128 }, (_, i) => `criterion ${i}`);
       const created = createEvolution(commands, { criterion: criteria });
       assert.throws(
         () => commands.updateTask({ id: created.id, criterion: ["one too many"], actor: HUMAN }),
@@ -527,7 +527,7 @@ describe("core/commands/evolution — the evaluation commands (ADR 0027 §6.1)",
         () => createEvolution(commands, { actor: AGENT, criterionCommands: [`first criterion=${command}`] }),
         { code: "VALIDATION_FAILED" },
       );
-      // The intake draft lets an agent quote the person's aim and criteria; a
+      // The intake draft lets an agent quote the person's goal and criteria; a
       // command is not a quote, so it stays the person's even there.
       assert.throws(
         () =>
@@ -537,7 +537,7 @@ describe("core/commands/evolution — the evaluation commands (ADR 0027 §6.1)",
             kind: "evolution",
             status: "backlog",
             meta: { intake_request: "IN-1" },
-            aim: "the outcome",
+            goal: "the outcome",
             criterion: ["the person's own criterion"],
             criterionCommands: [`the person's own criterion=${command}`],
             actor: AGENT,

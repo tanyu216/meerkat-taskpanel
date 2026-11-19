@@ -296,7 +296,7 @@ describe("cli/report template", () => {
       const evolution = dataOf(
         run([
           "issue", "create", "--project", "demo", "--title", "Reach the goal",
-          "--kind", "evolution", "--aim", "the goal is reached",
+          "--kind", "evolution", "--goal", "the goal is reached",
           "--criterion", "criterion one", "--criterion", "criterion two", "--json",
         ]),
       ).task;

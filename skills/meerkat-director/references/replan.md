@@ -6,13 +6,13 @@ rejected the last increment. A **checkpoint** is asked when a slice is spent; it
 decision to continue, stop or escalate, and a `continue` plans the next increment in the same
 turn. The proof of a completed decision is the marker on the card, not the turn's exit code.
 
-The aim, the frozen criteria and `max_rounds` belong to the person who froze the brief. The
+The goal, the frozen criteria and `max_rounds` belong to the person who froze the brief. The
 director decides **the next increment**: which cards, in which order, for which unmet criterion.
 
 ## What you receive
 
 - the evolution card's round (`delivery_round`);
-- the frozen brief in the card's `## Evolution` block: aim, criteria, evaluation,
+- the frozen brief in the card's `## Evolution` block: goal, criteria, evaluation,
   `slice_rounds`, `max_rounds`, `frozen_by` / `frozen_at`;
 - `meta.round_digest` — the last rejected round's counts, evaluation digest, metric (when one
   was recorded), plan hash and bounded must-fix list;
@@ -29,7 +29,7 @@ Every line ends in exactly one disposition:
 - **covered** — an existing card or an increment child answers it;
 - **created** — the next increment creates one card for it;
 - **declined** — it needs no card, and the decision comment says why;
-- **escalated** — it changes the aim, the criteria, the safety cap or the design, which is
+- **escalated** — it changes the goal, the criteria, the safety cap or the design, which is
   the person's (E2); follow `escalation.md` and record the escalation in the comment.
 
 The ledger has two sources: every `partial` / `not_met` criterion line of the last review and
@@ -48,7 +48,7 @@ Each child carries:
 - one accountable role from the routing table, and its own `--target`;
 - checkable acceptance seeded from the criterion it answers (the frozen `command:` form where
   the criterion names one);
-- the evolution's reporter as its reporter — the person who stated the aim;
+- the evolution's reporter as its reporter — the person who stated the goal;
 - metadata naming the evolution and this round, so a later read recovers the increment;
 - an idempotency key in creation order, so a repeated turn reuses the same card.
 
@@ -80,21 +80,21 @@ and the decision. `decision` is `continue`, `stop`, `adjust` or `escalate`. `con
 the increment in the same turn; the others leave a decision comment for the person and plan
 nothing.
 
-An aim change, a criterion change, a raised cap and the move to done belong to the person:
-escalate those. When the aim needs to change, or the round is at the cap, escalate.
+A goal change, a criterion change, a raised cap and the move to done belong to the person:
+escalate those. When the goal needs to change, or the round is at the cap, escalate.
 
 ## Look past the criteria at a checkpoint
 
 The review judges the frozen criteria; a checkpoint is the one moment the iteration reads the
-aim against them. Before recording `continue`, build a bounded divergence from the aim, the
+goal against them. Before recording `continue`, build a bounded divergence from the goal, the
 frozen criteria, the round digests and the plans already tried:
 
-- at most five candidates, each one property the aim names that the criteria leave unmeasured,
+- at most five candidates, each one property the goal names that the criteria leave unmeasured,
   or one evidenced risk the increment leaves open;
 - each candidate carries its evidence — a review observation, a digest, a plan diff, a
   production signal — and the evaluation method a criterion would use;
 - each candidate ends with one disposition in the decision comment: **created** in the next
-  increment, **declined** with the reason, or **escalated** — a criterion, the aim or the cap is
+  increment, **declined** with the reason, or **escalated** — a criterion, the goal or the cap is
   the person's (E2), through `escalation.md`.
 
 A candidate that repeats an earlier plan's content is declined, and a checkpoint with nothing

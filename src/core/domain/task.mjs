@@ -78,7 +78,7 @@ export const TASK_COLUMNS = Object.freeze([
   "acceptance_revision",
   // 0038/0002 — the single acceptance decision (`off | auto | human`).
   "acceptance_mode",
-  // ADR 0027 — the evolution brief: aim, criteria, evaluation, slice and
+  // ADR 0027 — the evolution brief: goal, criteria, evaluation, slice and
   // safety. `'{}'` on every non-evolution card; appended last like every other
   // post-baseline column.
   "evolution_json",
@@ -384,7 +384,7 @@ export const UPDATABLE_TASK_FIELDS = Object.freeze([
   "sourceHash",
   "meta",
   // ADR 0027 — the evolution brief. The command layer builds the next object
-  // (append criteria, replace the aim or the slice cadence) and hands it here,
+  // (append criteria, replace the goal or the slice cadence) and hands it here,
   // so the write rides the same `ifVersion` CAS as every other patch.
   "evolution",
 ]);

@@ -2311,7 +2311,7 @@ describe("landing resolutions", () => {
 describe("workflow — the evolution phase", () => {
   /** The frozen brief every fixture evolution carries. */
   const brief = (fields = {}) => ({
-    aim: "reach the goal",
+    goal: "reach the goal",
     criteria: ["the gate is green", "the docs match"],
     evaluation: { "the gate is green": "review", "the docs match": "review" },
     slice_rounds: 12,
@@ -2735,7 +2735,7 @@ describe("workflow — the evolution phase", () => {
 
 describe("workflow — an evolution REJECT is a replan", () => {
   const brief = {
-    aim: "reach the goal",
+    goal: "reach the goal",
     criteria: ["the gate is green", "the docs match"],
     evaluation: { "the gate is green": "review", "the docs match": "review" },
     slice_rounds: 12,

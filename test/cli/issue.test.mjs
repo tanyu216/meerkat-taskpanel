@@ -924,14 +924,14 @@ describe("cli/issue — the evolution kind (ADR 0027)", () => {
     await board(async ({ run }) => {
       const created = createIssue(run, [
         "--kind", "evolution",
-        "--aim", "the goal is reached",
+        "--goal", "the goal is reached",
         "--criterion", "first criterion",
         "--criterion", "second criterion",
         "--max-rounds", "20",
       ]);
       assert.equal(created.task.kind, "evolution");
       assert.equal(created.task.role, "evolution");
-      assert.equal(created.task.evolution.aim, "the goal is reached");
+      assert.equal(created.task.evolution.goal, "the goal is reached");
       assert.deepEqual(created.task.evolution.criteria, ["first criterion", "second criterion"]);
       assert.equal(created.task.evolution.max_rounds, 20);
       assert.ok(
@@ -941,7 +941,7 @@ describe("cli/issue — the evolution kind (ADR 0027)", () => {
       assert.deepEqual(created.task.acceptance, created.task.evolution.criteria);
 
       const got = dataOf(run(["issue", "get", created.task.identifier, "--json"]));
-      assert.equal(got.task.evolution.aim, "the goal is reached");
+      assert.equal(got.task.evolution.goal, "the goal is reached");
       assert.match(
         run(["issue", "get", created.task.identifier]).stdout,
         /the goal is reached/,
@@ -953,10 +953,10 @@ describe("cli/issue — the evolution kind (ADR 0027)", () => {
     });
   });
 
-  it("updates the brief — a director's slice cadence, a human's aim and criterion", async () => {
+  it("updates the brief — a director's slice cadence, a human's goal and criterion", async () => {
     await board(async ({ run }) => {
       const created = createIssue(run, [
-        "--kind", "evolution", "--aim", "the goal", "--criterion", "one",
+        "--kind", "evolution", "--goal", "the goal", "--criterion", "one",
       ]);
       const sliced = dataOf(
         run(
@@ -973,7 +973,7 @@ describe("cli/issue — the evolution kind (ADR 0027)", () => {
       assert.deepEqual(appended.task.acceptance, ["one", "two"], "the baseline grows with the brief");
 
       const agentAim = run(
-        ["issue", "update", created.task.identifier, "--aim", "an agent's goal", "--json"],
+        ["issue", "update", created.task.identifier, "--goal", "an agent's goal", "--json"],
         { actorKind: "agent" },
       );
       assert.equal(errorOf(agentAim).code, "VALIDATION_FAILED");
@@ -988,7 +988,7 @@ describe("cli/issue — the evolution kind (ADR 0027)", () => {
             "issue", "create", "--project", "demo", "--title", "An outcome",
             "--kind", "evolution", "--status", "backlog",
             "--meta", "intake_request=IN-1",
-            "--aim", "the outcome", "--criterion", "the person's criterion", "--json",
+            "--goal", "the outcome", "--criterion", "the person's criterion", "--json",
           ],
           { actorKind: "agent" },
         ),
@@ -1030,7 +1030,7 @@ describe("cli/issue — the evolution kind (ADR 0027)", () => {
   it("lets a human raise the safety cap but not an agent", async () => {
     await board(async ({ run }) => {
       const created = createIssue(run, [
-        "--kind", "evolution", "--aim", "a goal", "--criterion", "one",
+        "--kind", "evolution", "--goal", "a goal", "--criterion", "one",
       ]);
       const raised = dataOf(
         run(["issue", "update", created.task.identifier, "--evolution-max-rounds", "40", "--json"]),
@@ -1049,14 +1049,14 @@ describe("cli/issue — the evolution kind (ADR 0027)", () => {
       const refused = run(
         [
           "issue", "create", "--project", "demo", "--title", "draft",
-          "--kind", "evolution", "--aim", "x", "--criterion", "c", "--json",
+          "--kind", "evolution", "--goal", "x", "--criterion", "c", "--json",
         ],
         { actorKind: "agent" },
       );
       assert.equal(errorOf(refused).code, "VALIDATION_FAILED");
 
       const evolution = createIssue(run, [
-        "--kind", "evolution", "--aim", "a goal", "--criterion", "one",
+        "--kind", "evolution", "--goal", "a goal", "--criterion", "one",
       ]);
       const intoEvolution = run([
         "issue", "update", evolution.task.identifier, "--kind", "evolution", "--json",

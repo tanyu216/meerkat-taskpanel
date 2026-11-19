@@ -257,7 +257,7 @@ function onLine(event, item) {
  * §6 / F2 — the task anchor is a real link for a reader without the script; with
  * it, the press opens the same detail surface **in place** and the view stays the
  * activity view. The identifier and the title are the row's own second way into
- * the drawer the row body already opens (a pointer may aim at either), not a
+ * the drawer the row body already opens (a pointer may point at either), not a
  * route back to the board.
  *
  * Nothing is written to the address, and that is the §4.4 reading: the anchor's

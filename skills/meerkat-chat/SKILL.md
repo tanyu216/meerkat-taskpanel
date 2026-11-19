@@ -117,7 +117,7 @@ for `in_review` cards. `taskctl doctor --json` adds the health rows.
   age and text when the human asks where their request went; it is a status read, not a
   question to answer, and it never joins watch mode.
 - **An evolution draft is a confirmation gate.** A `backlog` evolution appears as
-  `evolution-confirm`: show the aim and **every criterion verbatim** — they freeze as written —
+  `evolution-confirm`: show the goal and **every criterion verbatim** — they freeze as written —
   and record the person's confirm, which is the freeze and the move to `todo`. An
   `evolution-stopped` row is the director's stop: report its rationale, and do not resume the
   card yourself. A held evolution shows its round, hold code, checkpoint decision and digest

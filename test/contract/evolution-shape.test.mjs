@@ -36,7 +36,7 @@ const CRITERION_2 = "criterion 2";
 
 /** A complete, legal brief. */
 const brief = (overrides = {}) => ({
-  aim: "the goal",
+  goal: "the goal",
   criteria: [CRITERION],
   evaluation: { [CRITERION]: "review" },
   slice_rounds: 12,
@@ -97,7 +97,7 @@ describe("contract/evolution-shape — the brief's shape", () => {
     }
   });
 
-  it("refuses an evolution with an empty brief or a missing aim", async () => {
+  it("refuses an evolution with an empty brief or a missing goal", async () => {
     const board = await createTempBoard();
     try {
       insertProject(board.db);
@@ -109,8 +109,8 @@ describe("contract/evolution-shape — the brief's shape", () => {
         "the fixture's default brief is legal",
       );
       for (const [id, evolution] of [
-        ["e2", brief({ aim: "" })],
-        ["e3", brief({ aim: null })],
+        ["e2", brief({ goal: "" })],
+        ["e3", brief({ goal: null })],
       ]) {
         assert.equal(
           reasonCode(() =>
@@ -131,10 +131,33 @@ describe("contract/evolution-shape — the brief's shape", () => {
     }
   });
 
-  it("bounds criteria at 20 and requires an evaluation for each", async () => {
+  it("refuses the retired `aim` key: the brief speaks `goal`", async () => {
     const board = await createTempBoard();
     try {
-      const many = Array.from({ length: 21 }, (_, i) => `criterion ${i + 1}`);
+      insertProject(board.db);
+      const { goal: _goal, ...rest } = brief();
+      assert.equal(
+        reasonCode(() =>
+          insertTask(board.db, {
+            id: "old-key",
+            identifier: "PROJ-OLDKEY",
+            kind: "evolution",
+            evolution_json: JSON.stringify({ aim: "the old spelling", ...rest }),
+            acceptance_json: JSON.stringify([CRITERION]),
+          }),
+        ),
+        "VALIDATION_FAILED",
+        "0012's trigger reads $.goal only",
+      );
+    } finally {
+      board.close();
+    }
+  });
+
+  it("bounds criteria at 128 and requires an evaluation for each", async () => {
+    const board = await createTempBoard();
+    try {
+      const many = Array.from({ length: 129 }, (_, i) => `criterion ${i + 1}`);
       const evaluation = Object.fromEntries(many.map((c) => [c, "review"]));
       insertProject(board.db);
       assert.equal(
@@ -168,13 +191,13 @@ describe("contract/evolution-shape — the brief's shape", () => {
             identifier: "PROJ-MANYOK",
             kind: "evolution",
             evolution_json: JSON.stringify(
-              brief({ criteria: many.slice(0, 20), evaluation }),
+              brief({ criteria: many.slice(0, 128), evaluation }),
             ),
-            acceptance_json: JSON.stringify(many.slice(0, 20)),
+            acceptance_json: JSON.stringify(many.slice(0, 128)),
           }),
         ),
         "NO_ERROR",
-        "20 is inside the ceiling",
+        "128 is inside the ceiling",
       );
     } finally {
       board.close();

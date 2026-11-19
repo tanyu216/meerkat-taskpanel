@@ -311,7 +311,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       ref: task.identifier,
       title: task.title ?? null,
       status: "backlog",
-      question: `freeze the aim and criteria before the evolution can start${intake}`,
+      question: `freeze the goal and criteria before the evolution can start${intake}`,
       asked_at: task.created_at ?? null,
       age_ms: ageMs(task.created_at),
       answered_pending_release: false,

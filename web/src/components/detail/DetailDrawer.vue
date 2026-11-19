@@ -468,7 +468,7 @@ const acceptanceRows = computed(() =>
  * The evolution container's brief and progress, projected by `lib/evolution.js`.
  *
  * The section is **card data**, so it renders only for the evolution kind — an
- * ordinary task has no aim, criteria ledger or round budget, and an empty
+ * ordinary task has no goal, criteria ledger or round budget, and an empty
  * section would be a lie. The ledger's verdicts come from `evolutionLedger`:
  * the current round's review report when the store found one (it rides the
  * review card, so the store reads it on open), else this card's latest delivery
@@ -544,9 +544,9 @@ const evolutionCriteriaText = computed(() => {
   }
   return t("evo.criteriaMet", ledger.met, ledger.total);
 });
-const evolutionAim = computed(() => {
-  const aim = evolutionOf(task.value).aim;
-  return typeof aim === "string" ? aim : "";
+const evolutionGoal = computed(() => {
+  const goal = evolutionOf(task.value).goal;
+  return typeof goal === "string" ? goal : "";
 });
 /** `Terry · 2026-11-16` — who froze the brief and when; empty when unsaid. */
 const evolutionFrozen = computed(() => {
@@ -1886,7 +1886,7 @@ async function submitComment() {
            *definition* (Details), not another record, which is why it is a
            section here rather than a seventh tab. The whole section is card
            data: it hides for every card without an evolution slot, because an
-           ordinary task has no aim, criteria ledger or round budget. The
+           ordinary task has no goal, criteria ledger or round budget. The
            numbers are read from the card's own frozen fields and this round's
            verdict — the review report when it exists, else the latest delivery
            report (TP-0352) — so no counter is invented here. -->
@@ -1895,8 +1895,8 @@ async function submitComment() {
         <div data-detail-evolution-body>
           <template v-if="isEvolution">
             <div class="td-evo-block">
-              <span class="td-evo-label" data-i18n="evo.aim">{{ $t("evo.aim") }}</span>
-              <p class="td-evo-aim">{{ evolutionAim }}</p>
+              <span class="td-evo-label" data-i18n="evo.goal">{{ $t("evo.goal") }}</span>
+              <p class="td-evo-goal">{{ evolutionGoal }}</p>
             </div>
 
             <div class="td-evo-block">

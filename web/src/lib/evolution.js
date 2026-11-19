@@ -3,7 +3,7 @@
  *
  * An evolution card is a container: it is not claimable and not hand-moved, and
  * its scalars live partly on the card (`delivery_round`, `kind`) and partly in
- * the frozen `evolution` object the wire carries (`aim`, `criteria`,
+ * the frozen `evolution` object the wire carries (`goal`, `criteria`,
  * `evaluation`, `slice_rounds`, `max_rounds`, `frozen_by`, `frozen_at`).
  *
  * This module is the one place those facts are turned into the numbers and rows

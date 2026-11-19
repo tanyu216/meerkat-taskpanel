@@ -146,7 +146,7 @@ export function parseAcceptanceBlock(text, options = {}) {
 export function renderEvolutionBlock(evolution) {
   const criteria = Array.isArray(evolution.criteria) ? evolution.criteria : [];
   const evaluation = evolution.evaluation ?? {};
-  const lines = [`- aim: ${escapeInline(evolution.aim ?? "")}`];
+  const lines = [`- goal: ${escapeInline(evolution.goal ?? "")}`];
   for (const criterion of criteria) lines.push(`- criterion: ${escapeInline(criterion)}`);
   for (const criterion of criteria) {
     lines.push(`- evaluation: ${escapeInline(criterion)} → ${escapeInline(evaluation[criterion] ?? "review")}`);

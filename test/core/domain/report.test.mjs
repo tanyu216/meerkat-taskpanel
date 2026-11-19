@@ -284,8 +284,8 @@ describe("domain/report — bounds and truncation", () => {
   it("truncates an oversized payload and marks it, instead of failing", () => {
     const big = {
       ...good(),
-      acceptance: [{ text: "criterion", status: "met", note: "n".repeat(40_000) }],
-      evidence: [{ kind: "path", path: "p".repeat(40_000) }],
+      acceptance: [{ text: "criterion", status: "met", note: "n".repeat(REPORT_MAX_BYTES) }],
+      evidence: [{ kind: "path", path: "p".repeat(REPORT_MAX_BYTES) }],
     };
     assert.equal(validateReport(big, CONTEXT).ok, true, "bounds are not a validation failure");
 
@@ -302,9 +302,9 @@ describe("domain/report — bounds and truncation", () => {
       {
         ...good(),
         acceptance: [
-          { text: "criterion", status: "not_applicable", note: "n".repeat(40_000) },
+          { text: "criterion", status: "not_applicable", note: "n".repeat(REPORT_MAX_BYTES) },
         ],
-        evidence: [{ kind: "path", path: "p".repeat(40_000) }],
+        evidence: [{ kind: "path", path: "p".repeat(REPORT_MAX_BYTES) }],
       },
       CONTEXT,
     );

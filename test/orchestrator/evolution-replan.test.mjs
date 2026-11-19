@@ -292,6 +292,6 @@ describe("evolution replan: the director prompt", () => {
     assert.match(prompt, /evolution checkpoint \(round 13\)/);
     assert.match(prompt, /checkpoint=\{"round":13,"decision":"continue"/);
     assert.match(prompt, /continue \| stop \| adjust \| escalate/);
-    assert.match(prompt, /never edit aim\/criteria\/max_rounds/);
+    assert.match(prompt, /never edit goal\/criteria\/max_rounds/);
   });
 });

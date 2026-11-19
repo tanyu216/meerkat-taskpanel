@@ -33,11 +33,11 @@ A description that names an **outcome reached over several deliveries**, with ac
 person will judge on the result rather than on one card's diff, is an evolution, not a task
 (ADR 0027). Create one `backlog` evolution card instead of task cards:
 
-- the aim in the human's words (`--aim`), the criteria they state **verbatim** as
+- the goal in the human's words (`--goal`), the criteria they state **verbatim** as
   `--criterion …` entries (kept exactly as stated — they are frozen text);
 - a criterion the report only implies is **derived**: propose it in a `confirm_request`
   comment, and the frozen list carries only what the person stated;
-- the aim read against those criteria: each property the aim promises names the criterion that
+- the goal read against those criteria: each property the goal promises names the criterion that
   measures it, and a property the list leaves unmeasured becomes a proposed criterion in the
   `confirm_request`, in the person's words and with its evaluation method — the person confirms
   it with the rest of the freeze;

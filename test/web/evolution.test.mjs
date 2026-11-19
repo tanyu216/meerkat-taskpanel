@@ -45,7 +45,7 @@ function evolutionTask(over = {}) {
     delivery_round: 2,
     acceptance: [...criteria],
     evolution: {
-      aim: "The board stays responsive at 500 cards",
+      goal: "The board stays responsive at 500 cards",
       criteria: [...criteria],
       evaluation: { "Board first paint under 1s": "review", "List keeps server pagination": "review" },
       slice_rounds: 6,
@@ -79,7 +79,7 @@ describe("lib/evolution — the card's kind", () => {
 describe("lib/evolution — the frozen brief", () => {
   it("returns the object, or {} for a malformed value", () => {
     const task = evolutionTask();
-    assert.equal(evolutionOf(task).aim, "The board stays responsive at 500 cards");
+    assert.equal(evolutionOf(task).goal, "The board stays responsive at 500 cards");
     assert.deepEqual(evolutionOf({ evolution: [] }), {});
     assert.deepEqual(evolutionOf({ evolution: null }), {});
     assert.deepEqual(evolutionOf({}), {});
@@ -322,7 +322,7 @@ describe("lib/evolution — progress", () => {
   });
 
   it("falls back to the domain defaults when the brief omits its bounds", () => {
-    const task = evolutionTask({ evolution: { aim: "x", criteria: ["a"] }, acceptance: ["a"] });
+    const task = evolutionTask({ evolution: { goal: "x", criteria: ["a"] }, acceptance: ["a"] });
     const progress = evolutionProgressOf(task);
     assert.equal(progress.maxRounds, EVOLUTION_MAX_ROUNDS_DEFAULT);
     assert.equal(progress.sliceRounds, EVOLUTION_SLICE_ROUNDS_DEFAULT);

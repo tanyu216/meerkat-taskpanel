@@ -61,16 +61,18 @@ string where it emitted a number moves the snapshot; an empty probe would have
 frozen "everything is `null`" and nothing more.
 
 Bumping the snapshot's own layout (not a section) bumps `schema_version`. It is
-**4** as of the route request shapes described below; **3** added the route
-request shapes and **2** added the wire field types; **1** was the original
-routes/errors/wire-names snapshot.
+**5** as of TP-0363, which renamed a wire field (`evolution.goal`) rather than
+adding one — a breaking rename, not an additive route; **4** as of the route
+request shapes described below; **3** added the route request shapes and **2**
+added the wire field types; **1** was the original routes/errors/wire-names
+snapshot. Adding a route alone does not move the number.
 
 The number itself is `CONTRACT_SCHEMA_VERSION` in `src/foundation/constants.mjs` — the
 generator **reads** it rather than keeping a second copy — and the runtime
 publishes the same value:
 
 ```bash
-taskctl --version --json     # {"ok":true,"data":{"version":"<release>","schema_version":4}}
+taskctl --version --json     # {"ok":true,"data":{"version":"<release>","schema_version":5}}
 ```
 
 so a client can read the generation the provider actually speaks **at runtime**
@@ -139,10 +141,10 @@ behaviour behind it:
   (ADR 0027). Each card's wire carries `role` (`task|epic|review|evolution`) for
   the readable word, and an `evolution` card also carries the `evolution` brief
   object (`{}` on every other kind). Create declares the evolution brief
-  (`aim`, `criterion`, `criterion_commands`, `max_rounds`); update adds
+  (`goal`, `criterion`, `criterion_commands`, `max_rounds`); update adds
   `slice_rounds` and `evolution_freeze` as well. The service, not the
   declaration, enforces which actor may write each one
-  (`aim`/`criterion`/`criterion_commands`/`max_rounds` human-only,
+  (`goal`/`criterion`/`criterion_commands`/`max_rounds` human-only,
   `slice_rounds` the director, `evolution_freeze` the person or a director
   holding their `confirm`). `criterion_commands` is a repeatable
   `"<criterion>=<command>"` list; the first `=` splits, and the command is stored

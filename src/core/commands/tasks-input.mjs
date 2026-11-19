@@ -132,10 +132,10 @@ const CREATE = Object.freeze([
   both("review_of"),
   both("review_round", { type: INTEGER }),
   both("parent"),
-  // ADR 0027 — the evolution brief. `aim`, `criterion` and `max_rounds` are the
+  // ADR 0027 — the evolution brief. `goal`, `criterion` and `max_rounds` are the
   // human's decisions at creation (the service refuses an agent that supplies
   // them); `slice_rounds` is the director's cadence and is not a create field.
-  both("aim"),
+  both("goal"),
   both("criterion", { repeat: true }),
   // ADR 0027 §6.1 — the human's evaluation command for one criterion:
   // `"<criterion>=<command>"`. The command is frozen verbatim and run by the
@@ -164,12 +164,12 @@ const UPDATE = Object.freeze([
   both("kind", { vocab: UPDATABLE_KINDS }),
   both("labels", { repeat: true }),
   both("meta", { type: OBJECT }),
-  // ADR 0027 — the evolution edits. `aim`, `criterion` and `max_rounds` are
+  // ADR 0027 — the evolution edits. `goal`, `criterion` and `max_rounds` are
   // human-only in the service; `slice_rounds` is the director's checkpoint
   // decision; `evolution_freeze` writes the person's confirmation, which the
   // director may perform only after a human `confirm` (or a human may do it
   // directly).
-  both("aim"),
+  both("goal"),
   both("criterion", { repeat: true }),
   both("criterion_commands", { repeat: true }),
   both("slice_rounds", { type: INTEGER }),

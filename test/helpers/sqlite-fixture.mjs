@@ -227,7 +227,7 @@ export function insertTask(db, overrides = {}) {
   // refuses to release an unfrozen draft. A test that wants the draft passes
   // its own brief and `status: "backlog"`.
   const evolutionDefault = {
-    aim: "the goal",
+    goal: "the goal",
     criteria: ["criterion"],
     evaluation: { criterion: "review" },
     slice_rounds: 12,

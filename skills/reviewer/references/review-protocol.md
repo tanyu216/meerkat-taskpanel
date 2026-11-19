@@ -158,7 +158,7 @@ optional and gates nothing. A `REJECT`'s must-fix items are this round's (`round
 **Do.** Apply the verdict rule in `SKILL.md`. Number the must-fix items: file/line,
 reproduction, expected versus actual, missing case. Put blocking items first; the loop appends
 at most ten items of 400 characters each to the original's acceptance. Keep the numbered items
-inside the first 4,000 characters; the report accepts at most 64 acceptance items/anchors, a
+inside the first 4,000 characters; the report accepts at most 192 acceptance items/anchors, a
 16,384-character conclusion and 64 KiB. Record the sha, gate command and exit, uncovered ledger
 rows and the findings re-checked. Put the verdict on the review card with the first line
 `VERDICT: APPROVE` or `VERDICT: REJECT`; run `references/self-check.md` before delivering.

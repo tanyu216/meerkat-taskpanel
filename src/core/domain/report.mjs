@@ -9,7 +9,7 @@
  *   * one report per (task, delivery round) — F5
  *   * append-only; history is the delivery trail — A6
  *   * validated before it is stored, so an empty report cannot satisfy the gate — A8
- *   * bounded: ≤64 items per list, ≤64 KiB of JSON, longer payloads truncated
+ *   * bounded: ≤192 items per list, ≤256 KiB of JSON, longer payloads truncated
  *     with `truncated: true` instead of blowing up the row
  *
  * Pure: no `node:` specifiers, no clock.

@@ -427,22 +427,22 @@ The vocabulary of the Evolution container ([ADR 0027](docs/adr/0027-evolution-is
 [design](docs/evolutions.md)), implemented across the engine, CLI, contract and web.
 
 **Evolution**:
-A card of kind `evolution` (ADR 0027): a self-iterating container carrying an aim, a
+A card of kind `evolution` (ADR 0027): a self-iterating container carrying a goal, a
 frozen criterion list, how each criterion is evaluated, and a safety cap. It is never claimed
 and never executes work itself: the director plans its children, workers do them, a reviewer
 evaluates the round and the loop writes. It is a second container kind beside `epic` — an epic
 aggregates cards that already exist; an evolution replans the next set of cards from an
 evaluation.
 _中文_: 持续改进
-_Avoid_: objective, goal, loop (all three are taken — see *Aim* and *Evolution round*),
-sprint, iteration
+_Avoid_: objective, loop, sprint, iteration
 
-**Aim**:
-The one sentence saying what an evolution is trying to reach. Every card has a goal; the aim
-is recorded on the evolution container, which is why the kind is not named `objective`. It is
-human-only: an agent may propose one, never amend it.
-_中文_: 意图（目标）
-_Avoid_: objective, goal (the card's own aim is not the container), description
+**Goal (evolution)**:
+The one sentence saying what an evolution is trying to reach, stored as `evolution_json.goal`
+and shown as “Goal” / “目标”. Every card has a goal; the evolution's is the sentence its
+rounds are judged against, recorded once on the container. It is human-only: an agent may
+propose one, never amend it.
+_中文_: 目标
+_Avoid_: objective, description
 
 **Evolution round**:
 One `plan → execute → evaluate → decide` pass of an evolution. It is the evolution card's own

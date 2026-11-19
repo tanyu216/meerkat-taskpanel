@@ -565,7 +565,7 @@ describe("the console and evolutions", () => {
 
     const draft = result.questions.find((entry) => entry.ref === "E-1");
     assert.equal(draft.kind, "evolution-confirm");
-    assert.match(draft.question, /freeze the aim and criteria/);
+    assert.match(draft.question, /freeze the goal and criteria/);
     assert.match(draft.question, /IN-7/);
     assert.equal(draft.evolution.draft, true);
 

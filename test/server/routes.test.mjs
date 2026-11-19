@@ -364,7 +364,7 @@ describe("server/routes — the evolution kind (ADR 0027)", () => {
           project_id: PROJECT,
           title: "Reach the goal",
           kind: "evolution",
-          aim: "the goal is reached",
+          goal: "the goal is reached",
           criterion: ["first criterion", "second criterion"],
           max_rounds: 20,
         },
@@ -375,14 +375,14 @@ describe("server/routes — the evolution kind (ADR 0027)", () => {
     assert.equal(created.task.kind, "evolution");
     assert.equal(created.task.role, "evolution");
     assert.equal(created.task.status, "todo");
-    assert.equal(created.task.evolution.aim, "the goal is reached");
+    assert.equal(created.task.evolution.goal, "the goal is reached");
     assert.deepEqual(created.task.evolution.criteria, ["first criterion", "second criterion"]);
     assert.equal(created.task.evolution.max_rounds, 20);
     assert.deepEqual(created.task.acceptance, created.task.evolution.criteria);
 
     const byRef = dataOf(await call("GET", `/api/v1/tasks/${ref}`));
     assert.equal(byRef.task.role, "evolution");
-    assert.equal(byRef.task.evolution.aim, "the goal is reached");
+    assert.equal(byRef.task.evolution.goal, "the goal is reached");
 
     const listed = dataOf(await call("GET", "/api/v1/tasks?project_id=" + PROJECT + "&kind=evolution"));
     assert.deepEqual(listed.tasks.map((task) => task.identifier), [ref]);
@@ -405,13 +405,13 @@ describe("server/routes — the evolution kind (ADR 0027)", () => {
     assert.deepEqual(updated.task.acceptance, updated.task.evolution.criteria);
   });
 
-  it("lets a director record the slice cadence but refuses an agent's aim", async () => {
+  it("lets a director record the slice cadence but refuses an agent's goal", async () => {
     const sliced = dataOf(
       await call("PATCH", `/api/v1/tasks/${ref}`, { slice_rounds: 6 }, AGENT_HEADERS),
     );
     assert.equal(sliced.task.evolution.slice_rounds, 6);
 
-    const refused = await call("PATCH", `/api/v1/tasks/${ref}`, { aim: "an agent's goal" }, AGENT_HEADERS);
+    const refused = await call("PATCH", `/api/v1/tasks/${ref}`, { goal: "an agent's goal" }, AGENT_HEADERS);
     assert.equal(refused.status, 400, JSON.stringify(refused.body));
     assert.equal(refused.body.error.code, "VALIDATION_FAILED");
   });
@@ -420,7 +420,7 @@ describe("server/routes — the evolution kind (ADR 0027)", () => {
     const refused = await call(
       "POST",
       "/api/v1/tasks",
-      { project_id: PROJECT, title: "agent draft", kind: "evolution", aim: "x", criterion: ["c"] },
+      { project_id: PROJECT, title: "agent draft", kind: "evolution", goal: "x", criterion: ["c"] },
       AGENT_HEADERS,
     );
     assert.equal(refused.status, 400, JSON.stringify(refused.body));
@@ -448,7 +448,7 @@ describe("server/routes — the evolution kind (ADR 0027)", () => {
           kind: "evolution",
           status: "backlog",
           meta: { intake_request: "IN-1" },
-          aim: "the outcome",
+          goal: "the outcome",
           criterion: ["the person's criterion"],
         },
         AGENT_HEADERS,

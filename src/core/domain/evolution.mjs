@@ -4,8 +4,8 @@
  * An `evolution` card carries one `tasks.evolution_json` object:
  *
  *   {
- *     aim: "one sentence",
- *     criteria: ["criterion 1", ...],          // 1..20, verbatim
+ *     goal: "one sentence",
+ *     criteria: ["criterion 1", ...],          // 1..128, verbatim
  *     evaluation: { "criterion 1": "review" }, // keyed by the criterion text:
  *                                             // "review" (the reviewer judges it) or
  *                                             // "command:<cmd>" (the reviewer runs it)
@@ -21,9 +21,9 @@
  *
  * The numbers are decisions, not tuning knobs:
  *
- *   * `criteria` ≤ 20 — acceptance totals 64 and a review's `reviewAcceptance`
- *     truncates the original list to `64 - checklist`; a longer criterion list
- *     would silently drop criteria.
+ *   * `criteria` ≤ 128 — the acceptance baseline is 192 and a review's
+ *     `reviewAcceptance` truncates the original list to `192 - checklist`; the
+ *     ceiling leaves room for the generic review checklist.
  *   * `slice_rounds` ∈ [1,12] — the director checkpoint cadence.
  *   * `max_rounds` ∈ [1,64] — the safety cap; 64 is a hard code constant, not a
  *     configuration value, and no agent may write it.
@@ -41,7 +41,7 @@ import { DomainError } from "../../foundation/errors.mjs";
 import { acceptanceKey, mergeReportItems, normalizeAcceptanceText } from "./acceptance.mjs";
 
 /** The most criteria one evolution may freeze. */
-export const EVOLUTION_CRITERIA_MAX = 20;
+export const EVOLUTION_CRITERIA_MAX = 128;
 
 // The four numbers live in `foundation/constants.mjs` so the loop's config
 // resolver reads the same copy; re-exported here because this module's public
@@ -321,7 +321,7 @@ export function evolutionCriteriaOf(evolution) {
 
 /**
  * Normalise a caller-supplied criterion list: trim/NFKC, drop blanks, de-dupe by
- * acceptance key, and enforce the 20-item ceiling.
+ * acceptance key, and enforce the 128-item ceiling.
  *
  * @param {unknown[]} values
  * @returns {string[]}
@@ -384,7 +384,7 @@ export function normalizeBoundedInteger(value, options) {
 /**
  * Build the `evolution` object for a create.
  *
- * The caller has already decided the aim/criteria are the human's; this function
+ * The caller has already decided the goal/criteria are the human's; this function
  * only shapes and bounds them. A call without `frozenBy`/`frozenAt` is an
  * **intake draft**: the brief is a proposal until a person confirms it (ADR
  * 0027 §5.1), and the card cannot leave `backlog` (0010).
@@ -393,15 +393,15 @@ export function normalizeBoundedInteger(value, options) {
  * criterion is evaluated by running that command in the project directory, while
  * every other criterion stays `review` (the independent reviewer's judgement).
  *
- * @param {{aim: unknown, criteria: unknown[], criterionCommands?: unknown[], sliceRounds?: unknown, maxRounds?: unknown, frozenBy?: string|null, frozenAt?: string|null}} input
+ * @param {{goal: unknown, criteria: unknown[], criterionCommands?: unknown[], sliceRounds?: unknown, maxRounds?: unknown, frozenBy?: string|null, frozenAt?: string|null}} input
  * @returns {object}
  */
 export function buildEvolution(input) {
-  const aim = normalizeAcceptanceText(input.aim);
-  if (aim === "") {
-    throw validationFailed("an evolution needs a non-empty aim", {
-      field: "aim",
-      received: input.aim,
+  const goal = normalizeAcceptanceText(input.goal);
+  if (goal === "") {
+    throw validationFailed("an evolution needs a non-empty goal", {
+      field: "goal",
+      received: input.goal,
     });
   }
   const criteria = normalizeEvolutionCriteria(input.criteria);
@@ -426,7 +426,7 @@ export function buildEvolution(input) {
     normalizeCriterionCommands(input.criterionCommands),
   );
   const evolution = {
-    aim,
+    goal,
     criteria,
     evaluation: withCommands,
     slice_rounds: sliceRounds,
@@ -513,17 +513,17 @@ export function appendEvolutionCriteria(evolution, additions) {
 }
 
 /**
- * Replace the aim (a person's edit). Criteria are not touched.
+ * Replace the goal (a person's edit). Criteria are not touched.
  *
  * @param {object} evolution
- * @param {unknown} aim
+ * @param {unknown} goal
  */
-export function withEvolutionAim(evolution, aim) {
-  const text = normalizeAcceptanceText(aim);
+export function withEvolutionGoal(evolution, goal) {
+  const text = normalizeAcceptanceText(goal);
   if (text === "") {
-    throw validationFailed("an evolution needs a non-empty aim", { field: "aim", received: aim });
+    throw validationFailed("an evolution needs a non-empty goal", { field: "goal", received: goal });
   }
-  return { ...evolution, aim: text };
+  return { ...evolution, goal: text };
 }
 
 /**

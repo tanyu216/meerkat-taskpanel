@@ -1800,7 +1800,7 @@ const BLOCKS = [
       "[data-detail-send-back-cancel]",
       // TP-0234 — the evolution brief's data-driven half. These exist only while
       // an evolution card is open, so they are `states`, not resting `required`
-      // hooks: the aim/progress/ledger/budget copy and one row per frozen
+      // hooks: the goal/progress/ledger/budget copy and one row per frozen
       // criterion. The earlier increments are **not** here: they are subtask
       // cards, so they moved to the Relations tab's Children group (the round
       // hooks above) rather than a section of their own.
@@ -2314,7 +2314,7 @@ const BLOCKS = [
       // seat is resident (the only form P1 stores is `review`, and it is
       // disabled); `command` and its row are deliberately not rendered before
       // P3 (TP-0231).
-      "[data-create-evo-aim]",
+      "[data-create-evo-goal]",
       "[data-create-evo-criteria]",
       "[data-create-evo-criterion]",
       "[data-create-evo-criterion-text]",
@@ -2347,7 +2347,7 @@ const BLOCKS = [
       { kind: "count", selector: "[data-create-task-hint]", equals: 1 },
       { kind: "text", probe: "[data-create-task-title]", oneOf: ["New task", "新建任务"] },
       // The panel opens on two blank criterion rows (the prototype's own) and
-      // adds up to 20; the ceiling is the domain's `EVOLUTION_CRITERIA_MAX`.
+      // adds up to 128; the ceiling is the domain's `EVOLUTION_CRITERIA_MAX`.
       { kind: "count", selector: "[data-create-evo-criterion]", equals: 2 },
       // R19 — the three examples are a reading ladder, one per row.
       { kind: "computed", probe: "[data-create-task-examples]", property: "flexDirection", equals: "column" },

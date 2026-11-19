@@ -60,9 +60,9 @@ describe("domain/acceptance — normalisation", () => {
   });
 
   it("caps the list", () => {
-    const many = Array.from({ length: 70 }, (_, i) => `item ${i}`);
-    assert.equal(normalizeAcceptanceList(many).length, 60);
-    assert.equal(normalizeAcceptanceList(many, { maxItems: 64 }).length, 64);
+    const many = Array.from({ length: 200 }, (_, i) => `item ${i}`);
+    assert.equal(normalizeAcceptanceList(many).length, 188, "the author cap");
+    assert.equal(normalizeAcceptanceList(many, { maxItems: 192 }).length, 192, "the hard ceiling");
   });
 
   it("parses a stored JSON array, and a broken value reads as empty", () => {

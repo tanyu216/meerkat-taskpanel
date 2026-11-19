@@ -2742,7 +2742,7 @@ describe("taskctl doctor — the board read is scoped", () => {
 
 describe("taskctl doctor — evolutions", () => {
   const FROZEN = {
-    aim: "reach the goal",
+    goal: "reach the goal",
     criteria: ["one", "two", "three"],
     evaluation: { one: "review", two: "review", three: "review" },
     slice_rounds: 4,

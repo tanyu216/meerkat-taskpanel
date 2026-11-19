@@ -284,14 +284,14 @@ describe("md/export — the evolution brief (ADR 0027)", () => {
         projectId: "proj",
         title: "Reach the goal",
         kind: "evolution",
-        aim: "the goal is reached",
+        goal: "the goal is reached",
         criterion: ["one", "two"],
         maxRounds: 20,
         actor: { kind: "human", id: "T" },
       });
       const card = renderCard(evolution, { repos });
       assert.match(card, /^## Evolution$/m);
-      assert.match(card, /^- aim: the goal is reached$/m);
+      assert.match(card, /^- goal: the goal is reached$/m);
       assert.match(card, /^- criterion: one$/m);
       assert.match(card, /^- criterion: two$/m);
       assert.match(card, /^- evaluation: one → review$/m);

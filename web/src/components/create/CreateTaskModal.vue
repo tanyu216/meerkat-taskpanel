@@ -7,10 +7,10 @@
  * lane (`POST /api/v1/intake`). Priority, assignee, labels and status are the
  * director's decision, not a menu here.
  *
- * The evolution face is the one creation path the human completes. Its aim and
+ * The evolution face is the one creation path the human completes. Its goal and
  * criteria are the **frozen contract** every round is evaluated against and no
  * agent may edit them after the freeze, so a free-text description cannot stand
- * in: the panel collects Aim, one row per criterion, the safety cap and the
+ * in: the panel collects Goal, one row per criterion, the safety cap and the
  * checkpoint cadence, and submits a real card (`POST /api/v1/tasks`) whose
  * freeze the server stamps on the person's authority. The receipt is the
  * evolution toast, not the intake one.
@@ -48,7 +48,7 @@ const form = reactive({
   // One key per opening: a double submit (a double click, a lost response)
   // resolves to the request/card that already landed.
   idem: null,
-  aim: "",
+  goal: "",
   criteria: Array.from({ length: INITIAL_CRITERION_ROWS }, () => ""),
   maxRounds: EVOLUTION_MAX_ROUNDS_DEFAULT,
   sliceRounds: EVOLUTION_SLICE_ROUNDS_DEFAULT,
@@ -82,7 +82,7 @@ const sliceRoundsValid = computed(() => intBetween(form.sliceRounds, 1, EVOLUTIO
 const canSubmit = computed(() => {
   if (submitting.value || !form.project_id) return false;
   if (!isEvolution.value) return form.text.trim() !== "";
-  return form.aim.trim() !== "" && filledCriteria.value.length > 0 && maxRoundsValid.value && sliceRoundsValid.value;
+  return form.goal.trim() !== "" && filledCriteria.value.length > 0 && maxRoundsValid.value && sliceRoundsValid.value;
 });
 
 const examples = computed(() => [
@@ -103,7 +103,7 @@ function reset() {
   form.text = "";
   form.project_id = board.currentProjectId ?? null;
   form.idem = newIdem();
-  form.aim = "";
+  form.goal = "";
   form.criteria = Array.from({ length: INITIAL_CRITERION_ROWS }, () => "");
   form.maxRounds = EVOLUTION_MAX_ROUNDS_DEFAULT;
   form.sliceRounds = EVOLUTION_SLICE_ROUNDS_DEFAULT;
@@ -142,13 +142,13 @@ async function submit() {
   submitting.value = true;
   try {
     if (isEvolution.value) {
-      const aim = form.aim.trim();
-      // The card's title is the aim: the design has no second name field, and
+      const goal = form.goal.trim();
+      // The card's title is the goal: the design has no second name field, and
       // the create route requires one. See `.meerkat/TP-0235/plan.md` §4.2.
       await createEvolution({
         project_id: form.project_id,
-        title: aim,
-        aim,
+        title: goal,
+        goal,
         criterion: filledCriteria.value,
         max_rounds: form.maxRounds,
         slice_rounds: form.sliceRounds,
@@ -245,17 +245,17 @@ async function submit() {
             <p class="td-evo-lead" data-i18n="createTask.evolution.lead">{{ $t("createTask.evolution.lead") }}</p>
 
             <label class="flex flex-col gap-1">
-              <span data-i18n="createTask.evolution.aim">{{ $t("createTask.evolution.aim") }}</span>
+              <span data-i18n="createTask.evolution.goal">{{ $t("createTask.evolution.goal") }}</span>
               <textarea
-                v-model="form.aim"
+                v-model="form.goal"
                 class="td-textarea w-full"
                 rows="3"
-                data-create-evo-aim
-                :placeholder="$t('createTask.evolution.aimPlaceholder')"
-                :aria-label="$t('createTask.evolution.aim')"
+                data-create-evo-goal
+                :placeholder="$t('createTask.evolution.goalPlaceholder')"
+                :aria-label="$t('createTask.evolution.goal')"
               ></textarea>
-              <span class="text-[11px] text-(--brand-text-3)" data-i18n="createTask.evolution.aimHint">
-                {{ $t("createTask.evolution.aimHint") }}
+              <span class="text-[11px] text-(--brand-text-3)" data-i18n="createTask.evolution.goalHint">
+                {{ $t("createTask.evolution.goalHint") }}
               </span>
             </label>
 

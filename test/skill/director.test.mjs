@@ -222,13 +222,13 @@ describe("director skill: references", () => {
     );
   });
 
-  it("reads the aim against the stated criteria in an evolution draft", () => {
+  it("reads the goal against the stated criteria in an evolution draft", () => {
     // The draft is the last moment the goal can be strengthened before the person
-    // freezes it: each property the aim promises needs a criterion that measures it,
+    // freezes it: each property the goal promises needs a criterion that measures it,
     // and a proposed addition travels with the confirm request.
     const intake = ref("intake.md");
     const section = intake.slice(intake.indexOf("## When the description is an evolution"));
-    assert.match(section, /aim/i, "the aim is read against the list");
+    assert.match(section, /goal/i, "the goal is read against the list");
     assert.match(section, /property|properties/i, "each promised property is named");
     assert.match(section, /criterion/i, "the property maps to a criterion");
     assert.match(section, /confirm.request/i, "a proposed addition travels with the confirmation");
@@ -238,12 +238,12 @@ describe("director skill: references", () => {
 
   it("looks past the frozen criteria at a checkpoint", () => {
     // The review judges the frozen criteria; the checkpoint is the one moment the
-    // iteration asks whether those criteria still cover the aim. The divergence is
-    // bounded and every candidate is dispositioned; a criterion, aim or cap is the
+    // iteration asks whether those criteria still cover the goal. The divergence is
+    // bounded and every candidate is dispositioned; a criterion, goal or cap is the
     // person's.
     const replan = ref("replan.md");
     assert.match(replan, /at a checkpoint/i, "the checkpoint turn is named");
-    assert.match(replan, /aim/i, "the aim is the divergence input");
+    assert.match(replan, /goal/i, "the goal is the divergence input");
     assert.match(replan, /at most five/i, "the candidate list is bounded");
     assert.match(replan, /evidence/i, "a candidate cites evidence");
     assert.match(replan, /disposition/i, "every candidate ends in one disposition");
