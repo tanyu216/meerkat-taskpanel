@@ -65,6 +65,24 @@ function assistantText(event) {
     .join("\n");
 }
 
+/**
+ * The error name for a `result` the CLI marked `is_error`.
+ *
+ * `subtype` names the failure (`error_during_execution`, `error_max_turns`), but
+ * the CLI also reports an API-level failure as `is_error: true` with
+ * `subtype: "success"`. Taking that at face value wrote the literal `success`
+ * into every failure line (TP-0291 leftovers L2), so a subtype that names no
+ * error yields an explicit marker instead.
+ *
+ * @param {object} event
+ * @returns {string}
+ */
+function resultError(event) {
+  const named = String(event?.subtype ?? "");
+  if (named !== "" && named !== "success") return named;
+  return named === "success" ? "is_error with subtype success" : "error";
+}
+
 /** Poll a predicate without a dependency. */
 function waitFor(predicate, timeoutMs, stepMs = 50) {
   const deadline = Date.now() + timeoutMs;
@@ -177,7 +195,7 @@ class ClaudeSession {
       this.finish({
         ok: event.is_error !== true,
         result: event.result ?? null,
-        error: event.is_error === true ? String(event.subtype ?? "error") : null,
+        error: event.is_error === true ? resultError(event) : null,
       });
       return;
     }
