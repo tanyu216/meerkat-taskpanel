@@ -2573,6 +2573,75 @@ describe("parseArgs — the landing strategy", () => {
   });
 });
 
+describe("parseArgs — the host CPU pause threshold", () => {
+  const ENV = { HOME: "/home/alice" };
+
+  it("defaults to 90 and has no flag", () => {
+    assert.equal(parseArgs(["--actor-kind", "claude", "--once"], ENV).cpuPausePct, 90);
+    assert.throws(
+      () => parseArgs(["--actor-kind", "claude", "--once", "--cpu-pause-pct", "80"], ENV),
+      /unknown option/,
+    );
+  });
+
+  it("reads the environment, and the per-kind config is the fallback layer", () => {
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_CPU_PAUSE_PCT: "75",
+      }).cpuPausePct,
+      75,
+    );
+    const dir = mkdtempSync(join(tmpdir(), "tp-cpu-config-"));
+    try {
+      const config = join(dir, "config.env");
+      writeFileSync(config, "MEERKAT_TASKPANEL_CPU_PAUSE_PCT=60\n");
+      assert.equal(
+        parseArgs(["--actor-kind", "claude", "--once", "--config", config], ENV).cpuPausePct,
+        60,
+      );
+      assert.equal(
+        parseArgs(["--actor-kind", "claude", "--once", "--config", config], {
+          ...ENV,
+          MEERKAT_TASKPANEL_CPU_PAUSE_PCT: "75",
+        }).cpuPausePct,
+        75,
+        "the environment outranks the per-kind config",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to 90 for a value outside 1..100 or not a number", () => {
+    for (const value of ["0", "-1", "101", "NaN", "90.5", ""]) {
+      assert.equal(
+        parseArgs(["--actor-kind", "claude", "--once"], {
+          ...ENV,
+          MEERKAT_TASKPANEL_CPU_PAUSE_PCT: value,
+        }).cpuPausePct,
+        90,
+        `'${value}' falls back to the default`,
+      );
+    }
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_CPU_PAUSE_PCT: "100",
+      }).cpuPausePct,
+      100,
+      "100 is legal: pause only at full load",
+    );
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_CPU_PAUSE_PCT: "1",
+      }).cpuPausePct,
+      1,
+    );
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The SLA ledger on disk (fail-soft by construction)
 // ---------------------------------------------------------------------------

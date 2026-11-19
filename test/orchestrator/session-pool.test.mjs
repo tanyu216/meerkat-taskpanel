@@ -81,6 +81,10 @@ function optsFor(f, overrides = {}) {
     glue: join(f.dir, "glue.sh"),
     projectsJson: join(f.dir, "projects.json"),
     config: join(f.dir, "config.env"),
+    // TP-0278 — every pool test runs on a cool machine: the container's own
+    // load must never close the CPU gate under a test. The gate has its own
+    // cases below; they override this reading.
+    cpuSampler: { sample: () => 10 },
     ...overrides,
   };
 }
@@ -5478,6 +5482,186 @@ describe("planner and turns are decoupled (TP-0275)", () => {
       false,
       "a turn inside the drain is not abandoned",
     );
+  });
+});
+
+describe("session pool — the host CPU gate", () => {
+  it("claims nothing and opens nothing at or above the threshold, then resumes", async (t) => {
+    const f = fixture(t);
+    const lines = [];
+    let usage = 92;
+    const fake = fakePool({ behavior: () => ({}) });
+    const pool = createSessionPool({
+      opts: optsFor(f, { cpuSampler: { sample: () => usage } }),
+      log: (line) => lines.push(line),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+
+    await pool.tick();
+    assert.equal(fake.opened.length, 0, "no session is opened while the machine is saturated");
+    const held = rowOf(f, "T-1");
+    assert.equal(held.status, "pending", "the row waits, it is not failed");
+    assert.equal(Number(held.attempts ?? 0), 0, "a pause is not an attempt");
+    assert.equal(Number(held.recoveries ?? 0), 0, "a pause is not a recovery");
+    assert.ok(
+      lines.some((line) => line.includes("cpu gate paused") && line.includes("usage 92%")),
+      "the pause is visible in the log",
+    );
+
+    usage = 40;
+    await pool.tick();
+    assert.equal(
+      fake.opened.filter((handle) => handle.role === "worker").length,
+      1,
+      "the next pass below the threshold dispatches",
+    );
+    assert.equal(rowOf(f, "T-1").status, "done");
+    assert.ok(
+      lines.some((line) => line.includes("cpu gate resumed") && line.includes("paused_ms")),
+      "the resume reports how long the gate held",
+    );
+    await pool.stop();
+  });
+
+  it("lets an in-flight turn settle while paused, and holds the next row until it clears", async (t) => {
+    const f = fixture(t);
+    let usage = 10;
+    let releaseFirst = null;
+    let sends = 0;
+    const fake = fakePool({
+      behavior: async () => {
+        sends += 1;
+        if (sends === 1) {
+          await new Promise((resolveTurn) => {
+            releaseFirst = resolveTurn;
+          });
+        }
+        return {};
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f, { cpuSampler: { sample: () => usage } }),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(await waitFor(() => typeof releaseFirst === "function"), true, "the turn started");
+
+    // The machine saturates mid-turn. The turn itself is never interrupted.
+    usage = 95;
+    enqueueCard(join(f.dir), card(f, "T-2", f.api));
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(rowOf(f, "T-2").status, "pending", "the new row is held by the gate");
+    assert.equal(
+      fake.opened.filter((handle) => handle.role === "worker").length,
+      1,
+      "no second worker session opens while paused",
+    );
+
+    releaseFirst();
+    assert.equal(await waitFor(() => rowOf(f, "T-1")?.status === "done"), true, "the in-flight turn settled");
+
+    usage = 20;
+    await pool.tick({ dispatchOnly: true });
+    assert.equal(await waitFor(() => rowOf(f, "T-2")?.status === "done"), true, "the held row resumes");
+    await pool.stop();
+  });
+
+  it("still recovers a dead stale claim while paused, without dispatching it", async (t) => {
+    const f = fixture(t);
+    let usage = 95;
+    const fake = fakePool({ behavior: () => ({}) });
+    const pool = createSessionPool({
+      opts: optsFor(f, { cpuSampler: { sample: () => usage } }),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+
+    // A processing row whose claimant is gone and whose claim is older than
+    // 2×turn: the recovery path must still run while the gate holds.
+    const file = join(f.dir, "cards.queue.json");
+    const value = JSON.parse(readFileSync(file, "utf8"));
+    const row = value.cards.find((entry) => entry.card === "T-1");
+    row.status = "processing";
+    row.claimedByPid = 999_999;
+    row.claimedAt = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    writeFileSync(file, JSON.stringify(value), "utf8");
+
+    await pool.tick();
+    const recovered = rowOf(f, "T-1");
+    assert.equal(recovered.status, "pending", "the dead claim is recovered, not dispatched");
+    assert.equal(Number(recovered.attempts ?? 0), 1, "recovery consumed its own counter");
+    assert.equal(fake.opened.length, 0, "recovery does not open a session while paused");
+    await pool.stop();
+  });
+
+  it("routes no question turn while paused", async (t) => {
+    const f = fixture(t);
+    let usage = 93;
+    const fake = fakePool();
+    const pool = createSessionPool({
+      opts: optsFor(f, { cpuSampler: { sample: () => usage } }),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), {
+      id: "question:T-1:q-1",
+      queue_kind: "question",
+      role: "question",
+      card: "T-1",
+      project: "P",
+      agent: "alice",
+      target_dir: f.app,
+      question_id: "q-1",
+      question: "Which option?",
+    });
+
+    await pool.routeQuestionsNow();
+    assert.equal(
+      fake.opened.filter((handle) => handle.role === "director").length,
+      0,
+      "no director session opens while paused",
+    );
+    const held = readCards(f.dir).value.cards.find((entry) => entry.id === "question:T-1:q-1");
+    assert.equal(held.status, "pending");
+    assert.equal(Number(held.attempts ?? 0), 0, "the question row keeps its attempt counter");
+
+    usage = 20;
+    await pool.routeQuestionsNow();
+    assert.ok(
+      fake.opened.some((handle) => handle.role === "director"),
+      "the question routes on the first pass below the threshold",
+    );
+    assert.equal(
+      readCards(f.dir).value.cards.find((entry) => entry.id === "question:T-1:q-1").status,
+      "done",
+    );
+    await pool.stop();
+  });
+
+  it("treats an unknown reading as open and never blocks the board", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool({ behavior: () => ({}) });
+    const pool = createSessionPool({
+      opts: optsFor(f, { cpuSampler: { sample: () => null } }),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+    assert.equal(fake.opened.filter((handle) => handle.role === "worker").length, 1);
+    assert.equal(rowOf(f, "T-1").status, "done");
+    await pool.stop();
   });
 });
 
