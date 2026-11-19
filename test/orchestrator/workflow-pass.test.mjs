@@ -308,13 +308,30 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
     const dir = tempDir();
     const { projectDir, path } = repository();
     seedRecord(dir, { projectDir, path });
+
+    // TP-0295: an untracked file blocks only where the incoming delta writes
+    // its path. The lane commits notes.txt, so the human's untracked copy of it
+    // is in the way; scratch.txt is outside that delta and is left alone.
+    const commitOnLane = (name, content) => {
+      writeFileSync(join(path, name), content);
+      git(path, "add", name);
+      git(path, "commit", "-m", `lane: ${name}`);
+    };
+    commitOnLane("notes.txt", "lane notes\n");
+    writeFileSync(join(projectDir, "scratch.txt"), "outside the delta\n");
     writeFileSync(join(projectDir, "notes.txt"), "uncommitted\n");
 
-    await run(dir, "worktree");
+    const firstRun = await run(dir, "worktree");
+    assert.equal(firstRun.result.executed, 0, "nothing lands while the delta's path is in the way");
     const first = commentWrites(dir, "PROJ-0001", "change");
     assert.equal(first.length, 1, "the first dirty landing is on the card");
     assert.match(commentBody(first[0]), /WORKSPACE_TARGET_BUSY/);
     assert.match(commentBody(first[0]), /\?\? notes\.txt/);
+    assert.doesNotMatch(
+      commentBody(first[0]),
+      /scratch\.txt/,
+      "an untracked file outside the incoming delta is not the blocker (TP-0295)",
+    );
     assert.match(commentBody(first[0]), /Remedy:/);
     assert.match(commentBody(first[0]), /next tick/);
 
@@ -323,15 +340,19 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
     await run(dir, "worktree");
     assert.equal(commentWrites(dir, "PROJ-0001", "change").length, 1, "a retry stays silent");
 
-    // New paths are new information: one more comment that names them.
+    // New paths are new information: one more comment that names them. A new
+    // path blocks only when the delta writes it, so the lane commits it too.
+    commitOnLane("more.txt", "lane more\n");
     writeFileSync(join(projectDir, "more.txt"), "also uncommitted\n");
     await run(dir, "worktree");
     const changed = commentWrites(dir, "PROJ-0001", "change");
     assert.equal(changed.length, 2, "the changed dirty list is announced");
     assert.match(commentBody(changed[1]), /notes\.txt/);
     assert.match(commentBody(changed[1]), /more\.txt/);
+    assert.doesNotMatch(commentBody(changed[1]), /scratch\.txt/);
 
     // The human cleans the checkout; the landing recovers and the card says so.
+    // scratch.txt stays untracked: a path outside the delta never blocked it.
     rmSync(join(projectDir, "notes.txt"));
     rmSync(join(projectDir, "more.txt"));
     await run(dir, "worktree");
@@ -341,6 +362,11 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
     assert.equal(cleared.length, 1, "the clear is a note on the card");
     assert.match(commentBody(cleared[0]), new RegExp(projectDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.equal(commentWrites(dir, "PROJ-0001", "change").length, 2, "clearing adds no change comment");
+    assert.equal(
+      readFileSync(join(projectDir, "scratch.txt"), "utf8"),
+      "outside the delta\n",
+      "the untracked file outside the delta is not a blocker and was never touched (TP-0295)",
+    );
 
     // A repeated clear has no entry to clear: still one note, no spam.
     await run(dir, "worktree");
