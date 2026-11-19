@@ -224,7 +224,7 @@ export const DOMAINS = Object.freeze({
    * ADR 0014 made a review card its own kind, and ADR 0027 added evolution, so
    * the four values are `task|epic|review|evolution`; `review` still carries the
    * marker `review_of` as its identity, and the badge's word comes from
-   * `kind.<value>` (`task` is the default and draws no chip).
+   * `kind.<value>` (every kind draws its chip, TP-0259).
    */
   KIND: Object.freeze(["epic", "task", "review", "evolution"]),
   /**
@@ -1620,8 +1620,8 @@ const BLOCKS = [
       "[data-detail-title]",
       "[data-detail-status-chip]",
       "[data-detail-status-chip-label]",
-      // The card's own Live badge in its drawer seat (B07's marker), right after
-      // the status chip. Absent from the document while no conversation runs.
+      // The card's own Live badge in its drawer seat (B07's marker), ahead of
+      // every other badge. Absent while no conversation runs.
       "[data-detail-live]",
       "[data-detail-live-dot]",
       "[data-detail-live-label]",
