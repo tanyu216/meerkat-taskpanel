@@ -32,7 +32,8 @@ import { fileURLToPath } from "node:url";
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { pidMatches } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
-import { statePathsForDir } from "../foundation/loop-state.mjs";
+import { sampleCpuPctMs } from "../foundation/host-cpu.mjs";
+import { DEFAULT_CPU_PAUSE_PCT, statePathsForDir } from "../foundation/loop-state.mjs";
 
 import {
   AGENT_DIRS,
@@ -173,7 +174,7 @@ export function probeUnits(opts, deps = {}) {
  * pid is never reported `absent` because its heartbeat is stale.
  *
  * @param {object} opts
- * @param {{isAlive?: Function, now?: Function, run?: Function}} [deps]
+ * @param {{isAlive?: Function, now?: Function, run?: Function, cpuPct?: number|null}} [deps]
  */
 export function probeSupervisor(opts, deps = {}) {
   const isAlive = deps.isAlive ?? isProcessAlive;
@@ -202,6 +203,17 @@ export function probeSupervisor(opts, deps = {}) {
   // The boot ledger is the only record of *why* a long-lived entry kept dying;
   // `poolStatus` reports the current tick, this reports the last crash.
   const health = readBootHealth(stateDir);
+  // TP-0278 — the host CPU gate, as a read-only fact. `cpuPct` is sampled by
+  // `main` (a short window, one reading) and injected; a caller that does not
+  // sample (console, doctor, `takeOver`) reports `null` = "not sampled", never
+  // a fabricated zero. `cpu_paused` mirrors the pool's own predicate exactly.
+  const cpuPct = Number.isFinite(deps.cpuPct) ? Number(deps.cpuPct) : null;
+  const cpuPausePct = Number(opts.cpuPausePct ?? DEFAULT_CPU_PAUSE_PCT);
+  const host = {
+    cpu_pct: cpuPct,
+    cpu_pause_pct: cpuPausePct,
+    cpu_paused: cpuPct !== null && cpuPct >= cpuPausePct,
+  };
 
   let verdict;
   if (oneShotLive) verdict = "busy";
@@ -273,6 +285,7 @@ export function probeSupervisor(opts, deps = {}) {
       nextAttemptAt: subscribeState?.nextAttemptAt ?? null,
     },
     units,
+    host,
     sessionStarted: record === null ? null : { ...record, live: recordLive },
     // Last crash, the consecutive failed-start streak and the recent starts —
     // `supervisor.health.json` projected, `null` when the ledger has never been
@@ -429,12 +442,19 @@ function humanReport(report) {
     (workerRecords.some((record) => record?.blocked === true)
       ? ` (blocked ${workerRecords.filter((record) => record?.blocked === true).length})`
       : "");
+  // The CPU gate's live state: a human asking "why is nothing starting?" sees
+  // the reading and the threshold on the same line as the rest of the verdict.
+  const cpuLine =
+    `cpu ${report.host.cpu_pct === null ? "unknown" : `${Math.round(report.host.cpu_pct)}%`}` +
+    ` (pause at ${report.host.cpu_pause_pct}%)` +
+    (report.host.cpu_paused ? " — paused" : "");
   return [
     `supervisor: ${report.verdict}`,
     `  platform:  ${report.platform} (~/${AGENT_DIRS[report.platform] ?? report.platform})`,
     `  scan set:  ${report.agents.length > 0 ? report.agents.join(",") : "(none)"}`,
     ...(Array.isArray(report.roles) ? report.roles.map((line) => `  ${line}`) : []),
     `  pool:      ${pool}`,
+    `  host:      ${cpuLine}`,
     `  tick:      ${tickLine}`,
     `  health:    ${healthLine}`,
     ...(workerRecords.length > 0 ? [`  sessions:  ${workerLine}`] : []),
@@ -502,7 +522,13 @@ export async function main(argv, env = process.env, deps = {}, io = {}) {
     return result.ok ? 0 : 1;
   }
 
-  const report = probeSupervisor(opts, deps);
+  const report = probeSupervisor(opts, {
+    ...deps,
+    // TP-0278 — one short-window reading for the report. A caller that already
+    // has a reading (or a test that must not touch the real CPU) injects
+    // `deps.cpuPct`; `undefined` means "sample now".
+    cpuPct: deps.cpuPct !== undefined ? deps.cpuPct : await sampleCpuPctMs(),
+  });
   emit(report, humanReport(report));
   return 0;
 }

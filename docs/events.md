@@ -408,7 +408,7 @@ and drive the drawer's `sessions` refetch (`web/src/lib/events.js`); the audit t
 them, which is what makes the Sessions tab live. When no writer survives to close a row — a
 killed pool, a failed board write — `taskd`'s own dead-row reaper closes it as `failed`
 through the same `closeSession` command, so the frame is the ordinary `session_closed`
-(ADR 0034).
+(ADR 0035).
 
 Everything else is named in `IGNORED_EVENTS`. `epic_auto_start` is board-authored (`Board`),
 which actor suppression already ignores; listing it as a dispatch was a contradiction, not a
@@ -793,7 +793,7 @@ freeze the routes and commands that expose the log and the stream. A change to
 | Per-board hub keyed by URL + token fingerprint | one shared connection per host (plus one per watched project), and a rotated token cannot reuse a stale authenticated stream | an extra process and a pointer/lock lifecycle; a new address needs a new registration |
 | Bounded replay ring, live fallback | bounded memory; no pretend-replay | a local consumer away too long gets latency, not history |
 | Time conditions stay on the clock | thresholds have no write to hang an event on | the loop must still poll; the event stream is latency, not liveness |
-| The board reaps its own dead session rows | when the writer is gone, nobody else can announce the death; the board still owns the table | a 15 s timer in `taskd` maintains a second table, and a dead row can read Live for up to 30 s grace + 15 s scan (ADR 0034) |
+| The board reaps its own dead session rows | when the writer is gone, nobody else can announce the death; the board still owns the table | a 15 s timer in `taskd` maintains a second table, and a dead row can read Live for up to 30 s grace + 15 s scan (ADR 0035) |
 
 ## 12. Extending the vocabulary
 

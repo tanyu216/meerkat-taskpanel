@@ -165,6 +165,7 @@ validated at parse time (`1200 ≤ turn < 7200` seconds; default `3600`).
 | pool heartbeat / stale | 15 s / 90 s | `loop-state.mjs` |
 | project idle / session max age | 30 min / 24 h | `options.mjs` |
 | pool stop drain (planner + settlement chain) | 10 s (`STOP_DRAIN_MS`) | `loop-state.mjs`, `session.mjs` |
+| host CPU sample window | 5 s (`CPU_SAMPLE_WINDOW_MS`) | `loop-state.mjs`, `foundation/host-cpu.mjs` |
 | ledger live-row reap | 2 h (`LEDGER_STALE_MS`) | `foundation/scheduling.mjs` |
 
 The contract in words: a claim stays fresh longer than a worker is told to pulse; a turn
@@ -326,7 +327,7 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   construction: a board failure never fails a turn. When the writer is gone entirely,
   **the board reaps the row itself**: `taskd` runs a 15 s reaper that closes a `running`
   row older than 30 s whose pid is dead — or alive but a different process, judged by the
-  start token recorded at registration — as `failed` (ADR 0034).
+  start token recorded at registration — as `failed` (ADR 0035).
 - **Ledger** (`subagents.state.json`) — the application-level audit record; a worker turn's
   live concurrency slot is its processing queue row, so it is never counted twice.
 - **Capacity** — `--max-concurrency` bounds worker and reviewer card sessions together;
@@ -341,6 +342,38 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
 - **One lock** — a second `taskctl pool` on the same state directory is refused
   (`session.lock`). The pool writes a heartbeat every 15 s so a pass in another process can
   tell "busy" from "gone".
+
+### Host CPU gate
+
+The pool may hold up to `max-concurrency` card sessions (default 8; `install.sh` seeds one per
+vCPU, clamped to 2..16), but it starts nothing new while the **whole machine**
+is saturated. Every planning pass takes one `os.cpus()` reading and diffs it against the oldest
+reading still inside a **5 s window** (`CPU_SAMPLE_WINDOW_MS`); when that average is **at or
+above `cpuPausePct`** (default **90**, `MEERKAT_TASKPANEL_CPU_PAUSE_PCT`, legal 1–100) the pass
+claims no row and opens no new card or director session. The first pass below the threshold
+dispatches again. There is deliberately **no hysteresis band**: the window absorbs a momentary
+spike, and a band (pause at 90, resume at 85) would keep the board idle while the machine sits
+at 86–89%, which is exactly the "resume below 90" rule inverted (ADR [0034](adr/0034-host-cpu-pause-gate.md)).
+
+- **Where it binds** — after stale-claim recovery/prune and the queue read, before the first
+  `ensureSession` or `claimCards` in `planCards`, and at the top of the director lane's
+  `routeQuestions`. A paused pass leaves every row `pending` with `attempts`/`recoveries`
+  untouched: a pause is not a failed attempt.
+- **What it never touches** — turns already in flight, their settlement, the interrupt drain,
+  the ledger, heartbeats, stale-claim recovery and the poll pass. The gate only stops *starting*
+  a turn; it adds no new bound to any existing one.
+- **Unknown opens the gate** — an unreadable reading (`null`: zero increment, malformed data)
+  dispatches, because a broken sensor must never stop the board.
+- **Whole machine, not this process** — other work (a container build, an editor) is the load
+  the gate exists to notice. Inside a container `os.cpus()` reports the host's cores, not a
+  cgroup quota; that is the recorded limitation.
+- **One-pass burst** — a pass that starts below the threshold may fill the budget before the
+  next reading brakes it. That is the rule working as written, not a leak; no rate limit is
+  added without a measurement.
+- **Visibility** — `taskctl loop --json` carries `host.{cpu_pct,cpu_pause_pct,cpu_paused}`
+  (unsampled is `null`) and the human report prints one `host:` line; the transition logs are
+  `session: cpu gate paused (usage … >= …%) — no new sessions` and
+  `session: cpu gate resumed (usage … < …%) — dispatching again (paused_ms …, N row(s) pending)`.
 
 ### Per-card workspace isolation
 
@@ -367,11 +400,13 @@ work; card dispatch is paused.
 |---|---|---|
 | a `processing` row's worker process is gone | the turn died without settling | the 1 s dead-row scan returns it to `pending` within a scan (resume spends `recoveries`, requeue spends `attempts`; a cap parks the card); a live pid is never touched |
 | a `processing` row outlives `2 × turn` | the worker vanished without settling | requeue or resume it, bounded by the attempt and recovery counters |
-| a `running` board session row with a dead pid | the turn died | the loop reconciles it at the next start, and the board's reaper closes it by 30 s + 15 s (ADR 0034); the live badge's client is a read-time derivation |
+| a `running` board session row with a dead pid | the turn died | the loop reconciles it at the next start, and the board's reaper closes it by 30 s + 15 s (ADR 0035); the live badge's client is a read-time derivation |
 | a pool tick past `sendDeadlineMs` | `wedged` | the ping kills it after the grace; the next start reattaches |
 | a turn times out | transient | bounded retry with backoff; the counter is separate from stale-claim recovery |
 | a row is enqueued during a long turn | the planner is not blocked by the turn | the next 1 s pass dispatches it when a slot and the project cap allow, and a finished turn frees its slot as soon as it settles (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) |
 | the board is down | writes fail | the queue row keeps the work; the next pass retries; the card is never moved to hide it |
+| whole-host CPU ≥ the pause threshold (default 90%) | the machine is saturated | no claim and no new turn; rows stay `pending` with their counters unchanged, in-flight turns finish, and the first pass below the threshold resumes (ADR [0034](adr/0034-host-cpu-pause-gate.md)) |
+| the CPU reading is unreadable | measurement failed | the gate opens; a failed sample never stops the board |
 
 ## Module boundaries
 

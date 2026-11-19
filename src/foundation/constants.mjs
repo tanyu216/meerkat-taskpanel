@@ -231,6 +231,7 @@ export const LOOP_CONFIG_KEYS = Object.freeze([
   "MEERKAT_TASKPANEL_CLAIM_UNASSIGNED",
   "MEERKAT_TASKPANEL_CONTINUE",
   "MEERKAT_TASKPANEL_CONTINUE_INTERVAL",
+  "MEERKAT_TASKPANEL_CPU_PAUSE_PCT",
   "MEERKAT_TASKPANEL_EVENT_CONTINUE",
   "MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS",
   "MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS",
@@ -472,7 +473,7 @@ export const LABEL_GC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const LABEL_MAX_LEN = 64;
 
 // ---------------------------------------------------------------------------
-// Sessions — the board's own dead-row reaper (ADR 0034)
+// Sessions — the board's own dead-row reaper (ADR 0035)
 // ---------------------------------------------------------------------------
 
 /** How often `taskd` closes a `running` session row whose process is gone (15 s). */

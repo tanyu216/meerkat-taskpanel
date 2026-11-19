@@ -342,7 +342,7 @@ export async function createTaskd(options = {}) {
   // `POST /api/v1/tasks/reconcile` (`taskctl issue reconcile`).
   const containerSweep = startContainerSweep({ board, logger, options });
 
-  // The dead-session reaper (ADR 0034): the board is the one writer that is
+  // The dead-session reaper (ADR 0035): the board is the one writer that is
   // still standing when a conversation's process is gone, so it closes those
   // rows itself on a timer. It is armed before `listen` but does not sweep at
   // startup — the first tick is one interval away, which is inside the recorded
@@ -963,7 +963,7 @@ export function startLabelGc(input) {
 }
 
 /**
- * Close `running` session rows whose process is gone, on a timer (ADR 0034).
+ * Close `running` session rows whose process is gone, on a timer (ADR 0035).
  *
  * Every other session edge has a writer: the loop registers, closes and
  * reconciles its own rows. The gap is the one where the writer is already dead
