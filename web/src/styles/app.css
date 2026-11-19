@@ -418,7 +418,22 @@ svg[data-token-icon][hidden] { display: none; }
   display: grid;
   gap: 4px;
 }
-.td-evo-meter {
+/* One meter, two owners: the evolution drawer's criteria ratio and the board
+   card's subtask ratio share these declarations, so the two bars cannot drift.
+   The card's own block sits in the evolution summary's slot (margin-top 6px,
+   one line above the meter, as the drawer states it). */
+.td-progress {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+.td-progress-text {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--brand-text-3);
+}
+.td-evo-meter,
+.td-progress-meter {
   width: 100%;
   height: 4px;
   border: 0;
@@ -426,15 +441,18 @@ svg[data-token-icon][hidden] { display: none; }
   background-color: var(--brand-active);
   appearance: none;
 }
-.td-evo-meter::-webkit-progress-bar {
+.td-evo-meter::-webkit-progress-bar,
+.td-progress-meter::-webkit-progress-bar {
   border-radius: var(--radius-full);
   background-color: var(--brand-active);
 }
-.td-evo-meter::-webkit-progress-value {
+.td-evo-meter::-webkit-progress-value,
+.td-progress-meter::-webkit-progress-value {
   border-radius: var(--radius-full);
   background-color: var(--brand-accent);
 }
-.td-evo-meter::-moz-progress-bar {
+.td-evo-meter::-moz-progress-bar,
+.td-progress-meter::-moz-progress-bar {
   border-radius: var(--radius-full);
   background-color: var(--brand-accent);
 }
