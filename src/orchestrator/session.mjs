@@ -807,7 +807,18 @@ export function createSessionPool(input = {}) {
     };
     state.projects = projects;
     const written = writeJsonFile(sessionsFile(stateDir), next);
-    if (!written.ok) log(`session: could not write state: ${written.error}`);
+    if (!written.ok) {
+      // TP-0347 — a full disk or an I/O error is reported, not thrown, so the
+      // heartbeat's `catch` never sees it. The write boundary is the one place
+      // that knows the failure: record it once, with its reason and errno,
+      // instead of a bare line (TS-32 — one record per incident).
+      log(`session: could not write state: ${written.error}`, {
+        level: "error",
+        event: "pool_heartbeat_failed",
+        reason: written.error,
+        code: written.code ?? null,
+      });
+    }
     return written.ok;
   };
 
@@ -3964,11 +3975,15 @@ export async function runSession(opts, deps = {}) {
       : POOL_HEARTBEAT_MS;
   const heartbeat = setInterval(() => {
     try {
+      // A reported failure records its own `pool_heartbeat_failed` at the write
+      // boundary; only a thrown one (a throwing clock) reaches this `catch`.
       pool.persistState();
     } catch (err) {
-      log(`session: pool heartbeat failed: ${err?.message ?? String(err)}`, {
+      const reason = err?.message ?? String(err);
+      log(`session: pool heartbeat failed: ${reason}`, {
         level: "error",
         event: "pool_heartbeat_failed",
+        reason,
         code: err?.code ?? null,
       });
     }

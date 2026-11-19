@@ -4191,6 +4191,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     assert.equal(failures.length, 1, "one record per failed beat");
     assert.equal(failures[0].meta.level, "error");
     assert.equal(failures[0].meta.code, "ENOSPC");
+    assert.match(failures[0].meta.reason, /ENOSPC/);
     assert.match(failures[0].line, /ENOSPC/);
     assert.equal(
       logs.some((entry) => entry.meta?.event === "process_crash"),
@@ -4201,6 +4202,90 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     // The next beat writes again: the timer was never disarmed.
     assert.equal(
       await waitFor(() => readState(f).heartbeatAt !== before),
+      true,
+      "the pool kept publishing its liveness after the failure",
+    );
+
+    controller.abort();
+    assert.equal(await running, 0);
+  });
+
+  // TP-0347 — TP-0334 isolated the heartbeat from a *throwing* state write; a
+  // real I/O failure is reported, not thrown, so `persistState()` returned
+  // not-ok and only a bare line was written. The failure path must be one
+  // structured `pool_heartbeat_failed` record carrying its reason and errno.
+  it("records one pool_heartbeat_failed when the state write reports not-ok", async (t) => {
+    const f = fixture(t);
+    const home = join(f.dir, "home");
+    recordCli(f);
+    for (const name of ["meerkat", "meerkat-director"]) {
+      const dir = join(home, ".claude", "skills", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    }
+    const logs = [];
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const running = runSession(
+      { ...optsFor(f), home, actorKind: "claude", sessionPollMs: 10_000 },
+      {
+        log: (line, meta) => logs.push({ line, meta }),
+        kindPool: fakePool(),
+        signal: controller.signal,
+        poolHeartbeatMs: 500,
+      },
+    );
+    assert.equal(
+      await waitFor(() => logs.some((entry) => /pool started/.test(entry.line))),
+      true,
+      logs.map((entry) => entry.line).join("\n"),
+    );
+    // Let the startup drains and reattach finish; only the heartbeat clock
+    // publishes state afterwards in an idle pool.
+    await waitMs(150);
+    const before = readState(f).heartbeatAt;
+    // A real, reported I/O failure: `writeJsonFile` writes its temp beside the
+    // target and renames it into place, and a directory at the target path makes
+    // that rename fail with EISDIR. No chmod — the container runs as root.
+    rmSync(join(f.dir, "sessions.state.json"), { force: true });
+    mkdirSync(join(f.dir, "sessions.state.json"));
+
+    assert.equal(
+      await waitFor(() => logs.some((entry) => entry.meta?.event === "pool_heartbeat_failed")),
+      true,
+      `no pool_heartbeat_failed record: ${JSON.stringify(logs)}`,
+    );
+    const failures = logs.filter((entry) => entry.meta?.event === "pool_heartbeat_failed");
+    assert.equal(failures.length, 1, "one structured record per failed beat");
+    assert.equal(failures[0].meta.level, "error");
+    assert.equal(failures[0].meta.code, "EISDIR");
+    assert.match(failures[0].meta.reason, /EISDIR/);
+    assert.match(failures[0].line, /could not write state/);
+    assert.equal(
+      logs.some(
+        (entry) => entry.meta === undefined && /^session: could not write state/.test(entry.line),
+      ),
+      false,
+      "the failure is not also logged as a bare line",
+    );
+    assert.equal(
+      logs.some((entry) => entry.meta?.event === "process_crash"),
+      false,
+      "a failed beat is never a crash",
+    );
+
+    // Restore the path: the next beat publishes again — the timer never stopped.
+    // Until that write lands the file is absent, so the probe reads null.
+    rmSync(join(f.dir, "sessions.state.json"), { recursive: true, force: true });
+    const published = () => {
+      try {
+        return readState(f).heartbeatAt;
+      } catch {
+        return null;
+      }
+    };
+    assert.equal(
+      await waitFor(() => published() !== null && published() !== before),
       true,
       "the pool kept publishing its liveness after the failure",
     );
