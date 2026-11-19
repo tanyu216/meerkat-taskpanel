@@ -28,8 +28,8 @@ IDs: `S` shared, `A` architecture, `R` reconstruction/audit, `I` implementation,
   Reconstruction rows are prefixed `reconstructed — <evidence>`.
 - **S4.** A **leftover** is work the card surfaced but does not own: outside the frozen
   acceptance, with the item, its owner and the follow-up card; a non-defect leftover outside
-  the board's scope names why no card is needed. An out-of-scope defect is filed by its finder in `backlog`,
-  bug-labelled and `meta.fixes` = this card, and named here. A blocker, not a leftover: a red gate,
+  the board's scope names why no card is needed. An out-of-scope defect is filed by its finder as a
+  `todo` card, bug-labelled and `meta.fixes` = this card, and named here. A blocker, not a leftover: a red gate,
   a security finding, a missing acceptance item, a missing handoff path, or a published contract,
   schema or migration change.
 - **S5.** Re-run the gates you claim; a red gate is a blocker, not a leftover. The decision

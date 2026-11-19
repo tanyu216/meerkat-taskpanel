@@ -29,7 +29,7 @@
     "A published contract, schema or migration change goes to the human.",
     "A feature or module design inherits the existing foundation; system initialization is `coding-init`'s.",
     "Scope and acceptance changes go to the director; the architecture direction (E5) goes to the human through the director.",
-    "The finder files a defect outside this card in `backlog`, bug-labelled, with `meta.fixes` = this card, and links it in a `kind=defect` comment; the card continues. When this card fixes it in passing, the fix stays here; a change of scope, acceptance, design, security or architecture is a question to the director.",
+    "The finder files a defect outside this card as a `todo` card, bug-labelled, with `meta.fixes` = this card, and links it in a `kind=defect` comment; the card continues. When this card fixes it in passing, the fix stays here; a change of scope, acceptance, design, security or architecture is a question to the director.",
     "A security posture or risk-acceptance decision is E4 and belongs to the human; recording the posture is yours and `coding-init` installs it.",
     "Scaffold, project documents, agent instructions, CI gates, security toolchain and release/deploy files are `coding-init`'s; a missing input is a question.",
     "The director decides a card split, including an epic and its children.",

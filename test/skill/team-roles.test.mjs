@@ -67,7 +67,7 @@ describe("team roles: the cross-file seams", () => {
 
   it("separates the downstream handoff from a filed defect follow-up", () => {
     const workerCheck = read("skills/worker/references/self-check.md");
-    assert.match(workerCheck, /backlog/i);
+    assert.match(workerCheck, /as a `todo` card/i);
     assert.match(workerCheck, /`kind=defect`/);
     assert.match(workerCheck, /meta\.fixes/i);
     assert.match(workerCheck, /why no card is needed/i, "a non-defect leftover can stay cardless");
@@ -81,7 +81,7 @@ describe("team roles: the cross-file seams", () => {
     assert.match(implementation, /defect follow-up/i);
     for (const role of ["linus", "turing"]) {
       const check = read(`skills/${role}/references/self-check.md`);
-      assert.match(check, /defect is filed\s+by its finder in `backlog`/i);
+      assert.match(check, /defect is filed\s+by its finder as a\s+`todo` card/i);
     }
   });
 
@@ -96,7 +96,7 @@ describe("team roles: the cross-file seams", () => {
       for (const rel of [`skills/${role}/SKILL.md`, `skills/${role}/role.json`]) {
         const text = read(rel);
         assert.match(text, /`kind=defect`/, `${rel}: names the defect comment kind`);
-        assert.match(text, /backlog/i, `${rel}: the default follow-up is a backlog card`);
+        assert.match(text, /`todo` card/i, `${rel}: the default follow-up is a todo card`);
         assert.match(text, /meta\.fixes/i, `${rel}: the follow-up references the source card`);
         assert.match(text, /bug[- ]label|bug-labelled/i, `${rel}: the follow-up is bug-labelled`);
         assert.match(text, /card continues/i, `${rel}: the finder continues without a hold`);
@@ -117,7 +117,7 @@ describe("team roles: the cross-file seams", () => {
     const policy = read("skills/meerkat-director/references/decision-policy.md");
     assert.match(policy, /out-of-scope defect's\s+disposition/i);
     assert.match(policy, /acceptance unchanged/i);
-    assert.match(policy, /backlog/i);
+    assert.match(policy, /`todo` follow-up/i);
     assert.match(policy, /meta\.fixes/i);
     assert.match(policy, /finder/i);
     assert.match(policy, /downstream card/i);

@@ -18,7 +18,7 @@ delivery and not the `## Handoff` block. Run this audit in both modes; a card-on
    omission), or **partial/not_met** (a blocker: close it, or ask and hold).
 4. A leftover lies outside the frozen acceptance and names the item, its owner and the
    follow-up card; a non-defect leftover outside the board's scope names why no card is needed.
-   An out-of-scope defect is filed by its finder in `backlog`, bug-labelled and
+   An out-of-scope defect is filed by its finder as a `todo` card, bug-labelled and
    `meta.fixes` = this card, and named here. A blocker, not a leftover: a failure, a red gate,
    a security finding, a missing acceptance item, a handoff gap, or a contract/schema/migration
    change.

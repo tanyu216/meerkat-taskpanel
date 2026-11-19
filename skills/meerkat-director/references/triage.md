@@ -15,8 +15,7 @@ disposition. Read, for the current delivery round:
 - the report's `leftovers` field;
 - the review cards of the same round — their observations are follow-up work whose cards the
   reviewer leaves to this decision;
-- the `backlog` cards that already name this card in `meta.fixes` or carry its `handoff_of`
-  key.
+- the cards that already name this card in `meta.fixes` or carry its `handoff_of` key.
 
 Each item ends in exactly one disposition:
 

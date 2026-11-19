@@ -153,24 +153,29 @@ describe("board skill: creating a card", () => {
     assert.doesNotMatch(doc, /epic-splitting boundary|epic patterns/i);
   });
 
-  it("files a defect follow-up in backlog with the source reference", () => {
+  it("files a defect follow-up in todo with the source reference", () => {
+    // `backlog` is a deliberate hold, never a create's default: a follow-up whose
+    // filer was not told to hold it lands in `todo` like every other card.
     const body = section(create, "File a defect follow-up");
     assert.ok(
       create.indexOf("## File a defect follow-up") < create.indexOf("<!-- read-next:begin -->"),
       "the recipe precedes read-next",
     );
     for (const phrase of [
-      "--status backlog",
       "--label bug",
       "--meta fixes=<source>",
       '--acceptance "<repro>"',
       "--idem",
       "kind=defect",
-      "never claimable",
-      "dispatcher or human releases",
+      "lands in `todo`",
+      "human asked for the follow-up to be held back",
     ]) {
       assert.ok(body.includes(phrase), `the recipe names ${phrase}`);
     }
+    assert.ok(
+      !/--status backlog --label/.test(body),
+      "the create command does not hold the follow-up in backlog",
+    );
     assert.doesNotMatch(
       body,
       /--parent|--as-human/,

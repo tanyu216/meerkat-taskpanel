@@ -235,7 +235,7 @@ describe("director skill: references", () => {
     assert.match(triage, /the report's `leftovers`/i, "the report leftovers are a ledger input");
     assert.match(triage, /review cards of the same round/i);
     assert.match(triage, /observations/i);
-    assert.match(triage, /backlog/i);
+    assert.match(triage, /cards that already name this card/i, "filed follow-ups are ledger inputs");
     assert.match(triage, /meta\.fixes/);
     assert.match(triage, /exactly one disposition/i);
     for (const disposition of ["owned", "created", "declined", "escalated"]) {

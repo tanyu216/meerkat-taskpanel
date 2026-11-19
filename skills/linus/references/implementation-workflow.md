@@ -119,8 +119,8 @@ disposition per row.
 carries a committed regression test. Turing's verification is a downstream follow-up card:
 outside a project epic graph a card without a verification card sets
 `meta.stage_handoff=required` and names the verification scope; inside a graph the verification
-stage already exists and the report names it. A defect follow-up filed in `backlog` stands on
-its own.
+stage already exists and the report names it. A defect follow-up filed as its own card stands
+on its own.
 
 **Essentials.** Commit the delivered tree; call the `meerkat` board skill to deliver at
 `in_review` with what changed, the tests and gates, the evidence anchors, the acceptance

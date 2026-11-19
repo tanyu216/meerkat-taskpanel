@@ -5,7 +5,7 @@ A card-only item is recorded `not_applicable — no card`. Every item ends with 
 `partial`, `not_met` or `leftover` and a pointer to the evidence. A `partial` is closed and
 re-run; a `leftover` names its owner and its follow-up — the filing card, or, for a non-defect
 item outside the board's scope, why no card is needed. An out-of-scope defect is filed by its
-finder in `backlog` (bug-labelled, `meta.fixes` = this card), linked from a `kind=defect`
+finder as a `todo` card (bug-labelled, `meta.fixes` = this card), linked from a `kind=defect`
 comment, and named in the report. Card operations (brief, report,
 delivery) are the `meerkat` board skill's contract; decisions are the `meerkat-director`
 skill's — this file audits the work, not those contracts.
