@@ -905,6 +905,33 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
     assert.equal((await call("GET", "/api/v1/sessions")).body.error.code, "VALIDATION_FAILED");
   });
 
+  it("refuses a non-object meta on the registration path, with or without a pid", async () => {
+    // A pid makes `registerSession` build the meta object itself; a spread over
+    // a string or an array would hide the caller's value from the repository's
+    // guard, so the refusal has to hold on both paths.
+    for (const [label, extra] of [["with a pid", { pid: process.pid }], ["without a pid", {}]]) {
+      for (const meta of ["oops", ["a", "b"]]) {
+        const refused = await call("POST", `/api/v1/tasks/${REF}/sessions`, {
+          seg: `meta-guard-${label === "with a pid" ? "pid" : "nopid"}-${Array.isArray(meta) ? "array" : "string"}`,
+          owner: "linus",
+          owner_kind: "claude",
+          session_id: "s-1",
+          meta,
+          ...extra,
+        });
+        assert.equal(refused.status, 400, label);
+        assert.equal(refused.body.error.code, "VALIDATION_FAILED", label);
+        assert.equal(refused.body.error.details.field, "meta", label);
+      }
+    }
+    const listed = dataOf(await call("GET", `/api/v1/tasks/${REF}/sessions`)).sessions;
+    assert.deepEqual(
+      listed.filter((session) => session.seg.startsWith("meta-guard")),
+      [],
+      "a refused registration stores no row",
+    );
+  });
+
   it("reads the dictionary, and offers no way to write it", async () => {
     const actors = dataOf(await call("GET", "/api/v1/actors?q=lin"));
     assert.equal(actors.entries.length, 1);

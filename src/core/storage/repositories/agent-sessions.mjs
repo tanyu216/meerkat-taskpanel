@@ -46,6 +46,25 @@ function toColumn(field) {
   return Object.entries(CAMEL).find(([, name]) => name === field)[0];
 }
 
+/**
+ * A session's `meta`, when supplied, must be a JSON object.
+ *
+ * Exported because the command layer merges `pid_start` into `meta` before this
+ * repository sees it, and a spread over a string or an array reads as an index
+ * object — the caller's bad value would never reach this guard. Both callers
+ * apply the same rule, so the refusal is identical on every registration path.
+ *
+ * @param {unknown} meta
+ */
+export function requireSessionMeta(meta) {
+  if (meta !== undefined && (meta === null || typeof meta !== "object" || Array.isArray(meta))) {
+    throw new DomainError("VALIDATION_FAILED", {
+      message: "agent session meta must be an object",
+      details: { field: "meta", received: meta === null ? "null" : typeof meta },
+    });
+  }
+}
+
 /** @param {object} row */
 export function agentSessionFromRow(row) {
   if (row === null || row === undefined) return null;
@@ -94,12 +113,7 @@ export function createAgentSessionsRepository(db) {
       // sends an array or a scalar has misunderstood the field. A re-registration
       // merges shallowly, so a harness can set one observation without restating
       // the others; an omitted `meta` keeps the recorded object.
-      if (input.meta !== undefined && (input.meta === null || typeof input.meta !== "object" || Array.isArray(input.meta))) {
-        throw new DomainError("VALIDATION_FAILED", {
-          message: "agent session meta must be an object",
-          details: { field: "meta", received: input.meta === null ? "null" : typeof input.meta },
-        });
-      }
+      requireSessionMeta(input.meta);
       const currentMeta = current === undefined ? {} : decodeMeta(current.meta_json);
       const meta = input.meta === undefined ? currentMeta : { ...currentMeta, ...input.meta };
 
@@ -205,6 +219,19 @@ export function createAgentSessionsRepository(db) {
            ORDER BY ts ASC`,
         )
         .all(...ids)
+        .map(agentSessionFromRow);
+    },
+
+    /**
+     * Every `running` row, oldest first — the board's dead-row reaper reads this
+     * and closes the ones whose process is gone. Unlike `list` it is not paged:
+     * a reaper that silently skipped the rows past a page would leave exactly
+     * the stale rows it exists to collect.
+     */
+    listRunning() {
+      return db
+        .prepare("SELECT * FROM agent_sessions WHERE status = 'running' ORDER BY ts ASC")
+        .all()
         .map(agentSessionFromRow);
     },
 

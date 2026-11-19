@@ -9,6 +9,7 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,7 @@ import {
   labelGcIntervalMs,
   labelGcTtlDays,
   startLabelGc,
+  startSessionReaper,
 } from "../../src/server/index.mjs";
 import { createShutdown, main, portFromEnv } from "../../src/server/main.mjs";
 import { acquireWriterLock, readRuntimePointer } from "../../src/core/index.mjs";
@@ -27,6 +29,8 @@ import {
   DEFAULT_PORT,
   LABEL_GC_INTERVAL_MS,
   LABEL_TTL_DAYS_DEFAULT,
+  SESSION_REAP_GRACE_MS,
+  SESSION_REAP_INTERVAL_MS,
 } from "../../src/foundation/constants.mjs";
 
 const tempDirs = [];
@@ -465,6 +469,133 @@ describe("server/main — the container reconcile at startup", () => {
     } finally {
       await taskd.close();
     }
+  });
+});
+
+describe("server/index — the dead-session reaper (ADR 0035)", () => {
+  const AGENT = { kind: "agent", id: "linus" };
+
+  /** A pid no process owns: a child that has already exited and been reaped. */
+  function deadPid() {
+    const child = spawnSync(process.execPath, ["-e", ""], { encoding: "utf8" });
+    assert.equal(child.status, 0);
+    assert.ok(Number.isInteger(child.pid) && child.pid > 1);
+    return child.pid;
+  }
+
+  it("arms a 15 s timer with a 30 s grace by default, and clears it at close", async () => {
+    const logs = [];
+    const taskd = await createTaskd({
+      dataDir: tempDir(),
+      host: "127.0.0.1",
+      port: 0,
+      env: {},
+      logger: (event) => logs.push(event),
+      sessionReapIntervalMs: 25,
+    });
+    try {
+      assert.equal(taskd.sessionReaper.enabled, true);
+      assert.equal(taskd.sessionReaper.intervalMs, 25);
+      assert.equal(taskd.sessionReaper.graceMs, SESSION_REAP_GRACE_MS);
+      assert.equal(taskd.sessionReaper.running, true);
+      assert.equal(logs.filter((entry) => entry.event === "session_reaper_scheduled").length, 1);
+    } finally {
+      await taskd.close();
+    }
+    assert.equal(taskd.sessionReaper.running, false, "close() clears the timer");
+
+    // The shipped schedule: 15 s between ticks, 30 s of grace.
+    const defaults = await createTaskd({ dataDir: tempDir(), host: "127.0.0.1", port: 0, env: {} });
+    try {
+      assert.equal(defaults.sessionReaper.intervalMs, SESSION_REAP_INTERVAL_MS);
+      assert.equal(defaults.sessionReaper.graceMs, SESSION_REAP_GRACE_MS);
+      assert.equal(defaults.sessionReaper.running, true);
+    } finally {
+      await defaults.close();
+    }
+  });
+
+  it("reaps a dead conversation on its own clock", async () => {
+    const taskd = await createTaskd({
+      dataDir: tempDir(),
+      host: "127.0.0.1",
+      port: 0,
+      env: {},
+      sessionReapIntervalMs: 25,
+      sessionReapGraceMs: 0,
+    });
+    try {
+      const { commands, repos } = taskd.board;
+      commands.createProject({ id: "proj", name: "P", actor: AGENT });
+      const task = commands.createTask({ projectId: "proj", title: "a", actor: AGENT });
+      const session = commands.registerSession({
+        taskId: task.id,
+        seg: "worker",
+        owner: "linus",
+        ownerKind: "claude",
+        sessionId: "s-1",
+        pid: deadPid(),
+      });
+
+      const deadline = Date.now() + 3_000;
+      while (Date.now() < deadline && repos.sessions.get(session.id).status === "running") {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(
+        repos.sessions.get(session.id).status,
+        "failed",
+        "the unref'd timer closed the dead row without being called",
+      );
+    } finally {
+      await taskd.close();
+    }
+  });
+
+  it("is off entirely when sessionReaper is false", async () => {
+    const taskd = await createTaskd({
+      dataDir: tempDir(),
+      host: "127.0.0.1",
+      port: 0,
+      env: {},
+      sessionReaper: false,
+      sessionReapGraceMs: 0,
+    });
+    try {
+      assert.equal(taskd.sessionReaper.enabled, false);
+      assert.equal(taskd.sessionReaper.intervalMs, 0);
+      assert.equal(taskd.sessionReaper.running, false);
+      assert.equal(taskd.sessionReaper.last, null);
+
+      const { commands, repos } = taskd.board;
+      commands.createProject({ id: "proj", name: "P", actor: AGENT });
+      const task = commands.createTask({ projectId: "proj", title: "a", actor: AGENT });
+      const session = commands.registerSession({
+        taskId: task.id,
+        seg: "worker",
+        owner: "linus",
+        ownerKind: "claude",
+        sessionId: "s-1",
+        pid: deadPid(),
+      });
+      // No timer fired, so nothing was closed; the manual entry point still works.
+      assert.equal(repos.sessions.get(session.id).status, "running");
+      assert.deepEqual(taskd.sessionReaper.run().reaped.map((row) => row.id), [session.id]);
+    } finally {
+      await taskd.close();
+    }
+  });
+
+  it("logs a failed tick instead of taking the daemon down", () => {
+    const logs = [];
+    const reaper = startSessionReaper({
+      board: { commands: { reapDeadSessions: () => { throw new Error("boom"); } } },
+      logger: (event) => logs.push(event),
+      options: { sessionReaper: false },
+    });
+    assert.equal(reaper.run().failed, true);
+    const failure = logs.find((entry) => entry.event === "session_reaper_failed");
+    assert.equal(failure?.level, "error");
+    reaper.stop();
   });
 });
 

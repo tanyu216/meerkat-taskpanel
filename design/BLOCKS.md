@@ -566,7 +566,10 @@ foot and the dot is the ring's own source (`currentColor`); only
 `transform`/`opacity` move, and `prefers-reduced-motion: reduce` states the
 resting face. The field is
 **derived**, never stored: the card has an `agent_sessions` row with
-`status='running'` whose recorded pid is alive. A claim or a heartbeat alone is
+`status='running'`, a non-null recorded pid, and that pid still the process the
+row was registered for — the live pid's start token matches `meta.pid_start`
+(TP-0283; a missing token degrades to the pid-only answer, and a reused pid is
+`false`). A claim or a heartbeat alone is
 `false`, so the marker separates "picked up" from "actually running". The visible
 word stays `Live` in every language (product term); the accessible name is
 translated (`card.live`). Display only — no click target, no filter, no order
