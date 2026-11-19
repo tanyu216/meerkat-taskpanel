@@ -77,7 +77,7 @@ In agent terms:
 
 - **Dispatch.** An ordinary card in `in_review` whose mode is not `off` gets one review card per
   delivery round. There is no kind filter: an epic is dispatched in the same pass that rolls it
-  up, and its reviewer reads the children and the rollup. An evolution (proposed, [ADR
+  up, and its reviewer reads the children and the rollup. An evolution ([ADR
   0027](adr/0027-evolution-is-a-card-kind.md)) is dispatched the same way, one synthesis review
   per round; its `off` is the standard token, not a special case.
 - **The reviewer moves nothing.** It reads the original, the report, the trail (and the
@@ -146,7 +146,7 @@ The mode is enforced at three layers, so a raw writer cannot bypass it:
   typo is visible before a rework round. Because a person can only close after the
   review, the reviewer is also refused when it tries to APPROVE a delivery the close gate could
   never accept.
-- **Evolution criteria (proposed, [ADR 0027](adr/0027-evolution-is-a-card-kind.md)).** The
+- **Evolution criteria ([ADR 0027](adr/0027-evolution-is-a-card-kind.md)).** The
   mode follows the standard creation rules; `off` stays a legal explicit trust opt-out, and
   under it the rollup's criterion lines are the deliverer's declaration, not an independent
   verdict. Under `auto`/`human` the synthesis review must mark every frozen criterion `met` — a

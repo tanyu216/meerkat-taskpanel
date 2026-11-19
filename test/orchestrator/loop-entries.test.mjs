@@ -59,6 +59,7 @@ import {
   loadContinueLock,
   readCardForRedispatch,
   readIntakeOutcome,
+  readOpenQuestionForCard,
   readRouteOutcome,
   recordContinuePid,
   settleIntakeExhausted,
@@ -2054,6 +2055,45 @@ describe("readCardForRedispatch", () => {
       () => ({ ok: false, error: "down" }),
     );
     assert.deepEqual(result, { ok: false, status: null, error: "down" });
+  });
+});
+
+describe("readOpenQuestionForCard", () => {
+  const opts = { agents: ["alice"] };
+
+  it("reads the card and its trail in one call and reports an open question", () => {
+    const calls = [];
+    const result = readOpenQuestionForCard(opts, "T-1", () => {}, (o, agent, args) => {
+      calls.push(args);
+      return {
+        ok: true,
+        data: {
+          task: { status: "in_progress", status_changed_at: "2026-01-01T00:00:00.000Z" },
+          comments: [{ kind: "question", created_at: "2026-01-01T00:01:00.000Z" }],
+        },
+      };
+    });
+    assert.deepEqual(result, { ok: true, open: true, error: null });
+    assert.deepEqual(calls, [["issue", "get", "T-1", "--include", "comments", "--json"]]);
+  });
+
+  it("reads a released card as no open question", () => {
+    const result = readOpenQuestionForCard(opts, "T-1", () => {}, () => ({
+      ok: true,
+      data: {
+        task: { status: "in_progress", status_changed_at: "2026-01-01T00:02:00.000Z" },
+        comments: [{ kind: "question", created_at: "2026-01-01T00:01:00.000Z" }],
+      },
+    }));
+    assert.deepEqual(result, { ok: true, open: false, error: null });
+  });
+
+  it("returns an unreadable check instead of throwing", () => {
+    const result = readOpenQuestionForCard(opts, "T-1", () => {}, () => ({
+      ok: false,
+      error: "down",
+    }));
+    assert.deepEqual(result, { ok: false, open: null, error: "down" });
   });
 });
 

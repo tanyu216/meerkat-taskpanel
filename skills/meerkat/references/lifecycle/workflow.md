@@ -16,18 +16,11 @@ covers one `(original, delivery round)` pair, so a re-delivery after a rejection
 one. The identity marker, the two-round model and the reviewer's protocol are in
 [`review-protocol.md`](../review-protocol.md).
 
-The board decides what happens after a delivery; the loop executes. One command:
-
-```bash
-taskctl issue reconcile --workflow [--dry-run]
-  [--assignee <agent>]
-  [--review-aging-ms <n>] [--max-actions <n>]
-```
-
-Without `--workflow`, the command only reconciles containers. With it, the board performs the
-reconcile (unless `--dry-run`), reads the complete decision snapshot (live cards, live
-reviews, a live original's resolution cards, live-epic children), and returns
-`{alerts, actions, changes, summary}`.
+The board decides what happens after a delivery; the loop executes. One command,
+`taskctl issue reconcile --workflow` (flags: `../cli.md`). Without `--workflow` it only
+reconciles containers; with it, the board performs the reconcile (unless `--dry-run`), reads
+the complete decision snapshot (live cards, live reviews, a live original's resolution cards,
+live-epic children), and returns `{alerts, actions, changes, summary}`.
 
 Actions are decisions, not effects. The **loop** executes `create_review`, `approve`,
 `record_verdict`, `reject_task`, `reject_epic`, `replan_evolution`, `reject_task_finish`,

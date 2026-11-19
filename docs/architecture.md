@@ -63,8 +63,9 @@ Decision and rejected alternatives: [`docs/adr/0001-architecture-style.md`](adr/
 
 One owner per module, one reason to change:
 
-- **`src/core/domain/`** — the state machine, acceptance, review identity, dependency edges and
-  the workflow planners. It returns domain errors, never bare `Error`s.
+- **`src/core/domain/`** — the state machine, acceptance, review identity, dependency edges,
+  the evolution brief and its round arithmetic, and the workflow planners. It returns domain
+  errors, never bare `Error`s.
 - **`src/core/storage/`** — the SQLite schema, the append-only migration runner, repositories,
   and the review-identity reader every layer shares.
 - **`src/core/commands/`** — one command per board operation; the CLI and the server are thin

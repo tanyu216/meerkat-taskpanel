@@ -55,7 +55,7 @@ The board's mechanisms, in the order the two problems above need them.
 
 ### The board underneath
 
-5. **Dependencies and epics are first-class edges.** `depends_on` links form a DAG, so independent work runs in parallel and dependent work waits. Parent/child links roll a subtree's progress up into its epic. An epic is accepted through that rollup: one report naming every child, refused while it is missing or stale.
+5. **Dependencies and epics are first-class edges.** `depends_on` links form a DAG, so independent work runs in parallel and dependent work waits. Parent/child links roll a subtree's progress up into its epic. An epic is accepted through that rollup: one report naming every child, refused while it is missing or stale. A fourth card kind, the `evolution`, reuses the container mechanics around a goal: frozen criteria, one synthesis review per round, and replanning that replaces a failed increment until the goal is met.
 6. **Sessions that resume.** Every agent session gets a deterministic id derived from `task + owner + segment`. Reconnecting reuses the same session instead of spending tokens to re-establish context.
 7. **An append-only audit trail.** Comments, reports and activities cannot be edited or deleted. The board is not just a view of the work; it is the record of it.
 8. **Built for long-running agent fleets.** A heartbeat sets a 10-minute freshness window on a claim. A claim goes stale for its own holder after 30 minutes; past 6 hours it has rotted, and its assignee recovers it — anyone else must take it over explicitly and audited (`--allow-steal --reason`). A crashed agent never wedges a card, and recovery never silently changes the accountable role.
