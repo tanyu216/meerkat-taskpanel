@@ -538,6 +538,16 @@ export async function createTaskd(options = {}) {
       res.once("close", () => record(!res.writableEnded));
     }
 
+    // One refusal for the whole request target: a malformed escape is the
+    // caller's mistake wherever it sits, and answering it here keeps it out of
+    // the 5xx path (and its error log) entirely. Deliberately after the logger
+    // hook: the `request` line still records the 400.
+    if (malformedPercentEncoding(url)) {
+      throw new DomainError("VALIDATION_FAILED", {
+        message: "request target has malformed percent-encoding",
+      });
+    }
+
     // `/health` is deliberately unauthenticated: it is the liveness probe the
     // CLI's autostart polls, and it exposes nothing but "I am here".
     if (pathname === "/health") {
@@ -909,6 +919,27 @@ function safeDecode(segment) {
     return decodeURIComponent(segment);
   } catch {
     return segment;
+  }
+}
+
+/**
+ * Does the request target's percent-encoding fail to decode?
+ *
+ * `new URL` keeps `%ZZ` (and a syntactically valid but non-UTF-8 escape such
+ * as `%E0%A4`) verbatim; the throw only surfaces later, in the router's
+ * parameter decode, where it used to become a 500 and an error log. A target a
+ * client mangled is the client's error: answer it once, before routing, as
+ * `VALIDATION_FAILED` (400). Both halves are checked because `URLSearchParams`
+ * silently tolerates what the path half throws on, so a guard that only
+ * wrapped one decoder would leave the query string answering 200.
+ */
+function malformedPercentEncoding(url) {
+  try {
+    decodeURIComponent(url.pathname);
+    decodeURIComponent(url.search);
+    return false;
+  } catch {
+    return true;
   }
 }
 

@@ -275,18 +275,40 @@ describe("server/error-envelope — the fault-injection matrix (taskd)", () => {
         label: "body is not JSON",
         run: () => post("{not json"),
         status: 400,
+        code: "VALIDATION_FAILED",
         failures: 0,
       },
       {
+        // TP-0346: a mangled request target is the caller's error, so the same
+        // refusal class as a malformed body — 400, not the 500 A4 first froze.
         label: "malformed percent-encoding in the path",
         run: () => fetch(`${board.url}/api/v1/tasks/%ZZ`),
-        status: 500,
-        failures: 1,
+        status: 400,
+        code: "VALIDATION_FAILED",
+        failures: 0,
+      },
+      {
+        // `URLSearchParams` tolerates what it cannot decode, so the query half
+        // needs the same refusal (the parser alone would answer 200).
+        label: "malformed percent-encoding in the query string",
+        run: () => fetch(`${board.url}/api/v1/tasks?limit=%ZZ`),
+        status: 400,
+        code: "VALIDATION_FAILED",
+        failures: 0,
+      },
+      {
+        // Syntactically valid escape, invalid UTF-8: only decoding tells.
+        label: "percent-encoding that does not decode as UTF-8",
+        run: () => fetch(`${board.url}/api/v1/tasks/%E0%A4`),
+        status: 400,
+        code: "VALIDATION_FAILED",
+        failures: 0,
       },
       {
         label: "body past the ceiling",
         run: () => post(JSON.stringify({ project_id: "x", title: "a".repeat(1_100 * 1_024) })),
         status: 413,
+        code: "VALIDATION_FAILED",
         failures: 0,
       },
     ];
@@ -297,6 +319,7 @@ describe("server/error-envelope — the fault-injection matrix (taskd)", () => {
       const body = JSON.parse(await response.text());
       assert.equal(response.status, one.status, one.label);
       assert.equal(body.ok, false, one.label);
+      assert.equal(body.error.code, one.code, one.label);
       assert.equal(typeof body.error.message, "string", one.label);
       assert.ok(body.error.message.trim() !== "", one.label);
 
