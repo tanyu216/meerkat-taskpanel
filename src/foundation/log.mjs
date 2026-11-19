@@ -95,6 +95,9 @@ export const EVENT_LEVELS = Object.freeze({
   allow_list_invalid: "warn",
   sla_config_invalid: "warn",
   log_level_invalid: "warn",
+  // A declared resource bound was hit and the stream surface degraded: the
+  // process carries on, so this is a warning, not an exception boundary.
+  sse_stream_limited: "warn",
   // Exception boundaries.
   process_crash: "error",
   crash_loop: "error",

@@ -27,7 +27,17 @@
  */
 
 import { currentRevision } from "../core/index.mjs";
-import { SSE_HEARTBEAT_MS, SSE_NOISE_EVENTS, SSE_POLL_MS, SSE_REPLAY_LIMIT, SSE_RETRY_MS, SSE_SHUTDOWN_EVENT } from "../foundation/constants.mjs";
+import {
+  SSE_HEARTBEAT_MS,
+  SSE_NOISE_EVENTS,
+  SSE_POLL_MS,
+  SSE_REPLAY_LIMIT,
+  SSE_RETRY_MS,
+  SSE_SHUTDOWN_EVENT,
+  SSE_STREAM_MAX_BUFFERED_BYTES,
+  SSE_STREAM_MAX_BUFFERED_FRAMES,
+  SSE_STREAM_SLOW_MS,
+} from "../foundation/constants.mjs";
 import { DomainError } from "../foundation/errors.mjs";
 import { activityToWire } from "../foundation/wire.mjs";
 
@@ -76,8 +86,10 @@ export function formatShutdown(reason) {
  *   after?: number|null,          // replay increments newer than this revision
  *   project?: string|null,        // only tasks of this project (§ project projection)
  *   pollMs?: number, heartbeatMs?: number, retryMs?: number, replayLimit?: number,
+ *   maxBufferedFrames?: number, maxBufferedBytes?: number, slowMs?: number,
  *   onClose?: () => void,         // whenever the stream ends; must be idempotent
  *   onError?: (err: unknown) => void, // a read failed; the stream is closed
+ *   onLimit?: (limit: object) => void, // the buffer bound was hit and the stream degraded
  * }} input
  * @returns {{close: (reason?: string|null) => void}}
  */
@@ -91,8 +103,12 @@ export function openEventStream(input) {
     heartbeatMs = SSE_HEARTBEAT_MS,
     retryMs = SSE_RETRY_MS,
     replayLimit = SSE_REPLAY_LIMIT,
+    maxBufferedFrames = SSE_STREAM_MAX_BUFFERED_FRAMES,
+    maxBufferedBytes = SSE_STREAM_MAX_BUFFERED_BYTES,
+    slowMs = SSE_STREAM_SLOW_MS,
     onClose = null,
     onError = null,
+    onLimit = null,
   } = input;
 
   const cursor = { revision: after ?? currentRevision(board.db) };
@@ -105,6 +121,14 @@ export function openEventStream(input) {
   let beat = null;
   /** `res.end()` happens once, whichever path (peer, error, server stop) closes. */
   let ended = false;
+  /** Frames written ahead of the peer since the response buffer was last empty. */
+  let framesInFlight = 0;
+  /** When the stream paused (ms), or `null` while it flows. */
+  let pausedAt = null;
+  /** The one timer that decides a paused stream is a slow consumer. */
+  let slowTimer = null;
+  /** Exactly one limit record per stream, however many pauses reach it. */
+  let limitRecorded = false;
 
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
@@ -117,14 +141,123 @@ export function openEventStream(input) {
   res.write(`: connected revision=${cursor.revision}\n\n`);
 
   /**
-   * Write one frame. `false` means "not now": either the peer is gone (the
-   * `closed` flag is set by a throw) or the socket buffer is full (the caller
-   * pauses and resumes on `drain`).
+   * The stream's declared per-stream bound (TP-0344).
+   *
+   * `res.writableLength` is the bytes this response has accepted but not yet
+   * flushed to the peer — the only honest measure of "what a slow consumer is
+   * costing us". A frame is counted as in flight until the buffer has emptied,
+   * so the pair bounds both dimensions the reliability criterion names: frames
+   * and bytes. Above the bound the stream stops writing (the existing
+   * backpressure action); a peer that keeps the buffer non-empty for
+   * `slowMs` is a slow consumer and is closed with exactly one record.
+   */
+  const bufferedBytes = () => {
+    const length = res.writableLength;
+    return Number.isFinite(length) && length > 0 ? length : 0;
+  };
+
+  const clearSlowTimer = () => {
+    if (slowTimer !== null) {
+      clearTimeout(slowTimer);
+      slowTimer = null;
+    }
+    pausedAt = null;
+  };
+
+  /** The peer drained (or emptied) its buffer: the stream flows again. */
+  const resume = () => {
+    paused = false;
+    framesInFlight = 0;
+    clearSlowTimer();
+  };
+
+  /**
+   * The one record for this stream's over-limit episode.
+   *
+   * Idempotent: a stream that trips the bound, drains and trips it again still
+   * writes one record — the episode is the stream's, not the pause's.
+   */
+  const recordLimit = () => {
+    if (limitRecorded) return;
+    limitRecorded = true;
+    if (typeof onLimit !== "function") return;
+    try {
+      onLimit({
+        reason: "slow_consumer",
+        maxFrames: maxBufferedFrames,
+        maxBytes: maxBufferedBytes,
+        slowMs,
+        frames: framesInFlight,
+        bytes: bufferedBytes(),
+        pausedMs: pausedAt === null ? 0 : Math.max(0, Date.now() - pausedAt),
+      });
+    } catch {
+      /* the record is best-effort; closing the stream is the degrade */
+    }
+  };
+
+  /**
+   * The slow-consumer clock. Armed once per pause (a second pause while already
+   * paused does not re-arm it). On fire: an emptied buffer resumes the stream;
+   * a buffer still holding bytes after `slowMs` is the declared degradation.
+   */
+  const armSlowTimer = () => {
+    if (slowTimer !== null || closed) return;
+    slowTimer = setTimeout(() => {
+      slowTimer = null;
+      if (closed || !paused) return;
+      // A peer whose `drain` never came (our own bound paused us, not Node's
+      // `false`) still earns a resume once the buffer has emptied.
+      if (bufferedBytes() === 0) {
+        resume();
+        void flush();
+        return;
+      }
+      recordLimit();
+      close();
+    }, slowMs);
+    if (typeof slowTimer.unref === "function") slowTimer.unref();
+  };
+
+  const pause = () => {
+    if (paused) return;
+    paused = true;
+    pausedAt = Date.now();
+    armSlowTimer();
+  };
+
+  /**
+   * Whether the declared per-stream bound admits one more frame of `bytes`.
+   *
+   * An empty buffer always admits one frame — a single frame larger than the
+   * byte bound must not wedge the stream; the bound is on the backlog.
+   */
+  const roomForFrame = (bytes) => {
+    const buffered = bufferedBytes();
+    if (buffered === 0) return true;
+    return framesInFlight < maxBufferedFrames && buffered + bytes <= maxBufferedBytes;
+  };
+
+  /**
+   * Write one activity frame. `false` means "not now": either the peer is gone
+   * (the `closed` flag is set by a throw), the declared per-stream bound was
+   * reached, or the socket buffer is full (the caller pauses and resumes on
+   * `drain`). The two setup lines are written directly: they are the fixed
+   * greeting, not frames the bound counts.
    */
   const write = (text) => {
-    if (closed) return false;
+    if (closed || paused) return false;
+    // The buffer emptied since the last frame: this is a fresh burst.
+    if (bufferedBytes() === 0) framesInFlight = 0;
+    if (!roomForFrame(Buffer.byteLength(text))) {
+      pause();
+      return false;
+    }
     try {
-      return res.write(text) !== false;
+      const ok = res.write(text) !== false;
+      framesInFlight += 1;
+      if (!ok) pause();
+      return ok;
     } catch {
       // A peer that vanished mid-write is not an error worth propagating; the
       // `close` handler tears the timers down either way.
@@ -145,8 +278,17 @@ export function openEventStream(input) {
    * backoff and make a broken board a hot reconnect loop.
    */
   const close = (reason = null) => {
-    if (!closed && reason !== null) write(formatShutdown(reason));
+    // Written directly, not through `write`: the stream is ending, so the
+    // declared bound must not swallow the goodbye when the stream is paused.
+    if (!closed && reason !== null) {
+      try {
+        res.write(formatShutdown(reason));
+      } catch {
+        /* peer already gone; `end` below is still attempted */
+      }
+    }
     closed = true;
+    clearSlowTimer();
     // `write` may already have marked us closed (a vanished peer); the response
     // still has to be ended, or the socket is left half-open.
     if (!ended) {
@@ -184,7 +326,13 @@ export function openEventStream(input) {
    * malformed (or a raw row with a NULL revision); stop rather than spin.
    */
   const flush = async () => {
-    if (closed || paused || flushing) return;
+    if (closed || flushing) return;
+    if (paused) {
+      // A `drain` is the usual wake-up; the poll is the fallback for a pause the
+      // declared bound caused (Node emits no `drain` for a write it accepted).
+      if (bufferedBytes() > 0) return;
+      resume();
+    }
     flushing = true;
     try {
       for (;;) {
@@ -210,14 +358,24 @@ export function openEventStream(input) {
         }
 
         for (const activity of rows) {
-          if (closed) break;
+          if (closed || paused) break;
           const revision = Number(activity.revision);
           if (!Number.isFinite(revision) || revision <= cursor.revision) continue;
           const noise = isNoiseActivity(activity);
-          const ok = noise ? true : write(formatEvent(activity));
+          let ok = true;
+          if (!noise) {
+            const frame = formatEvent(activity);
+            // The declared bound blocks the frame *before* it is written, so the
+            // cursor must not advance past it: the resume re-reads this row.
+            if (!roomForFrame(Buffer.byteLength(frame))) {
+              pause();
+              break;
+            }
+            ok = write(frame);
+          }
           cursor.revision = revision;
           if (!ok) {
-            // A throw already set `closed`; only a full buffer is resumable.
+            // A throw already set `closed`; a full socket buffer is resumable.
             if (closed) close();
             else paused = true;
             break;
@@ -249,7 +407,7 @@ export function openEventStream(input) {
 
   res.on("drain", () => {
     if (closed) return;
-    paused = false;
+    resume();
     void flush();
   });
   // `res`, not `req`: the response is what stays open for the life of the
