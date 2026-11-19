@@ -25,6 +25,7 @@ import {
   evolutionCriteriaOf,
   evolutionCriteriaRows,
   evolutionEvaluationOf,
+  evolutionChildGroupsOf,
   evolutionHistoryOf,
   evolutionOf,
   evolutionProgressOf,
@@ -268,9 +269,58 @@ describe("lib/evolution — earlier increments", () => {
       { id: "td_old", identifier: "TD-50", meta: { evolution_of: "td_evo", plan_round: 1 } },
     ];
     assert.deepEqual(evolutionHistoryOf(task, tasks), [
-      { round: 1, cards: [{ id: "td_old", identifier: "TD-50", title: "" }] },
+      { round: 1, cards: [{ id: "td_old", identifier: "TD-50", title: "", status: "" }] },
     ]);
     assert.deepEqual(evolutionHistoryOf(task, []), []);
     assert.deepEqual(evolutionHistoryOf(null, tasks), []);
+  });
+
+  it("carries each card's live status so the Relations row can say it", () => {
+    const tasks = [
+      { id: "td_old", identifier: "TD-50", title: "Old one", status: "done", meta: { evolution_of: "TD-20", plan_round: 1 } },
+    ];
+    assert.deepEqual(evolutionHistoryOf(task, tasks), [
+      { round: 1, cards: [{ id: "td_old", identifier: "TD-50", title: "Old one", status: "done" }] },
+    ]);
+  });
+});
+
+describe("lib/evolution — the Relations child groups", () => {
+  const current = [
+    { id: "td_cur", identifier: "TD-6", title: "Current increment", status: "in_progress" },
+  ];
+  const task = evolutionTask({ id: "td_evo", identifier: "TD-20", delivery_round: 3 });
+  const tasks = [
+    { id: "td_r1", identifier: "TD-30", title: "Round one", status: "done", meta: { evolution_of: "TD-20", plan_round: 1 } },
+    { id: "td_r2", identifier: "TD-31", title: "Round two", status: "todo", meta: { evolution_of: "TD-20", plan_round: 2 } },
+    { id: "td_now", identifier: "TD-40", title: "Current round", status: "in_progress", meta: { evolution_of: "TD-20", plan_round: 3 } },
+  ];
+
+  it("puts the current increment first, then earlier rounds newest-first", () => {
+    assert.deepEqual(
+      evolutionChildGroupsOf(task, current, tasks).map((group) => [group.round, group.cards.map((card) => card.identifier)]),
+      [
+        [3, ["TD-6"]],
+        [2, ["TD-31"]],
+        [1, ["TD-30"]],
+      ],
+    );
+  });
+
+  it("keeps an earlier round a row can prove, with the same identifier/title/status shape as a child row", () => {
+    const [currentGroup, roundTwo, roundOne] = evolutionChildGroupsOf(task, current, tasks);
+    assert.deepEqual(currentGroup.cards, current);
+    assert.deepEqual(roundTwo.cards, [{ id: "td_r2", identifier: "TD-31", title: "Round two", status: "todo" }]);
+    assert.deepEqual(roundOne.cards, [{ id: "td_r1", identifier: "TD-30", title: "Round one", status: "done" }]);
+  });
+
+  it("drops a round with no cards, and answers no groups for a card with neither increment", () => {
+    assert.deepEqual(
+      evolutionChildGroupsOf(task, [], [tasks[0]]).map((group) => group.round),
+      [1],
+      "an evolution mid-replan with no current children still lists its history",
+    );
+    assert.deepEqual(evolutionChildGroupsOf(task, [], []), []);
+    assert.deepEqual(evolutionChildGroupsOf({ delivery_round: 2 }, undefined, undefined), []);
   });
 });

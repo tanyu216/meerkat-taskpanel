@@ -1740,6 +1740,13 @@ const BLOCKS = [
       "[data-detail-child-title]",
       "[data-detail-child-status]",
       "[data-detail-child-status-label]",
+      // An evolution's children carry the round that planned them: the current
+      // increment leads, earlier increments (found through `meta.evolution_of` +
+      // `meta.plan_round`, never the detached parent edge) follow newest-first.
+      // The wrapper and its label exist only for that kind, so they are
+      // `states`; every row inside keeps the one child shape above.
+      "[data-detail-child-round]",
+      "[data-detail-child-round-label]",
       // M2 · data-driven rows. They exist only while a task is open, so they are
       // asserted in the driven pass (`when: "drawer open"`) below.
       "[data-attachment-row]",
@@ -1776,9 +1783,10 @@ const BLOCKS = [
       "[data-detail-send-back-cancel]",
       // TP-0234 — the evolution brief's data-driven half. These exist only while
       // an evolution card is open, so they are `states`, not resting `required`
-      // hooks: the aim/progress/ledger/budget/history copy and one row per frozen
-      // criterion. `[data-evo-history]` additionally exists only for an earlier
-      // increment (no rows ⇒ no block, because an empty history would be a lie).
+      // hooks: the aim/progress/ledger/budget copy and one row per frozen
+      // criterion. The earlier increments are **not** here: they are subtask
+      // cards, so they moved to the Relations tab's Children group (the round
+      // hooks above) rather than a section of their own.
       "[data-evo-criteria-met]",
       "[data-evo-round]",
       "[data-evo-meter]",
@@ -1788,7 +1796,6 @@ const BLOCKS = [
       "[data-evo-round-note]",
       "[data-evo-max]",
       "[data-evo-frozen]",
-      "[data-evo-history]",
       // ADR 0014 — the Acceptance tab's read-only review-round rows. They exist
       // only for a card some review card audits, so they are data-driven
       // `states`, not resting `required` hooks. Each row names the review card

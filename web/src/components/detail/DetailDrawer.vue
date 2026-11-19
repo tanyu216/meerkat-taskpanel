@@ -61,8 +61,8 @@ import {
 } from "../../lib/detail-relations.js";
 import { assigneeEditable } from "../../lib/detail-edit.js";
 import {
+  evolutionChildGroupsOf,
   evolutionCriteriaRows,
-  evolutionHistoryOf,
   evolutionOf,
   evolutionProgressOf,
   isReviewEvaluation,
@@ -492,7 +492,6 @@ const evolutionProgress = computed(() =>
   evolutionProgressOf(task.value, { report: latestReport.value, children: evolutionChildren.value }),
 );
 const evolutionRows = computed(() => evolutionCriteriaRows(task.value, latestReport.value));
-const evolutionHistory = computed(() => evolutionHistoryOf(task.value, board.tasks));
 const evolutionAim = computed(() => {
   const aim = evolutionOf(task.value).aim;
   return typeof aim === "string" ? aim : "";
@@ -582,12 +581,26 @@ const parentRow = computed(() => parentRowOf(relationEdges.value, task.value?.id
 // `board.tasks`, while the relations snapshot only refetches for relation
 // events. An off-page descendant falls back to the row the server sent.
 const childRows = computed(() => descendantRows(detail.value?.relations?.descendants, rosterLookup));
+/**
+ * The Children group as the Relations area states it. An evolution's children
+ * carry the round that planned them — the current increment through the parent
+ * edge, every earlier increment through `meta.evolution_of` + `meta.plan_round`
+ * (a replan detaches the edge, never the card) — so the list is grouped by
+ * round, current first. Every other card is one plain group with no round
+ * label. The rows are the same shape either way: identifier, title, stage.
+ */
+const childGroups = computed(() => {
+  if (isEvolution.value) return evolutionChildGroupsOf(task.value, childRows.value, board.tasks);
+  return childRows.value.length > 0 ? [{ round: null, cards: childRows.value }] : [];
+});
 const relatedRows = computed(() => relatedRowsOf(relationEdges.value, task.value?.id, rosterLookup));
 const dependsRows = computed(() => detailDepends.value);
 const relationsEmpty = computed(() =>
   relationsEmptyOf({
     parent: parentRow.value,
-    children: childRows.value,
+    // The children a reader can see: an evolution's round groups, not only the
+    // current increment's `descendants`.
+    children: childGroups.value.flatMap((group) => group.cards),
     depends: dependsRows.value,
     related: relatedRows.value,
   }),
@@ -1916,34 +1929,10 @@ async function submitComment() {
               </div>
             </div>
 
-            <!-- History is found through `meta.evolution_of` + `meta.plan_round`
-                 (the epic's rule), never through the parent edge: a replan
-                 detaches the previous increment, and the cards remain. No rows
-                 means no block — an empty history would be a lie. -->
-            <details
-              v-for="group in evolutionHistory"
-              :key="group.round"
-              class="td-evo-history"
-            >
-              <summary class="td-evo-history-summary">
-                <span data-i18n="evo.history">{{ $t("evo.history") }}</span>
-                <span
-                  class="td-evo-muted"
-                  data-evo-history
-                  :data-evo-history-round="group.round"
-                  :data-evo-history-cards="group.cards.length"
-                >{{ $t("evo.roundN", group.round) }} · {{ unit(group.cards.length, "evo.cards.one", "evo.cards.many") }}</span>
-              </summary>
-              <div class="td-rel">
-                <button
-                  v-for="card in group.cards"
-                  :key="card.id"
-                  type="button"
-                  class="td-copy"
-                  data-relation-link
-                >{{ card.identifier }}</button>
-              </div>
-            </details>
+            <!-- Earlier increments are not stated here. They are subtask cards
+                 like the current one, so they live in the Relations tab's
+                 Children group, grouped by round and drawn with the same
+                 identifier/title/stage row (see `childGroups`). -->
           </template>
         </div>
       </section>
@@ -2149,8 +2138,12 @@ async function submitComment() {
 
           <!-- The presence of the read decides the group, not the kind: an epic,
                an evolution and any future container render their descendants the
-               same way. An empty read draws no group (no promise of a list). -->
-          <div v-if="childRows.length" class="td-rel-group" data-rel-group="children" data-detail-children>
+               same way. An empty read draws no group (no promise of a list).
+               An evolution's rounds are the one extra dimension: the current
+               increment leads, earlier increments follow newest-first, each
+               headed by `Round N · X cards`. Every row keeps the one card shape
+               (identifier, title, stage) whatever its round. -->
+          <div v-if="childGroups.length" class="td-rel-group" data-rel-group="children" data-detail-children>
             <span class="td-rel-group-title" data-i18n="drawer.children">{{ $t("drawer.children") }}</span>
             <!-- The Acceptance tab's review-card list is the shape here: each
                  child is one `td-dv-item` and the `+` rule draws the hairline
@@ -2160,23 +2153,33 @@ async function submitComment() {
                  takes the row's inline end (`ms-auto`) and `shrink-0` keeps it
                  whole; a row the server sent without a status renders none —
                  an empty pill would say less than no pill. -->
-            <ul class="td-dv-list">
-              <li v-for="row in childRows" :key="row.id" class="td-dv-item" data-detail-child>
-                <span class="td-dv-text td-dv-card-row">
-                  <span class="td-mono" data-detail-child-value>{{ row.identifier }}</span>
-                  <span class="td-dv-card-title" data-detail-child-title :title="row.title">{{ row.title }}</span>
-                  <span
-                    v-if="row.status"
-                    class="badge badge-sm td-chip td-chip-status ms-auto shrink-0"
-                    data-detail-child-status
-                    :data-status="row.status"
-                  >
-                    <span class="td-status-dot" aria-hidden="true"></span>
-                    <span data-detail-child-status-label>{{ $t(`status.${row.status}`) }}</span>
+            <div
+              v-for="group in childGroups"
+              :key="group.round ?? 'children'"
+              class="td-rel-round"
+              v-bind="group.round === null ? {} : { 'data-detail-child-round': String(group.round), 'data-round': String(group.round) }"
+            >
+              <span v-if="group.round !== null" class="td-rel-round-label" data-detail-child-round-label>
+                {{ $t("evo.roundN", group.round) }} · {{ unit(group.cards.length, "evo.cards.one", "evo.cards.many") }}
+              </span>
+              <ul class="td-dv-list">
+                <li v-for="row in group.cards" :key="row.id" class="td-dv-item" data-detail-child>
+                  <span class="td-dv-text td-dv-card-row">
+                    <span class="td-mono" data-detail-child-value>{{ row.identifier }}</span>
+                    <span class="td-dv-card-title" data-detail-child-title :title="row.title">{{ row.title }}</span>
+                    <span
+                      v-if="row.status"
+                      class="badge badge-sm td-chip td-chip-status ms-auto shrink-0"
+                      data-detail-child-status
+                      :data-status="row.status"
+                    >
+                      <span class="td-status-dot" aria-hidden="true"></span>
+                      <span data-detail-child-status-label>{{ $t(`status.${row.status}`) }}</span>
+                    </span>
                   </span>
-                </span>
-              </li>
-            </ul>
+                </li>
+              </ul>
+            </div>
           </div>
 
           <div class="td-rel-group" data-rel-group="depends" data-detail-depends data-detail-save-field="depends">
