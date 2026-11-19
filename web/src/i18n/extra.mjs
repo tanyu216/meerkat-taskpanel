@@ -188,6 +188,10 @@ export const EXTRA = {
     // B07 — the board card's subtask meter. `done / all children`; the same
     // ratio the evolution drawer states for criteria, said as subtasks.
     "card.subtasks": "%s of %s subtasks done",
+    // TP-0352 — the evolution ledger's split line. The delivery report is the
+    // producer's self-assessment; the review report is what closed the round.
+    // When the two counts disagree the drawer states both, never one half.
+    "evo.criteriaSplit": "Delivery %s / %s · Review %s / %s",
     "drawer.children": "Children",
     "drawer.childrenEmpty": "No child cards",
     "relations.depends": "Depends on",
@@ -383,6 +387,7 @@ export const EXTRA = {
     "kind.review": "审核",
     // 同上：看板卡片上的子任务进度条（done / 全部子卡）。
     "card.subtasks": "已完成 %s / %s 个子任务",
+    "evo.criteriaSplit": "交付自评 %s / %s · 评审 %s / %s",
     "drawer.children": "子任务",
     "drawer.childrenEmpty": "暂无子任务",
     "relations.depends": "前置依赖",

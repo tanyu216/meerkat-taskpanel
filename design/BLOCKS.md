@@ -734,6 +734,24 @@ never claimable, so its Assignee label **and** value both carry
 `[data-detail-assignee-row]` and leave together; the property grid is a flat two-column
 grid and a half-row would strand its label.
 
+**TP-0352 — the criteria ledger states the round's review verdict.** The
+`[data-evo-criteria-met]` line, the `[data-evo-criterion]` rows and the meter read the
+**current delivery round's review report** when the evolution has one: the review card
+whose `review_round` is the evolution's `delivery_round`, and that card's latest report.
+ADR 0027 §6.1 makes an APPROVE answer every frozen criterion `met`, so this is the
+verdict that closed the card; the producer's delivery report is a self-assessment and
+may disagree on the same frozen baseline (TP-0331: 0/6 delivered, 6/6 approved — a
+`done` card must not read "0 of 6 criteria met"). With no review card or no review
+report, the ledger falls back to the card's latest delivery report; an absent delivery
+report is never stated as a self-assessment of 0. When both reports exist and their
+answered counts differ, the line states both numbers — `Delivery 0 / 6 · Review 6 / 6`
+(en `evo.criteriaSplit`; zh `交付自评 0 / 6 · 评审 6 / 6`) — and carries the source and
+each half on the same hook: `data-evo-criteria-source="review|delivery"`,
+`data-evo-delivery-met`, `data-evo-review-met` (the two counts present only while the
+disagreement is stated). The rows carry the round the review answered (the evolution's
+`delivery_round`), not the review card's own round. The split copy is
+implementation-only (`web/src/i18n/extra.mjs`); the prototype's catalogue is untouched.
+
 **B09 — a card with subtasks states its Progress.** Between the evolution section
 and Description, any card that is not the evolution container and has **direct**
 children draws `[data-detail-progress]`: the `done / total` line

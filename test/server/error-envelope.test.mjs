@@ -275,18 +275,45 @@ describe("server/error-envelope — the fault-injection matrix (taskd)", () => {
         label: "body is not JSON",
         run: () => post("{not json"),
         status: 400,
+        code: "VALIDATION_FAILED",
+        path: "/api/v1/tasks",
         failures: 0,
       },
       {
+        // TP-0346: a mangled request target is the caller's error, so the same
+        // refusal class as a malformed body — 400, not the 500 A4 first froze.
         label: "malformed percent-encoding in the path",
         run: () => fetch(`${board.url}/api/v1/tasks/%ZZ`),
-        status: 500,
-        failures: 1,
+        status: 400,
+        code: "VALIDATION_FAILED",
+        path: "/api/v1/tasks/%ZZ",
+        failures: 0,
+      },
+      {
+        // `URLSearchParams` tolerates what it cannot decode, so the query half
+        // needs the same refusal (the parser alone would answer 200).
+        label: "malformed percent-encoding in the query string",
+        run: () => fetch(`${board.url}/api/v1/tasks?limit=%ZZ`),
+        status: 400,
+        code: "VALIDATION_FAILED",
+        path: "/api/v1/tasks",
+        failures: 0,
+      },
+      {
+        // Syntactically valid escape, invalid UTF-8: only decoding tells.
+        label: "percent-encoding that does not decode as UTF-8",
+        run: () => fetch(`${board.url}/api/v1/tasks/%E0%A4`),
+        status: 400,
+        code: "VALIDATION_FAILED",
+        path: "/api/v1/tasks/%E0%A4",
+        failures: 0,
       },
       {
         label: "body past the ceiling",
         run: () => post(JSON.stringify({ project_id: "x", title: "a".repeat(1_100 * 1_024) })),
         status: 413,
+        code: "VALIDATION_FAILED",
+        path: "/api/v1/tasks",
         failures: 0,
       },
     ];
@@ -297,12 +324,18 @@ describe("server/error-envelope — the fault-injection matrix (taskd)", () => {
       const body = JSON.parse(await response.text());
       assert.equal(response.status, one.status, one.label);
       assert.equal(body.ok, false, one.label);
+      assert.equal(body.error.code, one.code, one.label);
       assert.equal(typeof body.error.message, "string", one.label);
       assert.ok(body.error.message.trim() !== "", one.label);
 
       await waitFor(() => events.length > before);
       const records = events.slice(before);
-      assert.equal(records.filter((record) => record.event === "request").length, 1, `${one.label}: one request line`);
+      const lines = records.filter((record) => record.event === "request");
+      assert.equal(lines.length, 1, `${one.label}: one request line`);
+      // TP-0356: the refusal is still ordinary traffic — the line records the
+      // status the caller got and the path it asked for.
+      assert.equal(lines[0].status, one.status, `${one.label}: the request line carries the status`);
+      assert.equal(lines[0].path, one.path, `${one.label}: the request line carries the path`);
       assert.equal(
         records.filter((record) => record.event === "request_failed").length,
         one.failures,
@@ -311,6 +344,10 @@ describe("server/error-envelope — the fault-injection matrix (taskd)", () => {
 
       const next = await fetch(`${board.url}/api/v1/tasks`);
       assert.equal(next.status, 200, `${one.label}: the next request is served`);
+      // The liveness probe is not collateral: it still answers after a mangled
+      // target, which is what a restarting client watches.
+      const health = await fetch(`${board.url}/health`);
+      assert.equal(health.status, 200, `${one.label}: /health keeps answering`);
     }
 
     assert.equal(recordsOf(events, "process_crash").length, 0);

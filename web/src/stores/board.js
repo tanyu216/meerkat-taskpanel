@@ -33,7 +33,8 @@ import {
   TERMINAL_STATUSES,
 } from "../lib/board-enums.js";
 import { mergeById } from "../lib/board-merge.js";
-import { EVOLUTION_SLICE_ROUNDS_DEFAULT, cardKind } from "../lib/evolution.js";
+import { EVOLUTION_SLICE_ROUNDS_DEFAULT, cardKind, isEvolution } from "../lib/evolution.js";
+import { currentReviewRoundOf } from "../lib/review.js";
 
 export { authorLabel, isAgentKind, kindLabel, platformForActor, platformOfKind };
 import { safeFileName } from "../lib/attachments.js";
@@ -1453,6 +1454,37 @@ function personKind(field, name) {
 let detailToken = 0;
 
 /**
+ * The current round's review report for an evolution card, or `null` (TP-0352).
+ *
+ * An evolution's criteria verdicts belong to the review that closed the round,
+ * and that verdict lives on the **review card's** own report — a card the
+ * detail fan-out does not carry (reports are per card). Two reads, both
+ * best-effort and bounded to an evolution open:
+ *
+ *   1. the card's reviews through the route's existing `review_of` filter —
+ *      not the board page, which is a capped working set;
+ *   2. the matched review card's reports, latest round last (`parseReviewVerdict`
+ *      reads the reviewer's last word that way).
+ *
+ * Any failure returns `null`: the drawer falls back to the delivery report,
+ * which is the documented reading when no review report exists. The read is
+ * taken at open, so a verdict that lands while the drawer is already open is
+ * picked up on the next open.
+ *
+ * @param {object} task the open card, as the single-card route served it
+ * @returns {Promise<object|null>}
+ */
+async function readReviewReport(task) {
+  if (!isEvolution(task) || typeof task.identifier !== "string") return null;
+  const listing = await api.tasks({ review_of: task.identifier, limit: 200 }).catch(() => null);
+  const review = currentReviewRoundOf(task, listing?.tasks ?? []);
+  if (review === null) return null;
+  const data = await api.taskReports(review.identifier).catch(() => null);
+  const reports = [...(data?.reports ?? [])].sort((a, b) => (a.round ?? 0) - (b.round ?? 0));
+  return reports.at(-1) ?? null;
+}
+
+/**
  * Open the drawer on a card.
  *
  * `options.tab` / `options.focus` are the **one-shot** landing intent (see
@@ -1502,6 +1534,12 @@ export async function openDetail(identifier, { tab, focus } = {}) {
     // never an error, because "this card has no files" is not a failure.
     const attachments = await api.taskAttachments(identifier).catch(() => ({ attachments: [] }));
     if (!current()) return;
+    // TP-0352 — the evolution ledger's verdict authority is this round's review
+    // report, which rides the review card, not this one. Read after the card
+    // lands (only an evolution pays for it), before the drawer is shown, so the
+    // ledger never flashes the delivery-only reading first.
+    const reviewReport = await readReviewReport(taskData.task);
+    if (!current()) return;
     board.detail = {
       task: taskData.task,
       reportWaivers: taskData.report_waivers ?? [],
@@ -1509,6 +1547,7 @@ export async function openDetail(identifier, { tab, focus } = {}) {
       activities: activities.activities ?? [],
       sessions: sessions.sessions ?? [],
       reports: reports.reports ?? [],
+      reviewReport,
       comments: comments.comments ?? [],
       attachments: attachments.attachments ?? [],
     };

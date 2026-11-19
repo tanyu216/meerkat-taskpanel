@@ -118,3 +118,33 @@ export function reviewRoundsFor(task, tasks) {
   // keep the board's own order, so a re-read never reshuffles the panel.
   return rows.sort((a, b) => (a.round ?? 0) - (b.round ?? 0));
 }
+
+/**
+ * The review card that audits the card's **current delivery round**, or `null`.
+ *
+ * This is the Web's reading of the server's `currentRoundReviews`
+ * (`src/core/commands/acceptance.mjs`): a review matches when its
+ * `review_round` is the card's `delivery_round`, and a legacy row with no
+ * round matches every round. When both a named and a legacy review match, the
+ * named one wins (it says which round it audits); the last match in the panel's
+ * own order is the one the round settled on.
+ *
+ * `reviews` is the card's own review reading — the store fetches it with
+ * `GET /tasks?review_of=<ref>` — not the whole board page: a review card may
+ * be older than the board's working set, and this answer must not depend on
+ * that cap. The marker rule is still `reviewRoundsFor`'s, so the panel and this
+ * reader can never disagree about which cards are reviews.
+ *
+ * @param {{id?: string, identifier?: string, delivery_round?: unknown}|null|undefined} task
+ * @param {object[]|null|undefined} reviews the card's review rows
+ * @returns {{id: string, identifier: string, round: number|null, status: string,
+ *   role: string, title: string, assignee: string}|null}
+ */
+export function currentReviewRoundOf(task, reviews) {
+  const round = Number(task?.delivery_round);
+  const rows = reviewRoundsFor(task, reviews);
+  const named = rows.filter((row) => row.round !== null && Number.isInteger(round) && row.round === round);
+  if (named.length > 0) return named[named.length - 1];
+  const legacy = rows.filter((row) => row.round === null);
+  return legacy.length === 0 ? null : legacy[legacy.length - 1];
+}
