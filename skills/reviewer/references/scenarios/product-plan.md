@@ -19,7 +19,7 @@ card, or any delivery whose product is a decision about what to build and why.
 - When a downstream stage depends on it the card sets `stage_handoff=required`: the current
   report's `## Handoff` is complete, its archived paths resolve, its acceptance source matches
   the frozen acceptance, and every downstream follow-up named in `leftovers` is in the block. A
-  defect follow-up filed in `backlog` is named by its identifier.
+  defect follow-up filed by its finder is named by its identifier.
 - The plan-quality refinement (protocol Step 8) is applied to the PRD itself.
 
 ## Blocks APPROVE

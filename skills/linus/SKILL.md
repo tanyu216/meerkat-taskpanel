@@ -32,8 +32,8 @@ acceptance; `meta.design_stage` / `meta.product_change` are optional hints only.
 classify is a question to the creator: **the creator or the director's triage classifies it**, and
 the marker stays off `plan.md`; ask and hold. A downstream follow-up outside a graph sets
 `meta.stage_handoff=required` and is named in the report's `## Handoff`; the director's triage
-creates it. A defect follow-up filed in `backlog` stands on its own; inside a graph the downstream
-card already exists.
+creates it. A defect follow-up filed as its own card stands on its own; inside a graph the
+downstream card already exists.
 
 **Take the plan.** An existing `.meerkat/<id>/plan.md` is **this card's plan**; a rework extends
 it, folding in an attached plan. Otherwise call the `meerkat` board skill to read the card's
@@ -93,7 +93,7 @@ constrains how, never adds machinery; a boundary is not traded for speed.
 
 - The frozen `acceptance` is the contract; route a scope or acceptance change to the director, or
   to the human when there is no card.
-- The finder files a defect outside this card in `backlog`, bug-labelled, with `meta.fixes` =
+- The finder files a defect outside this card as a `todo` card, bug-labelled, with `meta.fixes` =
   this card, and links it in a `kind=defect` comment; the card continues. When this card fixes
   it in passing, the fix stays here; a change of scope, acceptance, design, security or
   architecture is a question to the director.

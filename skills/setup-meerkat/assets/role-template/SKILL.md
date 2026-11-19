@@ -41,4 +41,4 @@ The branches are in `references/workflow.md`.
 - Do not merge, rebase or push from this card.
 - Do not widen the scope; a scope expansion is an E1 question.
 - Downstream cards come from the director's triage; a defect outside this card is filed by
-  its finder in `backlog` (bug-labelled, `meta.fixes` = this card).
+  its finder as a `todo` card (bug-labelled, `meta.fixes` = this card).

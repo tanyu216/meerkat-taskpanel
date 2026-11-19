@@ -27,7 +27,7 @@
     "Production backend code belongs to the implementation role.",
     "The root `GLOSSARY.md` and `docs/adr/` belong to Linus; product terms and ADRs live under `design/`.",
     "Record a scope expansion as a decision request on the card.",
-    "The finder files a defect outside this card in `backlog`, bug-labelled, with `meta.fixes` = this card, and links it in a `kind=defect` comment; the card continues. When this card fixes it in passing, the fix stays here; a change of scope, acceptance, design, security or architecture is a question to the director.",
+    "The finder files a defect outside this card as a `todo` card, bug-labelled, with `meta.fixes` = this card, and links it in a `kind=defect` comment; the card continues. When this card fixes it in passing, the fix stays here; a change of scope, acceptance, design, security or architecture is a question to the director.",
     "Deliver the committed tree; the supervisor's acceptance pass merges, rebases, pushes and keeps the reported commit immutable.",
     "Planning and design deliverables carry `acceptance_mode` `off` and are closed by the loop at `in_review`; product acceptance is reviewed like any verification."
   ],

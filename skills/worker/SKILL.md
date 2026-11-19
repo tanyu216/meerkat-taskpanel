@@ -56,7 +56,7 @@ string per card; look up the facts yourself. The protocol is the `meerkat-direct
   the human's.
 - Stop at `in_review`; the card's `acceptance_mode` names the closer, and its default is `auto` —
   without a card, the human closes it.
-- The finder files a defect outside this card in `backlog`, bug-labelled, with `meta.fixes` =
+- The finder files a defect outside this card as a `todo` card, bug-labelled, with `meta.fixes` =
   this card, and links it in a `kind=defect` comment; the card continues. When this card fixes
   it in passing, the fix stays here; a change of scope, acceptance, design, security or
   architecture is a question to the director.

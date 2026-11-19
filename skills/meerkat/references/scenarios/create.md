@@ -49,8 +49,10 @@ creates `issue create --kind evolution --aim "…" --criterion "…"` directly, 
 ## The create
 
 `issue create` is the whole handoff: the card lands in `todo` — the queue the loop's poll
-reads. An unassigned card is the public pool; only `--status backlog` keeps it out of a
-queue. The INSERT gate:
+reads. An unassigned card is the public pool. `--status backlog` is a deliberate hold, never a
+default: pass it only when an instruction says to hold the card — the human's explicit word, the
+project's `docs/agents/create-card.md`, or the container recipe that creates children before
+their edges exist. Never infer it from the kind, the follow-up shape or a defect. The INSERT gate:
 [`../lifecycle/transitions.md#8-creating-a-card-in-a-status`](../lifecycle/transitions.md#8-creating-a-card-in-a-status).
 
 ## Resolve the acceptance mode
@@ -155,17 +157,18 @@ promotion mechanics and the rollup are in
 
 ## File a defect follow-up
 
-An out-of-scope defect that leaves scope and acceptance unchanged is filed by its finder in
-`backlog` — bug-labelled, `meta.fixes` = the source, acceptance seeded from the defect — and a
+An out-of-scope defect that leaves scope and acceptance unchanged is filed by its finder as its
+own card — bug-labelled, `meta.fixes` = the source, acceptance seeded from the defect — and a
 `kind=defect` comment links it; the card continues:
 
 ```bash
-taskctl issue create --project <p> --title "<defect>" --status backlog --label bug \
+taskctl issue create --project <p> --title "<defect>" --label bug \
   --meta fixes=<source> --acceptance "<repro>" --idem "defect|<source>|<slug>"
 ```
 
-`backlog` is never claimable; a dispatcher or human releases it. Name the role whose shapes
-fit, or leave it unassigned.
+It lands in `todo` and queues like any other card; `--status backlog` is added only when the
+human asked for the follow-up to be held back. Name the role whose shapes fit, or leave it
+unassigned (the public pool).
 
 ## Say the outcome
 

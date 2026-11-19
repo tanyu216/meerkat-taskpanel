@@ -60,7 +60,7 @@ the answer, and the decision map in `escalation.md` routes it to the owner who c
   cards were filed or the description named no work. The card's reporter is the submitter,
   and one accountable role owns each card. The routing detail is `intake.md`.
 - Creating a downstream card from a required handoff. An out-of-scope defect's disposition
-  defaults to a `backlog` follow-up the finder files: bug label, `meta.fixes` = the source
+  defaults to a `todo` follow-up card the finder files: bug label, `meta.fixes` = the source
   identifier, acceptance seeded from the defect, and the card continues. The director decides
   the fix on the current card (reported, acceptance unchanged); a defect that would change
   scope, acceptance, design, security or architecture follows the decision map — the human

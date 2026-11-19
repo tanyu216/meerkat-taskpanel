@@ -68,7 +68,7 @@ that projects `plan.md`'s evidence table: the traceability matrix, commands and 
 coverage, the reviewer-owned security note and leftovers. Cite the `commit` anchor. Deliver the
 committed tree; the supervisor's acceptance pass lands it.
 
-A finding inside this card is fixed and re-delivered. A finding outside it is filed in `backlog`,
-bug-labelled, with `meta.fixes` = this card, and linked in a `kind=defect` comment; the card continues.
+A finding inside this card is fixed and re-delivered. A finding outside it is filed as its own
+`todo` card, bug-labelled, with `meta.fixes` = this card, and linked in a `kind=defect` comment; the card continues.
 When this card fixes it in passing, the fix stays here; a change of scope, acceptance, design,
 security or architecture is a question to the director.
