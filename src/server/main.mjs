@@ -2,7 +2,7 @@
 /**
  * The `taskd` executable — what the CLI spawns when no board is running.
  *
- * It is a thin wrapper over `createTaskd` that adds the four things only a real
+ * It is a thin wrapper over `createTaskd` that adds the five things only a real
  * daemon needs:
  *
  *   1. **the write lock** (R1), taken *before* the database is opened: one owner
@@ -17,7 +17,11 @@
  *      and removes it *only while it still names this process **and this data
  *      directory*** (R1), so an exiting instance can never unplug a live one;
  *   4. **the address on stdout**, so a human who started it by hand can see
- *      where it went.
+ *      where it went;
+ *   5. **the process-level crash boundary** (`foundation/crash-guard.mjs`), so
+ *      an escaped exception or rejection is one `process_crash` record plus the
+ *      same bounded cleanup (close, release the lock, remove this board's
+ *      pointer) and exit 1 — never a silent death with both files left behind.
  *
  * Started like any other module: `node src/server/main.mjs`.
  */
@@ -37,6 +41,11 @@ import {
 import { loadEnvFile } from "../foundation/env-config.mjs";
 import { createFileSink, createLogger, levelFromEnv, stderrSink } from "../foundation/log.mjs";
 import { logFilePath, repoRoot } from "../foundation/runtime-locator.mjs";
+import {
+  installEntryCrashGuard,
+  registerFatalHook,
+  registerLongLivedEntry,
+} from "../foundation/crash-guard.mjs";
 import { createTaskd } from "./index.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 
@@ -142,8 +151,13 @@ export async function main(env = process.env, options = {}) {
   // than adding a step to `createShutdown`) keeps the two entry points — the
   // signal handler and a library caller that closes the board itself — on one
   // path, so there is no way to close a board and leave its lock behind.
+  // The crash hook is armed once the board, the lock and the pointer all exist
+  // (below) and disarmed as soon as the board closes: a hook left behind would
+  // try to close an already-closed board on some later, unrelated crash.
+  let unregisterFatal = () => {};
   const boardClose = taskd.close.bind(taskd);
   taskd.close = async () => {
+    unregisterFatal();
     try {
       await boardClose();
     } finally {
@@ -208,6 +222,14 @@ export async function main(env = process.env, options = {}) {
     ...(exit === undefined ? {} : { exit }),
   });
 
+  // The process-level boundary's last words. Re-entering `shutdown` is what
+  // makes the cleanup one path: the board closes, the write lock is released by
+  // the close wrapper, and only a pointer that still names this process *and*
+  // this data directory is removed. A cleanup that throws is caught inside
+  // `shutdown` and still exits 1; a cleanup that hangs is cut off by the
+  // guard's CRASH_FATAL_TIMEOUT_MS.
+  unregisterFatal = registerFatalHook(() => shutdown("process_crash", 1));
+
   // `createTaskd` removes its one-shot `error` listener on a successful listen,
   // which left a post-listen socket error with no listener at all — the process
   // died as an uncaught event with the pointer and lock still in place. This
@@ -271,7 +293,7 @@ export function createShutdown(input) {
     // than an unexpected stderr line.
     logger = () => {},
   } = input;
-  let closing = false;
+  let inFlight = null;
   let exited = false;
   let failure = null;
 
@@ -286,36 +308,52 @@ export function createShutdown(input) {
     });
   };
 
-  return async function shutdown(signal, code = 0) {
-    // A second signal while the first is still closing must not close twice —
-    // closed twice, the pointer would be removed after a fresh board had
-    // rewritten it.
-    if (closing) return;
-    closing = true;
-    const started = Date.now();
-    logger({ event: "shutdown_signal", signal, message: `${signal} — closing` });
-    try {
-      await taskd.close();
-    } catch (err) {
-      fail(err);
-    }
-    try {
-      removeRuntimePointer(pointerOptions);
-    } catch (err) {
-      // A pointer that cannot be removed is a fossil for the next start, not a
-      // reason to skip the exit.
-      fail(err);
-    }
-    logger({ event: "shutdown_complete", duration_ms: Date.now() - started });
-    if (exited) return;
-    exited = true;
-    exit(failure === null ? code : 1);
+  return function shutdown(signal, code = 0) {
+    // One close, however many reasons arrive — a second signal while the first
+    // is still closing (closed twice, the pointer would be removed after a
+    // fresh board had rewritten it), and the crash hook, which is awaited
+    // inside its own timebox and must wait for the close already in flight
+    // rather than race a second one.
+    if (inFlight !== null) return inFlight;
+    inFlight = (async () => {
+      const started = Date.now();
+      logger({ event: "shutdown_signal", signal, message: `${signal} — closing` });
+      try {
+        await taskd.close();
+      } catch (err) {
+        fail(err);
+      }
+      try {
+        removeRuntimePointer(pointerOptions);
+      } catch (err) {
+        // A pointer that cannot be removed is a fossil for the next start, not a
+        // reason to skip the exit.
+        fail(err);
+      }
+      logger({ event: "shutdown_complete", duration_ms: Date.now() - started });
+      if (exited) return;
+      exited = true;
+      exit(failure === null ? code : 1);
+    })();
+    return inFlight;
   };
 }
 
 // Only run when executed directly — importing this module (tests, tooling) must
 // not bind a port.
 if (isEntryPoint(import.meta.url)) {
+  // The tree's single process-level boundary, installed by the entry itself.
+  // An escaped `uncaughtException`/`unhandledRejection` is one `process_crash`
+  // record at `error`, then `main`'s fatal hook (armed once the board, lock and
+  // pointer exist) closes the board, releases the lock and removes this board's
+  // pointer inside CRASH_FATAL_TIMEOUT_MS, then the process exits 1 so a
+  // supervisor restarts it. `main()` never installs it: an in-process caller
+  // (tests, tooling) keeps its own process.
+  installEntryCrashGuard("taskd");
+  // taskd is a long-lived entry; the marker is what a boundary dispatcher that
+  // installs the guard for it (the CLI's) reads to keep the guard's EPIPE
+  // swallow instead of turning a closed reader into a one-shot exit 0.
+  registerLongLivedEntry();
   main().catch((err) => {
     // The daemon never came up, so this record is the only evidence. It gets the
     // same sinks as a running daemon when the data directory can be resolved;

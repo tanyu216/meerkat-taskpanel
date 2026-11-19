@@ -30,8 +30,9 @@
  * `beforeExit` is deliberately not used: it never fires on an uncaught
  * exception and it is not an exit path.
  *
- * The module is installed only by a process entry point (see the five
- * `src/orchestrator/*.mjs` tails); importing it changes nothing.
+ * The module is installed only by a process entry point — the five
+ * `src/orchestrator/*.mjs` tails, the CLI's dispatcher and `taskd`
+ * (`src/server/main.mjs`); importing it changes nothing.
  */
 
 import { createLogger } from "./log.mjs";
@@ -54,7 +55,9 @@ const installed = new WeakSet();
 const fatalHooks = new Set();
 
 /**
- * @param {() => unknown} hook synchronous when it must delay the exit
+ * @param {() => unknown} hook run inside the crash timebox; a returned promise
+ *   is awaited, so an entry's asynchronous cleanup (a board close) still gets
+ *   the window before the exit
  * @returns {() => void} the unregister
  */
 export function registerFatalHook(hook) {
@@ -211,10 +214,10 @@ export function installCrashGuard(options = {}) {
 /**
  * Install the boundary on this process with the tree's one logger.
  *
- * The five loop entry points all want the same record in the same place
- * (stderr, where the service manager looks), so the destination is named once
- * here rather than five times; an entry that needs a file sink can call
- * {@link installCrashGuard} directly.
+ * Every terminal entry — the five loop tails, the CLI dispatcher and `taskd` —
+ * wants the same record in the same place (stderr, where the service manager
+ * looks), so the destination is named once here rather than seven times; an
+ * entry that needs a file sink can call {@link installCrashGuard} directly.
  *
  * @param {string} name the entry name carried in the `process_crash` record
  * @returns {{uninstall: () => void}}
@@ -228,12 +231,15 @@ export function installEntryCrashGuard(name) {
   return installCrashGuard({
     name,
     log,
-    onFatal: () => {
+    onFatal: async () => {
       try {
         for (const hook of [...fatalHooks]) {
           // One broken cleanup must not rob the others of their last words.
+          // Awaited: a long-lived entry's cleanup (a board close) is async, and
+          // the guard's timer — not the cleanup — is what bounds the exit. A
+          // synchronous hook still runs to completion before the next turn.
           try {
-            hook();
+            await hook();
           } catch {
             /* the crash is already the fact being reported */
           }
