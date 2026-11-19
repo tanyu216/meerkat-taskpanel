@@ -3248,9 +3248,20 @@ export async function run() {
     await page.evaluate(() => document.querySelector('[data-lang-option="zh"]')?.click());
     await page.waitForTimeout(150);
     const langAfterZh = await page.evaluate(() => document.documentElement.getAttribute("lang"));
+    // TP-0339 — the epic line is a computed over the language ref, so the same
+    // card re-words without a reload: the numbers stay, the words change.
+    const epicLineIn = () =>
+      page.evaluate(() => {
+        const card = [...document.querySelectorAll("[data-card]")].find(
+          (el) => (el.querySelector("[data-card-identifier]")?.textContent ?? "").trim() === "TD-14",
+        );
+        return (card?.querySelector("[data-epic-metrics]")?.textContent ?? "").trim();
+      });
+    const epicLineZh = await epicLineIn();
     await page.evaluate(() => document.querySelector('[data-lang-option="en"]')?.click());
     await page.waitForTimeout(150);
     const langAfterEn = await page.evaluate(() => document.documentElement.getAttribute("lang"));
+    const epicLineEn = await epicLineIn();
 
     // P1 — a card that stopped for a human opens where the question and the
     // comment box are. The composer sits above the newest-first list, and the
@@ -5701,6 +5712,9 @@ export async function run() {
       themeRun,
       langZh: langAfterZh === "zh",
       langEn: langAfterEn === "en",
+      // TP-0339 — the epic's progress line re-words with the language.
+      epicLineZh: epicLineZh === "2 个子任务 · 0 个已完成",
+      epicLineEn: epicLineEn === "2 subtasks · 0 done",
     };
 
     /* ---- R11 ①/② · R13 — the status filter, the roster press and the assignee
@@ -9439,7 +9453,9 @@ if (isEntryPoint) run().then(
       report.interactions.statusMenuFiltered &&
       report.interactions.themeCycleReturns &&
       report.interactions.langZh &&
-      report.interactions.langEn;
+      report.interactions.langEn &&
+      report.interactions.epicLineZh &&
+      report.interactions.epicLineEn;
     const ok =
       report.failures.length === 0 &&
       report.consoleErrors.length === 0 &&
