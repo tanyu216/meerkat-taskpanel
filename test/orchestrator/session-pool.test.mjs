@@ -1991,7 +1991,7 @@ describe("session pool", () => {
     await pool.stop();
   });
 
-  it("completes a successful worker turn without a separate subagent id", async (t) => {
+  it("re-reads the board after a successful worker turn without a separate subagent id", async (t) => {
     const f = fixture(t);
     const fake = fakePool();
     const checks = [];
@@ -2000,7 +2000,7 @@ describe("session pool", () => {
       kindPool: fake,
       revalidateCard: ({ card: ref }) => {
         checks.push(ref);
-        return { ok: true, status: "in_progress", error: null };
+        return { ok: true, status: "in_review", error: null };
       },
     });
     t.after(() => pool.stop());
@@ -2012,7 +2012,7 @@ describe("session pool", () => {
     assert.equal(row.status, "done");
     assert.equal(row.lastError, null);
     assert.equal(row.attempts, 0);
-    assert.deepEqual(checks, [], "a worker turn is its own completion signal");
+    assert.deepEqual(checks, ["T-1"], "the turn's exit code is not the board's proof");
     await pool.stop();
   });
 
@@ -2317,6 +2317,73 @@ describe("session pool", () => {
     assert.equal(row.status, "pending", "the handoff stays open for another turn");
     assert.equal(row.attempts, 1);
     assert.match(row.lastError, /without delivering a verdict/);
+    await pool.stop();
+  });
+
+  it("requeues a worker turn that ended without delivering or asking", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool();
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      // The worker spoke, but the card is still in_progress and no question is
+      // open: the turn did not do its job.
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+      readOpenQuestion: () => ({ ok: true, open: false, error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "pending", "the handoff stays open for another turn");
+    assert.equal(row.attempts, 1);
+    assert.match(row.lastError, /without delivering or asking/);
+    await pool.stop();
+  });
+
+  it("keeps a worker handoff closed when the turn asked a question and held", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool();
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+      // `issue wait` leaves the card in_progress on purpose; the question lane
+      // owns it until the answer lands.
+      readOpenQuestion: () => ({ ok: true, open: true, error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "done", "the held handoff is complete, not re-dispatched");
+    assert.equal(row.attempts, 0, "a held question spends no delivery attempt");
+    await pool.stop();
+  });
+
+  it("does not requeue a worker turn when the question state is unreadable", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool();
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+      // Silence is not proof of a missing delivery: an unreadable question read
+      // is fail-soft, exactly like an unreadable card.
+      readOpenQuestion: () => ({ ok: false, open: null, error: "board down" }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "done", "the row is closed without a blind re-dispatch");
+    assert.equal(row.attempts, 0);
     await pool.stop();
   });
 

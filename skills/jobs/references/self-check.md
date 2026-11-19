@@ -113,6 +113,9 @@ When `.meerkat/<id>/prd.md` exists, check it and `design/prds/<content-slug>.md`
    re-run), and `nothing was merged, rebased or pushed` from this card.
 6. The director creates downstream cards; the handoff proposes their shape. One card delivers
    once unless the flow is split.
+7. A known red is fixed **inside this turn**: the card's acceptance items are run before the
+   delivery call, and a red one continues the turn (edit, run, fix, re-run) rather than being
+   delivered with a blocker note. The turn timeout is the outer loop's bound, not a delivery.
 
 ## Standalone mode
 

@@ -295,7 +295,7 @@ lock boundary: the acceptance snapshot is append-only and
 frozen in `in_review`/terminal; a rework re-opens it, which is how a rejection's must-fix
 items can be appended before the card is re-queued.
 
-An evolution (proposed, [ADR 0027](adr/0027-evolution-is-a-card-kind.md)) reuses this counter
+An evolution ([ADR 0027](adr/0027-evolution-is-a-card-kind.md)) reuses this counter
 as its **evolution round** — one `plan → execute → evaluate → decide` pass — rather than adding
 a second counter. Its **safety** cap counts `delivery_round - 1` against `max_rounds` (default
 12, hard 64) and never resets; its **slice** counts the rounds since `meta.checkpoint_round`
@@ -586,7 +586,7 @@ Alerts split into two channels: findings an operator can act on are notified, st
 (no reviewer-lane role installed, a dispatch cap, a `human` card waiting for its person) is logged.
 The ledger de-duplicates by state, so a standing condition does not re-notify every period.
 
-## 6. Containers (`epic`, and the proposed `evolution`)
+## 6. Containers (`epic`, `evolution`)
 
 An epic is a card whose job is to aggregate other cards. It is never claimed and never
 `in_progress` by a claim; its `in_progress` is written by the board itself when its first child
@@ -620,10 +620,10 @@ The rules that make that safe:
   promoted to an epic after it was delivered will not close over children attached later.
   Start a new container instead.
 
-### The proposed second container kind
+### The second container kind
 
-[ADR 0027](adr/0027-evolution-is-a-card-kind.md) proposes `kind='evolution'` as a second
-container kind that reuses every rule above: it is never claimed, the board writes its
+[ADR 0027](adr/0027-evolution-is-a-card-kind.md) makes `kind='evolution'` a second container
+kind that reuses every rule above: it is never claimed, the board writes its
 `in_progress` when the first child starts, it rolls up when the children are terminal, it is
 reviewed and closed by its acceptance mode, and it may not close over an open child. Four
 rules differ:
@@ -643,7 +643,7 @@ rules differ:
    is `evolution_cap`/`no_progress`/`no_plan` is not re-rolled by `reconcile`.
 
 The full design — lifecycle, gate, replan and budgets — is [evolutions.md](evolutions.md).
-It is proposed, not implemented: the code lands in later cards.
+It is implemented; ADR 0027's own status stays *Proposed* until a person accepts it (E5).
 
 ## 7. Enforcement: layers and order
 
@@ -809,7 +809,7 @@ while identity stays in the marker so every claim/heartbeat/report path remains 
   review card.
 - [`../skills/meerkat/SKILL.md`](../skills/meerkat/SKILL.md) — the board rules an agent follows.
 - [acceptance.md](acceptance.md) — who closes a card, and the known limits.
-- [evolutions.md](evolutions.md) — the proposed `evolution` container: its round, gate, replan
+- [evolutions.md](evolutions.md) — the `evolution` container: its round, gate, replan
   and budget.
 - [scheduling.md](scheduling.md) — the clocks and passes that run this channel.
 - [sla.md](sla.md) — the wait-time inspector and the acceptance row.

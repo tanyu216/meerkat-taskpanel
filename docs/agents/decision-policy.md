@@ -20,5 +20,5 @@ E2 stays with the director, but for `kind=evolution`:
   evolution-specific acceptance rule.
 
 The design is [evolutions.md](../evolutions.md); the decision is
-[ADR 0027](../adr/0027-evolution-is-a-card-kind.md). Both are proposed: this carve-out binds
-once the ADR is accepted and the implementation cards land.
+[ADR 0027](../adr/0027-evolution-is-a-card-kind.md). The kind is implemented; the ADR itself
+is still Proposed, and this carve-out binds as written.

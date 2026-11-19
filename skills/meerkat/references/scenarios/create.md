@@ -4,17 +4,33 @@ This page is complete for creating a card; do not read the other scenario pages.
 
 ## When this applies
 
-You are filing a new card with `issue create`. It is not the claim/deliver cycle
-(`execute.md`), and a card that is or becomes an epic also reads `epic.md` for the split. A
-project's multi-role epic shape is its `docs/agents/epic-graphs.md`; the mechanics are
-`epic.md`.
+You are filing a new card with `issue create`, not claiming or delivering one (`execute.md`).
+A card that is or becomes an epic also reads `epic.md` for the split; a project's multi-role
+epic shape is its `docs/agents/epic-graphs.md`.
+
+## Choose the kind
+
+Four kinds exist; `review` is created only by `review_of` (ADR 0014), so a create picks one:
+
+- **task** — one deliverable one role lands alone.
+- **epic** — an aggregate of deliverables you can list now; the split is known before work
+  starts and the epic is accepted by its rollup.
+- **evolution** — a container around an **outcome** the person judges, iterated in rounds.
+  Create one only when all three answers are yes: (1) the criteria cannot be verified by one
+  delivery; (2) several `plan → execute → evaluate` rounds are expected, each a fresh
+  increment; (3) a failed evaluation replaces the increment, rather than reworking this card.
+  One **no** makes it a `task`, or an `epic` when its deliverables are listable. The aim and
+  criteria are the person's words and are frozen, and the kind is **create-only** (`issue
+  update --kind` cannot move into or out of it). Entry: the person's intake files the
+  `backlog` draft (`meerkat-director` `intake.md`), or an explicit `issue create --kind
+  evolution --aim "…" --criterion "…"`; it stays a draft, never claimed, until a person
+  freezes it.
 
 ## The create
 
 `issue create` is the whole handoff: the card lands in `todo` — the queue the loop's poll
-reads — in the same call, addressed to whoever it is assigned to. The queue is per assignee,
-not global; an unassigned card is the public pool. Only `--status backlog` keeps it out of a
-queue. The INSERT gate:
+reads — in the same call. The queue is per assignee, not global; an unassigned card is the
+public pool, and only `--status backlog` keeps a card out of a queue. The INSERT gate:
 [`../lifecycle/transitions.md#8-creating-a-card-in-a-status`](../lifecycle/transitions.md#8-creating-a-card-in-a-status).
 
 ## Resolve the acceptance mode
@@ -35,16 +51,15 @@ Resolve the working directory first (`taskctl project dir <id> --json`), then th
 otherwise the two defaults are the rule. Never invent a project default or store one on the
 project row.
 
-The board requires no classification meta at creation. A card inside a project epic graph
-carries `meta.epic_graph` and `meta.epic_stage`; the recipe is `epic.md`. A card outside a
-graph is classified by its description and frozen acceptance, and a role that cannot classify
-it asks and holds.
+The board requires no classification meta at creation: a card inside a project epic graph
+carries `meta.epic_graph` and `meta.epic_stage` (recipe: `epic.md`), and one outside a graph is
+classified by its description and frozen acceptance — a role that cannot classify it asks and
+holds.
 
 ## Route the card at creation
 
-The create *is* the routing decision, not a step after it. When a role skill fits the card's
-work shape (each role's `SKILL.md` lists its shapes), name that one accountable role in the
-same call:
+The create *is* the routing decision: when a role skill fits the card's work shape (each
+role's `SKILL.md` lists its shapes), name that one accountable role in the same call:
 
 ```bash
 taskctl issue create --project <p> --title "…" --assignee <role> --assignee-kind agent --acceptance "…"
@@ -53,9 +68,9 @@ taskctl issue create --project <p> --title "…" --assignee <role> --assignee-ki
 An unassigned card is **unowned**, not handed off: the supervisor's pool claim can take it as
 the Worker role, or the `meerkat-director` routes it. A shape no role describes goes to the
 Worker role, named explicitly. **With no role installed, do not invent a role name** — leave
-the card unassigned (the public pool) or name your own worker identity. Ambiguous between two
-shapes: split it into one card per **role** shape — a handoff boundary, not a technical layer
-— or leave the routing to the director.
+it unassigned or name your own identity. Ambiguous between two shapes: split it into one card
+per **role** shape — a handoff boundary, not a technical layer — or leave routing to the
+director.
 
 ## File it in the human's name
 
@@ -77,11 +92,10 @@ taskctl --as-human issue create --project <p> --title "…" [--assignee <role>] 
 taskctl attachment add <ref> --file <path> --name plan.md   # the plan's one name; create has no --file
 ```
 
-Anything else keeps its own name, and a non-text plan keeps its extension (`plan.pdf`). The
-worker reads the card and its brief, never this conversation, so a path said only here
-reaches nobody: attach the file and point `--description` at the attachment instead of
-retyping it. A file named without a path gets one question for the path — never go hunting
-the tree for a document nobody named.
+Anything else keeps its own name (a non-text plan keeps its extension). The worker reads the
+card, never this conversation: attach the file and point `--description` at it. A file
+named without a path gets one question for the path — never go hunting the tree for a document
+nobody named.
 
 ## File a defect follow-up
 

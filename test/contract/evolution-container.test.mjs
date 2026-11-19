@@ -246,7 +246,7 @@ describe("contract/evolution-container — the rollup answers children and crite
 
 describe("contract/evolution-container — auto-start and nested rollup", () => {
   it("starts task → evolution → epic and rolls the chain up bottom-up", async () => {
-    await board(({ commands, repos }) => {
+    await board(({ db, commands, repos }) => {
       const epic = commands.createTask({ projectId: "proj", title: "the phase", kind: "epic", actor: HUMAN });
       const evolution = createEvolution(commands, { acceptanceMode: "off" });
       commands.addRelation({ type: "parent", source: epic.id, target: evolution.id, actor: HUMAN });
@@ -255,6 +255,13 @@ describe("contract/evolution-container — auto-start and nested rollup", () => 
       commands.claim({ id: child.id, actor: AGENT });
       assert.equal(commands.getTask({ id: evolution.id }).status, "in_progress", "the evolution started");
       assert.equal(commands.getTask({ id: epic.id }).status, "in_progress", "the start propagated upward");
+      // The frozen event name predates the fourth kind; it is the container's
+      // start, so an evolution writes it too (the vocabulary has no second word).
+      const startedEvents = db
+        .prepare("SELECT event FROM task_activities WHERE task_id = ? ORDER BY id")
+        .all(evolution.id)
+        .map((row) => row.event);
+      assert.ok(startedEvents.includes("epic_auto_start"), "the container start is audited for an evolution");
 
       commands.deliver({ taskId: child.id, to: "done", report: childReport(), actor: AGENT });
       assert.equal(commands.getTask({ id: evolution.id }).status, "in_review", "the evolution rolled up");

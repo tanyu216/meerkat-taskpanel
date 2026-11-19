@@ -50,7 +50,7 @@ import {
 } from "./interrupts.mjs";
 import { createKindPool } from "./kind-session.mjs";
 import { agentPaths } from "./options.mjs";
-import { drainInFlight, readCardForRedispatch, readCheckpointOutcome, readIntakeOutcome, readQuestionOutcome, readRedispatchContext, readReplanOutcome, readRouteOutcome, readTriageOutcome, runCli, runCliAsync, settleIntakeExhausted } from "./runtime.mjs";
+import { drainInFlight, readCardForRedispatch, readCheckpointOutcome, readIntakeOutcome, readOpenQuestionForCard, readQuestionOutcome, readRedispatchContext, readReplanOutcome, readRouteOutcome, readTriageOutcome, runCli, runCliAsync, settleIntakeExhausted } from "./runtime.mjs";
 import { createBoardSession } from "./board-session.mjs";
 import { isTurnTimeoutError } from "./turn-errors.mjs";
 import {
@@ -383,6 +383,12 @@ export function createSessionPool(input = {}) {
   // A retry must re-read the board: a worker can deliver (or a human can move
   // the card) while the turn that was about to be retried is still unwinding.
   const revalidateCard = typeof input.revalidateCard === "function" ? input.revalidateCard : null;
+  // A successful worker turn has to prove it moved the card. `issue wait` is
+  // the one legitimate reason a worker leaves it `in_progress`, so the card's
+  // open question is read before a still-`in_progress` turn is called a miss.
+  // Null in tests that do not inject a board.
+  const readOpenQuestion =
+    typeof input.readOpenQuestion === "function" ? input.readOpenQuestion : null;
   // A director turn's exit code is not evidence: the card must be re-read to
   // prove it was released. Null in tests that do not inject a board.
   const questionOutcome =
@@ -2783,6 +2789,37 @@ export function createSessionPool(input = {}) {
           return dispatched;
         }
       }
+      // P7 — a worker turn's deliverable is the card's move: delivered
+      // (`in_review`), parked with a question, or handed off. Left
+      // `in_progress`, the turn is checked for the one legitimate hold —
+      // `issue wait` — before it is called a miss and requeued under the same
+      // attempt bound as any other failed handoff. An unreadable card or
+      // question read stays fail-soft: silence is not proof of a missing
+      // delivery, so the row closes exactly as it did before.
+      if (!review && revalidateCard !== null) {
+        const live = await revalidateCard({ card: row.card, row });
+        if (live?.ok === true && live.status === "in_progress") {
+          const question =
+            readOpenQuestion === null ? null : await readOpenQuestion({ card: row.card, row });
+          if (question === null || question.ok !== true) {
+            log(
+              `session: worker ${row.card} stayed in_progress and its question state is ` +
+                `${question === null ? "not injected" : "unreadable"} — handoff closed`,
+              { level: "warn" },
+            );
+          } else if (question.open === true) {
+            log(`session: worker ${row.card} asked a question and held — handoff closed`);
+          } else {
+            const error = "worker turn ended without delivering or asking";
+            await settleFailedHandoff(row, false, error);
+            entry.worker.status = "idle";
+            entry.worker.lastError = error;
+            closeBoardSession(entry, "failed");
+            persistState();
+            return dispatched;
+          }
+        }
+      }
       appendWorkerTurn(stateDir, job.key, { kind: "result", text: String(outcome.result ?? "") });
       // One terminal row per card turn. A card session is the whole unit of
       // work now: the queue's processing row held the slot, so the ledger
@@ -3760,6 +3797,7 @@ export async function runSession(opts, deps = {}) {
     now: deps.now,
     isAlive: deps.isAlive,
     revalidateCard: (input) => readCardForRedispatch(opts, input.card, log),
+    readOpenQuestion: (input) => readOpenQuestionForCard(opts, input.card, log),
     readQuestionOutcome: (input) =>
       readQuestionOutcome(opts, input.card, input.questionId, log),
     routeOutcome: (input) => readRouteOutcome(opts, input.card, log),
