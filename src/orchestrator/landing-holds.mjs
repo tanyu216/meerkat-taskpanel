@@ -284,6 +284,123 @@ export function landingHoldText(entry) {
 }
 
 /**
+ * The stable identity of what one hold comment states: its kind, code, target
+ * and paths. The retry count and timestamps are deliberately absent — the
+ * second tick of the same dirty checkout is the same fact, and the card trail
+ * must not repeat it. The entry stores the last key it announced as
+ * `notified_key`, so a changed path list is a new comment and an unchanged one
+ * is silence.
+ *
+ * @param {object} entry
+ * @returns {string}
+ */
+export function landingHoldCommentKey(entry) {
+  return JSON.stringify([
+    String(entry?.kind ?? "dirty"),
+    String(entry?.code ?? LANDING_HOLD_CODE),
+    String(entry?.project_dir ?? ""),
+    Array.isArray(entry?.dirty) ? entry.dirty.map(String) : [],
+    Array.isArray(entry?.conflicts) ? entry.conflicts.map(String) : [],
+  ]);
+}
+
+/**
+ * The `change` comment a recorded hold writes on the card.
+ *
+ * The card trail is what a person sees who never runs `taskctl console` or
+ * `taskctl doctor`: the code, every path the human has to clean, and the remedy.
+ * The dirty list is bounded by `LANDING_DIRTY_MAX` at record time, so the body
+ * says so rather than quietly omitting the paths past that bound.
+ *
+ * @param {object} entry
+ * @returns {string}
+ */
+export function landingHoldCommentBody(entry) {
+  const where = String(entry?.project_dir ?? "").trim() || "(unknown target)";
+  if (String(entry?.kind ?? "") === "unlanded") {
+    return (
+      `Landing hold (${entry?.code ?? "WORKSPACE_UNLANDED"}): this card reached its ` +
+      `terminal state, but no lane branch could be merged into \`${where}\` for round ` +
+      `${entry?.round ?? 1} — nothing landed.\n\n` +
+      "Remedy: merge the lane branch by hand, or reopen the card for a fresh lane. " +
+      "The hold stays visible in `taskctl console` and `taskctl doctor` until the lane is " +
+      "settled.\n\n" +
+      "This notice is written once per hold; later ticks stay silent."
+    );
+  }
+  const paths = Array.isArray(entry?.dirty) ? entry.dirty.map(String) : [];
+  const capped =
+    paths.length >= LANDING_DIRTY_MAX
+      ? `\n(the list is capped at ${LANDING_DIRTY_MAX} paths — run \`git status --porcelain\` ` +
+        "in the target checkout for the rest)"
+      : "";
+  const list = paths.length === 0 ? "(git named no files)" : paths.map((line) => `- ${line}`).join("\n");
+  return (
+    `Landing hold (${entry?.code ?? LANDING_HOLD_CODE}): the loop cannot land this card ` +
+    `into \`${where}\` — the target checkout is dirty. Nothing landed and nothing was ` +
+    "rolled back; the card stays in review and the loop retries every tick.\n\n" +
+    `Dirty paths (${paths.length}):\n${list}${capped}\n\n` +
+    "Remedy: commit, stash or clean those paths in the target checkout; an agent " +
+    "runtime's own files can go into `.git/info/exclude`. A clean checkout clears the hold " +
+    "by itself on the next tick.\n\n" +
+    "This notice is written once per distinct hold; later retries with the same paths stay silent."
+  );
+}
+
+/**
+ * The `note` a cleared hold writes on the card: the target is clean, the card
+ * landed, and the loop recovered without the human reading the console.
+ *
+ * @param {{identifier?: string, projectDir?: string, sha?: string}} input
+ * @returns {string}
+ */
+export function landingHoldClearedNote({ identifier, projectDir, sha } = {}) {
+  const where = String(projectDir ?? "").trim() || "(the target checkout)";
+  const landed = typeof sha === "string" && sha !== "" ? ` (landed at ${sha})` : "";
+  return (
+    `Landing hold cleared: \`${where}\` is clean again and ${identifier ?? "the card"} ` +
+    `landed${landed}. The loop resumed on its own — no action needed.`
+  );
+}
+
+/**
+ * Remember that the hold's comment was written, so the next tick with the same
+ * content stays silent. Only an entry of the same round is marked: a rework
+ * round is a new hold and must speak for itself. A missing entry (the hold
+ * cleared between the comment and this write) marks nothing.
+ *
+ * @param {string} stateDir
+ * @param {string} identifier
+ * @param {{round?: number, key?: string, now?: string}} [input]
+ * @returns {{ok: boolean, marked: boolean, error: string|null}}
+ */
+export function markLandingHoldNotified(stateDir, identifier, { round, key, now } = {}) {
+  const id = String(identifier ?? "").trim();
+  if (id === "" || typeof key !== "string" || key === "") {
+    return { ok: true, marked: false, error: null };
+  }
+  const { value, error } = readLandingHoldLedger(stateDir);
+  const entry = value.cards[id];
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    return { ok: true, marked: false, error: null };
+  }
+  if (round !== undefined && Number(entry.round ?? 1) !== Number(round)) {
+    return { ok: true, marked: false, error: null };
+  }
+  value.cards[id] = {
+    ...entry,
+    notified_key: key,
+    notified_at: typeof now === "string" && now !== "" ? now : new Date().toISOString(),
+  };
+  const written = writeLandingHoldLedger(stateDir, value);
+  return {
+    ok: written.ok === true,
+    marked: written.ok === true,
+    error: written.error ?? error ?? null,
+  };
+}
+
+/**
  * Has a terminal card's unlanded hold been settled by git?
  *
  * An `unlanded` hold is *about* a terminal card, so the terminal-card prune
