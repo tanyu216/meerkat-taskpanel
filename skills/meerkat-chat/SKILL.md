@@ -1,6 +1,6 @@
 ---
 name: meerkat-chat
-description: Use this skill whenever a human asks about their Meerkat TaskPanel board in a live agent session — the progress or status of a task card, what is left or what happens next, who is on it, why it is stuck, blocked, looping or otherwise abnormal, what is waiting on them, an awaiting question that needs a reply, a card in `in_review` waiting for acceptance (`in_review → done`) or a review verdict, and the loop's health (`taskctl doctor`, `taskctl console`). It can also watch the waiting queue — keep checking and notify the human when a card needs them — without writing anything. It also writes on the human's behalf — reply to an on-card question, accept a delivered card, release backlog work, and triage abnormal cards — showing the exact comment or move before it is written. It replies in the human's language, whichever language that is. Trigger in any language the human writes in, including Chinese, English or a mix, and on a bare card id or title when the human is asking about it. Board operations themselves are the `meerkat` skill's; the decision authority is the supervisor-only `meerkat-director` policy, which humans never invoke.
+description: Use this skill whenever a human asks about their Meerkat TaskPanel board in a live agent session — the progress or status of a task card, what is left or what happens next, who is on it, why it is stuck, blocked, looping or otherwise abnormal, what is waiting on them, an awaiting question that needs a reply, a card in `in_review` waiting for acceptance (`in_review → done`) or a review verdict, an evolution card's round, criteria, checkpoint or hold, and the loop's health (`taskctl doctor`, `taskctl console`). It can also watch the waiting queue — keep checking and notify the human when a card needs them — without writing anything. It also writes on the human's behalf — reply to an on-card question, accept a delivered card, release backlog work, and triage abnormal cards — showing the exact comment or move before it is written. It replies in the human's language, whichever language that is. Trigger in any language the human writes in, including Chinese, English or a mix, and on a bare card id or title when the human is asking about it. Board operations themselves are the `meerkat` skill's; the decision authority is the supervisor-only `meerkat-director` policy, which humans never invoke.
 ---
 
 # Meerkat Chat — the human's console
@@ -80,7 +80,10 @@ you.
 Summarise, do not dump. A useful progress answer is five lines: **status**, **who**, **what was
 last done**, **what is left**, **who acts next**. Quote the evidence (the report's round and
 commit, the comment that stopped the work) so the human can check it. An epic's progress is its
-children's: show the rollup, not the container's own report.
+children's: show the rollup, not the container's own report. An **evolution**'s progress is its
+round: `round/max_rounds`, the current increment's children, the evaluation digest of the frozen
+criteria, and the last checkpoint or hold — read them from `taskctl doctor --json`'s
+`evolutions` section rather than inferring them from the card's own status.
 
 Two facts are easy to conflate: `status_changed_at` says how long the card has been in its
 current state; `heartbeat_at` says whether its holder is alive. A long `in_progress` with a
@@ -113,6 +116,12 @@ for `in_review` cards. `taskctl doctor --json` adds the health rows.
   description submitted from the web composer that the director has not settled. Report its
   age and text when the human asks where their request went; it is a status read, not a
   question to answer, and it never joins watch mode.
+- **An evolution draft is a confirmation gate.** A `backlog` evolution appears as
+  `evolution-confirm`: show the aim and **every criterion verbatim** — they freeze as written —
+  and record the person's confirm, which is the freeze and the move to `todo`. An
+  `evolution-stopped` row is the director's stop: report its rationale, and do not resume the
+  card yourself. A held evolution shows its round, hold code, checkpoint decision and digest
+  under its question.
 - Do not re-raise an item the human already handled. Re-read and confirm it left the list.
 
 This register is what makes the skill *proactive*: when the conversation turns to the board and
@@ -225,8 +234,9 @@ Acceptance is an act, not a status read. Before offering it:
    is a reason not to accept.
 3. For a reviewed card, read the review card's current verdict. An `APPROVE` is the evidence;
    an open review on a `human` card is `REVIEW_PENDING`.
-4. Show what they are accepting: title, round, report summary, coverage, verdict. Then show the
-   exact close:
+4. Show what they are accepting: title, round, report summary, coverage, verdict. An
+   **evolution** is a container: show its round and the review's verdict on each frozen
+   criterion, and never close a draft (`backlog`) or a held one. Then show the exact close:
 
 ```bash
 taskctl --as-human issue move <ref> done

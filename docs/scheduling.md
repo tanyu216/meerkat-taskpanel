@@ -442,7 +442,7 @@ the verdict rules and the acceptance authority are in [`lifecycle.md`](lifecycle
 [`acceptance.md`](acceptance.md); the decisions are `core/domain/workflow.mjs` and
 `core/commands/workflow.mjs`.
 
-**Evolutions.** A proposed fifth part sits between reconcile and outcomes: a `todo` evolution
+**Evolutions.** A fifth part sits between reconcile and outcomes: a `todo` evolution
 with no plan for its round gets a director `replan` row, at a slice boundary a `checkpoint`
 row, at the safety cap an `evolution_cap` hold, and an executing round is left alone — one
 decision row per round, safety → checkpoint → replan. The two rows have dedicated outcome

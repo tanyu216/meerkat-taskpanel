@@ -8,8 +8,8 @@
 
 | Command | Purpose |
 |---|---|
-| `comment list <ref> [--kind <kind>] [--limit <n>]` | Newest first (the CLI asks for `order=desc`, so `--limit` takes the newest N). |
-| `comment add <ref> (--body <text> \| --file <path\|->) [--kind discuss\|decision\|confirm\|confirm_request\|change\|note\|defect\|question] [--ref <kind:id>]…` | Append. The body comes from `--body`, or from `--file` (`-` reads stdin); `--file` wins when both are given, and **neither is a usage error** (exit 2). `--kind` defaults to `note`. `--ref` is repeatable and stored as the comment's wire `refs` (plain strings; `kind:id` is the convention). A `question` + `awaiting` E2 is how an agent asks a human; **any human comment** on an `awaiting` card moves it back to `todo` in the same transaction, whatever its kind. |
+| `comment list …` | Newest first (the CLI asks for `order=desc`, so `--limit` takes the newest N). |
+| `comment add …` | Append. The body comes from `--body`, or from `--file` (`-` reads stdin); `--file` wins when both are given, and **neither is a usage error** (exit 2). `--kind` defaults to `note`. `--ref` is repeatable and stored as the comment's wire `refs` (plain strings; `kind:id` is the convention). A `question` + `awaiting` E2 is how an agent asks a human; **any human comment** on an `awaiting` card moves it back to `todo` in the same transaction, whatever its kind. |
 
 Append-only: there is no edit and no delete, by design. A `decision` / `change` comment is what
 a reviewer reads later as the explicit record; the resume itself is decided by the comment's
@@ -20,9 +20,9 @@ one record per line.
 
 | Command | Purpose |
 |---|---|
-| `relation add <ref> --type parent\|blocks\|related --target <ref> [--force]` | Add an edge. For `parent`, **the task you name is the parent**, and only an `epic` may be one. |
-| `relation remove <ref> <relation-id>` | Remove it (the id from `relation list`). |
-| `relation list <ref>` | Edges, children, ancestors, blockers. |
+| `relation add …` | Add an edge. For `parent`, **the task you name is the parent**, and only an `epic` may be one. |
+| `relation remove …` | Remove it (the id from `relation list`). |
+| `relation list …` | Edges, children, ancestors, blockers. |
 
 Guards: a task may not relate to itself (`SELF_REFERENCE`); the same `(type, source, target)`
 triple cannot repeat; a `parent` edge that would close a cycle is `RELATION_CYCLE`. `blocks`
@@ -34,10 +34,10 @@ app-layer checks.
 
 | Command | Purpose |
 |---|---|
-| `attachment add <ref> --file <path> [--name <filename>] [--content-type <type>]` | Upload a file: metadata row first, then bytes. |
-| `attachment list <ref>` | `id`, `filename`, `size`, `type`. Empty reads `no attachments`. |
-| `attachment download <attachment-id> --out <file>` | Write the stored bytes to `--out` (parent must exist). |
-| `attachment remove <attachment-id>` | Remove a file **for good**: row and bytes, one transaction. |
+| `attachment add …` | Upload a file: metadata row first, then bytes. |
+| `attachment list …` | `id`, `filename`, `size`, `type`. Empty reads `no attachments`. |
+| `attachment download …` | Write the stored bytes to `--out` (parent must exist). |
+| `attachment remove …` | Remove a file **for good**: row and bytes, one transaction. |
 
 `add` reads the file from your disk (`CLI_IO` when it cannot) and refuses one over **64 MiB**
 (`ATTACHMENT_TOO_LARGE`) before opening a socket. The content type is a closed set; a type
@@ -50,8 +50,8 @@ no stored bytes is the board's `NOT_FOUND`.
 
 | Command | Purpose |
 |---|---|
-| `report list <ref> [--round <n>]` | A card's reports (round, author, conclusion), newest last. This is how a reviewer reads the report it audits. |
-| `report template <ref> [--commit <sha>] [--path <p>]… [--command <cmd:exit>]… [--coverage <pct[@scope]>]…` | Print a report to fill in. On an **epic** the template is a rollup: it reads the card's children and emits one `ref`-carrying item per child (`done` → `not_met` until you confirm it, with the child's own anchor pre-filled as `evidence[n]`; `canceled` → `not_applicable` with a TODO note), and reports `acceptance_source: "children (rollup)"` plus `evidence_source: "children (rollup)"` when a child supplied an anchor. A `done` child with no report gets the explicit `no delivery evidence on the child card` marker. |
+| `report list …` | A card's reports (round, author, conclusion), newest last. This is how a reviewer reads the report it audits. |
+| `report template …` | Print a report to fill in. On an **epic** the template is a rollup: it reads the card's children and emits one `ref`-carrying item per child (`done` → `not_met` until you confirm it, with the child's own anchor pre-filled as `evidence[n]`; `canceled` → `not_applicable` with a TODO note), and reports `acceptance_source: "children (rollup)"` plus `evidence_source: "children (rollup)"` when a child supplied an anchor. A `done` child with no report gets the explicit `no delivery evidence on the child card` marker. |
 
 The template is built from the card's **frozen baseline** (`tasks.acceptance_json`, printed as
 `acceptance_source: "acceptance_json"`), then — for a grandfathered card whose snapshot is
@@ -71,8 +71,8 @@ is committed and `--commit <sha>` is passed.
 
 | Command | Purpose |
 |---|---|
-| `export md [<ref>] [--out <dir\|file.md>] [--project <id>] [--check] [--md] [--watch]` | Write markdown cards: every identifier into a directory, or only `<ref>` (id or identifier). `--out` defaults to the current directory. With `<ref>`, a `--out` ending in `.md` that is not an existing directory names the file itself; otherwise it is a directory and the card lands at `<dir>/<ID>.md`. `--project` cannot be combined with `<ref>` (usage error, exit 2). `--watch` registers the same detached brief watch as `export watch --detach` for one ref + one `.md` file; the hub writes the first snapshot before returning, and it cannot be combined with `--check` or `--project`. |
-| `export watch [<ref>] [--ref <ref>]… [--dir <dir>\|--out <file>] [--after <rev>] [--idle <ms>] [--ttl <ms>] [--once] [--detach] [--watch-status] [--stop] [--standalone]` | Keep a card brief fresh through the local event hub (or directly with `--standalone`). `--dir` names the `.meerkat/<identifier>/card.md` sugar; `--out` names one exact file for one ref (the path is authoritative and its parent is created). The two are mutually exclusive. Explicit refs only; there is no `.meerkat/` discovery. A registration ends at `done` or `canceled`. |
+| `export md …` | Write markdown cards: every identifier into a directory, or only `<ref>` (id or identifier). `--out` defaults to the current directory. With `<ref>`, a `--out` ending in `.md` that is not an existing directory names the file itself; otherwise it is a directory and the card lands at `<dir>/<ID>.md`. `--project` cannot be combined with `<ref>` (usage error, exit 2). `--watch` registers the same detached brief watch as `export watch --detach` for one ref + one `.md` file; the hub writes the first snapshot before returning, and it cannot be combined with `--check` or `--project`. |
+| `export watch …` | Keep a card brief fresh through the local event hub (or directly with `--standalone`). `--dir` names the `.meerkat/<identifier>/card.md` sugar; `--out` names one exact file for one ref (the path is authoritative and its parent is created). The two are mutually exclusive. Explicit refs only; there is no `.meerkat/` discovery. A registration ends at `done` or `canceled`. |
 
 `--check` writes nothing and exits **3** when a card is missing or differs; with `<ref>` it
 checks only that card. A single-file target must already have a parent directory (exit 2 in

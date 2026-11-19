@@ -26,11 +26,11 @@ board (`patrol`, `workflow`, `poll`, `tick`, `run`, `subscribe`, `pool`); the re
 | `taskctl patrol` | One SLA / heartbeat pass. Notify-only unless `--patrol-llm` is set. |
 | `taskctl workflow` | Apply the board's `issue reconcile --workflow` plan. |
 | `taskctl poll` | Scan, admit, claim and enqueue ready cards; writes the queue. |
-| `taskctl tick [--passes <list>]` | Run `patrol,workflow,poll` (or `--passes` order) in one command — the cron/unit entry. |
+| `taskctl tick …` | Run `patrol,workflow,poll` (or `--passes` order) in one command — the cron/unit entry. |
 | `taskctl console` | One read-only question / frontier cycle. `pending_acceptance[]` lists only a `human` card the board marks `acceptance_ready` — the same answer the Web drawer reads. |
 | `taskctl doctor` | One read-only inspection: supervisor verdict, scan set, patrol marker, log tail, queue/ledger depth, stale heartbeats, stale claims nothing can re-dispatch (`undispatched_claims`; only a human release frees the card), `in_review` cards waiting on a human (age only; review aging is the workflow pass's), cards carrying a current-round acceptance marker while `in_review` (`blocked_acceptance` — the board refused the close), `in_review` cards whose acceptance landing a dirty project checkout holds (`landing_blocked` — only an operator can clean it), `done` cards whose lane branch is not in the project's branch (`unlanded`), and cards going round the same loop (`looping`: rework rounds, review reopens, dispatch retries, subagent failures, landing conflicts). Writes nothing; exits 0 whenever it produced a report — read `attention` from `--json`. |
-| `taskctl loop [--take-over] [--stop] [--json]` | Report the loop's runtime verdict (`unresponsive`, `wedged`), pool tick age, boot ledger (`lastCrash`, failed-start streak, recent starts), agent platform (`--actor-kind`), role platforms and the scan set; `--take-over` starts the pool in external-control mode, `--stop` stops the pool this session started. |
-| `taskctl run [--ping-once] [--continue-once]` | The two clocks as a daemon; either `--*-once` runs one pass and exits. |
+| `taskctl loop …` | Report the loop's runtime verdict (`unresponsive`, `wedged`), pool tick age, boot ledger (`lastCrash`, failed-start streak, recent starts), agent platform (`--actor-kind`), role platforms and the scan set; `--take-over` starts the pool in external-control mode, `--stop` stops the pool this session started. |
+| `taskctl run …` | The two clocks as a daemon; either `--*-once` runs one pass and exits. |
 | `taskctl subscribe` | The event subscriber daemon; it requests an early tick. |
 | `taskctl pool` | The resident session pool daemon. |
 
@@ -76,10 +76,10 @@ no board, token or `--actor-kind`.
 
 | Command | What it does |
 |---|---|
-| `role list [--json]` | Print `data.roles[]` (`agent`, `id`, `title`, `lanes`, `installed_on`, `recorded_on`, `drift`) — the valid `--assignee` range for `issue create`/`issue assign` — plus `data.record` (the record metadata, orphans and drift). JSON is the routing projection only (`docs/roles.md`); the prose stays in `skills/<id>/role.json`. An absent or malformed file reads as no roles (warned), never partial. |
-| `role sync --file <path\|->` | **Supervisor-only.** Replace the discovered set with a discovery result (stdin `-`). Preserves the record (`recorded_on`, `record.orphans`) and moves a vanished recorded role to orphans. Identical content is a no-op; a legacy file is not rewritten while unchanged. |
-| `role record --file <path\|-> [--home <dir>] [--updated-by <name>] [--dry-run]` | Patch the record from a `{schema:"meerkat-role-record/1", roles:[{id, recorded_on}], forget:[…]}` payload. Only listed roles change; `installed_on` is recomputed from the disk scan. An unknown role is `CLI_USAGE`; `--dry-run` writes nothing. |
-| `role migrate <id> --to <kind> [--from <kind>] [--home <dir>] [--force] [--confirm-remove] [--dry-run]` | Move one role skill to another kind. With more than one carrier, `--from` is required. `--confirm-remove` deletes the source skill and its **generated** native definition after the copy; the target's native definition is the installer's job (`install.sh --target <kind>`). Updates the record; prints the follow-up. |
+| `role list …` | Print `data.roles[]` (`agent`, `id`, `title`, `lanes`, `installed_on`, `recorded_on`, `drift`) — the valid `--assignee` range for `issue create`/`issue assign` — plus `data.record` (the record metadata, orphans and drift). JSON is the routing projection only (`docs/roles.md`); the prose stays in `skills/<id>/role.json`. An absent or malformed file reads as no roles (warned), never partial. |
+| `role sync …` | **Supervisor-only.** Replace the discovered set with a discovery result (stdin `-`). Preserves the record (`recorded_on`, `record.orphans`) and moves a vanished recorded role to orphans. Identical content is a no-op; a legacy file is not rewritten while unchanged. |
+| `role record …` | Patch the record from a `{schema:"meerkat-role-record/1", roles:[{id, recorded_on}], forget:[…]}` payload. Only listed roles change; `installed_on` is recomputed from the disk scan. An unknown role is `CLI_USAGE`; `--dry-run` writes nothing. |
+| `role migrate …` | Move one role skill to another kind. With more than one carrier, `--from` is required. `--confirm-remove` deletes the source skill and its **generated** native definition after the copy; the target's native definition is the installer's job (`install.sh --target <kind>`). Updates the record; prints the follow-up. |
 
 `installed_on` is the disk discovery and the routing truth; `recorded_on` is intent. Drift
 (`missing`, `unrecorded`, `orphaned`) is reported, never obeyed.
@@ -99,11 +99,11 @@ crashed session leaves no state file to reconcile. The branch namespace is the o
 
 | Command | What it does |
 |---|---|
-| `worktree create <slug> [--project <id>] [--base <ref>] [--branch <name>]` | Create `.worktrees/<slug>` on a new branch. The base is `--base`, else the `base_ref` of the project named by `--project`, else the primary checkout's current branch. `.worktrees/` must already be ignored; a lane branch, an invalid slug, an existing path or an existing branch is refused. |
-| `worktree status [--project <id>] [--into <ref>]` | List session trees with `dirty`, `merged` (against `--into`, else the `merge_ref` of `--project`, else the current branch), `loop_owned` and `current`. |
-| `worktree leave <slug> [--keep\|--remove] [--project <id>] [--into <ref>]` | `--keep` (the default) reports. `--remove` deletes the tree and its branch only when the tree is clean **and** the branch is already an ancestor of the integration ref (same precedence as `status`); a dirty tree (`WORKTREE_DIRTY`), an unmerged branch (`WORKTREE_UNMERGED`) and a `lane/` tree (`WORKTREE_LOOP_OWNED`) are refused. There is no `--force`. |
-| `worktree sweep [--older-than <hours>] [--project <id>] [--into <ref>] [--dry-run]` | Remove every session tree that is clean, merged into the integration ref (same precedence as `status`) and old enough; skip the current tree, `lane/` trees, dirty trees and unmerged branches, and report each survivor's reason. `--dry-run` reports what would go and changes nothing. |
-| `worktree guard --runtime claude\|codex\|pi` | The **hook adapter**, not a human verb: read one tool payload on stdin and print that runtime's decision shape — `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",…}}` for Claude/Codex, `{"block":true,"reason":…}` for pi. A project opts in by carrying `docs/agents/worktrees.md`; a linked worktree and exempt paths are allowed; a write to the protected primary checkout is denied with the recovery command. A Claude `EnterWorktree` with a `name` (native creation in `.claude/worktrees/`) is denied; entering an existing `path` is allowed. It fails **open** when git cannot answer. Shell matching is best-effort: a guardrail, not a sandbox. |
+| `worktree create …` | Create `.worktrees/<slug>` on a new branch. The base is `--base`, else the `base_ref` of the project named by `--project`, else the primary checkout's current branch. `.worktrees/` must already be ignored; a lane branch, an invalid slug, an existing path or an existing branch is refused. |
+| `worktree status …` | List session trees with `dirty`, `merged` (against `--into`, else the `merge_ref` of `--project`, else the current branch), `loop_owned` and `current`. |
+| `worktree leave …` | `--keep` (the default) reports. `--remove` deletes the tree and its branch only when the tree is clean **and** the branch is already an ancestor of the integration ref (same precedence as `status`); a dirty tree (`WORKTREE_DIRTY`), an unmerged branch (`WORKTREE_UNMERGED`) and a `lane/` tree (`WORKTREE_LOOP_OWNED`) are refused. There is no `--force`. |
+| `worktree sweep …` | Remove every session tree that is clean, merged into the integration ref (same precedence as `status`) and old enough; skip the current tree, `lane/` trees, dirty trees and unmerged branches, and report each survivor's reason. `--dry-run` reports what would go and changes nothing. |
+| `worktree guard …` | The **hook adapter**, not a human verb: read one tool payload on stdin and print that runtime's decision shape — `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",…}}` for Claude/Codex, `{"block":true,"reason":…}` for pi. A project opts in by carrying `docs/agents/worktrees.md`; a linked worktree and exempt paths are allowed; a write to the protected primary checkout is denied with the recovery command. A Claude `EnterWorktree` with a `name` (native creation in `.claude/worktrees/`) is denied; entering an existing `path` is allowed. It fails **open** when git cannot answer. Shell matching is best-effort: a guardrail, not a sandbox. |
 
 The root is the **primary** checkout even when the command runs from a linked worktree. A
 worktree made by the loop (`lane/…`) is never a session tree; use the loop's acceptance or
@@ -196,11 +196,11 @@ this envelope.
 | `report list` | `ref`, `reports[]` |
 | `report template` | `report`, `acceptance_source`, `evidence_source`, `ref` |
 | `export md` | `cards`, `out`, `identifiers[]`; `--check` adds `missing[]`, `differing[]`, `up_to_date` |
-| `export watch --detach` | `running`, `registration_id`, `reused`, `reason`, `cards`, `expires_at`, `dir`, `out` |
-| `export watch --watch-status` | `running`, `registration_id`, `cards`, `expires_at`, `last_refresh`, `dir`, `out` (or `running:false`, `reason:"no-hub"`, `ref`, `dir`, `out`) |
+| `export watch …` | `running`, `registration_id`, `reused`, `reason`, `cards`, `expires_at`, `dir`, `out` |
+| `export watch …` | `running`, `registration_id`, `cards`, `expires_at`, `last_refresh`, `dir`, `out` (or `running:false`, `reason:"no-hub"`, `ref`, `dir`, `out`) |
 | `token rotate` | `token_file`, `rotated`, `token` (`null` without `--show`) |
 | `sla list` / `sla get` | `generated_at`, `board_truncated`, `trails_truncated`, `config`, `alerts[]`, `warnings[]` |
-| `events hub --stop` | `stopped`, `pid`, `reason` (`no-pointer` · `not-running` · `owner-mismatch` is an error · `stopped`) |
+| `events hub …` | `stopped`, `pid`, `reason` (`no-pointer` · `not-running` · `owner-mismatch` is an error · `stopped`) |
 | `events tail` / `events follow` / `export watch` (foreground) | NDJSON lines, not this envelope |
 | every runtime command | its own streamed output, not this envelope |
 
