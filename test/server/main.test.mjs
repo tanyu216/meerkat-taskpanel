@@ -9,11 +9,12 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   boardUrl,
@@ -31,7 +32,12 @@ import {
   LABEL_TTL_DAYS_DEFAULT,
   SESSION_REAP_GRACE_MS,
   SESSION_REAP_INTERVAL_MS,
+  WRITER_LOCK_FILENAME,
 } from "../../src/foundation/constants.mjs";
+import { logFilePath } from "../../src/foundation/runtime-locator.mjs";
+
+/** The real executable a service manager runs — the entry the boundary belongs to. */
+const MAIN_ENTRY = fileURLToPath(new URL("../../src/server/main.mjs", import.meta.url));
 
 const tempDirs = [];
 after(() => {
@@ -267,6 +273,95 @@ describe("server/main — the daemon, started in-process", () => {
       await taskd.close();
     }
   });
+});
+
+/**
+ * Run the real `taskd` entry and inject one runtime failure once the board has
+ * published its pointer.
+ *
+ * The injection is a `--import` preload, not a production test hook: the child
+ * is exactly what a service manager launches (`isEntryPoint` true, the entry's
+ * own crash boundary installed), and only the seed data directory is the
+ * test's. The alternative — a fixture that calls `main()` — would test a
+ * library call, never the entry the defect is about.
+ *
+ * @param {string} failure a statement run inside a timer after the pointer lands
+ */
+function runCrashedTaskd(failure) {
+  const dir = tempDir();
+  const pointerPath = join(dir, "runtime.json");
+  const preloadPath = join(dir, "inject-crash.mjs");
+  writeFileSync(
+    preloadPath,
+    [
+      'import { existsSync } from "node:fs";',
+      "const pointer = process.env.TASKD_RUNTIME_POINTER;",
+      "const timer = setInterval(() => {",
+      "  if (pointer === undefined || !existsSync(pointer)) return;",
+      "  clearInterval(timer);",
+      // The pointer is written after `listen`; one more turn lets `main()` finish
+      // registering the boundary's cleanup before the failure lands.
+      `  setTimeout(() => { ${failure} }, 50);`,
+      "}, 10);",
+      "",
+    ].join("\n"),
+  );
+
+  const child = spawn(process.execPath, ["--import", pathToFileURL(preloadPath).href, MAIN_ENTRY], {
+    env: {
+      ...process.env,
+      TASKD_DATA_DIR: dir,
+      TASKD_RUNTIME_POINTER: pointerPath,
+      TASKD_PORT: "0",
+      TASKD_HOST: "127.0.0.1",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const exited = new Promise((resolve) => {
+    child.on("exit", (code, signal) => resolve({ code, signal }));
+  });
+  return { dir, pointerPath, exited, stderr: () => stderr };
+}
+
+describe("server/main — the process-level crash boundary", () => {
+  const cases = [
+    ["an uncaught exception", 'throw new Error("injected crash")', "uncaughtException"],
+    ["an unhandled rejection", 'Promise.reject(new Error("injected rejection"))', "unhandledRejection"],
+  ];
+
+  for (const [name, failure, reason] of cases) {
+    it(`${name}: one process_crash, bounded cleanup, exit 1`, async () => {
+      const run = runCrashedTaskd(failure);
+      const outcome = await run.exited;
+      const stderr = run.stderr();
+
+      assert.equal(outcome.signal, null, "the boundary exits the process; no signal ended it");
+      assert.equal(outcome.code, 1, `a crash is a controlled non-zero exit:\n${stderr}`);
+
+      const records = stderr.split("\n").filter((line) => line.includes("event=process_crash"));
+      assert.equal(records.length, 1, `exactly one crash record, got:\n${stderr}`);
+      const [record] = records;
+      assert.match(record, /level=error/);
+      assert.match(record, /entry=taskd/, "the entry is named");
+      assert.match(record, new RegExp(`reason=${reason}`));
+      assert.match(record, /error="\{/, "the record carries the error object");
+      assert.match(record, /injected (crash|rejection)/);
+
+      assert.equal(existsSync(run.pointerPath), false, "this board's runtime pointer is removed");
+      assert.equal(
+        existsSync(join(run.dir, WRITER_LOCK_FILENAME)),
+        false,
+        "the write lock is released",
+      );
+      const log = readFileSync(logFilePath(run.dir), "utf8");
+      assert.match(log, /event=shutdown_complete/, "the board was closed through the shutdown path");
+      assert.doesNotMatch(log, /event=shutdown_failed/, "the bounded cleanup did not fail");
+    });
+  }
 });
 
 describe("server/index — the label GC timer (F1-C)", () => {

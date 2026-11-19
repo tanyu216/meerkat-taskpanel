@@ -276,6 +276,40 @@ describe("crash-guard — a real child process", () => {
     assert.match(stderr, /CLEANUP/, "onFatal ran before the exit");
   });
 
+  it("awaits an async entry cleanup inside the timebox", async () => {
+    const { exited, output } = runChild(`
+      import { installEntryCrashGuard, registerFatalHook } from ${JSON.stringify(GUARD_URL)};
+      registerFatalHook(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        process.stderr.write("CLEANUP DONE\\n");
+      });
+      installEntryCrashGuard("async-cleanup-entry");
+      setTimeout(() => { throw new Error("boom"); }, 10);
+    `);
+    const outcome = await exited;
+    const { stderr } = output();
+    assert.equal(outcome.signal, null);
+    assert.equal(outcome.code, 1, stderr);
+    assert.match(stderr, /event=process_crash/, "the crash is still recorded once");
+    assert.match(stderr, /CLEANUP DONE/, "an async cleanup finishes before the exit");
+  });
+
+  it("exits within the timebox when an async entry cleanup never settles", async () => {
+    const started = Date.now();
+    const { exited, output } = runChild(`
+      import { installEntryCrashGuard, registerFatalHook } from ${JSON.stringify(GUARD_URL)};
+      registerFatalHook(() => new Promise(() => {}));
+      installEntryCrashGuard("hung-cleanup-entry");
+      setTimeout(() => { throw new Error("boom"); }, 10);
+    `);
+    const outcome = await exited;
+    const elapsed = Date.now() - started;
+    assert.equal(outcome.signal, null, output().stderr);
+    assert.equal(outcome.code, 1, "the bound, not the cleanup, decides the exit");
+    assert.ok(elapsed < CRASH_FATAL_TIMEOUT_MS + 2_000, `exited after ${elapsed} ms`);
+    assert.match(output().stderr, /event=process_crash/);
+  });
+
   it("survives a stdout reader that closes early", async () => {
     const dir = tempDir();
     const done = join(dir, "done.txt");
