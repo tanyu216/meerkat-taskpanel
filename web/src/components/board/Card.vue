@@ -14,6 +14,7 @@
  */
 import { computed } from "vue";
 
+import { subtaskProgressOf } from "../../lib/card-progress.js";
 import { cardKind, evolutionProgressOf } from "../../lib/evolution.js";
 import { identifierText } from "../../lib/identifier.js";
 import { t, unit } from "../../i18n/index.js";
@@ -57,10 +58,21 @@ const awaiting = computed(() => isAwaiting(props.task));
  */
 const kind = computed(() => cardKind(props.task));
 const isEvolutionCard = computed(() => kind.value === "evolution");
-const children = computed(() =>
-  isEvolutionCard.value ? board.tasks.filter((item) => item.parent_id === props.task.id) : [],
-);
+/**
+ * The card's **direct** children in the loaded reading. Every kind is read the
+ * same way: an evolution counts its current increment from here, and any other
+ * card with children states its subtask ratio from here. The projection is
+ * lazy — only the surfaces that render it pay for it.
+ */
+const children = computed(() => board.tasks.filter((item) => item.parent_id === props.task.id));
 const progress = computed(() => evolutionProgressOf(props.task, { children: children.value }));
+/**
+ * The subtask meter. An evolution card keeps its own round/criteria line (it is
+ * a container, not a parent task), so the meter belongs to every *other* card
+ * that has children; the ratio is `done / all children` (`lib/card-progress.js`).
+ */
+const subtaskProgress = computed(() => subtaskProgressOf(children.value));
+const hasSubtaskProgress = computed(() => !isEvolutionCard.value && subtaskProgress.value.total > 0);
 /**
  * The card's progress line: the three facts the list read can prove without a
  * per-card report request — the round in force, the checkpoint cadence and the
@@ -220,6 +232,29 @@ function onMenu(event) {
       <div class="td-evo-line">
         <span class="td-evo-metrics" data-evo-metrics>{{ metrics }}</span>
       </div>
+    </div>
+
+    <!-- B07 — a card with subtasks states how far they got, in the evolution
+         drawer's own shape: a `done / total` line above the same thin meter.
+         Direct children only (a child with children draws its own meter); an
+         evolution container keeps its round/criteria line instead. -->
+    <div
+      v-if="hasSubtaskProgress"
+      class="td-progress"
+      data-card-progress
+      :data-done="subtaskProgress.done"
+      :data-total="subtaskProgress.total"
+    >
+      <span class="td-progress-text" data-card-progress-text>
+        {{ $t("card.subtasks", subtaskProgress.done, subtaskProgress.total) }}
+      </span>
+      <progress
+        class="td-progress-meter"
+        data-card-progress-meter
+        :value="subtaskProgress.done"
+        :max="subtaskProgress.total"
+        aria-hidden="true"
+      ></progress>
     </div>
 
     <div class="td-card-labels" data-card-labels>

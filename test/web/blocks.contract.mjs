@@ -1405,6 +1405,12 @@ const BLOCKS = [
       // switch) and the card lists only facts the board read can prove.
       "[data-evo-summary]",
       "[data-evo-metrics]",
+      // B07 — a card's subtask meter. It exists only on a card with direct
+      // children (and never on the evolution container, whose round line owns
+      // that slot), so it is volatile, not a resting hook.
+      "[data-card-progress]",
+      "[data-card-progress-text]",
+      "[data-card-progress-meter]",
     ],
     rules: [
       { kind: "identical-hookset", selector: "[data-card]", when: "board view" },

@@ -552,7 +552,7 @@ element with a zero maximum is a dividing error.
 |---|---|
 | Root | `article.td-card[data-card]`, `draggable="true"` on every task card (an evolution card is a container: never draggable, never claimable) |
 | Scalars | `data-kind` (`task \| epic \| evolution`; absent reads `task`, TP-0234) `data-identifier` `data-id` `data-status` `data-priority` `data-project` `data-assignee` (role handle) `data-assignee-kind` (`human\|agent`) `data-reporter` `data-labels` `data-version` `data-comments` `data-attachments` `data-relations-parent` `data-relations-blocks` `data-relations-related` `data-done` `data-canceled` |
-| Parts | `[data-card-stripe]` · `[data-card-identifier]` · `[data-card-title]` (a real `<button>`) · `[data-card-labels]` → `[data-label]` · `[data-card-priority]` · `[data-card-assignee]` (monogram avatar) · `[data-card-agent-badge]` (`data-agent-platform`) · `[data-card-agent-role]` · `[data-card-comment-count]` · `[data-card-attachment-count]` · **live session** `[data-card-live]` → `[data-card-live-dot]` + `[data-card-live-label]` (`Live`) · `[data-card-relations]` → `[data-relation-parent \| blocks \| related]` · `[data-card-menu]` · **kind** `[data-kind]` → `.td-kind-glyph` + `[data-i18n="kind.evolution"]` · **evolution progress** `[data-evo-summary]` (`data-evo-round` `data-evo-max-rounds` `data-evo-met` `data-evo-total` `data-evo-slice` `data-evo-increment`) → `[data-evo-meter]` (a `<progress>`) + `[data-evo-metrics]` |
+| Parts | `[data-card-stripe]` · `[data-card-identifier]` · `[data-card-title]` (a real `<button>`) · `[data-card-labels]` → `[data-label]` · `[data-card-priority]` · `[data-card-assignee]` (monogram avatar) · `[data-card-agent-badge]` (`data-agent-platform`) · `[data-card-agent-role]` · `[data-card-comment-count]` · `[data-card-attachment-count]` · **live session** `[data-card-live]` → `[data-card-live-dot]` + `[data-card-live-label]` (`Live`) · `[data-card-relations]` → `[data-relation-parent \| blocks \| related]` · `[data-card-menu]` · **kind** `[data-kind]` → `.td-kind-glyph` + `[data-i18n="kind.evolution"]` · **evolution progress** `[data-evo-summary]` (`data-evo-round` `data-evo-max-rounds` `data-evo-met` `data-evo-total` `data-evo-slice` `data-evo-increment`) → `[data-evo-meter]` (a `<progress>`) + `[data-evo-metrics]` · **subtask progress** `[data-card-progress]` (`data-done` `data-total`) → `[data-card-progress-text]` + `[data-card-progress-meter]` (a `<progress>`) |
 | Identity slot | human card → monogram avatar visible, badge and role empty+hidden. Agent card → avatar hidden but still carrying the monogram, `[data-card-agent-badge]` **and** `[data-card-agent-role]` visible, so every card states both the platform and the role name. |
 | States | default · `:hover` · `:focus-within` · `aria-selected="true"` · `data-dragging="true"` · `data-done="true"` · `data-canceled="true"` · live-session badge present |
 
@@ -602,6 +602,16 @@ criteria ratio (`value = met`, `max = total`) with `[data-evo-metrics]` restatin
 summary's attributes so one writer (`renderEvolutionCopy`) re-words them on a language
 switch. Progress reads only existing authority (`delivery_round`, `slice_rounds`,
 `max_rounds`, the increment's child count) — no epoch counter is invented.
+
+**B07 — a card with subtasks states its ratio.** Any card that is not the evolution
+container and has **direct** children draws `[data-card-progress]` in the evolution
+summary's slot: the `done / total` subtask line (`[data-card-progress-text]`, the
+implementation-only `card.subtasks` copy) above `[data-card-progress-meter]`, a
+`<progress>` sharing the evolution meter's declarations so the two bars cannot drift
+(`value = done`, `max = total`). The denominator is every direct child — a canceled
+subtask stays in it, so abandonment never reads as progress; a child that is a parent
+itself rolls its own meter up instead of counting twice. A card with no children draws
+nothing: the hook is volatile, never a resting element.
 
 ## B08 · List view
 
@@ -742,7 +752,9 @@ badge is absent from the document rather than hidden.
    `descendants` (card rows `{id, identifier, title, status, kind}`,
    breadth-first), rendered `[data-detail-children]` →
    `[data-detail-child]` / `-value` / `-title` / `-status` →
-   `[data-detail-child-status-label]`, epic-only. Each child is one
+   `[data-detail-child-status-label]`, **whenever `descendants` is non-empty** —
+   the group is data-driven, never kind-gated, so an evolution's current
+   increment renders here exactly like an epic's children. Each child is one
    `td-dv-item` in a `td-dv-list`, the Acceptance tab's review-card list: the
    `+` rule draws the hairline between two cards, and the row is the shared
    `td-dv-card-row` (identifier, then title, then the stage at the inline end
@@ -877,8 +889,9 @@ prototype does not carry this mechanism.
 **R14 — the relations area names its kinds.** `[data-detail-relations]` groups its
 rows by kind, each group led by that kind's own name. R14's three kinds were
 `parent` | `blocks` | `related`; **TP-0075** renders the same facts as four groups:
-`parent` (`relations.parent` — `Parent` / `父任务`), `children` (the epic's
-recursive descendants, `drawer.children` — `Children` / `子任务`), `depends`
+`parent` (`relations.parent` — `Parent` / `父任务`), `children` (the card's
+recursive descendants, whatever its kind, `drawer.children` — `Children` /
+`子任务`), `depends`
 (the card's `blocked_by` edges, `relations.depends` — `Depends on` /
 `前置依赖`) and `related` (`relations.related` — `Related` / `关联`). They are
 the same edges B07's counters carry

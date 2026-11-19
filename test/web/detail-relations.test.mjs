@@ -47,7 +47,7 @@ describe("web/detail-relations — the card's kind badge", () => {
   });
 });
 
-describe("web/detail-relations — the epic's descendants", () => {
+describe("web/detail-relations — the card's descendants", () => {
   it("keeps the server's breadth-first order and projects id, title and status", () => {
     const rows = descendantRows([
       { id: "td_15", identifier: "TD-15", title: "Child one", status: "todo", kind: "task" },
