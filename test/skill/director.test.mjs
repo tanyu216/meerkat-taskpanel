@@ -706,7 +706,7 @@ describe("board skill: the container decision", () => {
   it("leaves the board-enforced container codes to the refusal", () => {
     assert.doesNotMatch(manual, /CHILDREN_OPEN/);
     assert.doesNotMatch(manual, /ROLLUP_REQUIRED|ROLLUP_STALE/);
-    assert.match(manual, /lifecycle\/containers\.md#6-containers-epic/);
+    assert.match(manual, /lifecycle\/containers\.md#6-containers/);
   });
 
   it("names the shape limits where the card schema defines them", () => {

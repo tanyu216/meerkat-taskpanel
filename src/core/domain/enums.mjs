@@ -317,7 +317,9 @@ export const ACTIVITY_EVENTS = Object.freeze([
   // decision; this event is the audit trail for changing that decision.
   "acceptance_override",
   // The container's own start: a child entered the work and the board moved
-  // its epic `todo → in_progress` (an automated move, never a claim).
+  // the container `todo → in_progress` (an automated move, never a claim). The
+  // name is frozen for the append-only log; it covers every container kind,
+  // `epic` and `evolution` alike.
   "epic_auto_start",
   "comment_added",
   "relation_added",
