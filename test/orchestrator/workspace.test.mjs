@@ -392,9 +392,11 @@ describe("orchestrator/workspace — merge into the project branch", () => {
     assert.deepEqual(merge.argv.slice(2), ["merge", "--no-ff", "lane/TP-0001", "-m", "merge: TP-0001"]);
   });
 
-  it("refuses to merge into a dirty project checkout, naming the files", () => {
+  it("refuses a tracked change, naming every tracked path and no harmless untracked one", () => {
     const { run, calls } = recorder([
-      ["status --porcelain", OK(" M src/a.mjs\n?? notes.txt\n M .worktrees/ignored.mjs\n")],
+      ["status --porcelain", OK(" M src/a.mjs\n M .worktrees/ignored.mjs\n")],
+      ["ls-files --others", OK(".claude/settings.json\0")],
+      ["diff --name-status", OK("A\0src/b.mjs\0")],
     ]);
     const result = ws.mergeWorkspace({
       workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
@@ -404,10 +406,148 @@ describe("orchestrator/workspace — merge into the project branch", () => {
     assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
     assert.deepEqual(
       result.dirty,
-      [" M src/a.mjs", "?? notes.txt"],
-      "the human needs the paths; the loop's own .worktrees/ is not dirt",
+      [" M src/a.mjs"],
+      "the human's tracked work blocks; the untracked .claude/ file is harmless, and " +
+        "the loop's own .worktrees/ is not dirt",
     );
     assert.equal(calls.some((call) => call.argv.includes("merge")), false, "nothing was attempted");
+  });
+
+  it("names a tracked change and a colliding untracked file together", () => {
+    const { run } = recorder([
+      ["status --porcelain", OK(" M a.txt\n")],
+      ["ls-files --others", OK("b.txt\0")],
+      ["diff --name-status", OK("A\0b.txt\0")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(
+      result.dirty,
+      [" M a.txt", "?? b.txt"],
+      "the human sees every path that has to move before the landing can succeed",
+    );
+  });
+
+  it("merges past an untracked file the incoming diff does not touch", () => {
+    const { run, calls } = recorder([
+      ["ls-files --others", OK(".claude/settings.json\0")],
+      ["diff --name-status", OK("A\0src/b.mjs\0")],
+      ["merge --no-ff", OK("Merge made by the 'ort' strategy.")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.ok, true, result.message);
+    const diff = calls.find((call) => call.argv.includes("--name-status"));
+    assert.ok(diff, "the incoming diff decides the untracked question");
+    assert.equal(diff.argv.includes("HEAD...lane/TP-0001"), true, "the lane side of the merge base");
+    assert.equal(calls.some((call) => call.argv.includes("--no-ff")), true);
+  });
+
+  it("compares untracked paths verbatim, not through porcelain quoting", () => {
+    // `git status --porcelain` quotes a path with a space or a non-ASCII byte;
+    // matching that text would stall every landing until a human deleted a
+    // harmless file (TP-0295). The untracked read is NUL-separated and verbatim.
+    const { run } = recorder([
+      ["ls-files --others", OK("my notes 笔记.txt\0")],
+      ["diff --name-status", OK("A\0src/b.mjs\0")],
+      ["merge --no-ff", OK("")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.ok, true, result.message);
+  });
+
+  it("refuses an untracked file the incoming diff writes, naming it", () => {
+    const { run, calls } = recorder([
+      ["ls-files --others", OK("b.txt\0")],
+      ["diff --name-status", OK("A\0b.txt\0")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(result.dirty, ["?? b.txt"], "the conflicting path is the one the human must move");
+    assert.equal(calls.some((call) => call.argv.includes("merge")), false, "git is never asked to overwrite it");
+  });
+
+  it("refuses an untracked file standing where the incoming diff writes a directory", () => {
+    const { run } = recorder([
+      ["ls-files --others", OK("notes\0")],
+      ["diff --name-status", OK("A\0notes/added.txt\0")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(result.dirty, ["?? notes"]);
+  });
+
+  it("refuses either end of an incoming rename", () => {
+    const { run } = recorder([
+      ["ls-files --others", OK("old.txt\0")],
+      ["diff --name-status", OK("R100\0old.txt\0new.txt\0")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(result.dirty, ["?? old.txt"]);
+  });
+
+  it("lands past an untracked directory when the incoming diff writes another file", () => {
+    const { run } = recorder([
+      ["ls-files --others", OK("notes/keep.txt\0")],
+      ["diff --name-status", OK("A\0notes/added.txt\0")],
+      ["merge --no-ff", OK("")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.ok, true, result.message);
+  });
+
+  it("falls back to blocking every untracked path when the incoming diff is unreadable", () => {
+    const { run, calls } = recorder([
+      ["ls-files --others", OK("notes.txt\0")],
+      ["diff --name-status", FAIL("fatal: bad revision", 128)],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(result.dirty, ["?? notes.txt"], "an unreadable diff defers, never overwrites");
+    assert.equal(calls.some((call) => call.argv.includes("merge")), false);
+  });
+
+  it("refuses when the project checkout's status cannot be read", () => {
+    const { run } = recorder([["status --porcelain", FAIL("not a repository")]]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_UNREADABLE");
+  });
+
+  it("refuses when the untracked list cannot be read", () => {
+    const { run } = recorder([["ls-files --others", FAIL("index unreadable")]]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_UNREADABLE");
   });
 
   it("refuses to land when the project declares another integration branch", () => {
@@ -576,10 +716,12 @@ describe("orchestrator/workspace — integration landing", () => {
     assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false);
   });
 
-  it("defers at publish when the checkout holding the branch is dirty", () => {
+  it("defers at publish when the checkout holding the branch has a tracked change", () => {
     const { run, calls } = recorder([
       ...baseResponses([{ path: "/p", branch: "dev" }]),
-      ["status --porcelain", OK(" M a.txt\n?? notes.txt\n")],
+      ["status --porcelain", OK(" M a.txt\n")],
+      ["ls-files --others", OK("notes.txt\0")],
+      ["diff --name-status", OK("A\0b.txt\0")],
     ]);
     const result = ws.landWorkspace({
       workspace,
@@ -591,9 +733,74 @@ describe("orchestrator/workspace — integration landing", () => {
     assert.equal(result.ok, false);
     assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
     assert.match(result.message, /uncommitted/);
-    assert.deepEqual(result.dirty, [" M a.txt", "?? notes.txt"], "the paths reach the hold ledger");
+    assert.deepEqual(
+      result.dirty,
+      [" M a.txt"],
+      "the tracked path reaches the hold ledger; notes.txt is not in the fast-forward delta",
+    );
     assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false, "nothing is written");
     assert.equal(calls.some((call) => call.argv.includes("update-ref")), false);
+  });
+
+  it("fast-forwards past an untracked file outside the incoming delta", () => {
+    const { run, calls } = recorder([
+      ...baseResponses([{ path: "/p", branch: "dev" }]),
+      ["ls-files --others", OK(".claude/settings.json\0")],
+      ["diff --name-status", OK("A\0b.txt\0")],
+      ["merge --ff-only", OK("")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, true, result.message);
+    const diff = calls.find((call) => call.argv.includes("--name-status"));
+    assert.equal(
+      diff.argv.includes("old0000..merge111"),
+      true,
+      "the delta is the target tip against the merge commit",
+    );
+    assert.equal(calls.some((call) => call.argv.includes("--ff-only")), true);
+  });
+
+  it("defers when an untracked file lies inside the incoming delta", () => {
+    const { run, calls } = recorder([
+      ...baseResponses([{ path: "/p", branch: "dev" }]),
+      ["ls-files --others", OK("b.txt\0")],
+      ["diff --name-status", OK("A\0b.txt\0")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
+    assert.deepEqual(result.dirty, ["?? b.txt"], "the conflicting path is named");
+    assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false, "git is never asked to overwrite it");
+  });
+
+  it("defers when the incoming delta cannot be read", () => {
+    const { run, calls } = recorder([
+      ...baseResponses([{ path: "/p", branch: "dev" }]),
+      ["ls-files --others", OK("notes.txt\0")],
+      ["diff --name-status", FAIL("fatal: bad revision", 128)],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
+    assert.deepEqual(result.dirty, ["?? notes.txt"], "the same conservative fallback as checkout");
+    assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false);
   });
 
   it("reports a busy target when the checkout cannot fast-forward, and does not force the ref", () => {
@@ -1266,7 +1473,11 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(result.ok, false);
       assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
       assert.match(result.message, /uncommitted/);
-      assert.deepEqual(result.dirty, [" M a.txt", "?? notes.txt"], "the human's paths travel with the refusal");
+      assert.deepEqual(
+        result.dirty,
+        [" M a.txt"],
+        "the tracked edit blocks; notes.txt is outside the incoming delta",
+      );
       assert.equal(git(project, "rev-parse", "dev"), before, "the branch did not move");
       assert.equal(readFileSync(join(project, "notes.txt"), "utf8"), "human notes\n", "untouched");
       assert.equal(readFileSync(join(project, "a.txt"), "utf8"), "a\nhuman edit\n", "the edit survives");
@@ -1288,8 +1499,54 @@ describe("orchestrator/workspace — real git", () => {
       const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
       assert.equal(result.ok, false);
       assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
+      assert.deepEqual(result.dirty, ["?? b.txt"], "the conflicting untracked path is named");
       assert.equal(git(project, "rev-parse", "dev"), before, "the branch did not move");
       assert.equal(readFileSync(join(project, "b.txt"), "utf8"), "my own b\n", "the file is untouched");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lands past an unrelated untracked file and leaves it byte-identical", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-land-untracked-");
+    try {
+      // A space and a non-ASCII byte: `git status --porcelain` quotes this path,
+      // so matching it through status text would defer the landing for a file
+      // the incoming delta never writes. The untracked read must compare it
+      // verbatim (TP-0295).
+      const human = "my notes 笔记.txt";
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      writeFileSync(join(project, human), "human notes\n");
+      const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
+      assert.equal(result.ok, true, result.message);
+      assert.equal(readFileSync(join(project, "b.txt"), "utf8"), "b\n", "the landing came along");
+      assert.equal(
+        readFileSync(join(project, human), "utf8"),
+        "human notes\n",
+        "the untracked file is not the loop's to touch",
+      );
+      assert.ok(
+        git(project, "ls-files", "--others", "--exclude-standard", "-z").split("\0").includes(human),
+        "it is still untracked",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lands past an untracked directory when the incoming diff writes another file", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-land-untracked-dir-");
+    try {
+      const lane = makeLane(project, (dir) => {
+        execFileSync("mkdir", ["-p", join(dir, "notes")]);
+        writeFileSync(join(dir, "notes", "added.txt"), "incoming\n");
+      });
+      execFileSync("mkdir", ["-p", join(project, "notes")]);
+      writeFileSync(join(project, "notes", "keep.txt"), "mine\n");
+      const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
+      assert.equal(result.ok, true, result.message);
+      assert.equal(readFileSync(join(project, "notes", "added.txt"), "utf8"), "incoming\n");
+      assert.equal(readFileSync(join(project, "notes", "keep.txt"), "utf8"), "mine\n", "kept as it was");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
