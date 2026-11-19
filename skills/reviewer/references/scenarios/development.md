@@ -46,7 +46,7 @@ own evidence in the report — and still return one verdict.
   number, method and bound.
 - **Follow-up.** A report or leftover that names a downstream follow-up card sets
   `stage_handoff=required` and names it in the `## Handoff`; a missing marker is a `REJECT`. A
-  defect follow-up filed by its finder in `backlog` is referenced by its identifier.
+  defect follow-up filed by its finder is referenced by its identifier.
 - The plan-quality refinement applies: every acceptance item maps to code and a test, the blast
   radius is named, and the change is the smallest reliable one.
 

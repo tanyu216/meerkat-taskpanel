@@ -137,8 +137,8 @@ card and plan lifecycle.
 
 - The frozen acceptance is the contract; route a scope or acceptance change to the director, or to
   the human when there is no card.
-- The finder files a defect outside this card in `backlog`, bug-labelled, with `meta.fixes` = this
-  card, and links it in a `kind=defect` comment; the card continues. When this card fixes
+- The finder files a defect outside this card as a `todo` card, bug-labelled, with `meta.fixes` =
+  this card, and links it in a `kind=defect` comment; the card continues. When this card fixes
   it in passing, the fix stays here; a change of scope, acceptance, design, security or
   architecture is a question to the director.
 - Keep artifacts inside the project with relative `design/...` paths; a filename carries a content
