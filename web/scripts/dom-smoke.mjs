@@ -3166,6 +3166,20 @@ export async function run() {
         if (!row || !chip) return null;
         return Math.abs(row.getBoundingClientRect().right - chip.getBoundingClientRect().right);
       })(),
+      // B09 — a card with subtasks states its ratio in the Evolution section's
+      // own shape: the `done / total` line above the shared thin meter, from
+      // the card's **direct** children (TD-14 has two; its grandchild TD-17
+      // belongs to TD-15's meter, never this one).
+      progress: (() => {
+        const section = document.querySelector("[data-detail-progress]");
+        if (!section) return null;
+        const meter = section.querySelector("[data-progress-meter]");
+        return {
+          text: section.querySelector("[data-progress-text]")?.textContent.trim() ?? null,
+          value: meter?.getAttribute("value") ?? null,
+          max: meter?.getAttribute("max") ?? null,
+        };
+      })(),
     }));
     r14Check(r14Epic.identifier === "TD-14", `the epic leg opened ${JSON.stringify(r14Epic.identifier)}, expected TD-14`);
     r14Check(r14Epic.kind === "epic", `an epic's kind badge says data-kind=${JSON.stringify(r14Epic.kind)}, expected "epic"`);
@@ -3186,6 +3200,12 @@ export async function run() {
     r14Check(
       r14Epic.chipRightGap !== null && r14Epic.chipRightGap <= 0.5,
       `the Children stage chip is not pinned to the card's inline end (gap ${JSON.stringify(r14Epic.chipRightGap)}px)`,
+    );
+    r14Check(
+      r14Epic.progress?.text === "0 of 2 subtasks done" &&
+        r14Epic.progress?.value === "0" &&
+        r14Epic.progress?.max === "2",
+      `the epic's Progress section reads ${JSON.stringify(r14Epic.progress)}; expected "0 of 2 subtasks done" from its two direct children (TD-15, TD-16)`,
     );
 
     await page.keyboard.press("Escape");
@@ -5288,6 +5308,9 @@ export async function run() {
           kind: drawer?.querySelector("[data-detail-kind]")?.getAttribute("data-kind") ?? null,
         },
         assigneeShown: painted(assigneeLabel) || painted(assigneeValue),
+        // An evolution's own round/criteria block owns the slot; the generic
+        // subtask Progress section must not double it.
+        progressSection: drawer?.querySelectorAll("[data-detail-progress]").length ?? 0,
       };
     });
     evoCheck(evoDrawer.state === "open" && evoDrawer.identifier === "TD-EVO", `the drawer did not open the evolution card (${JSON.stringify(evoDrawer.state)} / ${JSON.stringify(evoDrawer.identifier)})`);
@@ -5309,6 +5332,7 @@ export async function run() {
     evoCheck(evoDrawer.history === 0, `the Evolution section renders ${evoDrawer.history} retired [data-evo-history] blocks; earlier increments now live in Relations`);
     evoCheck(evoDrawer.kindBadge.shown === true && evoDrawer.kindBadge.kind === "evolution" && evoDrawer.kindBadge.text === "Evolution", `the head badge is ${JSON.stringify(evoDrawer.kindBadge)}`);
     evoCheck(evoDrawer.assigneeShown === false, "a container's Assignee row must leave whole");
+    evoCheck(evoDrawer.progressSection === 0, "an evolution card drew the generic Progress section; its own round/criteria block owns that slot");
 
     // The increment is a card list, not only a count — and an evolution's cards
     // carry the round that planned them. The Relations Children group renders
@@ -5365,12 +5389,14 @@ export async function run() {
         kindShown: painted(drawer?.querySelector("[data-detail-kind]")),
         kindText: drawer?.querySelector("[data-detail-kind-label]")?.textContent.trim() ?? null,
         assigneeShown: painted(drawer?.querySelector("[data-detail-assignee][data-detail-assignee-row]")),
+        progressSection: drawer?.querySelectorAll("[data-detail-progress]").length ?? 0,
       };
     });
     evoCheck(taskDrawer.sectionShown === false, "an ordinary card must not paint the evolution section");
     evoCheck(taskDrawer.kindShown === true, "a task card must paint its kind badge");
     evoCheck(["Task", "任务"].includes(taskDrawer.kindText), `a task card's kind badge reads ${JSON.stringify(taskDrawer.kindText)}, expected Task`);
     evoCheck(taskDrawer.assigneeShown === true, "an ordinary card must keep its Assignee row");
+    evoCheck(taskDrawer.progressSection === 0, "a childless card drew a Progress section; the ratio needs children to state");
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
 

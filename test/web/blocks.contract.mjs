@@ -1813,6 +1813,13 @@ const BLOCKS = [
       "[data-evo-round-note]",
       "[data-evo-max]",
       "[data-evo-frozen]",
+      // B09 — a card with subtasks states its ratio in the Evolution section's
+      // shape. It exists only for a non-evolution card with direct children, so
+      // it is a `states` hook; the copy and the meter are shared with the board
+      // card and the evolution progress block.
+      "[data-detail-progress]",
+      "[data-progress-text]",
+      "[data-progress-meter]",
       // ADR 0014 — the Acceptance tab's read-only review-round rows. They exist
       // only for a card some review card audits, so they are data-driven
       // `states`, not resting `required` hooks. Each row names the review card
