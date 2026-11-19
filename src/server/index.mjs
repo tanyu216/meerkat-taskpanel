@@ -43,6 +43,8 @@ import {
   LABEL_GC_INTERVAL_MS,
   LABEL_TTL_DAYS_DEFAULT,
   LABEL_TTL_DAYS_ENV,
+  SESSION_REAP_GRACE_MS,
+  SESSION_REAP_INTERVAL_MS,
   SSE_HEARTBEAT_MS,
   SSE_POLL_MS,
   STATIC_DIR_REL,
@@ -247,6 +249,9 @@ function headerOf(req, name) {
  *   gcTtlDays?: number,      // label GC TTL in days
  *   gc?: boolean,            // false = no label GC at all
  *   containerSweep?: boolean,// false = no startup container reconcile
+ *   sessionReaper?: boolean, // false = no dead-session reaper at all
+ *   sessionReapIntervalMs?: number, // reaper period; tests shrink it
+ *   sessionReapGraceMs?: number,    // row age before a row may be judged
  *   authorize?: Function,    // override for tests; defaults to the real check
  *   allowCidrs?: string,     // §7 allow-list; overrides TASKD_ALLOW_CIDRS
  *   staticDir?: string|null, // where `web/dist` lives; null = repo default, false = off
@@ -336,6 +341,13 @@ export async function createTaskd(options = {}) {
   // fact (relations added later fire no status transition). The manual path is
   // `POST /api/v1/tasks/reconcile` (`taskctl issue reconcile`).
   const containerSweep = startContainerSweep({ board, logger, options });
+
+  // The dead-session reaper (ADR 0035): the board is the one writer that is
+  // still standing when a conversation's process is gone, so it closes those
+  // rows itself on a timer. It is armed before `listen` but does not sweep at
+  // startup — the first tick is one interval away, which is inside the recorded
+  // upper bound, and skipping it leaves the start path free of writes.
+  const sessionReaper = startSessionReaper({ board, logger, options });
 
   const token = board.token === null ? null : readToken(board.dataDir);
   const startedAt = Date.now();
@@ -670,6 +682,8 @@ export async function createTaskd(options = {}) {
     labelGc,
     /** The startup container reconcile, exposed so a test can read what it did. */
     containerSweep,
+    /** The dead-session reaper, exposed so a test can trigger a tick without waiting. */
+    sessionReaper,
     /**
      * Stop the board.
      *
@@ -684,9 +698,11 @@ export async function createTaskd(options = {}) {
      * during the close must not write to a closed board.
      */
     async close() {
-      // The probe reads the database; it must stop before the connection closes.
+      // The probe and the reaper read and write the database; both must stop
+      // before the connection closes.
       healthProbe.stop();
       labelGc.stop();
+      sessionReaper.stop();
       for (const stream of streams) stream.close("server_shutdown");
       streams.clear();
       await closeServer(server);
@@ -936,6 +952,107 @@ export function startLabelGc(input) {
     run,
     get last() {
       return state.last;
+    },
+    stop() {
+      if (state.timer !== null) {
+        clearInterval(state.timer);
+        state.timer = null;
+      }
+    },
+  };
+}
+
+/**
+ * Close `running` session rows whose process is gone, on a timer (ADR 0035).
+ *
+ * Every other session edge has a writer: the loop registers, closes and
+ * reconciles its own rows. The gap is the one where the writer is already dead
+ * — a pool killed with `SIGKILL`, a board write that failed — and the row stays
+ * `running` after its process is gone, so the card keeps showing Live. The
+ * board is still standing, so it announces the death: `reapDeadSessions` closes
+ * the row as `failed` through the ordinary command, and the existing SSE cursor
+ * carries the `session_closed` frame to every client with no client change.
+ *
+ * The judgment is the display's own (`isSessionLive`: pid + start token), so a
+ * reused pid is not live and the reaper does not spare it. A failure is
+ * **logged, never fatal** — housekeeping must not take the board down — and the
+ * next tick retries; a tick that closes nothing writes nothing.
+ *
+ * No startup sweep: the first tick is one interval away, inside the recorded
+ * upper bound (30 s grace + 15 s scan + the client's 250 ms debounce), and the
+ * start path stays write-free. `intervalMs: 0` keeps `run` available without a
+ * timer (tests), exactly like the label GC.
+ *
+ * @param {{board: object, logger?: Function, options: object}} input
+ */
+export function startSessionReaper(input) {
+  const { board, logger, options } = input;
+  const enabled = options.sessionReaper === undefined ? true : options.sessionReaper !== false;
+  const intervalMs = !enabled
+    ? 0
+    : Number.isFinite(options.sessionReapIntervalMs)
+      ? Math.max(0, options.sessionReapIntervalMs)
+      : SESSION_REAP_INTERVAL_MS;
+  const graceMs = Number.isFinite(options.sessionReapGraceMs)
+    ? Math.max(0, options.sessionReapGraceMs)
+    : SESSION_REAP_GRACE_MS;
+  const state = { last: null, timer: null };
+
+  // The schedule is a startup fact an operator can read back without inferring
+  // it from silence.
+  if (typeof logger === "function") {
+    logger({
+      event: enabled ? "session_reaper_scheduled" : "session_reaper_disabled",
+      interval_ms: intervalMs,
+      grace_ms: graceMs,
+    });
+  }
+
+  const run = () => {
+    let result;
+    try {
+      result = board.commands.reapDeadSessions({ graceMs });
+      if (result.reaped.length > 0 && typeof logger === "function") {
+        logger({
+          event: "session_reaped",
+          scanned: result.scanned,
+          reaped: result.reaped.length,
+          status: "failed",
+        });
+      }
+    } catch (err) {
+      // Never let housekeeping break the daemon; the next tick retries.
+      if (typeof logger === "function") {
+        logger({
+          event: "session_reaper_failed",
+          level: "error",
+          code: err?.code ?? null,
+          message: err?.message ?? String(err),
+        });
+      }
+      result = { scanned: 0, reaped: [], failed: true };
+    }
+    state.last = result;
+    return result;
+  };
+
+  if (enabled && intervalMs > 0) {
+    state.timer = setInterval(run, intervalMs);
+    // Unref'd like the label GC: a timer must never hold the process open.
+    if (typeof state.timer.unref === "function") state.timer.unref();
+  }
+
+  return {
+    enabled,
+    intervalMs,
+    graceMs,
+    run,
+    get last() {
+      return state.last;
+    },
+    /** Is a timer armed? (`close()` answers false afterwards.) */
+    get running() {
+      return state.timer !== null;
     },
     stop() {
       if (state.timer !== null) {

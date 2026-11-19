@@ -50,11 +50,12 @@ stdout is the data plane and its stderr is the product's error surface.
 | `task_created`, `task_claimed`, `task_moved`, `task_archived` | info | the card lifecycle backbone — one line per real transition (a re-claim by the same holder and a reopen's underlying move are not repeated) |
 | `report_written`, `task_delivered`, `task_reopened` | info | a report, a delivery (including a waived one), a terminal card back in work |
 | `label_gc_scheduled`, `label_gc_disabled` | info | the startup housekeeping policy |
-| `label_gc`, `container_sweep` | info | a sweep that changed something (an empty one is silent) |
+| `session_reaper_scheduled`, `session_reaper_disabled` | info | the dead-session reaper's startup policy (`interval_ms`, `grace_ms`) |
+| `label_gc`, `container_sweep`, `session_reaped` | info | a sweep that changed something (an empty one is silent) |
 | `command` | debug | a command succeeded |
 | `command_failed` | warn (4xx) / error (5xx or unmapped) | a command was refused or failed |
 | `schema_stale`, `writer_lock_stale`, `writer_lock_release_failed`, `label_gc_mismatch`, `reattach_timeout`, `allow_list_invalid`, `sla_config_invalid`, `log_level_invalid` | warn | recovered, deferred or suspicious, but the process carries on |
-| `request_failed`, `startup_failed`, `shutdown_failed`, `board_open_failed`, `migration_failed`, `sse_stream_failed`, `label_gc_failed`, `container_sweep_failed`, `server_error` | error | an exception boundary |
+| `request_failed`, `startup_failed`, `shutdown_failed`, `board_open_failed`, `migration_failed`, `sse_stream_failed`, `label_gc_failed`, `container_sweep_failed`, `session_reaper_failed`, `server_error` | error | an exception boundary |
 | `process_crash` | error | the process-level boundary caught an escaped exception or rejection; one record, then exit 1 |
 | `crash_loop` | error | a long-lived loop entry has failed more than three boots without completing a first tick; the `supervisor.health.json` record is written and the restart is delayed 5/15/60/300 s |
 | `pool_killed` | error | the ping clock's only enforcement: a pool past a phase deadline plus one minute — SIGTERM once per wedge, then SIGKILL on a later ping; `wedgedKillAt`/`wedgedSigkillAt` are in `pool-wedge.json` |

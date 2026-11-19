@@ -5,6 +5,7 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
@@ -14,6 +15,7 @@ import { FORBIDDEN_DICTIONARY_COMMANDS, createCommands, createContext } from "..
 import { insertDeliveryReport } from "../../../src/core/commands/delivery-report.mjs";
 import { resolveActorId } from "../../../src/core/commands/dictionary.mjs";
 import { normalizeReportCreate } from "../../../src/core/domain/report.mjs";
+import { processStartToken } from "../../../src/foundation/daemon-state.mjs";
 import { createRepositories } from "../../../src/core/storage/repositories/index.mjs";
 import {
   TS,
@@ -521,6 +523,166 @@ describe("commands/agent-sessions", () => {
       assert.equal(byIdentifier.status, "failed");
       assert.equal(byIdentifier.taskId, task.id);
     });
+  });
+
+  it("refuses a non-object meta on every registration path, with or without a pid", async () => {
+    await board(({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "meta guard", actor: AGENT });
+      for (const extra of [{ pid: process.pid }, {}]) {
+        for (const meta of ["oops", ["a", "b"], null]) {
+          assert.throws(
+            () =>
+              commands.registerSession({
+                taskId: task.id,
+                seg: "meta",
+                owner: "linus",
+                ownerKind: "claude",
+                sessionId: "s-1",
+                meta,
+                ...extra,
+              }),
+            (err) => err.code === "VALIDATION_FAILED",
+            `${JSON.stringify(meta)} with ${extra.pid === undefined ? "no pid" : "a pid"}`,
+          );
+        }
+      }
+      assert.deepEqual(commands.listSessions({ taskId: task.id }), [], "a refused write stores no row");
+    });
+  });
+});
+
+/** A pid no process owns: a child that has already exited and been reaped. */
+function deadPid() {
+  const child = spawnSync(process.execPath, ["-e", ""], { encoding: "utf8" });
+  assert.equal(child.status, 0);
+  assert.ok(Number.isInteger(child.pid) && child.pid > 1);
+  return child.pid;
+}
+
+describe("commands/agent-sessions — the dead-row reaper", () => {
+  const register = (commands, task, input = {}) => commands.registerSession({
+    taskId: task.id,
+    seg: "worker",
+    owner: "linus",
+    ownerKind: "claude",
+    sessionId: "s-1",
+    ...input,
+  });
+
+  it("records the process start token at registration, and only when a pid is given", async () => {
+    await board(({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "token", actor: AGENT });
+      const token = processStartToken(process.pid);
+      // A platform that cannot report a token writes null; `pidMatches` then
+      // falls back to the pid-only answer, which is the recorded degradation.
+      const withPid = register(commands, task, { pid: process.pid });
+      assert.equal(withPid.meta.pid_start, token);
+
+      const noPid = register(commands, task, { seg: "without-pid" });
+      assert.equal("pid_start" in noPid.meta, false, "no pid means no token is written");
+
+      // A re-registration that names a new (dead) pid overwrites the record;
+      // the platform reports no token for a dead process, so the row degrades
+      // to pid-only rather than keeping a token that is not this pid's.
+      const replaced = register(commands, task, { pid: deadPid() });
+      assert.equal(replaced.meta.pid_start, null);
+    });
+  });
+
+  it("reaps only a running row with a pid, past the grace, judged dead", async () => {
+    let now = TS;
+    await board(({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "reap", actor: AGENT });
+      const dead = register(commands, task, { seg: "dead", owner: "a", pid: deadPid() });
+      const live = register(commands, task, { seg: "live", owner: "b", pid: process.pid });
+      const noPid = register(commands, task, { seg: "no-pid", owner: "c" });
+
+      now = TS2;
+      const first = commands.reapDeadSessions({ graceMs: 0 });
+      assert.equal(first.scanned, 3);
+      assert.deepEqual(first.reaped.map((row) => row.id), [dead.id]);
+      assert.equal(first.reaped[0].status, "failed");
+      assert.deepEqual(
+        commands.listSessions({ taskId: task.id }).map((row) => [row.id, row.status]).sort(),
+        [[dead.id, "failed"], [live.id, "running"], [noPid.id, "running"]].sort(),
+      );
+
+      // The audit row is the ordinary close event, with `failed` as its status.
+      const closed = commands.reapDeadSessions({ graceMs: 0 });
+      assert.deepEqual(closed.reaped, [], "a second tick finds nothing");
+    }, { clock: () => now });
+  });
+
+  it("leaves a dead row inside the grace window for a later tick", async () => {
+    let now = TS;
+    await board(({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "grace", actor: AGENT });
+      const session = register(commands, task, { pid: deadPid() });
+
+      now = TS2; // one minute later
+      assert.deepEqual(commands.reapDeadSessions({ graceMs: 120_000 }).reaped, []);
+      assert.equal(commands.listSessions({ taskId: task.id })[0].status, "running");
+
+      now = "2026-10-08T00:03:00.000Z"; // past the window
+      assert.deepEqual(commands.reapDeadSessions({ graceMs: 120_000 }).reaped.map((row) => row.id), [session.id]);
+    }, { clock: () => now });
+  });
+
+  it("treats a live pid with a mismatched start token as dead (pid reuse)", async () => {
+    let now = TS;
+    await board(({ db, commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "reuse", actor: AGENT });
+      const session = register(commands, task, { pid: process.pid });
+      // The row was written for a process whose token was `1`; the pid now
+      // belongs to this (live) test process. A writer cannot produce that state
+      // through `registerSession` — it re-reads the token — so the fixture sets
+      // the recorded fact directly, which is the external reality it models.
+      db.prepare("UPDATE agent_sessions SET meta_json = ? WHERE id = ?")
+        .run(JSON.stringify({ pid_start: "1" }), session.id);
+
+      now = TS2;
+      const result = commands.reapDeadSessions({ graceMs: 0 });
+      assert.deepEqual(result.reaped.map((row) => row.id), [session.id]);
+      assert.equal(result.reaped[0].status, "failed");
+    }, { clock: () => now });
+  });
+
+  it("degrades to pid-only when the token is missing", async () => {
+    let now = TS;
+    await board(({ db, commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "tokenless", actor: AGENT });
+      const dead = register(commands, task, { seg: "dead", owner: "a", pid: deadPid() });
+      const live = register(commands, task, { seg: "live", owner: "b", pid: process.pid });
+      // A row written before tokens existed records none.
+      db.prepare("UPDATE agent_sessions SET meta_json = '{}' WHERE id = ?").run(live.id);
+      // `dead` records no token either: the pid was gone at registration.
+      assert.equal(commands.listSessions({ taskId: task.id }).find((row) => row.id === dead.id).meta.pid_start, null);
+
+      now = TS2;
+      const result = commands.reapDeadSessions({ graceMs: 0 });
+      assert.deepEqual(result.reaped.map((row) => row.id), [dead.id]);
+      assert.equal(commands.listSessions({ taskId: task.id }).find((row) => row.id === live.id).status, "running");
+    }, { clock: () => now });
+  });
+
+  it("writes one session_closed activity per reaped row and never revisits a closed one", async () => {
+    let now = TS;
+    await board(({ db, commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "once", actor: AGENT });
+      const session = register(commands, task, { pid: deadPid() });
+
+      now = TS2;
+      commands.reapDeadSessions({ graceMs: 0 });
+      commands.reapDeadSessions({ graceMs: 0 });
+
+      const rows = db
+        .prepare("SELECT * FROM task_activities WHERE event = 'session_closed'")
+        .all();
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].actor_kind, "system");
+      assert.equal(rows[0].actor_id, "Board");
+      assert.deepEqual(JSON.parse(rows[0].changes_json), { sessionId: session.id, status: "failed" });
+    }, { clock: () => now });
   });
 });
 

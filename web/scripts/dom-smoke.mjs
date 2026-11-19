@@ -99,7 +99,8 @@ function fixture(projectId, status, overrides = {}) {
     // act must say `true` (an absent field would read as not ready).
     acceptance_ready: overrides.acceptance_ready ?? false,
     // TP-0260 — the derived "a conversation is running now" (a `running`
-    // session row whose pid is alive). Every card carries the boolean; TD-5 is
+    // session row whose pid is alive and still carries the recorded start
+    // token; TP-0283). Every card carries the boolean; TD-5 is
     // the one live card, so the badge has exactly one render to assert and a
     // subtraction to prove the `false` half.
     live_session: overrides.live_session ?? false,
