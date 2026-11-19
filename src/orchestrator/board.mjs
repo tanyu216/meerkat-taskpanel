@@ -32,7 +32,11 @@ import { enqueueCard, readCards, readJsonFile } from "./queue.mjs";
 import {
   landingHoldActive,
   landingHoldApplies,
+  landingHoldClearedNote,
+  landingHoldCommentBody,
+  landingHoldCommentKey,
   clearLandingHold,
+  markLandingHoldNotified,
   recordLandingHold,
 } from "./landing-holds.mjs";
 import { newestQuestion, questionOpen } from "./questions.mjs";
@@ -822,6 +826,52 @@ export async function runWorkflowPass(opts, config, log) {
   const automation = { actorKind: SYSTEM_KIND };
   const invoke = (args) => runCli(opts, BOARD_ACTOR_ID, args, automation);
 
+  /**
+   * Put a recorded landing hold on the card trail.
+   *
+   * The ledger, console and doctor made the hold durable; the card itself did
+   * not say why it was retrying, so a person who reads only the card saw a
+   * stuck `in_review`. One `change` comment per distinct hold (the ledger's
+   * `notified_key` is the dedup) and `note` when it clears. A merge conflict is
+   * skipped here: the runner that records it already writes its own single
+   * `change` comment naming the conflicting files (`recordLandingConflict`).
+   */
+  const announceLandingHold = (stateDir, ref, entry) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return;
+    const identifier = String(ref ?? entry.identifier ?? "");
+    if (identifier === "") return;
+    if (String(entry.kind ?? "dirty") === "conflict") return;
+    const key = landingHoldCommentKey(entry);
+    if (entry.notified_key === key) return;
+    const body = landingHoldCommentBody(entry);
+    const wrote = invoke(["comment", "add", identifier, "--kind", "change", "--body", body]);
+    if (!wrote.ok) {
+      // Not marked: the next tick retries the comment. The landing retry is
+      // already happening; a missing comment is the failure this exists to fix.
+      log(
+        `workflow: could not write the landing hold comment on ${identifier} ` +
+          `(${wrote.error ?? "unknown"}) — the next tick retries it`,
+        { level: "warn" },
+      );
+      return;
+    }
+    log(
+      `workflow: landing hold (${entry.code ?? "dirty"}) written on ${identifier}'s card — ` +
+        "the retry is visible without running console or doctor",
+    );
+    const marked = markLandingHoldNotified(stateDir, identifier, {
+      round: Number(entry.round ?? 1),
+      key,
+    });
+    if (marked.marked !== true) {
+      log(
+        `workflow: the landing hold comment on ${identifier} was written but not marked ` +
+          `(${marked.error ?? "the hold changed"}) — a duplicate is possible`,
+        { level: "warn" },
+      );
+    }
+  };
+
   // One call does the board's container reconcile and returns the plan.
   const args = ["issue", "reconcile", "--workflow"];
   if (opts.dryRun) args.push("--dry-run");
@@ -1088,6 +1138,7 @@ export async function runWorkflowPass(opts, config, log) {
           projectDir: project?.ok === true ? project.dir : "",
           kind: "unlanded",
         });
+        if (hold.ok === true) announceLandingHold(stateDir, identifier, hold.entry);
         log(
           `workflow: ${identifier} is done but has no lane record for round ${round} — ` +
             (hold.ok === true
@@ -1119,6 +1170,24 @@ export async function runWorkflowPass(opts, config, log) {
             `workflow: landing hold cleared for ${action.original_ref} — ${record.project_dir} ` +
               "is clean again",
           );
+          // The clear is only reported when an entry existed, so a repeated
+          // successful landing writes nothing. The entry is gone before the
+          // write: a lost note is quieter than a duplicated one.
+          const note = landingHoldClearedNote({
+            identifier: action.original_ref,
+            projectDir: record.project_dir,
+            sha: typeof merged.sha === "string" ? merged.sha : "",
+          });
+          const wrote = invoke([
+            "comment", "add", String(action.original_ref), "--kind", "note", "--body", note,
+          ]);
+          if (!wrote.ok) {
+            log(
+              `workflow: landing hold cleared for ${action.original_ref}, but the card note ` +
+                `could not be written (${wrote.error ?? "unknown"})`,
+              { level: "warn" },
+            );
+          }
         }
         return { ok: true, sha: merged.sha };
       }
@@ -1159,6 +1228,9 @@ export async function runWorkflowPass(opts, config, log) {
           { level: "warn" },
         );
       }
+      // The hold is on the card, not only in the ledger: one comment per
+      // distinct hold (the conflict kind is announced by the runner instead).
+      if (hold !== null && hold.ok === true) announceLandingHold(stateDir, identifier, hold.entry);
       const dirtyDetail =
         hold?.entry === undefined || hold?.entry === null || hold.entry.dirty.length === 0
           ? ""

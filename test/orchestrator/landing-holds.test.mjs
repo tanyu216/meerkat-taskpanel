@@ -15,14 +15,19 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import {
+  LANDING_DIRTY_MAX,
   LANDING_HOLD_RETENTION_MS,
   LANDING_HOLD_THRESHOLD,
   activeLandingHolds,
   clearLandingHold,
   landingHoldActive,
   landingHoldApplies,
+  landingHoldClearedNote,
+  landingHoldCommentBody,
+  landingHoldCommentKey,
   landingHoldPath,
   landingHoldText,
+  markLandingHoldNotified,
   pruneLandingHolds,
   readLandingHoldLedger,
   recordLandingHold,
@@ -468,6 +473,125 @@ describe("landing-holds — is the terminal card's lane settled?", () => {
         run,
       }),
       true,
+    );
+  });
+});
+
+describe("landing-holds — the card trail comment", () => {
+  it("keys a hold by what it says, not by how often it retried", () => {
+    const dir = tempDir();
+    const first = record(dir, { now: at(0) }).entry;
+    const retry = record(dir, { now: at(60) }).entry;
+    assert.equal(retry.count, 2);
+    assert.equal(
+      landingHoldCommentKey(first),
+      landingHoldCommentKey(retry),
+      "the same paths are the same comment, however many ticks recorded them",
+    );
+
+    const moved = record(dir, { now: at(120), dirty: [" M src/b.mjs"] }).entry;
+    assert.notEqual(landingHoldCommentKey(first), landingHoldCommentKey(moved));
+    assert.notEqual(
+      landingHoldCommentKey(first),
+      landingHoldCommentKey({ ...first, code: "WORKSPACE_TARGET_BUSY" }),
+      "the strategy's refusal code is part of what the comment says",
+    );
+    assert.notEqual(
+      landingHoldCommentKey(first),
+      landingHoldCommentKey({ ...first, project_dir: "/elsewhere" }),
+    );
+    const conflicted = record(dir, {
+      code: "WORKSPACE_MERGE_CONFLICT",
+      kind: "conflict",
+      dirty: [],
+      conflicts: ["docs/tech-spec.md"],
+      now: at(180),
+    }).entry;
+    assert.notEqual(
+      landingHoldCommentKey(conflicted),
+      landingHoldCommentKey({ ...conflicted, conflicts: ["docs/tech-spec.md", "src/a.mjs"] }),
+      "a changed conflict list is new information",
+    );
+  });
+
+  it("writes the code, every dirty path and the remedy into one comment body", () => {
+    const dir = tempDir();
+    const entry = record(dir).entry;
+    const body = landingHoldCommentBody(entry);
+    assert.match(body, /WORKSPACE_TARGET_DIRTY/);
+    assert.match(body, /\/p/);
+    assert.match(body, / M src\/a\.mjs/, "the porcelain status column is kept");
+    assert.match(body, /\?\? notes\.txt/);
+    assert.match(body, /Remedy:/);
+    assert.match(body, /\.git\/info\/exclude/);
+    assert.match(body, /next tick/);
+    assert.match(body, /written once per distinct hold/i);
+  });
+
+  it("says the dirty list is capped instead of silently dropping paths", () => {
+    const dir = tempDir();
+    const many = Array.from({ length: LANDING_DIRTY_MAX }, (_, index) => `?? file-${index}.txt`);
+    const entry = record(dir, { dirty: many }).entry;
+    assert.equal(entry.dirty.length, LANDING_DIRTY_MAX);
+    const body = landingHoldCommentBody(entry);
+    assert.match(body, /file-0\.txt/);
+    assert.match(body, new RegExp(`capped at ${LANDING_DIRTY_MAX}`));
+  });
+
+  it("names the unlanded remedy for a card done with no merge", () => {
+    const dir = tempDir();
+    const entry = record(dir, {
+      code: "WORKSPACE_UNLANDED",
+      kind: "unlanded",
+      dirty: [],
+      conflicts: [],
+      projectDir: "/repo",
+    }).entry;
+    const body = landingHoldCommentBody(entry);
+    assert.match(body, /WORKSPACE_UNLANDED/);
+    assert.match(body, /\/repo/);
+    assert.match(body, /reopen the card/);
+  });
+
+  it("notes a cleared hold once, with the target that is clean again", () => {
+    const note = landingHoldClearedNote({
+      identifier: "T-1",
+      projectDir: "/p",
+      sha: "abc123",
+    });
+    assert.match(note, /hold cleared/i);
+    assert.match(note, /\/p/);
+    assert.match(note, /abc123/);
+    assert.match(note, /no action needed/i);
+  });
+
+  it("remembers the notified key on the same round and forgets it on a new one", () => {
+    const dir = tempDir();
+    const entry = record(dir).entry;
+    const key = landingHoldCommentKey(entry);
+    assert.deepEqual(
+      markLandingHoldNotified(dir, "T-1", { round: 1, key, now: at(5) }),
+      { ok: true, marked: true, error: null },
+    );
+    assert.equal(readLandingHoldLedger(dir).value.cards["T-1"].notified_key, key);
+
+    // A later tick records the same content; the mark survives the re-record.
+    const retry = record(dir, { now: at(60) }).entry;
+    assert.equal(retry.notified_key, key);
+    assert.equal(landingHoldCommentKey(retry), key);
+
+    // A new round is a new hold: the old mark must not silence it.
+    const next = record(dir, { round: 2, now: at(120) }).entry;
+    assert.equal(next.notified_key, undefined);
+    assert.deepEqual(
+      markLandingHoldNotified(dir, "T-1", { round: 1, key: "stale", now: at(180) }),
+      { ok: true, marked: false, error: null },
+      "a mark for a superseded round is not written",
+    );
+    assert.deepEqual(
+      markLandingHoldNotified(dir, "T-404", { round: 1, key, now: at(180) }),
+      { ok: true, marked: false, error: null },
+      "a card with no hold has nothing to mark",
     );
   });
 });
