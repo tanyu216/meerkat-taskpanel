@@ -183,14 +183,14 @@ export function evolutionProgressOf(task, context = {}) {
  *
  * @param {object} task
  * @param {object[]} tasks the loaded board reading
- * @returns {{round: number, cards: {id: string, identifier: string, title: string}[]}[]}
+ * @returns {{round: number, cards: {id: string, identifier: string, title: string, status: string}[]}[]}
  */
 export function evolutionHistoryOf(task, tasks) {
   const identifier = task?.identifier;
   const id = task?.id;
   if (typeof identifier !== "string" && typeof id !== "string") return [];
   const current = Math.max(0, Math.trunc(Number(task?.delivery_round) || 0));
-  /** @type {Map<number, {id: string, identifier: string, title: string}[]>} */
+  /** @type {Map<number, {id: string, identifier: string, title: string, status: string}[]>} */
   const byRound = new Map();
   for (const other of Array.isArray(tasks) ? tasks : []) {
     if (other === null || typeof other !== "object") continue;
@@ -204,12 +204,46 @@ export function evolutionHistoryOf(task, tasks) {
       id: String(other.id ?? ""),
       identifier: String(other.identifier ?? ""),
       title: String(other.title ?? ""),
+      status: String(other.status ?? ""),
     });
     byRound.set(round, cards);
   }
   return [...byRound.entries()]
     .sort((left, right) => left[0] - right[0])
     .map(([round, cards]) => ({ round, cards }));
+}
+
+/**
+ * The Relations area's child groups for one evolution.
+ *
+ * An evolution's children carry a dimension an epic's do not: the **round**
+ * that planned them. The current increment is the cards whose parent edge is
+ * this container (the server's `descendants`); every earlier increment was
+ * detached by its replan and is found through `meta.evolution_of` +
+ * `meta.plan_round`. Both are the same row shape — `id`, `identifier`, `title`,
+ * `status` — so the Relations list states them with one renderer.
+ *
+ * The current round leads (it is the list a reader acts on), then earlier
+ * rounds newest-first. A round with no cards is not a group: the list states
+ * what the reading can prove.
+ *
+ * @param {object} task
+ * @param {object[]} children the current increment (the server's `descendants` rows)
+ * @param {object[]} tasks the loaded board reading
+ * @returns {{round: number, cards: {id: string, identifier: string, title: string, status: string}[]}[]}
+ */
+export function evolutionChildGroupsOf(task, children, tasks) {
+  const currentRound = Math.max(0, Math.trunc(Number(task?.delivery_round) || 0));
+  const groups = [];
+  const rows = (Array.isArray(children) ? children : []).filter(
+    (row) => row !== null && typeof row === "object",
+  );
+  if (rows.length > 0) groups.push({ round: currentRound, cards: rows });
+  const history = evolutionHistoryOf(task, tasks);
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (history[index].cards.length > 0) groups.push(history[index]);
+  }
+  return groups;
 }
 
 /**

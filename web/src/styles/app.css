@@ -540,20 +540,6 @@ svg[data-token-icon][hidden] { display: none; }
   border-color: var(--brand-border-strong);
   border-style: dashed;
 }
-.td-evo-history {
-  margin-top: 12px;
-}
-.td-evo-history-summary {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--brand-text-2);
-  cursor: pointer;
-}
-.td-evo-history[open] .td-evo-history-summary {
-  margin-bottom: 6px;
-}
 .td-evo-lead {
   margin: 8px 0 0;
   font-size: 12px;
@@ -2380,6 +2366,22 @@ button.td-prop-value:hover {
   min-width: 0;
 }
 .td-rel-group-title {
+  font-size: var(--text-12);
+  color: var(--brand-text-3);
+}
+/* An evolution's Children group carries the round that planned each subtask.
+   The label speaks in the group title's own voice, one step quieter, so a round
+   reads as a subdivision of Children rather than a second group. A non-evolution
+   card has one unlabelled round and nothing changes for it. */
+.td-rel-round {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.td-rel-round + .td-rel-round {
+  margin-top: var(--space-2);
+}
+.td-rel-round-label {
   font-size: var(--text-12);
   color: var(--brand-text-3);
 }

@@ -72,7 +72,7 @@
 |---|---|
 | 头徽章 | `[data-detail-kind]`（`data-kind` 与卡一致；`task` 时 `hidden`）→ `[data-detail-kind-label]` |
 | 节 | `[data-detail-evolution]` 位于 Properties 之后、Description 之前；无 slot 时整节 `hidden` |
-| 内容 | Aim · Progress（`[data-evo-criteria-met]` / `[data-evo-round]` / `[data-evo-meter]` / `[data-evo-slice]` / `[data-evo-increment]`）· 判据台账 `[data-evo-criterion]`（`data-evo-status="met\|partial\|not_met\|pending"` + 评估词 + `[data-evo-round-note]`）· Budget `[data-evo-max]` / `[data-evo-frozen]` · 历史 `<details class="td-evo-history">` → `[data-evo-history]` + `[data-relation-link]` |
+| 内容 | Aim · Progress（`[data-evo-criteria-met]` / `[data-evo-round]` / `[data-evo-meter]` / `[data-evo-slice]` / `[data-evo-increment]`）· 判据台账 `[data-evo-criterion]`（`data-evo-status="met\|partial\|not_met\|pending"` + 评估词 + `[data-evo-round-note]`）· Budget `[data-evo-max]` / `[data-evo-frozen]`。**历史增量不在本节**：作为子任务卡迁入 Relations 的 Children 分组，按轮次分组（`[data-detail-child-round]`，本轮在前、旧轮由新到旧）并沿用统一的 ID/标题/状态行；原型里的 `<details class="td-evo-history">` / `[data-evo-history]` 已退役（与原型的有意偏差，见 BLOCKS.md §B09） |
 | 容器行 | `[data-detail-assignee-row]` 同时落在 label 与 value 上，二者一起离开 |
 | slot | `template[data-detail-for="TD-135"]` 内 `[data-slot="evolution"]`，由 `openDetail` 拷入 |
 

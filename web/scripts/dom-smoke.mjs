@@ -272,7 +272,11 @@ export function fixtureApi() {
       assignee: AGENT.claude,
       acceptance: ["Wire the board end to end", "Explain the empty state"],
     }),
-    fixture("p1", "todo", { identifier: "TD-4", title: "Polish the empty states", priority: "medium", labels: ["ui"], assignee: AGENT.codex }),
+    // TD-4 is also TD-EVO's **round 1** increment: a replan detached its parent
+    // edge, so it is found only through `meta.evolution_of` + `meta.plan_round`.
+    // The Relations tab must list it beside the current increment, with the same
+    // identifier/title/status row — never a kind- or round-specific renderer.
+    fixture("p1", "todo", { identifier: "TD-4", title: "Polish the empty states", priority: "medium", labels: ["ui"], assignee: AGENT.codex, meta: { evolution_of: "TD-EVO", plan_round: "1" } }),
     // TP-0260 — the one card with a genuinely live session (the fixture serves
     // `live_session: true`), so the Live badge has one render; the harness's
     // control endpoint closes it and the SSE leg expects the badge to leave.
@@ -286,9 +290,9 @@ export function fixtureApi() {
     // TP-0234 — the evolution container. It is a kind of its own (ADR 0027):
     // never draggable, its status follows the current increment, and its brief
     // (`aim`, frozen criteria, evaluation forms, slice/max) rides the wire's
-    // `evolution` field. TD-6 is its current increment; earlier increments are
-    // absent, so the history block is genuinely absent — the fixture states what
-    // the board read can prove rather than inventing a demo.
+    // `evolution` field. TD-6 is its current increment (round 2) and TD-4 its
+    // detached round-1 increment — the fixture states what the board read can
+    // prove rather than inventing a demo.
     fixture("p1", "in_progress", {
       identifier: "TD-EVO",
       title: "Keep the board responsive at 500 cards",
@@ -5302,28 +5306,51 @@ export async function run() {
       JSON.stringify(evoDrawer.rows.map((row) => row.note)) === JSON.stringify(["Round 2", "Round 2", null]),
       `the ledger round notes are ${JSON.stringify(evoDrawer.rows.map((row) => row.note))}`,
     );
-    evoCheck(evoDrawer.history === 0, `a card with no earlier increment renders ${evoDrawer.history} history blocks`);
+    evoCheck(evoDrawer.history === 0, `the Evolution section renders ${evoDrawer.history} retired [data-evo-history] blocks; earlier increments now live in Relations`);
     evoCheck(evoDrawer.kindBadge.shown === true && evoDrawer.kindBadge.kind === "evolution" && evoDrawer.kindBadge.text === "Evolution", `the head badge is ${JSON.stringify(evoDrawer.kindBadge)}`);
     evoCheck(evoDrawer.assigneeShown === false, "a container's Assignee row must leave whole");
 
-    // The increment is a card list, not only a count. The Relations tab must
-    // render the same Children group an epic gets: the group reads the card's
-    // `descendants`, so the card's kind never enters the decision. (Before this
-    // the group was `v-if="isEpic"`, which hid an evolution's whole increment.)
+    // The increment is a card list, not only a count — and an evolution's cards
+    // carry the round that planned them. The Relations Children group renders
+    // the current increment first, then earlier increments (found through
+    // `meta.evolution_of` + `meta.plan_round`, never the detached parent edge),
+    // every row in the one identifier/title/stage shape an epic's child uses.
     await page.click('[data-detail-tab="relations"]');
     await page.waitForTimeout(150);
     const evoChildren = await page.evaluate(() => ({
       groups: document.querySelectorAll('[data-rel-group="children"]').length,
-      rows: [...document.querySelectorAll("[data-detail-children] [data-detail-child]")].map((row) => [
-        (row.querySelector("[data-detail-child-value]")?.textContent ?? "").trim(),
-        (row.querySelector("[data-detail-child-title]")?.textContent ?? "").trim(),
-        row.querySelector("[data-detail-child-status]")?.getAttribute("data-status") ?? null,
-      ]),
+      historyHook: document.querySelectorAll("[data-evo-history]").length,
+      rounds: [...document.querySelectorAll("[data-detail-children] [data-detail-child-round]")].map((group) => ({
+        round: group.getAttribute("data-round"),
+        label: group.querySelector("[data-detail-child-round-label]")?.textContent.trim() ?? null,
+        rows: [...group.querySelectorAll("[data-detail-child]")].map((row) => [
+          (row.querySelector("[data-detail-child-value]")?.textContent ?? "").trim(),
+          (row.querySelector("[data-detail-child-title]")?.textContent ?? "").trim(),
+          row.querySelector("[data-detail-child-status]")?.getAttribute("data-status") ?? null,
+        ]),
+      })),
     }));
     evoCheck(evoChildren.groups === 1, `an evolution card with descendants rendered ${evoChildren.groups} Children groups`);
+    evoCheck(evoChildren.historyHook === 0, "the retired [data-evo-history] hook is still in the Relations reading");
     evoCheck(
-      JSON.stringify(evoChildren.rows) === JSON.stringify([["TD-6", "Profile the board scroll", "in_progress"]]),
-      `the evolution's Children rows read ${JSON.stringify(evoChildren.rows)}`,
+      JSON.stringify(evoChildren.rounds.map((group) => group.round)) === JSON.stringify(["2", "1"]),
+      `the evolution's child rounds read ${JSON.stringify(evoChildren.rounds.map((group) => group.round))}; expected the current round 2 first, then round 1`,
+    );
+    evoCheck(
+      evoChildren.rounds[0]?.label === "Round 2 · 1 card",
+      `the current round's label reads ${JSON.stringify(evoChildren.rounds[0]?.label)}; expected "Round 2 · 1 card"`,
+    );
+    evoCheck(
+      evoChildren.rounds[1]?.label === "Round 1 · 1 card",
+      `the earlier round's label reads ${JSON.stringify(evoChildren.rounds[1]?.label)}; expected "Round 1 · 1 card"`,
+    );
+    evoCheck(
+      JSON.stringify(evoChildren.rounds[0]?.rows) === JSON.stringify([["TD-6", "Profile the board scroll", "in_progress"]]),
+      `the current increment's rows read ${JSON.stringify(evoChildren.rounds[0]?.rows)}`,
+    );
+    evoCheck(
+      JSON.stringify(evoChildren.rounds[1]?.rows) === JSON.stringify([["TD-4", "Polish the empty states", "todo"]]),
+      `round 1's rows read ${JSON.stringify(evoChildren.rounds[1]?.rows)}; the detached increment must keep the same identifier/title/status row`,
     );
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
