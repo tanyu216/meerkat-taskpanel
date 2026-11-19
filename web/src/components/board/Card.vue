@@ -14,6 +14,7 @@
  */
 import { computed } from "vue";
 
+import { subtaskProgressOf } from "../../lib/card-progress.js";
 import { epicProgressOf } from "../../lib/epic.js";
 import { cardKind, evolutionProgressOf } from "../../lib/evolution.js";
 import { identifierText } from "../../lib/identifier.js";
@@ -60,10 +61,29 @@ const awaiting = computed(() => isAwaiting(props.task));
 const kind = computed(() => cardKind(props.task));
 const isEvolutionCard = computed(() => kind.value === "evolution");
 const isEpicCard = computed(() => kind.value === "epic");
-const children = computed(() =>
-  isEvolutionCard.value ? board.tasks.filter((item) => item.parent_id === props.task.id) : [],
-);
+/**
+ * The card's **direct** children in the loaded reading. Every kind is read the
+ * same way: an evolution counts its current increment from here, and any other
+ * card with children states its subtask ratio from here. The projection is
+ * lazy — only the surfaces that render it pay for it.
+ */
+const children = computed(() => board.tasks.filter((item) => item.parent_id === props.task.id));
 const progress = computed(() => evolutionProgressOf(props.task, { children: children.value }));
+/**
+ * The subtask meter. An evolution card keeps its own round/criteria line (it is
+ * a container, not a parent task), so the meter belongs to every *other* card
+ * that has children; the ratio is `done / all children` (`lib/card-progress.js`).
+ *
+ * **The epic is the other exception (TP-0339 merged from its lane).** The epic
+ * card states its own confirmed line — `N subtasks · M done` with `done` +
+ * `canceled` as the closing vocabulary — in `[data-epic-summary]`. This generic
+ * meter counts `done` only, so drawing both would put two bars with different
+ * numbers on one card. The epic keeps its line; this meter skips it.
+ */
+const subtaskProgress = computed(() => subtaskProgressOf(children.value));
+const hasSubtaskProgress = computed(
+  () => !isEvolutionCard.value && !isEpicCard.value && subtaskProgress.value.total > 0,
+);
 /**
  * The card's progress line: the three facts the list read can prove without a
  * per-card report request — the round in force, the checkpoint cadence and the
@@ -264,7 +284,8 @@ function onMenu(event) {
          prove: how many direct children it has and how many are finished
          (`done` + `canceled`, the epic's closing vocabulary). The meter is the
          finished share; `max` never reaches 0, so an empty epic reads as an
-         empty track rather than a full bar. -->
+         empty track rather than a full bar. The generic `[data-card-progress]`
+         meter below skips epics, so this line is the card's only progress bar. -->
     <div
       v-if="isEpicCard"
       class="td-card-progress"
@@ -297,6 +318,30 @@ function onMenu(event) {
       :title="reviewTarget.title || undefined"
     >
       <span class="td-card-progress-metrics" data-review-metrics>{{ reviewMetrics }}</span>
+    </div>
+
+    <!-- B07 — a card with subtasks states how far they got, in the evolution
+         drawer's own shape: a `done / total` line above the same thin meter.
+         Direct children only (a child with children draws its own meter); an
+         evolution container keeps its round/criteria line instead, and an epic
+         keeps its own confirmed TP-0339 line, so neither draws this one. -->
+    <div
+      v-if="hasSubtaskProgress"
+      class="td-progress"
+      data-card-progress
+      :data-done="subtaskProgress.done"
+      :data-total="subtaskProgress.total"
+    >
+      <span class="td-progress-text" data-card-progress-text>
+        {{ $t("card.subtasks", subtaskProgress.done, subtaskProgress.total) }}
+      </span>
+      <progress
+        class="td-progress-meter"
+        data-card-progress-meter
+        :value="subtaskProgress.done"
+        :max="subtaskProgress.total"
+        aria-hidden="true"
+      ></progress>
     </div>
 
     <div class="td-card-labels" data-card-labels>

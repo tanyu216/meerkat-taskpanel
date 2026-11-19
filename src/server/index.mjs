@@ -46,17 +46,25 @@ import {
   SESSION_REAP_GRACE_MS,
   SESSION_REAP_INTERVAL_MS,
   SSE_HEARTBEAT_MS,
+  SSE_MAX_CONCURRENT_STREAMS,
   SSE_POLL_MS,
+  SSE_STREAM_MAX_BUFFERED_BYTES,
+  SSE_STREAM_MAX_BUFFERED_FRAMES,
+  SSE_STREAM_SLOW_MS,
   STATIC_DIR_REL,
   TASK_ORDER_CAPABILITY,
+  TASKD_MAX_OPEN_FDS,
+  TASKD_MAX_RSS_BYTES,
   VERSION,
 } from "../foundation/constants.mjs";
+import { DomainError } from "../foundation/errors.mjs";
 import { withLogContext } from "../foundation/log.mjs";
 import { slaConfigToWire } from "../foundation/wire.mjs";
 import { allowListFrom, readAccessConfig } from "./access-config.mjs";
 import { authorize } from "./auth.mjs";
 import { createHealthProbe } from "./health.mjs";
 import { shape, str } from "./requests.mjs";
+import { countOpenFds, streamAdmission } from "./resource-bounds.mjs";
 import { createRouter, errorResponse, readJsonBody, sendJson } from "./router.mjs";
 import { registerAccessRoutes } from "./routes/access.mjs";
 import { registerActivityRoutes } from "./routes/activities.mjs";
@@ -257,6 +265,9 @@ function headerOf(req, name) {
  *   staticDir?: string|null, // where `web/dist` lives; null = repo default, false = off
  *   eventsPollMs?: number,   // SSE poll period (tests shrink it)
  *   eventsHeartbeatMs?: number,
+ *   eventsMaxStreams?: number, eventsMaxFds?: number, eventsMaxRssBytes?: number, // TP-0344 bounds
+ *   eventsStreamMaxFrames?: number, eventsStreamMaxBytes?: number, eventsStreamSlowMs?: number,
+ *   openFdCount?: () => number|null, rssUsage?: () => number, // the probes (tests inject)
  *   busyTimeoutMs?: number,  // override the pinned 5000ms lock wait (tests)
  *   processEnv?: NodeJS.ProcessEnv|null, // the unmerged environment (source decisions)
  *   envFile?: string|null,   // the config file path (Access panel / errors)
@@ -366,7 +377,25 @@ export async function createTaskd(options = {}) {
   const events = {
     pollMs: options.eventsPollMs ?? SSE_POLL_MS,
     heartbeatMs: options.eventsHeartbeatMs ?? SSE_HEARTBEAT_MS,
+    // TP-0344 — the declared bounds (values and reasons: `constants.mjs`,
+    // `docs/events.md` §4.4). Every probe is injectable so a test can drive each
+    // refusal over a real socket: no test can genuinely exhaust descriptors or
+    // RSS. Defaults are the constants and the live process.
+    maxStreams: options.eventsMaxStreams ?? SSE_MAX_CONCURRENT_STREAMS,
+    maxFds: options.eventsMaxFds ?? TASKD_MAX_OPEN_FDS,
+    maxRssBytes: options.eventsMaxRssBytes ?? TASKD_MAX_RSS_BYTES,
+    streamMaxFrames: options.eventsStreamMaxFrames ?? SSE_STREAM_MAX_BUFFERED_FRAMES,
+    streamMaxBytes: options.eventsStreamMaxBytes ?? SSE_STREAM_MAX_BUFFERED_BYTES,
+    streamSlowMs: options.eventsStreamSlowMs ?? SSE_STREAM_SLOW_MS,
+    openFds: options.openFdCount ?? countOpenFds,
+    rss: options.rssUsage ?? (() => process.memoryUsage().rss),
   };
+  /**
+   * One structured record per over-limit **episode**, not per refused request: a
+   * client retrying against a saturated board must not flood the log. Reset when
+   * a stream is admitted again.
+   */
+  let streamLimitEpisode = false;
   /**
    * The SSE streams that are open right now.
    *
@@ -551,6 +580,38 @@ export async function createTaskd(options = {}) {
       // nothing — no project-name registry is consulted here either.
       const rawProject = url.searchParams.get("project");
       const project = rawProject === null || rawProject.trim() === "" ? null : rawProject;
+
+      // TP-0344 — the admission bounds. A stream is one socket plus one buffer,
+      // so the concurrent-stream, descriptor and memory ceilings all gate the
+      // same moment. One record per episode; the process keeps serving.
+      const refusal = streamAdmission({
+        streams: streams.size,
+        maxStreams: events.maxStreams,
+        fds: events.openFds(),
+        maxFds: events.maxFds,
+        rss: events.rss(),
+        maxRssBytes: events.maxRssBytes,
+      });
+      if (refusal !== null) {
+        if (!streamLimitEpisode && typeof logger === "function") {
+          logger({
+            event: "sse_stream_limited",
+            reason: refusal.reason,
+            limit: refusal.limit,
+            observed: refusal.observed,
+            streams: streams.size,
+            request_id: requestId,
+          });
+        }
+        streamLimitEpisode = true;
+        const { status, payload, headers } = errorResponse(
+          new DomainError("SSE_LIMIT_REACHED", { details: { ...refusal } }),
+        );
+        sendJson(res, status, payload, { ...headers, "retry-after": "5" });
+        return;
+      }
+      streamLimitEpisode = false;
+
       const openedAt = Date.now();
       let closeLogged = false;
       const stream = openEventStream({
@@ -560,6 +621,27 @@ export async function createTaskd(options = {}) {
         project,
         pollMs: events.pollMs,
         heartbeatMs: events.heartbeatMs,
+        maxBufferedFrames: events.streamMaxFrames,
+        maxBufferedBytes: events.streamMaxBytes,
+        slowMs: events.streamSlowMs,
+        // The per-stream bound's one record. The engine closes the slow stream
+        // itself; this is the server's only job left.
+        onLimit: (limit) => {
+          if (typeof logger !== "function") return;
+          logger({
+            event: "sse_stream_limited",
+            reason: limit.reason,
+            request_id: requestId,
+            after,
+            project,
+            frames: limit.frames,
+            bytes: limit.bytes,
+            paused_ms: limit.pausedMs,
+            max_frames: limit.maxFrames,
+            max_bytes: limit.maxBytes,
+            slow_ms: limit.slowMs,
+          });
+        },
         // Registered so `close()` can end it deliberately; forgotten by the
         // stream itself, whichever side ends it.
         onClose: () => {

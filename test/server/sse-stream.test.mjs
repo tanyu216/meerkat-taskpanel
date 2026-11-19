@@ -20,9 +20,10 @@ class FakeRes extends EventEmitter {
    * @param {{
    *   throwOn?: (text: string, n: number) => boolean,
    *   falseOn?: (text: string, n: number) => boolean,
+   *   defer?: boolean, // model an unsent buffer: `writableLength` grows until a drain resets it
    * }} [hooks]
    */
-  constructor({ throwOn = null, falseOn = null } = {}) {
+  constructor({ throwOn = null, falseOn = null, defer = false } = {}) {
     super();
     this.chunks = [];
     this.writeCount = 0;
@@ -31,6 +32,10 @@ class FakeRes extends EventEmitter {
     this.destroyed = false;
     this.throwOn = throwOn;
     this.falseOn = falseOn;
+    this.defer = defer;
+    // `ServerResponse.writableLength`: the bytes accepted but not yet flushed
+    // to the peer. A deferring fake keeps them until the test emits `drain`.
+    this.writableLength = 0;
   }
 
   writeHead() {}
@@ -39,6 +44,7 @@ class FakeRes extends EventEmitter {
     this.writeCount += 1;
     if (this.throwOn?.(text, this.writeCount)) throw new Error("peer vanished");
     this.chunks.push(text);
+    if (this.defer) this.writableLength += Buffer.byteLength(text);
     return this.falseOn?.(text, this.writeCount) ? false : true;
   }
 
@@ -261,6 +267,94 @@ describe("server/sse-stream — the engine's failure paths", () => {
     await settle(3);
     assert.equal(res.ended, true, "a vanished peer ends the stream");
     assert.deepEqual(idsOf(res), [1], "the throwing frame was not recorded");
+    stream.close();
+  });
+});
+
+// TP-0344 — the per-stream resource bound: a slow consumer may hold at most
+// `maxBufferedFrames` / `maxBufferedBytes` un-drained, and one that cannot drain
+// its buffer is closed with exactly one structured record.
+describe("server/sse-stream — the declared per-stream bounds", () => {
+  it("pauses at the declared frame bound and resumes on drain without a record", async () => {
+    const limits = [];
+    const res = new FakeRes({ defer: true });
+    const stream = openEventStream({
+      res,
+      board: fakeBoard([1, 2, 3, 4].map(activity)),
+      after: 0,
+      maxBufferedFrames: 2,
+      maxBufferedBytes: PARKED,
+      pollMs: PARKED,
+      heartbeatMs: PARKED,
+      onLimit: (limit) => limits.push(limit),
+    });
+
+    await waitFor(() => idsOf(res).length >= 2);
+    await settle(2);
+    assert.deepEqual(idsOf(res), [1, 2], "the bound stopped the stream at two buffered frames");
+    assert.equal(limits.length, 0, "reaching the bound is backpressure, not a degradation");
+
+    res.writableLength = 0;
+    res.emit("drain");
+    await waitFor(() => idsOf(res).length === 4);
+    assert.deepEqual(idsOf(res), [1, 2, 3, 4], "the resumed stream neither drops nor repeats a row");
+    assert.equal(limits.length, 0, "below the slow threshold nothing is recorded");
+    stream.close();
+  });
+
+  it("pauses at the declared byte bound before writing the frame that would cross it", async () => {
+    const limits = [];
+    const res = new FakeRes({ defer: true });
+    const stream = openEventStream({
+      res,
+      board: fakeBoard([1, 2, 3].map(activity)),
+      after: 0,
+      maxBufferedFrames: PARKED,
+      // The setup lines (37 B) plus one frame (165 B) fit; a second frame does not.
+      maxBufferedBytes: 210,
+      pollMs: PARKED,
+      heartbeatMs: PARKED,
+      onLimit: (limit) => limits.push(limit),
+    });
+
+    await waitFor(() => idsOf(res).length >= 1);
+    await settle(2);
+    assert.deepEqual(idsOf(res), [1], "the frame that would cross the byte bound was not written");
+
+    res.writableLength = 0;
+    res.emit("drain");
+    await waitFor(() => idsOf(res).length === 2);
+    assert.deepEqual(idsOf(res), [1, 2], "an empty buffer admits the next frame");
+    assert.equal(limits.length, 0);
+    stream.close();
+  });
+
+  it("closes a stream that cannot drain its buffer with exactly one limit record", async () => {
+    const limits = [];
+    // The fake defers every byte and never emits `drain`: a consumer that took
+    // nothing, like a suspended tab or a wedged client.
+    const res = new FakeRes({ defer: true });
+    const stream = openEventStream({
+      res,
+      board: fakeBoard([1, 2, 3, 4].map(activity)),
+      after: 0,
+      maxBufferedFrames: 2,
+      maxBufferedBytes: PARKED,
+      slowMs: 10,
+      pollMs: PARKED,
+      heartbeatMs: PARKED,
+      onLimit: (limit) => limits.push(limit),
+    });
+
+    await waitFor(() => limits.length === 1);
+    await settle(4);
+    assert.equal(limits.length, 1, "exactly one record for the episode");
+    assert.equal(limits[0].reason, "slow_consumer");
+    assert.equal(limits[0].maxFrames, 2);
+    assert.equal(limits[0].frames, 2, "the record names what was buffered");
+    assert.ok(limits[0].bytes > 0);
+    assert.ok(limits[0].pausedMs >= 10);
+    assert.equal(res.ended, true, "the slow stream is closed, not left buffering");
     stream.close();
   });
 });

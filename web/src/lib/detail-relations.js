@@ -5,9 +5,10 @@
  * multi-chip `depends_on` control. It is now explicit groups — Reviews (the
  * audited card, TP-0339), Parent, Children, Depends on, Related — each one row
  * per card (identifier + title).
- * The epic's whole descendant tree arrives from the server
+ * The card's whole descendant tree arrives from the server
  * (`GET /tasks/:ref/relations` → `descendants`), because the browser's roster is
- * one page and the drawer must not page it to find a grandchild.
+ * one page and the drawer must not page it to find a grandchild. The data, not
+ * the card's kind, decides whether the Children group renders.
  *
  * The projections live here, pure and Vue-free, for the same reason
  * `lib/acceptance.js` and `lib/attachments.js` do: the ordering, the fallbacks
@@ -40,10 +41,10 @@ function cardRow(id, lookup) {
 }
 
 /**
- * The epic's descendant rows, in the server's breadth-first order (both
- * children before a grandchild). A row the server sent without an identifier
- * falls back to its id; a missing title is `""` — the identifier still names the
- * card, which is the half that never disappears.
+ * A card's descendant rows, in the server's breadth-first order (both children
+ * before a grandchild). A row the server sent without an identifier falls back
+ * to its id; a missing title is `""` — the identifier still names the card,
+ * which is the half that never disappears.
  *
  * **The status is read from the live roster when it knows the card.** The
  * relations read is the drawer's snapshot, refetched only for relation events;

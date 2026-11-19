@@ -418,33 +418,18 @@ svg[data-token-icon][hidden] { display: none; }
   display: grid;
   gap: 4px;
 }
-/* TP-0339 — the epic card's progress line and the review card's target line
-   share the evolution card's shape; the meter rules are shared rather than
-   copied, so all three progress bars keep one height and one colour pair. */
-.td-evo-meter,
-.td-card-meter {
-  width: 100%;
-  height: 4px;
-  border: 0;
-  border-radius: var(--radius-full);
-  background-color: var(--brand-active);
-  appearance: none;
+/* One set of declarations for every progress bar on the board: the evolution
+   drawer's criteria ratio, a card's subtask ratio and the epic's confirmed
+   progress line (TP-0339) share them, so the bars cannot drift. Two block
+   shapes sit in the same slot: `.td-progress` (a text line above the meter)
+   and `.td-card-progress` + `.td-card-progress-line` (TP-0339's epic/review
+   line), each `margin-top: 6px` / one line above the meter. */
+.td-progress {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
 }
-.td-evo-meter::-webkit-progress-bar,
-.td-card-meter::-webkit-progress-bar {
-  border-radius: var(--radius-full);
-  background-color: var(--brand-active);
-}
-.td-evo-meter::-webkit-progress-value,
-.td-card-meter::-webkit-progress-value {
-  border-radius: var(--radius-full);
-  background-color: var(--brand-accent);
-}
-.td-evo-meter::-moz-progress-bar,
-.td-card-meter::-moz-progress-bar {
-  border-radius: var(--radius-full);
-  background-color: var(--brand-accent);
-}
+.td-progress-text,
 .td-evo-metrics,
 .td-card-progress-metrics {
   font-size: 11px;
@@ -457,6 +442,34 @@ svg[data-token-icon][hidden] { display: none; }
 .td-card-progress-line {
   display: grid;
   gap: 4px;
+}
+.td-evo-meter,
+.td-progress-meter,
+.td-card-meter {
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background-color: var(--brand-active);
+  appearance: none;
+}
+.td-evo-meter::-webkit-progress-bar,
+.td-progress-meter::-webkit-progress-bar,
+.td-card-meter::-webkit-progress-bar {
+  border-radius: var(--radius-full);
+  background-color: var(--brand-active);
+}
+.td-evo-meter::-webkit-progress-value,
+.td-progress-meter::-webkit-progress-value,
+.td-card-meter::-webkit-progress-value {
+  border-radius: var(--radius-full);
+  background-color: var(--brand-accent);
+}
+.td-evo-meter::-moz-progress-bar,
+.td-progress-meter::-moz-progress-bar,
+.td-card-meter::-moz-progress-bar {
+  border-radius: var(--radius-full);
+  background-color: var(--brand-accent);
 }
 .td-evo-block {
   margin-top: 12px;

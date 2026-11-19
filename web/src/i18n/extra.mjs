@@ -185,6 +185,9 @@ export const EXTRA = {
     "kind.task": "Task",
     "kind.epic": "Epic",
     "kind.review": "Review",
+    // B07 — the board card's subtask meter. `done / all children`; the same
+    // ratio the evolution drawer states for criteria, said as subtasks.
+    "card.subtasks": "%s of %s subtasks done",
     "drawer.children": "Children",
     "drawer.childrenEmpty": "No child cards",
     "relations.depends": "Depends on",
@@ -378,6 +381,8 @@ export const EXTRA = {
     "kind.task": "任务",
     "kind.epic": "epic",
     "kind.review": "审核",
+    // 同上：看板卡片上的子任务进度条（done / 全部子卡）。
+    "card.subtasks": "已完成 %s / %s 个子任务",
     "drawer.children": "子任务",
     "drawer.childrenEmpty": "暂无子任务",
     "relations.depends": "前置依赖",

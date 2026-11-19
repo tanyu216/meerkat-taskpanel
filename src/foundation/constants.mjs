@@ -584,6 +584,61 @@ export const SSE_NOISE_EVENTS = Object.freeze(["task_heartbeat"]);
  */
 export const SSE_SHUTDOWN_EVENT = "shutdown";
 
+// ---------------------------------------------------------------------------
+// SSE resource bounds (TP-0344; the reliability evolution's criterion 5)
+// ---------------------------------------------------------------------------
+//
+// Four declared ceilings and one slow-consumer threshold. They are **fixed**,
+// not configuration keys: this is a local-first, single-process board, and a
+// safety ceiling is not a per-deployment tuning knob. Every key is a new
+// contract surface (TS-26), so the numbers live here once and `docs/events.md`
+// §4.4 records the reason. The degrade for every bound is recorded once and the
+// process carries on — never an exit and never `process_crash`.
+
+/**
+ * Most **activity frames** one stream may write ahead of its peer before it
+ * pauses. 256 is a little over half a replay page (`SSE_REPLAY_LIMIT` = 500) at
+ * a typical frame size, so a healthy catch-up burst pauses at most once, while a
+ * stalled peer holds at most this many frames.
+ */
+export const SSE_STREAM_MAX_BUFFERED_FRAMES = 256;
+
+/**
+ * Most bytes one stream may leave un-drained. ~3x one replay page's typical
+ * bytes, and small enough that 64 streams (`SSE_MAX_CONCURRENT_STREAMS`) of
+ * stalled buffers stay far inside the memory ceiling below.
+ */
+export const SSE_STREAM_MAX_BUFFERED_BYTES = 256 * 1024;
+
+/**
+ * How long a stream paused at its buffer bound may go without draining before
+ * it is closed and recorded. Two heartbeat intervals (`SSE_HEARTBEAT_MS`): a
+ * peer that took nothing for two beats is gone, not merely slow.
+ */
+export const SSE_STREAM_SLOW_MS = 30_000;
+
+/**
+ * Concurrent SSE streams the board serves. Above the realistic number of local
+ * observers (a tab, the hub's per-projection connections, a CLI tail) and below
+ * the descriptor budget: each stream is one socket.
+ */
+export const SSE_MAX_CONCURRENT_STREAMS = 64;
+
+/**
+ * Open file descriptors the board allows itself before it refuses a new stream.
+ * Below macOS launchd's 256 soft default (`launchctl limit maxfiles`) and above
+ * the 64 stream sockets plus the board's own ~12 (SQLite, the listen socket,
+ * the log) — so the refusal happens before the process nears EMFILE.
+ */
+export const TASKD_MAX_OPEN_FDS = 192;
+
+/**
+ * Resident memory the board allows itself before it refuses a new stream.
+ * ~8x the ~45 MiB an idle board uses, so it is a growth ceiling rather than a
+ * working-set limit; a stream's own growth is bounded by the two bounds above.
+ */
+export const TASKD_MAX_RSS_BYTES = 512 * 1024 * 1024;
+
 /**
  * The terminal/control line types the event-stream commands (`events tail`,
  * `events follow`) write as NDJSON.

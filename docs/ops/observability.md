@@ -26,7 +26,8 @@ logger and every one of those events was dropped.
 - `info` — the core paths: startup/shutdown, a request, a migration applied, label GC and
   container sweeps.
 - `warn` — recovered or suspicious: a stale write lock taken over, a stale schema, a
-  label-count mismatch, a refused command (a 4xx `DomainError`).
+  label-count mismatch, a refused command (a 4xx `DomainError`), an SSE resource bound hit
+  (degraded, the process carries on).
 - `error` — the exception boundaries: a 5xx or unmapped request failure, a failed
   background job, a startup failure, an SSE read failure, a 5xx command failure.
 - `debug` — per-command success, SSE open/close, `/health` and static traffic, CLI
@@ -47,6 +48,7 @@ stdout is the data plane and its stderr is the product's error surface.
 | `migrations_skipped` | debug | a restart found every migration already applied |
 | `request` | info (debug for `/health` and static) | one HTTP call |
 | `sse_stream_opened`, `sse_stream_closed` | debug | an event stream's lifetime, joinable by `request_id` |
+| `sse_stream_limited` | warn | one of the four declared SSE resource bounds was hit (TP-0344; values and reasons in `docs/events.md` §4.4). `reason` is the branch point: `slow_consumer` (a stream's buffer did not drain within `SSE_STREAM_SLOW_MS`; the stream is closed, with `frames`/`bytes`/`paused_ms`), or `streams`/`fds`/`memory` (a new stream was refused with 503 `SSE_LIMIT_REACHED`, with `limit`/`observed`). One record per stream or per over-limit episode — never one per retry |
 | `task_created`, `task_claimed`, `task_moved`, `task_archived` | info | the card lifecycle backbone — one line per real transition (a re-claim by the same holder and a reopen's underlying move are not repeated) |
 | `report_written`, `task_delivered`, `task_reopened` | info | a report, a delivery (including a waived one), a terminal card back in work |
 | `label_gc_scheduled`, `label_gc_disabled` | info | the startup housekeeping policy |
@@ -80,6 +82,11 @@ the loop: `taskd` writes `event=event_loop_blocked` when its 1 s probe fires mor
 late, and the ping writes `event=board_unresponsive` after three consecutive failed `/health`
 probes. A missing skill and an unsupported Node exit 78 (`EX_CONFIG`), which systemd is told
 not to restart.
+
+Which faults the process contains and which cross the process boundary — and who restarts it,
+inside what window — is one contract: [the two-layer crash contract](crash-contract.md). This
+catalogue names the events; the contract owns their classification and the restart bound, so it
+is not restated here.
 
 The host CPU gate (`cpu_gate`) is one such free-form pair: `session: cpu gate paused (usage
 N% >= T%, window 5s) — no new sessions` when the pool starts holding, and `session: cpu gate

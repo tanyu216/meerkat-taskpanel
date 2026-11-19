@@ -277,13 +277,18 @@ export function fixtureApi() {
     // `live_session: true`), so the Live badge has one render; the harness's
     // control endpoint closes it and the SSE leg expects the badge to leave.
     fixture("p1", "in_progress", { identifier: "TD-5", title: "Fix the renderer", priority: "urgent", labels: ["bug", "ui"], assignee: AGENT.codex, live_session: true }),
-    fixture("p1", "in_progress", { identifier: "TD-6", title: "Profile the board scroll", priority: "high", labels: ["perf"], assignee: AGENT.claude }),
+    // The evolution container's one current-increment card. It is an ordinary
+    // `task`, so the drawer's Children group is proven to be **data-driven**:
+    // a card with descendants renders the group whatever its kind, and the
+    // evolution's increment is genuinely 1 (the old fixture had no children,
+    // which let a kind-gated `v-if="isEpic"` pass unnoticed).
+    fixture("p1", "in_progress", { identifier: "TD-6", title: "Profile the board scroll", priority: "high", labels: ["perf"], assignee: AGENT.claude, parent_id: "td_TD_EVO" }),
     // TP-0234 — the evolution container. It is a kind of its own (ADR 0027):
     // never draggable, its status follows the current increment, and its brief
     // (`aim`, frozen criteria, evaluation forms, slice/max) rides the wire's
-    // `evolution` field. No children, so the increment is genuinely 0 and the
-    // history block is genuinely absent — the fixture states what the board read
-    // can prove rather than inventing a demo.
+    // `evolution` field. TD-6 is its current increment; earlier increments are
+    // absent, so the history block is genuinely absent — the fixture states what
+    // the board read can prove rather than inventing a demo.
     fixture("p1", "in_progress", {
       identifier: "TD-EVO",
       title: "Keep the board responsive at 500 cards",
@@ -501,6 +506,12 @@ export function fixtureApi() {
     ],
     td_TD_15: [
       { id: "rel-15-17", type: "parent", source: "td_TD_15", target: "td_TD_17", origin: null, created_at: minutes(40 * 60) },
+    ],
+    // The evolution container's current increment, stored under the parent's
+    // bucket like TD-14's tree. The group it feeds is the same one: the drawer
+    // reads `descendants`, never the parent's kind.
+    td_TD_EVO: [
+      { id: "rel-evo-6", type: "parent", source: "td_TD_EVO", target: "td_TD_6", origin: null, created_at: minutes(39 * 60) },
     ],
   };
   // R14 ① / the preview leg — the drawer's attachment rows, keyed by the card's
@@ -5076,6 +5087,24 @@ export async function run() {
       const epic = [...document.querySelectorAll("[data-card]")].find(
         (el) => el.getAttribute("data-identifier") === "TD-14",
       );
+      // B07 — the subtask meter. TD-15 is the epic's direct child **and** a
+      // parent itself (TD-17 is its child), so it proves direct-children
+      // semantics: the epic counts two children, TD-15 counts one. The epic
+      // itself draws the TP-0339 line instead, never this generic meter.
+      const child15 = [...document.querySelectorAll("[data-card]")].find(
+        (el) => el.getAttribute("data-identifier") === "TD-15",
+      );
+      const progressOf = (el) => {
+        const box = el?.querySelector("[data-card-progress]");
+        if (!box) return null;
+        const meter = box.querySelector("[data-card-progress-meter]");
+        return {
+          done: box.getAttribute("data-done"),
+          total: box.getAttribute("data-total"),
+          meter: meter ? { value: meter.getAttribute("value"), max: meter.getAttribute("max") } : null,
+          text: box.querySelector("[data-card-progress-text]")?.textContent.trim() ?? null,
+        };
+      };
       const summary = card?.querySelector("[data-evo-summary]") ?? null;
       return {
         found: !!card,
@@ -5098,6 +5127,12 @@ export async function run() {
         taskBadge: task?.querySelector(".td-kind")?.textContent.trim() ?? null,
         epicBadge: epic?.querySelector(".td-kind")?.textContent.trim() ?? null,
         epicBadgeKind: epic?.querySelector(".td-kind")?.getAttribute("data-kind") ?? null,
+        progress: {
+          evolution: progressOf(card),
+          task: progressOf(task),
+          epic: progressOf(epic),
+          child: progressOf(child15),
+        },
       };
     });
     evoCheck(evoCard.found, "the evolution fixture card is not on the board");
@@ -5107,11 +5142,11 @@ export async function run() {
     evoCheck(evoCard.menuDisabled === true, "the evolution card's move menu must be disabled");
     evoCheck(evoCard.summary !== null, "the evolution card has no [data-evo-summary]");
     evoCheck(evoCard.summary?.round === "2" && evoCard.summary?.max === "24", `summary round/max ${JSON.stringify(evoCard.summary)}`);
-    evoCheck(evoCard.summary?.slice === "6" && evoCard.summary?.increment === "0", `summary slice/increment ${JSON.stringify(evoCard.summary)}`);
+    evoCheck(evoCard.summary?.slice === "6" && evoCard.summary?.increment === "1", `summary slice/increment ${JSON.stringify(evoCard.summary)}`);
     evoCheck(evoCard.summary?.total === "3", `summary criteria total ${JSON.stringify(evoCard.summary?.total)}, expected 3`);
     evoCheck(/Round 2 of 24/.test(evoCard.summary?.metrics ?? ""), `card metrics ${JSON.stringify(evoCard.summary?.metrics)}`);
     evoCheck(/Every 6 rounds/.test(evoCard.summary?.metrics ?? ""), `card metrics omit the checkpoint cadence: ${JSON.stringify(evoCard.summary?.metrics)}`);
-    evoCheck(/0 cards/.test(evoCard.summary?.metrics ?? ""), `card metrics omit the increment: ${JSON.stringify(evoCard.summary?.metrics)}`);
+    evoCheck(/1 card\b/.test(evoCard.summary?.metrics ?? ""), `card metrics omit the increment: ${JSON.stringify(evoCard.summary?.metrics)}`);
     // TP-0259 — every card states its kind; `task` is no longer exempt.
     evoCheck(
       evoCard.taskKind === "task" && ["Task", "任务"].includes(evoCard.taskBadge),
@@ -5120,6 +5155,22 @@ export async function run() {
     evoCheck(
       evoCard.epicBadgeKind === "epic" && ["Epic", "epic"].includes(evoCard.epicBadge),
       `an epic card's badge is ${JSON.stringify(evoCard.epicBadge)} / ${JSON.stringify(evoCard.epicBadgeKind)}`,
+    );
+    // B07 — the subtask meter: a card with children states `done / total`, the
+    // same ratio the evolution drawer states for criteria. It is excluded from
+    // the evolution container (which has its own round line), from the epic
+    // (whose confirmed TP-0339 line owns the slot, with a different closing
+    // vocabulary — `done` + `canceled`; two bars would state two numbers) and
+    // from a childless card (which would be an empty promise).
+    evoCheck(evoCard.progress.evolution === null, "an evolution card drew the subtask meter; its round line already owns that slot");
+    evoCheck(evoCard.progress.task === null, "a childless task card drew a subtask meter");
+    evoCheck(
+      evoCard.progress.epic === null,
+      "the epic card drew the generic subtask meter; its [data-epic-summary] line (TP-0339) owns that slot",
+    );
+    evoCheck(
+      evoCard.progress.child?.done === "0" && evoCard.progress.child?.total === "1",
+      `a child that is a parent itself reads ${JSON.stringify(evoCard.progress.child)}; the meter must count direct children only`,
     );
 
     // ② the Kind filter: one value narrows the board to that kind; `task` is a
@@ -5240,7 +5291,7 @@ export async function run() {
     evoCheck(/500 cards/.test(evoDrawer.aim ?? ""), `the section's Aim is ${JSON.stringify(evoDrawer.aim)}`);
     evoCheck(evoDrawer.criteriaMet === "1 of 3 criteria met", `criteria met/total is ${JSON.stringify(evoDrawer.criteriaMet)}`);
     evoCheck(evoDrawer.round === "Round 2 of 24", `the drawer states ${JSON.stringify(evoDrawer.round)}`);
-    evoCheck(evoDrawer.slice === "Every 6 rounds" && evoDrawer.increment === "0 cards", `checkpoint/increment ${JSON.stringify([evoDrawer.slice, evoDrawer.increment])}`);
+    evoCheck(evoDrawer.slice === "Every 6 rounds" && evoDrawer.increment === "1 card", `checkpoint/increment ${JSON.stringify([evoDrawer.slice, evoDrawer.increment])}`);
     evoCheck(evoDrawer.max === "24 rounds" && evoDrawer.frozen === "Terry · 2026-11-16", `budget ${JSON.stringify([evoDrawer.max, evoDrawer.frozen])}`);
     evoCheck(evoDrawer.meter?.value === "1" && evoDrawer.meter?.max === "3", `the meter is ${JSON.stringify(evoDrawer.meter)}`);
     evoCheck(
@@ -5254,6 +5305,26 @@ export async function run() {
     evoCheck(evoDrawer.history === 0, `a card with no earlier increment renders ${evoDrawer.history} history blocks`);
     evoCheck(evoDrawer.kindBadge.shown === true && evoDrawer.kindBadge.kind === "evolution" && evoDrawer.kindBadge.text === "Evolution", `the head badge is ${JSON.stringify(evoDrawer.kindBadge)}`);
     evoCheck(evoDrawer.assigneeShown === false, "a container's Assignee row must leave whole");
+
+    // The increment is a card list, not only a count. The Relations tab must
+    // render the same Children group an epic gets: the group reads the card's
+    // `descendants`, so the card's kind never enters the decision. (Before this
+    // the group was `v-if="isEpic"`, which hid an evolution's whole increment.)
+    await page.click('[data-detail-tab="relations"]');
+    await page.waitForTimeout(150);
+    const evoChildren = await page.evaluate(() => ({
+      groups: document.querySelectorAll('[data-rel-group="children"]').length,
+      rows: [...document.querySelectorAll("[data-detail-children] [data-detail-child]")].map((row) => [
+        (row.querySelector("[data-detail-child-value]")?.textContent ?? "").trim(),
+        (row.querySelector("[data-detail-child-title]")?.textContent ?? "").trim(),
+        row.querySelector("[data-detail-child-status]")?.getAttribute("data-status") ?? null,
+      ]),
+    }));
+    evoCheck(evoChildren.groups === 1, `an evolution card with descendants rendered ${evoChildren.groups} Children groups`);
+    evoCheck(
+      JSON.stringify(evoChildren.rows) === JSON.stringify([["TD-6", "Profile the board scroll", "in_progress"]]),
+      `the evolution's Children rows read ${JSON.stringify(evoChildren.rows)}`,
+    );
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
 

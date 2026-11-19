@@ -122,7 +122,7 @@ describe("log — the callable contract", () => {
     assert.equal(levelOf(lines[0]), "error");
   });
 
-  it("catalogues the eleven operational events and never as activities", () => {
+  it("catalogues the operational events and never as activities", () => {
     // The self-heal/observability vocabulary: each name is a log record with a
     // level, and none is board state — the activity trail is business facts.
     const operational = {
@@ -137,6 +137,9 @@ describe("log — the callable contract", () => {
       board_unresponsive: "error",
       pool_heartbeat_failed: "error",
       health_probe_failed: "error",
+      // TP-0344 — a declared resource bound was hit and the stream degraded: the
+      // process carries on, so it is a warning, not an exception boundary.
+      sse_stream_limited: "warn",
     };
     for (const [name, level] of Object.entries(operational)) {
       assert.equal(EVENT_LEVELS[name], level, `${name} is catalogued at ${level}`);

@@ -560,11 +560,12 @@ const descriptionHtml = computed(() => (task.value?.description ? renderMarkdown
 
 /**
  * TP-0075 — the Relations area's projections. The area is five explicit groups
- * now: Reviews (the audited card, TP-0339), Parent, Children (epic only, the
- * **whole** descendant tree from the server), Depends on (rows plus an add-only
- * box) and Related. `lib/detail-relations.js` owns the pure half (grouping,
- * roster fallbacks, empty predicate); this component only feeds it the current
- * card's reads.
+ * now: Reviews (the audited card, TP-0339), Parent, Children (the **whole**
+ * descendant tree from the server), Depends on (rows plus an add-only box) and
+ * Related. Each group renders on its own data, never on the card's kind: an
+ * evolution's increment is a descendant list exactly like an epic's children.
+ * `lib/detail-relations.js` owns the pure half (grouping, roster fallbacks,
+ * empty predicate); this component only feeds it the current card's reads.
  *
  * The roster is the same one the drawer has always resolved ids against; a card
  * off the loaded page still renders its identifier (the title half is empty),
@@ -2129,10 +2130,13 @@ async function submitComment() {
         <h3 class="td-section-title" data-i18n="drawer.relations">{{ $t("drawer.relations") }}</h3>
         <!-- TP-0075 ②③ — explicit groups, one card row each (identifier +
              title). Parent and Related read the card's own edges; Children is
-             the epic's whole recursive descendant tree, served by the relations
+             the card's whole recursive descendant tree, served by the relations
              route (`relations.descendants`), so a grandchild is a row without
              paging the browser roster; Depends on is the card's `blocked_by`
-             rows plus an add-only box, whose row ✕ is the delete. The group
+             rows plus an add-only box, whose row ✕ is the delete. **Every group
+             is data-driven**: it renders when its read has rows, never because
+             of the card's kind — an evolution's increment is a descendant list
+             exactly like an epic's children. The group
              hooks are stable: `[data-rel-group]` names the containers, each row
              carries `-value` (the identifier) and `-title`. -->
         <div class="td-rel" data-detail-relations>
@@ -2178,7 +2182,10 @@ async function submitComment() {
             </div>
           </div>
 
-          <div v-if="isEpic" class="td-rel-group" data-rel-group="children" data-detail-children>
+          <!-- The presence of the read decides the group, not the kind: an epic,
+               an evolution and any future container render their descendants the
+               same way. An empty read draws no group (no promise of a list). -->
+          <div v-if="childRows.length" class="td-rel-group" data-rel-group="children" data-detail-children>
             <span class="td-rel-group-title" data-i18n="drawer.children">{{ $t("drawer.children") }}</span>
             <!-- The Acceptance tab's review-card list is the shape here: each
                  child is one `td-dv-item` and the `+` rule draws the hairline
@@ -2205,7 +2212,6 @@ async function submitComment() {
                 </span>
               </li>
             </ul>
-            <span v-if="childRows.length === 0" class="td-rel-empty" data-i18n="drawer.childrenEmpty">{{ $t("drawer.childrenEmpty") }}</span>
           </div>
 
           <div class="td-rel-group" data-rel-group="depends" data-detail-depends data-detail-save-field="depends">
