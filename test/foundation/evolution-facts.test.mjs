@@ -20,7 +20,7 @@ const card = (overrides = {}) => ({
   status: "todo",
   delivery_round: 5,
   evolution: {
-    aim: "reach the goal",
+    goal: "reach the goal",
     criteria: ["one", "two"],
     evaluation: { one: "review", two: "review" },
     slice_rounds: 4,

@@ -14,7 +14,7 @@
  *   * APPROVE requires every criterion `met`, and a metric is an optional
  *     observation — no gate reads it, so an APPROVE without one passes.
  *
- * The 20-criterion ceiling is also measured against the review card's 64-item
+ * The 128-criterion ceiling is also measured against the review card a 192-item
  * baseline here: the frozen list plus the generic review checklist must fit, or
  * a criterion is silently dropped.
  *
@@ -54,7 +54,7 @@ const createEvolution = (commands, overrides = {}) =>
     projectId: "proj",
     title: "Reach the goal",
     kind: "evolution",
-    aim: "the goal is reached",
+    goal: "the goal is reached",
     criterion: CRITERIA,
     criterionCommands: [`${CRITERIA[0]}=${COMMAND}`],
     // `auto` is the mode an independent synthesis review serves; `off` has no
@@ -312,8 +312,8 @@ describe("contract/evolution-gate — an APPROVE over every met criterion", () =
 });
 
 describe("contract/evolution-gate — the criterion ceiling fits the review baseline", () => {
-  it("keeps all 20 frozen criteria beside the generic review checklist (≤ 64)", async () => {
-    const criteria = Array.from({ length: 20 }, (_, index) => `criterion ${index + 1}`);
+  it("keeps all 128 frozen criteria beside the generic review checklist (≤ 192)", async () => {
+    const criteria = Array.from({ length: 128 }, (_, index) => `criterion ${index + 1}`);
     const plan = planWorkflowTick({
       tasks: [
         {
@@ -328,7 +328,7 @@ describe("contract/evolution-gate — the criterion ceiling fits the review base
           meta: {},
           acceptance: criteria,
           evolution: {
-            aim: "the goal",
+            goal: "the goal",
             criteria,
             evaluation: Object.fromEntries(criteria.map((text) => [text, "review"])),
           },
@@ -344,9 +344,9 @@ describe("contract/evolution-gate — the criterion ceiling fits the review base
     });
     const dispatch = plan.actions.find((action) => action.type === "create_review");
     assert.ok(dispatch, "the in-review evolution is dispatched for a synthesis review");
-    assert.equal(dispatch.acceptance.length, 20 + EVOLUTION_REVIEW_CHECKLIST);
-    assert.ok(dispatch.acceptance.length <= 64, "the review baseline stays inside the board's cap");
-    assert.deepEqual(dispatch.acceptance.slice(0, 20), criteria, "no criterion is truncated away");
+    assert.equal(dispatch.acceptance.length, 128 + EVOLUTION_REVIEW_CHECKLIST);
+    assert.ok(dispatch.acceptance.length <= 192, "the review baseline stays inside the board's cap");
+    assert.deepEqual(dispatch.acceptance.slice(0, 128), criteria, "no criterion is truncated away");
     // The dispatched card states the protocol it needs: a synthesis at the
     // evolution's height, run from the project directory.
     assert.match(dispatch.description, /SYNTHESIS review/);
@@ -355,12 +355,12 @@ describe("contract/evolution-gate — the criterion ceiling fits the review base
     assert.match(dispatch.description, /meta\.metric/);
   });
 
-  it("refuses a 21st criterion at the writer", async () => {
+  it("refuses a 129th criterion at the writer", async () => {
     await board(({ commands }) => {
       assert.throws(
         () =>
           createEvolution(commands, {
-            criterion: Array.from({ length: 21 }, (_, index) => `criterion ${index + 1}`),
+            criterion: Array.from({ length: 129 }, (_, index) => `criterion ${index + 1}`),
             criterionCommands: [],
           }),
         { code: "VALIDATION_FAILED" },

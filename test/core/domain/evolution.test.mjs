@@ -30,7 +30,7 @@ import {
   normalizeCriterionCommands,
   normalizeEvolutionCriteria,
   roundDigestOf,
-  withEvolutionAim,
+  withEvolutionGoal,
   withEvolutionMaxRounds,
   withEvolutionSliceRounds,
 } from "../../../src/core/domain/evolution.mjs";
@@ -43,7 +43,7 @@ describe("core/domain/evolution — criteria normalisation", () => {
     );
   });
 
-  it("refuses an empty list and more than 20 criteria", () => {
+  it("refuses an empty list and more than 128 criteria", () => {
     assert.throws(() => normalizeEvolutionCriteria([]), { code: "VALIDATION_FAILED" });
     assert.throws(() => normalizeEvolutionCriteria([" "]), { code: "VALIDATION_FAILED" });
     const many = Array.from({ length: EVOLUTION_CRITERIA_MAX + 1 }, (_, i) => `c${i}`);
@@ -77,12 +77,12 @@ describe("core/domain/evolution — bounded integers", () => {
 describe("core/domain/evolution — buildEvolution", () => {
   it("fills the defaults and gives every criterion the review evaluation", () => {
     const evolution = buildEvolution({
-      aim: "  reach the goal  ",
+      goal: "  reach the goal  ",
       criteria: ["one", "two"],
       frozenBy: "Terry",
       frozenAt: "2026-11-17T00:00:00.000Z",
     });
-    assert.equal(evolution.aim, "reach the goal");
+    assert.equal(evolution.goal, "reach the goal");
     assert.deepEqual(evolution.criteria, ["one", "two"]);
     assert.deepEqual(evolution.evaluation, { one: "review", two: "review" });
     assert.equal(evolution.slice_rounds, EVOLUTION_SLICE_ROUNDS_DEFAULT);
@@ -93,7 +93,7 @@ describe("core/domain/evolution — buildEvolution", () => {
 
   it("builds an unfrozen intake draft when no person has frozen it", () => {
     const draft = buildEvolution({
-      aim: "the goal",
+      goal: "the goal",
       criteria: ["one"],
     });
     assert.equal(evolutionIsFrozen(draft), false);
@@ -102,12 +102,12 @@ describe("core/domain/evolution — buildEvolution", () => {
     assert.equal(draft.max_rounds, EVOLUTION_MAX_ROUNDS_DEFAULT);
   });
 
-  it("refuses a missing aim", () => {
-    for (const aim of [undefined, "", "   ", 42]) {
+  it("refuses a missing goal", () => {
+    for (const goal of [undefined, "", "   ", 42]) {
       assert.throws(
-        () => buildEvolution({ aim, criteria: ["one"], frozenBy: "Terry", frozenAt: "x" }),
+        () => buildEvolution({ goal, criteria: ["one"], frozenBy: "Terry", frozenAt: "x" }),
         { code: "VALIDATION_FAILED" },
-        String(aim),
+        String(goal),
       );
     }
   });
@@ -116,7 +116,7 @@ describe("core/domain/evolution — buildEvolution", () => {
     assert.throws(
       () =>
         buildEvolution({
-          aim: "goal",
+          goal: "goal",
           criteria: ["one"],
           maxRounds: EVOLUTION_MAX_ROUNDS_CAP + 1,
           frozenBy: "Terry",
@@ -127,7 +127,7 @@ describe("core/domain/evolution — buildEvolution", () => {
     assert.throws(
       () =>
         buildEvolution({
-          aim: "goal",
+          goal: "goal",
           criteria: ["one"],
           sliceRounds: EVOLUTION_SLICE_ROUNDS_MAX + 1,
           frozenBy: "Terry",
@@ -136,7 +136,7 @@ describe("core/domain/evolution — buildEvolution", () => {
       { code: "VALIDATION_FAILED" },
     );
     const capped = buildEvolution({
-      aim: "goal",
+      goal: "goal",
       criteria: ["one"],
       maxRounds: EVOLUTION_MAX_ROUNDS_CAP,
       frozenBy: "Terry",
@@ -148,7 +148,7 @@ describe("core/domain/evolution — buildEvolution", () => {
 
 describe("core/domain/evolution — edits", () => {
   const base = buildEvolution({
-    aim: "goal",
+    goal: "goal",
     criteria: ["one"],
     frozenBy: "Terry",
     frozenAt: "x",
@@ -164,7 +164,7 @@ describe("core/domain/evolution — edits", () => {
   it("refuses an append that would exceed the ceiling", () => {
     const many = Array.from({ length: EVOLUTION_CRITERIA_MAX }, (_, i) => `c${i}`);
     const full = buildEvolution({
-      aim: "goal",
+      goal: "goal",
       criteria: many,
       frozenBy: "Terry",
       frozenAt: "x",
@@ -172,14 +172,14 @@ describe("core/domain/evolution — edits", () => {
     assert.throws(() => appendEvolutionCriteria(full, ["one-more"]), { code: "VALIDATION_FAILED" });
   });
 
-  it("replaces the aim and the slice cadence, leaving criteria alone", () => {
-    const aimed = withEvolutionAim(base, "  a better goal ");
-    assert.equal(aimed.aim, "a better goal");
+  it("replaces the goal and the slice cadence, leaving criteria alone", () => {
+    const aimed = withEvolutionGoal(base, "  a better goal ");
+    assert.equal(aimed.goal, "a better goal");
     assert.deepEqual(aimed.criteria, base.criteria);
     const sliced = withEvolutionSliceRounds(base, 6);
     assert.equal(sliced.slice_rounds, 6);
     assert.deepEqual(sliced.criteria, base.criteria);
-    assert.throws(() => withEvolutionAim(base, ""), { code: "VALIDATION_FAILED" });
+    assert.throws(() => withEvolutionGoal(base, ""), { code: "VALIDATION_FAILED" });
     assert.throws(() => withEvolutionSliceRounds(base, 13), { code: "VALIDATION_FAILED" });
   });
 
@@ -194,7 +194,7 @@ describe("core/domain/evolution — edits", () => {
   });
 
   it("stamps the freeze once and refuses a second one", () => {
-    const draft = buildEvolution({ aim: "goal", criteria: ["one"] });
+    const draft = buildEvolution({ goal: "goal", criteria: ["one"] });
     const frozen = freezeEvolution(draft, { frozenBy: "Terry", frozenAt: "2026-11-17T00:00:00.000Z" });
     assert.equal(evolutionIsFrozen(frozen), true);
     assert.equal(frozen.frozen_by, "Terry");
@@ -214,7 +214,7 @@ describe("core/domain/evolution — edits", () => {
     assert.deepEqual(evolutionFromJson("not json"), {});
     assert.deepEqual(evolutionFromJson("[]"), {});
     assert.deepEqual(evolutionFromJson(null), {});
-    assert.deepEqual(evolutionFromJson('{"aim":"x"}'), { aim: "x" });
+    assert.deepEqual(evolutionFromJson('{"goal":"x"}'), { goal: "x" });
     assert.deepEqual(evolutionCriteriaOf({ criteria: ["a", 2, "b"] }), ["a", "b"]);
     assert.deepEqual(evolutionCriteriaOf({}), []);
   });
@@ -331,7 +331,7 @@ describe("core/domain/evolution — meta object decoding", () => {
 
 describe("core/domain/evolution — command evaluations", () => {
   const base = buildEvolution({
-    aim: "goal",
+    goal: "goal",
     criteria: ["tests pass", "a person signs off"],
     frozenBy: "Terry",
     frozenAt: "x",
@@ -366,7 +366,7 @@ describe("core/domain/evolution — command evaluations", () => {
 
   it("builds the evaluation from the criterion list, defaulting the rest to review", () => {
     const evolution = buildEvolution({
-      aim: "goal",
+      goal: "goal",
       criteria: ["tests pass", "a person signs off"],
       criterionCommands: ["tests pass=node --test test/x.test.mjs"],
       frozenBy: "Terry",
@@ -381,7 +381,7 @@ describe("core/domain/evolution — command evaluations", () => {
     assert.throws(
       () =>
         buildEvolution({
-          aim: "goal",
+          goal: "goal",
           criteria: ["tests pass"],
           criterionCommands: ["some other thing=cmd"],
           frozenBy: "Terry",

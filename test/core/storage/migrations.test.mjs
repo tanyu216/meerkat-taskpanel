@@ -55,7 +55,7 @@ const TINY = {
 describe("storage/migrations — the shipped set", () => {
   it("reads the shipped migrations in version order with stable checksums", () => {
     const migrations = listMigrations();
-    assert.deepEqual(migrations.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"]);
+    assert.deepEqual(migrations.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012"]);
     assert.deepEqual(migrations.map((m) => m.name), [
       "init",
       "card_acceptance_model",
@@ -68,6 +68,7 @@ describe("storage/migrations — the shipped set", () => {
       "evolution",
       "evolution_freeze",
       "evolution_container_guards",
+      "evolution_goal_and_criteria_128",
     ]);
     for (const migration of migrations) {
       assert.match(migration.checksum, /^[0-9a-f]{64}$/);
@@ -81,17 +82,17 @@ describe("storage/migrations — the shipped set", () => {
     const board = await createTempBoard({ migrate: false });
     try {
       const first = applyMigrations(board.db);
-      assert.deepEqual(first.applied.map((a) => a.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"]);
+      assert.deepEqual(first.applied.map((a) => a.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012"]);
       assert.deepEqual(first.skipped, []);
       for (const entry of first.applied) assert.equal(typeof entry.ms, "number");
 
       const second = applyMigrations(board.db);
       assert.deepEqual(second.applied, [], "re-apply must be a no-op");
-      assert.deepEqual(second.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"]);
+      assert.deepEqual(second.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012"]);
 
       const rows = board.db.prepare("SELECT version, checksum FROM schema_migrations ORDER BY version").all();
       assert.equal(rows.length, listMigrations().length, "one bookkeeping row per shipped file");
-      assert.deepEqual([...appliedMigrations(board.db).keys()], ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"]);
+      assert.deepEqual([...appliedMigrations(board.db).keys()], ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012"]);
     } finally {
       board.close();
     }
@@ -867,6 +868,163 @@ describe("storage/migrations — the 0003 project-reviewer drop", () => {
       }
       assert.equal(after.size, before.size, "no trigger or index was added or dropped");
       assert.doesNotMatch(after.get("trigger:tr_rev_projects_upd"), /reviewer/);
+    } finally {
+      board.close();
+    }
+  });
+});
+
+describe("storage/migrations — the 0012 evolution goal upgrade", () => {
+  const shipped = listMigrations();
+  const fileName = (m) => `${m.version}_${m.name}.sql`;
+  const LEGACY_CRITERION = "criterion";
+  const LEGACY = {
+    aim: "the legacy aim",
+    criteria: [LEGACY_CRITERION],
+    evaluation: { [LEGACY_CRITERION]: "review" },
+    slice_rounds: 12,
+    max_rounds: 12,
+    frozen_by: "Terry",
+    frozen_at: TS,
+  };
+
+  /** A board at 0011 holding one evolution row written with the retired `aim` key. */
+  async function boardBeforeUpgrade() {
+    const before = shipped.filter((m) => m.version < "0012");
+    const dir = stageMigrations(
+      Object.fromEntries(before.map((m) => [fileName(m), m.sql])),
+    );
+    const board = await createTempBoard({ migrate: false });
+    applyMigrations(board.db, { dir });
+    insertProject(board.db);
+    insertTask(board.db, {
+      id: "legacy",
+      identifier: "PROJ-LEGACY",
+      kind: "evolution",
+      status: "todo",
+      evolution_json: JSON.stringify(LEGACY),
+      acceptance_json: JSON.stringify([LEGACY_CRITERION]),
+      acceptance_revision: 1,
+    });
+    const triggers = () =>
+      board.db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'tasks' ORDER BY name")
+        .all()
+        .map((row) => row.name);
+    return { dir, board, twelve: shipped.find((m) => m.version === "0012"), triggers, before: triggers() };
+  }
+
+  it("rewrites $.aim to $.goal, keeps the rest of the brief, and is idempotent", async () => {
+    const { dir, board, twelve, triggers, before } = await boardBeforeUpgrade();
+    try {
+      writeFileSync(join(dir, fileName(twelve)), twelve.sql, "utf8");
+      assert.deepEqual(applyMigrations(board.db, { dir }).applied.map((m) => m.version), ["0012"]);
+
+      const upgraded = board.db.prepare("SELECT evolution_json FROM tasks WHERE id = 'legacy'").get();
+      const brief = JSON.parse(upgraded.evolution_json);
+      assert.equal(brief.goal, "the legacy aim");
+      assert.equal(Object.hasOwn(brief, "aim"), false, "the old key is removed");
+      assert.deepEqual(brief.criteria, [LEGACY_CRITERION]);
+      assert.equal(brief.frozen_at, TS, "the rest of the brief is untouched");
+
+      // The file is safe to run a second time: the rewrite matches only a row
+      // that still carries `$.aim`, and the triggers are dropped-if-exists first.
+      board.db.exec(twelve.sql);
+      assert.equal(
+        board.db.prepare("SELECT evolution_json FROM tasks WHERE id = 'legacy'").get().evolution_json,
+        upgraded.evolution_json,
+        "a second run changes nothing",
+      );
+      assert.deepEqual(
+        board.db
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'tr_tasks_evolution_shape_%' ORDER BY name")
+          .all()
+          .map((row) => row.name),
+        ["tr_tasks_evolution_shape_ins", "tr_tasks_evolution_shape_upd"],
+        "the two shape triggers are recreated, not duplicated",
+      );
+
+      // The rebuilt trigger reads `$.goal` and caps the list at 128.
+      const base = { criteria: [LEGACY_CRITERION], evaluation: { [LEGACY_CRITERION]: "review" }, slice_rounds: 12, max_rounds: 12, frozen_by: "Terry", frozen_at: TS };
+      assert.equal(
+        reasonCode(() =>
+          insertTask(board.db, {
+            id: "old-key",
+            identifier: "PROJ-OLDKEY",
+            kind: "evolution",
+            evolution_json: JSON.stringify(LEGACY),
+            acceptance_json: JSON.stringify([LEGACY_CRITERION]),
+          }),
+        ),
+        "VALIDATION_FAILED",
+        "the retired `aim` key no longer satisfies the shape",
+      );
+      assert.equal(
+        reasonCode(() =>
+          insertTask(board.db, {
+            id: "new-key",
+            identifier: "PROJ-NEWKEY",
+            kind: "evolution",
+            evolution_json: JSON.stringify({ goal: "the new goal", ...base }),
+            acceptance_json: JSON.stringify([LEGACY_CRITERION]),
+          }),
+        ),
+        "NO_ERROR",
+      );
+
+      const criterion = (n) => `criterion ${n}`;
+      const list = (n) => Array.from({ length: n }, (_, i) => criterion(i + 1));
+      const evolutionFor = (criteria) => ({
+        goal: "a wide goal",
+        criteria,
+        evaluation: Object.fromEntries(criteria.map((c) => [c, "review"])),
+        slice_rounds: 12,
+        max_rounds: 12,
+        frozen_by: "Terry",
+        frozen_at: TS,
+      });
+      assert.equal(
+        reasonCode(() =>
+          insertTask(board.db, {
+            id: "wide-ok",
+            identifier: "PROJ-WIDEOK",
+            kind: "evolution",
+            evolution_json: JSON.stringify(evolutionFor(list(128))),
+            acceptance_json: JSON.stringify(list(128)),
+          }),
+        ),
+        "NO_ERROR",
+        "128 is inside the widened ceiling",
+      );
+      assert.equal(
+        reasonCode(() =>
+          insertTask(board.db, {
+            id: "wide-no",
+            identifier: "PROJ-WIDENO",
+            kind: "evolution",
+            evolution_json: JSON.stringify(evolutionFor(list(129))),
+            acceptance_json: JSON.stringify(list(129)),
+          }),
+        ),
+        "VALIDATION_FAILED",
+        "129 is over it",
+      );
+
+      // The baseline trigger is not part of the rename and still holds.
+      assert.equal(
+        reasonCode(() =>
+          insertTask(board.db, {
+            id: "outside",
+            identifier: "PROJ-OUTSIDE",
+            kind: "evolution",
+            evolution_json: JSON.stringify({ goal: "g", ...base, criteria: ["not in the baseline"], evaluation: { "not in the baseline": "review" } }),
+            acceptance_json: JSON.stringify([LEGACY_CRITERION]),
+          }),
+        ),
+        "VALIDATION_FAILED",
+        "every criterion must still be in the acceptance baseline",
+      );
+      assert.deepEqual(triggers(), before, "0012 replaces two triggers and adds none");
     } finally {
       board.close();
     }

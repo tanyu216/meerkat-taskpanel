@@ -349,9 +349,9 @@ export const COMMANDS = [
         review_round: flags.reviewRound,
         parent: flags.parent,
         // ADR 0027 — the evolution brief. The service refuses an agent that
-        // supplies any of these: the aim, criteria and safety cap are the
+        // supplies any of these: the goal, criteria and safety cap are the
         // human's decision (G1).
-        aim: flags.aim,
+        goal: flags.goal,
         criterion: flags.criterion,
         criterion_commands: flags.criterionCommands,
         max_rounds: flags.maxRounds,
@@ -618,10 +618,10 @@ export const COMMANDS = [
         acceptance_revision: flags.acceptanceRevision,
         acceptance_mode: flags.acceptanceMode,
         reason: flags.reason,
-        // ADR 0027 — the evolution edits. `aim`/`criterion`/`max_rounds` are
+        // ADR 0027 — the evolution edits. `goal`/`criterion`/`max_rounds` are
         // human-only in the service; `slice_rounds` is the director's checkpoint
         // cadence; `evolution_freeze` writes the person's confirmation.
-        aim: flags.aim,
+        goal: flags.goal,
         criterion: flags.criterion,
         criterion_commands: flags.criterionCommands,
         slice_rounds: flags.sliceRounds,
@@ -640,7 +640,7 @@ export const COMMANDS = [
         return {
           data: null,
           human: "",
-          warnings: ["nothing to update: pass at least one of --title/--description/--priority/--kind/--label/--meta/--acceptance/--drop-acceptance/--acceptance-mode/--aim/--criterion/--criterion-command/--evolution-slice-rounds/--evolution-max-rounds/--evolution-freeze"],
+          warnings: ["nothing to update: pass at least one of --title/--description/--priority/--kind/--label/--meta/--acceptance/--drop-acceptance/--acceptance-mode/--goal/--criterion/--criterion-command/--evolution-slice-rounds/--evolution-max-rounds/--evolution-freeze"],
         };
       }
       const payload = await ctx.client.patch(`/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}`, body);

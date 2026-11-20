@@ -486,7 +486,7 @@ svg[data-token-icon][hidden] { display: none; }
   text-transform: uppercase;
   color: var(--brand-text-3);
 }
-.td-evo-aim {
+.td-evo-goal {
   margin: 0;
   font-size: 13px;
   line-height: 1.55;

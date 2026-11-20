@@ -169,7 +169,7 @@ function evolutionCard(overrides = {}) {
     status: "todo",
     assignee: null,
     evolution: {
-      aim: "reach the goal",
+      goal: "reach the goal",
       criteria: ["the gate is green", "the docs match"],
       evaluation: { "the gate is green": "review", "the docs match": "review" },
       slice_rounds: 12,
@@ -950,7 +950,7 @@ describe("workflow plan → execution", () => {
       delivery_round: 13,
       status_changed_at: "2026-10-08T00:04:00.000Z",
       evolution: {
-        aim: "reach the goal",
+        goal: "reach the goal",
         criteria: ["the gate is green"],
         evaluation: { "the gate is green": "review" },
         slice_rounds: 12,

@@ -1967,7 +1967,7 @@ export function createSessionPool(input = {}) {
             if (row.replan === true || row.checkpoint === true) {
               // ADR 0027 §6.3 — an evolution whose decision row failed twice is
               // parked `no_plan`: the automatic path is spent, and the person
-              // who owns the aim decides. The marker is what keeps the phase
+              // who owns the goal decides. The marker is what keeps the phase
               // from enqueueing the same row every tick.
               holdEvolutionNoPlan(row, "the director never settled the decision row");
               continue;
@@ -3376,7 +3376,7 @@ export function createSessionPool(input = {}) {
     const body = [
       `The loop could not get a ${what} for this evolution (${reason}).`,
       "",
-      "Its decision row ended the automatic path. The evolution's aim and its next increment are a",
+      "Its decision row ended the automatic path. The evolution's goal and its next increment are a",
       "person's to decide: repair the director lane or plan by hand, then move this card back to",
       "`todo` (or `in_progress`), or cancel the evolution.",
     ].join("\n");

@@ -1106,7 +1106,7 @@ async function announceIntake(id) {
 /**
  * TP-0235 — create a frozen evolution card, as a person.
  *
- * The evolution face is the one creation path the human completes: the aim and
+ * The evolution face is the one creation path the human completes: the goal and
  * criteria are the frozen contract, so they cannot be routed to the director
  * like an intake description. The browser sends no actor header, so the server
  * records the configured human — which is exactly who is allowed to freeze.
@@ -1117,7 +1117,7 @@ async function announceIntake(id) {
  * the caller's `idem` makes a retry converge on the same card before re-sending
  * the patch — the two writes cannot leave duplicates.
  *
- * @param {{project_id: string, title: string, aim: string, criterion: string[],
+ * @param {{project_id: string, title: string, goal: string, criterion: string[],
  *   max_rounds?: number, slice_rounds?: number, idem?: string}} payload
  */
 export async function createEvolution(payload) {

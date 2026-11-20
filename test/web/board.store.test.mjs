@@ -2276,7 +2276,7 @@ describe("web/board — evolution create", () => {
     const task = await createEvolution({
       project_id: "p1",
       title: "The board stays responsive",
-      aim: "The board stays responsive",
+      goal: "The board stays responsive",
       criterion: ["First paint under 1s", "List keeps pagination"],
       max_rounds: 12,
       slice_rounds: 12,
@@ -2287,8 +2287,8 @@ describe("web/board — evolution create", () => {
     const post = calls.find((call) => call.method === "POST");
     assert.equal(post.url, "/api/v1/tasks");
     assert.equal(post.body.kind, "evolution");
-    assert.equal(post.body.title, "The board stays responsive", "the title is the aim (no second name field)");
-    assert.equal(post.body.aim, "The board stays responsive");
+    assert.equal(post.body.title, "The board stays responsive", "the title is the goal (no second name field)");
+    assert.equal(post.body.goal, "The board stays responsive");
     assert.deepEqual(post.body.criterion, ["First paint under 1s", "List keeps pagination"]);
     assert.equal(post.body.max_rounds, 12);
     assert.equal(post.body.slice_rounds, undefined, "`slice_rounds` is not a create field");
@@ -2308,8 +2308,8 @@ describe("web/board — evolution create", () => {
 
     const task = await createEvolution({
       project_id: "p1",
-      title: "Aim",
-      aim: "Aim",
+      title: "Goal",
+      goal: "Goal",
       criterion: ["a"],
       max_rounds: 24,
       slice_rounds: 6,
@@ -2333,7 +2333,7 @@ describe("web/board — evolution create", () => {
     });
 
     await assert.rejects(
-      createEvolution({ project_id: "p1", title: "Aim", aim: "Aim", criterion: ["a"], max_rounds: 12, slice_rounds: 6, idem: "idem-3" }),
+      createEvolution({ project_id: "p1", title: "Goal", goal: "Goal", criterion: ["a"], max_rounds: 12, slice_rounds: 6, idem: "idem-3" }),
       (err) => err.code === "VERSION_CONFLICT",
       "the caller still sees the failed cadence write",
     );

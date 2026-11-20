@@ -80,7 +80,7 @@ Without `--include` the payload is byte-identical to what it always was.
 | `labels` | string[] | derived — always an array |
 | `meta` | object | derived — always an object; carries `target` and a team's own keys |
 | `role` | string | derived — `task` · `epic` · `review` · `evolution`; equals the stored `kind` for a current row, and a legacy `meta.review_of`-only row whose mirror cannot be resolved still reads `review` while `kind` stays `task` |
-| `evolution` | object | derived — always an object. On an `evolution` card the brief (`aim`, `criteria[]`, `evaluation{}` keyed by criterion text, `slice_rounds`, `max_rounds`), plus `frozen_by`/`frozen_at` once a person has frozen the criteria; an intake draft in `backlog` carries neither until then. `{}` on every other kind (ADR 0027) |
+| `evolution` | object | derived — always an object. On an `evolution` card the brief (`goal`, `criteria[]`, `evaluation{}` keyed by criterion text, `slice_rounds`, `max_rounds`), plus `frozen_by`/`frozen_at` once a person has frozen the criteria; an intake draft in `backlog` carries neither until then. `{}` on every other kind (ADR 0027) |
 | `review_of` | string \| null | derived — the audited card's **identifier** |
 | `acceptance` | string[] | derived — the **frozen baseline**, the delivery contract |
 | `acceptance_revision` | number | derived — the baseline's revision (the prune's CAS) |

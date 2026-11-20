@@ -31,6 +31,7 @@
  */
 
 import {
+  ACCEPTANCE_MAX_ITEMS,
   ACCEPTANCE_TRUNCATION_MARKER,
   DEFAULT_REVIEW_AGING_MS,
   DEFAULT_REWORK_MAX_ROUNDS,
@@ -643,7 +644,7 @@ const MUST_FIX_NUMBERED = /^\s*\d+[.)]\s+(\S.*)$/;
  * The review contract asks for a numbered list (`1. …`) or a checkbox list
  * (`- [ ] …`); plain bullets and prose stay context, because a reviewer's
  * explanation is not an instruction. Bounded: a verdict must never be able to
- * flood the original's 64-item acceptance baseline.
+ * flood the original's 192-item acceptance baseline.
  *
  * @param {unknown} findings
  * @returns {string[]}
@@ -1129,7 +1130,7 @@ function reviewAction(task, ref, round, reviewer, gate = null) {
     // and the review report can be checked against both. The checklist grows as the
     // review contract grows, so cap the copied original dynamically: the original
     // baseline is checked separately by assertReviewEvidence, and the review card
-    // itself stays inside the board's 64-item cap.
+    // itself stays inside the board's 192-item acceptance cap.
     acceptance: reviewAcceptance(task, ref),
   };
 }
@@ -1137,7 +1138,7 @@ function reviewAction(task, ref, round, reviewer, gate = null) {
 /** The review card's own baseline: the original's snapshot + the review checklist. */
 function reviewAcceptance(task, ref) {
   const checklist = reviewChecklist(task, ref);
-  const originalCap = Math.max(0, 64 - checklist.length);
+  const originalCap = Math.max(0, ACCEPTANCE_MAX_ITEMS - checklist.length);
   return [
     ...(Array.isArray(task.acceptance) ? task.acceptance.slice(0, originalCap) : []),
     ...checklist,
@@ -2689,7 +2690,7 @@ function planEvolutionNoProgress(input = {}) {
         `${ref} has no progress to roll up: every child of this increment is terminal and none is done.`,
         "",
         "The evolution stays out of review. Plan a new increment, or cancel the evolution —",
-        "a person owns the aim and the decision to stop.",
+        "a person owns the goal and the decision to stop.",
       ].join("\n"),
     });
   }
@@ -2846,7 +2847,7 @@ function evolutionHoldQuestionFor({ ref, code, round, maxRounds }) {
     return [
       `${ref} reached a director checkpoint at round ${round}, and the director escalated it.`,
       "",
-      "The matter is outside the director's authority — the aim, the frozen criteria, the",
+      "The matter is outside the director's authority — the goal, the frozen criteria, the",
       "safety cap or the design has to change. Decide, then move this card back to `todo`",
       "(or `in_progress`) with a new epoch, or cancel the evolution.",
     ].join("\n");
@@ -2856,7 +2857,7 @@ function evolutionHoldQuestionFor({ ref, code, round, maxRounds }) {
     "",
     "The increment just reviewed repeats the previous plan and the evaluation did not move,",
     "so another automatic round would spend the same effort for the same result. Decide:",
-    "narrow the aim, change the plan with new evidence, or cancel the evolution — then move",
+    "narrow the goal, change the plan with new evidence, or cancel the evolution — then move",
     "this card back to `todo` (or `in_progress`).",
   ].join("\n");
 }

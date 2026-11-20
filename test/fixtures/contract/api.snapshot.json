@@ -996,9 +996,6 @@
               ],
               "type": "string"
             },
-            "aim": {
-              "type": "string"
-            },
             "allow_dup": {
               "type": "boolean"
             },
@@ -1028,6 +1025,9 @@
             },
             "force_create": {
               "type": "boolean"
+            },
+            "goal": {
+              "type": "string"
             },
             "idem": {
               "type": "string"
@@ -1153,9 +1153,6 @@
             "acceptance_revision": {
               "type": "integer"
             },
-            "aim": {
-              "type": "string"
-            },
             "assignee": {
               "type": "string"
             },
@@ -1179,6 +1176,9 @@
             },
             "force_create": {
               "type": "boolean"
+            },
+            "goal": {
+              "type": "string"
             },
             "if_version": {
               "type": "integer"
@@ -1843,7 +1843,7 @@
       }
     }
   ],
-  "schema_version": 4,
+  "schema_version": 5,
   "wire": [
     {
       "fields": {

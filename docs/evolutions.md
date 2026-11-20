@@ -6,7 +6,7 @@ view ship in the engine, CLI, contract and board; the decision is
 person accepts it). This page describes current behaviour.
 
 An **evolution** is a fourth card kind (`kind='evolution'`): a non-claimable container that
-carries an aim, a frozen criterion list, how each criterion is evaluated, and a safety cap. It
+carries a goal, a frozen criterion list, how each criterion is evaluated, and a safety cap. It
 exists because a human's goal can take more than one deliverable to reach, and the
 board needs an object that keeps planning, evaluating and improving until the goal is met —
 without becoming a second loop or a second source of truth.
@@ -34,8 +34,8 @@ set of cards from an evaluation.**
 
 | Term | Meaning |
 |---|---|
-| **Evolution** | A `kind='evolution'` card: a self-iterating container carrying an aim, frozen criteria, their evaluation methods and a safety cap. |
-| **Aim** | The one sentence saying what the evolution is trying to reach. It is not the kind name and does not collide with a task's own goal. |
+| **Evolution** | A `kind='evolution'` card: a self-iterating container carrying a goal, frozen criteria, their evaluation methods and a safety cap. |
+| **Goal (evolution)** | The one sentence saying what the evolution is trying to reach, stored as `evolution_json.goal` and shown as “Goal” / “目标”. It is not the kind name. |
 | **Evolution round** | One `plan → execute → evaluate → decide` pass; it **is** the evolution card's `delivery_round`. |
 | **Increment** | The 1..N child cards one evolution round produces, planned by the director. It is the *current* set only; earlier increments are detached. |
 | **Slice** | The number of consecutive rounds between two director checkpoints (`slice_rounds`, default 12). A decision cadence, not a budget. |
@@ -44,8 +44,9 @@ set of cards from an evaluation.**
 
 What these are not:
 
-- An **Aim** is not a new field on every card. Every card has a goal; the evolution is the
-  container *around* an aim, which is why the kind is not called `objective` or `goal`.
+- A **Goal (evolution)** is a field of the evolution's brief, not a new field on every card.
+  Every card has a goal in the ordinary sense; the evolution is the container *around* one,
+  which is why the kind is not called `objective` or `goal`.
 - An **Evolution round** is not a **delivery round**. A delivery round is one card's evidence
   counter; a decision round is the director's question frontier; an evolution round is the
   plan-evaluate loop above both. The evolution round reuses `delivery_round` as its storage,
@@ -100,7 +101,7 @@ What these are not:
 
 ```json
 {
-  "aim": "one sentence",
+  "goal": "one sentence",
   "criteria": ["criterion 1 verbatim", "criterion 2 verbatim"],
   "evaluation": {
     "criterion 1 verbatim": "command: npm test",
@@ -117,9 +118,10 @@ What these are not:
   baseline, and reuses the existing freeze/append/prune rules. `evolution_json.criteria` is
   the **frozen key list**; it is what separates an evolution criterion from a review must-fix
   item. The service writes one string to both places and a trigger keeps them in step.
-- **At most 20 criteria.** Acceptance totals 64 and `reviewAcceptance` truncates the original
-  acceptance to `64 - checklist`; a longer criterion list would silently drop items. Creation
-  and freeze fail fast above 20.
+- **At most 128 criteria.** Acceptance totals 192 and `reviewAcceptance` truncates the original
+  acceptance to `192 - checklist`; a longer criterion list would silently drop items. Creation
+  and freeze fail fast above 128. The acceptance baseline is 192 items, a report is 192 items
+  and 256 KiB, so a round can answer every criterion and still carry evidence.
 - `evaluation` is keyed by `acceptanceKey(criterion)` — NFKC, whitespace collapsed, lowercased
   — so a criterion and its evaluation cannot drift by spelling. Only two forms exist:
   `command:<command>` (the command's result is the evidence) and `review` (the reviewer's
@@ -313,13 +315,13 @@ the director could idle without a plan. A row that fails twice fails, and the ev
 
 ### Entry points
 
-- **A person creates the card directly.** `issue create --kind evolution --aim … --criterion …`
+- **A person creates the card directly.** `issue create --kind evolution --goal … --criterion …`
   freezes the criteria at creation, writes `frozen_by`/`frozen_at`, and lands the card in
   `todo`; the evolution phase plans round 1.
 - **Intake creates a draft.** When the director reads a description as an outcome (multiple
   rounds, criteria spanning several deliverables), it creates a `backlog` evolution carrying
   `meta.intake_request` and the verbatim criteria; derived criteria are only a
-  `confirm_request` proposal. Before the confirm request, the director reads the aim against
+  `confirm_request` proposal. Before the confirm request, the director reads the goal against
   the stated criteria and proposes a criterion — with its evaluation method — for each property
   the list leaves unmeasured; only the person's confirmed text freezes. A person confirms; the
   director writes the freeze and moves the card to `todo`. An unconfirmed evolution stays in
@@ -336,7 +338,7 @@ the director could idle without a plan. A row that fails twice fails, and the ev
 | Decision | Who | When | Record |
 |---|---|---|---|
 | Continue/stop, next slice length, metric, each round's plan | **director** | every checkpoint / round | `decision` comment + `meta.checkpoint` + `meta.round_plan` |
-| Aim / criteria / safety (`max_rounds`, default 12, cap 64) | **human** | creation, freeze, escalation | `evolution_json` + audit |
+| Goal / criteria / safety (`max_rounds`, default 12, cap 64) | **human** | creation, freeze, escalation | `evolution_json` + audit |
 | `acceptance_mode` | the standard creation rules | creation | the card column; no evolution rule |
 | Whether the goal is reached | the card's `acceptance_mode` (`auto`: loop applying `APPROVE`; `human`: a person; `off`: the deliverer) | card close | the standard acceptance rules |
 | Each round's criteria verdicts | **reviewer** | every round | the review verdict |
@@ -344,13 +346,13 @@ the director could idle without a plan. A row that fails twice fails, and the ev
 | The hard cap of 64 | architecture/product | a new decision | ADR + code |
 | Loop defaults (slice/safety) | the operator | install/run | `.env` / flags |
 
-The director's limits: it may not amend the aim or criteria, may not exceed the safety cap,
+The director's limits: it may not amend the goal or criteria, may not exceed the safety cap,
 and may not perform the card's final acceptance. It decides iteration on evidence — review
 verdicts, criterion coverage, plan diffs and, when present, a metric trend — and escalates a
 goal change, the cap or its own inability to plan.
 
 **Project E2 carve-out.** The project's `docs/agents/decision-policy.md` assigns general E2 to
-the director. An evolution's aim and criteria are the human's goal and are human-only: an
+the director. An evolution's goal and criteria are the person's and are human-only: an
 agent may propose, never amend.
 
 ## Evaluation gate
@@ -419,7 +421,7 @@ unobservable and cannot be approved.
 A review's numbered must-fix items live for **this round only**: they are written to
 `meta.round_digest.must_fix` (bounded, at most 8), to the review's `kind=change` comment and to
 the replan ledger. They are **never appended to the evolution's permanent acceptance**, which
-holds only the criteria (≤20) — otherwise a long run would exhaust the 64-item acceptance. The
+holds only the criteria (≤128) — otherwise a long run would exhaust the 192-item acceptance. The
 next round's reviewer reads the previous review and ledger, not a permanent baseline.
 
 ## Replan
@@ -489,8 +491,8 @@ archived review card.
   metric trend (when present), the rounds used, the plans tried, the unmet criteria and gaps,
   and the remaining cap. The **director** decides continue / stop / adjust the plan / adjust
   the metric or slice, writing `meta.checkpoint` + a `decision` comment. The checkpoint turn
-  also reads the aim against the frozen criteria: at most five evidenced candidates, each with
-  one disposition in the decision comment; a proposed criterion, aim change or raised cap
+  also reads the goal against the frozen criteria: at most five evidenced candidates, each with
+  one disposition in the decision comment; a proposed criterion, goal change or raised cap
   escalates to the person (E2). A normal checkpoint does not block the card and does not
   interrupt a person; only a director escalation does.
 - **The loop's defaults fill a missing value, never override a frozen one.** The two keys are
@@ -541,7 +543,7 @@ archived review card.
 
 ## Invariants
 
-- **G1 — a person freezes the goal.** Aim, criteria and the safety cap are human decisions; an
+- **G1 — a person freezes the goal.** Goal, criteria and the safety cap are human decisions; an
   agent may only propose. Without a human freeze an evolution never enters an automatic round.
 - **G2 — evaluation is independent.** In `auto`/`human` the reviewer lane evaluates and the
   producer never evaluates its own evolution. `off` is the standard explicit trust opt-out and
@@ -689,7 +691,7 @@ The design was staged so each card landed separately reviewable:
    (documentation only).
 2. **P1** — the shape: enum, `evolution_json`, the migration and its triggers, the parent
    matrix, wire (`role=evolution`), CLI, the contract snapshots, `kind` immutability, the
-   human-only aim/criteria/cap and the CAS write path, minimal web compatibility.
+   human-only goal/criteria/cap and the CAS write path, minimal web compatibility.
 3. **P2** — container behaviour: rollup (two sections), review dispatch, auto-start up the
    parent chain, scan skips, `epic → evolution → task`, current increment ≤32, detach after a
    round, detach-history queries.
@@ -711,5 +713,5 @@ The design was staged so each card landed separately reviewable:
 - [acceptance.md](acceptance.md) — who closes a card, and what `off` means for an evolution.
 - [scheduling.md](scheduling.md) — the workflow pass, the director lane and the replan/
   checkpoint rows that plan an increment.
-- [../GLOSSARY.md](../GLOSSARY.md) — Evolution, Aim, Evolution round, Increment, Slice,
-  Evaluation, Evolution epoch.
+- [../GLOSSARY.md](../GLOSSARY.md) — Evolution, Goal (evolution), Evolution round, Increment,
+  Slice, Evaluation, Evolution epoch.

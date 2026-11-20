@@ -13,6 +13,8 @@
 
 import { DomainError, isDomainError } from "../../foundation/errors.mjs";
 import {
+  ACCEPTANCE_AUTHOR_MAX_ITEMS,
+  ACCEPTANCE_MAX_ITEMS,
   CLAIM_STALE_ANY_MS,
   CLAIM_STALE_SAME_MS,
   HEARTBEAT_FRESH_MS,
@@ -62,7 +64,7 @@ import {
   evolutionIsFrozen,
   freezeEvolution,
   normalizeCriterionCommands,
-  withEvolutionAim,
+  withEvolutionGoal,
   withEvolutionMaxRounds,
   withEvolutionSliceRounds,
 } from "../domain/evolution.mjs";
@@ -88,7 +90,7 @@ import { advanceContainerForChild, hasChildStarted, startContainerForChild } fro
 
 /** The create fields that carry an evolution's frozen brief. */
 const EVOLUTION_CREATE_FIELDS = Object.freeze([
-  "aim",
+  "goal",
   "criterion",
   "criterionCommands",
   "maxRounds",
@@ -101,24 +103,24 @@ const EVOLUTION_CREATE_FIELDS = Object.freeze([
  * is the whole rule.
  *
  * The one agent-written shape is the **intake draft** (§5.1): a `backlog` card
- * carrying `meta.intake_request`, whose aim and criteria are the person's own
+ * carrying `meta.intake_request`, whose goal and criteria are the person's own
  * words and whose safety cap stays unwritten. It cannot execute until a person
  * confirms and the freeze is stamped, so G1 is still the person's to give.
  */
 function assertHumanEvolutionDecision(actor, input, { intakeDraft = false } = {}) {
   const given = EVOLUTION_CREATE_FIELDS.filter((key) => input[key] !== undefined);
-  if (given.length === 0) return; // `buildEvolution` then refuses the missing aim
+  if (given.length === 0) return; // `buildEvolution` then refuses the missing goal
   if (actor.kind === HUMAN_KIND) return;
-  // An intake draft may carry the person's own aim and criteria, never the
+  // An intake draft may carry the person's own goal and criteria, never the
   // safety cap or a command: those are not words a draft can quote, and a
   // command is frozen by a person or not at all.
   if (intakeDraft && !given.includes("maxRounds") && !given.includes("criterionCommands")) return;
   throw new DomainError("VALIDATION_FAILED", {
-    message: "an evolution's aim, criteria, evaluation commands and safety cap are a human decision",
+    message: "an evolution's goal, criteria, evaluation commands and safety cap are a human decision",
     details: { field: given[0], actorKind: actor.kind, actorId: actor.id },
     hint: {
       fix:
-        "ask a person to create the card with --aim/--criterion/--criterion-command/--max-rounds, " +
+        "ask a person to create the card with --goal/--criterion/--criterion-command/--max-rounds, " +
         "or file an intake request",
     },
   });
@@ -174,7 +176,7 @@ function assertNoEvolutionFields(input) {
   const given = EVOLUTION_CREATE_FIELDS.filter((key) => input[key] !== undefined);
   if (given.length === 0) return;
   throw new DomainError("VALIDATION_FAILED", {
-    message: "aim, criterion, criterion-command and max-rounds belong to an evolution card",
+    message: "goal, criterion, criterion-command and max-rounds belong to an evolution card",
     details: { field: given[0], kind: input.kind ?? TASK_KIND.TASK },
     hint: { fix: "create the card with --kind evolution" },
   });
@@ -182,7 +184,7 @@ function assertNoEvolutionFields(input) {
 
 /**
  * @param {object} ctx
- * @param {{projectId: string, title: string, actor: object, assignee?: string, assigneeKind?: string, reporter?: string, reporterKind?: string, forceCreate?: boolean, idem?: string, allowDup?: boolean, reviewOf?: string, reviewRound?: number, parent?: string, aim?: string, criterion?: string[], maxRounds?: number, [key: string]: unknown}} input
+ * @param {{projectId: string, title: string, actor: object, assignee?: string, assigneeKind?: string, reporter?: string, reporterKind?: string, forceCreate?: boolean, idem?: string, allowDup?: boolean, reviewOf?: string, reviewRound?: number, parent?: string, goal?: string, criterion?: string[], maxRounds?: number, [key: string]: unknown}} input
  */
 export function createTask(ctx, input) {
   const actor = actorOf(input.actor);
@@ -354,14 +356,14 @@ export function createTask(ctx, input) {
       // 0032 — freeze the acceptance baseline at creation. `meta.acceptance` is
       // the modern spelling; `acceptance_legacy` is the imported fallback. The
       // review card's list is the original's baseline plus the generic checks,
-      // so it gets the 64-item ceiling; a normal card is capped at 60.
+      // so it gets the hard ceiling; a normal card is capped at the author cap.
       candidate.acceptance = normalizeAcceptanceList(
         candidate.meta?.acceptance ?? candidate.meta?.acceptance_legacy ?? [],
-        { maxItems: marker.reviewOfId !== null ? 64 : 60 },
+        { maxItems: marker.reviewOfId !== null ? ACCEPTANCE_MAX_ITEMS : ACCEPTANCE_AUTHOR_MAX_ITEMS },
       );
       candidate.acceptanceRevision = candidate.acceptance.length > 0 ? 1 : 0;
 
-      // ADR 0027 — the evolution brief. The aim, criteria and safety cap are
+      // ADR 0027 — the evolution brief. The goal, criteria and safety cap are
       // the human's decision (G1): an agent may propose them, never write them.
       // The criteria are also the acceptance baseline, written from the same
       // strings, and the database keeps the two in step.
@@ -386,13 +388,13 @@ export function createTask(ctx, input) {
             },
             hint: {
               fix:
-                "a person creates the card with --kind evolution --aim/--criterion; " +
+                "a person creates the card with --kind evolution --goal/--criterion; " +
                 "an intake draft needs --status backlog and --meta intake_request=<id>",
             },
           });
         }
         const evolution = buildEvolution({
-          aim: input.aim,
+          goal: input.goal,
           criteria: input.criterion ?? [],
           criterionCommands: input.criterionCommands,
           maxRounds: input.maxRounds,
@@ -923,7 +925,7 @@ export function updateTask(ctx, input) {
             });
           }
           const dropKeys = new Set(
-            normalizeAcceptanceList(input.acceptanceDrop, { maxItems: 64 }).map(acceptanceKey),
+            normalizeAcceptanceList(input.acceptanceDrop, { maxItems: ACCEPTANCE_MAX_ITEMS }).map(acceptanceKey),
           );
           const next = current.acceptance.filter((text) => !dropKeys.has(acceptanceKey(text)));
           if (next.length !== current.acceptance.length) {
@@ -948,11 +950,11 @@ export function updateTask(ctx, input) {
             acceptanceApplied = true;
           }
         } else if (input.acceptance !== undefined) {
-          const appended = normalizeAcceptanceList(input.acceptance, { maxItems: 60 });
+          const appended = normalizeAcceptanceList(input.acceptance, { maxItems: ACCEPTANCE_AUTHOR_MAX_ITEMS });
           const keys = new Set(current.acceptance.map(acceptanceKey));
           const added = appended.filter((text) => !keys.has(acceptanceKey(text)));
           if (added.length > 0) {
-            const next = normalizeAcceptanceList([...current.acceptance, ...added], { maxItems: 64 });
+            const next = normalizeAcceptanceList([...current.acceptance, ...added], { maxItems: ACCEPTANCE_MAX_ITEMS });
             task = ctx.repos.tasks.setAcceptance({
               id: current.id,
               acceptance: next,
@@ -972,7 +974,7 @@ export function updateTask(ctx, input) {
         }
       }
 
-      // ADR 0027 — the evolution edits. The aim, criteria and safety cap are
+      // ADR 0027 — the evolution edits. The goal, criteria and safety cap are
       // the human's goal (G1), the slice cadence is the director's checkpoint
       // decision, and the freeze is the person's confirmation written by the
       // director. The write rides `updateCas`'s `ifVersion`, so a stale caller
@@ -981,7 +983,7 @@ export function updateTask(ctx, input) {
       let evolutionApplied = false;
       const willFreeze = input.evolutionFreeze === true;
       const wantsEvolution =
-        input.aim !== undefined ||
+        input.goal !== undefined ||
         input.criterion !== undefined ||
         input.criterionCommands !== undefined ||
         input.sliceRounds !== undefined ||
@@ -991,28 +993,28 @@ export function updateTask(ctx, input) {
         if (current.kind !== TASK_KIND.EVOLUTION) {
           throw new DomainError("VALIDATION_FAILED", {
             message:
-              "--aim, --criterion, --criterion-command, --evolution-slice-rounds, " +
+              "--goal, --criterion, --criterion-command, --evolution-slice-rounds, " +
               "--evolution-max-rounds and --evolution-freeze belong to an evolution card",
             details: { field: "kind", taskId: current.id, kind: current.kind },
             hint: { fix: "create the card with --kind evolution" },
           });
         }
         if (
-          (input.aim !== undefined ||
+          (input.goal !== undefined ||
             input.criterion !== undefined ||
             input.criterionCommands !== undefined) &&
           actor.kind !== HUMAN_KIND
         ) {
           const field =
-            input.aim !== undefined
-              ? "aim"
+            input.goal !== undefined
+              ? "goal"
               : input.criterion !== undefined
                 ? "criterion"
                 : "criterion_command";
           throw new DomainError("VALIDATION_FAILED", {
-            message: "an evolution's aim, criteria and evaluation commands are a human decision",
+            message: "an evolution's goal, criteria and evaluation commands are a human decision",
             details: { field, actorKind: actor.kind, actorId: actor.id },
-            hint: { fix: "ask a person to change the aim, append a criterion or set a command" },
+            hint: { fix: "ask a person to change the goal, append a criterion or set a command" },
           });
         }
         // The safety cap is the person's escalation decision (§3.4): only a
@@ -1044,7 +1046,7 @@ export function updateTask(ctx, input) {
           });
         }
         let next = current.evolution ?? {};
-        if (input.aim !== undefined) next = withEvolutionAim(next, input.aim);
+        if (input.goal !== undefined) next = withEvolutionGoal(next, input.goal);
         if (input.sliceRounds !== undefined) next = withEvolutionSliceRounds(next, input.sliceRounds);
         if (input.maxRounds !== undefined) next = withEvolutionMaxRounds(next, input.maxRounds);
         if (willFreeze) next = freezeEvolution(next, freezeStampFor(ctx, current, actor, now));
@@ -1058,7 +1060,7 @@ export function updateTask(ctx, input) {
           const baseline = new Set(task.acceptance.map(acceptanceKey));
           const fresh = added.filter((text) => !baseline.has(acceptanceKey(text)));
           if (fresh.length > 0) {
-            const grown = normalizeAcceptanceList([...task.acceptance, ...fresh], { maxItems: 64 });
+            const grown = normalizeAcceptanceList([...task.acceptance, ...fresh], { maxItems: ACCEPTANCE_MAX_ITEMS });
             task = ctx.repos.tasks.setAcceptance({
               id: current.id,
               acceptance: grown,
@@ -1113,7 +1115,7 @@ export function updateTask(ctx, input) {
               "acceptance_mode",
               "acceptance",
               "acceptance_drop",
-              "aim",
+              "goal",
               "criterion",
               "criterion_commands",
               "slice_rounds",
@@ -1337,7 +1339,7 @@ function performClaim(ctx, input) {
   if ((current.acceptance ?? []).length === 0) {
     const seeded = normalizeAcceptanceList(
       current.meta?.acceptance ?? current.meta?.acceptance_legacy ?? [],
-      { maxItems: 60 },
+      { maxItems: ACCEPTANCE_AUTHOR_MAX_ITEMS },
     );
     if (seeded.length > 0) {
       task = ctx.repos.tasks.seedAcceptance({ id: current.id, acceptance: seeded, now });

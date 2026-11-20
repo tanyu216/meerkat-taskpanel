@@ -289,7 +289,7 @@ export function fixtureApi() {
     fixture("p1", "in_progress", { identifier: "TD-6", title: "Profile the board scroll", priority: "high", labels: ["perf"], assignee: AGENT.claude, parent_id: "td_TD_EVO" }),
     // TP-0234 — the evolution container. It is a kind of its own (ADR 0027):
     // never draggable, its status follows the current increment, and its brief
-    // (`aim`, frozen criteria, evaluation forms, slice/max) rides the wire's
+    // (`goal`, frozen criteria, evaluation forms, slice/max) rides the wire's
     // `evolution` field. TD-6 is its current increment (round 2) and TD-4 its
     // detached round-1 increment — the fixture states what the board read can
     // prove rather than inventing a demo.
@@ -323,7 +323,7 @@ export function fixtureApi() {
       delivery_round: 2,
       acceptance: ["Board first paint under 1s", "List keeps server pagination", "No filter drops the queue"],
       evolution: {
-        aim: "The board stays responsive and accurate with 500 cards loaded",
+        goal: "The board stays responsive and accurate with 500 cards loaded",
         criteria: ["Board first paint under 1s", "List keeps server pagination", "No filter drops the queue"],
         evaluation: {
           "Board first paint under 1s": "review",
@@ -5346,7 +5346,7 @@ export async function run() {
         state: drawer?.getAttribute("data-state") ?? null,
         identifier: drawer?.getAttribute("data-identifier") ?? null,
         sectionShown: painted(section),
-        aim: drawer?.querySelector(".td-evo-aim")?.textContent.trim() ?? null,
+        goal: drawer?.querySelector(".td-evo-goal")?.textContent.trim() ?? null,
         criteriaMet: drawer?.querySelector("[data-evo-criteria-met]")?.textContent.trim() ?? null,
         // TP-0352 — the ledger's verdict source and the two halves' counts ride
         // the same hook, so the split line and its data cannot disagree.
@@ -5377,7 +5377,7 @@ export async function run() {
     });
     evoCheck(evoDrawer.state === "open" && evoDrawer.identifier === "TD-EVO", `the drawer did not open the evolution card (${JSON.stringify(evoDrawer.state)} / ${JSON.stringify(evoDrawer.identifier)})`);
     evoCheck(evoDrawer.sectionShown === true, "the evolution section is not painted for an evolution card");
-    evoCheck(/500 cards/.test(evoDrawer.aim ?? ""), `the section's Aim is ${JSON.stringify(evoDrawer.aim)}`);
+    evoCheck(/500 cards/.test(evoDrawer.goal ?? ""), `the section's goal is ${JSON.stringify(evoDrawer.goal)}`);
     // TP-0352 — the verdicts are the review's (all three met), not the delivery
     // report's self-assessment (partial / met / unanswered = 1 of 3), and the
     // disagreement is stated in full rather than showing one half.
@@ -5504,9 +5504,9 @@ export async function run() {
     evoCheck(evoPanel.slice === "12" && evoPanel.max === "12", `the budget defaults are ${JSON.stringify([evoPanel.slice, evoPanel.max])}`);
     evoCheck(evoPanel.submitDisabled === true, "an empty evolutionary brief leaves the submit enabled");
 
-    const evoAim = "The board stays responsive at 500 cards";
+    const evoGoal = "The board stays responsive at 500 cards";
     const evoCriteria = ["First paint under 1s", "List keeps server pagination"];
-    await page.fill("[data-create-task] [data-create-evo-aim]", evoAim);
+    await page.fill("[data-create-task] [data-create-evo-goal]", evoGoal);
     await page.locator("[data-create-task] [data-create-evo-criterion-text]").nth(0).fill(evoCriteria[0]);
     await page.locator("[data-create-task] [data-create-evo-criterion-text]").nth(1).fill(evoCriteria[1]);
     await page.waitForTimeout(120);
@@ -5536,7 +5536,7 @@ export async function run() {
     }));
     evoCheck(evoPosted.length === 1, `the submit posted ${evoPosted.length} create requests`);
     evoCheck(evoPosted[0]?.kind === "evolution", `the posted kind is ${JSON.stringify(evoPosted[0]?.kind)}`);
-    evoCheck(evoPosted[0]?.title === evoAim && evoPosted[0]?.aim === evoAim, `the posted title/aim are ${JSON.stringify([evoPosted[0]?.title, evoPosted[0]?.aim])}`);
+    evoCheck(evoPosted[0]?.title === evoGoal && evoPosted[0]?.goal === evoGoal, `the posted title/goal are ${JSON.stringify([evoPosted[0]?.title, evoPosted[0]?.goal])}`);
     evoCheck(JSON.stringify(evoPosted[0]?.criterion) === JSON.stringify(evoCriteria), `the posted criteria are ${JSON.stringify(evoPosted[0]?.criterion)}`);
     evoCheck(evoPosted[0]?.max_rounds === 12, `the posted max_rounds is ${JSON.stringify(evoPosted[0]?.max_rounds)}`);
     evoCheck(evoPosted[0]?.slice_rounds === undefined, "the default checkpoint cadence must not ride the create wire");

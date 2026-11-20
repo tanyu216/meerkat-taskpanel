@@ -2888,7 +2888,7 @@ added. `10-create-task-modal.png` and `26-create-narrow-760.png` are recaptured.
 ## 36. Evolution Web 设计轮 — kind 标识、筛选、创建、抽屉与进度
 
 Evolution 是第四种卡 kind（ADR 0027）：它是**容器**，不领取、不拖动，状态跟随当前增量
-的子卡；它的 aim 与 criteria 是冻结契约，agent 之后不能改。Web 面的问题是：这一身份在
+的子卡；它的 goal 与 criteria 是冻结契约，agent 之后不能改。Web 面的问题是：这一身份在
 一个「列=状态」的看板上怎么说，创建时怎么收结构化输入，抽屉里把哪些事实放在哪里。本轮
 只出设计与原型（`design/prototype/index.html`、`app.js`），实现由 TP-0235 承接；本轮
 不动 `src/**`、board/CLI 契约与 `web/dist`。实测见 `design/fidelity-evolution-web.md`。
@@ -2911,9 +2911,9 @@ ADR 0014 的默认隐藏仍由筛选栏自己的 review 开关管辖，不能再
 ### 36.3 创建：唯一需要结构化输入的路径
 
 任务面保持 R18/R19 的「一段描述」：字段由 director 拆卡时决定。evolution 面不能这样，
-因为 aim 和 criteria 在创建时就冻结、之后 agent 不可改，一段自然语言无法稳定推导出机器
+因为 goal 和 criteria 在创建时就冻结、之后 agent 不可改，一段自然语言无法稳定推导出机器
 要逐轮评估的判据。所以同一对话框内加 **kind 切换**：Task 面板原样，Evolution 面板收
-Aim、逐行 criteria（`review` / `command` 两种评估，`command` 行才显示命令输入）、
+Goal、逐行 criteria（`review` / `command` 两种评估，`command` 行才显示命令输入）、
 检查点间隔（1–12）与安全上限（1–64），并在提交前明示冻结。标题与提交按钮随 kind 改词
 （`writeCreateKind`），因为语言切换会把两处先还原成任务文案。
 
@@ -2923,7 +2923,7 @@ command 之前不得接受该行。
 ### 36.4 抽屉：Details 内的 Evolution section
 
 brief 与进度属于「这张卡是什么」，不是另一册记录，所以不新增第七个 tab：
-`[data-detail-evolution]` 落在 Properties 之后、Description 之前。内容依次是 Aim、
+`[data-detail-evolution]` 落在 Properties 之后、Description 之前。内容依次是 Goal、
 Progress（`met / total` 判据 + `round / max` 轮次 + 进度条 + checkpoint + 本轮增量）、
 判据台账（`met / partial / not_met / pending`，评估方式与轮次注记）、Budget（安全上限、
 冻结人/时间）与可折叠的历史增量。普通卡没有 `[data-slot="evolution"]`，整节隐藏——空

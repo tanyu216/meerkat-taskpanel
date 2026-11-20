@@ -57,7 +57,7 @@ function createEvolution(commands, overrides = {}) {
     projectId: "proj",
     title: "Reach the goal",
     kind: "evolution",
-    aim: "the goal is reached",
+    goal: "the goal is reached",
     criterion: CRITERIA,
     actor: HUMAN,
     ...overrides,

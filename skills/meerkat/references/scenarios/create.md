@@ -41,14 +41,14 @@ confirm itself. A statement true for **every run or every input** — "never cra
 questions (2) and (3). Continuous improvement is the same shape over time. The person's noun is
 not the kind: 任务 and "task" are generic, and omitting `--kind` stores `task`.
 
-The aim and criteria are the person's words and are frozen; the kind is **create-only**.
+The goal and criteria are the person's words and are frozen; the kind is **create-only**.
 An unresolved kind is one question, not the default — asking is not amending. The director's
 intake files the unclaimable `backlog` draft (`meerkat-director` `intake.md`), or a person
-creates `issue create --kind evolution --aim "…" --criterion "…"` directly, frozen into `todo`.
+creates `issue create --kind evolution --goal "…" --criterion "…"` directly, frozen into `todo`.
 
-## Test the aim against the criteria
+## Test the goal against the criteria
 
-At the freeze — once, not once a round — name the criterion measuring each property the aim
+At the freeze — once, not once a round — name the criterion measuring each property the goal
 promises; a property none measures is a gap. Propose each gap as a criterion in the person's
 words with its evaluation method (`review`, or `command:<cmd>`); the person confirms it, and
 only confirmed text freezes.

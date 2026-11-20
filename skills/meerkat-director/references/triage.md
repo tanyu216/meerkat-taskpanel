@@ -39,7 +39,7 @@ leaves the round open.
 
 An evolution card's follow-up is its **next increment**, not a stage graph: the round's
 ledger goes to `replan.md`'s program, and the criteria it answers are the frozen ones. A
-handoff item that would change the aim, add or rewrite a criterion, or raise `max_rounds` is
+handoff item that would change the goal, add or rewrite a criterion, or raise `max_rounds` is
 the person's (E2): escalate it, and keep the rest of the ledger. The evolution's reviewer reads
 the increment's cards and the evolution's report; a downstream card of your own belongs to the
 project graph only when the project's `docs/agents/epic-graphs.md` says so.

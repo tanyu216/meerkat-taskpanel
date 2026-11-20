@@ -4247,10 +4247,10 @@ describe("commands/tasks — acceptance snapshot (0032)", () => {
       const capped = commands.createTask({
         projectId: "proj",
         title: "capped",
-        meta: { acceptance: Array.from({ length: 70 }, (_, i) => `item ${i}`) },
+        meta: { acceptance: Array.from({ length: 200 }, (_, i) => `item ${i}`) },
         actor: AGENT,
       });
-      assert.equal(capped.acceptance.length, 60);
+      assert.equal(capped.acceptance.length, 188, "the author cap reserves the review checklist's slots");
 
       const plain = commands.createTask({ projectId: "proj", title: "plain", actor: AGENT });
       assert.deepEqual(plain.acceptance, []);

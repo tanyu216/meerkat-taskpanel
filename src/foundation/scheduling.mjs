@@ -1394,7 +1394,7 @@ export function buildQuestionPrompt(rows, input = {}) {
         `${index + 1}) ${row.card} — evolution ${checkpoint ? "checkpoint" : "replan"} (round ${round}):`,
         `   The evolution card is \`todo\` at round ${round} with no increment planned. Read it:`,
         `   taskctl issue get ${row.card} --json --include relations --include reports ${flags}`,
-        "   Read the `## Evolution` brief: aim, frozen criteria, slice_rounds, max_rounds. The",
+        "   Read the `## Evolution` brief: goal, frozen criteria, slice_rounds, max_rounds. The",
         "   criteria are a person's and are append-only — propose changes, never make them.",
         `   The current increment: taskctl issue list --parent ${row.card} --json ${flags}`,
         `   The previous increments keep meta.evolution_of=${row.card}:`,
@@ -1423,7 +1423,7 @@ export function buildQuestionPrompt(rows, input = {}) {
         "   When the increment exists, record the plan and one decision comment:",
         `   taskctl issue meta ${row.card} --if-version <v> --meta 'round_plan={"round":${round},"refs":["<refs>"]}' ${flags}`,
         `   taskctl comment add ${row.card} --kind note --body "decision: <rationale, plan diff, criterion coverage>" ${flags}`,
-        "   Never append must-fix to the card's acceptance, never edit aim/criteria/max_rounds,",
+        "   Never append must-fix to the card's acceptance, never edit goal/criteria/max_rounds,",
         "   never move the evolution, and never create placeholder cards.",
         "",
       );

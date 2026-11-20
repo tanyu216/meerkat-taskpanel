@@ -39,7 +39,7 @@ second truth.
 ## Decision
 
 `kind` becomes `task | epic | review | evolution`. An **evolution** is a fourth card kind: a
-non-claimable container that carries an aim, a frozen criterion list, how each criterion is
+non-claimable container that carries a goal, a frozen criterion list, how each criterion is
 evaluated, and a safety cap. It reuses the existing comment, report, acceptance, review,
 rollup and status machinery unchanged.
 
@@ -56,8 +56,9 @@ rollup and status machinery unchanged.
   remains the coverage authority; `evolution_json.criteria` is the frozen key list that
   distinguishes evolution criteria from review must-fix items. One **synthesis review** per
   round judges each criterion `met | partial | not_met` with evidence and the declared
-  evaluation commands. Criteria are capped at 20 so the permanent acceptance (64 total) keeps
-  room for the review checklist and later criteria.
+  evaluation commands. Criteria are capped at 128 so the permanent acceptance (192 total)
+  keeps room for the review checklist and later criteria; the report item cap (192) and byte
+  cap (256 KiB) rise with it so an evaluation of every criterion always fits.
 - **Failure replans; it does not rework.** On `REJECT` inside the budget and with progress,
   the evolution detaches its current increment's terminal children and plans the next
   increment as 1..N new child cards. A no-progress guard compares the round's plan hash and
@@ -79,12 +80,12 @@ rollup and status machinery unchanged.
   current round's children, at most `RELATION_FANIN_MAX = 32` (ADR 0026). A replan **detaches**
   the terminal children's parent edges first; the cards, reports and reviews survive, and
   history is queried by `meta.evolution_of` + `meta.plan_round`. No placeholder child exists.
-- **The decision authority is split.** A human freezes the aim, the criteria and the safety cap
+- **The decision authority is split.** A human freezes the goal, the criteria and the safety cap
   (`max_rounds`), and makes the final acceptance decision the card's `acceptance_mode` names. A
   person also decides a goal change or a cap raise. The director decides renewal, the slice,
   the metric choice and every round's plan, inside the human's cap. Agents may propose a
   criterion change; they may never amend one. This is the project's **E2 carve-out**: general
-  E2 belongs to the director, evolution aim/criteria are human-only.
+  E2 belongs to the director, evolution goal/criteria are human-only.
 - **`kind` is immutable.** `issue create --kind evolution` is the only way in;
   `issue update --kind` refuses `evolution` as source or target. There is no promotion,
   demotion or second creation path, and no `task → evolution` gap in `evolution_json`.
@@ -136,13 +137,14 @@ rollup and status machinery unchanged.
 
 ### The naming decision
 
-The container is called **Evolution**, the goal statement an **Aim**, one
-`计划 → 执行 → 评估 → 决定` pass an **Evolution round**, the 1..N cards it creates an
-**Increment**, the checkpoint cadence a **Slice**, the independent judgement an **Evaluation**,
-and the bounded run an **Evolution epoch**.
+The container is called **Evolution**; the one sentence saying what it is trying to reach is
+its **Goal**; one `计划 → 执行 → 评估 → 决定` pass is an **Evolution round**; the 1..N cards it
+creates are an **Increment**; the checkpoint cadence is a **Slice**; the independent judgement
+is an **Evaluation**; and the bounded run is an **Evolution epoch**.
 
-- `objective` / `goal` — rejected: every card already has an aim. Naming the container
-  "objective" would collide with the goal of the work inside it.
+- `objective` / `goal` as the *container's* name — rejected: every card already has a goal.
+  Naming the container "objective" would collide with the goal of the work inside it. The
+  container stays **Evolution**; its brief's one-sentence field is `goal`.
 - `loop` — rejected: `taskctl loop` is a real command, `loop/` is the loop's runtime state
   directory, and the documentation calls the supervisor "the loop" throughout. `kind=loop`
   would produce "the loop is working a loop card".
@@ -155,10 +157,10 @@ and the bounded run an **Evolution epoch**.
 
 ### How the round runs
 
-1. A human creates the card with `--aim` and its criteria (or confirms an intake draft); the
+1. A human creates the card with `--goal` and its criteria (or confirms an intake draft); the
    criteria and their evaluation method are frozen, and the card is `todo`.
 2. The workflow's **evolutions** phase enqueues a director `replan` row for a round with no
-   plan yet. The director reads the aim, the criteria, the last evaluation and the children,
+   plan yet. The director reads the goal, the criteria, the last evaluation and the children,
    and creates 1..32 child `task` cards as the increment.
 3. Children are claimed and worked like any other card. When every child is terminal and at
    least one is `done`, the board rolls the evolution up and moves it to `in_review`.
@@ -264,7 +266,7 @@ licence).
   oracle.
 - **Server and CLI.** The HTTP create/update body accepts the `evolution` object (the
   declared request schema and the handler must agree, checked by
-  `scripts/verify/route-request.mjs`); the CLI gains `issue create --kind evolution --aim …
+  `scripts/verify/route-request.mjs`); the CLI gains `issue create --kind evolution --goal …
   --criterion … [--criterion-command …] [--evolution-slice-rounds n] [--evolution-max-rounds
   n]` and the matching `issue update` fields; `issue list --kind evolution` works. Agent writes
   to the human-only fields are refused with the field named.

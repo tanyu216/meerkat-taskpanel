@@ -5109,14 +5109,6 @@
               "short": null
             },
             {
-              "flag": "aim",
-              "as": "string",
-              "value": "<text>",
-              "required": false,
-              "repeat": false,
-              "short": null
-            },
-            {
               "flag": "allow-dup",
               "as": "boolean",
               "value": null,
@@ -5176,6 +5168,14 @@
               "flag": "force-create",
               "as": "boolean",
               "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "goal",
+              "as": "string",
+              "value": "<text>",
               "required": false,
               "repeat": false,
               "short": null
@@ -5745,14 +5745,6 @@
               "short": null
             },
             {
-              "flag": "aim",
-              "as": "string",
-              "value": "<text>",
-              "required": false,
-              "repeat": false,
-              "short": null
-            },
-            {
               "flag": "criterion",
               "as": "string",
               "value": "<text>",
@@ -5804,6 +5796,14 @@
               "flag": "evolution-slice-rounds",
               "as": "number",
               "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "goal",
+              "as": "string",
+              "value": "<text>",
               "required": false,
               "repeat": false,
               "short": null

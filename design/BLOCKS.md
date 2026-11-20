@@ -713,7 +713,7 @@ the distinction.
 
 **TP-0234 — the evolution brief is a Details section, not a seventh tab.** An
 evolution card's drawer adds one `[data-detail-evolution]` section after Properties
-and before Description: the frozen **Aim**, **Progress** (`[data-evo-criteria-met]` /
+and before Description: the frozen **Goal**, **Progress** (`[data-evo-criteria-met]` /
 `[data-evo-round]` / `[data-evo-meter]` / `[data-evo-slice]` /
 `[data-evo-increment]`), the **criteria ledger** (`[data-evo-criterion]` rows with
 `data-evo-status="met|partial|not_met|pending"`, the evaluation word and
@@ -1054,8 +1054,8 @@ project; evolution is the one structured composer:
 | The kind switch | `[data-create-kind-option]` × 2 (`data-create-kind-option="task|evolution"`), `aria-pressed` on each; the form's `data-create-kind` is the state every other hook follows |
 | The description (task) | `[data-create-task-text]` — a `.td-textarea`, 8rem floor, labelled "Describe the work" |
 | Three examples (task) | `[data-create-task-example]` × 3 (`data-example-kind="simple|medium|complex"`) — a press **fills** the box |
-| Aim (evolution) | `[data-create-evo-aim]` — one sentence the evaluator holds the work to |
-| Criteria (evolution) | `[data-create-evo-criteria]` → `[data-create-evo-criterion]` rows; each row `[data-create-evo-criterion-text]` · `[data-create-evo-criterion-eval]` (`review|command`) · `[data-create-evo-criterion-command]` (revealed only by `command`) · `[data-create-evo-criterion-remove]`; `[data-create-evo-add]` adds a row, ceiling 20 |
+| Goal (evolution) | `[data-create-evo-goal]` — one sentence the evaluator holds the work to |
+| Criteria (evolution) | `[data-create-evo-criteria]` → `[data-create-evo-criterion]` rows; each row `[data-create-evo-criterion-text]` · `[data-create-evo-criterion-eval]` (`review|command`) · `[data-create-evo-criterion-command]` (revealed only by `command`) · `[data-create-evo-criterion-remove]`; `[data-create-evo-add]` adds a row, ceiling 128 |
 | Rounds (evolution) | `[data-create-evo-slice]` (1–12) · `[data-create-evo-max]` (1–64) |
 | The project | `[data-create-task-project]` — the request's project; the default is the working one |
 | Hint | `[data-create-task-hint]` — says the supervisor hands this to the director, which files the cards |
@@ -1075,9 +1075,9 @@ task keys on a language switch.
 
 **TP-0234 — evolution is the one creation path that stays structured.** The task
 composer is a description because the director decides the card's fields; an evolution's
-aim and criteria are different in kind: they are the **frozen contract** every round is
+goal and criteria are different in kind: they are the **frozen contract** every round is
 evaluated against, and no agent may edit them after the freeze (ADR 0027). So the
-evolution panel keeps Aim, one row per criterion with its evaluation form, the checkpoint
+evolution panel keeps Goal, one row per criterion with its evaluation form, the checkpoint
 cadence (1–12) and the safety cap (1–64), and states the freeze before the submit. The
 `command` evaluation and its command row are the forward half of P3 (TP-0231): the
 prototype designs the end state, and the implementation must not accept a command row

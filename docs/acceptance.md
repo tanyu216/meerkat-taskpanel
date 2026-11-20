@@ -157,7 +157,7 @@ The mode is enforced at three layers, so a raw writer cannot bypass it:
   `details.reason = evolution_criterion_na | evolution_evaluation_missing`, which the web
   mapper renders as its own sentence; no new error code is added. A review's must-fix items
   stay in that round's digest and ledger for an evolution; they are not appended to its
-  permanent acceptance (which holds only the ≤20 criteria). A metric
+  permanent acceptance (which holds only the ≤128 criteria). A metric
   (`meta.metric`/`metric_command`/`metric_round`) is an optional observation on the review
   card, never a condition of the verdict. The full gate is [evolutions.md](evolutions.md)'s
   subject.

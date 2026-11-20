@@ -88,8 +88,8 @@ only outside the frozen acceptance.
   belongs to the acceptance pass or the director's triage. A subjective preference without a
   declared standard is an observation, not a must-fix. Risk acceptance belongs to the human.
 - **Wire format:** first line exactly `VERDICT: APPROVE` or `VERDICT: REJECT`; numbered must-fix
-  items inside the first 4,000 characters; the report accepts at most 64 acceptance items/anchors,
-  a 16,384-character conclusion and 64 KiB. A `REJECT` is a numbered list — file/line,
+  items inside the first 4,000 characters; the report accepts at most 192 acceptance items/anchors,
+  a 16,384-character conclusion and 256 KiB. A `REJECT` is a numbered list — file/line,
   reproduction, expected versus actual, missing case. `n/a — <reason>` is not a finding.
 
 ## Limits

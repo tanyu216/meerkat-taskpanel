@@ -186,7 +186,7 @@
          `evo.rounds.*` / `evo.cards.*` are the units: `text()` has no plural
          machinery, so the one place a count is a word picks its own form. */
       "evo.title": "Evolution",
-      "evo.aim": "Aim",
+      "evo.goal": "Goal",
       "evo.progress": "Progress",
       "evo.criteria": "Criteria",
       "evo.criteriaMet": "%s of %s criteria met",
@@ -221,15 +221,15 @@
       "createTask.example.complex": "Ship the intake composer: Linus implements it, then Turing writes and runs the regression tests once the implementation is delivered.",
       "createTask.field.project": "Project",
       /* the second creation path — the only structured composer, because the
-         aim and criteria are the frozen contract, not a description */
+         goal and criteria are the frozen contract, not a description */
       "createTask.kind": "What are you creating?",
       "createTask.kind.task": "Task",
       "createTask.kind.evolution": "Evolution",
       "createTask.evolution.title": "New evolution",
-      "createTask.evolution.lead": "An evolution repeats plan → deliver → evaluate until every criterion is met or the safety cap is reached. You freeze the aim and the criteria; agents cannot change them.",
-      "createTask.evolution.aim": "Aim",
-      "createTask.evolution.aimPlaceholder": "Say what should be true when this evolution is done…",
-      "createTask.evolution.aimHint": "One sentence the evaluator can hold the work to.",
+      "createTask.evolution.lead": "An evolution repeats plan → deliver → evaluate until every criterion is met or the safety cap is reached. You freeze the goal and the criteria; agents cannot change them.",
+      "createTask.evolution.goal": "Goal",
+      "createTask.evolution.goalPlaceholder": "Say what should be true when this evolution is done…",
+      "createTask.evolution.goalHint": "One sentence the evaluator can hold the work to.",
       "createTask.evolution.criteria": "Criteria",
       "createTask.evolution.criterionPlaceholder": "A criterion the reviewer can judge…",
       "createTask.evolution.evaluation": "Evaluation",
@@ -238,7 +238,7 @@
       "createTask.evolution.commandPlaceholder": "Command whose output is the evidence…",
       "createTask.evolution.removeCriterion": "Remove criterion",
       "createTask.evolution.addCriterion": "Add criterion",
-      "createTask.evolution.criteriaHint": "Each criterion is evaluated every round; at most 20.",
+      "createTask.evolution.criteriaHint": "Each criterion is evaluated every round; at most 128.",
       "createTask.evolution.slice": "Checkpoint cadence",
       "createTask.evolution.sliceHint": "Every 1–12 rounds, the director checks in.",
       "createTask.evolution.maxRounds": "Safety cap",
@@ -568,7 +568,7 @@
       "time.hoursAgo": "%s 小时前",
       "time.daysAgo": "%s 天前",
       "evo.title": "持续改进",
-      "evo.aim": "意图",
+      "evo.goal": "目标",
       "evo.progress": "进度",
       "evo.criteria": "判据",
       "evo.criteriaMet": "已达成 %s / %s 条判据",
@@ -606,10 +606,10 @@
       "createTask.kind.task": "任务",
       "createTask.kind.evolution": "持续改进",
       "createTask.evolution.title": "新建持续改进",
-      "createTask.evolution.lead": "持续改进会按「计划 → 执行 → 评估」循环，直到每条判据都达成或到达安全上限。意图和判据由你冻结，agent 不能修改。",
-      "createTask.evolution.aim": "意图",
-      "createTask.evolution.aimPlaceholder": "用一句话说明这轮持续改进完成时应该是什么样……",
-      "createTask.evolution.aimHint": "一句话，评估者可以据此判断工作是否达标。",
+      "createTask.evolution.lead": "持续改进会按「计划 → 执行 → 评估」循环，直到每条判据都达成或到达安全上限。目标和判据由你冻结，agent 不能修改。",
+      "createTask.evolution.goal": "目标",
+      "createTask.evolution.goalPlaceholder": "用一句话说明这轮持续改进完成时应该是什么样……",
+      "createTask.evolution.goalHint": "一句话，评估者可以据此判断工作是否达标。",
       "createTask.evolution.criteria": "判据",
       "createTask.evolution.criterionPlaceholder": "评审者可以判断的一条判据……",
       "createTask.evolution.evaluation": "评估方式",
@@ -618,7 +618,7 @@
       "createTask.evolution.commandPlaceholder": "输出即证据的命令……",
       "createTask.evolution.removeCriterion": "删除判据",
       "createTask.evolution.addCriterion": "添加判据",
-      "createTask.evolution.criteriaHint": "每条判据每一轮都会评估，最多 20 条。",
+      "createTask.evolution.criteriaHint": "每条判据每一轮都会评估，最多 128 条。",
       "createTask.evolution.slice": "检查点间隔",
       "createTask.evolution.sliceHint": "每 1–12 轮由 director 检查一次。",
       "createTask.evolution.maxRounds": "安全上限",
@@ -1410,7 +1410,7 @@
     });
   }
 
-  /* TP-0234 — the drawer's evolution numbers. The brief itself (aim, criteria
+  /* TP-0234 — the drawer's evolution numbers. The brief itself (goal, criteria
      text, evaluation kind) is card content and rides the template; the counts
      are copy and are regenerated here so a language switch re-words them
      without re-opening the drawer. */
@@ -2632,7 +2632,7 @@
     }
 
     /* TP-0234 — the evolution brief. Like the session trail it is card data
-       rather than a shared shell: a task has no aim, criteria ledger or round
+       rather than a shared shell: a task has no goal, criteria ledger or round
        budget, so a card without the slot hides the whole section instead of
        showing an empty one. */
     var $evolutionSlot = $source.find('[data-slot="evolution"]');
@@ -2891,7 +2891,7 @@
     if ($form[0] && typeof $form[0].reset === "function") $form[0].reset();
     $("[data-create-task-project]").val(state.project);
     $form.find("[data-create-task-text]").val("");
-    $form.find("[data-create-evo-aim]").val("");
+    $form.find("[data-create-evo-goal]").val("");
     /* Drop the rows the last composition added, then blank the ones the
        markup ships. `form.reset()` restores the static rows' default values,
        but not `hidden` on the command field, so every surviving row is reset
@@ -4886,7 +4886,7 @@
 
     $("[data-create-task-form]").on("click", "[data-create-evo-add]", function () {
       var $rows = $("[data-create-evo-criteria] [data-create-evo-criterion]");
-      if ($rows.length >= 20) return; // the domain's ceiling, not a layout cap
+      if ($rows.length >= 128) return; // the domain's ceiling, not a layout cap
       var $clone = $rows.first().clone();
       resetCriterionRow($clone);
       $("[data-create-evo-criteria]").append($clone);
@@ -4917,21 +4917,21 @@
     /* The prototype has no supervisor, so the submit is the receipt the
        implementation shows: the request was accepted for the decision lane.
        Evolution is the one creation path the human completes themselves — the
-       aim and criteria are frozen with the card — so its receipt says so. */
+       goal and criteria are frozen with the card — so its receipt says so. */
     $("[data-create-task-form]").on("submit", function (event) {
       event.preventDefault();
       var $form = $(this);
       var kind = $form.attr("data-create-kind") || "task";
 
       if (kind === "evolution") {
-        var aim = $.trim(String($form.find("[data-create-evo-aim]").val() || ""));
+        var goal = $.trim(String($form.find("[data-create-evo-goal]").val() || ""));
         var criteria = [];
         $form.find("[data-create-evo-criterion-text]").each(function () {
           var value = $.trim(String($(this).val() || ""));
           if (value) criteria.push(value);
         });
-        if (!aim) {
-          $form.find("[data-create-evo-aim]").trigger("focus");
+        if (!goal) {
+          $form.find("[data-create-evo-goal]").trigger("focus");
           return;
         }
         if (!criteria.length) {

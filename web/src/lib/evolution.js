@@ -3,7 +3,7 @@
  *
  * An evolution card is a container: it is not claimable and not hand-moved, and
  * its scalars live partly on the card (`delivery_round`, `kind`) and partly in
- * the frozen `evolution` object the wire carries (`aim`, `criteria`,
+ * the frozen `evolution` object the wire carries (`goal`, `criteria`,
  * `evaluation`, `slice_rounds`, `max_rounds`, `frozen_by`, `frozen_at`).
  *
  * This module is the one place those facts are turned into the numbers and rows
@@ -31,7 +31,7 @@ export const EVOLUTION_SLICE_ROUNDS_MAX = 12;
 export const EVOLUTION_MAX_ROUNDS_DEFAULT = 12;
 export const EVOLUTION_MAX_ROUNDS_CAP = 64;
 /** The most criteria one evolution may freeze. */
-export const EVOLUTION_CRITERIA_MAX = 20;
+export const EVOLUTION_CRITERIA_MAX = 128;
 
 /** The ledger's closed status vocabulary (`data-evo-status`, BLOCKS.md §B09). */
 export const EVOLUTION_LEDGER_STATUSES = Object.freeze(["met", "partial", "not_met", "pending"]);

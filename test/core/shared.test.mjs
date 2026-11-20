@@ -17,6 +17,8 @@ import {
   DEFAULT_PORT,
   HEARTBEAT_FRESH_MS,
   MD_GROWTH_FACTOR,
+  ACCEPTANCE_AUTHOR_MAX_ITEMS,
+  ACCEPTANCE_MAX_ITEMS,
   REPORT_MAX_BYTES,
   REPORT_MAX_ITEMS,
   SESSION_ID_NAMESPACE,
@@ -131,8 +133,10 @@ describe("shared/constants", () => {
     assert.equal(HEARTBEAT_FRESH_MS, 600_000);
     assert.equal(ARCHIVE_AFTER_DAYS, 7);
     assert.equal(MD_GROWTH_FACTOR, 4);
-    assert.equal(REPORT_MAX_BYTES, 65_536);
-    assert.equal(REPORT_MAX_ITEMS, 64);
+    assert.equal(REPORT_MAX_BYTES, 262_144);
+    assert.equal(REPORT_MAX_ITEMS, 192);
+    assert.equal(ACCEPTANCE_MAX_ITEMS, 192);
+    assert.equal(ACCEPTANCE_AUTHOR_MAX_ITEMS, 188);
     assert.match(SESSION_ID_NAMESPACE, /^[0-9a-f-]{36}$/);
   });
 });

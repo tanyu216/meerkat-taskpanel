@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 
 import { createCommands, createContext } from "../../../src/core/commands/index.mjs";
+import { ACCEPTANCE_MAX_ITEMS } from "../../../src/foundation/constants.mjs";
 import { createRepositories } from "../../../src/core/storage/repositories/index.mjs";
 import { cleanupTempDirs, insertReport, insertTask, withBoard } from "../../helpers/sqlite-fixture.mjs";
 
@@ -367,7 +368,7 @@ describe("commands/workflowTick — 0031", () => {
     });
   });
 
-  it("gives the review card requirement, plan and omission items, within the 64 cap", async () => {
+  it("gives the review card requirement, plan and omission items, within the acceptance cap", async () => {
     await board(({ commands }) => {
       commands.createProject({ id: "p2", name: "P2", actor: HUMAN });
       const items = Array.from({ length: 60 }, (_, index) => `criterion ${index}`);
@@ -399,7 +400,11 @@ describe("commands/workflowTick — 0031", () => {
       assert.match(dispatch.description, /\.meerkat\/[^/]+\//);
       assert.match(dispatch.description, /plan\.md \(the worker's plan\)/);
       assert.match(dispatch.description, /absence alone is not a reject/);
-      assert.equal(dispatch.acceptance.length, 64, "the review card stays inside the 64-item cap");
+      assert.ok(
+        dispatch.acceptance.length <= ACCEPTANCE_MAX_ITEMS,
+        "the review card stays inside the acceptance cap",
+      );
+      assert.deepEqual(dispatch.acceptance.slice(0, 60), items, "the original baseline is copied whole");
       assert.ok(
         dispatch.acceptance.includes("The delivery report is consistent with its evidence anchors"),
       );
@@ -693,7 +698,7 @@ describe("commands/workflowTick — the loop's evolution defaults", () => {
         title: "A hand-written evolution",
         acceptance_json: JSON.stringify(["criterion"]),
         evolution_json: JSON.stringify({
-          aim: "the goal",
+          goal: "the goal",
           criteria: ["criterion"],
           evaluation: { criterion: "review" },
           frozen_by: "Terry",
