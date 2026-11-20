@@ -185,8 +185,9 @@ class ClaudeSession {
       return;
     }
     if (event.type === "user") {
-      // Tool results live in user messages; no card session spawns an agent, so
-      // there is no handle to collect.
+      // Tool results live in user messages; a card session spawns no agent (the
+      // director lane's lens children are one-shot, ADR 0036), so there is no
+      // handle to collect.
       return;
     }
     if (event.type === "result") {

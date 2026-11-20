@@ -18,7 +18,7 @@ source, and every clock is a bounded, idempotent pass over state the board alrea
 | **patrol** | the SLA pass: stale claims, review aging, recovery | no silent state; every alert is re-checked before emit |
 | **workflow** | review dispatch, verdict application, containers | the delivery gate is enforced by the board, not the prompt |
 | **session pool** | worker and reviewer sessions per card, a director lane per project | one writer per card; concurrency is capped |
-| **director** | assigns unowned cards, answers worker questions, escalates E1–E5 | the only LLM decision lane; it moves nothing to `done` |
+| **director** | assigns unowned cards, answers worker questions, plans replans and checkpoints, escalates E1–E5 | the only LLM decision lane; it moves nothing to `done`; at a replan/checkpoint it may run at most three one-shot lens children |
 | **subscriber** | event-driven early ticks | a latency path only — the clocks remain the fallback |
 | **taskd guard** | keepalive for the board service itself | one guard per machine; one writer per data directory |
 | **supervisor** | the clocks, pool and subscriber for one machine | one supervisor per machine, holding sessions of several agent kinds |
@@ -289,7 +289,7 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
 ├── reviewer session       cwd = the same target_dir         (one per review card, per kind)
 │     (kind, worker:<card>:r<round>) — no Write
 └── director session       cwd = the project directory       (one lane per project)
-      (primary, director:<dir>) — meerkat-director, question/route/escalation rows
+      (primary, director:<dir>) — meerkat-director, every decision row
 ```
 
 - **No control session.** The supervisor process runs the passes itself; nothing in the pool
@@ -305,8 +305,9 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
 - **Reviewer sessions** — keyed per review card, exactly like a worker, opened only when a
   review card is queued. The write-tool deny list is real for Claude and Pi; Codex and other
   adapters have no per-role tool surface, and the pool logs a one-time warning.
-- **Director session** — keyed `(primary, director:<dir>)`, opened only when a question,
-  route or escalation row is queued. It signs every board write as `Director`.
+- **Director session** — keyed `(primary, director:<dir>)`, opened only when a decision row —
+  question, intake, triage, route, replan, checkpoint or escalation — is queued. It signs every
+  board write as `Director`.
 - **Resume and replay** — a same-round re-dispatch that stays **inside the claim** opens the
   stored session id in the same actor kind and sends a resume prompt. A **claim-cycle exit**
   (release, cancel, answer to `awaiting`, terminal move) is not a resume: it interrupts the
@@ -519,10 +520,13 @@ role catalog, the install-time kind order and the platform differences are in
 
 The director is the **one LLM decision lane**: it assigns unowned cards, answers worker
 questions with a `note` + `todo`, or escalates E1–E5 with `awaiting`. It never claims, never
-implements and never moves a card to `done`. It runs on the kind that carries the director
-skill, keyed per project directory, and signs every write as `Director`. The ladder and the
-question/intake protocols are in the `meerkat-director` skill; the queue rows are
-`orchestrator/questions.mjs`.
+implements and never moves a card to `done`. At a replan or checkpoint row it may spawn at most
+three one-shot lens children — goal coverage, operational failure, falsification — which return
+candidates it verifies, dispositions in its decision comment and counts there; a lens makes no
+board write, and a kind without subagents runs each lens in-turn (ADR 0036). It runs on the
+kind that carries the director skill, keyed per project directory, and signs every write as
+`Director`. The ladder and the question/intake protocols are in the `meerkat-director` skill;
+the queue rows are `orchestrator/questions.mjs`.
 
 ## Continuity: the same worker, resumed by id
 

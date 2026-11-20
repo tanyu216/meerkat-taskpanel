@@ -2,8 +2,9 @@
  * The resident session pool — the loop's long-lived agent conversations.
  *
  * One **card** session per card — worker or review — plus one **director** lane
- * per project directory for the question lane. The director decision turn runs
- * in the directory's project context; no session spawns another.
+ * per project directory for every decision row. The director decision turn runs
+ * in the directory's project context; at a replan or checkpoint it may spawn at
+ * most three one-shot lens children (ADR 0036), which stay untracked.
  *
  * The pool manager owns the queues, routing, ledger, concurrency, heartbeat,
  * idle eviction and resume. It never speaks the board's HTTP API: the
@@ -1178,8 +1179,9 @@ export function createSessionPool(input = {}) {
         persistState();
       }
       if (event.type === "subagent" && typeof event.subagentId === "string") {
-        // A card session owns its whole card; it spawns nothing. A subagent
-        // event is legacy state from the old reviewer lane, worth a line only.
+        // A card session owns its whole card; it spawns nothing. The director
+        // lane's lens children are one-shot and untracked (ADR 0036), so this
+        // event is legacy state worth a line only.
         log(
           `session: ${eventSession.key} reported a subagent ${event.subagentId} — no card session spawns one`,
         );
@@ -1701,8 +1703,10 @@ export function createSessionPool(input = {}) {
    * Answer the question lane: one project-session turn per directory.
    *
    * Questions ride the worker lane's conversation — it owns the card context,
-   * and the answer is a board write done as the card's agent. No subagent is
-   * spawned, no ledger row is written, and the subagent budget is untouched.
+   * and the answer is a board write done as the card's agent. A question row
+   * spawns no child and writes no ledger row, and the subagent budget is
+   * untouched; the director's lens children belong to a replan/checkpoint row
+   * (ADR 0036), not here.
    */
   async function routeQuestions(rows) {
     // TP-0278 — a director turn is a new turn. Paused means no session opens

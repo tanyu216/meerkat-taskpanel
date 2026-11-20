@@ -830,7 +830,8 @@ describe("buildQuestionPrompt (pure)", () => {
   });
 
   it("carries the answer-or-escalate protocol and the lane's prohibitions", () => {
-    assert.match(text, /never spawn a subagent/);
+    assert.match(text, /start nothing for this row/);
+    assert.doesNotMatch(text, /Bounded delegation/, "a question row delegates nothing");
     assert.match(text, /--kind note/);
     assert.match(text, /issue move T-1 todo/);
     assert.match(text, /awaiting --awaiting-reason/);

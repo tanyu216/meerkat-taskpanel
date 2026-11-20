@@ -362,6 +362,7 @@ an existing one, and an in-flight row is not rewritten.
 | Decision | Who | When | Record |
 |---|---|---|---|
 | Continue/stop, next slice length, metric, each round's plan | **director** | every checkpoint / round | `decision` comment + `meta.checkpoint` + `meta.round_plan` |
+| The bounded divergence at a replan / checkpoint (at most three one-shot lenses, five candidates) | **director** | every replan / checkpoint | `decision` comment with the lens, candidate and adopted counts |
 | Append a criterion (1..3 per update, ≤128 total) | **director** | replan / checkpoint, when the goal names an unmeasured property | `evolution_json` + `acceptance_json` + the activity rows + the `decision` comment |
 | Goal / evaluation commands / safety (`max_rounds`, default 12, cap 64) | **human** | creation, freeze, escalation | `evolution_json` + audit |
 | Rewording a frozen criterion | **human** | escalation | the person's new append (E2) |
@@ -494,7 +495,13 @@ children's states and reports, the previous round plan, and the current fan-in b
 - **may append 1..3 criteria per update** (ADR 0037) when the goal names a property the frozen
   list leaves unmeasured: each with its evidence and its evaluation method, named in the
   `decision` comment, evaluated by the next synthesis review. It **may not amend a criterion** —
-  a frozen criterion whose wording must change is escalated to a person (E2).
+  a frozen criterion whose wording must change is escalated to a person (E2);
+- **may run the divergence as at most three one-shot lens children** (ADR 0036) — goal
+  coverage, operational failure, falsification, one lens each — each returning at most two
+  candidates with an evidence anchor, evaluation method and why now. The director verifies
+  every anchor, disposes every candidate in the `decision` comment, performs every board write
+  and records the lens/candidate/adopted counts; a kind without subagents runs each lens
+  in-turn.
 
 **The no-progress guard** is a pure function in the domain layer:
 
