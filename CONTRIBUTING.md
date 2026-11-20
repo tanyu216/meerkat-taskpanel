@@ -27,8 +27,11 @@ Only pure static checks may run on the host: `node --check`, `node --test`, the
 ## Before you open a pull request
 
 ```sh
-npm run check                  # verify + test  (host-static, fast)
+npm run check                  # verify + the whole suite (full local run)
 ```
+
+A lane runs only the checks its change needs; the whole suite and the security arms are the
+remote push's (TS-34).
 
 The authoritative gate is `npm run verify:docker`, and you do not have to run it by hand:
 `.githooks/pre-push` runs it on every branch push, and CI runs the same container suite on

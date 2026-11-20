@@ -40,18 +40,18 @@ IDs: `S` shared, `A` architecture, `R` reconstruction/audit, `I` implementation,
 ## Mandatory gates
 
 A card that changes code runs these before delivery; a design-only or documentation card
-records `n/a` and does not run them. Test scope is the change and the plan audit's downstream impact.
+records `n/a` and does not run them. Test scope is the change and its reachable impact — bounded
+by what the change needs.
 
 | Gate | Threshold |
 |---|---|
-| Test suites | the suites covering the changed files and the plan audit's downstream impact — unit, integration, API and browser as applicable, plus reachable consumers, contracts, migrations, config and data: **100%** pass; any failure is a failure; widen to the whole suite on a shared contract, schema, migration, config key, entry point or an underivable set |
+| Test suites | the tests covering the change and its reachable impact — unit, integration, API and browser as applicable, plus the consumers, contracts, configuration and data it touches: **100%** pass; any failure is a failure; widen when the impact is unbounded |
 | Coverage | line, branch and function all **≥80%** over the changed and affected modules (or the project's stricter floor) |
 | Mocks | only at http / websocket / db / redis and comparable external boundaries; internal modules stay real |
 | Security audit | the reviewer's audit — this card records `n/a — reviewer's audit`; the security checklist is the reviewer's |
 
-A gate outside the lane's reach — the full CI gate on a remote push — is recorded as
-`n/a — gate outside lane`. Record it, deliver the rest of the evidence, and leave the full
-run to the remote push.
+A gate outside the lane's reach is recorded as `n/a — gate outside lane`: record it, deliver the
+rest of the evidence, and leave the wider run to whoever holds it.
 
 ## Architecture branch
 

@@ -46,7 +46,7 @@ suites. Record the answers in the branch artifact, and settle the frontier befor
 
 - The suites covering the change and its blast radius pass 100%; line, branch and function
   coverage meet the project's floor (80% or stricter) on the affected modules. A red is a failure,
-  not a leftover. Widen to the whole suite on a shared surface or an underivable set.
+  not a leftover. Widen when the impact is unbounded.
 - Mocks stay at http / websocket / db / redis and comparable external boundaries; internal
   modules stay real, and integration tests run without mocks.
 - Test real behaviour (real input → path → output) and its boundaries; cover the API and browser

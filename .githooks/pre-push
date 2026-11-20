@@ -39,7 +39,7 @@
 #      deletion change no tree, so they skip it. The image bakes the working tree
 #      at build start, so commit before pushing; uncommitted tracked changes are
 #      announced. This is where the authoritative gate runs on the way out, which
-#      is why the merge workflow ends with `npm run check` rather than a separate
+#      is why the merge workflow ends with the affected checks rather than a separate
 #      container run. It needs a Docker daemon; without one the push is refused
 #      with the runner's own message. The escape hatch for one push:
 #

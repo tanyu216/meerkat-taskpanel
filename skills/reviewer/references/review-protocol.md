@@ -103,11 +103,10 @@ softened into a deferral; a leftover invented to avoid a `REJECT`.
 change and its impact need at the delivered sha, and record the command, exit code and coverage
 — or `n/a — none declared` plus targeted checks. A red affected check is a `REJECT` (TS-34), not
 a note; attribute a failure against the baseline, which changes ownership, not the verdict.
-Host-static checks are corroboration, not the declared gate. The full run is the remote push's.
-**An environmental gap is a decision, not a defect.** When the full gate is the remote push's
-and outside the lane's reach, record `n/a — gate outside lane` and, if a frozen acceptance item
-demands it, raise an E4 decision instead of a must-fix. A red affected check you actually
-observed is still a `REJECT`. Check waivers and the target ASVS level the project records in its
+Judge the change on the checks it needs; the verdict rests on those.
+**An environmental gap is a decision, not a defect.** When a gate is outside the lane's reach,
+record `n/a — gate outside lane` and, if a frozen acceptance item demands it, raise an E4
+decision instead of a must-fix. A red affected check you actually observed is still a `REJECT`. Check waivers and the target ASVS level the project records in its
 `docs/tech-spec.md` (default **L2** where none is recorded); a valid recorded human waiver can
 accept risk, and an expired or invalid waiver is a `REJECT`. Walk every row of
 `references/security-checklist.md`; it is a floor, not a ceiling — add any surface check the
