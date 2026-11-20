@@ -136,6 +136,43 @@ describe("claude session args", () => {
     );
   });
 
+  it("loads the role skill into the appended system prompt, ahead of the card context", (t) => {
+    const f = fixture(t);
+    const skillDir = join(f.dir, "roles", "linus");
+    mkdirSync(skillDir, { recursive: true });
+    const skillPath = join(skillDir, "SKILL.md");
+    writeFileSync(skillPath, "---\nname: linus\n---\n\n# Linus role\n", "utf8");
+    const args = sessionArgs({
+      opts: {},
+      role: "worker",
+      skillPath,
+      systemPrompt: "CARD CONTEXT",
+    });
+    assert.equal(
+      args.filter((value) => value === "--append-system-prompt").length,
+      1,
+      "the CLI documents one <prompt> value, so skill and card context share it",
+    );
+    const text = args[args.indexOf("--append-system-prompt") + 1];
+    assert.ok(text.includes(`Skill directory: ${skillDir}.`), text);
+    assert.match(text, /Relative paths in this skill resolve against that directory/);
+    assert.match(text, /# Linus role/);
+    assert.ok(
+      text.indexOf("# Linus role") < text.indexOf("CARD CONTEXT"),
+      "the skill comes first; the card context follows it",
+    );
+  });
+
+  it("contributes no skill text when the skill file is missing", () => {
+    const args = sessionArgs({
+      opts: {},
+      role: "worker",
+      skillPath: "/no/such/role/SKILL.md",
+      systemPrompt: "CARD CONTEXT",
+    });
+    assert.equal(args[args.indexOf("--append-system-prompt") + 1], "CARD CONTEXT");
+  });
+
   it("runs every lane with permissions bypassed by default", () => {
     for (const role of ["director", "worker", "reviewer"]) {
       const args = sessionArgs({ opts: {}, role });
@@ -219,6 +256,24 @@ describe("claude resident session", () => {
     assert.equal(outcome.ok, true, outcome.error);
     const argv = JSON.parse(readFileSync(f.argvFile, "utf8").trim().split("\n")[0]);
     assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], "CARD CONTEXT");
+    await session.close();
+  });
+
+  it("passes the role skill to the spawn at open time", async (t) => {
+    const f = fixture(t);
+    const skillDir = join(f.dir, "roles", "reviewer");
+    mkdirSync(skillDir, { recursive: true });
+    const skillPath = join(skillDir, "SKILL.md");
+    writeFileSync(skillPath, "---\nname: reviewer\n---\n\n# Reviewer role\n", "utf8");
+    const pool = createClaudePool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.project, role: "reviewer", skillPath });
+    const outcome = await session.send("hello", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    const argv = JSON.parse(readFileSync(f.argvFile, "utf8").trim().split("\n")[0]);
+    const text = argv[argv.indexOf("--append-system-prompt") + 1];
+    assert.ok(text.includes(`Skill directory: ${skillDir}.`), text);
+    assert.match(text, /# Reviewer role/);
     await session.close();
   });
 
