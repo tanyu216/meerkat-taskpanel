@@ -713,11 +713,16 @@ the distinction.
 
 **TP-0234 — the evolution brief is a Details section, not a seventh tab.** An
 evolution card's drawer adds one `[data-detail-evolution]` section after Properties
-and before Description: the frozen **Goal**, **Progress** (`[data-evo-criteria-met]` /
-`[data-evo-round]` / `[data-evo-meter]` / `[data-evo-slice]` /
-`[data-evo-increment]`), the **criteria ledger** (`[data-evo-criterion]` rows with
+and before Description: the frozen **Goal** and **Progress** (`[data-evo-criteria-met]` /
+`[data-evo-round]` / `[data-evo-meter]`). The frozen criteria are the card's item list
+and live once, in the Acceptance tab (`[data-evo-criterion]` rows with
 `data-evo-status="met|partial|not_met|pending"`, the evaluation word and
-`[data-evo-round-note]`) and the **Budget** (`[data-evo-max]`, `[data-evo-frozen]`).
+`[data-evo-round-note]`). The checkpoint cadence, the current increment, the safety cap
+and the freeze attribution are **not** in the drawer (ruling of 2026-11-21): the card
+face states the first three in one line, and the round line carries `max_rounds` as
+its denominator, so the four facts repeated what the face already said. `data-evo-slice`
+and `data-evo-increment` survive as attribute carriers on the card's
+`[data-evo-summary]`; `[data-evo-max]` and `[data-evo-frozen]` are gone.
 **The earlier increments are not a section here.** They are subtask cards like the
 current increment, so they render in the Relations tab's Children group, grouped by
 the round that planned them (`[data-detail-child-round]`, current first, earlier

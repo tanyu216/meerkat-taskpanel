@@ -1798,20 +1798,20 @@ const BLOCKS = [
       "[data-detail-send-back-cancel]",
       // TP-0234 — the evolution brief's data-driven half. These exist only while
       // an evolution card is open, so they are `states`, not resting `required`
-      // hooks: the goal/progress/budget copy on Details and one row per frozen
-      // criterion inside the Acceptance tab (the row hooks moved with the list,
-      // TP-0368; the section itself stays the card's Details block). The earlier
-      // increments are **not** here: they are subtask cards, so they live in the
-      // Relations tab's Children group (the round hooks above), not in a section.
+      // hooks: the goal/progress copy on Details and one row per frozen criterion
+      // inside the Acceptance tab (the row hooks moved with the list, TP-0368;
+      // the section itself stays the card's Details block). The checkpoint
+      // cadence, the increment, the safety cap and the freeze attribution left
+      // the drawer on 2026-11-21 (`data-evo-slice` / `-increment` survive as
+      // attribute carriers on the board card's `[data-evo-summary]`, not as
+      // drawer hooks). The earlier increments are **not** here: they are subtask
+      // cards, so they live in the Relations tab's Children group (the round
+      // hooks above), not in a section.
       "[data-evo-criteria-met]",
       "[data-evo-round]",
       "[data-evo-meter]",
-      "[data-evo-slice]",
-      "[data-evo-increment]",
       "[data-evo-criterion]",
       "[data-evo-round-note]",
-      "[data-evo-max]",
-      "[data-evo-frozen]",
       // B09 — a card with subtasks states its ratio in the Evolution section's
       // shape. It exists only for a non-evolution card with direct children, so
       // it is a `states` hook; the copy and the meter are shared with the board
@@ -3536,8 +3536,8 @@ const CONSISTENCY_ITEMS = [
 export const STALE_PROSE_COUNTS = Object.freeze([
   Object.freeze({
     claim: "252 `data-i18n*` hooks",
-    measured: 851,
-    detail: "549 `data-i18n` + 194 `-arg` + 88 `-aria-label` + 13 `-title` + 7 `-placeholder`",
+    measured: 846,
+    detail: "544 `data-i18n` + 194 `-arg` + 88 `-aria-label` + 13 `-title` + 7 `-placeholder`",
     verdict: "stale",
   }),
   Object.freeze({

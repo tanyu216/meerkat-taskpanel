@@ -1380,8 +1380,6 @@
     var total = Number($summary.attr("data-evo-total") || 0);
     var round = Number($summary.attr("data-evo-round") || 0);
     var max = Number($summary.attr("data-evo-max-rounds") || 0);
-    var slice = Number($summary.attr("data-evo-slice") || 0);
-    var increment = Number($summary.attr("data-evo-increment") || 0);
     /* TP-0367 — the drawer states the review verdict's count as the authority;
        the delivery report is the fallback when the card carries no review
        count (TP-0352). The card's own line keeps `data-evo-met`: the board can
@@ -1407,15 +1405,6 @@
     } else {
       $split.prop("hidden", true);
     }
-    $drawer
-      .find("[data-evo-slice]")
-      .text(text("evo.everyRounds", unit(slice, "evo.rounds.one", "evo.rounds.many")));
-    $drawer
-      .find("[data-evo-increment]")
-      .text(unit(increment, "evo.cards.one", "evo.cards.many"));
-    $drawer
-      .find("[data-evo-max]")
-      .text(unit(max, "evo.rounds.one", "evo.rounds.many"));
     $drawer.find("[data-evo-round-note]").each(function () {
       $(this).text(text("evo.roundN", $(this).attr("data-evo-round-note")));
     });
