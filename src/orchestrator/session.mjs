@@ -40,7 +40,7 @@ import {
   REVIEWER_SYSTEM_PROMPT_FALLBACK,
   WORKER_SYSTEM_PROMPT_FALLBACK,
 } from "../foundation/scheduling.mjs";
-import { holdCard, releaseCard } from "./holds.mjs";
+import { holdCard } from "./holds.mjs";
 import {
   holdsClaim,
   INTERRUPT_TOMBSTONE_MS,
@@ -58,7 +58,7 @@ import {
   NATIVE_SESSION_META_ID,
   createBoardSession,
 } from "./board-session.mjs";
-import { isTurnTimeoutError } from "./turn-errors.mjs";
+import { isTransientTurnError } from "./turn-errors.mjs";
 import {
   appendWorkerTurn,
   buildWorkerDispatchPrompt,
@@ -94,8 +94,6 @@ import {
   requeueCards,
   resumeCards,
   retireLegacyDispatched,
-  timeoutCards,
-  TIMEOUT_MAX_ATTEMPTS,
   writeJsonFile,
 } from "./queue.mjs";
 import {
@@ -115,13 +113,10 @@ export {
   POOL_STALE_MS,
   POOL_START_BUDGET_MS,
   POOL_VERDICTS,
-  POOL_WEDGE_MARGIN_MS,
   SESSION_DEFAULTS,
   SESSION_LOCK_FILE,
   STATE_FILES,
-  killDeadlineMs,
   poolVerdict,
-  sendDeadlineMs,
 } from "../foundation/loop-state.mjs";
 import { resolveLoopState } from "../foundation/state-dir.mjs";
 import {
@@ -135,8 +130,8 @@ import {
   SESSION_DEFAULTS,
   SESSION_LOCK_FILE,
   STATE_FILES,
+  STALE_CLAIM_FALLBACK_MS,
   STOP_DRAIN_MS,
-  effectiveTurnTimeoutMs,
   poolVerdict,
 } from "../foundation/loop-state.mjs";
 
@@ -270,8 +265,8 @@ function readSessionsState(stateDir) {
  * same question the pool answers — no IPC, no network.
  *
  * Liveness is the shared pool verdict: a live pid whose start token still matches
- * is live, and the phase and timestamps decide which kind of live it is (`busy`,
- * `starting`, `unresponsive`, `wedged`); only a dead pid or a mismatched start
+ * is live, and the phase and heartbeat decide which kind of live it is
+ * (`starting`, `unresponsive`, `wedged`); only a dead pid or a mismatched start
  * token is `gone`. A stale heartbeat makes a live pool `unresponsive`; it never
  * turns a live pid into an absent one.
  *
@@ -291,9 +286,7 @@ function readSessionsState(stateDir) {
  *   capabilities: string[],
  *   phase: string|null,
  *   heartbeatAgeMs?: number,
- *   tickAgeMs?: number,
  *   startAgeMs?: number,
- *   turnTimeoutMs?: number,
  * }}
  */
 export function poolStatus(input = {}) {
@@ -345,11 +338,6 @@ export function poolStatus(input = {}) {
     phase: value.phase,
     startStartedAt: value.startStartedAt ?? null,
     heartbeatAt: value.heartbeatAt ?? null,
-    tickStartedAt: value.tickStartedAt ?? null,
-    turnTimeoutMs:
-      Number(opts.sessionTurnTimeoutMs) > 0
-        ? Number(opts.sessionTurnTimeoutMs)
-        : value.turnTimeoutMs,
     now,
     isAlive,
   });
@@ -364,9 +352,7 @@ export function poolStatus(input = {}) {
     capabilities,
     phase: verdict.phase,
     heartbeatAgeMs: verdict.heartbeatAgeMs,
-    tickAgeMs: verdict.tickAgeMs,
     startAgeMs: verdict.startAgeMs,
-    turnTimeoutMs: verdict.turnTimeoutMs,
   };
 }
 
@@ -434,7 +420,6 @@ export function createSessionPool(input = {}) {
   const poolMax = Number(opts.sessionPoolMax ?? SESSION_DEFAULTS.poolMax);
   const projectIdleMs = Number(opts.projectIdleMs ?? SESSION_DEFAULTS.projectIdleMs);
   const sessionMaxAgeMs = Number(opts.sessionMaxAgeMs ?? SESSION_DEFAULTS.sessionMaxAgeMs);
-  const turnTimeoutMs = Number(opts.sessionTurnTimeoutMs ?? SESSION_DEFAULTS.turnTimeoutMs);
   const pollMs = Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs);
   // TP-0278 — the whole-host CPU gate. One reading per planning pass; the
   // threshold is a percentage of the machine, and an unreadable reading opens
@@ -485,13 +470,12 @@ export function createSessionPool(input = {}) {
   const injectedKindPool = input.kindPool ?? null;
   const injectedKindPools = input.kindPools instanceof Map ? input.kindPools : new Map();
   let started = false;
-  // The liveness verdict's inputs. `phase` is the pool's own lifecycle;
-  // `tickStartedAt` is set only while a dispatch tick is in flight, so a turn
-  // that legitimately runs for an hour (plus its opener) is not read as wedged.
-  // `startStartedAt`, `poolPidStart` and `previousPoolPid` are published before
-  // `start()` so the startup window is visible to every reader.
+  // The liveness verdict's inputs. `phase` is the pool's own lifecycle; the
+  // heartbeat is its proof that the event loop still turns. `startStartedAt`,
+  // `poolPidStart` and `previousPoolPid` are published before `start()` so the
+  // startup window is visible to every reader. A card turn has no wall-clock
+  // bound, so a turn in flight is not a liveness fact and is not published.
   let phase = "starting";
-  let tickStartedAt = null;
   let startStartedAt = null;
   let lastTickOkAt = null;
   let poolPidStart = null;
@@ -517,14 +501,11 @@ export function createSessionPool(input = {}) {
     if (row !== null && row !== undefined) interruptedTokens.delete(interruptToken(row));
   };
 
-  // TP-0275 — planning is decoupled from turns. A planner pass records its own
-  // start in `planStartedAt`; every claimed row records a dispatch entry before
-  // any await, so a second pass, the idle eviction and the generation close can
-  // all see that the card already owns a live turn. The published marker is the
-  // earlier of the pass start and the oldest in-flight turn: a later pass never
-  // moves a long turn's start forward. The map is process memory only — a
-  // restart loses it and reattach/stale recovery take over, as before.
-  let planStartedAt = null;
+  // TP-0275 — planning is decoupled from turns. Every claimed row records a
+  // dispatch entry before any await, so a second pass, the idle eviction and the
+  // generation close can all see that the card already owns a live turn. The
+  // map is process memory only — a restart loses it and reattach/stale recovery
+  // take over, as before.
   let dispatchSeq = 0;
   const inFlightJobs = new Map();
   const inFlightCards = new Set();
@@ -532,26 +513,11 @@ export function createSessionPool(input = {}) {
   let settlementChain = Promise.resolve();
   const pendingSettlements = new Set();
 
-  /**
-   * Publish the earliest start of anything in flight. A settled pool (no pass,
-   * no turn) publishes `null`, which is the pre-TP-0275 idle marker.
-   */
-  const refreshTickMarker = () => {
-    const planAt = Date.parse(String(planStartedAt ?? ""));
-    let oldest = Number.isNaN(planAt) ? null : planAt;
-    for (const job of inFlightJobs.values()) {
-      const at = Date.parse(String(job.startedAt ?? ""));
-      if (Number.isNaN(at)) continue;
-      if (oldest === null || at < oldest) oldest = at;
-    }
-    tickStartedAt = oldest === null ? null : new Date(oldest).toISOString();
-  };
-
   /** A token is process-local and unique; a queue row id is not (requeue). */
-  const registerDispatch = ({ rowId, key, card, startedAt = nowIso(now) }) => {
+  const registerDispatch = ({ rowId, key, card }) => {
     const token = `dispatch-${(dispatchSeq += 1)}`;
     const cardRef = String(card ?? "");
-    inFlightJobs.set(token, { rowId, key, card: cardRef, startedAt, phase: "claimed", send: null });
+    inFlightJobs.set(token, { rowId, key, card: cardRef, send: null });
     inFlightCards.add(cardRef);
     inFlightKeys.add(key);
     return token;
@@ -568,7 +534,6 @@ export function createSessionPool(input = {}) {
 
   const releaseDispatch = (job) => {
     for (const token of job.tokens ?? []) releaseDispatchToken(token);
-    refreshTickMarker();
     persistState();
   };
 
@@ -799,11 +764,7 @@ export function createSessionPool(input = {}) {
       previousPoolPid,
       phase,
       startStartedAt,
-      tickStartedAt,
       lastTickOkAt,
-      // The thresholds every reader derives its verdict from; the installer's
-      // pool report has no opts, so the pool publishes the effective value.
-      turnTimeoutMs,
       heartbeatAt: nowIso(now),
       // An observational marker only: it records who started the pool and changes
       // neither its lifetime nor its dispatch. It is not a session.
@@ -859,7 +820,7 @@ export function createSessionPool(input = {}) {
    * @param {object} entry
    * @param {{command: string, flags: string, fingerprint: string|null}|null} opener
    * @param {string|null} [fingerprint] the skill fingerprint for an inline lane
-   * @returns {Promise<{ok: boolean, sent: boolean, error?: string}>}
+   * @returns {Promise<{ok: boolean, sent: boolean, timedOut?: boolean, error?: string}>}
    */
   async function ensureOpener(entry, opener, fingerprint = null) {
     if (opener === null || typeof opener.command !== "string" || opener.command === "") {
@@ -873,11 +834,11 @@ export function createSessionPool(input = {}) {
       (typeof opener.fingerprint === "string" && entry.openerFingerprint !== opener.fingerprint);
     if (!needed) return { ok: true, sent: false };
     const text = `${opener.command}\nFlags: ${opener.flags}`;
-    // Loading a skill is not a card turn: bound it separately, and never above
-    // the turn itself.
+    // Loading a skill is not a card turn: it keeps its own bound — the only
+    // timer the pool arms any more.
     const startedAt = now();
     const outcome = await entry.handle.send(text, {
-      timeoutMs: Math.min(turnTimeoutMs, OPENER_TIMEOUT_MS),
+      timeoutMs: OPENER_TIMEOUT_MS,
     });
     const durationMs = Math.max(0, now() - startedAt);
     // P3a — one `skill_opener` record per send, with the outcome and how long it
@@ -893,7 +854,7 @@ export function createSessionPool(input = {}) {
         outcome: "failed",
         error,
       });
-      return { ok: false, sent: true, error };
+      return { ok: false, sent: true, timedOut: outcome?.timedOut === true, error };
     }
     markOpener(entry, opener.fingerprint ?? null);
     log(`session: ${entry.key} opened with ${opener.command}`, {
@@ -1896,7 +1857,6 @@ export function createSessionPool(input = {}) {
                   : null),
             routing: roleSet?.routing?.text ?? null,
           }),
-          { timeoutMs: turnTimeoutMs },
         );
       } finally {
         entry.busy = false;
@@ -2158,7 +2118,7 @@ export function createSessionPool(input = {}) {
     const recovered = recoverStaleCards(stateDir, {
       isAlive,
       now: now(),
-      maxAgeMs: 2 * turnTimeoutMs,
+      maxAgeMs: STALE_CLAIM_FALLBACK_MS,
       // A live orphan's claim is re-pointed at this pool, not at a dead pid.
       poolPid: process.pid,
       // A worker with a durable record is recovered by `recoverWorkerSessions`
@@ -2265,7 +2225,7 @@ export function createSessionPool(input = {}) {
       const droppedIds = [];
       for (const card of cards) {
         // A first dispatch needs no re-check; a retry of either kind does.
-        if (Number(card.attempts ?? 0) === 0 && Number(card.timeouts ?? 0) === 0) {
+        if (Number(card.attempts ?? 0) === 0 && Number(card.recoveries ?? 0) === 0) {
           kept.push(card);
           continue;
         }
@@ -2718,7 +2678,9 @@ export function createSessionPool(input = {}) {
             // the card's attempt on a turn it never received.
             if (
               opened.ok !== true &&
-              (isTurnTimeoutError(opened.error) || entry.handle?.closed === true)
+              (opened.timedOut === true ||
+                isTransientTurnError(opened.error) ||
+                entry.handle?.closed === true)
             ) {
               return {
                 ok: false,
@@ -2774,9 +2736,8 @@ export function createSessionPool(input = {}) {
               ? `Role skill: ${job.skill.path} — read it before acting.\n\n`
               : "";
           appendWorkerTurn(stateDir, job.key, { kind: "dispatch", text: `${planMode} ${row.card}` });
-          const result = await entry.handle.send(`${fallback}${prompt}`, {
-            timeoutMs: turnTimeoutMs,
-          });
+          // A card turn runs until its child exits; only the opener is timed.
+          const result = await entry.handle.send(`${fallback}${prompt}`);
           if (result?.ok === true && skipOpener === true) {
             // The card prompt carried the skill pointer; record the skill as
             // loaded so this session's next retry does not spend another opener.
@@ -2845,23 +2806,36 @@ export function createSessionPool(input = {}) {
     // The pulse covers the opener and the card prompt, and is cleared whatever
     // path the turn takes.
     const sendCardJob = async (job) => {
-      // TP-0275 — the turn starts here, not at the claim: publish its start so
-      // the wedge marker measures the send, while an older in-flight turn keeps
-      // the marker earlier.
-      const startedAt = nowIso(now);
-      for (const token of job.tokens ?? []) {
-        const dispatch = inFlightJobs.get(token);
-        if (dispatch === undefined) continue;
-        dispatch.startedAt = startedAt;
-        dispatch.phase = "sending";
-      }
-      refreshTickMarker();
-      persistState();
       const pulse = startCardPulse(job);
+      const startedAt = now();
+      let outcome = "failed";
+      let error = null;
       try {
-        return await sendCardTurn(job);
+        const result = await sendCardTurn(job);
+        const turn = result?.outcome;
+        if (turn?.ok === true) outcome = "ok";
+        else if (turn?.interrupted === true) outcome = "interrupted";
+        if (turn?.ok !== true && typeof turn?.error === "string") error = turn.error;
+        return result;
       } finally {
         pulse.stop();
+        // A turn has no wall-clock bound; its duration is the fact that makes a
+        // stalled pool visible. One `card_turn` record per finished turn, in
+        // the same shape as `skill_opener`: the age distribution is computed
+        // from these lines, never from a timer.
+        const durationMs = Math.max(0, now() - startedAt);
+        const timing = {
+          key: job.key,
+          card: job.cards[0]?.card ?? null,
+          duration_ms: durationMs,
+          outcome,
+          ...(error === null ? {} : { error }),
+        };
+        log(`session: ${job.key} card turn finished in ${durationMs}ms (${outcome})`, {
+          level: outcome === "ok" ? "info" : "warn",
+          event: "card_turn",
+          ...timing,
+        });
       }
     };
     const sends = jobs.map((job) => sendCardJob(job));
@@ -3004,17 +2978,21 @@ export function createSessionPool(input = {}) {
     const error = String(outcome?.error ?? `${review ? "review" : "worker"} turn failed`);
     if (plan === "replay" || outcome?.resumeFailed === true) {
       entry.worker.lastError = error;
-      // A resume/replay that timed out is the same transient failure as a
-      // first turn: it never parks the card.
-      if (isTurnTimeoutError(error)) {
-        const timeoutSettle = await settleTimedOutHandoff(row, review, `session resume/replay failed: ${error}`);
+      // A resume/replay that left a clean exit is the same transient failure as
+      // a first turn: it never parks the card.
+      if (isTransientTurnError(error)) {
+        const transientSettle = await settleTransientHandoff(
+          row,
+          review,
+          `session resume/replay failed: ${error}`,
+        );
         entry.worker.status = "idle";
         entry.worker.lastError = error;
-        // TP-0125 — a timeout that reached its bound releases the card to
-        // `todo`; the next claim is a fresh attempt and must not resume this
-        // conversation. Below the bound the session is kept for the retry.
+        // At the crash-recovery bound the card is parked; the conversation that
+        // produced the clean exit must not be resumed. Below it the session is
+        // kept for the retry.
         await closeEntry(entry, {
-          dropSession: timeoutSettle.terminal === true,
+          dropSession: transientSettle.terminal === true,
           boardStatus: "failed",
         });
         persistState();
@@ -3071,12 +3049,12 @@ export function createSessionPool(input = {}) {
       settleResult = await settleFailedHandoff(row, review, error);
     }
     closeBoardSession(entry, "failed");
-    if (/closed|exited|spawn error|timed out/.test(error)) {
-      // TP-0125 — a timeout that reached its bound returns the card to the
-      // queue; the next claim is fresh. Every other close keeps the record
-      // for the same-round retry (or the blocked hold).
+    if (/closed|exited|spawn error/.test(error)) {
+      // TP-0125 — a transient exit that reached its bound parks the card; the
+      // next claim is fresh. Every other close keeps the record for the
+      // same-round retry (or the blocked hold).
       await closeEntry(entry, {
-        dropSession: isTurnTimeoutError(error) && settleResult.terminal === true,
+        dropSession: isTransientTurnError(error) && settleResult.terminal === true,
         boardStatus: "failed",
       });
     }
@@ -3255,11 +3233,12 @@ export function createSessionPool(input = {}) {
   }
 
   /**
-   * Settle a failed card handoff. A transient timeout takes the timeout path;
-   * everything else keeps the attempt bound. Below the bound the same claim is
-   * retried; at the bound the row is terminal, so the card gets the execution
-   * hold instead of being left `in_progress` for a stale recovery that may
-   * never come (docs/scheduling.md, ADR 0009).
+   * Settle a failed card handoff. A clean exit after an interrupt is transient
+   * and takes the crash-recovery path; everything else keeps the attempt bound.
+   * Below the bound the same claim is retried; at the bound the row is
+   * terminal, so the card gets the execution hold instead of being left
+   * `in_progress` for a stale recovery that may never come
+   * (docs/scheduling.md, ADR 0009).
    *
    * @param {object} row queue row (one card)
    * @param {boolean} review
@@ -3267,9 +3246,9 @@ export function createSessionPool(input = {}) {
    * @returns {Promise<{terminal: boolean}>}
    */
   async function settleFailedHandoff(row, review, error) {
-    // A timeout has its own counter and its own interrupt re-check; dispatch
-    // first so the timeout arm is guarded by `settleTimedOutHandoff` alone.
-    if (isTurnTimeoutError(error)) return settleTimedOutHandoff(row, review, error);
+    // A transient exit has its own counter and its own interrupt re-check;
+    // dispatch first so that arm is guarded by `settleTransientHandoff` alone.
+    if (isTransientTurnError(error)) return settleTransientHandoff(row, review, error);
     // TP-0125 — a marker can arrive during the settle's own awaits (a board
     // re-read, a comment write). It outranks the failure: the card left the
     // claim cycle, so this turn must not spend an attempt.
@@ -3315,94 +3294,73 @@ export function createSessionPool(input = {}) {
   }
 
   /**
-   * Settle a timed-out turn: its own counter, its own backoff, never a hold.
+   * Settle a transient turn — the clean exit an interrupted child leaves
+   * behind. It is a crash, not a delivery failure: the row is returned to
+   * pending without spending an attempt, and the crash-recovery counter bounds
+   * it (three in a row park the card, exactly as an unrestorable session does).
    *
-   * Below the bound the row is pending with a `retry_at`; the next tick after
-   * the backoff re-dispatches the card to the same session. On the third, the
-   * card is re-read **before** it is moved: the turn may have delivered (or a
-   * human may have moved it) while it was unwinding. Only a card still
-   * `in_progress` returns to `todo`; a read failure leaves it to the ordinary
-   * stale-claim recovery.
+   * At the bound the card is re-read **before** it is parked: the turn may have
+   * delivered (or a human may have moved it) while it was unwinding. Only a
+   * card still `in_progress` is held; a card that moved is left alone.
    *
    * @param {object} row queue row (one card)
    * @param {boolean} review
    * @param {string} error
    * @returns {Promise<{terminal: boolean}>}
    */
-  async function settleTimedOutHandoff(row, review, error) {
-    // TP-0125 — same re-check as the failure path: a claim-cycle exit is not a
-    // timeout, so it neither increments `timeouts` nor arms a retry.
+  async function settleTransientHandoff(row, review, error) {
+    // TP-0125 — a claim-cycle exit outranks the transient failure: it spends
+    // neither an attempt nor a recovery.
     if (isRowInterrupted(row)) {
       settleInterrupted(row, sessions.get(row.worker_key));
       return { terminal: true };
     }
     const label = review ? "review " : "worker ";
-    const result = timeoutCards(stateDir, [row.id], { error, now: now() });
+    const result = resumeCards(stateDir, [row.id], { error });
     if (result.ok !== true) {
       log(
-        `session: ${label}${row.card} could not record the timeout: ${result.error ?? "unknown error"}`,
+        `session: ${label}${row.card} could not record the clean exit: ${result.error ?? "unknown error"}`,
         { level: "error" },
       );
       return { terminal: false };
     }
-    const count = Number(result.timeouts?.[String(row.id)] ?? 0);
-    if (count === 0) {
-      log(`session: ${label}${row.card} has no in-flight row to time out`, { level: "warn" });
-      return { terminal: false };
-    }
-    if (result.exhaustedIds.length === 0) {
-      log(
-        `session: ${label}${row.card} timed out (${count}/${TIMEOUT_MAX_ATTEMPTS}) — ` +
-          `retry at ${result.retryAt ?? "the next tick"}`,
-      );
-      return { terminal: false };
-    }
-    // The release is a board write after a re-read: never move a card that has
-    // already moved (a delivery, a human, or an awaiting/review state).
-    const live = revalidateCard === null ? null : await revalidateCard({ card: row.card, row });
-    if (live?.ok === true && live.status === "in_progress") {
-      const released = releaseCard(opts, log, row.card, {
-        reason: `turn timed out ${count} time(s); returned to the queue`,
-        body: [
-          `The loop stopped waiting on this turn after ${count} timeout(s).`,
-          "",
-          "The card is back in `todo`; a later poll will dispatch it again. This is a loop-side timeout, not a delivery failure.",
-        ].join("\n"),
-      });
-      completeCards(stateDir, [row.id], {
-        status: "failed",
-        error: `turn timed out ${count} time(s)`,
-      });
-      if (released.ok !== true) {
+    if (result.failed > 0) {
+      const live = revalidateCard === null ? null : await revalidateCard({ card: row.card, row });
+      if (live?.ok === true && live.status !== "in_progress") {
         log(
-          `session: ${label}${row.card} could not be released after ${count} timeout(s): ` +
-            `${released.error ?? "unknown error"}`,
-          { level: "error" },
+          `session: ${label}${row.card} is ${live.status} after the clean exit — not parked`,
         );
+        return { terminal: true };
       }
-      return { terminal: true };
-    }
-    if (live?.ok === true) {
-      completeCards(stateDir, [row.id], {
-        status: "done",
-        error: `not re-dispatched: card is ${live.status ?? "unknown"}`,
-      });
+      if (live?.ok === false) {
+        // Fail-soft: an unreadable board never moves a card. The row is closed
+        // and the ordinary stale-claim recovery owns the claim.
+        log(
+          `session: ${label}${row.card} could not be re-checked after repeated clean exits — not parked`,
+          { level: "warn" },
+        );
+        return { terminal: true };
+      }
+      parkCard(
+        row.card,
+        `the turn exited cleanly without a result: ${error}`,
+        "resource",
+        review ? "REVIEW_SESSION_UNRESTORABLE" : "WORKER_SESSION_UNRESTORABLE",
+      );
       log(
-        `session: ${label}${row.card} is ${live.status ?? "unknown"} after the timeout — handoff completed`,
+        `session: ${label}${row.card} parked after repeated clean exits: ${error}`,
+        { level: "error" },
       );
       return { terminal: true };
     }
-    // Fail-soft: an unreadable board never moves a card. The row is closed and
-    // the ordinary stale-claim recovery owns the claim.
-    completeCards(stateDir, [row.id], {
-      status: "failed",
-      error: `turn timed out ${count} time(s); card state unreadable`,
-    });
-    log(
-      `session: ${label}${row.card} could not be re-checked after ${count} timeout(s) — not released`,
-      { level: "warn" },
-    );
-    return { terminal: true };
+    if (result.resumed > 0) {
+      log(`session: ${label}${row.card} clean exit: ${error} — requeued, no attempt spent`);
+    } else {
+      log(`session: ${label}${row.card} clean exit: ${error} — no live row to requeue`, {
+        level: "warn",
+      });
+    }
+    return { terminal: false };
   }
 
   /**
@@ -3674,8 +3632,6 @@ export function createSessionPool(input = {}) {
           phase: prior.phase,
           startStartedAt: prior.startStartedAt ?? null,
           heartbeatAt: prior.heartbeatAt ?? null,
-          tickStartedAt: prior.tickStartedAt ?? null,
-          turnTimeoutMs: prior.turnTimeoutMs ?? turnTimeoutMs,
           now,
           isAlive,
         });
@@ -3752,8 +3708,7 @@ export function createSessionPool(input = {}) {
      */
     async reattachOnStart() {
       if (!started) return { ok: true, resumed: 0, timedOut: 0, failed: 0, failedIds: [] };
-      const budgetMs = Math.min(effectiveTurnTimeoutMs(turnTimeoutMs), POOL_REATTACH_MAX_MS);
-      const recovered = await recoverWorkerSessions({ deadline: now() + budgetMs });
+      const recovered = await recoverWorkerSessions({ deadline: now() + POOL_REATTACH_MAX_MS });
       // The board rows a dead pool left `running` are closed from the same
       // startup pass; the recovery above may have resumed some of them, so it
       // runs after. Its own independent budget keeps it off the reattach path.
@@ -3816,13 +3771,8 @@ export function createSessionPool(input = {}) {
       return { ok: true };
     },
     async tick(options = {}) {
-      // The in-flight marker is what separates a long tick from a healthy one.
-      // It is written before the first await; the `finally` recomputes it from
-      // the planner pass and the turns still in flight, so a thrown pass cannot
-      // leave the pool "wedged" forever and a dispatch-only pass keeps the
-      // marker while its turns run.
-      planStartedAt = nowIso(now);
-      refreshTickMarker();
+      // Liveness does not depend on the pass: the heartbeat timer keeps beating
+      // even while a card turn runs, so a long turn is never a wedge.
       persistState();
       try {
         if (options.dispatchOnly === true) {
@@ -3849,8 +3799,6 @@ export function createSessionPool(input = {}) {
         lastTickOkAt = nowIso(now);
         return { cards: cardResult };
       } finally {
-        planStartedAt = null;
-        refreshTickMarker();
         persistState();
       }
     },

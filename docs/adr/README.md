@@ -34,7 +34,7 @@ what a change must comply with.
 | [0013](0013-the-role-catalog-is-a-local-taskctl-file.md) | The discovered role set is published as a local `roles.json`; the scan set is the discovered worker roles; the scan-set key is removed | Accepted |
 | [0014](0014-a-review-is-a-third-kind.md) | A review is a third card `kind`; the marker stays its identity and the database ties them together | Proposed — amended by ADR 0027 (kind vocabulary) |
 | [0015](0015-stale-claim-recovery-keeps-the-assignee.md) | Stale-claim recovery keeps the assignee's role; a non-assignee takeover needs the audited override; Worker is a formal, commented fallback | Accepted |
-| [0016](0016-turn-timeouts-are-transient.md) | A turn timeout has its own counter and backoff and returns the card to `todo`, never `blocked`; the loop pulses the claim and the deadline includes the opener | Accepted |
+| [0016](0016-turn-timeouts-are-transient.md) | A turn timeout has its own counter and backoff and returns the card to `todo`, never `blocked`; the loop pulses the claim and the deadline includes the opener | Superseded by ADR 0039 (a turn has no wall-clock bound) |
 | [0017](0017-a-claim-cycle-exit-interrupts-the-turn.md) | Leaving the claim cycle interrupts the turn, records `interrupted`, and discards the session; the next claim is fresh | Proposed |
 | [0018](0018-board-is-the-one-automation-identity.md) | The board has one automation identity, `Board` (kind `system`); `system` and `Orchestrator` stop being actor ids | Accepted |
 | [0019](0019-the-reviewer-may-spawn-one-review-subagent.md) | The reviewer may spawn one fresh-context, read-only, one-shot review subagent; no ledger returns | Superseded by ADR 0020 (tool-surface claims; the one-shot child stands) |
@@ -47,7 +47,7 @@ what a change must comply with.
 | [0026](0026-relation-fan-in-32.md) | Parent fan-in is 32 (chain depth stays 8); a rollup has at most 32 evidence anchors | Accepted |
 | [0027](0027-evolution-is-a-card-kind.md) | An evolution is a fourth card kind: a non-claimable container carrying a frozen criterion list, a synthesis review per round, replanning that detaches the current increment, and a `max_rounds` safety cap with a slice checkpoint | Proposed — goal/criteria authority superseded by ADR 0037 |
 | [0028](0028-the-role-install-record-is-a-reconciled-projection.md) | The role install record (`recorded_on`, `record.orphans`) lives in `roles.json` as a reconciled projection; disk stays the routing truth, drift is reported | Accepted |
-| [0029](0029-planning-is-decoupled-from-turns.md) | A dispatch pass plans and starts its sends, and each turn settles on one chain as it finishes; `tickStartedAt` spans the oldest in-flight turn; a card is never dispatched twice while in flight | Proposed |
+| [0029](0029-planning-is-decoupled-from-turns.md) | A dispatch pass plans and starts its sends, and each turn settles on one chain as it finishes; a card is never dispatched twice while in flight | Proposed — the `tickStartedAt` marker is removed by ADR 0039 |
 | [0030](0030-dead-rows-recover-immediately.md) | A resident pool scans for dead rows on a 1 s clock; a gone process's row returns to `pending` (resume or requeue, capped), a live process is never preempted | Proposed |
 | [0031](0031-system-initialization-belongs-to-coding-init.md) | System initialization — scaffold, documents, agent instructions, CI gates, security toolchain — lives in the command-only `coding-init` skill; Linus designs the architecture; CI is the final remote-push gate | Accepted |
 | [0032](0032-project-rules-and-worktrees-belong-to-coding-init.md) | The `docs/agents/` project rules, the worktree rules and guard, and the Makefile build entry belong to `coding-init`; `setup-meerkat` keeps the machine — install, configuration and roles | Accepted |
@@ -57,6 +57,7 @@ what a change must comply with.
 | [0036](0036-the-director-delegates-a-bounded-lens.md) | A replan/checkpoint director turn may spawn at most three one-shot lens subagents (goal coverage, operational failure, falsification); the parent verifies, dispositions, writes and records the counts, and a kind without subagents runs each lens in-turn | Proposed |
 | [0037](0037-the-director-may-append-a-criterion.md) | The director may append 1..3 evolution criteria per update within the 128 ceiling; the goal, the evaluation commands, the safety cap and every other agent stay human-only; the append is append-only and audited | Proposed |
 | [0038](0038-the-director-decides-by-default.md) | The director decides every open matter; the human takes only an unsure business-strategy, technical-architecture or implementation-approach matter, plus destructive operations and release/deploy | Proposed |
+| [0039](0039-a-turn-has-no-wall-clock-bound.md) | A card, review or director turn runs until its child exits; the pool's liveness is process level (pid, starting phase, heartbeat), the ping kills only a stuck start, and the doctor lists turns past an hour without stopping them | Proposed |
 
 ## Writing one
 

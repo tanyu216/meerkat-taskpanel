@@ -44,7 +44,12 @@ import {
 } from "../foundation/evolution-facts.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
-import { QUEUE_FILES, SESSION_DEFAULTS, statePathsForDir } from "../foundation/loop-state.mjs";
+import {
+  LONG_TURN_VISIBLE_MS,
+  QUEUE_FILES,
+  STALE_CLAIM_FALLBACK_MS,
+  statePathsForDir,
+} from "../foundation/loop-state.mjs";
 import { resolveWakeTarget } from "../foundation/project-dir.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
 import { isContainer } from "../foundation/task-kind.mjs";
@@ -932,6 +937,31 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     errors.push(`queue: ${error.message}`);
   }
 
+  // 5a. Turns that have been running longer than the display threshold. A turn
+  // has no wall-clock bound (ADR 0039), so nothing is stopped; this row is the
+  // one way a human sees "alive but not working". `claimedAt` is the claim's
+  // start, written just before the send; `worker_key` names the session the
+  // human would look at. Display only: the doctor never moves a card, kills a
+  // turn or writes a heartbeat.
+  const longTurns = { threshold_ms: LONG_TURN_VISIBLE_MS, rows: [], total: 0 };
+  for (const row of queueRows) {
+    if (String(row?.status ?? "") !== "processing") continue;
+    const at = Date.parse(String(row?.claimedAt ?? ""));
+    if (!Number.isFinite(at)) continue;
+    const ageMs = Math.max(0, nowMs - at);
+    if (ageMs < LONG_TURN_VISIBLE_MS) continue;
+    longTurns.rows.push({
+      ref: row?.card ?? null,
+      worker_key: typeof row?.worker_key === "string" ? row.worker_key : null,
+      role: row?.role ?? null,
+      queue_kind: row?.queue_kind ?? "handoff",
+      turn_started_at: row?.claimedAt ?? null,
+      age_ms: ageMs,
+    });
+  }
+  longTurns.total = longTurns.rows.length;
+  longTurns.rows.sort((a, b) => b.age_ms - a.age_ms);
+
   // 5b. The settled ladder: one verdict per card the queue knows, from the rows
   // and the board snapshot read above. Observe-only — the doctor names the level
   // and nothing dispatches on it. A card with no row cannot be judged here; the
@@ -943,7 +973,6 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       cardStatus: boardByRef.get(ref)?.status ?? null,
       rowStatus: row?.status ?? null,
       attempts: row?.attempts ?? 0,
-      timeouts: row?.timeouts ?? 0,
       recoveries: row?.recoveries ?? 0,
       retryAt: row?.retry_at ?? null,
       now: nowMs,
@@ -1045,9 +1074,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
               : {
                   status: row?.status ?? null,
                   attempts: row?.attempts ?? null,
-                  // A transient timeout is a third counter: an operator must be
-                  // able to tell a timeout retry from a delivery retry.
-                  timeouts: row?.timeouts ?? null,
+                  recoveries: row?.recoveries ?? null,
                   retry_at: row?.retry_at ?? null,
                   last_error: row?.lastError ?? null,
                 },
@@ -1296,11 +1323,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
 
   const orphanedRows = (() => {
     const read = readWorkerSessions(stateDir);
-    const turnMs =
-      Number(opts.sessionTurnTimeoutMs) > 0
-        ? Number(opts.sessionTurnTimeoutMs)
-        : SESSION_DEFAULTS.turnTimeoutMs;
-    const bound = 2 * turnMs;
+    const bound = STALE_CLAIM_FALLBACK_MS;
     const alive = typeof deps.isAlive === "function" ? deps.isAlive : isProcessAlive;
     const owners = new Map();
     for (const [key, record] of Object.entries(read.workers ?? {})) {
@@ -1723,6 +1746,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     attentionReasons.push(`blocked_cards: ${blockedCards.length}`);
   }
   if (queue.failed > 0) attentionReasons.push(`queue: ${queue.failed} failed`);
+  // Display only: a long turn may be productive work, but it is the one fact
+  // that shows a live-but-stuck pool now that no timer ends it.
+  if (longTurns.total > 0) attentionReasons.push(`long_turns: ${longTurns.total}`);
   // An evolution is a person's to unfreeze or restart. A draft waits for the
   // freeze; a stopped one waits for the decision the director declined to make;
   // a no-done increment and an orphaned child are both findings of a container
@@ -1775,6 +1801,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     board,
     log,
     queue,
+    long_turns: longTurns,
     subagents,
     cycles,
     workflow_actions: workflowActions,
@@ -1855,6 +1882,18 @@ function humanReport(report) {
     `queue       depth ${report.queue.depth} (pending ${report.queue.pending}, ` +
       `processing ${report.queue.processing}, failed ${report.queue.failed})`,
   );
+  if (report.long_turns.total > 0) {
+    lines.push(
+      `long turns  ${report.long_turns.total} running > ${minutes(report.long_turns.threshold_ms)} ` +
+        "(shown, never stopped)",
+    );
+    for (const row of report.long_turns.rows) {
+      lines.push(
+        `  ${row.ref ?? "?"}  ${row.worker_key ?? row.role ?? row.queue_kind}  ` +
+          `since ${row.turn_started_at ?? "?"}  ${minutes(row.age_ms)}`.trimEnd(),
+      );
+    }
+  }
   lines.push(`subagents   live ${report.subagents.live} / total ${report.subagents.total}`);
   lines.push(
     `workers     running ${report.workers.running} / total ${report.workers.total}` +
@@ -1882,7 +1921,7 @@ function humanReport(report) {
         row === null
           ? "no queue row"
           : `queue ${row.status ?? "?"} after ${row.attempts ?? "?"} attempt(s), ` +
-            `${row.timeouts ?? "?"} timeout(s), retry_at ${row.retry_at ?? "null"}`;
+            `${row.recoveries ?? "?"} recovery(ies), retry_at ${row.retry_at ?? "null"}`;
       lines.push(`  ${card.ref}  ${queueText}  ${card.title ?? ""}`.trimEnd());
     }
   }

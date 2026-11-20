@@ -115,7 +115,8 @@ When `.meerkat/<id>/prd.md` exists, check it and `design/prds/<content-slug>.md`
    once unless the flow is split.
 7. A known red is fixed **inside this turn**: the card's acceptance items are run before the
    delivery call, and a red one continues the turn (edit, run, fix, re-run) rather than being
-   delivered with a blocker note. The turn timeout is the outer loop's bound, not a delivery.
+   delivered with a blocker note. The turn has no wall-clock bound; a stopped turn is the outer
+   loop's, not a delivery.
 
 ## Standalone mode
 

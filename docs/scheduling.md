@@ -146,34 +146,34 @@ starts and writes nothing.
 ## The time contract
 
 The clocks are not independent knobs: each one is a bound on another, and the inequalities
-are asserted in `test/orchestrator/time-contract.test.mjs`. `--session-turn-timeout` is
-validated at parse time (`1200 ≤ turn < 7200` seconds; default `3600`).
+are asserted in `test/orchestrator/time-contract.test.mjs`. There is deliberately no agent
+turn bound: a card turn runs until its child exits (ADR 0039). Every clock below is a
+process-level fact.
 
 | Clock | Default | Home |
 |---|---:|---|
-| agent turn timeout | 60 min | `options.mjs`, `session.mjs` |
 | skill opener timeout | 10 min (`OPENER_TIMEOUT_MS`) | `loop-state.mjs`, `session.mjs` |
 | worker heartbeat | ≤ 10 min | worker handoff |
 | loop card heartbeat during a turn | 5 min (`CARD_HEARTBEAT_MS`) | `session.mjs` |
 | `HEARTBEAT_FRESH_MS` / `CLAIM_STALE_SAME_MS` / `CLAIM_STALE_ANY_MS` | 10 min / 30 min / 6 h | `foundation/constants.mjs` |
 | continue (tick) cadence | 10 min | `options.mjs` |
-| queue `recoverStaleCards` | `2 × turn` | `queue.mjs` |
+| queue `recoverStaleCards` fallback | 2 h (`STALE_CLAIM_FALLBACK_MS`) | `loop-state.mjs`, `queue.mjs` |
 | dead-row scan (`DEAD_ROW_SCAN_MS`) | 1 s | `loop-state.mjs`, `session.mjs` |
-| pool `wedged` verdict | `turn + OPENER_TIMEOUT_MS + 2 min` (72 min) | `loop-state.mjs` |
-| ping kill deadline | `wedged + 60 s` | `loop-state.mjs`, `supervisor.mjs` |
-| pool start budget / reattach bound | 5 min / `min(turn, 120 s)` | `loop-state.mjs`, `session.mjs` |
+| pool `wedged` verdict (starting phase) | 5 min (`POOL_START_BUDGET_MS`) | `loop-state.mjs` |
+| pool stale heartbeat → `unresponsive` | 90 s (`POOL_STALE_MS`) | `loop-state.mjs` |
+| ping kill deadline (a wedged start only) | 5 min + 60 s (`POOL_KILL_GRACE_MS`) | `loop-state.mjs`, `supervisor.mjs` |
+| pool start budget / reattach bound | 5 min / 120 s (`POOL_REATTACH_MAX_MS`) | `loop-state.mjs`, `session.mjs` |
 | pool heartbeat / stale | 15 s / 90 s | `loop-state.mjs` |
 | project idle / session max age | 30 min / 24 h | `options.mjs` |
 | pool stop drain (planner + settlement chain) | 10 s (`STOP_DRAIN_MS`) | `loop-state.mjs`, `session.mjs` |
 | host CPU sample window | 5 s (`CPU_SAMPLE_WINDOW_MS`) | `loop-state.mjs`, `foundation/host-cpu.mjs` |
+| long-turn visibility (display only) | 60 min (`LONG_TURN_VISIBLE_MS`) | `loop-state.mjs`, `doctor.mjs` |
 | ledger live-row reap | 2 h (`LEDGER_STALE_MS`) | `foundation/scheduling.mjs` |
 
-The contract in words: a claim stays fresh longer than a worker is told to pulse; a turn
-covers two pulse windows and ends before the ledger reclaims a live row; the continue
-cadence fits inside a turn; the loop's own pulse keeps a long turn inside the fresh window;
-`sendDeadline = turn + opener + margin`, and the ping waits one more minute after the verdict
-says `wedged`; the CLI child bound (60 s) is longer than the CLI's own HTTP bound, so a slow
-board is not a hung one.
+The contract in words: a claim stays fresh longer than a worker is told to pulse; the loop's
+own pulse keeps a long turn inside the fresh window, whatever its length; the continue cadence
+fits inside a heartbeat window; the ping acts only one minute after a stuck start's budget; the CLI
+child bound (60 s) is longer than the CLI's own HTTP bound, so a slow board is not a hung one.
 
 `awaiting` is exempt from three scans by design: patrol scans `in_progress` only, the
 stale-candidate read offers `in_progress` recoveries only, and the ledger's live-row reap is
@@ -186,32 +186,45 @@ Every cycle is bounded, and every bound has one exported constant. The recovery 
 (`test/contract/recovery-inventory.test.mjs`) fails when a bound changes without its table
 changing with it; it does not parse prose.
 
-- A worker turn is bounded by `--session-turn-timeout`; a timed-out turn is transient and
-  gets a bounded retry ladder (2/4/8 min) with its own attempt counter.
+- A card turn has no wall-clock bound: its child runs until it exits. A clean exit after an
+  interrupt is transient and spends the crash-recovery counter (`recoveries`), not an attempt;
+  three in a row park the card. The only timer the pool arms is the skill opener's 10 minutes.
 - A `processing` row whose process is gone is recovered by the resident pool's **dead-row
   scan** (`DEAD_ROW_SCAN_MS`, 1 s), armed after the startup reattach and its post-drain pass.
   It skips in-flight rows and busy session keys, never preempts a live pool's claim, and never
   consults dispatch gating: it only returns rows to `pending` (a resume spends `recoveries`,
   a requeue spends `attempts`; a counter at its cap parks the card). It is the fast path beside
-  `recoverStaleCards`'s `2 × turn` fallback, not a replacement for it
+  `recoverStaleCards`'s two-hour fallback, not a replacement for it
   (ADR [0030](adr/0030-dead-rows-recover-immediately.md)).
-- A pool tick is `wedged` at `sendDeadlineMs`; the ping is the **only** authority that acts
-  on it, one grace minute later. A legitimate turn is never a kill.
-- A pool's start phase has its own budget (5 min) and its own kill deadline.
+- A pool is `wedged` when its start phase outlives its budget, or `unresponsive` when its
+  heartbeat stalls past 90 s. The ping acts on **one** of them: a wedged start, one grace
+  minute after the budget. An `unresponsive` pool is shown, never killed — the ping's kill
+  authority is the start phase alone. A long turn is never a kill: the heartbeat keeps beating
+  through it.
+- A pool's start phase has its own budget (5 min) and its own kill deadline; it is the only
+  kill deadline.
+- A turn past `LONG_TURN_VISIBLE_MS` (60 min) is listed by `taskctl doctor` — shown, never
+  stopped. This is the one surface for "alive but not working" now that no timer ends a turn.
+- A **person** ends a stuck turn: `taskctl issue move <ref> todo` or `backlog` (also `canceled`
+  or `done`) leaves the claim cycle, so the subscriber writes an interrupt request and the pool
+  stops the live turn and deletes its session (ADR
+  [0017](adr/0017-a-claim-cycle-exit-interrupts-the-turn.md)). `blocked` is a claim-holding
+  status, so moving a card to `blocked` keeps its claim and does **not** interrupt the turn —
+  move it to a queue state to release it, or let the turn finish first.
 - A one-shot pass is bounded by its CLI child bound; an unreadable board fails the pass, not
   the process.
 
 ### Settled levels
 
 `taskctl loop` (and `doctor`) report the pool's state from one shared verdict:
-`running`, `busy`, `starting`, `unresponsive`, `wedged`, `gone` — plus `configured-idle`,
-`partial` and `absent` for the supervisor as a whole. A live pid is never reported `absent`
-because its heartbeat is stale; a stale heartbeat only distinguishes kinds of live. Since
-planning is decoupled from turns (ADR
-[0029](adr/0029-planning-is-decoupled-from-turns.md)), the `wedged` input `tickStartedAt` is
-the **earlier of the current planner pass and the oldest in-flight turn**, recomputed on every
-dispatch and release: a 1 s planner returns while its turns keep the marker, a later pass
-cannot move the marker forward, and an idle pool publishes `null`.
+`running`, `starting`, `unresponsive`, `wedged`, `gone` — plus `busy` (a live one-shot
+continue lock), `configured-idle`, `partial` and `absent` for the supervisor as a whole. A
+live pid is never reported `absent` because its heartbeat is stale; a stale heartbeat only
+distinguishes kinds of live. The verdict is process level: pid and start token, the starting
+phase, the heartbeat. A turn in flight is not a liveness fact (ADR 0039), so there is no
+`tickStartedAt` marker; planning is still decoupled from turns
+(ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) through the in-process registry,
+which decides card-in-flight and is never persisted.
 
 ## The board's own health
 
@@ -348,7 +361,7 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   its session id; past `--session-max-age` (24 h) it is marked `needsReplay`.
 - **One lock** — a second `taskctl pool` on the same state directory is refused
   (`session.lock`). The pool writes a heartbeat every 15 s so a pass in another process can
-  tell "busy" from "gone".
+  tell a live pool from a gone one.
 
 ### Host CPU gate
 
@@ -406,10 +419,11 @@ work; card dispatch is paused.
 | Symptom | Meaning | What the loop does |
 |---|---|---|
 | a `processing` row's worker process is gone | the turn died without settling | the 1 s dead-row scan returns it to `pending` within a scan (resume spends `recoveries`, requeue spends `attempts`; a cap parks the card); a live pid is never touched |
-| a `processing` row outlives `2 × turn` | the worker vanished without settling | requeue or resume it, bounded by the attempt and recovery counters |
+| a `processing` row outlives two hours | the worker vanished without settling | requeue or resume it, bounded by the attempt and recovery counters (`STALE_CLAIM_FALLBACK_MS`) |
 | a `running` board session row with a dead pid | the turn died | the loop reconciles it at the next start, and the board's reaper closes it by 30 s + 15 s (ADR 0035); the live badge's client is a read-time derivation |
-| a pool tick past `sendDeadlineMs` | `wedged` | the ping kills it after the grace; the next start reattaches |
-| a turn times out | transient | bounded retry with backoff; the counter is separate from stale-claim recovery |
+| a pool stuck starting past its budget | `wedged` | the ping kills it after the grace; the next start reattaches |
+| a pool whose heartbeat stalled | `unresponsive` | shown only — the ping never stops a running pool; the next start reattaches, and a human decides if it does not come back. A long turn is not this: it keeps beating |
+| a card turn past an hour | possibly productive, possibly stuck | `taskctl doctor` lists it under `long_turns` (display only); a human moves the card to `todo`/`backlog` if it is stuck, which interrupts the turn (ADR 0017) |
 | a row is enqueued during a long turn | the planner is not blocked by the turn | the next 1 s pass dispatches it when a slot and the project cap allow, and a finished turn frees its slot as soon as it settles (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) |
 | the board is down | writes fail | the queue row keeps the work; the next pass retries; the card is never moved to hide it |
 | whole-host CPU ≥ the pause threshold (default 90%) | the machine is saturated | no claim and no new turn; rows stay `pending` with their counters unchanged, in-flight turns finish, and the first pass below the threshold resumes (ADR [0034](adr/0034-host-cpu-pause-gate.md)) |

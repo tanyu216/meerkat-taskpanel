@@ -47,7 +47,8 @@ Branch deltas:
 
 The report names the branch, each acceptance status with falsifiable evidence, the coverage
 and every leftover's owner. A red acceptance item is fixed **inside this turn** and the check
-re-run before delivery. The turn timeout is the outer loop's bound, not a delivery. The tree
+re-run before delivery. The turn has no wall-clock bound; a stopped turn is the outer loop's,
+not a delivery. The tree
 is committed on the card's branch and the report carries
 the `commit` anchor. The review card runs the project's declared gate; this file is only the
 pre-delivery audit. The project's integration branch was merged into the lane before delivery,

@@ -183,7 +183,6 @@ flag("--control", (opts, value) => { opts.control = value; });
 flag("--resident", (opts, value) => { opts.resident = value; });
 flag("--session-state", (opts, value) => { opts.sessionState = resolve(value); });
 flag("--session-max-age", (opts, value) => { opts.sessionMaxAge = number("--session-max-age", value); });
-flag("--session-turn-timeout", (opts, value) => { opts.sessionTurnTimeout = number("--session-turn-timeout", value); });
 flag("--session-poll-ms", (opts, value) => { opts.sessionPollMs = number("--session-poll-ms", value); });
 flag("--session-pool-max", (opts, value) => { opts.sessionPoolMax = number("--session-pool-max", value); });
 flag("--project-concurrency", (opts, value) => { opts.projectConcurrency = number("--project-concurrency", value); });
@@ -286,7 +285,6 @@ function defaultOptions(env) {
     resident: "auto",
     sessionState: null,
     sessionMaxAge: undefined,
-    sessionTurnTimeout: undefined,
     sessionPollMs: undefined,
     sessionPoolMax: undefined,
     projectConcurrency: undefined,
@@ -458,23 +456,6 @@ export function parseArgs(argv, env = process.env) {
       },
       24 * 60 * 60,
     ) * 1000;
-  const turnSeconds = resolveIntervalSeconds({
-    flag: opts.sessionTurnTimeout,
-    env: env.MEERKAT_TASKPANEL_SESSION_TURN_TIMEOUT,
-    file: opts.configFile.MEERKAT_TASKPANEL_SESSION_TURN_TIMEOUT,
-    fallback: 60 * 60,
-  });
-  // 0034 — the time contract's turn bound. Below 20 minutes a turn can end
-  // before a worker's first heartbeat window (10 min) has even been exercised
-  // twice; at 2 hours the ledger reaps a live row whose card left the work
-  // state, so the turn outlives the bookkeeping that describes it.
-  if (turnSeconds < 1200 || turnSeconds >= 7200) {
-    throw new Error(
-      `--session-turn-timeout must be between 1200 and 7199 seconds, got ${turnSeconds} ` +
-        "(the turn must outlast 2x the 10-minute heartbeat window and stay under the ledger's 2-hour reap)",
-    );
-  }
-  opts.sessionTurnTimeoutMs = turnSeconds * 1000;
   opts.sessionPollMs = Math.max(
     50,
     resolveNonNegative(
@@ -833,9 +814,6 @@ Options:
                             no forces the one-shot fallback with poll skipped.
   --session-state <path>    Sessions state file (default: sessions.state.json beside --state).
   --session-max-age <sec>   Fresh conversation after this age (default: 86400; 0 = never).
-  --session-turn-timeout <sec> Per-turn cap, 1200..7199 (default: 3600). A turn
-                            shorter than 2x the heartbeat window starves workers;
-                            at 2h the ledger reaps them.
   --opened-by human|supervisor  Who started this loop (default: supervisor).
                             A supervisor-started loop escalates questions to the
                             board; a human-opened one may ask its own operator.
@@ -876,8 +854,9 @@ Options:
   --claim-unassigned=yes|no Also claim unassigned cards (default: yes).
   --assignee-only           Alias for --claim-unassigned=no.
   --recover-stale=yes|no    Also recover stale in_progress claims (default: yes).
-  --recover-wedged=yes|no   Stop a pool whose tick outlived its send deadline
-                            (turn + 2 min) (default: yes).
+  --recover-wedged=yes|no   Stop a pool stuck in the starting phase (5 min +
+                            60 s grace) (default: yes). A running pool is never
+                            stopped; a stale heartbeat is only reported.
   --workflow=yes|no         Run the workflow pass in each tick (default: yes).
   --reviewer <agent>        Deprecated no-op (the review card's assignee picks the role).
   --workflow-max-actions <n> Max workflow writes per pass (default: 20).

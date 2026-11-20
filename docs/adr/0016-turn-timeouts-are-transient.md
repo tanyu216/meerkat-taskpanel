@@ -1,11 +1,14 @@
 # 0016 — A turn timeout is transient, never an execution hold
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR 0039
   - **Note (2026-11-05):** **Superseded in part by ADR 0017.** "A refused pulse never changes
     the turn's outcome" no longer holds: a refusal whose `details.status` is outside the claim
     cycle (or `EXECUTION_ACTIVE`) aborts the turn and forgets its session. The timeout counter,
-    backoff and release rules here are unchanged; the terminal release also drops the session,
-    so the next claim is fresh.
+    backoff and release rules here were unchanged at the time; the terminal release also drops
+    the session, so the next claim is fresh.
+  - **Note (2026-11-21):** **Superseded by ADR 0039.** A turn has no wall-clock bound, so the
+    timeout counter, the 2/4/8-minute backoff and the three-strike release no longer exist. The
+    loop-side heartbeat and the transient clean-exit classification stand.
 - **Context:** A handoff turn that exceeded `--session-turn-timeout` was counted
   against the card's attempt budget; three consecutive timeouts parked the card
   `blocked/resource`. The loop could not restart a legitimate long turn without a

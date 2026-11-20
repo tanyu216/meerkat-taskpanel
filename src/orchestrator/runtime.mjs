@@ -1130,16 +1130,17 @@ export function createLogger(opts) {
 // ---------------------------------------------------------------------------
 
 /**
- * The ping's only enforcement: stop a pool whose phase has outlived its
- * deadline plus the one-minute grace.
+ * The ping's only enforcement: stop a pool stuck in its starting phase past the
+ * budget plus the one-minute grace.
  *
  * This is the **single kill authority** in the loop. It runs in the ping
  * process, so it still works when the pool's event loop is blocked and no
- * in-process timer can fire. The pure decision (`wedgeKillAction`) owns the
- * thresholds and the once-per-wedge identity; this function signals, records
- * the marker and logs. A failed signal logs one `error` and leaves the marker
- * unwritten, so the next ping retries; a failed marker write costs a repeated
- * SIGTERM, never a second process.
+ * in-process timer can fire. A running pool is never stopped — a stale
+ * heartbeat is `unresponsive` in the verdict and nothing more. The pure decision
+ * (`wedgeKillAction`) owns the threshold and the once-per-wedge identity; this
+ * function signals, records the marker and logs. A failed signal logs one
+ * `error` and leaves the marker unwritten, so the next ping retries; a failed
+ * marker write costs a repeated SIGTERM, never a second process.
  *
  * @param {{
  *   state?: object|null,

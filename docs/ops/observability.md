@@ -60,10 +60,11 @@ stdout is the data plane and its stderr is the product's error surface.
 | `request_failed`, `startup_failed`, `shutdown_failed`, `board_open_failed`, `migration_failed`, `sse_stream_failed`, `label_gc_failed`, `container_sweep_failed`, `session_reaper_failed`, `pool_heartbeat_failed`, `health_probe_failed`, `server_error` | error | an exception boundary |
 | `process_crash` | error | the process-level boundary caught an escaped exception or rejection; one record, then exit 1 |
 | `crash_loop` | error | a long-lived loop entry has failed more than three boots without completing a first tick; the `supervisor.health.json` record is written and the restart is delayed 5/15/60/300 s |
-| `pool_killed` | error | the ping clock's only enforcement: a pool past a phase deadline plus one minute — SIGTERM once per wedge, then SIGKILL on a later ping; `wedgedKillAt`/`wedgedSigkillAt` are in `pool-wedge.json` |
+| `pool_killed` | error | the ping clock's only enforcement: a pool stuck in its starting phase past the budget plus one minute — SIGTERM once per wedge, then SIGKILL on a later ping; `wedgedKillAt`/`wedgedSigkillAt` are in `pool-wedge.json`. A running pool is never killed; a stale heartbeat is only `unresponsive` |
 | `pool_wedged` | error | the wedged verdict's vocabulary; the enforced record is `pool_killed` when the ping acts |
 | `turn_spawn_failed` | error | an agent CLI (`claude`, `codex` or `pi`) could not be spawned for a turn |
 | `skill_opener` | info (warn when the opener fails) | one resident session sent its role-skill opener; the line carries `key`, `command`, `outcome` (`ok`/`failed`) and `duration_ms`, and **a failure line also carries `error` while a success line carries none**. One record per send — a session that needed no opener emits none. **An inline kind sends no opener and emits no record**: its skill is part of the system prompt at session open, and every current kind (claude, codex, pi) loads that way, so the event is silent until a host without an injection point is added. The durations are the data an opener-timeout decision reads |
+| `card_turn` | info (warn unless the turn succeeded) | one finished card turn; the line carries `card`, `key`, `duration_ms` and `outcome` (`ok`/`failed`/`interrupted`); a non-`ok` line also carries `error`. A turn has no wall-clock bound (ADR 0039), so these records are how the age distribution is measured — the doctor's `long_turns` row uses `claimedAt`, not this line |
 | `event_loop_blocked` | error | the board's 1 s probe fired more than 2 s late — the loop was blocked and cannot heal itself; the record is written when it frees up |
 | `board_unresponsive` | error | the ping's third consecutive failed `/health` probe (1 s bound); the ping never stops the board on this record — the guard/operator owns that decision |
 | `cli_command`, `cli_failure` | debug | CLI diagnostics (off unless `TASKD_LOG_LEVEL=debug`) |
@@ -308,8 +309,9 @@ healthcheck and the alert cannot disagree. It is an estimate, not an exact perce
 
 An evolution has no wall-clock, card-count or batch SLO, and this sidecar adds no series for
 one: a long run is legal, and a stalled process is already covered by the loop's own bounds
-(agent turn timeout, heartbeat, patrol stale, stale-claim takeover, attempts/recoveries). Do
-not build a "time per evolution" or "cards per evolution" alert on top of the counters.
+(pool heartbeat, patrol stale, stale-claim takeover, attempts/recoveries). A card turn has no
+wall-clock bound; a turn past an hour is doctor-visible under `long_turns`. Do not build a
+"time per evolution" or "cards per evolution" alert on top of the counters.
 
 The observation surface is the loop's own read verbs:
 

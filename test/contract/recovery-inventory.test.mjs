@@ -18,7 +18,11 @@ import {
   EVOLUTION_SLICE_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_MAX,
 } from "../../src/foundation/constants.mjs";
-import { SESSION_DEFAULTS } from "../../src/foundation/loop-state.mjs";
+import {
+  LONG_TURN_VISIBLE_MS,
+  SESSION_DEFAULTS,
+  STALE_CLAIM_FALLBACK_MS,
+} from "../../src/foundation/loop-state.mjs";
 import { DEFAULT_MAX_CONCURRENCY } from "../../src/foundation/scheduling.mjs";
 import { BOOT_BACKOFF_MS, BOOT_FAILURE_THRESHOLD } from "../../src/orchestrator/boot-health.mjs";
 import {
@@ -29,21 +33,22 @@ import {
 import {
   DEFAULT_CARD_MAX_ATTEMPTS,
   DEFAULT_RECOVERY_MAX,
-  TIMEOUT_BACKOFF_MS,
-  TIMEOUT_MAX_ATTEMPTS,
 } from "../../src/orchestrator/queue.mjs";
 import { DEAD_ROW_SCAN_MS, DIRECTOR_MAX_ATTEMPTS } from "../../src/orchestrator/session.mjs";
 import { DEFAULT_REVIEW_REOPEN_MAX } from "../../src/core/domain/workflow.mjs";
 
 describe("recovery inventory", () => {
   it("pins every bounded cycle to one exported constant", () => {
-    // Card handoffs and their two independent counters.
+    // Card handoffs and their two independent counters: a delivery attempt and
+    // a crash recovery (a clean-exit transient spends the latter).
     assert.equal(DEFAULT_CARD_MAX_ATTEMPTS, 3);
-    assert.equal(TIMEOUT_MAX_ATTEMPTS, 3);
-    assert.deepEqual(TIMEOUT_BACKOFF_MS, [2, 4, 8].map((minutes) => minutes * 60_000));
     assert.equal(DEFAULT_RECOVERY_MAX, 3);
-    // A dead worker is found on its own clock, not at the turn-length fallback.
+    // A dead worker is found on its own clock, not at the stale-claim fallback.
     assert.equal(DEAD_ROW_SCAN_MS, 1_000);
+    // A turn has no wall-clock bound; these two are the fallback and the
+    // display threshold that replace it.
+    assert.equal(STALE_CLAIM_FALLBACK_MS, 2 * 60 * 60_000);
+    assert.equal(LONG_TURN_VISIBLE_MS, 60 * 60_000);
 
     // The deferral ladder: alert at 3, hold at 5, dispatch holds at 3.
     assert.equal(DEFERRAL_THRESHOLD, 3);
@@ -65,10 +70,10 @@ describe("recovery inventory", () => {
     assert.equal(EVOLUTION_MAX_ROUNDS_DEFAULT, 12);
     assert.equal(EVOLUTION_MAX_ROUNDS_CAP, 64);
 
-    // Boot health and the resident pool's own defaults.
+    // Boot health and the resident pool's own defaults (no turn bound).
     assert.equal(BOOT_FAILURE_THRESHOLD, 3);
     assert.deepEqual(BOOT_BACKOFF_MS, [5_000, 15_000, 60_000, 300_000]);
-    assert.equal(SESSION_DEFAULTS.turnTimeoutMs, 60 * 60 * 1000);
+    assert.equal(Object.hasOwn(SESSION_DEFAULTS, "turnTimeoutMs"), false);
 
     // The fleet's card-session cap (`docs/scheduling.md` § Capacity); the
     // resident pool's own fallback stays in step with it.

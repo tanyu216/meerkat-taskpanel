@@ -47,7 +47,7 @@ import {
 } from "../../src/foundation/scheduling.mjs";
 import { emptySlaLedger, planSlaPatrol } from "../../src/foundation/sla-patrol.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
-import { POOL_KILL_GRACE_MS, sendDeadlineMs } from "../../src/foundation/loop-state.mjs";
+import { startKillDeadlineMs } from "../../src/foundation/loop-state.mjs";
 import { main as supervisorMain, runDaemon } from "../../src/orchestrator/supervisor.mjs";
 import { agentPaths, defaultRepo, parseArgs, selectMode } from "../../src/orchestrator/options.mjs";
 import { loadSlaLedger, readPeerLastOk, readPeerMarker, saveLastOk, saveSlaLedger } from "../../src/orchestrator/runtime.mjs";
@@ -3088,19 +3088,17 @@ describe("the ping is the pool's single kill authority", () => {
       const logPath = join(dir, "supervisor.log");
       const markerPath = join(dir, "pool-wedge.json");
       writeFileSync(statePath, `${JSON.stringify({ version: 1, running: {} })}\n`);
-      const turn = 30 * 60 * 1_000;
       writeFileSync(
         sessionPath,
         JSON.stringify({
           version: 3,
           poolPid: child.pid,
           poolPidStart: processStartToken(child.pid),
-          phase: "running",
-          tickStartedAt: new Date(
-            Date.now() - (sendDeadlineMs(turn) + POOL_KILL_GRACE_MS + 5_000),
-          ).toISOString(),
-          heartbeatAt: new Date().toISOString(),
-          turnTimeoutMs: turn,
+          // A start that never finishes is the ping's only kill authority: the
+          // pid is alive but the pool never claimed to be working. A running
+          // pool is never stopped, however stale its heartbeat.
+          phase: "starting",
+          startStartedAt: new Date(Date.now() - (startKillDeadlineMs() + 5_000)).toISOString(),
           projects: {},
         }),
       );
@@ -3189,7 +3187,7 @@ describe("the resident session pool surface", () => {
     const opts = parseArgs(["--actor-kind", "claude", "--session"], ENV);
     assert.equal(opts.resident, "auto");
     assert.equal(opts.sessionMaxAgeMs, 24 * 60 * 60 * 1000);
-    assert.equal(opts.sessionTurnTimeoutMs, 60 * 60 * 1000);
+    assert.equal("sessionTurnTimeoutMs" in opts, false, "a turn has no bound (ADR 0039)");
     assert.equal(opts.sessionPollMs, 1_000);
     assert.equal(opts.sessionPoolMax, 8);
     assert.equal(opts.projectIdleMs, 30 * 60 * 1000);
@@ -3204,7 +3202,6 @@ describe("the resident session pool surface", () => {
         "--actor-kind", "claude", "--session",
         "--session-state", "/tmp/sessions.json",
         "--session-max-age", "3600",
-        "--session-turn-timeout", "2400",
         "--session-poll-ms", "250",
         "--session-pool-max", "3",
         "--project-concurrency", "2",
@@ -3214,7 +3211,6 @@ describe("the resident session pool surface", () => {
     );
     assert.equal(flagged.sessionState, "/tmp/sessions.json");
     assert.equal(flagged.sessionMaxAgeMs, 3_600_000);
-    assert.equal(flagged.sessionTurnTimeoutMs, 2_400_000);
     assert.equal(flagged.sessionPollMs, 250);
     assert.equal(flagged.sessionPoolMax, 3);
     assert.equal(flagged.projectConcurrency, 2);
@@ -3233,54 +3229,33 @@ describe("the resident session pool surface", () => {
     const dir = mkdtempSync(join(tmpdir(), "tp-session-opts-"));
     try {
       const config = join(dir, "meerkat-taskpanel.env");
-      writeFileSync(config, "MEERKAT_TASKPANEL_SESSION_TURN_TIMEOUT=1800\nMEERKAT_TASKPANEL_PROJECT_CONCURRENCY=2\n");
+      writeFileSync(config, "MEERKAT_TASKPANEL_PROJECT_CONCURRENCY=2\n");
       const opts = parseArgs(["--actor-kind", "claude", "--session", "--config", config], ENV);
-      assert.equal(opts.sessionTurnTimeoutMs, 1_800_000);
       assert.equal(opts.projectConcurrency, 2);
       // A flag still beats the agent config.
       const overriding = parseArgs(
-        ["--actor-kind", "claude", "--session", "--config", config, "--session-turn-timeout", "3600"],
+        ["--actor-kind", "claude", "--session", "--config", config, "--project-concurrency", "3"],
         ENV,
       );
-      assert.equal(overriding.sessionTurnTimeoutMs, 3_600_000);
+      assert.equal(overriding.projectConcurrency, 3);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("bounds the turn between 2x the heartbeat window and the ledger reap (0034)", () => {
-    // The defaults pass; the boundaries are exact (1200 accepted, 7200 refused).
-    assert.equal(
-      parseArgs(["--actor-kind", "claude", "--session", "--session-turn-timeout", "1200"], ENV).sessionTurnTimeoutMs,
-      1_200_000,
-    );
-    assert.equal(
-      parseArgs(["--actor-kind", "claude", "--session", "--session-turn-timeout", "7199"], ENV).sessionTurnTimeoutMs,
-      7_199_000,
-    );
-    for (const bad of ["900", "1199", "7200", "36000"]) {
-      assert.throws(
-        () => parseArgs(["--actor-kind", "claude", "--session", "--session-turn-timeout", bad], ENV),
-        /must be between 1200 and 7199/,
-        bad,
-      );
-    }
-    // Every source goes through the same guard.
+  it("retires the turn-bound flag and its config key (ADR 0039)", () => {
     assert.throws(
-      () => parseArgs(["--actor-kind", "claude", "--session"], { ...ENV, MEERKAT_TASKPANEL_SESSION_TURN_TIMEOUT: "60" }),
-      /must be between 1200 and 7199/,
+      () => parseArgs(["--actor-kind", "claude", "--session", "--session-turn-timeout", "1200"], ENV),
+      /unknown option|--session-turn-timeout/,
+      "the retired flag is refused, not silently accepted",
     );
-    const dir = mkdtempSync(join(tmpdir(), "tp-turn-bound-"));
-    try {
-      const config = join(dir, "meerkat-taskpanel.env");
-      writeFileSync(config, "MEERKAT_TASKPANEL_SESSION_TURN_TIMEOUT=7200\n");
-      assert.throws(
-        () => parseArgs(["--actor-kind", "claude", "--session", "--config", config], ENV),
-        /must be between 1200 and 7199/,
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    // An environment key the option parser no longer knows is inert: it sets no
+    // option and cannot fail the loop.
+    const opts = parseArgs(["--actor-kind", "claude", "--session"], {
+      ...ENV,
+      MEERKAT_TASKPANEL_SESSION_TURN_TIMEOUT: "60",
+    });
+    assert.equal("sessionTurnTimeoutMs" in opts, false);
   });
 
   it("keeps a zero max-age as the documented 'never'", () => {

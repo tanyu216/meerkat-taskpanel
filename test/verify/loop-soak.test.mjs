@@ -58,16 +58,13 @@ describe("healthyStatusVerdict", () => {
     assert.equal(healthyStatusVerdict(status).ok, true);
   });
 
-  it("accepts busy with a live pid — a card turn in flight is healthy", () => {
-    const status = statusOf(
-      verdictWith({
-        phase: "running",
-        heartbeatAt: AGO_MS(MINUTE),
-        tickStartedAt: AGO_MS(MINUTE),
-      }),
-    );
-    assert.equal(status.verdict, "busy");
-    assert.equal(status.pool.live, true);
+  it("accepts busy with a live pid — a one-shot continue lock is healthy", () => {
+    // The pool no longer emits `busy` (a turn has no wall-clock bound), but the
+    // supervisor's status verdict still does for a live one-shot lock.
+    const status = {
+      verdict: "busy",
+      pool: { live: true, verdict: "busy", reason: null, poolPid: 4242 },
+    };
     const judgement = healthyStatusVerdict(status);
     assert.equal(judgement.ok, true);
     assert.match(judgement.detail, /busy/);
@@ -75,11 +72,12 @@ describe("healthyStatusVerdict", () => {
   });
 
   it("rejects wedged even though the pid is alive", () => {
+    // The remaining wedge is a pool stuck in its startup phase.
     const status = statusOf(
       verdictWith({
-        phase: "running",
+        phase: "starting",
+        startStartedAt: AGO_MS(2 * HOUR),
         heartbeatAt: AGO_MS(MINUTE),
-        tickStartedAt: AGO_MS(2 * HOUR),
       }),
     );
     assert.equal(status.verdict, "wedged");
