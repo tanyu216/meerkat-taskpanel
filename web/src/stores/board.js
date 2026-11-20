@@ -33,7 +33,7 @@ import {
   TERMINAL_STATUSES,
 } from "../lib/board-enums.js";
 import { mergeById } from "../lib/board-merge.js";
-import { EVOLUTION_SLICE_ROUNDS_DEFAULT, cardKind, isEvolution } from "../lib/evolution.js";
+import { cardKind, isEvolution } from "../lib/evolution.js";
 import { currentReviewRoundOf } from "../lib/review.js";
 
 export { authorLabel, isAgentKind, kindLabel, platformForActor, platformOfKind };
@@ -1101,46 +1101,6 @@ async function announceIntake(id) {
   } catch {
     // The outcome is readable through the board; a lost toast is not a failure.
   }
-}
-
-/**
- * TP-0235 — create a frozen evolution card, as a person.
- *
- * The evolution face is the one creation path the human completes: the goal and
- * criteria are the frozen contract, so they cannot be routed to the director
- * like an intake description. The browser sends no actor header, so the server
- * records the configured human — which is exactly who is allowed to freeze.
- *
- * The checkpoint cadence is **not** a create field (`tasks-input.mjs`:
- * "the director's cadence"), so a non-default slice is a second write to the
- * card the create just returned. `if_version` is the create's own version, and
- * the caller's `idem` makes a retry converge on the same card before re-sending
- * the patch — the two writes cannot leave duplicates.
- *
- * @param {{project_id: string, title: string, goal: string, criterion: string[],
- *   max_rounds?: number, slice_rounds?: number, idem?: string}} payload
- */
-export async function createEvolution(payload) {
-  const { slice_rounds: sliceRounds, ...create } = payload;
-  const created = await api.createTask({ ...create, kind: "evolution" });
-  let task = created?.task ?? null;
-  if (!task) throw new Error("the board returned no card");
-  if (
-    Number.isInteger(sliceRounds) &&
-    sliceRounds !== EVOLUTION_SLICE_ROUNDS_DEFAULT &&
-    sliceRounds !== task.evolution?.slice_rounds
-  ) {
-    const patched = await api.patchTask(task.identifier, {
-      slice_rounds: sliceRounds,
-      if_version: task.version,
-    });
-    task = patched?.task ?? task;
-  }
-  pushToast(t("toast.evolutionCreated"), "success");
-  await loadTasks().catch(() => {
-    /* the card was created; a failed re-read is a later event's job */
-  });
-  return task;
 }
 
 export async function addComment(ref, body) {

@@ -240,47 +240,6 @@
       .td-evo-history[open] .td-evo-history-summary {
         margin-bottom: 6px;
       }
-      .td-kind-tabs {
-        margin-bottom: 4px;
-      }
-      .td-evo-lead {
-        margin: 8px 0 0;
-        font-size: 12px;
-        line-height: 1.55;
-        color: var(--color-td-ink-3);
-      }
-      .td-evo-criteria {
-        display: grid;
-        gap: 6px;
-        margin-top: 6px;
-      }
-      .td-evo-form-row {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto auto;
-        align-items: center;
-        gap: 6px;
-      }
-      .td-evo-form-row .td-evo-command {
-        grid-column: 1 / -1;
-      }
-      .td-evo-add-row {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 8px;
-        margin-top: 8px;
-      }
-      .td-evo-rounds {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 8px;
-      }
-      .td-evo-freeze {
-        margin: 12px 0 0;
-        font-size: 12px;
-        line-height: 1.5;
-        color: var(--color-td-warning);
-      }
     </style>
 
   </head>
@@ -4493,113 +4452,37 @@
     </aside>
 
     <!-- =====================================================================
-         B10 · Create surface — one switch, two panels.
+         B10 · Create surface — one description, one project (R18/R19 + R20).
 
-         Task (the default) keeps R18/R19's one-description composer: the
-         decision lane decides the card's fields, so the human states the
-         outcome and picks the project. Evolution is the one creation path that
-         cannot stay a description: its goal and criteria are the frozen contract
-         every round is evaluated against, and no agent may edit them after the
-         freeze — so that panel keeps structured fields. Both submit through the
-         same form, and the project belongs to both.
+         The human states the outcome and picks the project; the director lane
+         decides the card's fields and the card's kind from that description.
+         R20 retires the Task/Evolution switch and its structured panel.
          ================================================================== -->
     <dialog class="modal" data-create-task>
       <div class="modal-box td-modal-box td-intake-box">
         <h2 class="text-lg font-semibold" data-create-task-title data-i18n="createTask.title">New task</h2>
-        <form data-create-task-form data-create-kind="task">
-          <div class="tabs tabs-box td-kind-tabs" role="group" data-i18n-aria-label="createTask.kind" aria-label="What are you creating?">
-            <button type="button" class="tab td-tab" data-create-kind-option="task" aria-pressed="true" data-i18n="createTask.kind.task">Task</button>
-            <button type="button" class="tab td-tab" data-create-kind-option="evolution" aria-pressed="false" data-i18n="createTask.kind.evolution">Evolution</button>
-          </div>
+        <form data-create-task-form>
+          <label class="td-field">
+            <span class="td-field-label" data-i18n="createTask.field.description">Describe the work</span>
+            <textarea
+              class="td-textarea td-intake-text"
+              rows="5"
+              data-create-task-text
+              data-i18n-placeholder="createTask.textHint"
+              data-i18n-aria-label="createTask.field.description"
+              placeholder="Say what should be true when this is done…"
+              aria-label="Describe the work"
+            ></textarea>
+            <span class="td-field-hint" data-create-task-hint data-i18n="createTask.intakeHint">The supervisor hands this to the director, which files the cards onto the board.</span>
+          </label>
 
-          <div data-create-panel="task">
-            <label class="td-field">
-              <span class="td-field-label" data-i18n="createTask.field.description">Describe the work</span>
-              <textarea
-                class="td-textarea td-intake-text"
-                rows="5"
-                data-create-task-text
-                data-i18n-placeholder="createTask.textHint"
-                data-i18n-aria-label="createTask.field.description"
-                placeholder="Say what should be true when this is done…"
-                aria-label="Describe the work"
-              ></textarea>
-              <span class="td-field-hint" data-create-task-hint data-i18n="createTask.intakeHint">The supervisor hands this to the director, which files the cards onto the board.</span>
-            </label>
-
-            <div class="td-field">
-              <span class="td-field-label" data-i18n="createTask.examples">Examples</span>
-              <div class="td-intake-examples">
-                <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="simple" data-i18n="createTask.example.simple">Fix the blank board after sign-in at the highest priority.</button>
-                <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="medium" data-i18n="createTask.example.medium">After the filter-bar refactor lands, add label filtering to the board.</button>
-                <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="complex" data-i18n="createTask.example.complex">Ship the intake composer: Linus implements it, then Turing writes and runs the regression tests once the implementation is delivered.</button>
-              </div>
+          <div class="td-field">
+            <span class="td-field-label" data-i18n="createTask.examples">Examples</span>
+            <div class="td-intake-examples">
+              <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="simple" data-i18n="createTask.example.simple">Fix the blank board after sign-in at the highest priority.</button>
+              <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="medium" data-i18n="createTask.example.medium">After the filter-bar refactor lands, add label filtering to the board.</button>
+              <button type="button" class="btn btn-xs btn-ghost" data-create-task-example data-example-kind="complex" data-i18n="createTask.example.complex">Ship the intake composer: Linus implements it, then Turing writes and runs the regression tests once the implementation is delivered.</button>
             </div>
-          </div>
-
-          <div data-create-panel="evolution" hidden>
-            <p class="td-evo-lead" data-i18n="createTask.evolution.lead">An evolution repeats plan → deliver → evaluate until every criterion is met or the safety cap is reached. You freeze the goal and the criteria; agents cannot change them.</p>
-
-            <label class="td-field">
-              <span class="td-field-label" data-i18n="createTask.evolution.goal">Goal</span>
-              <textarea
-                class="td-textarea"
-                rows="3"
-                data-create-evo-goal
-                data-i18n-placeholder="createTask.evolution.goalPlaceholder"
-                data-i18n-aria-label="createTask.evolution.goal"
-                placeholder="Say what should be true when this evolution is done…"
-                aria-label="Goal"
-              ></textarea>
-              <span class="td-field-hint" data-i18n="createTask.evolution.goalHint">One sentence the evaluator can hold the work to.</span>
-            </label>
-
-            <div class="td-field">
-              <span class="td-field-label" data-i18n="createTask.evolution.criteria">Criteria</span>
-              <div class="td-evo-criteria" data-create-evo-criteria>
-                <div class="td-evo-form-row" data-create-evo-criterion>
-                  <input type="text" class="td-input" data-create-evo-criterion-text data-i18n-placeholder="createTask.evolution.criterionPlaceholder" data-i18n-aria-label="createTask.evolution.criterionPlaceholder" placeholder="A criterion the reviewer can judge…" aria-label="A criterion the reviewer can judge…" />
-                  <select class="select select-sm td-select" data-create-evo-criterion-eval data-i18n-aria-label="createTask.evolution.evaluation" aria-label="Evaluation">
-                    <option value="review" data-i18n="createTask.evolution.eval.review">Review</option>
-                    <option value="command" data-i18n="createTask.evolution.eval.command">Command</option>
-                  </select>
-                  <button type="button" class="td-iconbtn" data-create-evo-criterion-remove data-i18n-aria-label="createTask.evolution.removeCriterion" aria-label="Remove criterion">
-                    <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
-                  </button>
-                  <input type="text" class="td-input td-evo-command" data-create-evo-criterion-command hidden data-i18n-placeholder="createTask.evolution.commandPlaceholder" data-i18n-aria-label="createTask.evolution.commandPlaceholder" placeholder="Command whose output is the evidence…" aria-label="Command whose output is the evidence…" />
-                </div>
-                <div class="td-evo-form-row" data-create-evo-criterion>
-                  <input type="text" class="td-input" data-create-evo-criterion-text data-i18n-placeholder="createTask.evolution.criterionPlaceholder" data-i18n-aria-label="createTask.evolution.criterionPlaceholder" placeholder="A criterion the reviewer can judge…" aria-label="A criterion the reviewer can judge…" />
-                  <select class="select select-sm td-select" data-create-evo-criterion-eval data-i18n-aria-label="createTask.evolution.evaluation" aria-label="Evaluation">
-                    <option value="review" data-i18n="createTask.evolution.eval.review">Review</option>
-                    <option value="command" data-i18n="createTask.evolution.eval.command">Command</option>
-                  </select>
-                  <button type="button" class="td-iconbtn" data-create-evo-criterion-remove data-i18n-aria-label="createTask.evolution.removeCriterion" aria-label="Remove criterion">
-                    <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
-                  </button>
-                  <input type="text" class="td-input td-evo-command" data-create-evo-criterion-command hidden data-i18n-placeholder="createTask.evolution.commandPlaceholder" data-i18n-aria-label="createTask.evolution.commandPlaceholder" placeholder="Command whose output is the evidence…" aria-label="Command whose output is the evidence…" />
-                </div>
-              </div>
-              <div class="td-evo-add-row">
-                <button type="button" class="btn btn-outline btn-xs" data-create-evo-add data-i18n="createTask.evolution.addCriterion">Add criterion</button>
-                <span class="td-field-hint" data-i18n="createTask.evolution.criteriaHint">Each criterion is evaluated every round; at most 128.</span>
-              </div>
-            </div>
-
-            <div class="td-evo-rounds">
-              <label class="td-field">
-                <span class="td-field-label" data-i18n="createTask.evolution.slice">Checkpoint cadence</span>
-                <input type="number" class="td-input" min="1" max="12" value="12" data-create-evo-slice />
-                <span class="td-field-hint" data-i18n="createTask.evolution.sliceHint">Every 1–12 rounds, the director checks in.</span>
-              </label>
-              <label class="td-field">
-                <span class="td-field-label" data-i18n="createTask.evolution.maxRounds">Safety cap</span>
-                <input type="number" class="td-input" min="1" max="64" value="12" data-create-evo-max />
-                <span class="td-field-hint" data-i18n="createTask.evolution.maxRoundsHint">1–64 rounds; the hard stop for agents.</span>
-              </label>
-            </div>
-
-            <p class="td-evo-freeze" data-i18n="createTask.evolution.freeze">Creating this evolution freezes the criteria. Agents cannot edit them afterwards.</p>
           </div>
 
           <label class="td-field">
