@@ -22,6 +22,7 @@ import { describe, it } from "node:test";
 
 import {
   buildHandoff,
+  buildResidentEnvelope,
   buildReviewHandoff,
   buildSessionSystemPrompt,
   REVIEWER_SYSTEM_PROMPT_FALLBACK,
@@ -574,7 +575,9 @@ describe("wakeHandoff selects the card's role", () => {
     );
     assert.match(result.handoff, /Brief: \.meerkat\/T-1\/card\.md/);
     assert.match(result.handoff, /Plan: \.meerkat\/T-1\/plan\.md/);
-    assert.match(result.handoff, /Carry the session opener's Flags/);
+    assert.match(result.handoff, /Flags: --agent Jobs --actor-kind=claude/);
+    assert.match(result.handoff, /Carry these Flags/);
+    assert.doesNotMatch(result.handoff, /session opener's Flags/);
     assert.match(result.handoff, /taskctl issue wait T-1 --question <id> <flags>/);
     assert.match(result.handoff, /rounds\.md/);
     assert.doesNotMatch(result.handoff, /## Team role/);
@@ -582,6 +585,16 @@ describe("wakeHandoff selects the card's role", () => {
     assert.doesNotMatch(result.handoff, /## Role self-check/);
     assert.doesNotMatch(result.handoff, /Director skill:/);
     assert.doesNotMatch(result.handoff, /taskctl export/);
+  });
+
+  it("keeps the opener's Flags line for a lane whose skill loads by message", () => {
+    // No shipped kind is on `SKILL_OPENER_KINDS` today; this is the retained
+    // envelope form for a future host with no injection point.
+    const result = buildResidentEnvelope({
+      card: { identifier: "T-1", title: "Wire it", project: "P1" },
+    });
+    assert.match(result, /Carry the session opener's Flags on every write\./);
+    assert.doesNotMatch(result, /^Flags: /m);
   });
 
   it("carries the Flags in a thin envelope when the adapter loads the skill inline", () => {

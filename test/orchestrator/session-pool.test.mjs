@@ -527,7 +527,7 @@ describe("session pool", () => {
     await pool.stop();
   });
 
-  it("opens a fresh worker and reviewer session by loading the role skill first", async (t) => {
+  it("opens a fresh worker and reviewer session with the role skill loaded at open", async (t) => {
     const f = fixture(t);
     installRole(f.dir, { id: "jobs", agent: "Jobs", lanes: ["worker"] });
     installRole(f.dir, { id: "reviewer", agent: "Reviewer", lanes: ["reviewer"] });
@@ -544,17 +544,20 @@ describe("session pool", () => {
     assert.ok(worker, "the worker session opens");
     assert.ok(reviewer, "the reviewer session opens");
     assert.equal(
-      worker.prompts[0],
-      "/jobs\nFlags: --agent Jobs --actor-kind=claude",
-      "the worker session opens by loading its role skill with the card's attribution",
+      worker.skillPath,
+      join(f.dir, ".claude", "skills", "jobs", "SKILL.md"),
+      "the adapter loads the worker's role skill at open",
     );
     assert.equal(
-      reviewer.prompts[0],
-      "/reviewer\nFlags: --agent Reviewer --actor-kind=claude",
-      "the reviewer session opens by loading its role skill",
+      reviewer.skillPath,
+      join(f.dir, ".claude", "skills", "reviewer", "SKILL.md"),
+      "the adapter loads the reviewer's role skill at open",
     );
-    assert.match(worker.prompts[1], /work T-1/);
-    assert.equal(reviewer.prompts[1], "work R-1");
+    assert.equal(worker.prompts.length, 1, "loading the skill costs the card no model turn");
+    assert.equal(reviewer.prompts.length, 1, "the review card starts with its own turn");
+    assert.doesNotMatch(worker.prompts[0], /^\/jobs/, "no opener message on a claude lane");
+    assert.equal(worker.prompts[0], "work T-1");
+    assert.equal(reviewer.prompts[0], "work R-1");
     await pool.stop();
   });
 
@@ -575,10 +578,12 @@ describe("session pool", () => {
 
     const worker = fake.opened.find((handle) => handle.role === "worker" && handle.cwd === f.app);
     assert.ok(worker, "the worker session opens");
+    assert.equal(worker.prompts.length, 1, "the skill load costs no turn; the card starts the work");
+    assert.equal(worker.prompts[0], "work T-1", "the first turn is the card, never an opener");
     assert.equal(
-      worker.prompts[0],
-      "/linus\nFlags: --agent Linus --actor-kind=claude",
-      "the opener stays the bare skill load — the context rides the system prompt",
+      worker.skillPath,
+      join(f.dir, ".claude", "skills", "linus", "SKILL.md"),
+      "the role skill rides the adapter's system prompt",
     );
     const cardPath = join(f.app, ".meerkat", "T-1", "card.md");
     const planPath = join(f.app, ".meerkat", "T-1", "plan.md");
@@ -590,7 +595,7 @@ describe("session pool", () => {
     await pool.stop();
   });
 
-  it("records skill_opener with the outcome, command and duration", async (t) => {
+  it("sends no opener turn and emits no skill_opener for a claude lane", async (t) => {
     const f = fixture(t);
     installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
     const fake = fakePool();
@@ -605,16 +610,19 @@ describe("session pool", () => {
     enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
     await pool.tick();
 
-    const event = logs.find((entry) => entry.meta?.event === "skill_opener");
-    assert.ok(event, `the opener is timed and recorded: ${JSON.stringify(logs)}`);
-    assert.equal(event.meta.key, workerKey("T-1", 1));
-    assert.equal(event.meta.command, "/linus");
-    assert.equal(event.meta.outcome, "ok");
-    assert.equal(event.meta.level, "info");
-    assert.equal(typeof event.meta.duration_ms, "number");
-    assert.ok(event.meta.duration_ms >= 0, "a duration is never negative");
-    assert.equal(event.meta.error, undefined, "a successful opener names no error");
-    assert.match(event.line, /opened with \/linus/, "the prose operators grep stays");
+    const worker = fake.opened.find((handle) => handle.role === "worker" && handle.cwd === f.app);
+    assert.ok(worker, "the worker session opens");
+    assert.equal(worker.prompts.length, 1, "one turn: the card");
+    assert.equal(worker.prompts[0], "work T-1", "the card turn is the first thing the agent sees");
+    assert.equal(
+      worker.skillPath,
+      join(f.dir, ".claude", "skills", "linus", "SKILL.md"),
+      "the skill is loaded at open, so no opener message exists to time",
+    );
+    assert.ok(
+      logs.every((entry) => entry.meta?.event !== "skill_opener"),
+      `no skill_opener on an inline kind: ${JSON.stringify(logs)}`,
+    );
     await pool.stop();
   });
 
@@ -647,7 +655,7 @@ describe("session pool", () => {
     await pool.stop();
   });
 
-  it("emits one skill_opener per fresh conversation, not per dispatch", async (t) => {
+  it("keeps one conversation across dispatches and records the skill fingerprint", async (t) => {
     const f = fixture(t);
     installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
     const fake = fakePool();
@@ -663,8 +671,9 @@ describe("session pool", () => {
       enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
     enqueue();
     await pool.tick();
-    // A second handoff for the same card resumes its own session; the skill is
-    // already in the conversation, so the opener must not be sent again.
+    // A second handoff for the same card resumes its own session; the skill was
+    // loaded at open and its fingerprint was recorded on the first tick, so the
+    // lane must neither reopen nor send an extra turn.
     enqueue();
     await pool.tick();
 
@@ -672,10 +681,21 @@ describe("session pool", () => {
       (handle) => handle.role === "worker" && handle.cwd === f.app,
     );
     assert.equal(workers.length, 1, "the loaded session is reused");
-    assert.equal(workers[0].prompts.length, 3, "opener + two dispatches");
-    assert.match(workers[0].prompts[0], /^\/linus\nFlags: /, "the first turn is the opener");
-    const events = logs.filter((entry) => entry.meta?.event === "skill_opener");
-    assert.equal(events.length, 1, `only the fresh conversation is timed: ${JSON.stringify(logs)}`);
+    assert.equal(workers[0].prompts.length, 2, "two card turns, never an opener");
+    assert.equal(workers[0].prompts[0], "work T-1");
+    assert.ok(
+      logs.every((entry) => entry.meta?.event !== "skill_opener"),
+      `a session that sends no opener emits no event: ${JSON.stringify(logs)}`,
+    );
+    // The inline branch of `ensureOpener` marks the loaded skill instead of
+    // sending: the fingerprint survives the tick, so the next one can tell a
+    // changed install from the same one.
+    const persisted = readWorkerSessions(f.dir).workers[workerKey("T-1", 1)];
+    assert.equal(
+      typeof persisted?.openerFingerprint,
+      "string",
+      "the skill fingerprint is recorded without a turn",
+    );
     await pool.stop();
   });
 
@@ -834,26 +854,7 @@ describe("session pool", () => {
     await pool.stop();
   });
 
-  it("falls back to the role skill path when the opener fails", async (t) => {
-    const f = fixture(t);
-    installRole(f.dir, { id: "jobs", agent: "Jobs", lanes: ["worker"] });
-    const fake = fakePool({
-      behavior: ({ prompt }) => (prompt.startsWith("/jobs") ? { ok: false, error: "no such skill" } : {}),
-    });
-    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
-    t.after(() => pool.stop());
-    await pool.start();
-    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Jobs" });
-    await pool.tick();
-    const worker = fake.opened.find((handle) => handle.role === "worker" && handle.cwd === f.app);
-    assert.ok(worker, "the worker session opens even without the opener");
-    assert.equal(worker.prompts[0], "/jobs\nFlags: --agent Jobs --actor-kind=claude");
-    assert.match(worker.prompts[1], /Role skill: .*\/jobs\/SKILL\.md/);
-    assert.match(worker.prompts[1], /work T-1/);
-    await pool.stop();
-  });
-
-  it("reopens a lane session when its installed skill changes", async (t) => {
+  it("reopens a claude lane session when its installed skill changes", async (t) => {
     const f = fixture(t);
     installRole(f.dir, { id: "reviewer", agent: "Reviewer", lanes: ["reviewer"] });
     const fake = fakePool();
@@ -863,11 +864,13 @@ describe("session pool", () => {
     enqueueCard(join(f.dir), { ...card(f, "R-1", f.app, "reviewer"), agent: "Reviewer" });
     await pool.tick();
     const first = fake.opened.find((handle) => handle.role === "reviewer" && handle.cwd === f.app);
+    const skillPath = join(f.dir, ".claude", "skills", "reviewer", "SKILL.md");
     assert.ok(first, "the reviewer lane opens");
-    assert.equal(first.prompts[0], "/reviewer\nFlags: --agent Reviewer --actor-kind=claude");
+    assert.equal(first.skillPath, skillPath, "the skill is loaded at open");
+    assert.equal(first.prompts.length, 1, "one turn: the review card");
 
     writeFileSync(
-      join(f.dir, ".claude", "skills", "reviewer", "SKILL.md"),
+      skillPath,
       "---\nname: reviewer\ndescription: changed\n---\n\n# Reviewer changed\n",
       "utf8",
     );
@@ -878,11 +881,12 @@ describe("session pool", () => {
     );
     assert.equal(reviewers.length, 2, "a changed skill reopens the lane");
     assert.equal(
-      reviewers[1].prompts[0],
-      "/reviewer\nFlags: --agent Reviewer --actor-kind=claude",
-      "the new session loads the skill again",
+      reviewers[1].skillPath,
+      skillPath,
+      "the new conversation loads the changed skill at open",
     );
-    assert.match(reviewers[1].prompts[1], /R-2/);
+    assert.equal(reviewers[1].prompts.length, 1, "the reopen sends the card, not an opener");
+    assert.equal(reviewers[1].prompts[0], "work R-2");
     await pool.stop();
   });
 
@@ -915,6 +919,10 @@ describe("session pool", () => {
 
   it("answers a question in the director lane even when the subagent budget is zero", async (t) => {
     const f = fixture(t);
+    const skillDir = join(f.dir, ".claude", "skills", "meerkat-director");
+    mkdirSync(join(skillDir, "references"), { recursive: true });
+    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: meerkat-director\n---\n", "utf8");
+    writeFileSync(join(skillDir, "references", "core.md"), "# policy\n", "utf8");
     const fake = fakePool();
     const pool = createSessionPool({ opts: optsFor(f, { maxConcurrency: 0 }), kindPool: fake });
     t.after(() => pool.stop());
@@ -936,24 +944,26 @@ describe("session pool", () => {
     const director = fake.opened.find((handle) => handle.role === "director" && handle.cwd === f.app);
     assert.ok(director, "a question wakes the director lane, not the reviewer lane");
     assert.equal(
-      director.prompts[0],
-      "/meerkat-director\nFlags: --agent Director --actor-kind=claude",
-      "a fresh director session opens by loading its skill with the lane's own attribution",
+      director.skillPath,
+      join(skillDir, "SKILL.md"),
+      "a fresh director session loads its skill at open, with no extra turn",
     );
+    assert.equal(director.prompts.length, 1, "the decision row is the first turn");
+    assert.doesNotMatch(director.prompts[0], /^\/meerkat-director/, "no opener message");
     assert.equal(
       director.systemPrompt,
       null,
       "the director lane has no card, so it carries no card system prompt",
     );
-    assert.match(director.prompts[1], /You are the Director/);
-    assert.match(director.prompts[1], /--agent Director --actor-kind claude/);
-    assert.doesNotMatch(director.prompts[1], /--agent alice/);
-    assert.match(director.prompts[1], /Which option\?/);
-    assert.match(director.prompts[1], /start nothing for this row/);
-    assert.doesNotMatch(director.prompts[1], /Bounded delegation/);
-    assert.match(director.prompts[1], /--kind note/);
-    assert.match(director.prompts[1], /issue move T-1 todo/);
-    assert.doesNotMatch(director.prompts[1], /Director skill:/);
+    assert.match(director.prompts[0], /You are the Director/);
+    assert.match(director.prompts[0], /--agent Director --actor-kind claude/);
+    assert.doesNotMatch(director.prompts[0], /--agent alice/);
+    assert.match(director.prompts[0], /Which option\?/);
+    assert.match(director.prompts[0], /start nothing for this row/);
+    assert.doesNotMatch(director.prompts[0], /Bounded delegation/);
+    assert.match(director.prompts[0], /--kind note/);
+    assert.match(director.prompts[0], /issue move T-1 todo/);
+    assert.doesNotMatch(director.prompts[0], /Director skill:/);
     assert.equal(readCards(f.dir).value.cards[0].status, "done");
   });
 
@@ -1727,11 +1737,12 @@ describe("session pool", () => {
     await pool.routeQuestionsNow();
     const director = fake.opened.find((handle) => handle.role === "director" && handle.cwd === f.app);
     assert.ok(director, "a route row wakes the director");
-    assert.equal(director.prompts[0], "/meerkat-director\nFlags: --agent Director --actor-kind=claude");
-    assert.match(director.prompts[1], /unowned todo/);
-    assert.match(director.prompts[1], /--agent Director --actor-kind claude/);
-    assert.match(director.prompts[1], /issue assign T-7 --assignee <role>/);
-    assert.match(director.prompts[1], /goes to the Worker role/);
+    assert.equal(director.prompts.length, 1, "the routing row is the first turn");
+    assert.doesNotMatch(director.prompts[0], /^\/meerkat-director/, "no opener message");
+    assert.match(director.prompts[0], /unowned todo/);
+    assert.match(director.prompts[0], /--agent Director --actor-kind claude/);
+    assert.match(director.prompts[0], /issue assign T-7 --assignee <role>/);
+    assert.match(director.prompts[0], /goes to the Worker role/);
     enqueueCard(join(f.dir), {
       id: "route:T-8",
       queue_kind: "question",
@@ -1745,12 +1756,13 @@ describe("session pool", () => {
     });
     await pool.routeQuestionsNow();
     assert.equal(
-      director.prompts.filter((prompt) => prompt.startsWith("/meerkat-director")).length,
+      fake.opened.filter((handle) => handle.role === "director" && handle.cwd === f.app).length,
       1,
-      "the resident director session loads its skill once",
+      "the resident director session is reused for the next row",
     );
-    assert.match(director.prompts[2], /unowned todo/);
-    assert.match(director.prompts[2], /--agent Director --actor-kind claude/);
+    assert.equal(director.prompts.length, 2, "one turn per routing row, never an opener");
+    assert.match(director.prompts[1], /unowned todo/);
+    assert.match(director.prompts[1], /--agent Director --actor-kind claude/);
     assert.equal(readCards(f.dir).value.cards[0].status, "done");
     await pool.stop();
   });
@@ -2217,60 +2229,6 @@ describe("session pool", () => {
       2,
       "a fresh conversation replaces the closed one",
     );
-    await pool.stop();
-  });
-
-  it("reopens a fresh session and skips the opener when the opener times out", async (t) => {
-    const f = fixture(t);
-    installRole(f.dir, { id: "jobs", agent: "Jobs", lanes: ["worker"] });
-    const fake = fakePool({
-      behavior: ({ handle, prompt }) => {
-        if (prompt.startsWith("/jobs")) {
-          handle.closed = true;
-          return { ok: false, error: "turn timed out after 600000ms" };
-        }
-        return {};
-      },
-    });
-    const logs = [];
-    const pool = createSessionPool({
-      opts: optsFor(f),
-      kindPool: fake,
-      log: (line, meta) => logs.push({ line, meta }),
-    });
-    t.after(() => pool.stop());
-    await pool.start();
-    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Jobs" });
-    await pool.tick();
-
-    const [row] = readCards(f.dir).value.cards;
-    assert.equal(row.status, "done", "the card was delivered by the reopened session");
-    assert.equal(row.attempts, 0, "a timed-out opener never spends the card's attempt");
-    const workers = fake.opened.filter(
-      (handle) => handle.role === "worker" && handle.cwd === f.app,
-    );
-    assert.equal(workers.length, 2, "a fresh conversation replaces the one the opener closed");
-    assert.equal(workers[0].prompts.length, 1, "only the opener reaches the dead handle");
-    assert.match(workers[0].prompts[0], /^\/jobs/);
-    assert.equal(workers[1].prompts.length, 1, "the new session is not given a second opener");
-    assert.match(workers[1].prompts[0], /^Role skill: .*\/jobs\/SKILL\.md/);
-    assert.match(workers[1].prompts[0], /work T-1/);
-    // The card, plan, flags and board rules ride the system prompt at open time.
-    assert.match(workers[1].systemPrompt, /Task card: .*T-1\/card\.md/);
-    assert.match(workers[1].systemPrompt, /Task plan: .*T-1\/plan\.md/);
-    assert.match(workers[1].systemPrompt, /Flags: --agent Jobs --actor-kind=claude/);
-    assert.match(workers[1].systemPrompt, /heartbeat this card at least every 10 minutes/);
-    // P3a — the timed-out opener is the row the threshold decision needs.
-    const event = logs.find((entry) => entry.meta?.event === "skill_opener");
-    assert.ok(event, `the failed opener is timed and recorded: ${JSON.stringify(logs)}`);
-    assert.equal(event.meta.key, workerKey("T-1", 1));
-    assert.equal(event.meta.command, "/jobs");
-    assert.equal(event.meta.outcome, "failed");
-    assert.equal(event.meta.level, "warn");
-    assert.equal(event.meta.error, "turn timed out after 600000ms");
-    assert.equal(typeof event.meta.duration_ms, "number");
-    assert.ok(event.meta.duration_ms >= 0, "a duration is never negative");
-    assert.match(event.line, /falling back to paths/, "the recovery the prose names stays");
     await pool.stop();
   });
 

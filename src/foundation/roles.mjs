@@ -85,15 +85,20 @@ export function effectiveKindOrder(primaryKind, kindOrder) {
  * The kinds whose host is verified to expand a `/<skill>` opener as a user
  * message. Resident lanes on every other kind keep the full handoff with the
  * skill path, so an unexpanded command cannot run as a stray instruction.
+ *
+ * Empty today: every kind the loop ships loads its role skill inside the
+ * adapter (see `INLINE_SKILL_KINDS`), so no lane spends a model turn on a
+ * message opener. The send path stays for a future host with no injection
+ * point; adding one here is the only way to reach it.
  */
-export const SKILL_OPENER_KINDS = Object.freeze(["claude"]);
+export const SKILL_OPENER_KINDS = Object.freeze([]);
 
 /**
  * The kinds whose adapter loads the role skill into the session when it opens
- * (Codex `developerInstructions`, Pi `--append-system-prompt`), so no message
- * command is sent.
+ * (Claude and Pi `--append-system-prompt`, Codex `developerInstructions`), so
+ * no message command is sent.
  */
-export const INLINE_SKILL_KINDS = Object.freeze(["codex", "pi"]);
+export const INLINE_SKILL_KINDS = Object.freeze(["claude", "codex", "pi"]);
 
 /** @param {unknown} kind */
 export function supportsSkillOpener(kind) {

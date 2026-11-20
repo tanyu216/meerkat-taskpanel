@@ -514,9 +514,14 @@ The role a card gets is selected from its lane and assignee at session open:
 
 | Kind | Skill load |
 |---|---|
-| claude | opener message `/<role>` + `Flags:` |
+| claude | appended system prompt at open (`--append-system-prompt`), no extra turn |
 | codex | developer instructions at `thread/start`/`thread/resume` |
 | pi | appended system-prompt file |
+
+Every kind loads the skill inside the adapter when the session opens, so no lane spends a
+model turn on a `/<role>` opener; the attribution the skill's writes need rides the envelope
+(or the card system prompt). The opener send path stays in the pool for a future kind with no
+injection point.
 
 A reviewer never falls back to another role; a worker may fall back to the Worker role. The
 role catalog, the install-time kind order and the platform differences are in
@@ -723,7 +728,7 @@ token model are in [`access.md`](access.md).
 
 | Kind | Trigger / session shape |
 |---|---|
-| claude | resident session, opener `/<role>`, `--append-system-prompt` for the card context |
+| claude | resident session, `--append-system-prompt` for the role skill and the card context |
 | codex | resident session, developer instructions on `thread/start`/`thread/resume` |
 | pi | resident session, appended system-prompt file |
 
