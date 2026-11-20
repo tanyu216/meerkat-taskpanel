@@ -60,7 +60,7 @@ const POLICY = [
   str("claim-unassigned", "claimUnassigned", "<yes|no>", "Claim from the unassigned pool."),
   bool("assignee-only", "assigneeOnly", "Shorthand for `--claim-unassigned no`."),
   str("recover-stale", "recoverStale", "<yes|no>", "Recover stale in-progress claims."),
-  str("recover-wedged", "recoverWedged", "<yes|no>", "Stop a pool stuck starting or whose heartbeat stalled."),
+  str("recover-wedged", "recoverWedged", "<yes|no>", "Stop a pool stuck in its starting phase."),
   str("workflow", "workflow", "<yes|no>", "Apply the board's workflow plan."),
   str("reviewer", "reviewer", "<agent>", "The independent reviewer."),
   str("workflow-max-actions", "workflowMaxActions", "<n>", "Cap on applied workflow actions."),

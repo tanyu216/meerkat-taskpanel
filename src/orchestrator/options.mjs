@@ -854,8 +854,9 @@ Options:
   --claim-unassigned=yes|no Also claim unassigned cards (default: yes).
   --assignee-only           Alias for --claim-unassigned=no.
   --recover-stale=yes|no    Also recover stale in_progress claims (default: yes).
-  --recover-wedged=yes|no   Stop a pool stuck starting or whose heartbeat
-                            stalled (90 s + 60 s grace) (default: yes).
+  --recover-wedged=yes|no   Stop a pool stuck in the starting phase (5 min +
+                            60 s grace) (default: yes). A running pool is never
+                            stopped; a stale heartbeat is only reported.
   --workflow=yes|no         Run the workflow pass in each tick (default: yes).
   --reviewer <agent>        Deprecated no-op (the review card's assignee picks the role).
   --workflow-max-actions <n> Max workflow writes per pass (default: 20).

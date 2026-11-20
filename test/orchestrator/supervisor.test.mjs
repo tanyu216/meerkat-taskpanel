@@ -47,7 +47,7 @@ import {
 } from "../../src/foundation/scheduling.mjs";
 import { emptySlaLedger, planSlaPatrol } from "../../src/foundation/sla-patrol.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
-import { POOL_KILL_GRACE_MS, heartbeatKillDeadlineMs } from "../../src/foundation/loop-state.mjs";
+import { startKillDeadlineMs } from "../../src/foundation/loop-state.mjs";
 import { main as supervisorMain, runDaemon } from "../../src/orchestrator/supervisor.mjs";
 import { agentPaths, defaultRepo, parseArgs, selectMode } from "../../src/orchestrator/options.mjs";
 import { loadSlaLedger, readPeerLastOk, readPeerMarker, saveLastOk, saveSlaLedger } from "../../src/orchestrator/runtime.mjs";
@@ -3094,12 +3094,11 @@ describe("the ping is the pool's single kill authority", () => {
           version: 3,
           poolPid: child.pid,
           poolPidStart: processStartToken(child.pid),
-          phase: "running",
-          // A stale heartbeat is the remaining kill authority for a running
-          // pool: the pid is alive but the event loop stopped turning.
-          heartbeatAt: new Date(
-            Date.now() - (heartbeatKillDeadlineMs() + POOL_KILL_GRACE_MS + 5_000),
-          ).toISOString(),
+          // A start that never finishes is the ping's only kill authority: the
+          // pid is alive but the pool never claimed to be working. A running
+          // pool is never stopped, however stale its heartbeat.
+          phase: "starting",
+          startStartedAt: new Date(Date.now() - (startKillDeadlineMs() + 5_000)).toISOString(),
           projects: {},
         }),
       );

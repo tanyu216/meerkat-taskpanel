@@ -44,9 +44,9 @@ import {
   POOL_VERDICTS,
   SESSION_DEFAULTS,
   STALE_CLAIM_FALLBACK_MS,
-  heartbeatKillDeadlineMs,
   startKillDeadlineMs,
 } from "../../src/foundation/loop-state.mjs";
+import * as loopStateModule from "../../src/foundation/loop-state.mjs";
 import { REQUEST_TIMEOUT_MS } from "../../src/foundation/transport/http.mjs";
 import {
   CARD_HEARTBEAT_MS,
@@ -99,25 +99,26 @@ describe("scheduling/time-contract — the process-level clocks relate", () => {
     assert.ok(DEAD_ROW_SCAN_MS < POOL_HEARTBEAT_MS, "several scans fit inside one heartbeat");
   });
 
-  it("the two kill deadlines are one grace past their phase deadlines", () => {
+  it("the only kill deadline is one grace past the start budget", () => {
     assert.equal(POOL_KILL_GRACE_MS, 60_000);
     assert.equal(
       startKillDeadlineMs(),
       POOL_START_BUDGET_MS + POOL_KILL_GRACE_MS,
       "the starting phase has its own budget",
     );
-    assert.equal(
-      heartbeatKillDeadlineMs(),
-      POOL_STALE_MS + POOL_KILL_GRACE_MS,
-      "a stalled heartbeat is a wedge one grace after it is stale",
-    );
     assert.ok(
       POOL_START_BUDGET_MS > POOL_STALE_MS,
       "a starting process is allowed longer than one heartbeat window",
     );
     assert.ok(
-      heartbeatKillDeadlineMs() < STALE_CLAIM_FALLBACK_MS,
-      "a dead pool is stopped before the stale-claim fallback would requeue its rows",
+      startKillDeadlineMs() < STALE_CLAIM_FALLBACK_MS,
+      "a stuck start is stopped before the stale-claim fallback would requeue its rows",
+    );
+    // A running pool is never killed: there is no heartbeat kill deadline.
+    assert.equal(
+      Object.hasOwn(loopStateModule, "heartbeatKillDeadlineMs"),
+      false,
+      "a stalled heartbeat is an `unresponsive` verdict, never a kill (ADR 0039)",
     );
     assert.deepEqual(POOL_VERDICTS, [
       "running",

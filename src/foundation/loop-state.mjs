@@ -163,9 +163,11 @@ export const STALE_CLAIM_FALLBACK_MS = 2 * 60 * 60_000;
 export const DEAD_ROW_SCAN_MS = 1_000;
 
 /**
- * The grace an outside authority gives a wedged phase before it acts. The
- * verdict calls a phase `wedged` at its deadline; the ping waits one more
- * minute so a legitimate turn that is merely finishing is never killed.
+ * The grace an outside authority gives a wedged start before it acts. The
+ * verdict calls a start `wedged` at its budget; the ping waits one more minute
+ * so a process that is merely slow to finish starting is never killed. It is
+ * the only kill grace in the loop: a live pool whose heartbeat stalls is
+ * reported `unresponsive`, never stopped.
  */
 export const POOL_KILL_GRACE_MS = 60_000;
 
@@ -187,23 +189,13 @@ export const POOL_VERDICTS = Object.freeze([
 ]);
 
 /**
- * When the outside authority may act on a pool stuck in the starting phase.
+ * When the outside authority may act on a pool stuck in the starting phase —
+ * the only kill deadline in the loop.
  *
  * @returns {number}
  */
 export function startKillDeadlineMs() {
   return POOL_START_BUDGET_MS + POOL_KILL_GRACE_MS;
-}
-
-/**
- * When the outside authority may act on a running pool whose heartbeat stalled.
- * A live pid is not a working pool: the heartbeat is the pool's own proof that
- * its event loop still turns, and a long card turn never stops it.
- *
- * @returns {number}
- */
-export function heartbeatKillDeadlineMs() {
-  return POOL_STALE_MS + POOL_KILL_GRACE_MS;
 }
 
 /**
@@ -318,25 +310,26 @@ function isoOf(value) {
 /**
  * The ping's one kill decision — the only authority allowed to stop a pool.
  *
- * A card turn has no wall-clock bound, so there is no tick phase to judge. Two
- * facts remain: a pool stuck in the starting phase past `POOL_START_BUDGET_MS`,
- * and a running pool whose heartbeat stopped past `POOL_STALE_MS` — both are
- * "alive but not working". The ping acts only after one more
- * `POOL_KILL_GRACE_MS`, so a pool merely finishing a turn is never killed (a
- * long turn keeps beating). `lastTickOkAt` is deliberately not an input.
+ * The only kill authority is a pool stuck in the starting phase past
+ * `POOL_START_BUDGET_MS`: a process that never finished claiming to work. A
+ * running pool is never killed, however stale its heartbeat — a stale heartbeat
+ * makes the verdict `unresponsive` and is shown, not acted on (a card turn has
+ * no wall-clock bound, and the pool's own heartbeat is not a work clock).
+ * `lastTickOkAt` and `heartbeatAt` are deliberately not inputs.
  *
- * The marker makes the decision act at most once per wedge. A wedge's identity
- * is the pool (`poolPid` + start token) and the phase timestamp; a restarted
- * pool or a new phase is a new wedge, so a stale marker never applies. The
- * first due ping returns `sigterm`; a later ping for the same live wedge
- * returns `sigkill`, and after that the wedge is closed.
+ * The ping acts only after one more `POOL_KILL_GRACE_MS`, so a process merely
+ * slow to finish starting is never killed. The marker makes the decision act at
+ * most once per wedge. A wedge's identity is the pool (`poolPid` + start token)
+ * and the start timestamp; a restarted pool or a new start is a new wedge, so a
+ * stale marker never applies. The first due ping returns `sigterm`; a later
+ * ping for the same live wedge returns `sigkill`, and after that the wedge is
+ * closed.
  *
  * @param {{
  *   poolPid?: unknown,
  *   poolPidStart?: unknown,
  *   phase?: unknown,
  *   startStartedAt?: unknown,
- *   heartbeatAt?: unknown,
  *   marker?: object|null,
  *   now?: () => number,
  *   isAlive?: (pid: number) => boolean,
@@ -345,7 +338,7 @@ function isoOf(value) {
  *   action: "none"|"sigterm"|"sigkill",
  *   reason: string,
  *   poolPid: number|null,
- *   phase: "starting"|"heartbeat"|null,
+ *   phase: "starting"|null,
  *   startedAt: string|null,
  *   ageMs: number|null,
  *   deadlineMs: number|null,
@@ -375,33 +368,21 @@ export function wedgeKillAction(input = {}) {
     return none("the pool is gone");
   }
 
-  // The starting phase is the stronger fact: a pool that has not finished
-  // starting has not claimed to be working. Anything else proves liveness by
-  // its heartbeat.
-  let wedge;
-  let rawStartedAt;
-  let phaseDeadline;
-  if (input.phase === "starting") {
-    wedge = "starting";
-    rawStartedAt = input.startStartedAt;
-    phaseDeadline = POOL_START_BUDGET_MS;
-  } else {
-    wedge = "heartbeat";
-    rawStartedAt = input.heartbeatAt;
-    phaseDeadline = POOL_STALE_MS;
+  // Only a stuck start is a kill. A running pool is alive and its heartbeat
+  // stalling is a display fact (`unresponsive`), never a signal to stop it.
+  if (input.phase !== "starting") {
+    return none("the pool is not starting");
   }
-  const startedAt = isoOf(rawStartedAt);
-  const age = ageMs(rawStartedAt, nowMs);
+
+  const wedge = "starting";
+  const startedAt = isoOf(input.startStartedAt);
+  const age = ageMs(input.startStartedAt, nowMs);
   if (age === null || startedAt === null) {
-    return none(
-      wedge === "heartbeat"
-        ? "no heartbeat; the stall cannot be proven"
-        : "no start time; the deadline cannot be proven",
-    );
+    return none("no start time; the deadline cannot be proven");
   }
-  const deadlineMs = phaseDeadline + POOL_KILL_GRACE_MS;
-  if (age <= phaseDeadline) {
-    return none("inside the phase deadline", { phase: wedge, startedAt, ageMs: age, deadlineMs });
+  const deadlineMs = POOL_START_BUDGET_MS + POOL_KILL_GRACE_MS;
+  if (age <= POOL_START_BUDGET_MS) {
+    return none("inside the start budget", { phase: wedge, startedAt, ageMs: age, deadlineMs });
   }
   if (age <= deadlineMs) {
     return none("inside the 60 s grace", { phase: wedge, startedAt, ageMs: age, deadlineMs });

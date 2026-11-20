@@ -146,12 +146,12 @@ export function resolveRecoverStale(input = {}) {
  * Whether the liveness clock may stop a resident pool that is alive but not
  * working.
  *
- * Two facts qualify: a pool stuck in the `starting` phase past its budget, and
- * a running pool whose heartbeat has stretched past the stale window and then
- * the grace. A card turn has no wall-clock bound, so a long turn is never a
- * kill signal — the heartbeat keeps beating through it. Stopping the pool is
- * what lets launchd/systemd restart it; the orphaned agent child is protected
- * from re-dispatch by the queue's owner-liveness check.
+ * One fact qualifies: a pool stuck in the `starting` phase past its budget.
+ * A running pool is never stopped — a heartbeat past the stale window only
+ * makes the verdict `unresponsive`, which is shown, never acted on; a card turn
+ * has no wall-clock bound, so a long turn is never a kill signal. Stopping a
+ * stuck start is what lets launchd/systemd restart it; the orphaned agent child
+ * is protected from re-dispatch by the queue's owner-liveness check.
  * Precedence is the usual flag > environment > per-kind config > default **on**.
  *
  * @param {{flag?: unknown, env?: unknown, file?: Record<string, string>|null}} [input]

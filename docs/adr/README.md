@@ -57,7 +57,7 @@ what a change must comply with.
 | [0036](0036-the-director-delegates-a-bounded-lens.md) | A replan/checkpoint director turn may spawn at most three one-shot lens subagents (goal coverage, operational failure, falsification); the parent verifies, dispositions, writes and records the counts, and a kind without subagents runs each lens in-turn | Proposed |
 | [0037](0037-the-director-may-append-a-criterion.md) | The director may append 1..3 evolution criteria per update within the 128 ceiling; the goal, the evaluation commands, the safety cap and every other agent stay human-only; the append is append-only and audited | Proposed |
 | [0038](0038-the-director-decides-by-default.md) | The director decides every open matter; the human takes only an unsure business-strategy, technical-architecture or implementation-approach matter, plus destructive operations and release/deploy | Proposed |
-| [0039](0039-a-turn-has-no-wall-clock-bound.md) | A card, review or director turn runs until its child exits; the pool's liveness is process level (pid, starting phase, heartbeat), the ping kills only a stuck start or a stalled heartbeat, and the doctor lists turns past an hour without stopping them | Proposed |
+| [0039](0039-a-turn-has-no-wall-clock-bound.md) | A card, review or director turn runs until its child exits; the pool's liveness is process level (pid, starting phase, heartbeat), the ping kills only a stuck start, and the doctor lists turns past an hour without stopping them | Proposed |
 
 ## Writing one
 

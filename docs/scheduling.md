@@ -161,7 +161,7 @@ process-level fact.
 | dead-row scan (`DEAD_ROW_SCAN_MS`) | 1 s | `loop-state.mjs`, `session.mjs` |
 | pool `wedged` verdict (starting phase) | 5 min (`POOL_START_BUDGET_MS`) | `loop-state.mjs` |
 | pool stale heartbeat → `unresponsive` | 90 s (`POOL_STALE_MS`) | `loop-state.mjs` |
-| ping kill deadline | phase deadline + 60 s (`POOL_KILL_GRACE_MS`) | `loop-state.mjs`, `supervisor.mjs` |
+| ping kill deadline (a wedged start only) | 5 min + 60 s (`POOL_KILL_GRACE_MS`) | `loop-state.mjs`, `supervisor.mjs` |
 | pool start budget / reattach bound | 5 min / 120 s (`POOL_REATTACH_MAX_MS`) | `loop-state.mjs`, `session.mjs` |
 | pool heartbeat / stale | 15 s / 90 s | `loop-state.mjs` |
 | project idle / session max age | 30 min / 24 h | `options.mjs` |
@@ -172,7 +172,7 @@ process-level fact.
 
 The contract in words: a claim stays fresh longer than a worker is told to pulse; the loop's
 own pulse keeps a long turn inside the fresh window, whatever its length; the continue cadence
-fits inside a heartbeat window; the ping acts only one minute after a phase deadline; the CLI
+fits inside a heartbeat window; the ping acts only one minute after a stuck start's budget; the CLI
 child bound (60 s) is longer than the CLI's own HTTP bound, so a slow board is not a hung one.
 
 `awaiting` is exempt from three scans by design: patrol scans `in_progress` only, the
@@ -197,9 +197,12 @@ changing with it; it does not parse prose.
   `recoverStaleCards`'s two-hour fallback, not a replacement for it
   (ADR [0030](adr/0030-dead-rows-recover-immediately.md)).
 - A pool is `wedged` when its start phase outlives its budget, or `unresponsive` when its
-  heartbeat stalls past 90 s; the ping is the **only** authority that acts on either, one
-  grace minute later. A long turn is never a kill: the heartbeat keeps beating through it.
-- A pool's start phase has its own budget (5 min) and its own kill deadline.
+  heartbeat stalls past 90 s. The ping acts on **one** of them: a wedged start, one grace
+  minute after the budget. An `unresponsive` pool is shown, never killed — the ping's kill
+  authority is the start phase alone. A long turn is never a kill: the heartbeat keeps beating
+  through it.
+- A pool's start phase has its own budget (5 min) and its own kill deadline; it is the only
+  kill deadline.
 - A turn past `LONG_TURN_VISIBLE_MS` (60 min) is listed by `taskctl doctor` — shown, never
   stopped. This is the one surface for "alive but not working" now that no timer ends a turn.
 - A **person** ends a stuck turn: `taskctl issue move <ref> todo` or `backlog` (also `canceled`
@@ -418,7 +421,8 @@ work; card dispatch is paused.
 | a `processing` row's worker process is gone | the turn died without settling | the 1 s dead-row scan returns it to `pending` within a scan (resume spends `recoveries`, requeue spends `attempts`; a cap parks the card); a live pid is never touched |
 | a `processing` row outlives two hours | the worker vanished without settling | requeue or resume it, bounded by the attempt and recovery counters (`STALE_CLAIM_FALLBACK_MS`) |
 | a `running` board session row with a dead pid | the turn died | the loop reconciles it at the next start, and the board's reaper closes it by 30 s + 15 s (ADR 0035); the live badge's client is a read-time derivation |
-| a pool stuck starting past its budget, or whose heartbeat stalled | `wedged` / `unresponsive` | the ping kills it after the grace; the next start reattaches. A long turn is not this: it keeps beating |
+| a pool stuck starting past its budget | `wedged` | the ping kills it after the grace; the next start reattaches |
+| a pool whose heartbeat stalled | `unresponsive` | shown only — the ping never stops a running pool; the next start reattaches, and a human decides if it does not come back. A long turn is not this: it keeps beating |
 | a card turn past an hour | possibly productive, possibly stuck | `taskctl doctor` lists it under `long_turns` (display only); a human moves the card to `todo`/`backlog` if it is stuck, which interrupts the turn (ADR 0017) |
 | a row is enqueued during a long turn | the planner is not blocked by the turn | the next 1 s pass dispatches it when a slot and the project cap allow, and a finished turn frees its slot as soon as it settles (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) |
 | the board is down | writes fail | the queue row keeps the work; the next pass retries; the card is never moved to hide it |

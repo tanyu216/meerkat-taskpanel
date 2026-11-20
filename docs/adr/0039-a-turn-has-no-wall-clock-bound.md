@@ -17,9 +17,11 @@
     the heartbeat. `POOL_VERDICTS` loses `busy`; a live pid with a stale heartbeat is
     `unresponsive`. `tickStartedAt` and the old `sendDeadlineMs`/`killDeadlineMs` time chain are
     removed; the in-process dispatch registry still decides card-in-flight (ADR 0029).
-  - The ping keeps two kill triggers, each after `POOL_KILL_GRACE_MS`: a pool stuck in the
-    `starting` phase past `POOL_START_BUDGET_MS`, and a running pool whose heartbeat stalled
-    past `POOL_STALE_MS`. A long turn keeps beating, so it is never a kill.
+  - The ping keeps **one** kill trigger, after `POOL_KILL_GRACE_MS`: a pool stuck in the
+    `starting` phase past `POOL_START_BUDGET_MS`. A running pool is never stopped — a
+    heartbeat past `POOL_STALE_MS` makes the verdict `unresponsive`, which is shown only. A
+    long turn keeps beating, so it is never a kill, and a pool whose event loop truly stopped
+    is a human decision (the same human release path as a stuck turn).
   - Dead paths removed: `timeouts`, `TIMEOUT_BACKOFF_MS`, `TIMEOUT_MAX_ATTEMPTS`,
     `timeoutCards`, `cycle-status`'s `turn_timeouts`, `options`' `turnSeconds` bound and the
     `MEERKAT_TASKPANEL_SESSION_TURN_TIMEOUT` key (and its template line). The clean exit an
@@ -44,7 +46,8 @@
     same fact from `claimedAt`.
 - **Consequences:**
   - A turn stuck forever is not stopped by the loop. `long_turns` is the one surface; a human
-    moves the card, and the pool's heartbeat (not the turn) is the kill authority.
+    moves the card. The loop's only kill authority is a start that never finishes — never a
+    turn and never a stale heartbeat.
   - The published pool verdict vocabulary changes (`busy` no longer comes from the pool).
     `status.mjs` still reports `busy` for a live one-shot continue lock — a different fact.
   - A card with a clean-exiting child retries through the crash-recovery counter and is parked

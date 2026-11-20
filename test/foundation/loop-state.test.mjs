@@ -24,7 +24,6 @@ import {
   SESSION_LOCK_FILE,
   STALE_CLAIM_FALLBACK_MS,
   STATE_FILES,
-  heartbeatKillDeadlineMs,
   poolVerdict,
   startKillDeadlineMs,
   statePathsForDir,
@@ -201,42 +200,46 @@ describe("loop-state — the ping's one kill decision", () => {
     poolPidStart: "token-1",
     isAlive: (pid) => pid === 4242,
     now: () => NOW,
-    heartbeatAt: ago(heartbeatKillDeadlineMs() + 1_000),
     ...extra,
   });
   const identity = { poolPid: 4242, poolPidStart: "token-1" };
 
-  it("does nothing while a phase is inside its deadline", () => {
+  it("does nothing while the start is inside its budget", () => {
     const starting = wedgeKillAction(
       pool({ phase: "starting", startStartedAt: ago(POOL_START_BUDGET_MS - 1) }),
     );
     assert.equal(starting.action, "none");
     assert.match(starting.reason, /inside/);
-
-    const beating = wedgeKillAction(
-      pool({ phase: "running", heartbeatAt: ago(POOL_STALE_MS - 1) }),
-    );
-    assert.equal(beating.action, "none");
-    assert.match(beating.reason, /inside/);
   });
 
-  it("waits the 60 s grace after the phase deadline", () => {
-    // At the poolVerdict threshold the pool is already "wedged"/"unresponsive",
-    // but the ping may not act until the grace has passed.
+  it("never kills a running pool, however stale its heartbeat", () => {
+    // The card's frozen rule: a stalled heartbeat is an `unresponsive` verdict —
+    // shown, never acted on. There is no heartbeat kill phase.
+    const stale = pool({ phase: "running", heartbeatAt: ago(200_000) });
+    assert.equal(poolVerdict(stale).verdict, "unresponsive");
+    const decision = wedgeKillAction(stale);
+    assert.equal(decision.action, "none");
+    assert.equal(decision.phase, null);
+    assert.match(decision.reason, /not starting/);
+    assert.equal(decision.marker, null, "no marker ever records a running wedge");
+
+    const ancient = wedgeKillAction(
+      pool({ phase: "running", heartbeatAt: ago(6 * 60 * 60 * 1_000) }),
+    );
+    assert.equal(ancient.action, "none");
+  });
+
+  it("waits the 60 s grace after the start budget", () => {
+    // At the budget the poolVerdict is already "wedged", but the ping may not
+    // act until the grace has passed.
     const starting = wedgeKillAction(
       pool({ phase: "starting", startStartedAt: ago(POOL_START_BUDGET_MS + 1) }),
     );
     assert.equal(starting.action, "none");
     assert.match(starting.reason, /grace/);
-
-    const stalled = wedgeKillAction(
-      pool({ phase: "running", heartbeatAt: ago(heartbeatKillDeadlineMs() - 1) }),
-    );
-    assert.equal(stalled.action, "none");
-    assert.match(stalled.reason, /grace/);
   });
 
-  it("asks for SIGTERM once a phase is past its deadline plus 60 s", () => {
+  it("asks for SIGTERM once the start is past its budget plus 60 s", () => {
     const starting = wedgeKillAction(
       pool({ phase: "starting", startStartedAt: ago(startKillDeadlineMs() + 1) }),
     );
@@ -249,14 +252,6 @@ describe("loop-state — the ping's one kill decision", () => {
       { poolPid: starting.marker.poolPid, poolPidStart: starting.marker.poolPidStart },
       identity,
     );
-
-    const stalled = wedgeKillAction(
-      pool({ phase: "running", heartbeatAt: ago(heartbeatKillDeadlineMs() + 1) }),
-    );
-    assert.equal(stalled.action, "sigterm");
-    assert.equal(stalled.phase, "heartbeat");
-    assert.equal(stalled.deadlineMs, heartbeatKillDeadlineMs());
-    assert.equal(stalled.ageMs, heartbeatKillDeadlineMs() + 1);
   });
 
   it("never treats lastTickOkAt's age as a kill signal", () => {
@@ -268,17 +263,19 @@ describe("loop-state — the ping's one kill decision", () => {
       }),
     );
     assert.equal(fastFailing.action, "none", "a fast-failing tick is degraded, not wedged");
-    assert.match(fastFailing.reason, /inside/);
+    assert.match(fastFailing.reason, /not starting/);
   });
 
-  it("does nothing for a gone pool or a phase whose age cannot be proven", () => {
+  it("does nothing for a gone pool or a start whose age cannot be proven", () => {
     assert.equal(
-      wedgeKillAction(pool({ phase: "running", heartbeatAt: ago(10_000), isAlive: () => false })).action,
+      wedgeKillAction(pool({ phase: "starting", startStartedAt: ago(10_000), isAlive: () => false })).action,
       "none",
     );
     assert.equal(wedgeKillAction(pool({ phase: "starting", startStartedAt: null })).action, "none");
-    assert.equal(wedgeKillAction(pool({ phase: "running", heartbeatAt: null })).action, "none");
-    assert.equal(wedgeKillAction(pool({ phase: "running", heartbeatAt: "not-a-time" })).action, "none");
+    assert.equal(
+      wedgeKillAction(pool({ phase: "starting", startStartedAt: "not-a-time" })).action,
+      "none",
+    );
     // A different start token is a reused pid: never the pool this marker names.
     // Use this process's pid so a real token is readable and can mismatch.
     if (processStartToken(process.pid) !== null) {
@@ -287,56 +284,19 @@ describe("loop-state — the ping's one kill decision", () => {
         poolPidStart: "not-this-process",
         isAlive: () => true,
         now: () => NOW,
-        phase: "running",
-        heartbeatAt: ago(heartbeatKillDeadlineMs() + 1),
+        phase: "starting",
+        startStartedAt: ago(startKillDeadlineMs() + 1),
       });
       assert.equal(reused.action, "none");
       assert.match(reused.reason, /gone/);
     }
   });
 
-  it("SIGKILLs on a later ping, then acts no more; a new pool is a new wedge", () => {
-    // One wedge has one heartbeat timestamp; later pings only advance the clock.
-    const heartbeatAt = ago(heartbeatKillDeadlineMs() + 1);
-    const fired = wedgeKillAction(pool({ phase: "running", heartbeatAt }));
-    assert.equal(fired.action, "sigterm");
-
-    const samePing = wedgeKillAction(pool({ phase: "running", heartbeatAt, marker: fired.marker }));
-    assert.equal(samePing.action, "none", "one action per ping cadence, not two");
-
-    const later = wedgeKillAction(
-      pool({ phase: "running", heartbeatAt, now: () => NOW + 60_000, marker: fired.marker }),
-    );
-    assert.equal(later.action, "sigkill");
-    assert.equal(later.marker.wedgedSigkillAt, new Date(NOW + 60_000).toISOString());
-
-    const afterKill = wedgeKillAction(
-      pool({ phase: "running", heartbeatAt, now: () => NOW + 120_000, marker: later.marker }),
-    );
-    assert.equal(afterKill.action, "none");
-    assert.match(afterKill.reason, /already killed/);
-
-    // A restarted pool has a new start token: the old marker never applies.
-    const restarted = wedgeKillAction({
-      poolPid: 5252,
-      poolPidStart: "token-2",
-      isAlive: (pid) => pid === 5252,
-      now: () => NOW,
-      phase: "running",
-      heartbeatAt,
-      marker: later.marker,
-    });
-    assert.equal(restarted.action, "sigterm");
-    assert.equal(restarted.marker.poolPid, 5252);
-  });
-
-  it("acts once per wedge in the starting phase too", () => {
-    // The kill-once rule is per phase, not per tick: a pool stuck starting has
-    // the same one SIGTERM, then one SIGKILL, then silence.
+  it("SIGKILLs a surviving start on a later ping, then acts no more; a new pool is a new wedge", () => {
+    // One wedge has one start timestamp; later pings only advance the clock.
     const startStartedAt = ago(startKillDeadlineMs() + 1);
     const fired = wedgeKillAction(pool({ phase: "starting", startStartedAt }));
     assert.equal(fired.action, "sigterm");
-    assert.equal(fired.phase, "starting");
 
     const samePing = wedgeKillAction(
       pool({ phase: "starting", startStartedAt, marker: fired.marker }),
@@ -348,11 +308,25 @@ describe("loop-state — the ping's one kill decision", () => {
     );
     assert.equal(later.action, "sigkill");
     assert.equal(later.marker.wedgedKillAt, fired.marker.wedgedKillAt);
+    assert.equal(later.marker.wedgedSigkillAt, new Date(NOW + 60_000).toISOString());
 
     const afterKill = wedgeKillAction(
       pool({ phase: "starting", startStartedAt, now: () => NOW + 120_000, marker: later.marker }),
     );
     assert.equal(afterKill.action, "none");
     assert.match(afterKill.reason, /already killed/);
+
+    // A restarted pool has a new start token: the old marker never applies.
+    const restarted = wedgeKillAction({
+      poolPid: 5252,
+      poolPidStart: "token-2",
+      isAlive: (pid) => pid === 5252,
+      now: () => NOW,
+      phase: "starting",
+      startStartedAt,
+      marker: later.marker,
+    });
+    assert.equal(restarted.action, "sigterm");
+    assert.equal(restarted.marker.poolPid, 5252);
   });
 });

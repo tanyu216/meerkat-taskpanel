@@ -103,7 +103,7 @@ export const EVENT_LEVELS = Object.freeze({
   crash_loop: "error",
   pool_start_failed: "error",
   pool_killed: "error",
-  // A pool whose phase outlived its deadline. The verdict is the evidence; the
+  // A pool whose start outlived its budget. The verdict is the evidence; the
   // kill (when it happens) is the ping's separate `pool_killed` record.
   pool_wedged: "error",
   // A worker turn could not be started at all — one error per failed spawn,
