@@ -63,8 +63,8 @@ as reporter; and metadata naming the evolution, this round and an idempotency ke
 order.
 
 Children are released (`todo`, the default) with the project's ordinary `acceptance_mode`
-(auto unless a project rule says otherwise); the roles deliver them, and the person owns moving
-the evolution.
+(auto unless a project rule says otherwise); the roles deliver, and the person owns moving the
+evolution.
 
 The parent edge is a `parent` relation (`relation add --type parent`); the create argument only
 enters the idempotency key. A dependency between children is a `blocks` relation, blocker first.
@@ -77,7 +77,7 @@ rationale, the plan's difference and the criterion coverage; the write carries t
 `meta.round_plan.round` is the round the loop reads, with at least one attached child and no
 leftover child from an older round. The loop computes the plan hash from the increment's
 content; the director leaves it there — an invented hash could not tell whether the plan
-changed, the no-progress guard's whole point.
+changed, the no-progress guard's point.
 
 At a **checkpoint**, record the decision before planning: `meta.checkpoint` carries the round
 and the decision. `continue` plans the increment in the same turn; the others leave a decision

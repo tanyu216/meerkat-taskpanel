@@ -14,7 +14,7 @@ A decision round closes the choices a piece of work would otherwise assume silen
    itself work, start a fact-gathering task or worker. The tools establish the facts; the
    human answers the judgment. An unsure matter is first a fact question, escalated only when
    two answers stay defensible. A running lookup blocks only the questions downstream of it;
-   ask the rest of the frontier now.
+   ask the rest of the frontier.
 5. **Reshape and repeat.** Answers close branches and unblock the next frontier. Recompute
    it and ask the next round. The round closes only when the frontier is empty.
 6. **Act once the frontier closes.** Build, add dependencies or write files after every frontier

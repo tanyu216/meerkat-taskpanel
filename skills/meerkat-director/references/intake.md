@@ -9,8 +9,8 @@ The decision is what work a description names and which role owns each piece.
 
 ## Decide the work
 
-Adopt the project's canonical shape when it has one: its graph names the epic, stages and edges,
-and an existing instance is the pattern to reuse. Otherwise split the description into
+Adopt the project's canonical shape: its graph names the epic, stages and edges, and an
+existing instance is the pattern to reuse. Otherwise split the description into
 deliverables, each able to land alone (`core.md` § The director decides). A scope of work the
 description leaves outside itself is business strategy (E1): file what the description names,
 and escalate the extra scope only when the director is unsure whether it belongs.

@@ -54,8 +54,8 @@ only source for multi-role epic shapes; the generic mechanics and the exact comm
    design card is `requirement`'s `design`.
 2. Find an existing instance from the producer's parent or from its graph and instance metadata
    — the recipe's lookup. Reuse it; fill only what is missing.
-3. With no instance, create the epic with the graph's settings; honor its `Epic mode` as the
-   epic's `acceptance_mode`. **Adopt the delivered producer as its matching stage**: link it
+3. With no instance, create the epic with the graph's settings; honor the graph's `Epic mode`
+   as the epic's `acceptance_mode`. **Adopt the delivered producer as its matching stage**: link it
    with the recipe's parent edge and set `meta.epic_stage=<id>`, so a recipe re-run reuses it.
 4. Create every missing stage with the recipe's idempotency convention: the same
    `--parent <epic> --target <stage-id>` pair and `meta.epic_graph` / `meta.epic_stage`;

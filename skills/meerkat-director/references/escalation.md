@@ -1,16 +1,16 @@
 # The human's reserved matters — E1-E5
 
-The table and the reserved actions below are the default decision map for every project. A
-project may refine them with its own policy file; the ladder, the worker/director boundary, the
-round protocol and the recording rules stay fixed.
+The table and the reserved actions below are the default decision map. A project may refine
+them with its own policy file; the ladder, the worker/director boundary, the round protocol and
+the recording rules stay fixed.
 
 ## The director decides
 
 The director decides every open matter: it gathers the facts, takes the most correct solution
 (`core.md` § The criterion), records and releases the card.
 
-It reserves the human for one case: the matter is one it is **unsure** of — after the facts are
-looked up, two or more answers stay defensible — and the matter is in one of three categories:
+It reserves the human for an **unsure** matter — after the facts are looked up,
+two or more answers stay defensible — in one of three categories:
 
 - **business strategy** — the goal, the scope, the priorities, or which outcome is acceptable;
 - **technical architecture** — the structural direction, the technology or dependency choice, a
@@ -19,7 +19,7 @@ looked up, two or more answers stay defensible — and the matter is in one of t
   than one approach stays defensible.
 
 A matter outside them is the director's even when unsure, and it records the reasoning; inside
-them, one the facts decide is the director's too.
+them, one the facts decide is the director's.
 
 ## The default map
 

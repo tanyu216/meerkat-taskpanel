@@ -1,7 +1,7 @@
 # Decision policy — the shared core
 
 A role skill routes work by its `shapes`; this policy outranks it. `SKILL.md` routes each matter
-to its file; a project refines only the E1–E5 map, under `escalation.md`.
+to its file; a project refines only the E1–E5 map (`escalation.md`).
 
 ## The ladder
 
@@ -43,10 +43,12 @@ matter to the human.
   E2.
 - Splitting a human's description into deliverable cards and recording the outcome (`intake.md`).
 - Creating a downstream card from a required handoff, and closing the handoff's ledger
-  (`triage.md`). An out-of-scope defect defaults to a `todo` follow-up card the finder files —
-  bug-labelled, `meta.fixes` = this card, acceptance seeded from the defect; the current card
-  continues. A defect changing scope, acceptance, security or architecture follows the map; a
-  design change is the director's.
+  (`triage.md`). An out-of-scope defect's disposition defaults to a `todo` follow-up card the
+  finder files — bug label, `meta.fixes` = the source identifier, acceptance seeded from the
+  defect, and the card continues. The director decides the fix on the current card (reported,
+  acceptance unchanged); a defect that would change scope, acceptance, security or architecture
+  follows the decision map — the director decides it, and the human decides only when the director is unsure.
+  A design change is the director's.
 - Scope, the acceptance baseline, design direction, security posture, architecture direction
   and the implementation approach.
 
