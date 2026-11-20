@@ -96,12 +96,14 @@ describe("director skill: SKILL.md", () => {
     assert.match(text, /E1[–-]E5/);
   });
 
-  it("names the triage close-out and its four dispositions", () => {
+  it("names the triage close-out and routes its dispositions to triage.md", () => {
     assert.match(text, /close it out/i);
     assert.match(text, /one disposition per open item/i);
-    for (const disposition of ["existing card", "created card", "recorded decline", "escalation"]) {
-      assert.match(text, new RegExp(disposition, "i"), `the ${disposition} disposition`);
-    }
+    assert.match(
+      text,
+      /references\/triage\.md/,
+      "the four dispositions have one home in the triage ledger",
+    );
   });
 
   it("states the decision boundary without restating the scheduler", () => {
@@ -197,8 +199,8 @@ describe("director skill: references", () => {
     assert.match(question, /default is\s+the director's/i, "the director decides by default");
     assert.match(
       question,
-      /unsure of in business\s+strategy, technical architecture or the technical implementation approach/i,
-      "only the unsure reserved categories escalate",
+      /an item the map reserves goes up \(`escalation\.md`/i,
+      "only the map's reserved item escalates; the unsure definition has one home",
     );
     assert.match(question, /one round is one question per card/i);
     assert.equal(

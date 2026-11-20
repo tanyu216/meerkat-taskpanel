@@ -1,17 +1,16 @@
 # The human's reserved matters — E1-E5
 
-The table and the reserved actions below are the **default** decision map for every project.
-A project may refine them with its own policy file. The ladder, the worker/director boundary,
-the round protocol and the recording rules stay fixed for every project file, role skill,
-handoff and card.
+The table and the reserved actions below are the default decision map. A project may refine
+them with its own policy file; the ladder, the worker/director boundary, the round protocol and
+the recording rules stay fixed.
 
 ## The director decides
 
-The director decides every open matter. It gathers the facts, takes the most correct solution
-(`core.md` § The criterion), records the decision and releases the card.
+The director decides every open matter: it gathers the facts, takes the most correct solution
+(`core.md` § The criterion), records and releases the card.
 
-It reserves the human for one case: the matter is one it is **unsure** of — after the facts are
-looked up, two or more answers stay defensible — and the matter is in one of three categories:
+It reserves the human for an **unsure** matter — after the facts are looked up,
+two or more answers stay defensible — in one of three categories:
 
 - **business strategy** — the goal, the scope, the priorities, or which outcome is acceptable;
 - **technical architecture** — the structural direction, the technology or dependency choice, a
@@ -19,8 +18,8 @@ looked up, two or more answers stay defensible — and the matter is in one of t
 - **the technical implementation approach** — the plan of record for a deliverable, when more
   than one approach stays defensible.
 
-A matter outside those categories is the director's even when it is unsure: it decides, records
-the reasoning and moves on. A matter inside them that the facts decide is the director's too.
+A matter outside them is the director's even when unsure, and it records the reasoning; inside
+them, one the facts decide is the director's.
 
 ## The default map
 
@@ -38,33 +37,28 @@ project that wants one writes `E3 — …; decider: human`.
 
 **Reserved actions.** Two actions are the human's to perform, whatever the decision: a
 destructive or irreversible operation, and release/deploy. The director decides the content and
-records it; the action itself is the human's.
+records it.
 
 ## The project's policy file
 
-Before applying the defaults to a decision, resolve the project the card belongs to from the
-project map the `meerkat` board skill owns, the directory's only source, and read
-`<project directory>/docs/agents/decision-policy.md`.
+Resolve the project the card belongs to from the project map the `meerkat` board skill owns,
+the directory's only source, and read `<project directory>/docs/agents/decision-policy.md`.
 
-No such file: the defaults apply unchanged and silently. The file may be a short
-pointer to the project's real rules; follow it. A file that exists but is unreadable, states
-no recognizable rule, or contradicts itself: apply the default for each affected item and
-record that the project policy was unusable, with the reason.
+No such file: the defaults apply silently. A short pointer to the project's real rules: follow
+it. A file that is unreadable, states no recognizable rule or contradicts itself: apply the default
+per affected item and record that the project policy was unusable, with the reason.
 
 The project file refines the defaults **item by item**:
 
 - An entry keyed by an E-code replaces that code's subject and, optionally, its decider.
   `human` makes the code stop for the human every time; `director` makes it the director's even
-  when it is unsure. An unmentioned code keeps its default.
+  when unsure. An unmentioned entry keeps its default.
 - An entry keyed by a matter replaces that matter and names `human` or `director` as the
-  decider. `director` takes the matter out of the human's list; `human` adds it.
-- A matter the file adds joins the human's list unless its entry names `director`.
-- Every unnamed item keeps its default.
+  decider; a matter the file adds joins the human's list unless its entry names `director`.
 - The codes stay `E1`–`E5`: the project may change what a code means, and the code set itself
   stays fixed; only a human-decided item enters `awaiting`.
-- The project file wins for the item it names. Only the project file changes the director's
-  reading of the defaults.
+- The project file wins for the item it names.
 
-Record which source decided: the default, or the project policy and its path. A reserved
-matter with no code of its own takes the code the project file assigns it; otherwise the
-closest default code.
+Record which source decided: the default, or the project policy and its path. A reserved matter
+with no code of its own takes the code the project file assigns it; otherwise the closest
+default code.
