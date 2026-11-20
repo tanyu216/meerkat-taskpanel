@@ -12,7 +12,7 @@ Board operations are the `meerkat` board skill's contract; call the `meerkat` bo
 the first write.
 Decisions are not yours: an unauthorized question becomes an agent `question` comment and the
 card **holds** with `taskctl issue wait <ref> --question <id>` for the ladder's answer. The
-`meerkat-director` skill's `references/decision-policy.md` is the single decision-authority
+`meerkat-director` skill's `references/core.md` is the single decision-authority
 source.
 
 ## Steps at a glance

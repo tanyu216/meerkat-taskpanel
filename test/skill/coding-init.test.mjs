@@ -250,6 +250,10 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(reference, /only the items the user changed/i, "only changed items are written");
     assert.match(reference, /never the full default table|never a wholesale copy/i);
     assert.match(reference, /never copy the installed/i, "the installed policy is not copied");
+    assert.match(reference, /director decides/i, "the director is the default decider");
+    assert.match(reference, /unsure/i, "the human takes an unsure matter");
+    assert.match(reference, /always human/i, "a project can make an item always human");
+    assert.match(reference, /always director/i, "a project can make an item always director");
   });
 
   it("owns the worktree rules, the project map and the guard", () => {

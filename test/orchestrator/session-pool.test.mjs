@@ -953,7 +953,7 @@ describe("session pool", () => {
     assert.doesNotMatch(director.prompts[1], /Bounded delegation/);
     assert.match(director.prompts[1], /--kind note/);
     assert.match(director.prompts[1], /issue move T-1 todo/);
-    assert.doesNotMatch(director.prompts[1], /Decision policy:/);
+    assert.doesNotMatch(director.prompts[1], /Director skill:/);
     assert.equal(readCards(f.dir).value.cards[0].status, "done");
   });
 
@@ -962,7 +962,7 @@ describe("session pool", () => {
     const skillDir = join(f.dir, ".codex", "skills", "meerkat-director");
     mkdirSync(join(skillDir, "references"), { recursive: true });
     writeFileSync(join(skillDir, "SKILL.md"), "---\nname: meerkat-director\n---\n", "utf8");
-    writeFileSync(join(skillDir, "references", "decision-policy.md"), "# policy\n", "utf8");
+    writeFileSync(join(skillDir, "references", "core.md"), "# policy\n", "utf8");
     const fake = fakePool();
     const pool = createSessionPool({
       opts: optsFor(f, { actorKind: "codex", maxConcurrency: 0 }),
@@ -991,7 +991,7 @@ describe("session pool", () => {
     assert.doesNotMatch(director.prompts[0], /^\/meerkat-director/);
     assert.match(director.prompts[0], /You are the Director/);
     assert.match(director.prompts[0], /--agent Director --actor-kind codex/);
-    assert.doesNotMatch(director.prompts[0], /Decision policy:/);
+    assert.doesNotMatch(director.prompts[0], /Director skill:/);
     assert.equal(readCards(f.dir).value.cards[0].status, "done");
 
     const ledgerFile = join(f.dir, "subagents.state.json");
@@ -1013,7 +1013,7 @@ describe("session pool", () => {
     const skillDir = join(f.dir, ".codex", "skills", "meerkat-director");
     mkdirSync(join(skillDir, "references"), { recursive: true });
     writeFileSync(join(skillDir, "SKILL.md"), "---\nname: meerkat-director\n---\n", "utf8");
-    writeFileSync(join(skillDir, "references", "decision-policy.md"), "# policy\n", "utf8");
+    writeFileSync(join(skillDir, "references", "core.md"), "# policy\n", "utf8");
 
     const fake = fakePool();
     const pool = createSessionPool({
@@ -2649,7 +2649,7 @@ describe("session pool", () => {
     const director = join(home, ".codex", "skills", "meerkat-director");
     mkdirSync(join(director, "references"), { recursive: true });
     writeFileSync(join(director, "SKILL.md"), "---\nname: meerkat-director\n---\n");
-    writeFileSync(join(director, "references", "decision-policy.md"), "# policy\n");
+    writeFileSync(join(director, "references", "core.md"), "# policy\n");
 
     const controller = new AbortController();
     controller.abort();

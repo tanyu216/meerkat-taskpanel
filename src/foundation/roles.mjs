@@ -17,8 +17,8 @@
  * fixed order claude → codex → pi. The record keeps `installedOn` so a later
  * dispatch can fall back to another kind that carries the same role.
  *
- * Decision authority is **not** part of the role layer. The
- * `meerkat-director` skill's `references/decision-policy.md` is the single source;
+ * Decision authority is **not** part of the role layer. The director skill is
+ * discovered by its `SKILL.md`; its own references stay the skill's business, and
  * a role skill or an explicit roles directory can never override it.
  *
  * Failure is deliberately soft. A missing role.json means "not a role"; a
@@ -122,7 +122,6 @@ export function skillLoadMode(kind) {
 export const ROLES_LIMITS = Object.freeze({
   roleJsonBytes: 32 * 1024,
   workflowBytes: 64 * 1024,
-  policyBytes: 64 * 1024,
   roles: 32,
   responsibilities: 16,
   boundaries: 16,
@@ -391,7 +390,7 @@ function scanRoleDirectory(dir, kind, warnings) {
  *   byAgent: Map<string, object>,
  *   defaultReviewer: object|null,
  *   routing: {source: string|null, text: string|null},
- *   decisionPolicy: {source: string|null, kind: string, path: string|null, text: string|null, skillDir: string|null, isDefault: boolean, truncated: boolean},
+ *   director: {kind: string, skillDir: string|null, exists: boolean},
  *   warnings: string[],
  *   error?: string,
  * }}
@@ -490,7 +489,7 @@ export function loadRoles(input = {}) {
       source: roles.length > 0 ? source : null,
       text: roles.length > 0 ? renderRoutingTable(roles) : null,
     },
-    decisionPolicy: loadDecisionPolicy(input.home ?? null, primaryKind, input.kindOrder),
+    director: resolveDirectorSkill(input.home ?? null, primaryKind, input.kindOrder),
     warnings,
   };
 }
@@ -531,76 +530,29 @@ export function renderRoutingTable(roles) {
  * the primary kind, but the runtime finds it wherever it is installed (primary first,
  * then the configured kind order). No config key records this path.
  *
- * @param {string|null} home
- * @param {string} primaryKind
- * @param {string|string[]|null|undefined} [kindOrder]
- * @returns {{kind: string, skillDir: string|null, path: string|null, exists: boolean}}
- */
-export function resolveDirectorSkill(home, primaryKind, kindOrder) {
-  const primary = ROLE_KINDS.includes(primaryKind) ? primaryKind : "claude";
-  if (!nonEmptyString(home)) {
-    return { kind: primary, skillDir: null, path: null, exists: false };
-  }
-  for (const kind of kindsToScan(primary, kindOrder)) {
-    const skillDir = join(home, AGENT_DIRS[kind] ?? `.${kind}`, "skills", "meerkat-director");
-    if (!existsSync(join(skillDir, "SKILL.md"))) continue;
-    const policy = join(skillDir, "references", "decision-policy.md");
-    return {
-      kind,
-      skillDir,
-      path: existsSync(policy) ? policy : null,
-      exists: true,
-    };
-  }
-  // Keep the old fallback shape: a caller that renders a path still names the
-  // primary kind's expected location, even when nothing is installed.
-  const fallback = join(home, AGENT_DIRS[primary] ?? `.${primary}`, "skills", "meerkat-director");
-  return { kind: primary, skillDir: fallback, path: null, exists: false };
-}
-
-/**
- * The director skill's decision policy. A role/team layer can never override it.
+ * The director is not a role, so the role scan (a `role.json` marker) does not see
+ * it; this scan is the director's own discovery. It names only the skill entry
+ * point: the files under `references/` belong to the skill, not to the runner.
  *
  * @param {string|null} home
  * @param {string} primaryKind
  * @param {string|string[]|null|undefined} [kindOrder]
- * @returns {{source: string|null, kind: string, path: string|null, text: string|null, skillDir: string|null, isDefault: boolean, truncated: boolean}}
+ * @returns {{kind: string, skillDir: string|null, exists: boolean}}
  */
-function loadDecisionPolicy(home, primaryKind, kindOrder) {
-  const resolved = resolveDirectorSkill(home, primaryKind, kindOrder);
-  if (resolved.path === null) {
-    return {
-      source: null,
-      kind: resolved.kind,
-      path: null,
-      text: null,
-      skillDir: resolved.skillDir,
-      isDefault: true,
-      truncated: false,
-    };
+export function resolveDirectorSkill(home, primaryKind, kindOrder) {
+  const primary = ROLE_KINDS.includes(primaryKind) ? primaryKind : "claude";
+  if (!nonEmptyString(home)) {
+    return { kind: primary, skillDir: null, exists: false };
   }
-  try {
-    const { text, truncated } = readBounded(resolved.path, ROLES_LIMITS.policyBytes);
-    return {
-      source: "director",
-      kind: resolved.kind,
-      path: resolved.path,
-      text,
-      skillDir: resolved.skillDir,
-      isDefault: true,
-      truncated,
-    };
-  } catch {
-    return {
-      source: null,
-      kind: resolved.kind,
-      path: null,
-      text: null,
-      skillDir: resolved.skillDir,
-      isDefault: true,
-      truncated: false,
-    };
+  for (const kind of kindsToScan(primary, kindOrder)) {
+    const skillDir = join(home, AGENT_DIRS[kind] ?? `.${kind}`, "skills", "meerkat-director");
+    if (!existsSync(join(skillDir, "SKILL.md"))) continue;
+    return { kind, skillDir, exists: true };
   }
+  // Keep the old fallback shape: a caller that reports the expected location
+  // still names the primary kind's path, even when nothing is installed.
+  const fallback = join(home, AGENT_DIRS[primary] ?? `.${primary}`, "skills", "meerkat-director");
+  return { kind: primary, skillDir: fallback, exists: false };
 }
 
 /**

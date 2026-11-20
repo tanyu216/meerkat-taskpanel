@@ -114,18 +114,18 @@ describe("team roles: the cross-file seams", () => {
       }
     }
 
-    const policy = read("skills/meerkat-director/references/decision-policy.md");
+    const policy = read("skills/meerkat-director/references/core.md");
     assert.match(policy, /out-of-scope defect's\s+disposition/i);
     assert.match(policy, /acceptance unchanged/i);
     assert.match(policy, /`todo` follow-up/i);
     assert.match(policy, /meta\.fixes/i);
     assert.match(policy, /finder/i);
     assert.match(policy, /downstream card/i);
-    assert.match(policy, /follows the decision map/i, "the scope-changing case leaves the director");
+    assert.match(policy, /follows the decision map/i, "the scope-changing case follows the map");
     assert.match(
       policy,
-      /the human\s+decides it unless the project delegates/i,
-      "the director is not the decider of E1-E5",
+      /the director decides\s+it[\s\S]{0,120}human decides only when the director is unsure/i,
+      "the director decides; the human takes an unsure matter",
     );
 
     assert.match(

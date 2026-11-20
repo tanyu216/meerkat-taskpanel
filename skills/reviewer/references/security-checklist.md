@@ -72,7 +72,7 @@ as the reason; the project's recorded level always wins.
 `<source: checklist row / standard / advisory id or rule id> · <severity> · <disposition> · <anchor>`
 
 An unwaived high or critical, an unresolved ASVS row at the target level, or a committed
-secret is a REJECT unless a human accepts the risk under E4. On a code-changing change, an
+secret is a REJECT unless the decision ladder accepts the risk under E4. On a code-changing change, an
 incomplete row table is the same kind of REJECT: every applicable row carries its
 disposition and its anchor. A committed secret is rotated
 and purged rather than waivered. A `.vue` or Svelte single-file component has no static extractor — answer

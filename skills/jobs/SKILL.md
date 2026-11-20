@@ -11,7 +11,7 @@ acceptance and attachments via `meerkat`.
 
 Board operations are the `meerkat` board skill's contract. Decisions are not yours: an
 unauthorized question becomes an agent `question` comment and the card **holds** for the ladder's
-answer; the `meerkat-director` skill's `references/decision-policy.md` is the single
+answer; the `meerkat-director` skill's `references/core.md` is the single
 decision-authority source.
 
 ## Navigation
@@ -47,10 +47,10 @@ acceptance. Fix it; unsettled items go to the decision round.
 
 ## Decide before you build
 
-`decision-policy.md` controls who decides. Work one **frontier** at a time: the questions whose
+the director's `core.md` controls who decides. Work one **frontier** at a time: the questions whose
 prerequisites are settled, each with a recommendation worded so "yes" accepts it. Look facts up;
-ask through the board and stay on the card, or ask the human directly without one. E1–E5 belongs
-to the director and the human. The frontier is the product direction — problem framing, outcome,
+ask through the board and stay on the card, or ask the human directly without one. The director
+decides by default; an unsure business-strategy matter goes to the human. The frontier is the product direction — problem framing, outcome,
 constraints, design register and terminology; IA, flows, states, affordance and navigation are
 **solution hypotheses**, not frozen direction.
 
@@ -125,8 +125,9 @@ card and plan lifecycle.
 
 ## Review ownership
 
-- **Product direction (planning step 3)** is an **E3** decision: the director routes it and the
-  human decides it — without a card the human decides directly; record it before freezing.
+- **Product direction (planning step 3)** is an **E3** decision: the director decides it; an
+  unsure direction goes to the human — without a card the human decides directly; record it
+  before freezing.
 - **Prototype (the UI scenario)** is reviewed by its own flow; its verdict is evidence, not
   acceptance; the PRD records the validated decision.
 - **Delivery** is audited by the independent reviewer against the archived spec, PRD, prototype

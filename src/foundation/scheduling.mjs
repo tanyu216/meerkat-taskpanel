@@ -888,7 +888,7 @@ export function wakeCommand(input = {}) {
  * already read the card when the answer is cheap. The worker does **not**
  * promote or split: a card with several independent deliverables becomes an
  * agent `question` comment to the director, which decides the split
- * (a scope expansion is E1 for the human). A card with one deliverable
+ * (a scope expansion is E1, escalated only when the director is unsure). A card with one deliverable
  * proceeds untouched.
  *
  * Sizing is by deliverable, not by layer: one change's core, CLI, web, docs and
@@ -904,11 +904,11 @@ export function wakeCommand(input = {}) {
  * worker's own cwd, resolved locally.
  *
  * Optional team-role fields (`role`, `roleWorkflowPath`, `selfCheckPath`,
- * `decisionPolicyPath`) append the plan-file convention, the role skill and
- * self-check paths, and the decision policy — never the role's catalog fields.
- * Without them the text is the pre-roles handoff, byte for byte.
+ * `directorSkillPath`) append the plan-file convention, the role skill and
+ * self-check paths, and the director skill entry point — never the role's
+ * catalog fields. Without them the text is the pre-roles handoff, byte for byte.
  *
- * @param {{card?: object, agent: string, actorKind: string, sessionId?: string|null, role?: object|null, roleWorkflowPath?: string|null, selfCheckPath?: string|null, decisionPolicyPath?: string|null}} input
+ * @param {{card?: object, agent: string, actorKind: string, sessionId?: string|null, role?: object|null, roleWorkflowPath?: string|null, selfCheckPath?: string|null, directorSkillPath?: string|null}} input
  * @returns {string}
  */
 export function buildHandoff(input) {
@@ -953,7 +953,7 @@ export function buildHandoff(input) {
     `  taskctl issue get ${ref} --json <flags>    # live status, version, acceptance snapshot, meta`,
     "  Several deliverables, or layers of one change? Let the director promote or split.",
     "  Add an agent question naming the pieces, keep the card in_progress, and hold.",
-    "  The director decides; a scope expansion is E1 and goes to the human.",
+    "  The director decides; a scope expansion is E1, and the human decides it only when the director is unsure.",
     `    taskctl comment add ${ref} --kind question --body "..." <flags>`,
     "    meta.epic_triage=off: the director promotes; record the split question in a comment.",
     "",
@@ -962,14 +962,14 @@ export function buildHandoff(input) {
     "  the seed it was copied from. Work to the snapshot; append new items; keep the existing ones.",
     "  Snapshot and meta both empty (not an epic): a mechanical derivation may be",
     "  pre-authorized in this handoff. If it was not, add an agent question",
-    "  comment and hold. Changing an existing acceptance item is E2 and goes to the",
-    "  director/human.",
+    "  comment and hold. Changing an existing acceptance item is E2: the director decides it,",
+    "  and the human decides it when the director is unsure.",
     `    taskctl issue update <card> --acceptance "..." --acceptance "..." --meta acceptance_derived=yes <flags>`,
     `    taskctl comment add <card> --kind note --body "acceptance list derived at claim (pre-authorized): 1) ..." <flags>`,
     `  Comments: taskctl comment list <card> --limit 200 --json <flags>`,
     "  Too thin to yield checkable items, or blocked on a decision? Route it to the director:",
     "  add an agent question comment on the card, keep it in_progress, and hold.",
-    "  The director answers or escalates E1-E5.",
+    "  The director answers, or escalates an unsure reserved matter (E1-E5).",
     `    taskctl comment add <card> --kind question --body "Decision needed: ..." <flags>`,
     `    taskctl issue wait <card> --question <id> <flags>   # hold for the answer`,
     "  On `answered` read the comments after your question — a human comment, or the",
@@ -995,7 +995,7 @@ export function buildHandoff(input) {
     );
     if (input.roleWorkflowPath) lines.push("", ...renderRoleWorkflow(input.role, input.roleWorkflowPath));
     if (input.selfCheckPath) lines.push("", ...renderRoleSelfCheck(input.role, input.selfCheckPath));
-    lines.push("", ...renderRoleDecision(input.role, input.decisionPolicyPath ?? null));
+    lines.push("", ...renderRoleDecision(input.role, input.directorSkillPath ?? null));
   }
   return lines.join("\n");
 }
@@ -1081,7 +1081,7 @@ export function buildReviewHandoff(input) {
       "Omission check: every requirement, comment and plan step must map to an acceptance item and",
       "evidence, or be explicitly deferred; a narrowed acceptance list is a REJECT.",
     );
-    if (input.decisionPolicyPath) lines.push("", `Decision policy: ${input.decisionPolicyPath}`);
+    if (input.directorSkillPath) lines.push("", `Director skill: ${input.directorSkillPath}`);
   }
   return lines.join("\n");
 }
@@ -1096,7 +1096,7 @@ export function buildReviewHandoff(input) {
  * did not receive an opener message, so this envelope is the only place the
  * agent can learn the flags every write needs.
  *
- * @param {{card?: object, decisionPolicyPath?: string|null, flags?: string|null}} input
+ * @param {{card?: object, roundsPath?: string|null, flags?: string|null}} input
  * @returns {string}
  */
 export function buildResidentEnvelope(input) {
@@ -1108,9 +1108,7 @@ export function buildResidentEnvelope(input) {
   const processDir = cardDirRel(ref);
   const flags = typeof input.flags === "string" && input.flags !== "" ? input.flags : null;
   const roundsPath =
-    typeof input.decisionPolicyPath === "string" && input.decisionPolicyPath !== ""
-      ? input.decisionPolicyPath.replace(/decision-policy\.md$/, "rounds.md")
-      : null;
+    typeof input.roundsPath === "string" && input.roundsPath !== "" ? input.roundsPath : null;
   return [
     `You are the worker for the ${project} project — one card: ${ref}.`,
     `Title: ${title}`,
@@ -1280,8 +1278,8 @@ export function buildSessionSystemPrompt(input = {}) {
  *
  * A worker that cannot decide writes an agent `question` comment and holds with
  * `taskctl issue wait`, and the loop hands the question here. The Director
- * answers with a `note` and releases the card to the queue, or escalates E1–E5
- * to the human. The release is what the worker waits for. It never spawns a
+ * answers with a `note` and releases the card to the queue, or escalates an
+ * unsure reserved matter (E1–E5) to the human. The release is what the worker waits for. It never spawns a
  * subagent for this row and never moves a card to `done`.
  *
  * Every row's `--agent` is `DIRECTOR_ACTOR_ID`: the lane signs its own writes,
@@ -1293,7 +1291,7 @@ export function buildSessionSystemPrompt(input = {}) {
  * `target_dir`, `agent`, `question_id`, `question`, `asked_at`.
  *
  * @param {object[]} rows
- * @param {{actorKind?: string, decisionPolicyPath?: string|null, routing?: string|null}} [input]
+ * @param {{actorKind?: string, directorSkillPath?: string|null, routing?: string|null}} [input]
  * @returns {string}
  */
 export function buildQuestionPrompt(rows, input = {}) {
@@ -1484,7 +1482,7 @@ export function buildQuestionPrompt(rows, input = {}) {
       "   row is retried; the release is what the worker waits for.)",
       `   Answer you can decide: taskctl comment add ${row.card} --kind note --body "decision: ..." ${flags}`,
       `   then release the card to the queue: taskctl issue move ${row.card} todo ${flags}`,
-      `   Cannot decide (E1-E5, or a reserved matter): taskctl issue move ${row.card} awaiting --awaiting-reason <E1..E5> --question "..." ${flags}`,
+      `   Unsure of a reserved matter (business strategy, technical architecture, implementation approach): taskctl issue move ${row.card} awaiting --awaiting-reason <E1..E5> --question "..." ${flags}`,
       "",
     );
   });
@@ -1493,8 +1491,8 @@ export function buildQuestionPrompt(rows, input = {}) {
     "decision. Never move a card to done. The worker's question is the record; your note",
     "is the answer.",
   );
-  if (typeof input.decisionPolicyPath === "string" && input.decisionPolicyPath !== "") {
-    lines.push("", `Decision policy: ${input.decisionPolicyPath}`);
+  if (typeof input.directorSkillPath === "string" && input.directorSkillPath !== "") {
+    lines.push("", `Director skill: ${input.directorSkillPath}`);
   }
   if (typeof input.routing === "string" && input.routing.trim() !== "") {
     lines.push("", "## Routing table", input.routing.trim());

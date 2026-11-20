@@ -61,7 +61,7 @@ human did not give. When the human typed their own words, keep them.
 **Delegation is still the human's decision.** "You decide" or "go with your recommendation"
 accepts the recommendation you just presented; it does not authorize inventing options or answers beyond
 that round. Still show the literal body — the recommendation plus their approval — and record
-it. For an E1–E5 matter the human remains the decider; their delegation is the decision.
+it. For an awaiting reserved matter the human remains the decider; their delegation is the decision.
 
 ### Answer an `awaiting` card
 
@@ -106,16 +106,15 @@ round.
 
 ## When to leave the question to the director
 
-The director owns operational and plan/acceptance-internal choices. If an `in_progress` card
-opens an operational agent question and the human has not engaged with it, the director lane
-will answer it and requeue the card; chat does not need to race it.
+The director decides by default: operational, plan, acceptance, design and implementation
+choices. If an `in_progress` card opens an agent question and the human has not engaged with it,
+the director lane will answer it and requeue the card; chat does not need to race it.
 
 Chat answers when:
 
 - the card is `awaiting` — the human is the only rung that resumes it;
 - the human asks to answer, or dictates the answer;
-- the question is E1–E5 (scope, acceptance baseline, design, security/data, architecture) and
-  therefore the human's by policy.
+- the director escalated it as an E1–E5 reserved matter and the card is `awaiting`.
 
 When in doubt, present the question and let the human choose whether to answer or leave it to
 the director.

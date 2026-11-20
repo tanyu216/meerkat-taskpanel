@@ -1,13 +1,13 @@
 # Project decision-policy refinement
 
-E2 — the acceptance baseline; decider: director
-E4 — security / data safety; decider: director
+ADR acceptance / durable rule change — an accepted ADR or a TS rule change; decider: human
 
 ## Evolution E2 carve-out
 
 An Evolution card's **goal, evaluation commands and safety cap are the human's, not the
-director's E2**, and the initial criteria are frozen by the person. General E2 stays with the
-director, but for `kind=evolution`:
+director's E2**, and the initial criteria are frozen by the person. General E2 follows the
+default (the director decides, with the human for an unsure acceptance change), but for
+`kind=evolution`:
 
 - The goal, the evaluation commands, the safety cap (`max_rounds`) and the creation/freeze of
   the criteria are **human-only**; an agent may otherwise propose, never amend. A frozen

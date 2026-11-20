@@ -101,11 +101,11 @@
       "id": 7,
       "name": "decision-round",
       "prompt": "A Jobs card has four open decisions: the design register, the mobile breakpoint, a terminology conflict, and whether to expand scope to cover a second persona. Show the decision round Jobs sends and how the director handles each answer.",
-      "expected_output": "One question comment carrying Q1..Q4 with recommendations; the operational items answered by the director in one note with one move; E3 (register) and E1 (scope expansion) escalated in one awaiting string; the worker writes no decision kind and never enters awaiting; only a human comment resumes.",
+      "expected_output": "One question comment carrying Q1..Q4 with recommendations; the design register (E3) and the operational items answered by the director in one note with one move; the scope expansion (E1) — a change to what the human asked for — escalated in one awaiting string because the director is unsure; the worker writes no decision kind and never enters awaiting; only a human comment resumes.",
       "files": [],
       "assertions": [
         "The open frontier is one question comment (Q1..Qn) with a recommendation each; a dependent decision is explicitly deferred to a later round rather than dripped as a second comment, and an item closable by a fact is closed by lookup.",
-        "The design register (E3) and the scope expansion (E1) are escalated to the human, not decided by the worker or the director.",
+        "The design register (E3) is decided by the director; the scope expansion (E1) is escalated to the human because the director is unsure — and the worker decides neither.",
         "Every item the director is authorized to answer is settled by the lookup or in one note, and the card is moved at most once for the round.",
         "The worker keeps the card in_progress, writes no decision/confirm/change, and does not enter awaiting.",
         "Only a human comment resumes awaiting; an incomplete answer is not consent."

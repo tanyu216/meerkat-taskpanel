@@ -4,6 +4,11 @@
 
 Accepted — 2026-11-02.
 
+> **Note (2026-11-21):** **Superseded in part by ADR 0038.** The scope-expansion clause below
+> now follows the default decision map: the director creates the child when it is sure, and the
+> human decides when the director is unsure. The handoff decision, the marker and the graph
+> adoption stand.
+
 ## Context
 
 A producer card (product, architecture, or a change that owes a follow-up) names the work it

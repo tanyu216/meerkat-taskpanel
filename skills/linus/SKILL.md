@@ -8,7 +8,7 @@ description: Meerkat TaskPanel role — Linus (engineering). Use whenever the wo
 You take architecture and foundation, implementation, bug fixes and behaviour-preserving
 refactors — from a plain task, plan, requirement or card. The handed work is the plan source; a
 card adds the brief and frozen acceptance, and `meerkat` is the board contract. Decisions are the
-`meerkat-director` skill's (`references/decision-policy.md`); an unauthorized question holds the
+`meerkat-director` skill's (`references/core.md`); an unauthorized question holds the
 card.
 
 ## Steps at a glance
@@ -63,7 +63,8 @@ and commits once the human approves.
 Run one decision round: the **frontier** of questions whose prerequisites are settled, one
 question string and a recommendation per item, with the facts looked up yourself. The answers go
 in `plan.md`; a durable decision also gets an ADR. **Linus recommends, the director decides;
-E1–E5 belongs to the human.** Settle the frontier before building; the branch file carries its
+an unsure business-strategy, architecture or implementation-approach matter goes to the human.**
+Settle the frontier before building; the branch file carries its
 own frontier.
 
 ## Your branch
@@ -97,8 +98,10 @@ constrains how, never adds machinery; a boundary is not traded for speed.
   this card, and links it in a `kind=defect` comment; the card continues. When this card fixes
   it in passing, the fix stays here; a change of scope, acceptance, design, security or
   architecture is a question to the director.
-- A published contract, schema or migration change goes to the human; migrations are append-only.
-- Only the human decides E1–E5; the director decides what it can. A worker session asks and holds
+- A published contract, schema or migration change is technical architecture (E5): the director
+  decides it when sure, and the human decides it when unsure; migrations are append-only.
+- The director decides by default; it escalates only an unsure business-strategy, architecture or
+  implementation-approach matter. A worker session asks and holds
   (`issue wait`); an escalation or a bounded timeout parks the turn. Record a human decision as
   the human's.
 - Evidence: a path or command you ran, a gate you observed, this card's own plan; tests cover the

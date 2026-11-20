@@ -17,11 +17,11 @@ A question for a person is **`awaiting`**, not `blocked` and not a chat message:
 
 | Code | The matter |
 |---|---|
-| `E1` | scope |
+| `E1` | business strategy / scope |
 | `E2` | the acceptance baseline |
 | `E3` | design / aesthetic direction |
 | `E4` | security / data safety |
-| `E5` | architecture direction |
+| `E5` | technical architecture and the implementation approach |
 
 **Any human comment** re-queues the card to `todo`; `awaiting → in_progress` resumes the same
 attempt without a new delivery round.

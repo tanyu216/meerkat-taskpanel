@@ -6,12 +6,12 @@ directory design and technical standard — before any code is written. The scaf
 entry, the `docs/agents/` project rules, CI, the security toolchain and the project documents are
 instantiated by the command-only `coding-init` skill from the package this
 flow produces. A feature, module or behaviour change inside the recorded architecture belongs to
-`implementation-workflow.md`. The architecture direction is **E5**: the director
-reviews it and the human decides it. Product behaviour belongs to the implementation branch.
+`implementation-workflow.md`. The architecture direction is **E5**: the director decides it,
+and an unsure choice goes to the human. Product behaviour belongs to the implementation branch.
 
 Board operations are the `meerkat` board skill's contract; decisions follow the loop's
-`decision-policy.md`. **Linus recommends, the director decides; E1–E5 belongs to the
-human.**
+the director's `core.md`. **Linus recommends, the director decides; an unsure
+business-strategy, architecture or implementation-approach matter goes to the human.**
 
 ## Steps at a glance
 
@@ -205,7 +205,7 @@ One standard: `docs/tech-spec.md` (a card-local delta is `.meerkat/<id>/tech-spe
 normative: what a change must comply with, in the fewest checkable lines. Every rule is one
 line and names its `enforcement point` — a test, lint rule, gate or `review`; number the rules
 (`TS-01`, …). One rule names one enforcement point; two enforcement points are one rule, not
-two. Changing a rule is a recorded decision (ADR + human E5), never a silent edit.
+two. Changing a rule is a recorded decision (ADR + the E5 decision), never a silent edit.
 
 The scaffold and its Makefile build entry, the project documents, the `docs/agents/` project
 rules, the agent instructions, the security toolchain, the CI gates and the release/deploy
@@ -226,11 +226,12 @@ source of truth. The output is the requirement → artifact table in `plan.md`.
 
 ### 5. Architecture review
 
-**Purpose.** The human decides the architecture direction; Linus presents the case.
+**Purpose.** The director decides the architecture direction; Linus presents the case, and an
+unsure choice goes to the human.
 
-**Watch for.** E5 belongs to the human, and a public API contract is E5; a configuration key
-that touches a secret is E4. A subagent leaves E5 to the human: stop and ask through the board;
-the director decides what it can and escalates E1–E5. Start implementation after the
+**Watch for.** E5 is the director's default, and a public API contract is E5; a configuration key
+that touches a secret is E4. A subagent leaves E5 to the director: stop and ask through the board;
+the director decides, and escalates an unsure E1–E5 matter to the human. Start implementation after the
 decision is recorded. A no-card audit records the open decision as `E5 pending`, not on a card.
 
 **Essentials.** Present the architecture package: the design-stance evidence, the options, the
@@ -238,7 +239,7 @@ style and stack ADRs, the recorded standard, the boundaries, the external contra
 configuration surface, the directory design, the gate and coverage policy, the security posture,
 the release and deploy policy, the community posture and the agent-instruction content. The human
 records the E5 decision; the director routes the escalation and the `meerkat` board skill and
-`decision-policy.md` carry the mechanics. Record the decision on the card before implementation
+the director's `core.md` carry the mechanics. Record the decision on the card before implementation
 starts.
 
 ### 6. Deliver

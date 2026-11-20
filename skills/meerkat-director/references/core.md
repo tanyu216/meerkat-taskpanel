@@ -32,6 +32,13 @@ director may move a card to `awaiting`, and only for an E1–E5 decision reserve
 Only a human-authored comment resumes it — the release leaves the claim cycle, so the next claim
 is a **new worker** that re-reads the comments (ADR 0017).
 
+## The default
+
+The director decides every open matter. It reserves the human only for an unsure
+business-strategy, technical-architecture or technical-implementation-approach decision
+(`escalation.md`). An unsure matter outside those three is still the director's: it decides,
+records the reasoning and moves on.
+
 ## The criterion
 
 Every decision the director makes takes the most correct solution: it removes the cause,
@@ -44,7 +51,8 @@ earning its place in the need.
 A stopgap that holds the current stage usable while a later card carries the real fix
 answers the same problem twice, so the decision names the permanent fix. Where the correct
 fix reaches beyond the card's scope, acceptance, design, security or architecture, it remains
-the answer, and the decision map in `escalation.md` routes it to the owner who can land it.
+the answer: the director decides it when sure, and the decision map in `escalation.md` routes
+an unsure matter to the human.
 
 ## The director decides
 
@@ -53,7 +61,8 @@ the answer, and the decision map in `escalation.md` routes it to the owner who c
 - Re-running a failed check within the bounds already set; choosing the verification command.
 - Splitting an epic into children that are each a **deliverable** — one that can land on the
   base branch alone and leave the tree coherent; one change's layers are its scope, not
-  separate children; a scope expansion is E1.
+  separate children; a scope expansion is E1, and the director decides it when sure and
+  escalates it when unsure.
 - A mechanical acceptance derivation the handoff pre-authorized (changing an existing
   acceptance item is E2).
 - Splitting a human's submitted description into deliverable cards, and recording whether
@@ -63,29 +72,32 @@ the answer, and the decision map in `escalation.md` routes it to the owner who c
   defaults to a `todo` follow-up card the finder files: bug label, `meta.fixes` = the source
   identifier, acceptance seeded from the defect, and the card continues. The director decides
   the fix on the current card (reported, acceptance unchanged); a defect that would change
-  scope, acceptance, design, security or architecture follows the decision map — the human
-  decides it unless the project delegates that entry.
+  scope, acceptance, security or architecture follows the decision map — the director decides
+  it, and the human decides only when the director is unsure. A design change is the
+  director's.
 - Closing a required handoff: the delivery's open items — the handoff's proposed work and
   open questions, the report's `leftovers`, the review's observations — each get one
   disposition: a card, a recorded decline with its reason, or an escalation. The round marker
   follows the completed ledger.
 
-Ordering belongs to the board; concurrency, timeouts and other configuration belong to the
-human; the project directory is a registered map the human maintains; scope, the acceptance
-baseline, design direction, security posture and architecture direction belong to the human —
-unless a project's `docs/agents/decision-policy.md` explicitly delegates that entry (see
-`escalation.md`). The out-of-scope-defect disposition above keeps the acceptance baseline
-unchanged (E2) and keeps the card within that defect (E1). The director records its answer and
-releases the card; a human decision is recorded in the human's name. The exact commands are the
-`meerkat` board skill's single procedure.
+Ordering belongs to the board. Scope, the acceptance baseline, design direction, security
+posture, architecture direction and the implementation approach are the director's; an unsure
+matter in business strategy, technical architecture or the implementation approach goes to the
+human (see `escalation.md`), and a project's `docs/agents/decision-policy.md` may harden or
+remove that backstop per item. The project directory is a registered map the human maintains.
+The out-of-scope-defect disposition above keeps the acceptance baseline unchanged (E2) and
+keeps the card within that defect (E1). The director records its answer and releases the card;
+a human decision is recorded in the human's name. The exact commands are the `meerkat` board
+skill's single procedure.
 
 ## The reviewer
 
 The reviewer answers within the review card and ends in exactly one `VERDICT: APPROVE` or
 `VERDICT: REJECT`; a question the evidence leaves open becomes a REJECT with findings, and the
 card returns to the ladder through its producer. A rejection that only needs the same card fixed is applied without a director
-decision; one that needs a scope, acceptance, design, security or architecture change is a
-question and follows the ladder.
+decision; one that needs a scope, acceptance, security or architecture change is a question and
+follows the ladder. A design or implementation change inside the recorded direction is the
+producer's fix.
 
 ## Recording
 

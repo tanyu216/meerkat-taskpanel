@@ -86,16 +86,16 @@ export function renderRoleSelfCheck(role, path) {
  * The board's human-only `awaiting` exit is not the worker's channel.
  *
  * @param {object} role
- * @param {string|null} policyPath
+ * @param {string|null} directorSkillPath
  * @returns {string[]}
  */
-export function renderRoleDecision(role, policyPath) {
+export function renderRoleDecision(role, directorSkillPath) {
   const lines = [
     "## Decisions",
-    "An unauthorized question goes through the ladder. The director decides what it",
-    "can; the human decides E1-E5 (scope, acceptance, design direction, security/data,",
-    "architecture). If a choice is not explicitly authorized by the handoff, plan or",
-    "acceptance, add an agent question comment on this card, keep the card in_progress,",
+    "An unauthorized question goes through the ladder. The director decides by default;",
+    "it escalates only an unsure business-strategy, technical-architecture or",
+    "implementation-approach matter. If a choice is not explicitly authorized by the",
+    "handoff, plan or acceptance, add an agent question comment on this card, keep the card in_progress,",
     "and hold: taskctl issue wait <ref> --question <comment-id>.",
     "`answered`: continue (re-claim if the card is `todo`); any other outcome:",
     "stop — the loop resumes this session. A non-zero exit is a result: read `outcome`.",
@@ -112,8 +112,8 @@ export function renderRoleDecision(role, policyPath) {
     "Keep the card in_progress and write the `question`/`note` kinds; `awaiting` and",
     "decision/confirm/change belong to the director's escalation.",
   ];
-  if (typeof policyPath === "string" && policyPath !== "") {
-    lines.push(`Decision policy: ${policyPath}`);
+  if (typeof directorSkillPath === "string" && directorSkillPath !== "") {
+    lines.push(`Director skill: ${directorSkillPath}`);
   }
   return [clamp(lines.join("\n"), ROLE_PROMPT_LIMITS.decision)];
 }

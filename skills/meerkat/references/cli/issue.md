@@ -160,11 +160,11 @@ taskctl issue move PROJ-0007 awaiting --awaiting-reason E3
 
 | Code | The question is about |
 |---|---|
-| `E1` | scope |
+| `E1` | business strategy / scope |
 | `E2` | the acceptance baseline |
 | `E3` | design / aesthetic direction |
 | `E4` | security / data safety |
-| `E5` | architecture direction |
+| `E5` | technical architecture and the implementation approach |
 
 Without the flag the CLI refuses as a usage error (exit 2); the service refuses an unusable
 value with `VALIDATION_FAILED` (`details.field` = `awaiting_reason`). The reason is stamped on

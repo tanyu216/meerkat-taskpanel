@@ -75,8 +75,9 @@ and the gap is reported.
 > terminology conflict, and whether to expand scope to cover a second persona.
 
 One question comment (Q1..Qn) with a recommendation each; the director answers what it can
-in one note and one move; E3 and E1 escalate to `awaiting`; the worker writes no decision;
-only a human comment resumes.
+in one note and one move; E3 (register) is decided by the director, E1 (scope expansion)
+escalates to `awaiting` because the director is unsure; the worker writes no decision; only a
+human comment resumes.
 
 ## 8. Reviewer catches an omission
 

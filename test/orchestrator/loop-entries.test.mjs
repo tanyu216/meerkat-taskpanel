@@ -2402,7 +2402,7 @@ describe("the resident poll dispatch", () => {
       roles: {
         roles: [turing],
         defaultReviewer: null,
-        decisionPolicy: { path: null },
+        director: { kind: "claude", skillDir: null, exists: false },
         routing: { source: "skills", text: "" },
         warnings: [],
       },
@@ -2457,7 +2457,7 @@ describe("the resident poll dispatch", () => {
           },
         ],
         defaultReviewer: null,
-        decisionPolicy: { path: null },
+        director: { kind: "claude", skillDir: null, exists: false },
         warnings: [],
       },
     };
@@ -2541,7 +2541,7 @@ describe("the resident poll dispatch", () => {
     };
     const opts = {
       ...f.opts,
-      roles: { roles: [reviewer], defaultReviewer: null, decisionPolicy: { path: null }, warnings: [] },
+      roles: { roles: [reviewer], defaultReviewer: null, director: { kind: "claude", skillDir: null, exists: false }, warnings: [] },
     };
     const admission = createProjectAdmission({
       opts,
@@ -2598,7 +2598,7 @@ describe("the resident poll dispatch", () => {
     };
     const opts = {
       ...f.opts,
-      roles: { roles: [jobs], defaultReviewer: null, decisionPolicy: { path: null }, warnings: [] },
+      roles: { roles: [jobs], defaultReviewer: null, director: { kind: "claude", skillDir: null, exists: false }, warnings: [] },
     };
     const admission = createProjectAdmission({
       opts,
@@ -2865,7 +2865,7 @@ describe("the resident poll dispatch", () => {
     };
     const opts = {
       ...f.opts,
-      roles: { roles: [reviewer], defaultReviewer: null, decisionPolicy: { path: null }, warnings: [] },
+      roles: { roles: [reviewer], defaultReviewer: null, director: { kind: "claude", skillDir: null, exists: false }, warnings: [] },
     };
     const admission = createProjectAdmission({
       opts,

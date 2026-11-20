@@ -1782,7 +1782,18 @@ function cardAssignee(card) {
 export function wakeHandoff(opts, config, action, card, resident = false) {
   const target = resolveRoleTarget(opts, config, action, card);
   const { isReview, executorReady, roleSet, role, actorKind, files, assignmentMismatch = null } = target;
-  const decisionPolicyPath = roleSet?.decisionPolicy?.path ?? null;
+  // The director skill is discovered by its entry point; its references stay
+  // inside the skill. Only the entry path (a fallback pointer) and the round
+  // protocol path (a convenience for the worker) cross this boundary.
+  const director = roleSet?.director ?? null;
+  const directorSkillPath =
+    director?.exists === true && typeof director.skillDir === "string"
+      ? join(director.skillDir, "SKILL.md")
+      : null;
+  const roundsPath =
+    director?.exists === true && typeof director.skillDir === "string"
+      ? join(director.skillDir, "references", "rounds.md")
+      : null;
   // The resident pool loads the role skill when the session opens — a
   // `/<skill>` message on a host that expands it, or inside the adapter
   // (`developerInstructions`, `--append-system-prompt`). A resident session's
@@ -1809,7 +1820,7 @@ export function wakeHandoff(opts, config, action, card, resident = false) {
         })
       : buildResidentEnvelope({
           card: card ?? { identifier: action.identifier },
-          decisionPolicyPath,
+          roundsPath,
           flags,
         })
     : isReview
@@ -1821,7 +1832,7 @@ export function wakeHandoff(opts, config, action, card, resident = false) {
           roleWorkflowPath: files?.workflow ?? null,
           reviewerHandoff: readRoleText(files?.reviewerHandoff),
           reviewerHandoffPath: files?.reviewerHandoff ?? null,
-          decisionPolicyPath,
+          directorSkillPath,
         })
       : buildHandoff({
           card: card ?? { identifier: action.identifier },
@@ -1830,7 +1841,7 @@ export function wakeHandoff(opts, config, action, card, resident = false) {
           role,
           roleWorkflowPath: files?.workflow ?? null,
           selfCheckPath: files?.selfCheck ?? null,
-          decisionPolicyPath,
+          directorSkillPath,
         });
   // Only claim the role as the card's named agent when the manifest actually names
   // this assignee. A worker card may still fall back to the default worker role;

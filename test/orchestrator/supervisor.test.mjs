@@ -820,7 +820,7 @@ describe("buildQuestionPrompt (pure)", () => {
         asked_at: "2026-01-01T00:00:00Z",
       },
     ],
-    { actorKind: "claude", decisionPolicyPath: "/roles/decision-policy.md" },
+    { actorKind: "claude", directorSkillPath: "/roles/meerkat-director/SKILL.md" },
   );
 
   it("checks the card is still in progress before writing anything", () => {
@@ -837,7 +837,7 @@ describe("buildQuestionPrompt (pure)", () => {
     assert.match(text, /awaiting --awaiting-reason/);
     assert.match(text, /never use --as-human/);
     assert.match(text, /Never move a card to done/);
-    assert.match(text, /Decision policy: \/roles\/decision-policy\.md/);
+    assert.match(text, /Director skill: \/roles\/meerkat-director\/SKILL\.md/);
   });
 
   it("signs every row as the Director, not the asking worker", () => {
@@ -961,9 +961,10 @@ describe("buildHandoff (pure)", () => {
     assert.match(text, /--actor-kind claude/);
     assert.match(text, /--session-id sid-9/);
     assert.match(text, /report/i);
-    // Raised once for the pre-delivery lane merge: the handoff gained the one
-    // line that keeps an approved lane landable. `bounded` still means bounded.
-    assert.ok(text.length < 3760, `the handoff must be bounded (was ${text.length})`);
+    // Raised once for the pre-delivery lane merge, and again when the director
+    // became the default decider (the worker is told only an unsure reserved
+    // matter escalates). `bounded` still means bounded.
+    assert.ok(text.length < 3900, `the handoff must be bounded (was ${text.length})`);
   });
 
   it("places the worker in the project and says the claim is already taken", () => {
@@ -999,7 +1000,7 @@ describe("buildHandoff (pure)", () => {
       agent: "alice",
       actorKind: "codex",
     });
-    assert.ok(text.length < 4070, `the handoff must be bounded (was ${text.length})`);
+    assert.ok(text.length < 4200, `the handoff must be bounded (was ${text.length})`);
   });
 
   it("asks the director before splitting an epic, rather than promoting it", () => {
@@ -1072,7 +1073,7 @@ describe("buildHandoff (pure)", () => {
       actorKind: "claude",
       sessionId: "550e8400-e29b-41d4-a716-446655440000",
     });
-    assert.ok(text.length < 4070, `the handoff must be bounded (was ${text.length})`);
+    assert.ok(text.length < 4200, `the handoff must be bounded (was ${text.length})`);
   });
 
   it("points the worker at the reviewer when one is configured", () => {

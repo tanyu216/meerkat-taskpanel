@@ -21,7 +21,8 @@ product is an artefact a person will see and use.
   behaviour with no repository test is judged from the page, screenshots and measurements.
 - The project's machine-check legs ran, or the skip records the host run at the sha.
 - Where the acceptance prose and the prototype oracle disagree, the project's oracle rule wins
-  and the conflict is recorded; the design direction belongs to the human.
+  and the conflict is recorded; the design direction goes through the decision ladder — the
+  director decides it, and an unsure one goes to the human.
 
 ## Blocks APPROVE
 
@@ -31,5 +32,5 @@ product is an artefact a person will see and use.
 
 ## Beyond
 
-Breakpoints, overflow, keyboard paths, reduced motion. Subjective design direction belongs to
-the human; a preference is an observation, not a must-fix.
+Breakpoints, overflow, keyboard paths, reduced motion. Subjective design direction goes through
+the decision ladder; a preference is an observation, not a must-fix.

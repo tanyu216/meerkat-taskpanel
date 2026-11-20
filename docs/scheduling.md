@@ -18,7 +18,7 @@ source, and every clock is a bounded, idempotent pass over state the board alrea
 | **patrol** | the SLA pass: stale claims, review aging, recovery | no silent state; every alert is re-checked before emit |
 | **workflow** | review dispatch, verdict application, containers | the delivery gate is enforced by the board, not the prompt |
 | **session pool** | worker and reviewer sessions per card, a director lane per project | one writer per card; concurrency is capped |
-| **director** | assigns unowned cards, answers worker questions, plans replans and checkpoints, escalates E1–E5 | the only LLM decision lane; it moves nothing to `done`; at a replan/checkpoint it may run at most three one-shot lens children |
+| **director** | assigns unowned cards, answers worker questions, plans replans and checkpoints, escalates an unsure reserved matter | the only LLM decision lane; it moves nothing to `done`; at a replan/checkpoint it may run at most three one-shot lens children |
 | **subscriber** | event-driven early ticks | a latency path only — the clocks remain the fallback |
 | **taskd guard** | keepalive for the board service itself | one guard per machine; one writer per data directory |
 | **supervisor** | the clocks, pool and subscriber for one machine | one supervisor per machine, holding sessions of several agent kinds |
@@ -519,7 +519,7 @@ role catalog, the install-time kind order and the platform differences are in
 ## The director lane
 
 The director is the **one LLM decision lane**: it assigns unowned cards, answers worker
-questions with a `note` + `todo`, or escalates E1–E5 with `awaiting`. It never claims, never
+questions with a `note` + `todo`, or escalates an unsure reserved matter (E1–E5) with `awaiting`. It never claims, never
 implements and never moves a card to `done`. At a replan or checkpoint row it may spawn at most
 three one-shot lens children — goal coverage, operational failure, falsification — which return
 candidates it verifies, dispositions in its decision comment and counts there; a lens makes no

@@ -345,7 +345,7 @@ describe("install.sh: the team skills' distribution", () => {
       const dest = join(home, agentDir, "skills", "meerkat-director");
       assert.ok(existsSync(join(dest, "SKILL.md")), `${kind}: the director's SKILL.md must land`);
       assert.ok(
-        existsSync(join(dest, "references", "decision-policy.md")),
+        existsSync(join(dest, "references", "core.md")),
         `${kind}: its decision policy must land`,
       );
       for (const name of ["intake.md", "question.md", "route.md", "triage.md", "escalation.md", "rounds.md"]) {

@@ -18,7 +18,7 @@
     "Define user flows, states, visual direction and acceptance criteria.",
     "Write the PRD from validated decisions; every requirement is traceable and testable.",
     "Run the pre-delivery self-check (direction, prototype, PRD) and archive the content-named artifacts under `design/`.",
-    "Keep review layered: E3 direction to the human through the director, delivery to the independent reviewer.",
+    "Keep review layered: E3 direction to the director, an unsure direction to the human through the director, delivery to the independent reviewer.",
     "Deliver a `## Handoff` block naming the archived spec/prototype/PRD paths, the acceptance source and the delivery shape (one card or an epic with children).",
     "Propose the next cards in the handoff; the director's triage creates them.",
     "For product acceptance, build a Must → evidence ledger against the delivered build and deliver the evidence; the verdict belongs to the independent reviewer."

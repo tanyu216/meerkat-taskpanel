@@ -3,7 +3,9 @@
 An accepted card that carries `meta.stage_handoff=required` owes follow-up work. The decision
 is the **close-out**: build one ledger from every open item the delivery records, give each
 item exactly one disposition, then record the round marker. The marker is the completion; a
-linked child alone leaves the handoff open. A proposed child that expands scope is E1: create it only if the map gives E1 to the director; otherwise read `escalation.md` and escalate.
+linked child alone leaves the handoff open. A proposed child that expands scope is business
+strategy (E1): create it when the director is sure; when it is unsure, read `escalation.md` and
+escalate.
 
 ## The close-out ledger
 
@@ -24,12 +26,13 @@ Each item ends in exactly one disposition:
   deliverable, seeded from the `Acceptance source` (the behavior below).
 - **declined** — the item owes no card because it lies outside the board's scope or already
   sits with a named owner; the note names the item and that reason.
-- **escalated** — a card for it would expand scope or change acceptance, design, security or
-  architecture; it follows `escalation.md`.
+- **escalated** — a card for it would change business strategy, technical architecture or the
+  implementation approach and the director is unsure; it follows `escalation.md`.
 
 The ledger is the card's scope boundary at close: work the delivery leaves outside the card
 becomes an owned card, a recorded decline, or an escalation. A work item the delivery leaves
-unnamed is a scope change: E1, and it follows `escalation.md` before any card.
+unnamed is a scope change (E1): create the card when the director can name it; when it is unsure,
+it follows `escalation.md` before any card.
 
 The round is complete when every item above has a disposition, every stage of the matched
 graph exists, and the marker's value names what was created. An item with no disposition
