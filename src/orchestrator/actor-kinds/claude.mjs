@@ -18,9 +18,6 @@ import { dirname } from "node:path";
 import { readOnlyDeniedTools } from "../../foundation/role-tools.mjs";
 import { lineSplitter, writeJsonLine } from "../kind-session.mjs";
 
-/** Per-turn cap used when the caller does not state one. */
-export const DEFAULT_TURN_TIMEOUT_MS = 60 * 60 * 1000;
-
 /**
  * The argv for one Claude resident session.
  *
@@ -247,6 +244,10 @@ class ClaudeSession {
   /**
    * Send one user message and wait for its `result`.
    *
+   * A card turn is unbounded: without `options.timeoutMs` the child runs until
+   * it exits on its own. The opener passes its own bound, which is the only
+   * caller that arms a timer.
+   *
    * @param {string} prompt
    * @param {{timeoutMs?: number}} [options]
    */
@@ -257,13 +258,16 @@ class ClaudeSession {
     if (this.current !== null) {
       return Promise.resolve({ ok: false, error: "a turn is already in flight", sessionId: this.sessionId, cwd: this.cwd });
     }
-    const timeoutMs = Number(options.timeoutMs ?? this.opts?.sessionTurnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS);
+    const timeoutMs = Number(options.timeoutMs);
+    const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
     this.sawResult = false;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.finish({ ok: false, error: `turn timed out after ${timeoutMs}ms` });
-        this.interrupt().catch(() => {});
-      }, Math.max(1, timeoutMs));
+      const timer = bounded
+        ? setTimeout(() => {
+            this.finish({ ok: false, timedOut: true, error: `turn timed out after ${timeoutMs}ms` });
+            this.interrupt().catch(() => {});
+          }, timeoutMs)
+        : null;
       this.current = { resolve, timer };
       try {
         writeJsonLine(this.child.stdin, {

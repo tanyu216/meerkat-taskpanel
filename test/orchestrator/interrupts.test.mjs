@@ -219,6 +219,8 @@ describe("orchestrator/interrupts — the activity predicate", () => {
       ["todo", "backlog"],
       ["in_progress", "awaiting"],
       ["blocked", "in_progress"],
+      // A human blocking a card keeps its claim: the turn is not interrupted.
+      ["in_progress", "blocked"],
     ]) {
       assert.equal(isInterruptActivity(activity("task_moved", from, to)), false, `${from} → ${to}`);
     }

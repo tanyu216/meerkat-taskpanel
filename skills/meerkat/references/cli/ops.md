@@ -29,7 +29,7 @@ board (`patrol`, `workflow`, `poll`, `tick`, `run`, `subscribe`, `pool`); the re
 | `taskctl tick …` | Run `patrol,workflow,poll` (or `--passes` order) in one command — the cron/unit entry. |
 | `taskctl console` | One read-only question / frontier cycle. `pending_acceptance[]` lists only a `human` card the board marks `acceptance_ready` — the same answer the Web drawer reads. |
 | `taskctl doctor` | One read-only inspection: supervisor verdict, scan set, patrol marker, log tail, queue/ledger depth, stale heartbeats, stale claims nothing can re-dispatch (`undispatched_claims`; only a human release frees the card), `in_review` cards waiting on a human (age only; review aging is the workflow pass's), cards carrying a current-round acceptance marker while `in_review` (`blocked_acceptance` — the board refused the close), `in_review` cards whose acceptance landing a dirty project checkout holds (`landing_blocked` — only an operator can clean it), `done` cards whose lane branch is not in the project's branch (`unlanded`), and cards going round the same loop (`looping`: rework rounds, review reopens, dispatch retries, subagent failures, landing conflicts). Writes nothing; exits 0 whenever it produced a report — read `attention` from `--json`. |
-| `taskctl loop …` | Report the loop's runtime verdict (`unresponsive`, `wedged`), pool tick age, boot ledger (`lastCrash`, failed-start streak, recent starts), agent platform (`--actor-kind`), role platforms and the scan set; `--take-over` starts the pool in external-control mode, `--stop` stops the pool this session started. |
+| `taskctl loop …` | Report the loop's runtime verdict (`unresponsive`, `wedged`) from the pool's heartbeat, boot ledger (`lastCrash`, failed-start streak, recent starts), agent platform (`--actor-kind`), role platforms and the scan set; `--take-over` starts the pool in external-control mode, `--stop` stops the pool this session started. |
 | `taskctl run …` | The two clocks as a daemon; either `--*-once` runs one pass and exits. |
 | `taskctl subscribe` | The event subscriber daemon; it requests an early tick. |
 | `taskctl pool` | The resident session pool daemon. |
@@ -40,10 +40,10 @@ commands a human runs while the daemons are up. Every runtime command writes its
 loop's JSON, not the `{ok:true,data}` envelope, and none of them adds `token_source`.
 `taskctl loop --json` carries `platform` (`claude|codex|pi`) and `agents` (the resolved scan
 set); the human output prints the same two facts as `platform:` and `scan set:` lines. It
-also carries `pool.tickAgeMs` (the in-flight tick's age, `null` when idle) and `health` — the
-`supervisor.health.json` projection `{startedAt, pid, version, lastCrash, starts, bootFailures}`,
-`null` before any entry ran; the human output prints `tick:` and `health:`. Output fields, not
-new flags.
+also carries `health` — the `supervisor.health.json` projection `{startedAt, pid, version,
+lastCrash, starts, bootFailures}`, `null` before any entry ran; the human output prints
+`health:`. `pool.heartbeatAgeMs` is the pool's liveness evidence. Output fields, not new
+flags.
 
 
 The retired single-purpose flags are gone: `--once`, `--poll-interval`, `--ping-only`,

@@ -396,8 +396,6 @@ function poolArgs(sandbox, control = "external") {
     ...(control === null ? [] : ["--control", control]),
     "--session-poll-ms",
     "50",
-    "--session-turn-timeout",
-    "1200",
     "--max-concurrency",
     "2",
     "--project-concurrency",

@@ -447,14 +447,6 @@
           "short": null
         },
         {
-          "flag": "session-turn-timeout",
-          "as": "number",
-          "value": "<sec>",
-          "required": false,
-          "repeat": false,
-          "short": null
-        },
-        {
           "flag": "sla-last-ok",
           "as": "string",
           "value": "<file>",
@@ -869,14 +861,6 @@
           "short": null
         },
         {
-          "flag": "session-turn-timeout",
-          "as": "number",
-          "value": "<sec>",
-          "required": false,
-          "repeat": false,
-          "short": null
-        },
-        {
           "flag": "sla-last-ok",
           "as": "string",
           "value": "<file>",
@@ -1286,14 +1270,6 @@
           "flag": "session-state",
           "as": "string",
           "value": "<file>",
-          "required": false,
-          "repeat": false,
-          "short": null
-        },
-        {
-          "flag": "session-turn-timeout",
-          "as": "number",
-          "value": "<sec>",
           "required": false,
           "repeat": false,
           "short": null
@@ -1729,14 +1705,6 @@
           "short": null
         },
         {
-          "flag": "session-turn-timeout",
-          "as": "number",
-          "value": "<sec>",
-          "required": false,
-          "repeat": false,
-          "short": null
-        },
-        {
           "flag": "sla-last-ok",
           "as": "string",
           "value": "<file>",
@@ -2151,14 +2119,6 @@
           "short": null
         },
         {
-          "flag": "session-turn-timeout",
-          "as": "number",
-          "value": "<sec>",
-          "required": false,
-          "repeat": false,
-          "short": null
-        },
-        {
           "flag": "sla-last-ok",
           "as": "string",
           "value": "<file>",
@@ -2568,14 +2528,6 @@
           "flag": "session-state",
           "as": "string",
           "value": "<file>",
-          "required": false,
-          "repeat": false,
-          "short": null
-        },
-        {
-          "flag": "session-turn-timeout",
-          "as": "number",
-          "value": "<sec>",
           "required": false,
           "repeat": false,
           "short": null
@@ -3011,14 +2963,6 @@
           "short": null
         },
         {
-          "flag": "session-turn-timeout",
-          "as": "number",
-          "value": "<sec>",
-          "required": false,
-          "repeat": false,
-          "short": null
-        },
-        {
           "flag": "sla-last-ok",
           "as": "string",
           "value": "<file>",
@@ -3428,14 +3372,6 @@
           "flag": "session-state",
           "as": "string",
           "value": "<file>",
-          "required": false,
-          "repeat": false,
-          "short": null
-        },
-        {
-          "flag": "session-turn-timeout",
-          "as": "number",
-          "value": "<sec>",
           "required": false,
           "repeat": false,
           "short": null
@@ -3863,14 +3799,6 @@
           "short": null
         },
         {
-          "flag": "session-turn-timeout",
-          "as": "number",
-          "value": "<sec>",
-          "required": false,
-          "repeat": false,
-          "short": null
-        },
-        {
           "flag": "sla-last-ok",
           "as": "string",
           "value": "<file>",
@@ -4280,14 +4208,6 @@
           "flag": "session-state",
           "as": "string",
           "value": "<file>",
-          "required": false,
-          "repeat": false,
-          "short": null
-        },
-        {
-          "flag": "session-turn-timeout",
-          "as": "number",
-          "value": "<sec>",
           "required": false,
           "repeat": false,
           "short": null

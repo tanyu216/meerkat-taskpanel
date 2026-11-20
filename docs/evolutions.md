@@ -443,9 +443,8 @@ There is one **synthesis review** per evolution round:
 ### Command execution
 
 A command string is card data, not something an agent writes at review time. The reviewer runs
-it verbatim in the project directory, under the reviewer turn timeout (60 minutes by default),
-and records the exit code and output. A container-only gate that cannot run there is
-unobservable and cannot be approved.
+it verbatim in the project directory, within the review turn, and records the exit code and
+output. A container-only gate that cannot run there is unobservable and cannot be approved.
 
 ### must-fix items
 
@@ -551,10 +550,11 @@ archived review card.
   safety cap is 64. No metric is required at any of them; when there is one it is shown as a
   trend.
 - **There is no wall-clock budget.** A stalled or dead process is the supervisor's concern:
-  agent turn timeout (60 min), worker heartbeat (≤10 min), loop card heartbeat (5 min), patrol
-  stale (30 min), stale-claim takeover, attempts/timeouts/recoveries bounds, and pool
-  heartbeat/`isProcessAlive`/`recoverStaleCards`. An evolution-level clock would duplicate
-  those checks and could stop a slow but legal run.
+  worker heartbeat (≤10 min), loop card heartbeat (5 min), patrol
+  stale (30 min), stale-claim takeover, attempts/recoveries bounds, and pool
+  heartbeat/`isProcessAlive`/`recoverStaleCards`. A card turn has no bound either (ADR 0039);
+  a turn past an hour is listed by the doctor, never stopped. An evolution-level clock would
+  duplicate those checks and could stop a slow but legal run.
 - **There is no card-count or batch budget.** The current increment's ≤32 is the parent fan-in
   (ADR 0026), a structural limit the planner pre-checks; `doctor`/`console` show increment
   counts for observation only. They never stop a card.
@@ -644,7 +644,7 @@ archived review card.
 | a replan/checkpoint row idles | its dedicated probe reports unsettled; the generic question rule would treat the `todo` card as settled |
 | reconcile re-closes a hold | `assessClose` returns `held` for the evolution hold codes |
 | a worker turn exits without delivering | P7 aligns the worker turn with the review turn's board re-read: still `in_progress` with no open question → requeue |
-| a child process stalls or dies | the existing supervisor machinery (turn timeout, heartbeats, patrol stale, stale claim, attempts/recoveries, pool liveness); no evolution clock |
+| a child process stalls or dies | the existing supervisor machinery (pool heartbeat, patrol stale, stale claim, dead-row scan, attempts/recoveries, pool liveness); a long turn is doctor-visible, never killed |
 | the evolution waits for a person | the existing `blocked_clarification` / `question_stale` SLA rows and the console |
 | concurrent replans for one evolution | one row per `(ref, round)` + idempotency keys; the workflow pass holds one single-flight lock |
 | an old plan is reused after a person releases the hold | a new epoch may reuse a plan, but the no-progress guard still applies |

@@ -4,15 +4,14 @@
  * `poolVerdict` (`src/foundation/loop-state.mjs`) already says which kind of
  * live the pool is. The soak only has to decide whether that kind is a pass:
  *
- *   * `running` — idle and heartbeat-fresh;
- *   * `busy` — a tick is in flight and the pid matches. This is the healthy
- *     norm on a soak, not a failure: TP-0034's 40 s and 60 s runs ended `busy`
- *     with a live pid and the old exact-`running` gate reported them as
- *     failures.
+ *   * `running` — idle or a turn in flight, heartbeat-fresh;
+ *   * `busy` — a one-shot continue lock is live. A pool never emits it now (a
+ *     turn has no wall-clock bound), but the status verdict still can.
  *
  * Everything else fails, including the kinds that still carry a live pid:
- * `wedged` (past its deadline), `unresponsive` (stale heartbeat) and `starting`
- * (the caller's wait should have resolved it). A dead or missing pid is `gone`.
+ * `wedged` (past the starting-phase deadline), `unresponsive` (stale heartbeat)
+ * and `starting` (the caller's wait should have resolved it). A dead or missing
+ * pid is `gone`.
  *
  * Pure: it reads the `probeSupervisor` report shape and decides, nothing else.
  *

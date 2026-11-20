@@ -70,7 +70,7 @@ export function holdCard(opts, log, ref, options = {}) {
  * Release a card the loop gave up on a **transient** failure.
  *
  * The mirror image of `holdCard`: the card goes back to `todo` for a later
- * re-dispatch, with a `note` explaining the loop-side timeout. The **move comes
+ * re-dispatch, with a `note` explaining the loop-side failure. The **move comes
  * first, deliberately**: an open-question scan reads `in_progress` cards without
  * an author filter, so a comment written first would be routed to the director
  * as a question. A note after the move only feeds the normal poll.
@@ -88,7 +88,7 @@ export function releaseCard(opts, log, ref, options = {}) {
   const reason =
     typeof options.reason === "string" && options.reason !== ""
       ? options.reason
-      : "turn timed out; returned to the queue";
+      : "transient failure; returned to the queue";
   const moved = runCli(
     opts,
     BOARD_ACTOR_ID,
@@ -105,7 +105,7 @@ export function releaseCard(opts, log, ref, options = {}) {
       : [
           reason,
           "",
-          "The loop stopped dispatching this turn on a transient timeout. The card will be dispatched again on a later poll.",
+          "The loop stopped this turn on a transient failure. The card will be dispatched again on a later poll.",
         ].join("\n");
   const commented = runCli(
     opts,

@@ -34,18 +34,16 @@ function atLeast(value, bound) {
  * 2. row is done → `settled/row_done`
  * 3. row failed → `needs_human/row_failed`
  * 4. attempt bound spent → `needs_human/handoff_attempts`
- * 5. timeout bound spent → `needs_human/turn_timeouts`
- * 6. crash-recovery bound spent → `needs_human/crash_recoveries`
- * 7. retry time still in the future → `in_flight/backoff`
- * 8. row pending/processing/dispatched → `in_flight/queued`
- * 9. a live card with no row → `needs_human/unclaimed`
- * 10. anything else → `needs_human/unknown` (never throws)
+ * 5. crash-recovery bound spent → `needs_human/crash_recoveries`
+ * 6. retry time still in the future → `in_flight/backoff`
+ * 7. row pending/processing/dispatched → `in_flight/queued`
+ * 8. a live card with no row → `needs_human/unclaimed`
+ * 9. anything else → `needs_human/unknown` (never throws)
  *
  * @param {{
  *   cardStatus?: string|null,
  *   rowStatus?: string|null,
  *   attempts?: number, maxAttempts?: number,
- *   timeouts?: number, maxTimeouts?: number,
  *   recoveries?: number, maxRecoveries?: number,
  *   retryAt?: string|null,
  *   now?: number,
@@ -58,8 +56,6 @@ export function cycleVerdict({
   rowStatus = null,
   attempts = 0,
   maxAttempts = 3,
-  timeouts = 0,
-  maxTimeouts = 3,
   recoveries = 0,
   maxRecoveries = 3,
   retryAt = null,
@@ -77,7 +73,6 @@ export function cycleVerdict({
   // A caller with a tighter bound (the director's two-attempt lane) passes it
   // in; the default is the handoff bound.
   if (atLeast(attempts, maxAttempts)) return { level: "needs_human", reason: "handoff_attempts" };
-  if (atLeast(timeouts, maxTimeouts)) return { level: "needs_human", reason: "turn_timeouts" };
   if (atLeast(recoveries, maxRecoveries)) return { level: "needs_human", reason: "crash_recoveries" };
 
   const retry = Date.parse(String(retryAt ?? ""));

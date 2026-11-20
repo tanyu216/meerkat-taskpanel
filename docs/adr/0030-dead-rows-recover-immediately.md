@@ -1,6 +1,10 @@
 # 0030 — A dead worker's row is recovered on its own clock
 
 - **Status:** Proposed (2026-11-19) — recorded by TP-0277.
+  - **Status note (TP-0378, ADR 0039):** the `2 × turn` fallback named below no longer exists.
+    With no turn bound, the fallback is the fixed `STALE_CLAIM_FALLBACK_MS` (2 h); read every
+    "turn bound" phrase in this record as that constant. The decision itself — a dead row is
+    recovered on its own 1 s clock — is unchanged.
 - **Context:** Recovery had two paths only: `recoverWorkerSessions` at startup and
   `recoverStaleCards` at the planner, bounded by `2 × turn` (120 min by default). A
   `processing` handoff row whose worker process had died — or whose durable session record was
