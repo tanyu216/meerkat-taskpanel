@@ -42,7 +42,7 @@ The decision policy this handoff names controls the round. The prototype flow's 
 operational: test method, fidelity, participants or proxy, timebox, environment/data and the
 concept space. Run one decision round and record the answers in the prototype plan; ask through
 the board when a question is not yours. The product direction, the chosen concept's E3 decision
-and any scope or acceptance change belong to the director and the human.
+and any scope or acceptance change belong to the director; an unsure one goes to the human.
 
 ## Modes
 

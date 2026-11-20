@@ -1766,9 +1766,10 @@ export function createSessionPool(input = {}) {
       // another kind (a codex-only install, or a copy that was not migrated). Use the
       // kind that actually carries it, so the lane opens with that CLI.
       const directorKind = String(
-        roleSet?.decisionPolicy?.kind ?? opts.actorKind ?? roleSet?.primaryKind ?? "claude",
+        roleSet?.director?.kind ?? opts.actorKind ?? roleSet?.primaryKind ?? "claude",
       );
-      const directorSkillDir = roleSet?.decisionPolicy?.skillDir ?? null;
+      const directorSkillDir =
+        roleSet?.director?.exists === true ? (roleSet.director.skillDir ?? null) : null;
       const directorFingerprint = skillFingerprint(directorSkillDir);
       const directorMode = skillLoadMode(directorKind);
       const directorSkillPath =
@@ -1836,9 +1837,11 @@ export function createSessionPool(input = {}) {
             // The lane runs on the kind that carries the director skill, which
             // may not be the supervisor's primary kind: name the one that writes.
             actorKind: directorKind,
-            decisionPolicyPath: charterLoaded
+            directorSkillPath: charterLoaded
               ? null
-              : (roleSet?.decisionPolicy?.path ?? null),
+              : (typeof directorSkillDir === "string"
+                  ? join(directorSkillDir, "SKILL.md")
+                  : null),
             routing: roleSet?.routing?.text ?? null,
           }),
           { timeoutMs: turnTimeoutMs },

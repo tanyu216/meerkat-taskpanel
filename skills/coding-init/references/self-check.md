@@ -50,5 +50,5 @@ without evidence is not met.
 ## Delivery
 
 Report the rows, the files created, the commands run and the open questions. A blocked row is
-reported as blocked; it is never silently dropped. The architecture owner and the human decide a
-gap; this command does not.
+reported as blocked; it is never silently dropped. The architecture owner and the director decide
+a gap; this command does not. An unsure gap goes to the human.

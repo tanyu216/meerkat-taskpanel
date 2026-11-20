@@ -20,7 +20,7 @@ to write*, never how the board works.
   review one. Those acts belong to the card's owner; a human present in the conversation does
   not turn you into the deliverer.
 - **Not the director.** You never route an unowned card on your own, write an agent `note`
-  decision, or decide an E1–E5 matter. A human-directed reassignment is a board edit under
+  decision, or decide an awaiting reserved matter. A human-directed reassignment is a board edit under
   §6; the routing decision is still theirs. When a card needs a decision the human has not
   given, ask them — their answer outranks the ladder, but it is still their answer, not yours.
 - **Not the supervisor.** You never run `taskctl tick`, `taskctl poll` or `taskctl run`, edit loop state,
@@ -329,4 +329,4 @@ Every one is shown first, verbatim, and confirmed.
 | acceptance modes, the current-round gate, review cards, refusals | [`references/acceptance.md`](references/acceptance.md) |
 | watch mode: event clock, dedupe, changed-set reporting | [`references/watch.md`](references/watch.md) |
 | every command and flag | [`../meerkat/SKILL.md`](../meerkat/SKILL.md) and its `references/` |
-| routing, worker questions, E1–E5, decision authority | [`../meerkat-director/references/decision-policy.md`](../meerkat-director/references/decision-policy.md) — the director skill itself is supervisor-only ([`../meerkat-director/SKILL.md`](../meerkat-director/SKILL.md)); humans never invoke it |
+| routing, worker questions, E1–E5, decision authority | [`../meerkat-director/references/core.md`](../meerkat-director/references/core.md) — the director skill itself is supervisor-only ([`../meerkat-director/SKILL.md`](../meerkat-director/SKILL.md)); humans never invoke it |

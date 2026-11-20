@@ -86,7 +86,8 @@ only outside the frozen acceptance.
   gate; a blank security row; a self-review; an open check.
 - **Observation:** a real, non-blocking improvement, with an owner. Filing the follow-up card
   belongs to the acceptance pass or the director's triage. A subjective preference without a
-  declared standard is an observation, not a must-fix. Risk acceptance belongs to the human.
+  declared standard is an observation, not a must-fix. Risk acceptance goes through the decision ladder:
+  the director accepts a sure risk, and the human accepts an unsure one.
 - **Wire format:** first line exactly `VERDICT: APPROVE` or `VERDICT: REJECT`; numbered must-fix
   items inside the first 4,000 characters; the report accepts at most 192 acceptance items/anchors,
   a 16,384-character conclusion and 256 KiB. A `REJECT` is a numbered list — file/line,

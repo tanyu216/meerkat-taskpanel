@@ -28,7 +28,7 @@ what a change must comply with.
 | [0007](0007-roles-are-skills-and-the-director-decides.md) | Roles are standalone skills; installation location routes the platform; `meerkat-director` decides and the control turn is gone | Superseded by ADR 0031 (security-toolchain clause only) |
 | [0008](0008-a-worker-holds-for-the-ladder.md) | A worker holds with a bounded `issue wait`; the director settles by releasing the card; escalation parks and resumes by id | Accepted |
 | [0009](0009-a-cycle-stops-at-a-human-decision.md) | A card that keeps coming back is parked as `blocked(decision)`, never auto-cancelled; the board decides, the loop executes | Accepted |
-| [0010](0010-director-consumes-the-required-handoff.md) | An accepted card's required handoff is a director triage decision: create/seed/link the downstream cards or record that none is needed | Accepted |
+| [0010](0010-director-consumes-the-required-handoff.md) | An accepted card's required handoff is a director triage decision: create/seed/link the downstream cards or record that none is needed | Accepted — scope-expansion clause superseded by ADR 0038 |
 | [0011](0011-card-acceptance-is-one-word.md) | A card carries one acceptance word (`off` · `auto` · `human`); projects carry no default; `human` may close after the review finishes | Proposed |
 | [0012](0012-role-kind-order-comes-from-the-install.md) | The install-time `--target` order is the role kind preference; a kind the order omits is appended, never excluded | Accepted |
 | [0013](0013-the-role-catalog-is-a-local-taskctl-file.md) | The discovered role set is published as a local `roles.json`; the scan set is the discovered worker roles; the scan-set key is removed | Accepted |
@@ -56,6 +56,7 @@ what a change must comply with.
 | [0035](0035-board-side-session-reaper.md) | The board reaps its own dead session rows: one shared liveness predicate (pid + start token), a 15 s reaper with a 30 s grace closing `failed` through `closeSession` | Proposed |
 | [0036](0036-the-director-delegates-a-bounded-lens.md) | A replan/checkpoint director turn may spawn at most three one-shot lens subagents (goal coverage, operational failure, falsification); the parent verifies, dispositions, writes and records the counts, and a kind without subagents runs each lens in-turn | Proposed |
 | [0037](0037-the-director-may-append-a-criterion.md) | The director may append 1..3 evolution criteria per update within the 128 ceiling; the goal, the evaluation commands, the safety cap and every other agent stay human-only; the append is append-only and audited | Proposed |
+| [0038](0038-the-director-decides-by-default.md) | The director decides every open matter; the human takes only an unsure business-strategy, technical-architecture or implementation-approach matter, plus destructive operations and release/deploy | Proposed |
 
 ## Writing one
 

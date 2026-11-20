@@ -13,8 +13,9 @@ human-authored comment resumes an `awaiting` card.
    question so "yes" accepts the recommendation; list alternatives for a different answer.
 4. **Facts are the asker's job.** Look up the code, docs, board or a probe; when the lookup is
    itself work, start a fact-gathering task or worker. The tools establish the facts; the
-   human answers the judgment. A running lookup is an open prerequisite: it blocks only the
-   questions downstream of it; ask the rest of the frontier now.
+   human answers the judgment. An unsure matter is first a fact question: look it up, and
+   escalate only when two answers stay defensible. A running lookup is an open prerequisite:
+   it blocks only the questions downstream of it; ask the rest of the frontier now.
 5. **Reshape and repeat.** Answers close branches and unblock the next frontier. Recompute
    it and ask the next round. The round closes only when the frontier is empty.
 6. **Act once the frontier closes.** Build, add dependencies, freeze a direction or write files

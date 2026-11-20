@@ -30,9 +30,9 @@ Every line ends in exactly one disposition:
 - **covered** — an existing card or an increment child answers it;
 - **created** — the next increment creates one card for it;
 - **declined** — it needs no card, and the decision comment says why;
-- **escalated** — it changes the goal, rewords a frozen criterion, raises the safety cap or
-  changes the design, which is the person's (E2); follow `escalation.md` and record the
-  escalation in the comment.
+- **escalated** — it changes the goal, rewords a frozen criterion or raises the safety cap,
+  which is the person's (E2); follow `escalation.md` and record the escalation in the comment.
+  A design or implementation change inside the goal is the director's.
 
 The ledger has two sources: every `partial` / `not_met` criterion line of the last review and
 every item in `meta.round_digest.must_fix`. Must-fix lives **one round only** — the next review

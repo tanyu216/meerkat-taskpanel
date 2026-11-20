@@ -4,8 +4,8 @@ Restructure code that already works. The design freedom is in the shape, never i
 a caller must be unable to tell the refactor happened.
 
 Board operations are the `meerkat` board skill's contract; decisions follow the loop's
-`decision-policy.md`. **Linus recommends, the director decides; E1–E5 belongs to the
-human.**
+the director's `core.md`. **Linus recommends, the director decides; an unsure
+business-strategy, architecture or implementation-approach matter goes to the human.**
 
 ## Steps at a glance
 

@@ -52,8 +52,9 @@ export const STATUS = Object.freeze({
  * Why a card needed a human (M1 · design §2.1). An **enumeration, never free
  * text** — `E1..E5` is the whole vocabulary:
  *
- *   E1 scope change · E2 acceptance-baseline change · E3 design/aesthetic
- *   direction · E4 security/data safety · E5 architecture direction.
+ *   E1 business strategy / scope · E2 acceptance-baseline change · E3 design/aesthetic
+ *   direction · E4 security/data safety · E5 technical architecture and the implementation
+ *   approach.
  *
  * Entering `awaiting` must carry one of these (`awaiting_reason` on the task);
  * the *payload* the human reads is still the triggering human comment — these

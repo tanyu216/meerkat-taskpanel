@@ -708,7 +708,7 @@ export const COMMANDS = [
       // vocabulary; the service enforces the same rule with a domain error.
       if (ctx.args.to === "awaiting" && typeof ctx.flags.awaitingReason !== "string") {
         throw usageError("issue move: `awaiting` needs --awaiting-reason <E1..E5>", {
-          fix: "E1 scope · E2 acceptance baseline · E3 design direction · E4 security · E5 architecture",
+          fix: "E1 business strategy · E2 acceptance baseline · E3 design direction · E4 security · E5 architecture and implementation approach",
         });
       }
       const payload = await ctx.client.post(`/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}/move`, projectBody(TASK_OPS.move, {

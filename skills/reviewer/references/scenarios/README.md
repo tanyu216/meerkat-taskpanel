@@ -53,7 +53,8 @@ protocol, or that would make a correct delivery fail, is itself a finding.
 
 1. **The protocol and the verdict rule are inviolable.** A project scenario adds checks; it
    never weakens independence, verification at the delivered sha, falsifiable evidence, the red
-   gate, the security table, snapshot coverage or the one-verdict rule. Only the human decision ladder can waive a gate (E4 and its siblings); a scenario cannot.
+   gate, the security table, snapshot coverage or the one-verdict rule. Only the decision ladder
+   (worker → director → human) can waive a gate (E4 and its siblings); a scenario cannot.
 2. **Project convention vs a built-in scenario.** On how *this project* works — names, layout,
    commands, contracts — the project scenario wins, and the verdict names its source. On truth,
    evidence and safety, the stricter rule wins.

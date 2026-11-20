@@ -15,7 +15,8 @@ Adopt the project's canonical shape when it has one: its graph document names th
 epic, the stages and the edges, and an existing instance is the pattern to reuse.
 Otherwise split the description into one or more **deliverables** — each one thing
 a role can land alone and leave the tree coherent. A scope of work the description
-leaves outside itself is E1: escalate it, and file what the description names.
+leaves outside itself is business strategy (E1): file what the description names, and escalate
+the extra scope only when the director is unsure whether it belongs.
 
 Each card carries:
 

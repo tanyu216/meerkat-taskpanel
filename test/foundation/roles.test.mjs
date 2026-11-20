@@ -77,12 +77,11 @@ function writeRole(f, kind, id, overrides = {}) {
   return dir;
 }
 
-/** A director skill with a decision policy. */
-function writeDirector(f, kind, text = "# Decision policy\nsubagent → director → human\n") {
+/** A director skill. The runner discovers it by its `SKILL.md` entry point. */
+function writeDirector(f, kind) {
   const dir = join(f.home, f.kinds[kind], "skills", "meerkat-director");
   mkdirSync(join(dir, "references"), { recursive: true });
   writeFileSync(join(dir, "SKILL.md"), "# director\n", "utf8");
-  writeFileSync(join(dir, "references", "decision-policy.md"), text, "utf8");
   return dir;
 }
 
@@ -410,17 +409,15 @@ describe("roles — selection and routing", () => {
   });
 });
 
-describe("decision policy", () => {
-  it("loads the policy from the primary kind's director skill", () => {
+describe("director discovery", () => {
+  it("discovers the director skill from the primary kind", () => {
     const f = fixture();
     try {
-      writeDirector(f, "claude", "# policy\n");
+      const dir = writeDirector(f, "claude");
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
-      assert.equal(result.decisionPolicy.source, "director");
-      assert.equal(result.decisionPolicy.kind, "claude");
-      assert.match(result.decisionPolicy.path, /meerkat-director\/references\/decision-policy\.md$/);
-      assert.match(result.decisionPolicy.skillDir, /skills\/meerkat-director$/);
-      assert.match(result.decisionPolicy.text, /policy/);
+      assert.equal(result.director.kind, "claude");
+      assert.equal(result.director.skillDir, dir);
+      assert.equal(result.director.exists, true);
     } finally {
       f.cleanup();
     }
@@ -429,12 +426,11 @@ describe("decision policy", () => {
   it("finds the director on a non-primary kind", () => {
     const f = fixture();
     try {
-      const dir = writeDirector(f, "codex", "# installed elsewhere\n");
+      const dir = writeDirector(f, "codex");
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
-      assert.equal(result.decisionPolicy.source, "director");
-      assert.equal(result.decisionPolicy.kind, "codex");
-      assert.equal(result.decisionPolicy.skillDir, dir);
-      assert.match(result.decisionPolicy.text, /installed elsewhere/);
+      assert.equal(result.director.kind, "codex");
+      assert.equal(result.director.skillDir, dir);
+      assert.equal(result.director.exists, true);
     } finally {
       f.cleanup();
     }
@@ -443,20 +439,20 @@ describe("decision policy", () => {
   it("prefers the primary kind when several kinds carry the director", () => {
     const f = fixture();
     try {
-      writeDirector(f, "claude", "# primary\n");
-      writeDirector(f, "codex", "# other\n");
+      const claudeDir = writeDirector(f, "claude");
+      writeDirector(f, "codex");
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
-      assert.equal(result.decisionPolicy.kind, "claude");
-      assert.match(result.decisionPolicy.text, /primary/);
+      assert.equal(result.director.kind, "claude");
+      assert.equal(result.director.skillDir, claudeDir);
     } finally {
       f.cleanup();
     }
   });
 
-  it("a role skill or explicit directory cannot override the policy", () => {
+  it("keeps director discovery independent of a role skill or explicit directory", () => {
     const f = fixture();
     try {
-      writeDirector(f, "claude", "# the director's policy\n");
+      const dir = writeDirector(f, "claude");
       const explicit = join(f.base, "team", "jobs");
       mkdirSync(explicit, { recursive: true });
       writeFileSync(join(explicit, "SKILL.md"), "# custom\n", "utf8");
@@ -465,31 +461,31 @@ describe("decision policy", () => {
         JSON.stringify({ schema: "meerkat-role", id: "custom", agent: "Custom", shapes: ["x"] }),
         "utf8",
       );
-      writeFileSync(join(f.base, "team", "decision-policy.md"), "# team policy\n", "utf8");
       const result = loadRoles({ home: f.home, primaryKind: "claude", explicitDir: join(f.base, "team") });
-      assert.match(result.decisionPolicy.text, /the director's policy/);
+      assert.equal(result.director.skillDir, dir);
+      assert.equal(result.director.exists, true);
     } finally {
       f.cleanup();
     }
   });
 
-  it("reports no policy rather than failing when the director skill is absent", () => {
+  it("reports an absent director rather than failing when the skill is missing", () => {
     const f = fixture();
     try {
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
-      assert.equal(result.decisionPolicy.source, null);
-      assert.equal(result.decisionPolicy.path, null);
-      assert.equal(result.decisionPolicy.kind, "claude", "the primary kind is the fallback kind");
+      assert.equal(result.director.exists, false);
+      assert.equal(result.director.kind, "claude", "the primary kind is the fallback kind");
+      assert.match(result.director.skillDir, /skills\/meerkat-director$/);
     } finally {
       f.cleanup();
     }
   });
 
-  it("reports no policy when there is no home to scan", () => {
+  it("reports an absent director when there is no home to scan", () => {
     const result = loadRoles({ primaryKind: "pi" });
-    assert.equal(result.decisionPolicy.source, null);
-    assert.equal(result.decisionPolicy.skillDir, null);
-    assert.equal(result.decisionPolicy.kind, "pi");
+    assert.equal(result.director.exists, false);
+    assert.equal(result.director.skillDir, null);
+    assert.equal(result.director.kind, "pi");
   });
 });
 
@@ -566,7 +562,7 @@ describe("skill fingerprint", () => {
       const first = skillFingerprint(dir);
       assert.equal(typeof first, "string");
       assert.equal(skillFingerprint(dir), first, "the fingerprint is stable");
-      writeFileSync(join(dir, "references", "decision-policy.md"), "# changed\n", "utf8");
+      writeFileSync(join(dir, "references", "core.md"), "# changed\n", "utf8");
       assert.notEqual(skillFingerprint(dir), first, "a changed file changes the fingerprint");
       assert.equal(skillFingerprint(null), null);
       assert.equal(skillFingerprint(join(f.home, "missing")), null);

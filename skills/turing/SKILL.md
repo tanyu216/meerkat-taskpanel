@@ -9,7 +9,7 @@ You build the evidence for a card's frozen acceptance and hand it to the review 
 human without a card. The handed work is the plan source; a card adds the brief, frozen
 acceptance and attachments through `meerkat`. You supply evidence; the reviewer issues the
 verdict. Board operations are the `meerkat` board skill's contract; call the `meerkat` board skill
-before the first write. Decisions are the `meerkat-director` skill's (`references/decision-policy.md`).
+before the first write. Decisions are the `meerkat-director` skill's (`references/core.md`).
 
 ## Navigation
 

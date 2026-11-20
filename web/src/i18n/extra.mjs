@@ -264,11 +264,11 @@ export const EXTRA = {
     // the five `waiting.reason.E*` categories stay — the card still wears them.
     "status.awaiting": "Awaiting you",
     "waiting.aria.badge": "Awaiting your reply",
-    "waiting.reason.E1": "Change of scope",
+    "waiting.reason.E1": "Business strategy",
     "waiting.reason.E2": "Change of the acceptance baseline",
     "waiting.reason.E3": "Design / aesthetic direction",
     "waiting.reason.E4": "Security / data safety",
-    "waiting.reason.E5": "Architecture direction",
+    "waiting.reason.E5": "Architecture / implementation approach",
     // TP-0019 — the queue states the human's **act**, not only the card's
     // state, and gives the ask a second line. The chip's copy is the action;
     // the opener repeats it as its visible label and names it in the accessible
@@ -436,11 +436,11 @@ export const EXTRA = {
     "drawer.reopenCancel": "取消",
     "status.awaiting": "等你回复",
     "waiting.aria.badge": "等待你的回复",
-    "waiting.reason.E1": "范围变更",
+    "waiting.reason.E1": "业务策略",
     "waiting.reason.E2": "验收基线变更",
     "waiting.reason.E3": "设计 / 美学方向",
     "waiting.reason.E4": "安全 / 数据安全",
-    "waiting.reason.E5": "架构方向",
+    "waiting.reason.E5": "架构 / 实现方案",
     // TP-0019 — 行动与问题：标签写「你该做什么」，第二行写「在问什么」。
     "waiting.action.question": "回答",
     "waiting.action.blocked": "解除阻塞",

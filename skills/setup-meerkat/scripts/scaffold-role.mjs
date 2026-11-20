@@ -153,7 +153,7 @@ function renderSkill(role) {
     `You are **${role.agent}**. ${role.summary}`,
     ``,
     `Board operations are the \`meerkat\` skill's contract. Decisions are the`,
-    `\`meerkat-director\`'s \`references/decision-policy.md\`; when a choice is not yours, write`,
+    `\`meerkat-director\`'s \`references/core.md\`; when a choice is not yours, write`,
     `an agent \`question\` comment and hold with \`issue wait\`. Never record a human decision`,
     `as your own.`,
     ``,

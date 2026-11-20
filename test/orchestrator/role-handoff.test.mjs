@@ -224,9 +224,11 @@ describe("handoffs without a role stay byte-identical", () => {
     // Re-pinned for the pre-delivery lane merge: the worker merges the
     // integration branch into its lane before delivering, so landing on an
     // approved, stale tree stops conflicting.
+    // Re-pinned when the default decider moved to the director: the worker is
+    // told the director decides and only an unsure reserved matter escalates.
     assert.equal(
       hash(buildHandoff(WORKER_INPUT)),
-      "76cf722cc1cec194d688196b01376d210e9d365e7c4305d0ef0ec86117ed5a86",
+      "f8af88e92e1f32944940c25cf90c6775349fff7e973eadc08cb0b1f86c18a372",
     );
   });
 
@@ -257,7 +259,7 @@ describe("worker handoff with a role", () => {
     role: JOBS,
     roleWorkflowPath: JOBS.workflow,
     selfCheckPath: JOBS.selfCheck,
-    decisionPolicyPath: "/roles/decision-policy.md",
+    directorSkillPath: "/roles/meerkat-director/SKILL.md",
   });
 
   it("does not carry the role's catalog fields into the prompt", () => {
@@ -293,7 +295,7 @@ describe("worker handoff with a role", () => {
     assert.match(text, /hold for the answer/);
     assert.match(text, /re-claim if the card is `todo`/);
     assert.match(text, /Route it to the director/);
-    assert.match(text, /\/roles\/decision-policy\.md/);
+    assert.match(text, /\/roles\/meerkat-director\/SKILL\.md/);
   });
 
   it("asks the whole frontier in one question comment", () => {
@@ -323,7 +325,7 @@ describe("reviewer handoff with a role", () => {
     roleWorkflowPath: REVIEWER.workflow,
     reviewerHandoff: REVIEWER.reviewerHandoff,
     reviewerHandoffPath: "/roles/reviewer/reviewer-handoff.md",
-    decisionPolicyPath: "/roles/decision-policy.md",
+    directorSkillPath: "/roles/meerkat-director/SKILL.md",
   });
 
   it("inlines the reviewer protocol before the Step 0 check", () => {
@@ -355,10 +357,10 @@ describe("reviewer handoff with a role", () => {
     assert.doesNotMatch(text, /agent question comment/);
   });
 
-  it("carries the role skill and decision policy", () => {
+  it("carries the role skill and the director skill", () => {
     assert.match(text, /## Role skill/);
     assert.match(text, /\/roles\/reviewer\/SKILL\.md/);
-    assert.match(text, /\/roles\/decision-policy\.md/);
+    assert.match(text, /\/roles\/meerkat-director\/SKILL\.md/);
   });
 
   it("does not carry the role's catalog fields into the prompt", () => {
@@ -378,7 +380,7 @@ describe("wakeHandoff selects the card's role", () => {
       ["reviewer", REVIEWER],
     ]),
     defaultReviewer: REVIEWER,
-    decisionPolicy: { path: "/roles/decision-policy.md" },
+    director: { kind: "claude", skillDir: "/roles/meerkat-director", exists: true },
     routing: { source: "skills", text: "| Work shape | Accountable role |\n|---|---|\n| brief | Jobs |" },
     warnings: ["a role warning"],
   };
@@ -578,7 +580,7 @@ describe("wakeHandoff selects the card's role", () => {
     assert.doesNotMatch(result.handoff, /## Team role/);
     assert.doesNotMatch(result.handoff, /## Role skill/);
     assert.doesNotMatch(result.handoff, /## Role self-check/);
-    assert.doesNotMatch(result.handoff, /Decision policy:/);
+    assert.doesNotMatch(result.handoff, /Director skill:/);
     assert.doesNotMatch(result.handoff, /taskctl export/);
   });
 
@@ -607,9 +609,9 @@ describe("wakeHandoff selects the card's role", () => {
     assert.doesNotMatch(result.handoff, /## Role skill/);
   });
 
-  it("names the director skill's rounds.md when no policy path is installed", () => {
+  it("names the director skill's rounds.md when no director skill is installed", () => {
     const result = wakeHandoff(
-      { ...opts, roles: { ...roleSet, decisionPolicy: { path: null } } },
+      { ...opts, roles: { ...roleSet, director: { kind: "claude", skillDir: null, exists: false } } },
       {},
       { identifier: "T-1", agent: "Jobs" },
       { identifier: "T-1", title: "Wire it", project: "P1" },
@@ -664,7 +666,7 @@ describe("wakeHandoff selects the card's role", () => {
 
   it("keeps the no-role path when the role set is empty", () => {
     const result = wakeHandoff(
-      { ...opts, roles: { roles: [], defaultReviewer: null, decisionPolicy: { path: null }, warnings: [] } },
+      { ...opts, roles: { roles: [], defaultReviewer: null, director: { kind: "claude", skillDir: null, exists: false }, warnings: [] } },
       {},
       { identifier: "T-1", agent: "alice" },
       { identifier: "T-1", title: "x", project: "P1" },
@@ -698,7 +700,7 @@ describe("wakeHandoff dispatches on the kind that carries the role", () => {
   const roleSet = {
     roles: [DUAL_JOBS, CODEX_TURING],
     defaultReviewer: null,
-    decisionPolicy: { path: null },
+    director: { kind: "claude", skillDir: null, exists: false },
     routing: { source: "skills", text: "" },
     warnings: [],
   };
@@ -751,7 +753,7 @@ describe("wakeHandoff dispatches on the kind that carries the role", () => {
 
   it("keeps the supervisor's kind when there is no role at all", () => {
     const result = wakeHandoff(
-      { ...opts, roles: { roles: [], defaultReviewer: null, decisionPolicy: { path: null }, warnings: [] } },
+      { ...opts, roles: { roles: [], defaultReviewer: null, director: { kind: "claude", skillDir: null, exists: false }, warnings: [] } },
       {},
       { identifier: "T-1", agent: "alice" },
       { identifier: "T-1", title: "x", project: "P1" },

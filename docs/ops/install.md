@@ -6,7 +6,7 @@ place:
 
 - **`meerkat`** (`skills/meerkat/`) — the board. Installed for every selected agent kind.
 - **`meerkat-director`** (`skills/meerkat-director/`) — the decision hub and the
-  supervisor's operator skill: assignment, worker questions and E1–E5 escalation. Installed
+  supervisor's operator skill: assignment, worker questions and reserved-matter escalation. Installed
   on the **primary kind** (the explicit `--supervisor=enable` kind when one is named, else
   the first `claude|codex|pi` in `--target` order; `all` → claude). The supervisor finds
   the skill wherever it is installed at runtime; no config records its path.

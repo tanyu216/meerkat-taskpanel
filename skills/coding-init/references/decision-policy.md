@@ -6,27 +6,27 @@ map is applied.
 
 ## The interview
 
-Report the E1–E5 defaults and any entries the project already carries as facts. Ask one gate:
-"Does this project change any of the director's five decision areas?" Recommended: no — keep
-the defaults and write nothing. Only a yes opens the per-item questions, and only for the
-items the user names.
+Report the E1–E5 defaults and any entries the project already carries as facts. The default is
+that the **director decides**, and the human takes an **unsure** business-strategy,
+technical-architecture or technical-implementation-approach matter; destructive/irreversible
+operations and release/deploy stay human actions. Ask one gate: "Does this project change any
+of the director's five decision areas?" Recommended: no — keep the defaults and write nothing.
+Only a yes opens the per-item questions, and only for the items the user names.
 
 | Item | Default subject | Plain-language question |
 |---|---|---|
-| `E1` | scope | What this project lets a card cover, and who changes that scope. |
+| `E1` | business strategy / scope | What this project lets a card cover, and who changes that scope. |
 | `E2` | the acceptance baseline | What counts as done and who may change it. |
 | `E3` | design / aesthetic direction | The visual and interaction direction, and who changes it. |
 | `E4` | security / data safety | The security posture and data handling, and who changes it. |
-| `E5` | architecture direction | The structural direction, and who changes it. |
+| `E5` | technical architecture and the implementation approach | The structural direction and the route to build a deliverable, and who changes them. |
 
 For each named item offer four options with their consequences: **Keep the default
-(recommended)** — same behaviour, no entry written; **Change the subject** — the project's
-own wording, same decider; **Make it director-decided** — the director answers this kind of
-decision without stopping for the human; **Make it human** — every such decision stops for a
-person. Then ask whether the project has a reserved matter of its own that should join the
-human's list, and whether any of the default reserved matters (public contracts, dependencies,
-destructive operations, release, cross-team change, budget/time, team changes, conflicting
-requirements, missing information) should move.
+(recommended)** — the director decides, with the human backstop when it is unsure, and no entry
+is written; **Change the subject** — the project's own wording; **Make it always human** —
+`decider: human`, every such decision stops for a person; **Make it always director** —
+`decider: director`, the director decides even when it is unsure. Then ask whether the project
+has a reserved matter of its own that should join the human's list.
 
 A project may change what an E-code means and may name `human` or `director` as the decider
 for an item. It may not add a code, remove the ladder (`worker → director → human`), change
@@ -38,18 +38,19 @@ Write **only the items the user changed** — never the full default table, and 
 wholesale copy. Each changed item is one line/entry:
 
 ```text
-E1 — scope: <the project's subject>; decider: human
-E4 — security / data safety: <the project's subject>; decider: director
+E1 — business strategy: <the project's subject>; decider: human
+E3 — design / aesthetic direction: <the project's subject>; decider: director
 <project matter> — <what it means>; decider: human|director
 ```
 
-Items not written keep their default. A `decider: director` entry takes the matter out of
-the human's list; `worker` is never a decider.
+Items not written keep their default. A `decider: human` entry makes the item always human; a
+`decider: director` entry makes it the director's even when unsure; `worker` is never a
+decider.
 
 If `docs/agents/decision-policy.md` already exists, merge rather than replace. Equivalent
 content is `unchanged`; different content is shown to the user, backed up as
 `<file>.bak-<timestamp>`, and merged only with consent. Never copy the installed
-`references/decision-policy.md` into the project; this file is the project's refinement, not
+`references/core.md` into the project; this file is the project's refinement, not
 a second copy of the policy.
 
 ## What not to do

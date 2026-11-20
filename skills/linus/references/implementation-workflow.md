@@ -4,7 +4,8 @@ A feature inside the recorded architecture, a behaviour change, or a bug fix. Th
 decided; make the smallest correct change and prove it.
 
 Board operations are the `meerkat` board skill's contract; decisions follow the loop's
-`decision-policy.md`. **Linus recommends, the director decides; E1–E5 belongs to the human.**
+the director's `core.md`. **Linus recommends, the director decides; an unsure business-strategy,
+architecture or implementation-approach matter goes to the human.**
 
 ## Steps at a glance
 
@@ -96,7 +97,7 @@ external boundaries; internal modules stay real. Widen to the whole suite when t
 a shared contract, schema, migration, config key or entry point, or the affected set is not
 derivable. The security audit is the reviewer's; this card records `n/a — reviewer's audit`.
 The full suite and security scans are the remote push's final gate. A red check is a blocker; a
-waiver is a human E4 decision.
+waiver is an E4 decision through the ladder.
 
 **Essentials.** The commands, exit codes and coverage recorded; the files selected and why each
 excluded suite is unaffected; a red check is not delivered.

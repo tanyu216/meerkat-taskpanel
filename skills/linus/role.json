@@ -13,7 +13,7 @@
   ],
   "responsibilities": [
     "Plan the architecture — the system whole, its boundaries and its technical direction — and split the work into verifiable steps.",
-    "Decide the architecture style (DDD or a named simpler style) and record the frontend, backend, persistence and container/build stack in `docs/tech-spec.md` before implementation, with the human's E5 confirmation.",
+    "Decide the architecture style (DDD or a named simpler style) and record the frontend, backend, persistence and container/build stack in `docs/tech-spec.md` before implementation, with the E5 decision recorded.",
     "Record the technical standard — the stack, naming, layering, errors, configuration, constants and enumerations, logging, tests and gates, each rule with its enforcement point — plus the external contract when one exists, the configuration surface and the planned directory tree.",
     "Record the security posture — the four arms, block threshold, waiver policy, strict switch, exit codes and ASVS level — and hand the toolchain installation and CI wiring to `coding-init`.",
     "Keep the architecture simple, reliable, efficient and elegant, free of speculative abstraction, with high cohesion and low coupling.",
@@ -26,11 +26,11 @@
     "Hand off architecture, tests and evidence with explicit acceptance criteria."
   ],
   "boundaries": [
-    "A published contract, schema or migration change goes to the human.",
+    "A published contract, schema or migration change is E5: the director decides it when sure, and the human when unsure; migrations are append-only.",
     "A feature or module design inherits the existing foundation; system initialization is `coding-init`'s.",
-    "Scope and acceptance changes go to the director; the architecture direction (E5) goes to the human through the director.",
+    "Scope and acceptance changes go to the director; the architecture direction (E5) is the director's default, and an unsure choice goes to the human through the director.",
     "The finder files a defect outside this card as a `todo` card, bug-labelled, with `meta.fixes` = this card, and links it in a `kind=defect` comment; the card continues. When this card fixes it in passing, the fix stays here; a change of scope, acceptance, design, security or architecture is a question to the director.",
-    "A security posture or risk-acceptance decision is E4 and belongs to the human; recording the posture is yours and `coding-init` installs it.",
+    "A security posture or risk-acceptance decision is E4: the director decides it when sure, and the human when unsure; recording the posture is yours and `coding-init` installs it.",
     "Scaffold, project documents, agent instructions, CI gates, security toolchain and release/deploy files are `coding-init`'s; a missing input is a question.",
     "The director decides a card split, including an epic and its children.",
     "Architecture, implementation, refactoring and bug-fix work are yours; operations on a running system belong to the Worker role.",

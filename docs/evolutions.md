@@ -380,8 +380,8 @@ audited by the activity rows and named in the `decision` comment. It decides ite
 evidence — review verdicts, criterion coverage, plan diffs and, when present, a metric trend —
 and escalates a goal change, a rewording, the cap or its own inability to plan.
 
-**Project E2 carve-out.** The project's `docs/agents/decision-policy.md` assigns general E2 to
-the director. An evolution's goal, evaluation commands and safety cap are the person's and are
+**Project E2 carve-out.** The project's `docs/agents/decision-policy.md` leaves general E2 to
+the director's default. An evolution's goal, evaluation commands and safety cap are the person's and are
 human-only, and the initial criteria are frozen by the person's freeze; the director's one
 criterion authority is the bounded append (ADR 0037). Any other agent may propose, never
 amend.

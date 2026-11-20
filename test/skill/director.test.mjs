@@ -36,7 +36,7 @@ describe("director skill: docs only", () => {
   it("carries only its decision charter and policy, and no execution body", () => {
     assert.ok(existsSync(join(DIRECTOR_SKILL, "SKILL.md")), "the skill must keep its charter");
     for (const name of [
-      "decision-policy.md",
+      "core.md",
       "intake.md",
       "question.md",
       "route.md",
@@ -119,7 +119,7 @@ describe("director skill: SKILL.md", () => {
   it("names the ladder, the board contract and the single decision-authority source", () => {
     assert.match(text, /worker\s+→\s+director\s+→\s+human/);
     assert.match(text, /single decision-authority source/);
-    assert.match(text, /references\/decision-policy\.md/);
+    assert.match(text, /references\/core\.md/);
     assert.match(
       text,
       /Call the `meerkat` board skill/,
@@ -133,7 +133,7 @@ describe("director skill: SKILL.md", () => {
     assert.match(opening, /permanent fix/i);
     assert.match(opening, /six design principles/i);
     assert.match(opening, /implementation speed and\s+workload/i);
-    assert.match(opening, /references\/decision-policy\.md/);
+    assert.match(opening, /references\/core\.md/);
   });
 });
 
@@ -146,14 +146,17 @@ describe("director skill: references", () => {
       readdirSync(refsDir)
         .filter((name) => name.endsWith(".md"))
         .sort(),
-      ["decision-policy.md", "escalation.md", "intake.md", "question.md", "replan.md", "rounds.md", "route.md", "triage.md"],
+      ["core.md", "escalation.md", "intake.md", "question.md", "replan.md", "rounds.md", "route.md", "triage.md"],
     );
   });
 
   it("keeps the ladder, the director's authority and the recording in the shared core", () => {
-    const core = ref("decision-policy.md");
+    const core = ref("core.md");
     assert.match(core, /worker  →  director  →  human/);
     assert.match(core, /The director decides/);
+    assert.match(core, /## The default/);
+    assert.match(core, /director decides every open matter/i);
+    assert.match(core, /reserves the human only for an unsure/i);
     assert.match(core, /The reviewer/);
     assert.match(core, /## Recording/);
     assert.match(core, /awaiting/);
@@ -162,7 +165,7 @@ describe("director skill: references", () => {
   });
 
   it("puts the criterion between the ladder and the director's authority", () => {
-    const core = ref("decision-policy.md");
+    const core = ref("core.md");
     const ladder = core.indexOf("## The ladder");
     const criterion = core.indexOf("## The criterion");
     const decides = core.indexOf("## The director decides");
@@ -191,7 +194,12 @@ describe("director skill: references", () => {
   it("puts the worker boundary and the question rule in question.md", () => {
     const question = ref("question.md");
     assert.match(question, /worker/i);
-    assert.match(question, /escalates only the items the decision map[\s\S]*leaves to the human/i);
+    assert.match(question, /default is\s+the director's/i, "the director decides by default");
+    assert.match(
+      question,
+      /unsure of in business\s+strategy, technical architecture or the technical implementation approach/i,
+      "only the unsure reserved categories escalate",
+    );
     assert.match(question, /one round is one question per card/i);
     assert.equal(
       (question.match(/one round is one question per card/gi) ?? []).length,
@@ -277,7 +285,9 @@ describe("director skill: references", () => {
     const triage = ref("triage.md");
     assert.match(triage, /handoff_consumed_round/, "the triage marker has one home");
     assert.match(triage, /handoff_declined_round/);
-    assert.match(triage, /create it only if the map gives E1 to the[\s\S]*director/i);
+    assert.match(triage, /business\s+strategy \(E1\)/i, "a scope expansion is business strategy");
+    assert.match(triage, /create it when the director is sure/i);
+    assert.match(triage, /when it is unsure[\s\S]{0,80}escalat/i);
   });
 
   it("closes out every open item before recording the round marker", () => {
@@ -314,6 +324,15 @@ describe("director skill: references", () => {
     const policy = ref("escalation.md");
     assert.match(policy, /E1/);
     assert.match(policy, /awaiting/);
+    assert.match(policy, /director decides every open matter/i, "the director is the default");
+    assert.match(policy, /business strategy/i);
+    assert.match(policy, /technical architecture/i);
+    assert.match(policy, /implementation approach/i);
+    assert.match(policy, /two or more answers stay defensible/i, "the unsure test is stated");
+    assert.match(policy, /destructive or irreversible operation/i, "a reserved action is named");
+    assert.match(policy, /release\/deploy/i, "release/deploy is a reserved action");
+    assert.match(policy, /default decider is `director`/i);
+    assert.match(policy, /E3[\s\S]{0,120}director/i, "E3 has no default human backstop");
     assert.match(policy, /docs\/agents\/decision-policy\.md/, "the project policy file is named");
     assert.doesNotMatch(
       policy,
@@ -378,7 +397,7 @@ describe("director skill: references", () => {
   it("keeps each file within its line ceiling", () => {
     const lines = (name) => readFileSync(join(refsDir, name), "utf8").split("\n").length;
     for (const name of [
-      "decision-policy.md",
+      "core.md",
       "intake.md",
       "question.md",
       "route.md",

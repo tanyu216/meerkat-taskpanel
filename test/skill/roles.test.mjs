@@ -806,7 +806,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       const workflow = read(role);
       assert.match(workflow, /Decide before you build/);
       assert.match(workflow, /frontier/i);
-      assert.match(workflow, /decision-policy\.md/);
+      assert.match(workflow, /core\.md/);
     }
   });
 
@@ -1482,7 +1482,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.match(index, /no manifest, registry or configuration key/i);
     assert.match(index, /Applies to:/);
     assert.match(index, /never weakens independence/i);
-    assert.match(index, /Only the human decision ladder can waive a gate/i);
+    assert.match(index, /Only the decision ladder\s*\(worker → director → human\) can waive a gate/i);
     assert.match(index, /A delivery cannot loosen its own review/i);
     assert.match(index, /git show <sha>\^:<path>/);
     assert.match(index, /coding-init/, "the project scenario writer is coding-init");
@@ -1525,7 +1525,8 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.match(universal, /open check/i);
     assert.match(universal, /missing acceptance item\s+is a `REJECT`/i);
     assert.match(universal, /subjective preference/i);
-    assert.match(universal, /Risk acceptance belongs to the human/i);
+    assert.match(universal, /Risk acceptance goes through the decision ladder/i);
+    assert.match(universal, /director accepts a sure risk/i);
     assert.match(universal, /falsifiable/i);
 
     // Development keeps the code-specific checks; the project scenario keeps the

@@ -183,6 +183,8 @@ describe("director triage: the same convention", () => {
   });
 
   it("keeps the E1 check for a scope-expanding child", () => {
-    assert.match(TRIAGE, /create it only if the map gives E1 to the[\s\S]*director/i);
+    assert.match(TRIAGE, /business\s+strategy \(E1\)/i);
+    assert.match(TRIAGE, /create it when the director is sure/i);
+    assert.match(TRIAGE, /when it is unsure[\s\S]{0,80}escalat/i);
   });
 });
