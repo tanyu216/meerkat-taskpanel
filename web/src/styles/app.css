@@ -540,34 +540,6 @@ svg[data-token-icon][hidden] { display: none; }
   border-color: var(--brand-border-strong);
   border-style: dashed;
 }
-.td-evo-lead {
-  margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--brand-text-3);
-}
-.td-evo-criteria {
-  display: grid;
-  gap: 6px;
-  margin-top: 6px;
-}
-.td-evo-form-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 6px;
-}
-.td-evo-rounds {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.td-evo-freeze {
-  margin: 12px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--color-warning);
-}
 /* A container's Assignee row leaves whole. The value box is a flex box, so the
    UA sheet's `[hidden] { display: none }` cannot win against `.td-prop-value`;
    the row's own rule states it (TP-0234, B09). */

@@ -321,7 +321,16 @@ export function fixtureApi() {
       assignee: AGENT.claude,
       kind: "evolution",
       delivery_round: 2,
-      acceptance: ["Board first paint under 1s", "List keeps server pagination", "No filter drops the queue"],
+      // TP-0368 — the baseline is the coverage authority and may be appended to:
+      // the 4th entry is **not** a frozen criterion (it is absent from
+      // `evolution.criteria`), so the Acceptance tab lists it as an ordinary row
+      // while the ledger and the card's total stay at the three criteria.
+      acceptance: [
+        "Board first paint under 1s",
+        "List keeps server pagination",
+        "No filter drops the queue",
+        "Report the round's gap with an evidence anchor",
+      ],
       evolution: {
         goal: "The board stays responsive and accurate with 500 cards loaded",
         criteria: ["Board first paint under 1s", "List keeps server pagination", "No filter drops the queue"],
@@ -699,6 +708,9 @@ export function fixtureApi() {
           { text: "Board first paint under 1s", status: "met", note: "measured 420 ms (evidence[1])" },
           { text: "List keeps server pagination", status: "met", note: "evidence[2]" },
           { text: "No filter drops the queue", status: "met", note: "evidence[3]" },
+          // TP-0368 — the appended, non-criterion baseline entry is answered by
+          // the same authority; it renders as an ordinary row (no chip/round).
+          { text: "Report the round's gap with an evidence anchor", status: "met" },
         ],
         evidence: [],
         evidence_truncated: false,
@@ -5056,11 +5068,10 @@ export async function run() {
         submitDisabled: submit?.disabled ?? null,
         examples: document.querySelectorAll("[data-create-task] [data-create-task-example]").length,
         twoCol: document.querySelectorAll("[data-create-task] [data-create-two-col]").length,
-        // TP-0234 — one title seat whose copy follows the kind, and the two
-        // mutually exclusive panels behind the switch.
         titleField: document.querySelectorAll("[data-create-task] [data-create-task-title]").length,
         titleText: document.querySelector("[data-create-task] [data-create-task-title]")?.textContent.trim() ?? null,
-        kindValue: document.querySelector("[data-create-task] [data-create-task-form]")?.getAttribute("data-create-kind") ?? null,
+        // R20 — the kind switch and its structured panel are gone; the dialog
+        // asks for one description and one project.
         kindOptions: document.querySelectorAll("[data-create-task] [data-create-kind-option]").length,
         panels: document.querySelectorAll("[data-create-task] [data-create-panel]").length,
       };
@@ -5073,9 +5084,8 @@ export async function run() {
     composerCheck(composerState.twoCol === 0, "the old two-column routing form is still rendered");
     composerCheck(composerState.titleField === 1, `the composer has ${composerState.titleField} title seats, expected 1`);
     composerCheck(composerState.titleText === "New task", `the dialog title is ${JSON.stringify(composerState.titleText)}, expected "New task"`);
-    composerCheck(composerState.kindValue === "task", `the form opens on kind ${JSON.stringify(composerState.kindValue)}, expected task`);
-    composerCheck(composerState.kindOptions === 2, `found ${composerState.kindOptions} kind rows, expected 2`);
-    composerCheck(composerState.panels === 2, `found ${composerState.panels} create panels, expected 2`);
+    composerCheck(composerState.kindOptions === 0, `found ${composerState.kindOptions} kind rows, expected none since R20`);
+    composerCheck(composerState.panels === 0, `found ${composerState.panels} create panels, expected none since R20`);
 
     // R19 — the examples are a reading ladder, one full-width row each.
     const composerRows = await page.evaluate(() => {
@@ -5147,12 +5157,12 @@ export async function run() {
 
     // --- TP-0234 · the evolution surfaces ------------------------------------
     //
-    // Four faces over one kind: the card's badge and progress line, the Kind
-    // filter, the drawer's brief/progress ledger, and the create panel's frozen
-    // composer. The prototype is the design oracle for the hooks; these legs
-    // read the built app. Numbers are asserted as **relations the wire states**
-    // (round/max, met/total, slice, increment), never as a demo's hard-coded
-    // count.
+    // Three faces over one kind: the card's badge and progress line, the Kind
+    // filter, and the drawer's brief/progress ledger. The prototype is the
+    // design oracle for the hooks; these legs read the built app. Numbers are
+    // asserted as **relations the wire states** (round/max, met/total, slice,
+    // increment), never as a demo's hard-coded count. (R20 withdrew the fourth
+    // face, the create panel's frozen composer.)
     const evoFailures = [];
     const evoCheck = (ok, message) => { if (!ok) evoFailures.push(message); };
 
@@ -5335,11 +5345,6 @@ export async function run() {
       const painted = (el) => !!el && el.getClientRects().length > 0;
       const drawer = document.querySelector("[data-detail-drawer]");
       const section = drawer?.querySelector("[data-detail-evolution]");
-      const rows = [...(drawer?.querySelectorAll("[data-evo-criterion]") ?? [])].map((row) => ({
-        status: row.getAttribute("data-evo-status"),
-        text: row.querySelector(".td-dv-text")?.textContent.trim() ?? "",
-        note: row.querySelector("[data-evo-round-note]")?.textContent.trim() ?? null,
-      }));
       const assigneeLabel = drawer?.querySelector("[data-detail-assignee-row].td-prop-label");
       const assigneeValue = drawer?.querySelector("[data-detail-assignee][data-detail-assignee-row]");
       return {
@@ -5362,7 +5367,9 @@ export async function run() {
           const el = drawer?.querySelector("[data-evo-meter]");
           return el ? { value: el.getAttribute("value"), max: el.getAttribute("max") } : null;
         })(),
-        rows,
+        // TP-0368 — the Details section no longer draws the criteria list; it
+        // lives once, in the Acceptance tab (read below).
+        detailsCriteriaRows: drawer?.querySelectorAll("[data-detail-evolution] [data-evo-criterion]").length ?? 0,
         history: drawer?.querySelectorAll("[data-evo-history]").length ?? 0,
         kindBadge: {
           shown: painted(drawer?.querySelector("[data-detail-kind]")),
@@ -5393,13 +5400,69 @@ export async function run() {
     evoCheck(evoDrawer.slice === "Every 6 rounds" && evoDrawer.increment === "1 card", `checkpoint/increment ${JSON.stringify([evoDrawer.slice, evoDrawer.increment])}`);
     evoCheck(evoDrawer.max === "24 rounds" && evoDrawer.frozen === "Terry · 2026-11-16", `budget ${JSON.stringify([evoDrawer.max, evoDrawer.frozen])}`);
     evoCheck(evoDrawer.meter?.value === "3" && evoDrawer.meter?.max === "3", `the meter is ${JSON.stringify(evoDrawer.meter)}, expected the review's 3/3`);
+    // TP-0368 — the frozen criteria are the evolution's item list and are drawn
+    // once, in the Acceptance tab. The Details section keeps the goal, progress
+    // and budget only.
     evoCheck(
-      JSON.stringify(evoDrawer.rows.map((row) => row.status)) === JSON.stringify(["met", "met", "met"]),
-      `the ledger statuses are ${JSON.stringify(evoDrawer.rows.map((row) => row.status))}, expected the review's answers`,
+      evoDrawer.detailsCriteriaRows === 0,
+      `the Details section still draws ${evoDrawer.detailsCriteriaRows} criterion row(s); the criteria live once, in the Acceptance tab`,
+    );
+
+    await page.click('[data-detail-tab="acceptance"]');
+    await page.waitForTimeout(150);
+    const evoAcceptance = await page.evaluate(() => {
+      const drawer = document.querySelector("[data-detail-drawer]");
+      const panel = drawer?.querySelector('[data-detail-panel="acceptance"]');
+      const list = panel?.querySelector("[data-detail-acceptance-list]");
+      const rows = [...(list?.querySelectorAll(".td-dv-item") ?? [])].map((row) => ({
+        criterion: row.hasAttribute("data-evo-criterion"),
+        status:
+          row.getAttribute("data-evo-status") ??
+          row.querySelector("[data-acceptance-status]")?.getAttribute("data-acceptance-status") ??
+          null,
+        paired: row.getAttribute("data-acceptance-paired"),
+        text: row.querySelector(".td-dv-text")?.firstChild?.textContent.trim() ?? "",
+        aria: row.querySelector("[data-acceptance-status]")?.getAttribute("aria-label") ?? null,
+        method: row.querySelector('[data-i18n="evo.eval.review"]')?.textContent.trim() ?? null,
+        round: row.querySelector("[data-evo-round-note]")?.textContent.trim() ?? null,
+      }));
+      return { painted: !!panel && panel.getClientRects().length > 0, count: rows.length, rows };
+    });
+    evoCheck(evoAcceptance.painted === true, "the Acceptance tab is not painted for the evolution card");
+    evoCheck(
+      evoAcceptance.count === 4,
+      `the evolution's Acceptance list read ${evoAcceptance.count} row(s), expected 3 criteria + 1 appended baseline entry`,
     );
     evoCheck(
-      JSON.stringify(evoDrawer.rows.map((row) => row.note)) === JSON.stringify(["Round 2", "Round 2", "Round 2"]),
-      `the ledger round notes are ${JSON.stringify(evoDrawer.rows.map((row) => row.note))}; the review's answers belong to round 2`,
+      JSON.stringify(evoAcceptance.rows.map((row) => row.criterion)) === JSON.stringify([true, true, true, false]),
+      `the row families are ${JSON.stringify(evoAcceptance.rows.map((row) => row.criterion))}, expected the three criteria then the ordinary row`,
+    );
+    evoCheck(
+      JSON.stringify(evoAcceptance.rows.map((row) => row.status)) === JSON.stringify(["met", "met", "met", "met"]),
+      `the Acceptance statuses are ${JSON.stringify(evoAcceptance.rows.map((row) => row.status))}, expected the review's answers`,
+    );
+    evoCheck(
+      JSON.stringify(evoAcceptance.rows.map((row) => row.round)) === JSON.stringify(["Round 2", "Round 2", "Round 2", null]),
+      `the met-round notes are ${JSON.stringify(evoAcceptance.rows.map((row) => row.round))}; the review's answers belong to round 2 and the ordinary row carries none`,
+    );
+    evoCheck(
+      JSON.stringify(evoAcceptance.rows.map((row) => row.method)) === JSON.stringify(["review", "review", "review", null]),
+      `the method chips are ${JSON.stringify(evoAcceptance.rows.map((row) => row.method))}, expected one per criterion and none on the ordinary row`,
+    );
+    // The acceptance's "无障碍名不变": the criterion mark's accessible name is
+    // still the ledger status word (`evo.status.met`), not the ordinary row's.
+    evoCheck(
+      JSON.stringify(evoAcceptance.rows.map((row) => row.aria)) === JSON.stringify(["Met", "Met", "Met", "Met"]),
+      `the mark accessible names are ${JSON.stringify(evoAcceptance.rows.map((row) => row.aria))}`,
+    );
+    evoCheck(
+      evoAcceptance.rows[0]?.text === "Board first paint under 1s" &&
+        evoAcceptance.rows[3]?.text === "Report the round's gap with an evidence anchor",
+      `the Acceptance rows read ${JSON.stringify(evoAcceptance.rows.map((row) => row.text))}`,
+    );
+    evoCheck(
+      evoAcceptance.rows.every((row) => row.paired === "true"),
+      `the Acceptance pairing is ${JSON.stringify(evoAcceptance.rows.map((row) => row.paired))}, expected every row paired`,
     );
     evoCheck(evoDrawer.history === 0, `the Evolution section renders ${evoDrawer.history} retired [data-evo-history] blocks; earlier increments now live in Relations`);
     evoCheck(evoDrawer.kindBadge.shown === true && evoDrawer.kindBadge.kind === "evolution" && evoDrawer.kindBadge.text === "Evolution", `the head badge is ${JSON.stringify(evoDrawer.kindBadge)}`);
@@ -5471,81 +5534,6 @@ export async function run() {
     evoCheck(taskDrawer.progressSection === 0, "a childless card drew a Progress section; the ratio needs children to state");
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
-
-    // ④ the create panel: Task/Evolution switch, the frozen-brief fields, and a
-    //    real `POST /api/v1/tasks` whose body carries the freeze.
-    await page.click("[data-new-task]");
-    await page.waitForTimeout(250);
-    await page.click('[data-create-task] [data-create-kind-option="evolution"]');
-    await page.waitForTimeout(120);
-    const evoPanel = await page.evaluate(() => {
-      const root = document.querySelector("[data-create-task]");
-      const painted = (el) => !!el && el.getClientRects().length > 0;
-      return {
-        kindValue: root.querySelector("[data-create-task-form]")?.getAttribute("data-create-kind") ?? null,
-        title: root.querySelector("[data-create-task-title]")?.textContent.trim() ?? null,
-        submit: root.querySelector("[data-create-task-submit]")?.textContent.trim() ?? null,
-        taskPanelShown: painted(root.querySelector('[data-create-panel="task"]')),
-        evolutionPanelShown: painted(root.querySelector('[data-create-panel="evolution"]')),
-        criterionRows: root.querySelectorAll("[data-create-evo-criterion]").length,
-        evalDisabled: root.querySelector("[data-create-evo-criterion-eval]")?.disabled ?? null,
-        commandRows: root.querySelectorAll("[data-create-evo-criterion-command]").length,
-        slice: root.querySelector("[data-create-evo-slice]")?.value ?? null,
-        max: root.querySelector("[data-create-evo-max]")?.value ?? null,
-        submitDisabled: root.querySelector("[data-create-task-submit]")?.disabled ?? null,
-      };
-    });
-    evoCheck(evoPanel.kindValue === "evolution", `the switch wrote ${JSON.stringify(evoPanel.kindValue)}`);
-    evoCheck(evoPanel.title === "New evolution" && evoPanel.submit === "Create evolution", `the dialog words are ${JSON.stringify([evoPanel.title, evoPanel.submit])}`);
-    evoCheck(evoPanel.taskPanelShown === false && evoPanel.evolutionPanelShown === true, "the two panels are not mutually exclusive");
-    evoCheck(evoPanel.criterionRows === 2, `the panel opens with ${evoPanel.criterionRows} criterion rows, expected 2`);
-    evoCheck(evoPanel.evalDisabled === true, "the evaluation seat must be disabled before P3");
-    evoCheck(evoPanel.commandRows === 0, "the command row must not render before P3");
-    evoCheck(evoPanel.slice === "12" && evoPanel.max === "12", `the budget defaults are ${JSON.stringify([evoPanel.slice, evoPanel.max])}`);
-    evoCheck(evoPanel.submitDisabled === true, "an empty evolutionary brief leaves the submit enabled");
-
-    const evoGoal = "The board stays responsive at 500 cards";
-    const evoCriteria = ["First paint under 1s", "List keeps server pagination"];
-    await page.fill("[data-create-task] [data-create-evo-goal]", evoGoal);
-    await page.locator("[data-create-task] [data-create-evo-criterion-text]").nth(0).fill(evoCriteria[0]);
-    await page.locator("[data-create-task] [data-create-evo-criterion-text]").nth(1).fill(evoCriteria[1]);
-    await page.waitForTimeout(120);
-    const evoReady = await page.evaluate(() => ({
-      submitDisabled: document.querySelector("[data-create-task] [data-create-task-submit]")?.disabled ?? null,
-    }));
-    evoCheck(evoReady.submitDisabled === false, "the submit stays disabled after a complete brief");
-
-    const evoPosted = [];
-    await page.route("**/api/v1/tasks", async (route) => {
-      if (route.request().method() !== "POST") return route.continue();
-      evoPosted.push(JSON.parse(route.request().postData() ?? "{}"));
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          ok: true,
-          data: { task: { id: "td_new_evo", identifier: "TD-NEW", kind: "evolution", version: 1, evolution: { slice_rounds: 12 } } },
-        }),
-      });
-    });
-    await page.click("[data-create-task] [data-create-task-submit]");
-    await page.waitForTimeout(500);
-    const evoSubmitted = await page.evaluate(() => ({
-      hidden: document.querySelector("[data-create-task]")?.hidden ?? null,
-      toasts: [...document.querySelectorAll("[data-toast-region] [data-toast-text]")].map((el) => el.textContent.trim()),
-    }));
-    evoCheck(evoPosted.length === 1, `the submit posted ${evoPosted.length} create requests`);
-    evoCheck(evoPosted[0]?.kind === "evolution", `the posted kind is ${JSON.stringify(evoPosted[0]?.kind)}`);
-    evoCheck(evoPosted[0]?.title === evoGoal && evoPosted[0]?.goal === evoGoal, `the posted title/goal are ${JSON.stringify([evoPosted[0]?.title, evoPosted[0]?.goal])}`);
-    evoCheck(JSON.stringify(evoPosted[0]?.criterion) === JSON.stringify(evoCriteria), `the posted criteria are ${JSON.stringify(evoPosted[0]?.criterion)}`);
-    evoCheck(evoPosted[0]?.max_rounds === 12, `the posted max_rounds is ${JSON.stringify(evoPosted[0]?.max_rounds)}`);
-    evoCheck(evoPosted[0]?.slice_rounds === undefined, "the default checkpoint cadence must not ride the create wire");
-    evoCheck(typeof evoPosted[0]?.project_id === "string" && evoPosted[0].project_id !== "", "the posted project_id is empty");
-    evoCheck(typeof evoPosted[0]?.idem === "string" && evoPosted[0].idem.length > 0, "the posted request carries no idempotency key");
-    evoCheck(evoSubmitted.hidden === true, "a successful evolution submit left the dialog open");
-    evoCheck(evoSubmitted.toasts.some((line) => line.includes("Evolution created")), `the evolution receipt did not appear (${JSON.stringify(evoSubmitted.toasts)})`);
-    await page.unroute("**/api/v1/tasks");
-    await page.waitForTimeout(2900); // the evolution toast retires
 
     // --- R12 · the filters bar's one line, and the board's equal-height chain ---
     //
