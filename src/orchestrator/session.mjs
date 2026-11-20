@@ -53,7 +53,11 @@ import {
 import { createKindPool } from "./kind-session.mjs";
 import { agentPaths } from "./options.mjs";
 import { drainInFlight, readCardForRedispatch, readCheckpointOutcome, readIntakeOutcome, readOpenQuestionForCard, readQuestionOutcome, readRedispatchContext, readReplanOutcome, readRouteOutcome, readTriageOutcome, runCli, runCliAsync, settleIntakeExhausted } from "./runtime.mjs";
-import { createBoardSession } from "./board-session.mjs";
+import {
+  NATIVE_SESSION_META_CWD,
+  NATIVE_SESSION_META_ID,
+  createBoardSession,
+} from "./board-session.mjs";
 import { isTurnTimeoutError } from "./turn-errors.mjs";
 import {
   appendWorkerTurn,
@@ -1326,6 +1330,27 @@ export function createSessionPool(input = {}) {
   }
 
   /**
+   * The runtime's own conversation id, once the handle has one.
+   *
+   * It is deliberately not the row's `session_id`: that value is derived from
+   * `(task, owner, seg)` and no runtime resumes from it. On a resumed turn the
+   * handle carries the id from the stored plan; on a fresh Claude conversation
+   * it arrives with the first turn's `init` event.
+   */
+  function nativeSessionIdOf(entry) {
+    const id = entry.handle?.sessionId ?? entry.sessionId ?? null;
+    return typeof id === "string" && id.trim() !== "" ? id : null;
+  }
+
+  /** The drawer's resume metadata: the runtime id and the directory it runs in. */
+  function nativeSessionMeta(entry, nativeSessionId) {
+    if (nativeSessionId === null) return undefined;
+    const meta = { [NATIVE_SESSION_META_ID]: nativeSessionId };
+    if (typeof entry.cwd === "string" && entry.cwd !== "") meta[NATIVE_SESSION_META_CWD] = entry.cwd;
+    return meta;
+  }
+
+  /**
    * Register the board-visible row for the turn that is about to run. Best
    * effort by construction: a missing agent or a down board only logs.
    */
@@ -1342,6 +1367,7 @@ export function createSessionPool(input = {}) {
       entry.role === "reviewer"
         ? Number(entry.worker?.reviewRound ?? row?.review_round ?? roundOf(row))
         : roundOf(row);
+    const nativeSessionId = nativeSessionIdOf(entry);
     const registered = boardSession.register({
       card: row?.card ?? entry.worker?.card ?? null,
       seg,
@@ -1353,10 +1379,36 @@ export function createSessionPool(input = {}) {
       generation: entry.worker?.generation ?? 1,
       planMode: entry.worker?.planMode ?? "fresh",
       carry: entry.worker?.resumeState ?? null,
+      meta: nativeSessionMeta(entry, nativeSessionId),
     });
     if (registered.ok === true) {
-      entry.boardSession = { seg, status: "running" };
+      entry.boardSession = { seg, status: "running", nativeSessionId };
     }
+  }
+
+  /**
+   * Publish the runtime conversation id the first turn learned.
+   *
+   * Claude reports its id on `init`, after the row was registered; without
+   * this second write the drawer would only ever see the board's derived key
+   * and could not offer a resume command. One write per conversation: a turn
+   * whose id is already recorded writes nothing.
+   */
+  function annotateBoardSession(entry) {
+    if (opts.dryRun === true) return;
+    if (entry.boardSession?.status !== "running") return;
+    const nativeSessionId = nativeSessionIdOf(entry);
+    if (nativeSessionId === null || nativeSessionId === entry.boardSession.nativeSessionId) return;
+    const annotated = boardSession.annotate({
+      card: entry.worker?.card ?? null,
+      seg: entry.boardSession.seg,
+      owner: entry.worker?.agent ?? null,
+      ownerKind: entry.actorKind,
+      phase: entry.boardSession.seg,
+      pid: entry.handle?.pid ?? null,
+      meta: nativeSessionMeta(entry, nativeSessionId),
+    });
+    if (annotated.ok === true) entry.boardSession.nativeSessionId = nativeSessionId;
   }
 
   /** Close the row once per turn; every terminal branch may call this. */
@@ -2732,6 +2784,9 @@ export function createSessionPool(input = {}) {
           }
           return result;
         } finally {
+          // Claude only names its conversation on the first turn's `init`, so
+          // the row's resume metadata is completed here, after the turn.
+          annotateBoardSession(entry);
           entry.busy = false;
           entry.lastUsedAt = nowIso(now);
         }

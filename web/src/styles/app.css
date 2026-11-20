@@ -2239,6 +2239,14 @@ button.td-prop-value:hover {
   border-color: var(--brand-border);
 }
 
+/* The session's resume command is a line of shell text, not an id chip: it is
+   long enough to cross the drawer, so it wraps instead of scrolling out. */
+.td-copy-command {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* The free-text controls inside a property value take the row's slack, so the
    input fills the track instead of shrinking to its placeholder. */
 [data-detail-props] [data-drop] { flex: 1 1 auto; min-width: 0; }

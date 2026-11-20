@@ -245,6 +245,12 @@ export const EXTRA = {
     "drawer.session.owner": "owner",
     "drawer.session.seg": "seg",
     "drawer.session.phase": "phase",
+    // The resume command is implementation-only copy. The prototype's Resume
+    // *button* was withdrawn (the board cannot resume a conversation); this is
+    // a string the human pastes into their own terminal, not a board action, so
+    // the prototype has no equivalent to copy from.
+    "drawer.session.resume": "Resume command",
+    "drawer.session.resumeMissing": "No runtime session id was recorded for this row, so there is no resume command.",
     // Reopen is implementation-only — the prototype deliberately offers no
     // terminal action — so its copy lives here, not in the catalogue.
     "drawer.reopen": "Reopen",
@@ -429,6 +435,10 @@ export const EXTRA = {
     "drawer.session.owner": "负责人",
     "drawer.session.seg": "分段",
     "drawer.session.phase": "阶段",
+    // 仅供界面：这条命令是给人复制到终端用的，看板本身仍然不能恢复会话
+    // （原型撤销的是 Resume 按钮），所以目录里没有可抄的对照。
+    "drawer.session.resume": "继续会话命令",
+    "drawer.session.resumeMissing": "该会话未记录运行时会话 id，无法生成继续命令。",
     "drawer.reopen": "重开",
     "drawer.reopenReason": "为什么要重开这张卡？（至少 8 个字符）",
     "drawer.reopenTooShort": "请说明原因 —— 至少 8 个字符。",
