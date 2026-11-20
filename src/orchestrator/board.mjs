@@ -9,6 +9,8 @@
 import { dirname } from "node:path";
 
 import { BOARD_ACTOR_ID, ROUTE_UNASSIGNED_MS, SYSTEM_KIND } from "../foundation/constants.mjs";
+import { buildDecisionPacket } from "../foundation/decision-packet.mjs";
+import { evolutionFactsOf } from "../foundation/evolution-facts.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
 import { statePathsForDir } from "../foundation/loop-state.mjs";
 import { resolveWakeTarget } from "../foundation/project-dir.mjs";
@@ -821,6 +823,157 @@ function strandedTodoAlerts(opts, config, invoke, log) {
   });
 }
 
+/**
+ * Read the director's decision packet, best-effort (TP-0365).
+ *
+ * The packet is a snapshot of the round the row will decide: the card, the
+ * reviewed increment and the newest review, bounded by
+ * `src/foundation/decision-packet.mjs`. Every read here is optional in the
+ * sense that matters — a failure logs one warning and returns `null`, and the
+ * caller still enqueues the row. A missing review or increment (an empty list,
+ * or round 1 where nothing has been reviewed) is not a failure.
+ *
+ * The increment is read by `meta.evolution_of` + the digest's round, **never**
+ * by `--parent`: the reject path detaches the finished increment before it
+ * dispatches the replan (`runners.mjs`).
+ */
+function readDecisionPacket({ invoke, log, action, ref }) {
+  const omit = (where, error) => {
+    log(
+      `evolution decision packet omitted for ${ref} (${where}: ${error ?? "unknown"}) — ` +
+        "the row still enqueues",
+      { level: "warn" },
+    );
+    return null;
+  };
+
+  const readCard = invoke(["issue", "get", ref, "--json"]);
+  if (!readCard.ok) return omit("issue get", readCard.error);
+  const card = readCard.data?.task;
+  if (card === null || typeof card !== "object") return omit("issue get", "no task in the answer");
+
+  // `Number(null)` is 0, which is not a round: only a positive integer names one.
+  const roundOf = (value) => {
+    const number = Number(value);
+    return Number.isInteger(number) && number > 0 ? number : null;
+  };
+  const actionRound = roundOf(action?.digest?.round);
+  const digestRound = actionRound ?? evolutionFactsOf(card).digest?.round ?? null;
+
+  let increment = [];
+  if (digestRound !== null) {
+    const listed = invoke([
+      "issue", "list",
+      "--meta", `evolution_of=${ref}`,
+      "--include-archived",
+      "--json",
+      "--limit", "100",
+      "--meta", `plan_round=${digestRound}`,
+    ]);
+    if (!listed.ok) return omit("increment list", listed.error);
+    increment = Array.isArray(listed.data?.tasks) ? listed.data.tasks : [];
+  }
+
+  const listedReviews = invoke(["issue", "list", "--review-of", ref, "--json", "--limit", "20"]);
+  if (!listedReviews.ok) return omit("review list", listedReviews.error);
+  const reviews = (Array.isArray(listedReviews.data?.tasks) ? listedReviews.data.tasks : []).filter(
+    (task) => task !== null && typeof task === "object" && task.identifier !== undefined,
+  );
+  let reviewReport = null;
+  if (reviews.length > 0) {
+    // The newest review is the one that audits the highest round. A review task
+    // with no readable round is the fallback only when nothing else qualifies.
+    const newest = reviews.reduce((best, task) => {
+      const round = roundOf(task.review_round);
+      const bestRound = roundOf(best.review_round);
+      if (round === null) return best;
+      if (bestRound === null) return task;
+      return round > bestRound ? task : best;
+    }, reviews[0]);
+    const readReview = invoke([
+      "issue", "get", String(newest.identifier), "--json", "--include", "reports",
+    ]);
+    if (!readReview.ok) return omit("review get", readReview.error);
+    const reports = (Array.isArray(readReview.data?.reports) ? readReview.data.reports : []).filter(
+      (report) => report !== null && typeof report === "object",
+    );
+    const report = reports[reports.length - 1];
+    if (report !== undefined) {
+      reviewReport = {
+        round: roundOf(newest.review_round),
+        conclusion: typeof report.conclusion === "string" ? report.conclusion : "",
+      };
+    }
+  }
+
+  return buildDecisionPacket({ card, action, increment, reviewReport });
+}
+
+/**
+ * Enqueue one evolution decision row, with its decision packet (TP-0365).
+ *
+ * `invoke` is the `taskctl` seam and `resolveTarget` the project-directory
+ * resolver, both injectable so this is testable without a board or a database.
+ * A pending row for the same round already carrying a packet is reused instead
+ * of paying the three reads again — the packet is a snapshot of that round.
+ */
+export function enqueueEvolutionDecision({
+  stateDir,
+  action,
+  invoke,
+  log = () => {},
+  projectsJson = null,
+  agent = "agent",
+  resolveTarget = resolveWakeTarget,
+}) {
+  const decision = action?.decision === "checkpoint" ? "checkpoint" : "replan";
+  const ref = String(action?.original_ref ?? "");
+  const round = Number(action?.rework_round ?? action?.round ?? 1);
+  const id = `${decision}:${ref}:r${round}`;
+  const key = String(action?.dispatch_key ?? `${decision}|${ref}|r${round}`);
+  const resolved = resolveTarget({ project: String(action?.project_id ?? ""), projectsJson });
+  if (resolved?.ok !== true) {
+    return { ok: false, error: resolved?.code ?? `no project directory for ${action?.project_id}` };
+  }
+
+  const queuedNow = readCards(stateDir);
+  const pending =
+    queuedNow.error === null
+      ? queuedNow.value.cards.find(
+          (row) =>
+            row.id === id &&
+            row.status === "pending" &&
+            row.decision_packet !== undefined &&
+            row.decision_packet !== null,
+        )
+      : undefined;
+  const packet =
+    pending !== undefined
+      ? pending.decision_packet
+      : readDecisionPacket({ invoke, log, action, ref });
+
+  const queued = enqueueCard(stateDir, {
+    id,
+    queue_kind: "question",
+    role: decision,
+    card: ref,
+    project: action?.project_id,
+    // Row provenance only; the Director signs every board write as
+    // `Director`, never as the first discovered role the loop scans for.
+    agent,
+    target_dir: resolved.dir,
+    replan: decision === "replan",
+    checkpoint: decision === "checkpoint",
+    round,
+    dispatch_key: key,
+    question_id: key,
+    ...(packet === null ? {} : { decision_packet: packet }),
+  });
+  return queued?.ok === true
+    ? { ok: true, coalesced: queued.coalesced === true }
+    : { ok: false, error: queued?.error ?? "enqueue failed" };
+}
+
 export async function runWorkflowPass(opts, config, log) {
   if (config.workflow !== true) return null;
   const automation = { actorKind: SYSTEM_KIND };
@@ -1014,36 +1167,14 @@ export async function runWorkflowPass(opts, config, log) {
     // the row it already wrote, and `(ref, round)` is never planned twice.
     dispatchEvolution: (action) => {
       const stateDir = dirname(String(opts.state));
-      const decision = action.decision === "checkpoint" ? "checkpoint" : "replan";
-      const ref = String(action.original_ref ?? "");
-      const round = Number(action.rework_round ?? action.round ?? 1);
-      const key = String(action.dispatch_key ?? `${decision}|${ref}|r${round}`);
-      const resolved = resolveWakeTarget({
-        project: String(action.project_id ?? ""),
+      return enqueueEvolutionDecision({
+        stateDir,
+        action,
+        invoke,
+        log,
         projectsJson: opts.projectsJson,
-      });
-      if (resolved?.ok !== true) {
-        return { ok: false, error: resolved?.code ?? `no project directory for ${action.project_id}` };
-      }
-      const queued = enqueueCard(stateDir, {
-        id: `${decision}:${ref}:r${round}`,
-        queue_kind: "question",
-        role: decision,
-        card: ref,
-        project: action.project_id,
-        // Row provenance only; the Director signs every board write as
-        // `Director`, never as the first discovered role the loop scans for.
         agent: opts.agents?.[0] ?? "agent",
-        target_dir: resolved.dir,
-        replan: decision === "replan",
-        checkpoint: decision === "checkpoint",
-        round,
-        dispatch_key: key,
-        question_id: key,
       });
-      return queued?.ok === true
-        ? { ok: true, coalesced: queued.coalesced === true }
-        : { ok: false, error: queued?.error ?? "enqueue failed" };
     },
     move: (ref, to, options = {}) => {
       const args = ["issue", "move", ref, to];

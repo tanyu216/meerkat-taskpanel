@@ -485,7 +485,12 @@ with no plan for its round gets a director `replan` row, at a slice boundary a `
 row, at the safety cap an `evolution_cap` hold, and an executing round is left alone — one
 decision row per round, safety → checkpoint → replan. The two rows have dedicated outcome
 probes and the generic question rule must not settle them; a decision outside the four values
-fails the row. A settled checkpoint is applied by this pass: `continue`/`adjust` renew the
+fails the row. Each row carries the **decision packet**: a bounded snapshot the loop reads when
+it enqueues the row (round/max/slice/checkpoint, the digest, the increment's refs and statuses,
+the previous plan's refs, the newest review's verdict and round), which the director's prompt
+renders above the decision lines while the card and the row's read commands stay the truth and
+the fallback ([evolutions.md](evolutions.md#decision-rows-and-their-probes)). A read that fails
+omits the packet, logs once and still enqueues the row. A settled checkpoint is applied by this pass: `continue`/`adjust` renew the
 slice (`meta.checkpoint_round = round - 1`, idempotent on replay), `stop` plans nothing and
 leaves the card `todo` for a person (console `evolution-stopped`, doctor `STOPPED`), and
 `escalate` becomes the one crash-safe `hold_card(escalation)` path. A release or reopen writes

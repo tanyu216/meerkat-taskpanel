@@ -275,6 +275,106 @@ describe("evolution replan: the director prompt", () => {
     assert.match(prompt, /never create placeholder cards/, "the loop expects no placeholder card");
   });
 
+  it("renders the decision packet above the decision lines, and keeps the reads", () => {
+    const prompt = buildQuestionPrompt(
+      [
+        {
+          replan: true,
+          card: "E-1",
+          agent: "alice",
+          round: 2,
+          project: "P",
+          target_dir: "/tmp/project",
+          decision_packet: {
+            version: 1,
+            round: 2,
+            max_rounds: 12,
+            slice_rounds: 4,
+            checkpoint_round: 1,
+            digest: {
+              round: 1,
+              met: 1,
+              partial: 1,
+              not_met: 2,
+              metric: 0.5,
+              plan_hash: "abc123",
+              must_fix: ["tighten two"],
+            },
+            increment: [{ ref: "PROJ-0001", status: "done" }],
+            plan_refs: ["PROJ-0009"],
+            last_review: { round: 1, verdict: "REJECT" },
+          },
+        },
+      ],
+      { actorKind: "claude" },
+    );
+    assert.match(prompt, /Decision packet \(snapshot taken when this row was queued/);
+    assert.match(prompt, /round 2\/12, slice 4, checkpoint round 1/);
+    assert.match(prompt, /must-fix: tighten two/);
+    assert.match(prompt, /increment: PROJ-0001 done/);
+    assert.match(prompt, /previous plan: PROJ-0009/);
+    assert.match(prompt, /last review: r1 REJECT/);
+    assert.ok(
+      prompt.indexOf("Decision packet (") < prompt.indexOf("The evolution card is"),
+      "the snapshot comes before the instructions it supports",
+    );
+    // The packet is a snapshot: the row's own reads stay the truth and the
+    // fallback, so they are not replaced by it.
+    assert.match(prompt, /taskctl issue get E-1 .*--include relations --include reports/);
+    assert.match(prompt, /taskctl issue list --parent E-1/);
+    assert.match(prompt, /meta\.round_digest/);
+  });
+
+  it("renders a checkpoint row's packet too", () => {
+    const prompt = buildQuestionPrompt(
+      [
+        {
+          checkpoint: true,
+          card: "E-2",
+          agent: "alice",
+          round: 13,
+          project: "P",
+          target_dir: "/tmp/project",
+          decision_packet: {
+            round: 13,
+            max_rounds: 30,
+            slice_rounds: 12,
+            checkpoint_round: 12,
+            digest: null,
+            increment: [],
+            plan_refs: [],
+            last_review: null,
+          },
+        },
+      ],
+      { actorKind: "claude" },
+    );
+    assert.match(prompt, /evolution checkpoint \(round 13\)/);
+    assert.match(prompt, /Decision packet \(snapshot/);
+    assert.match(prompt, /round 13\/30, slice 12, checkpoint round 12/);
+  });
+
+  it("ignores a malformed packet instead of failing the turn", () => {
+    for (const decision_packet of [{ round: "nope" }, "junk", 42, null]) {
+      const prompt = buildQuestionPrompt(
+        [
+          {
+            replan: true,
+            card: "E-3",
+            agent: "alice",
+            round: 2,
+            project: "P",
+            target_dir: "/tmp/project",
+            decision_packet,
+          },
+        ],
+        { actorKind: "claude" },
+      );
+      assert.doesNotMatch(prompt, /Decision packet \(snapshot/, `${JSON.stringify(decision_packet)}`);
+      assert.match(prompt, /taskctl issue list --parent E-3/, "the fallback reads stay");
+    }
+  });
+
   it("asks a checkpoint row for its decision before the next slice", () => {
     const prompt = buildQuestionPrompt(
       [
