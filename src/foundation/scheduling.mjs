@@ -1303,8 +1303,8 @@ export function buildQuestionPrompt(rows, input = {}) {
   const dir = String(first.target_dir ?? "");
   const lines = [
     `You are the Director for ${project} at ${dir}.`,
-    "These rows need a decision. Answer or route them here — never spawn a subagent,",
-    "never claim a card and never move one to done.",
+    "These rows need a decision: start nothing for this row, claim no card, move none to done,",
+    "and make every board write.",
     "",
   ];
   rows.forEach((row, index) => {
@@ -1405,6 +1405,13 @@ export function buildQuestionPrompt(rows, input = {}) {
               "   truth and the reads below stay the fallback):",
               ...packet.split("\n").map((line) => `   ${line}`),
             ]),
+        "   Bounded delegation (this row only): spawn at most three one-shot subagents, one lens",
+        "   each — goal coverage, operational failure, falsification. Give each lens the goal, the",
+        "   frozen criteria, the round digest and the evidence anchors; it returns at most two",
+        "   candidates as `{candidate, evidence anchor, evaluation method, why now}`. Verify every",
+        "   anchor, disposition every candidate in the decision comment, perform every board write",
+        "   yourself, and record the lens, candidate and adopted counts there. A kind without",
+        "   subagents runs each lens in-turn.",
         `   The evolution card is \`todo\` at round ${round} with no increment planned. Read it:`,
         `   taskctl issue get ${row.card} --json --include relations --include reports ${flags}`,
         "   Read the `## Evolution` brief: goal, frozen criteria, slice_rounds, max_rounds. The",

@@ -847,8 +847,9 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
   });
 
   it("marks pi available from the director skill alone — no extension needed", (t) => {
-    // A card session spawns nothing, so Pi needs no subagent extension to run
-    // the work; the director skill is the whole gate.
+    // A card session spawns nothing, and a kind without subagents runs the
+    // director's lenses in-turn (ADR 0036), so Pi needs no subagent extension;
+    // the director skill is the whole gate.
     const home = temp(t);
     const project = temp(t);
     const configDir = temp(t);

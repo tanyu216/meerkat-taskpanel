@@ -253,6 +253,26 @@ describe("director skill: references", () => {
     assert.match(replan, /E2/, "a goal change is the person's");
   });
 
+  it("delegates a bounded lens at a checkpoint and a replan", () => {
+    // ADR 0036: the divergence may run as at most three one-shot lens children,
+    // one lens each; the parent verifies, dispositions, writes and counts, and a
+    // kind without subagents runs each lens in-turn.
+    const replan = ref("replan.md");
+    assert.match(replan, /at a checkpoint and a replan/i, "the REJECT replan joins the checkpoint");
+    assert.match(replan, /one-shot lens/i, "the child is one-shot");
+    assert.match(replan, /at most three/i, "the lens count is bounded");
+    assert.match(replan, /goal coverage/i);
+    assert.match(replan, /at most five/i, "the candidate ledger bound stays");
+    assert.match(replan, /evidence anchor/i, "each lens returns evidence anchors");
+    assert.match(replan, /evaluation method/i);
+    assert.match(replan, /why now/i, "the candidate carries why now");
+    assert.match(replan, /verify every anchor/i, "the parent verifies the anchors");
+    assert.match(replan, /disposition every candidate/i);
+    assert.match(replan, /perform every board write/i, "the parent keeps the board writes");
+    assert.match(replan, /lens, candidate and adopted counts/i, "the record carries the counts");
+    assert.match(replan, /in-turn/i, "the no-subagent fallback");
+  });
+
   it("puts the triage markers and the E1 check in triage.md", () => {
     const triage = ref("triage.md");
     assert.match(triage, /handoff_consumed_round/, "the triage marker has one home");

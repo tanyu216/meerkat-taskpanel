@@ -949,7 +949,8 @@ describe("session pool", () => {
     assert.match(director.prompts[1], /--agent Director --actor-kind claude/);
     assert.doesNotMatch(director.prompts[1], /--agent alice/);
     assert.match(director.prompts[1], /Which option\?/);
-    assert.match(director.prompts[1], /never spawn a subagent/);
+    assert.match(director.prompts[1], /start nothing for this row/);
+    assert.doesNotMatch(director.prompts[1], /Bounded delegation/);
     assert.match(director.prompts[1], /--kind note/);
     assert.match(director.prompts[1], /issue move T-1 todo/);
     assert.doesNotMatch(director.prompts[1], /Decision policy:/);

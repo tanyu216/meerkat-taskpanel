@@ -1047,8 +1047,9 @@ Pi has no timer of its own, so step 1 also drops the units under
 `~/.agents/scheduling/`; load one of them to run the supervisor (see
 [Scheduling units](#scheduling-units-claude-codex-pi)).
 
-The loop runs one card per session and spawns nothing from inside one, so a Pi host needs no
-subagent extension: the CLI, a selected provider and model, and the role skills are enough.
+The loop runs one card per session, and the director's replan/checkpoint lenses run in-turn on
+a kind without subagents, so a Pi host needs no subagent extension: the CLI, a selected
+provider and model, and the role skills are enough.
 
 Pi also needs a **provider and model selected**. The loop does not pass `--provider` or
 `--model`: Pi uses `defaultProvider` / `defaultModel` from `~/.pi/agent/settings.json` (the

@@ -54,6 +54,7 @@ what a change must comply with.
 | [0033](0033-gate-layers-ship-with-coding-init.md) | One gate list as `make` targets; `coding-init` ships the pre-commit/pre-push/pre-tag templates and a GitLab CI template; hooks are feedback, CI is the authority | Accepted |
 | [0034](0034-host-cpu-pause-gate.md) | A whole-host CPU threshold (default 90%, 5 s window) pauses new card and director turns; in-flight turns, recovery and poll are never gated, and an unreadable reading opens the gate | Proposed |
 | [0035](0035-board-side-session-reaper.md) | The board reaps its own dead session rows: one shared liveness predicate (pid + start token), a 15 s reaper with a 30 s grace closing `failed` through `closeSession` | Proposed |
+| [0036](0036-the-director-delegates-a-bounded-lens.md) | A replan/checkpoint director turn may spawn at most three one-shot lens subagents (goal coverage, operational failure, falsification); the parent verifies, dispositions, writes and records the counts, and a kind without subagents runs each lens in-turn | Proposed |
 | [0037](0037-the-director-may-append-a-criterion.md) | The director may append 1..3 evolution criteria per update within the 128 ceiling; the goal, the evaluation commands, the safety cap and every other agent stay human-only; the append is append-only and audited | Proposed |
 
 ## Writing one

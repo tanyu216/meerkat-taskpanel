@@ -395,4 +395,62 @@ describe("evolution replan: the director prompt", () => {
     assert.match(prompt, /never edit the goal, reword a\s+criterion or change max_rounds/);
     assert.match(prompt, /1\.\.3 criterion append is the exception/, "the bounded append is named");
   });
+
+  for (const [name, row] of [
+    ["replan", { replan: true, round: 2 }],
+    ["checkpoint", { checkpoint: true, round: 13 }],
+  ]) {
+    it(`grants at most three one-shot lenses on a ${name} row`, () => {
+      const prompt = buildQuestionPrompt(
+        [{ ...row, card: "E-1", agent: "alice", project: "P", target_dir: "/tmp/project" }],
+        { actorKind: "claude" },
+      );
+      assert.match(prompt, /start nothing for this row/);
+      assert.match(prompt, /Bounded delegation \(this row only\)/);
+      assert.match(prompt, /at most three one-shot subagents, one lens\s+each/);
+      assert.match(prompt, /goal coverage, operational failure, falsification/);
+      assert.match(prompt, /at most two\s+candidates/);
+      assert.match(prompt, /\{candidate, evidence anchor, evaluation method, why now\}/);
+      assert.match(prompt, /Verify every\s+anchor/, "the parent checks the evidence");
+      assert.match(prompt, /disposition every candidate in the decision comment/);
+      assert.match(prompt, /perform every board write/);
+      assert.match(prompt, /lens, candidate and adopted counts/);
+      assert.match(prompt, /runs each lens in-turn/, "the no-subagent fallback");
+    });
+  }
+
+  it("keeps the delegation grant off every other row kind", () => {
+    const prompt = buildQuestionPrompt(
+      [
+        {
+          card: "T-1",
+          agent: "alice",
+          project: "P",
+          target_dir: "/tmp/project",
+          question_id: "q-1",
+          question: "Which option?",
+          asked_at: "2026-01-01T00:00:00Z",
+        },
+        { route: true, card: "T-2", project: "P", target_dir: "/tmp/project" },
+        { triage: true, card: "T-3", project: "P", target_dir: "/tmp/project", round: 1 },
+        {
+          intake: true,
+          request_id: "r-1",
+          project: "P",
+          target_dir: "/tmp/project",
+          request_text: "Build it",
+        },
+      ],
+      { actorKind: "claude" },
+    );
+    assert.doesNotMatch(prompt, /Bounded delegation/, "question, route, triage and intake start nothing");
+    for (const row of ["question q-1", "unowned todo", "intake r-1", "accepted producer"]) {
+      assert.match(prompt, new RegExp(row));
+    }
+    assert.equal(
+      (prompt.match(/start nothing for this row/g) ?? []).length,
+      1,
+      "the boundary is stated once in the shared header",
+    );
+  });
 });

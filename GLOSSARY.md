@@ -537,10 +537,13 @@ _Avoid_: draft card, create form, inbox item
 
 **Director lane**:
 The pool's decision conversation for one project directory — the `meerkat-director` skill
-answering question, route, triage, intake and escalation decisions. It is not a role, receives no
-card, draws no worker budget, and runs on the kind that carries the director skill (the
-primary kind first, then the configured kind order), discovered at session open. Its write
-tools are denied: it reads and drives the board, and a fix becomes a card, never an edit.
+answering question, route, triage, intake, replan, checkpoint and escalation decisions. It is
+not a role, receives no card, draws no worker budget, and runs on the kind that carries the
+director skill (the primary kind first, then the configured kind order), discovered at session
+open. Its write tools are denied: it reads and drives the board, and a fix becomes a card,
+never an edit. At a replan or checkpoint it may spawn at most three one-shot **subagent** lenses
+(goal coverage, operational failure, falsification), verifies every anchor, dispositions every
+candidate and keeps every board write (ADR 0036).
 _中文_: 决策通道
 _Avoid_: project session, control lane
 
@@ -622,11 +625,13 @@ _Avoid_: review worker, worker session
 
 **Subagent**:
 A fresh-context child spawned through the agent kind's own subagent mechanism (`Agent` on
-Claude). Any lane may spawn one; the reviewer's is the independence child, one-shot, never
-resumed, read-only, and it returns the verdict, the security table and the evidence while
-the parent keeps the board writes (ADR 0019). The supervisor tracks no children. A subagent
-takes no per-call cwd, so it does not inherit the card's worktree. Workers are not
-subagents: each has its own **worker session**.
+Claude). Any lane may spawn one: the reviewer's is the independence child, which returns the
+verdict, the security table and the evidence (ADR 0019), and the director's at a
+replan/checkpoint turn are at most three one-shot lens children — goal coverage, operational
+failure, falsification — each returning candidates the parent verifies, dispositions and
+records (ADR 0036). Every subagent is one-shot, never resumed; the parent keeps the board
+writes. The supervisor tracks no children. A subagent takes no per-call cwd, so it does not
+inherit the card's worktree. Workers are not subagents: each has its own **worker session**.
 _中文_: 子代理
 _Avoid_: worker process, child session (that is an agent-kind API term), thread
 
