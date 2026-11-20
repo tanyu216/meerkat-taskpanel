@@ -62,8 +62,8 @@ import {
 import { assigneeEditable } from "../../lib/detail-edit.js";
 import { subtaskProgressOf } from "../../lib/card-progress.js";
 import {
+  evolutionAcceptanceRowsOf,
   evolutionChildGroupsOf,
-  evolutionLedgerOf,
   evolutionOf,
   evolutionProgressOf,
   isReviewEvaluation,
@@ -460,6 +460,12 @@ const latestReport = computed(() => {
   const rows = [...reports.value].sort((a, b) => (b.round ?? 0) - (a.round ?? 0));
   return rows[0] ?? null;
 });
+/**
+ * The ordinary card's Acceptance tab: the card's frozen baseline joined to the
+ * latest delivery report. An evolution does **not** use this directly — its tab
+ * is the ledger's list (`acceptanceDisplayRows`, TP-0368), where the criteria
+ * carry their method and met-round.
+ */
 const acceptanceRows = computed(() =>
   acceptanceRowsFor(task.value?.acceptance ?? [], latestReport.value?.acceptance ?? []),
 );
@@ -468,7 +474,7 @@ const acceptanceRows = computed(() =>
  * The evolution container's brief and progress, projected by `lib/evolution.js`.
  *
  * The section is **card data**, so it renders only for the evolution kind — an
- * ordinary task has no goal, criteria ledger or round budget, and an empty
+ * ordinary task has no goal or round budget, and an empty
  * section would be a lie. The ledger's verdicts come from `evolutionLedger`:
  * the current round's review report when the store found one (it rides the
  * review card, so the store reads it on open), else this card's latest delivery
@@ -503,12 +509,19 @@ const cardChildren = computed(() => {
  * fallback when no review report exists. The same two reports feed the rows,
  * the `met / total` line and the meter, so the three can never disagree.
  */
-const evolutionLedger = computed(() =>
-  evolutionLedgerOf(task.value, {
+/**
+ * TP-0368 — the evolution's one item list, rendered in the Acceptance tab. The
+ * ledger is the verdict authority (review-first, delivery fallback, the split
+ * retained); the rows add the evolution's non-criteria baseline entries as
+ * ordinary acceptance rows. Details no longer draws a second criteria list.
+ */
+const evolutionAcceptance = computed(() =>
+  evolutionAcceptanceRowsOf(task.value, {
     deliveryReport: latestReport.value,
     reviewReport: detail.value?.reviewReport ?? null,
   }),
 );
+const evolutionLedger = computed(() => evolutionAcceptance.value.ledger);
 const evolutionProgress = computed(() =>
   evolutionProgressOf(task.value, {
     report: latestReport.value,
@@ -524,7 +537,20 @@ const evolutionProgress = computed(() =>
  */
 const subtaskProgress = computed(() => subtaskProgressOf(cardChildren.value));
 const showSubtaskProgress = computed(() => !isEvolution.value && subtaskProgress.value.total > 0);
-const evolutionRows = computed(() => evolutionLedger.value.rows);
+/**
+ * TP-0368 — the Acceptance tab's list. An evolution renders the ledger's
+ * criteria (mark + method + met-round) followed by its non-criteria baseline
+ * entries; every other card keeps the ordinary baseline/verdict join.
+ */
+const acceptanceDisplayRows = computed(() => {
+  if (isEvolution.value) return evolutionAcceptance.value.rows;
+  return acceptanceRows.value.map((row) => ({
+    ...row,
+    criterion: false,
+    evaluation: null,
+    round: null,
+  }));
+});
 /**
  * The `met / total` line: one number when the delivery and the review agree,
  * both when they do not (`Delivery 0 / 6 · Review 6 / 6`, TP-0352). The
@@ -1886,10 +1912,12 @@ async function submitComment() {
            *definition* (Details), not another record, which is why it is a
            section here rather than a seventh tab. The whole section is card
            data: it hides for every card without an evolution slot, because an
-           ordinary task has no goal, criteria ledger or round budget. The
-           numbers are read from the card's own frozen fields and this round's
-           verdict — the review report when it exists, else the latest delivery
-           report (TP-0352) — so no counter is invented here. -->
+           ordinary task has no goal or round budget. TP-0368 moved the frozen
+           criteria (the item list) to the Acceptance tab; this section keeps the
+           goal, the progress counts and the budget. The numbers are read from the
+           card's own frozen fields and this round's verdict — the review report
+           when it exists, else the latest delivery report (TP-0352) — so no
+           counter is invented here. -->
       <section class="td-section" data-detail-evolution :hidden="!isEvolution">
         <h3 class="td-section-title" data-i18n="evo.title">{{ $t("evo.title") }}</h3>
         <div data-detail-evolution-body>
@@ -1941,44 +1969,10 @@ async function submitComment() {
               </div>
             </div>
 
-            <div class="td-evo-block">
-              <span class="td-evo-label" data-i18n="evo.criteria">{{ $t("evo.criteria") }}</span>
-              <ul class="td-dv-list">
-                <li
-                  v-for="row in evolutionRows"
-                  :key="row.id"
-                  class="td-dv-item td-evo-criterion"
-                  data-evo-criterion
-                  :data-evo-status="row.status"
-                >
-                  <span
-                    class="td-dv-mark"
-                    :data-acceptance-status="row.status"
-                    role="img"
-                    :aria-label="$t(evolutionStatusKey(row.status))"
-                  >
-                    <svg v-if="row.status === 'met'" class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg>
-                    <svg v-else-if="row.status === 'not_met'" class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" /></svg>
-                    <svg v-else-if="row.status === 'pending'" class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 7v6M12 16.5v.5" /></svg>
-                    <svg v-else class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 12h12" /></svg>
-                  </span>
-                  <span class="td-dv-text">{{ row.text }}</span>
-                  <!-- P3 (TP-0231) owns `command`: until the service stores one,
-                       the ledger states only the evaluation form it can prove. -->
-                  <span
-                    v-if="isReviewEvaluation(row.evaluation)"
-                    class="badge badge-xs td-chip td-chip-muted"
-                    data-i18n="evo.eval.review"
-                  >{{ $t("evo.eval.review") }}</span>
-                  <span
-                    v-if="row.round !== null"
-                    class="td-evo-round-note"
-                    :data-evo-round-note="row.round"
-                  >{{ $t("evo.roundN", row.round) }}</span>
-                </li>
-              </ul>
-            </div>
-
+            <!-- TP-0368 — the frozen criteria are not listed here. They are the
+                 evolution's item list and live once, in the Acceptance tab,
+                 with their evaluation method and met-round. This section answers
+                 how far the round got; that tab answers which items got there. -->
             <div class="td-evo-block">
               <span class="td-evo-label" data-i18n="evo.budget">{{ $t("evo.budget") }}</span>
               <div class="td-evo-facts">
@@ -2562,26 +2556,52 @@ async function submitComment() {
               <button type="button" class="btn btn-sm btn-ghost" data-detail-send-back-cancel @click="cancelSendBack">{{ $t("modal.cancel") }}</button>
             </div>
           </div>
+          <!-- TP-0368 — the evolution's frozen criteria are its item list and
+               live here, once: each row carries the ledger's mark, the evaluation
+               method it can prove and the round that answered it. The baseline
+               entries that are not criteria follow as ordinary acceptance rows.
+               Every other card renders its baseline/verdict join unchanged. -->
           <ul class="td-dv-list" data-detail-acceptance-list>
             <li
-              v-for="row in acceptanceRows"
+              v-for="row in acceptanceDisplayRows"
               :key="row.id"
               class="td-dv-item"
+              :class="{ 'td-evo-criterion': row.criterion }"
+              :data-evo-criterion="row.criterion ? '' : undefined"
+              :data-evo-status="row.criterion ? row.status : undefined"
               :data-acceptance-paired="row.paired ? 'true' : 'false'"
               :data-acceptance-extra="row.extra ? 'true' : undefined"
             >
-              <span class="td-dv-mark" :data-acceptance-status="row.status" role="img" :aria-label="$t(`drawer.acceptance.${row.status}`)">
+              <span
+                class="td-dv-mark"
+                :data-acceptance-status="row.status"
+                role="img"
+                :aria-label="row.criterion ? $t(evolutionStatusKey(row.status)) : $t(`drawer.acceptance.${row.status}`)"
+              >
                 <svg v-if="row.status === 'met'" class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg>
                 <svg v-else-if="row.status === 'not_met'" class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                <svg v-else-if="row.criterion && row.status === 'pending'" class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 7v6M12 16.5v.5" /></svg>
                 <svg v-else class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 12h12" /></svg>
               </span>
               <div class="td-dv-text">
                 {{ row.text }}
                 <MarkdownBlock v-if="row.note" class="td-dv-note" data-acceptance-note :source="row.note" />
               </div>
+              <!-- P3 (TP-0231) owns `command`: until the Web can store one, the
+                   ledger states only the evaluation form it can prove. -->
+              <span
+                v-if="row.criterion && isReviewEvaluation(row.evaluation)"
+                class="badge badge-xs td-chip td-chip-muted"
+                data-i18n="evo.eval.review"
+              >{{ $t("evo.eval.review") }}</span>
+              <span
+                v-if="row.criterion && row.round !== null"
+                class="td-evo-round-note"
+                :data-evo-round-note="row.round"
+              >{{ $t("evo.roundN", row.round) }}</span>
             </li>
           </ul>
-          <p v-if="acceptanceRows.length === 0" class="td-dv-empty" data-i18n="drawer.acceptance.empty">{{ $t("drawer.acceptance.empty") }}</p>
+          <p v-if="acceptanceDisplayRows.length === 0" class="td-dv-empty" data-i18n="drawer.acceptance.empty">{{ $t("drawer.acceptance.empty") }}</p>
         </section>
       </div>
 

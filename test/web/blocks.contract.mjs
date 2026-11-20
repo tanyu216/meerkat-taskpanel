@@ -1800,10 +1800,11 @@ const BLOCKS = [
       "[data-detail-send-back-cancel]",
       // TP-0234 — the evolution brief's data-driven half. These exist only while
       // an evolution card is open, so they are `states`, not resting `required`
-      // hooks: the goal/progress/ledger/budget copy and one row per frozen
-      // criterion. The earlier increments are **not** here: they are subtask
-      // cards, so they moved to the Relations tab's Children group (the round
-      // hooks above) rather than a section of their own.
+      // hooks: the goal/progress/budget copy on Details and one row per frozen
+      // criterion inside the Acceptance tab (the row hooks moved with the list,
+      // TP-0368; the section itself stays the card's Details block). The earlier
+      // increments are **not** here: they are subtask cards, so they live in the
+      // Relations tab's Children group (the round hooks above), not in a section.
       "[data-evo-criteria-met]",
       "[data-evo-round]",
       "[data-evo-meter]",
@@ -2009,7 +2010,9 @@ const BLOCKS = [
       // container either keeps the row or drops it whole. The ledger's closed
       // status vocabulary is `data-evo-status` (the same four words the
       // acceptance list uses; a `not_applicable` verdict is read as `not_met`
-      // because an evolution criterion may not be N/A).
+      // because an evolution criterion may not be N/A). TP-0368 moved the
+      // criterion rows into the Acceptance tab; the hook and its vocabulary are
+      // unchanged, only the panel they render in is.
       { kind: "count", selector: "[data-detail-evolution]", equals: 1 },
       { kind: "count", selector: "[data-detail-assignee-row]", equals: 2 },
       {

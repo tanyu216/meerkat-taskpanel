@@ -23,7 +23,7 @@
  * the drawer, which already reads reports, states `met / total`.
  */
 
-import { acceptanceRowsFor } from "./acceptance.js";
+import { acceptanceKey, acceptanceRowsFor } from "./acceptance.js";
 
 /** The frozen brief's bounds and defaults, mirrored from `src/core/domain/evolution.mjs`. */
 export const EVOLUTION_SLICE_ROUNDS_DEFAULT = 12;
@@ -78,17 +78,24 @@ function positiveInt(value, fallback) {
 }
 
 /**
- * The criteria the ledger renders: the frozen baseline (`acceptance`) when it
- * exists, else the brief's own list. The service writes one string to both.
+ * The criteria the ledger renders: the brief's frozen `criteria` (the key list
+ * its `evaluation` map is keyed by, and the list the core's verdict gate answers
+ * — `src/core/domain/evolution.mjs`). The service writes the same strings into
+ * `acceptance` at creation, but the baseline is the **coverage authority and may
+ * be appended to** afterwards; an appended entry is not a criterion, so it never
+ * joins the ledger or its count. A legacy/partial row with no brief list falls
+ * back to its baseline (TP-0368).
  *
  * @param {object} task
  * @returns {string[]}
  */
 export function evolutionCriteriaOf(task) {
-  const acceptance = Array.isArray(task?.acceptance) ? task.acceptance : [];
-  if (acceptance.length > 0) return acceptance;
   const criteria = evolutionOf(task).criteria;
-  return Array.isArray(criteria) ? criteria.filter((text) => typeof text === "string") : [];
+  if (Array.isArray(criteria)) {
+    const frozen = criteria.filter((text) => typeof text === "string");
+    if (frozen.length > 0) return frozen;
+  }
+  return Array.isArray(task?.acceptance) ? task.acceptance : [];
 }
 
 /**
@@ -213,6 +220,68 @@ export function evolutionLedgerOf(task, reports = {}) {
       delivery !== null &&
       review !== null &&
       (review.met !== delivery.met || review.total !== delivery.total),
+  };
+}
+
+/**
+ * The Acceptance tab's one list for an evolution (TP-0368).
+ *
+ * The prototype states the frozen criteria exactly once, in the Acceptance tab,
+ * with each row's evaluation form and the round that answered it; the Details
+ * section keeps the goal, the progress and the budget. This projection is that
+ * list: the ledger's criterion rows first (in the card's order, review-first and
+ * stamped with the round the answers belong to), then the baseline entries that
+ * are **not** criteria — an entry appended to `acceptance` after creation — as
+ * ordinary acceptance rows (status, text, note; no method chip, no met-round).
+ *
+ * Report verdicts that answer nothing in this card's baseline are not appended.
+ * On an evolution the extra verdicts are the review card's own checklist, which
+ * belongs to the review card's baseline, not to this one.
+ *
+ * @param {object} task
+ * @param {{deliveryReport?: object|null, reviewReport?: object|null}} [reports]
+ * @returns {{ledger: ReturnType<typeof evolutionLedgerOf>, rows: {
+ *   id: string, text: string, status: string, criterion: boolean,
+ *   evaluation: string|null, round: number|null, note: string, paired: boolean}[]}}
+ */
+export function evolutionAcceptanceRowsOf(task, reports = {}) {
+  const ledger = evolutionLedgerOf(task, reports);
+  const criteriaKeys = new Set(evolutionCriteriaOf(task).map((text) => acceptanceKey(text)));
+  const baseline = Array.isArray(task?.acceptance) ? task.acceptance : [];
+  const nonCriteria = acceptanceRowsFor(baseline, []).filter(
+    (row) => !criteriaKeys.has(acceptanceKey(row.text)),
+  );
+  // One verdict authority for the whole tab: the criteria's (review first, the
+  // delivery report as the fallback — TP-0352).
+  const chosen = reports.reviewReport ?? reports.deliveryReport ?? null;
+  const otherRows = acceptanceRowsFor(
+    nonCriteria.map((row) => row.text),
+    chosen?.acceptance ?? [],
+  ).filter((row) => !row.extra);
+  return {
+    ledger,
+    rows: [
+      ...ledger.rows.map((row) => ({
+        id: `evo-${row.id}`,
+        text: row.text,
+        status: row.status,
+        criterion: true,
+        evaluation: row.evaluation,
+        round: row.round,
+        note: row.note,
+        paired: row.round !== null,
+      })),
+      ...otherRows.map((row) => ({
+        id: `baseline-${row.id}`,
+        text: row.text,
+        status: row.status,
+        criterion: false,
+        evaluation: null,
+        round: null,
+        note: row.note,
+        paired: row.paired,
+      })),
+    ],
   };
 }
 
