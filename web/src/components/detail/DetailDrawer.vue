@@ -51,6 +51,7 @@ import { renderMarkdown } from "../../lib/markdown.js";
 import { activityLine, relativeTime } from "../../lib/activity.js";
 import { newestFirst } from "../../lib/time.js";
 import { attachmentRows } from "../../lib/attachments.js";
+import { canResume, resumeCommand } from "../../lib/session-resume.js";
 import { errorTextKey } from "../../i18n/messages.mjs";
 import {
   descendantRows,
@@ -320,14 +321,13 @@ const sessions = computed(() => detail.value?.sessions ?? []);
 const hasSessions = computed(() => sessions.value.length > 0);
 
 /**
- * The session trail's copy seat, matching the prototype (`design/prototype/app.js`
- * `data-agent-session-id`): the id copies itself through a throwaway textarea +
- * `execCommand`, because the Clipboard API is unavailable in a non-secure
- * context and a failed permission must still tell the reader what the id was.
- *
- * It adds no hook or style: the seat and its geometry are the B16 contract's own.
+ * The copy seat shared by the session id and the resume command (the prototype's
+ * `data-agent-session-id` shape): the value copies itself through a throwaway
+ * textarea + `execCommand`, because the Clipboard API is unavailable in a
+ * non-secure context and a failed permission must still tell the reader what the
+ * value was.
  */
-function copySessionId(value) {
+function copyText(value) {
   const text = String(value ?? "").trim();
   if (text === "" || text === "—") return;
   let copied = false;
@@ -417,18 +417,27 @@ const sessionTrail = computed(() => {
     if (ar !== br) return ar - br;
     return String(b.ts ?? "").localeCompare(String(a.ts ?? ""));
   });
-  return rows.map((row) => ({
-    id: row.id,
-    status: row.status,
-    ownerKind: row.owner_kind ?? "—",
-    sessionId: row.session_id ?? "—",
-    owner: row.owner ?? "—",
-    seg: row.seg ?? null,
-    phase: row.phase ?? null,
-    goal: row.goal ?? "",
-    running: row.status === "running",
-    stamp: relativeTime(row.ts),
-  }));
+  return rows.map((row) => {
+    // The runtime's own conversation id (never the board's derived
+    // `session_id`), rendered as the command a human pastes into a terminal.
+    const resume = resumeCommand(row);
+    return {
+      id: row.id,
+      status: row.status,
+      ownerKind: row.owner_kind ?? "—",
+      sessionId: row.session_id ?? "—",
+      owner: row.owner ?? "—",
+      seg: row.seg ?? null,
+      phase: row.phase ?? null,
+      goal: row.goal ?? "",
+      running: row.status === "running",
+      stamp: relativeTime(row.ts),
+      resume,
+      // A row for a known runtime with no recorded id still says why there is
+      // no command; an unknown owner kind (a human row, `system`) says nothing.
+      resumeMissing: canResume(row.owner_kind) && resume === "",
+    };
+  });
 });
 
 /* ------------------------------------------------------- v4 · report family */
@@ -2604,7 +2613,7 @@ async function submitComment() {
               </div>
               <div class="mt-2 flex items-center gap-2">
                 <span class="text-xs text-(--brand-text-3)" data-i18n="session.id">{{ $t("session.id") }}</span>
-                <span class="td-copy" data-agent-session-id @click="copySessionId(row.sessionId)">{{ row.sessionId }}</span>
+                <span class="td-copy" data-agent-session-id @click="copyText(row.sessionId)">{{ row.sessionId }}</span>
               </div>
               <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-(--brand-text-3)" :data-session-owner="row.owner" :data-session-seg="row.seg ?? undefined" :data-session-phase="row.phase ?? undefined">
                 <span>{{ $t("drawer.session.owner") }} <span class="font-medium td-mono">{{ row.owner }}</span></span>
@@ -2615,6 +2624,31 @@ async function submitComment() {
               <!-- The one sentence the session registered for. No i18n key: this
                    is the session's own data, not a label the board owns. -->
               <p v-if="row.goal" class="mt-2 text-xs text-(--brand-text-2)" data-session-goal>{{ row.goal }}</p>
+              <!-- The resume command (Session tab): the runtime's own id, in the
+                   runtime's own spelling, ready to paste into a terminal. The
+                   board still cannot resume anything — the command does, on the
+                   human's machine. -->
+              <div v-if="row.resume || row.resumeMissing" class="mt-2" data-session-resume>
+                <div class="text-xs text-(--brand-text-3)" data-i18n="drawer.session.resume">
+                  {{ $t("drawer.session.resume") }}
+                </div>
+                <code
+                  v-if="row.resume"
+                  class="td-copy td-copy-command mt-1"
+                  data-session-resume-command
+                  @click="copyText(row.resume)"
+                >{{ row.resume }}</code>
+                <p v-else class="text-xs text-(--brand-text-3)" data-session-resume-missing>
+                  {{ $t("drawer.session.resumeMissing") }}
+                </p>
+                <!-- A live session has one writer by contract. Resuming it in
+                     place from a terminal is not fatal (no runtime kills the
+                     other process), but the two would share the transcript and
+                     the worktree, so the row says so where the command is. -->
+                <p v-if="row.resume && row.running" class="mt-1 text-xs text-(--color-warning)" data-session-resume-live>
+                  {{ $t("drawer.session.resumeRunning") }}
+                </p>
+              </div>
             </div>
             <!-- The contract's B16 hooks must exist at rest even when the card
                  has no session rows; the section is hidden in that case. -->

@@ -3490,7 +3490,8 @@ describe("worker session resume", () => {
   it("registers and closes one stable board row per worker turn", async (t) => {
     const f = fixture(t);
     const calls = recordCli(f);
-    const pool = createSessionPool({ opts: optsFor(f), kindPool: fakePool() });
+    const fake = fakePool();
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
     t.after(() => pool.stop());
     await pool.start();
     enqueueCard(join(f.dir), {
@@ -3509,6 +3510,12 @@ describe("worker session resume", () => {
     const loopId = readFileSync(join(f.dir, "loop.id"), "utf8").trim();
     assert.ok(set.some((arg) => arg === `loop=${loopId}`), "the row names its loop");
     assert.ok(loopId !== "", "the loop identity is stable and stored, not its path");
+    const worker = fake.opened.find((handle) => handle.role === "worker");
+    assert.ok(
+      set.some((arg) => arg === `native_session_id=${worker.sessionId}`),
+      "the row carries the runtime's own conversation id, which the drawer resumes from",
+    );
+    assert.ok(set.some((arg) => arg === `cwd=${f.app}`), "the row names the directory the command cds into");
     assert.ok(
       recorded.some((argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker")),
       "the turn's terminal branch closes the row",
@@ -3518,6 +3525,37 @@ describe("worker session resume", () => {
       1,
       "one row per card per lane",
     );
+  });
+
+  it("annotates the row once with the runtime id the turn learned", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    // Claude reports its conversation id on the first turn's `init`, after the
+    // row is already running; the fake learns a new id when the turn is sent.
+    const fake = fakePool({
+      behavior: ({ handle }) => {
+        handle.sessionId = "sid-late";
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), {
+      ...card(f, "T-1", f.app),
+      task_id: "uuid-1",
+      round: 1,
+      worker_key: workerKey("T-1", 1),
+    });
+    await pool.tick();
+    const sets = calls().filter((argv) => argv.includes("session") && argv.includes("set"));
+    assert.equal(sets.length, 2, "one registration plus one annotation");
+    assert.ok(sets[1].some((arg) => arg === "native_session_id=sid-late"));
+    assert.ok(sets[1].some((arg) => arg === `cwd=${f.app}`));
+    assert.ok(sets[1].some((arg) => arg === "worker"), "the annotation keeps the segment");
+    assert.ok(sets[1].some((arg) => arg === "--phase"), "an omitted phase would blank the recorded one");
+    assert.ok(sets[1].some((arg) => arg === "--pid"), "an omitted pid would blank the recorded one");
+    assert.ok(!sets[1].some((arg) => arg.startsWith("goal=")), "the annotation never rewrites the goal");
   });
 
   it("never fails a turn when the board rejects the session write", async (t) => {

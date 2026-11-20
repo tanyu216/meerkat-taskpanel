@@ -32,6 +32,27 @@ export const BOARD_SESSION_META_KIND = "card-session";
 export const BOARD_SESSION_SEGMENTS = Object.freeze(["worker", "reviewer"]);
 
 /**
+ * The `meta` keys the drawer reads to build a resume command.
+ *
+ * `native_session_id` is the conversation id the agent runtime itself resumes
+ * (`claude --resume`, `codex resume`, `pi --session-id`) — never the board's
+ * derived `session_id`, which is a key over `(task, owner, seg)` and resumes
+ * nothing. `cwd` is the directory that conversation runs in, so the copied
+ * command can `cd` there first. Both are host observations and stay opaque to
+ * the board, the same rule every other `meta` key follows.
+ */
+export const NATIVE_SESSION_META_ID = "native_session_id";
+export const NATIVE_SESSION_META_CWD = "cwd";
+
+/** `meta` object → the CLI's repeated `--meta k=v` pairs. */
+function metaArgs(meta) {
+  if (meta === null || typeof meta !== "object" || Array.isArray(meta)) return [];
+  return Object.entries(meta)
+    .filter(([key, value]) => key !== "" && value !== undefined && value !== null && String(value) !== "")
+    .flatMap(([key, value]) => ["--meta", `${key}=${String(value)}`]);
+}
+
+/**
  * @param {{
  *   opts: object,
  *   log?: (line: string, meta?: object) => void,
@@ -41,6 +62,7 @@ export const BOARD_SESSION_SEGMENTS = Object.freeze(["worker", "reviewer"]);
  * @returns {{
  *   loopId: string|null,
  *   register: (input: object) => object,
+ *   annotate: (input: object) => object,
  *   close: (input: object) => object,
  *   reconcile: (input: object) => object,
  * }}
@@ -95,7 +117,7 @@ export function createBoardSession(input = {}) {
   /**
    * Run one session row as `running` (or refresh it for the new round).
    *
-   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, phase?: string|null, pid?: number|null, round?: number, generation?: number, planMode?: string|null, carry?: string|null}} input
+   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, phase?: string|null, pid?: number|null, round?: number, generation?: number, planMode?: string|null, carry?: string|null, meta?: object}} input
    */
   function register(input = {}) {
     const card = String(input.card ?? "");
@@ -133,6 +155,45 @@ export function createBoardSession(input = {}) {
     if (typeof input.carry === "string" && input.carry !== "") {
       args.push("--meta", `carry=${input.carry}`);
     }
+    args.push(...metaArgs(input.meta));
+    return call(args);
+  }
+
+  /**
+   * Write the runtime's own conversation id onto a row that had to be
+   * registered before the conversation existed.
+   *
+   * Claude reports its session id on the first turn's `init` event, after the
+   * row is already `running`; this is the second, one-shot write that carries
+   * it. The identity, segment, phase and pid are repeated because a
+   * re-registration that omits a field would blank it — `--goal` is the one
+   * field deliberately left out, since the board keeps the recorded sentence.
+   *
+   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, phase?: string|null, pid?: number|null, meta?: object}} input
+   */
+  function annotate(input = {}) {
+    const card = String(input.card ?? "");
+    const seg = String(input.seg ?? "");
+    const owner = String(input.owner ?? "").trim();
+    if (card === "" || seg === "" || owner === "") {
+      return { ok: false, skipped: true, error: "a session row needs a card, a segment and an owner" };
+    }
+    const ownerKind = String(input.ownerKind ?? "").trim();
+    const args = [
+      "session",
+      "set",
+      card,
+      "--seg",
+      seg,
+      "--owner",
+      owner,
+      "--owner-kind",
+      ownerKind === "" ? "system" : ownerKind,
+    ];
+    if (typeof input.phase === "string" && input.phase !== "") args.push("--phase", input.phase);
+    const pid = Number(input.pid);
+    if (Number.isInteger(pid) && pid > 1) args.push("--pid", String(pid));
+    args.push(...metaArgs(input.meta));
     return call(args);
   }
 
@@ -210,5 +271,5 @@ export function createBoardSession(input = {}) {
     return { ok: true, closed, skipped, failed, timedOut };
   }
 
-  return { loopId, register, close, reconcile };
+  return { loopId, register, annotate, close, reconcile };
 }

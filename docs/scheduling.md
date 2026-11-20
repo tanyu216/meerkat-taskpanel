@@ -323,7 +323,13 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
 - **Board session rows** — the pool is the writer of the drawer's Sessions trail. Through
   `taskctl session set|close|list` it keeps one stable row per card per segment, mirrored
   turn by turn: `running` while a turn is in flight, `closed` on success, `failed` on every
-  failure branch. A crash leaves a `running` row; the next start reconciles it away unless
+  failure branch. The row carries the runtime's own conversation id as
+  `meta.native_session_id` (and its directory as `meta.cwd`), so the drawer can offer the
+  exact `claude --resume` / `codex resume` / `pi --session-id` command; the board's
+  `session_id` is a derived key over `(task, owner, seg)` and resumes nothing. A fresh
+  Claude conversation only names its id on the first turn's `init`, so that one key is a
+  second, one-shot write after the turn; a resumed handle already carries it at
+  registration. A crash leaves a `running` row; the next start reconciles it away unless
   its loop id, live key or pid says it belongs to a live conversation. Best-effort by
   construction: a board failure never fails a turn. When the writer is gone entirely,
   **the board reaps the row itself**: `taskd` runs a 15 s reaper that closes a `running`
