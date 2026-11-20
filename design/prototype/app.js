@@ -182,7 +182,8 @@
       "activity.commented": "commented",
       "time.hoursAgo": "%sh ago",
       "time.daysAgo": "%sd ago",
-      /* evolution — the brief, its criteria ledger and its round budget.
+      /* evolution — the brief, its round budget and the item list the
+         Acceptance tab renders (criteria text, method chip, met-round).
          `evo.rounds.*` / `evo.cards.*` are the units: `text()` has no plural
          machinery, so the one place a count is a word picks its own form. */
       "evo.title": "Evolution",
@@ -843,6 +844,12 @@
     token: { value: "", revealed: false },
   };
 
+  /* TP-0367 — the Acceptance tab's shared demo list, captured once at load.
+     Acceptance rows are card data: an evolution carries its own
+     `[data-slot="acceptance"]`, and a card without one restores these rows
+     rather than inheriting whichever card was opened before it. */
+  var acceptanceSampleHtml = "";
+
   /* --------------------------------------------------------------- helpers */
 
   /* Looks a key up in the active language, falling back to English and then to
@@ -1411,24 +1418,45 @@
   }
 
   /* TP-0234 — the drawer's evolution numbers. The brief itself (goal, criteria
-     text, evaluation kind) is card content and rides the template; the counts
-     are copy and are regenerated here so a language switch re-words them
-     without re-opening the drawer. */
+     text, evaluation kind — the last two now in the Acceptance tab, TP-0367)
+     is card content and rides the template; the counts are copy and are
+     regenerated here so a language switch re-words them without re-opening the
+     drawer. The met-round notes ride the same pass for the same reason. */
   function renderEvolutionDetail($card) {
     var $summary = $card.find("[data-evo-summary]");
     if (!$summary.length) return;
 
-    var met = Number($summary.attr("data-evo-met") || 0);
+    var deliveryMet = Number($summary.attr("data-evo-met") || 0);
     var total = Number($summary.attr("data-evo-total") || 0);
     var round = Number($summary.attr("data-evo-round") || 0);
     var max = Number($summary.attr("data-evo-max-rounds") || 0);
     var slice = Number($summary.attr("data-evo-slice") || 0);
     var increment = Number($summary.attr("data-evo-increment") || 0);
+    /* TP-0367 — the drawer states the review verdict's count as the authority;
+       the delivery report is the fallback when the card carries no review
+       count (TP-0352). The card's own line keeps `data-evo-met`: the board can
+       prove the delivery half without reading a report per card. */
+    var reviewMet = $summary.attr("data-evo-review-met");
+    var hasReview = reviewMet !== undefined;
+    var met = hasReview ? Number(reviewMet || 0) : deliveryMet;
 
     var $drawer = $("[data-detail-drawer]");
     $drawer.find("[data-evo-criteria-met]").text(text("evo.criteriaMet", met, total));
     $drawer.find("[data-evo-meter]").attr({ value: met, max: total || 1 });
     $drawer.find("[data-evo-round]").text(text("evo.round", round, max));
+
+    /* The split: both counts are stated when the review and the delivery report
+       disagree on the same frozen baseline. One half alone is how a done card
+       once read "0 of 6 criteria met". */
+    var $split = $drawer.find("[data-evo-split]");
+    if (hasReview && met !== deliveryMet) {
+      $split.prop("hidden", false);
+      $split
+        .find("[data-evo-delivery-count]")
+        .text(text("evo.criteriaMet", deliveryMet, total));
+    } else {
+      $split.prop("hidden", true);
+    }
     $drawer
       .find("[data-evo-slice]")
       .text(text("evo.everyRounds", unit(slice, "evo.rounds.one", "evo.rounds.many")));
@@ -2632,9 +2660,10 @@
     }
 
     /* TP-0234 — the evolution brief. Like the session trail it is card data
-       rather than a shared shell: a task has no goal, criteria ledger or round
-       budget, so a card without the slot hides the whole section instead of
-       showing an empty one. */
+       rather than a shared shell: a task has no goal or round budget, so a card
+       without the slot hides the whole section instead of showing an empty one.
+       TP-0367 moved the criteria ledger to the Acceptance tab; this section
+       keeps the goal, the progress counts and the budget. */
     var $evolutionSlot = $source.find('[data-slot="evolution"]');
     var $evolutionSection = $drawer.find("[data-detail-evolution]");
     var $evolutionBody = $drawer.find("[data-detail-evolution-body]");
@@ -2644,6 +2673,17 @@
       $evolutionSection.prop("hidden", false);
     } else {
       $evolutionSection.prop("hidden", true);
+    }
+
+    /* TP-0367 — the evolution's frozen criteria are its Acceptance list, and
+       this is the one place they are rendered. The rows are card data like the
+       description's: a card with no `acceptance` slot gets the shared demo rows
+       back, so opening an evolution and then an ordinary task cannot leak the
+       evolution's items into the task's tab. */
+    if ($source.find('[data-slot="acceptance"]').length) {
+      fill("[data-detail-acceptance-list]", "acceptance", null);
+    } else {
+      $drawer.find("[data-detail-acceptance-list]").html(acceptanceSampleHtml);
     }
 
     /* T-20261014-212017-3 — the markdown *source* this card's editor opens
@@ -5061,6 +5101,10 @@
       var name = attr($(this), "reporter");
       if (name) reporters.upsert(name, "human");
     });
+
+    /* TP-0367 — acceptance rows are card data, so the shared demo list is
+       captured before any drawer can replace it with another card's rows. */
+    acceptanceSampleHtml = $("[data-detail-acceptance-list]").html() || "";
 
     /* The static menus are already in the document, so the first paint needs
        no rebuild — only the editor's two panes, which are derived. */
