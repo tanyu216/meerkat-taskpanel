@@ -251,6 +251,7 @@ export const EXTRA = {
     // the prototype has no equivalent to copy from.
     "drawer.session.resume": "Resume command",
     "drawer.session.resumeMissing": "No runtime session id was recorded for this row, so there is no resume command.",
+    "drawer.session.resumeRunning": "This session is still running: opening it in place shares its transcript and worktree with the live turn. Wait for the turn to end, or move the card out of its claim first.",
     // Reopen is implementation-only — the prototype deliberately offers no
     // terminal action — so its copy lives here, not in the catalogue.
     "drawer.reopen": "Reopen",
@@ -439,6 +440,7 @@ export const EXTRA = {
     // （原型撤销的是 Resume 按钮），所以目录里没有可抄的对照。
     "drawer.session.resume": "继续会话命令",
     "drawer.session.resumeMissing": "该会话未记录运行时会话 id，无法生成继续命令。",
+    "drawer.session.resumeRunning": "该会话仍在运行：直接打开会与正在执行的那一轮共用 transcript 和工作树。请等这一轮结束，或先把卡移出 claim。",
     "drawer.reopen": "重开",
     "drawer.reopenReason": "为什么要重开这张卡？（至少 8 个字符）",
     "drawer.reopenTooShort": "请说明原因 —— 至少 8 个字符。",

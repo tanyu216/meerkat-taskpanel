@@ -2641,6 +2641,13 @@ async function submitComment() {
                 <p v-else class="text-xs text-(--brand-text-3)" data-session-resume-missing>
                   {{ $t("drawer.session.resumeMissing") }}
                 </p>
+                <!-- A live session has one writer by contract. Resuming it in
+                     place from a terminal is not fatal (no runtime kills the
+                     other process), but the two would share the transcript and
+                     the worktree, so the row says so where the command is. -->
+                <p v-if="row.resume && row.running" class="mt-1 text-xs text-(--color-warning)" data-session-resume-live>
+                  {{ $t("drawer.session.resumeRunning") }}
+                </p>
               </div>
             </div>
             <!-- The contract's B16 hooks must exist at rest even when the card
