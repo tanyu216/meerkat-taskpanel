@@ -618,9 +618,11 @@ export const COMMANDS = [
         acceptance_revision: flags.acceptanceRevision,
         acceptance_mode: flags.acceptanceMode,
         reason: flags.reason,
-        // ADR 0027 — the evolution edits. `goal`/`criterion`/`max_rounds` are
-        // human-only in the service; `slice_rounds` is the director's checkpoint
-        // cadence; `evolution_freeze` writes the person's confirmation.
+        // ADR 0027/0037 — the evolution edits. `goal`/`criterion_commands`/
+        // `max_rounds` are human-only in the service; `criterion` is a person's
+        // append or the Director's 1..3 per update; `slice_rounds` is the
+        // director's checkpoint cadence; `evolution_freeze` writes the person's
+        // confirmation.
         goal: flags.goal,
         criterion: flags.criterion,
         criterion_commands: flags.criterionCommands,

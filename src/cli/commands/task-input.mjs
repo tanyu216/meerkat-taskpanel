@@ -136,7 +136,8 @@ export const SPELLING = Object.freeze({
     },
     criterion: {
       value: "<text>",
-      summary: "Append an evolution criterion (human only; after the freeze the list only grows).",
+      summary:
+        "Append an evolution criterion (a human, or the Director at most 3 per update; after the freeze the list only grows).",
     },
     criterion_commands: {
       flag: "criterion-command",

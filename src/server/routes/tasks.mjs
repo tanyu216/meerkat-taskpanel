@@ -459,9 +459,10 @@ export function registerTaskRoutes(router, surface) {
       acceptance: body.acceptance,
       acceptanceDrop: body.acceptance_drop,
       acceptanceRevision: body.acceptance_revision,
-      // ADR 0027 — the evolution edits (goal/criterion/max_rounds are human-only
-      // in the command layer; slice_rounds is the director's checkpoint
-      // cadence; evolution_freeze writes the person's confirmation).
+      // ADR 0027/0037 — the evolution edits: the goal, the evaluation commands
+      // and max_rounds are human-only in the command layer; the director may
+      // append 1..3 criteria per update; slice_rounds is the director's
+      // checkpoint cadence; evolution_freeze writes the person's confirmation.
       goal: body.goal,
       criterion: body.criterion,
       criterionCommands: body.criterion_commands,

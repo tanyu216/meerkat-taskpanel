@@ -1395,13 +1395,14 @@ export function buildQuestionPrompt(rows, input = {}) {
         `   The evolution card is \`todo\` at round ${round} with no increment planned. Read it:`,
         `   taskctl issue get ${row.card} --json --include relations --include reports ${flags}`,
         "   Read the `## Evolution` brief: goal, frozen criteria, slice_rounds, max_rounds. The",
-        "   criteria are a person's and are append-only — propose changes, never make them.",
+        "   criteria are append-only: you may append 1..3 the goal implies (ADR 0037) and",
+        "   propose anything else.",
         `   The current increment: taskctl issue list --parent ${row.card} --json ${flags}`,
         `   The previous increments keep meta.evolution_of=${row.card}:`,
         `   taskctl issue list --project ${projectId} --meta evolution_of=${row.card} --json ${flags}`,
         `   The last review's verdict and the card's meta.round_digest (counts, eval_digest,`,
         "   metric, plan_hash, must_fix) are what the next increment answers; every must-fix item",
-        "   and every partial/not_met criterion needs a disposition (covered, declined, escalated).",
+        "   and every partial/not_met criterion needs a disposition (covered, declined, appended, escalated).",
         ...(checkpoint
           ? [
               "   Record the checkpoint decision first:",
@@ -1423,7 +1424,8 @@ export function buildQuestionPrompt(rows, input = {}) {
         "   When the increment exists, record the plan and one decision comment:",
         `   taskctl issue meta ${row.card} --if-version <v> --meta 'round_plan={"round":${round},"refs":["<refs>"]}' ${flags}`,
         `   taskctl comment add ${row.card} --kind note --body "decision: <rationale, plan diff, criterion coverage>" ${flags}`,
-        "   Never append must-fix to the card's acceptance, never edit goal/criteria/max_rounds,",
+        "   Never append must-fix to the card's acceptance, never edit the goal, reword a",
+        "   criterion or change max_rounds (the 1..3 criterion append is the exception),",
         "   never move the evolution, and never create placeholder cards.",
         "",
       );

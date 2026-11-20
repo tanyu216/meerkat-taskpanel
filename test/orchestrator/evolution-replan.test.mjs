@@ -292,6 +292,7 @@ describe("evolution replan: the director prompt", () => {
     assert.match(prompt, /evolution checkpoint \(round 13\)/);
     assert.match(prompt, /checkpoint=\{"round":13,"decision":"continue"/);
     assert.match(prompt, /continue \| stop \| adjust \| escalate/);
-    assert.match(prompt, /never edit goal\/criteria\/max_rounds/);
+    assert.match(prompt, /never edit the goal, reword a\s+criterion or change max_rounds/);
+    assert.match(prompt, /1\.\.3 criterion append is the exception/, "the bounded append is named");
   });
 });

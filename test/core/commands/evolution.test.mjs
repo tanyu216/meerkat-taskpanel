@@ -2,8 +2,9 @@
  * The evolution card through the service layer (ADR 0027, P1).
  *
  * The database proves the shape (`test/contract/evolution-shape.test.mjs`).
- * This file proves the *decisions* the schema cannot see: the goal, criteria and
- * safety cap are human-only, the create and update vocabularies differ, an
+ * This file proves the *decisions* the schema cannot see: the goal, the
+ * evaluation commands and the safety cap are human-only, the director may
+ * append a criterion (ADR 0037), the create and update vocabularies differ, an
  * update's criterion append keeps the acceptance baseline in step, and every
  * write rides the caller's `ifVersion`.
  */
@@ -500,6 +501,216 @@ describe("core/commands/evolution — update", () => {
       assert.throws(
         () => commands.moveStatus({ id: evolution.id, to: "canceled", actor: HUMAN }),
         { code: "CHILDREN_OPEN" },
+      );
+    });
+  });
+});
+
+describe("core/commands/evolution — the director's criterion append (ADR 0037)", () => {
+  // The identity is the actor id, never the kind: the scheduling lane writes as
+  // `--agent Director --actor-kind <platform>`, so a platform kind must pass.
+  const DIRECTOR = { kind: "claude", id: "Director" };
+
+  const eventsFor = (repos, id, actorId) =>
+    repos.activities.list({ taskId: id }).filter((row) => row.actorId === actorId);
+
+  it("lets the director append one criterion to both the brief and the baseline", async () => {
+    await board(({ commands, repos }) => {
+      const created = createEvolution(commands);
+      const updated = commands.updateTask({
+        id: created.id,
+        criterion: ["third criterion"],
+        actor: DIRECTOR,
+        ifVersion: created.version,
+      });
+      assert.deepEqual(updated.evolution.criteria, [
+        "first criterion",
+        "second criterion",
+        "third criterion",
+      ]);
+      assert.deepEqual(updated.acceptance, updated.evolution.criteria, "both places, same strings");
+      assert.equal(updated.acceptanceRevision, 2, "the baseline grew once");
+      assert.equal(
+        updated.evolution.evaluation["third criterion"],
+        "review",
+        "an agent's append is evaluated by the review, never by a command",
+      );
+    });
+  });
+
+  it("audits the append: the activity rows name the Director", async () => {
+    await board(({ commands, repos }) => {
+      const created = createEvolution(commands);
+      commands.updateTask({
+        id: created.id,
+        criterion: ["third criterion"],
+        actor: DIRECTOR,
+        ifVersion: created.version,
+      });
+      const rows = eventsFor(repos, created.id, "Director");
+      const changed = rows.find((row) => row.event === "acceptance_changed");
+      assert.ok(changed, "the baseline append leaves an activity row");
+      assert.deepEqual(changed.changes.added, ["third criterion"]);
+      const patched = rows.find((row) => row.event === "task_updated");
+      assert.ok(patched, "the brief edit leaves its own activity row");
+      assert.deepEqual(patched.changes.fields, ["evolution"]);
+    });
+  });
+
+  it("lets the director append three criteria in one update", async () => {
+    await board(({ commands }) => {
+      const created = createEvolution(commands);
+      const updated = commands.updateTask({
+        id: created.id,
+        criterion: ["third criterion", "fourth criterion", "fifth criterion"],
+        actor: DIRECTOR,
+        ifVersion: created.version,
+      });
+      assert.equal(updated.evolution.criteria.length, 5);
+      assert.equal(updated.acceptance.length, 5);
+    });
+  });
+
+  it("refuses a fourth criterion in one director update, naming the field", async () => {
+    await board(({ commands, repos }) => {
+      const created = createEvolution(commands);
+      const before = repos.tasks.get(created.id);
+      assert.throws(
+        () =>
+          commands.updateTask({
+            id: created.id,
+            criterion: ["third criterion", "fourth criterion", "fifth criterion", "sixth criterion"],
+            actor: DIRECTOR,
+            ifVersion: created.version,
+          }),
+        (error) => {
+          assert.equal(error.code, "VALIDATION_FAILED");
+          assert.equal(error.details.field, "criterion");
+          assert.equal(error.details.max, 3);
+          assert.equal(error.details.received, 4);
+          return true;
+        },
+      );
+      // The refusal leaves the brief and the baseline untouched.
+      assert.deepEqual(repos.tasks.get(created.id).evolution.criteria, before.evolution.criteria);
+      assert.deepEqual(repos.tasks.get(created.id).acceptance, before.acceptance);
+    });
+  });
+
+  it("refuses a non-director agent's append, naming the field", async () => {
+    await board(({ commands }) => {
+      const created = createEvolution(commands);
+      assert.throws(
+        () => commands.updateTask({ id: created.id, criterion: ["third criterion"], actor: AGENT }),
+        (error) => {
+          assert.equal(error.code, "VALIDATION_FAILED");
+          assert.equal(error.details.field, "criterion");
+          assert.equal(error.details.actorId, AGENT.id);
+          return true;
+        },
+      );
+    });
+  });
+
+  it("keeps the evaluation commands human-only for every agent, the director included", async () => {
+    const command = "node --test test/x.test.mjs";
+    await board(({ commands }) => {
+      const created = createEvolution(commands);
+      for (const actor of [DIRECTOR, AGENT]) {
+        assert.throws(
+          () =>
+            commands.updateTask({
+              id: created.id,
+              criterionCommands: [`first criterion=${command}`],
+              actor,
+            }),
+          (error) => {
+            assert.equal(error.code, "VALIDATION_FAILED");
+            assert.equal(error.details.field, "criterion_command");
+            assert.equal(error.details.actorId, actor.id);
+            return true;
+          },
+        );
+      }
+    });
+  });
+
+  it("keeps the goal and the safety cap human-only for every agent, the director included", async () => {
+    await board(({ commands }) => {
+      const created = createEvolution(commands);
+      for (const actor of [DIRECTOR, AGENT]) {
+        assert.throws(
+          () => commands.updateTask({ id: created.id, goal: "a new goal", actor }),
+          (error) => {
+            assert.equal(error.code, "VALIDATION_FAILED");
+            assert.equal(error.details.field, "goal");
+            return true;
+          },
+        );
+        assert.throws(
+          () => commands.updateTask({ id: created.id, maxRounds: 40, actor }),
+          (error) => {
+            assert.equal(error.code, "VALIDATION_FAILED");
+            assert.equal(error.details.field, "max_rounds");
+            return true;
+          },
+        );
+      }
+    });
+  });
+
+  it("refuses the director's append while the acceptance baseline is locked", async () => {
+    // `in_review` and `done` are seeded through the repository, as in the
+    // human-path lock test: a childless container cannot roll up by design.
+    const seedStatus = async (overrides, path) =>
+      board(({ commands, repos }) => {
+        const created = createEvolution(commands, overrides);
+        repos.reports.insert({
+          taskId: created.id,
+          round: 1,
+          conclusion: "seeded",
+          acceptance: [],
+          evidence: [],
+          isRollup: true,
+          authorKind: "human",
+          authorId: created.reporterId,
+          createdAt: TS,
+        });
+        for (const to of path) repos.tasks.moveCas({ id: created.id, to, now: TS });
+        assert.throws(
+          () => commands.updateTask({ id: created.id, criterion: ["a late criterion"], actor: DIRECTOR }),
+          { code: "ACCEPTANCE_LOCKED" },
+        );
+      });
+
+    await seedStatus({}, ["in_review"]);
+    await seedStatus({ acceptanceMode: "off" }, ["in_progress", "done"]);
+  });
+
+  it("keeps the 128 total cap for the director's append", async () => {
+    await board(({ commands }) => {
+      const criteria = Array.from({ length: 125 }, (_, i) => `criterion ${i}`);
+      const created = createEvolution(commands, { criterion: criteria });
+      const filled = commands.updateTask({
+        id: created.id,
+        criterion: ["criterion 125", "criterion 126", "criterion 127"],
+        actor: DIRECTOR,
+        ifVersion: created.version,
+      });
+      assert.equal(filled.evolution.criteria.length, 128);
+      assert.throws(
+        () =>
+          commands.updateTask({
+            id: filled.id,
+            criterion: ["one too many"],
+            actor: DIRECTOR,
+            ifVersion: filled.version,
+          }),
+        (error) => {
+          assert.equal(error.code, "VALIDATION_FAILED");
+          assert.equal(error.details.field, "criterion");
+          return true;
+        },
       );
     });
   });

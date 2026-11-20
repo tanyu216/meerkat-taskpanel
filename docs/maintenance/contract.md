@@ -144,7 +144,8 @@ behaviour behind it:
   (`goal`, `criterion`, `criterion_commands`, `max_rounds`); update adds
   `slice_rounds` and `evolution_freeze` as well. The service, not the
   declaration, enforces which actor may write each one
-  (`goal`/`criterion`/`criterion_commands`/`max_rounds` human-only,
+  (`goal`/`criterion_commands`/`max_rounds` human-only; `criterion` a person's
+  append or the Director's 1..3 per update, ADR 0037, within 128 total,
   `slice_rounds` the director, `evolution_freeze` the person or a director
   holding their `confirm`). `criterion_commands` is a repeatable
   `"<criterion>=<command>"` list; the first `=` splits, and the command is stored

@@ -1,6 +1,7 @@
 # 0027 — An evolution is a fourth card kind
 
-- **Status**: Proposed
+- **Status**: Proposed — the goal/criteria authority is superseded by
+  [ADR 0037](0037-the-director-may-append-a-criterion.md); everything else stands.
 - **Date**: 2026-11-16
 - **Extends**: the kind vocabulary recorded by ADR 0014 (`task | epic | review`). ADR 0014 is
   marked *amended by this ADR*: the review's identity rules stand, the enumeration widens.
