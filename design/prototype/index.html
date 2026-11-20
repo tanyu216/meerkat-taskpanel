@@ -64,7 +64,19 @@
       }
       .td-dv-mark[data-acceptance-status="met"] { color: var(--color-td-success); border-color: var(--color-td-success); }
       .td-dv-mark[data-acceptance-status="partial"] { color: var(--color-td-warning); border-color: var(--color-td-warning); }
-      .td-dv-tick { width: 9px; height: 9px; }
+      /* TP-0367 — the tick is a stroked path, not a filled one: without the
+         stroke it renders as a black fill and disappears on the dark theme.
+         Same rule as `.td-kind-glyph`, and the colour is the mark's status
+         colour (`currentColor`). */
+      .td-dv-tick {
+        width: 9px;
+        height: 9px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
       .td-dv-text { font-size: 13px; line-height: 1.5; color: var(--color-td-ink-2); }
       .td-dv-empty { font-size: 12px; line-height: 1.5; color: var(--color-td-ink-3); font-style: italic; }
       .td-dv-round-mono { flex: none; width: 52px; font-size: 11px; color: var(--color-td-ink-3); }
@@ -1656,7 +1668,12 @@
                      met and the round in force. The numbers ride attributes so
                      one writer (`renderEvolutionCopy`) can re-word them on a
                      language switch; the meter's fill is the criteria ratio. -->
-                <div class="td-evo" data-evo-summary data-evo-round="2" data-evo-max-rounds="12" data-evo-met="2" data-evo-total="5" data-evo-slice="12" data-evo-increment="4">
+                <!-- TP-0367 — `data-evo-met` is the delivery report's count
+                     (what the un-opened card can prove); `data-evo-review-met`
+                     is the current round's review verdict, which the drawer
+                     states as the authority (TP-0352). The two disagreeing is
+                     the split the drawer shows. -->
+                <div class="td-evo" data-evo-summary data-evo-round="2" data-evo-max-rounds="12" data-evo-met="2" data-evo-review-met="4" data-evo-total="5" data-evo-slice="12" data-evo-increment="4">
                   <div class="td-evo-line">
                     <progress class="td-evo-meter" data-evo-meter value="2" max="5" aria-hidden="true"></progress>
                     <span class="td-evo-metrics" data-evo-metrics>2 of 5 criteria · Round 2 of 12</span>
@@ -4130,10 +4147,12 @@
 
         <!-- TP-0234 — the evolution brief and its progress. Filled from the
              card's own `data-slot="evolution"` by openDetail and hidden for
-             every other kind: an ordinary task has no goal, criteria ledger or
-             round budget, so an empty section would be a lie. The brief is the
-             card's *definition* (Details), not another record — which is why it
-             is a section here rather than a seventh tab. -->
+             every other kind: an ordinary task has no goal or round budget, so
+             an empty section would be a lie. The brief is the card's
+             *definition* (Details), not another record — which is why it is a
+             section here rather than a seventh tab. TP-0367 moved the frozen
+             criteria out of this section: they are the evolution's item list
+             and live once in the Acceptance tab. -->
         <section class="td-section" data-detail-evolution hidden>
           <h3 class="td-section-title" data-i18n="evo.title">Evolution</h3>
           <div data-detail-evolution-body></div>
@@ -4410,7 +4429,11 @@
         <div class="td-dv-panel" role="tabpanel" id="td-dv-panel-acceptance" data-detail-panel="acceptance" aria-labelledby="td-dv-tab-acceptance" tabindex="0" hidden>
           <section class="td-section" data-dv-tab-block="acceptance">
             <h3 class="td-section-title">Acceptance</h3>
-          <ul class="td-dv-list">
+          <!-- TP-0367 — this list is card data, like description and comments.
+               A card that carries a `[data-slot="acceptance"]` (the evolution)
+               fills it; every other card restores the shared demo rows, so the
+               tab never shows another card's items. -->
+          <ul class="td-dv-list" data-detail-acceptance-list>
             <!-- SAMPLE DATA · 实现卡需接 GET /api/v1/tasks/:ref/reports -->
             <li class="td-dv-item">
               <span class="td-dv-mark" data-acceptance-status="met" role="img" aria-label="Met"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg></span>
@@ -5041,49 +5064,30 @@
           <div class="td-evo-block">
             <span class="td-evo-label" data-i18n="evo.progress">Progress</span>
             <div class="td-evo-progress-head">
-              <span class="td-evo-strong" data-evo-criteria-met>2 of 5 criteria met</span>
+              <span class="td-evo-strong" data-evo-criteria-met>4 of 5 criteria met</span>
               <span class="td-evo-muted" data-evo-round>Round 2 of 12</span>
             </div>
-            <progress class="td-evo-meter" data-evo-meter value="2" max="5" aria-hidden="true"></progress>
+            <progress class="td-evo-meter" data-evo-meter value="4" max="5" aria-hidden="true"></progress>
+            <!-- TP-0367 — the progress line states the review verdict's count
+                 (the authority, TP-0352). When the delivery report disagrees,
+                 its own count is stated beside it rather than replacing it:
+                 hiding one half is how a done card once read "0 of 6". -->
+            <div class="td-evo-facts" data-evo-split hidden>
+              <span class="td-evo-fact">
+                <span class="badge badge-xs td-chip td-chip-muted" data-i18n="activity.detail.delivery">Delivery</span>
+                <span class="td-evo-muted" data-evo-delivery-count>2 of 5 criteria met</span>
+              </span>
+            </div>
             <div class="td-evo-facts">
               <span class="td-evo-fact"><span data-i18n="evo.checkpoint">Checkpoint</span><span class="td-evo-muted" data-evo-slice>Every 12 rounds</span></span>
               <span class="td-evo-fact"><span data-i18n="evo.increment">Increment</span><span class="td-evo-muted" data-evo-increment>4 cards in this increment</span></span>
             </div>
           </div>
 
-          <div class="td-evo-block">
-            <span class="td-evo-label" data-i18n="evo.criteria">Criteria</span>
-            <ul class="td-dv-list">
-              <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="met">
-                <span class="td-dv-mark" data-acceptance-status="met" role="img" data-i18n-aria-label="evo.status.met" aria-label="Met"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg></span>
-                <span class="td-dv-text">Board first paint under 1s with 500 cards</span>
-                <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
-                <span class="td-evo-round-note" data-evo-round-note="1">Round 1</span>
-              </li>
-              <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="met">
-                <span class="td-dv-mark" data-acceptance-status="met" role="img" data-i18n-aria-label="evo.status.met" aria-label="Met"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg></span>
-                <span class="td-dv-text">List view keeps server pagination beyond the first page</span>
-                <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
-                <span class="td-evo-round-note" data-evo-round-note="2">Round 2</span>
-              </li>
-              <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="partial">
-                <span class="td-dv-mark" data-acceptance-status="partial" role="img" data-i18n-aria-label="evo.status.partial" aria-label="Partial"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 12h12" /></svg></span>
-                <span class="td-dv-text">No filter narrows the waiting queue</span>
-                <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
-                <span class="td-evo-round-note" data-evo-round-note="2">Round 2</span>
-              </li>
-              <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="pending">
-                <span class="td-dv-mark" data-acceptance-status="pending" role="img" data-i18n-aria-label="evo.status.pending" aria-label="Not evaluated"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 7v6M12 16.5v.5" /></svg></span>
-                <span class="td-dv-text">Activity feed stays under 200 ms for 500 rows</span>
-                <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.command">command</span>
-              </li>
-              <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="pending">
-                <span class="td-dv-mark" data-acceptance-status="pending" role="img" data-i18n-aria-label="evo.status.pending" aria-label="Not evaluated"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 7v6M12 16.5v.5" /></svg></span>
-                <span class="td-dv-text">Review cards never render on the board by default</span>
-                <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
-              </li>
-            </ul>
-          </div>
+          <!-- TP-0367 — the frozen criteria are not listed here. They are the
+               evolution's item list and live once, in the Acceptance tab, with
+               their evaluation method and met-round. This tab answers how far
+               the round got; that tab answers which items got there. -->
 
           <div class="td-evo-block">
             <span class="td-evo-label" data-i18n="evo.budget">Budget</span>
@@ -5104,6 +5108,54 @@
               <button type="button" class="td-copy" data-relation-link>TD-124</button>
             </div>
           </details>
+        </div>
+
+        <!-- TP-0367 — the evolution's one item list. The Acceptance tab pairs
+             the frozen criteria with the current round's review verdict (the
+             delivery report is the fallback; TP-0352), so each row carries the
+             method that evaluates it and the round that answered it. The two
+             rows after the criteria are acceptance-baseline items that are not
+             criteria: they keep the ordinary row shape, with no method or
+             round. `openDetail` appends these rows into the shared list. -->
+        <div data-slot="acceptance">
+          <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="met" data-detail-acceptance-paired="true">
+            <span class="td-dv-mark" data-acceptance-status="met" role="img" data-i18n-aria-label="evo.status.met" aria-label="Met"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg></span>
+            <span class="td-dv-text">Board first paint under 1s with 500 cards</span>
+            <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
+            <span class="td-evo-round-note" data-evo-round-note="1">Round 1</span>
+          </li>
+          <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="met" data-detail-acceptance-paired="true">
+            <span class="td-dv-mark" data-acceptance-status="met" role="img" data-i18n-aria-label="evo.status.met" aria-label="Met"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg></span>
+            <span class="td-dv-text">List view keeps server pagination beyond the first page</span>
+            <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
+            <span class="td-evo-round-note" data-evo-round-note="2">Round 2</span>
+          </li>
+          <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="met" data-detail-acceptance-paired="true">
+            <span class="td-dv-mark" data-acceptance-status="met" role="img" data-i18n-aria-label="evo.status.met" aria-label="Met"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg></span>
+            <span class="td-dv-text">No filter narrows the waiting queue</span>
+            <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
+            <span class="td-evo-round-note" data-evo-round-note="2">Round 2</span>
+          </li>
+          <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="partial" data-detail-acceptance-paired="true">
+            <span class="td-dv-mark" data-acceptance-status="partial" role="img" data-i18n-aria-label="evo.status.partial" aria-label="Partial"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 12h12" /></svg></span>
+            <span class="td-dv-text">Activity feed stays under 200 ms for 500 rows</span>
+            <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.command">command</span>
+            <span class="td-evo-round-note" data-evo-round-note="2">Round 2</span>
+          </li>
+          <li class="td-dv-item td-evo-criterion" data-evo-criterion data-evo-status="met" data-detail-acceptance-paired="true">
+            <span class="td-dv-mark" data-acceptance-status="met" role="img" data-i18n-aria-label="evo.status.met" aria-label="Met"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg></span>
+            <span class="td-dv-text">Review cards never render on the board by default</span>
+            <span class="badge badge-xs td-chip td-chip-muted" data-i18n="evo.eval.review">review</span>
+            <span class="td-evo-round-note" data-evo-round-note="2">Round 2</span>
+          </li>
+          <li class="td-dv-item" data-detail-acceptance-paired="true">
+            <span class="td-dv-mark" data-acceptance-status="met" role="img" aria-label="Met"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg></span>
+            <span class="td-dv-text">Every frozen criterion answered in the round’s review</span>
+          </li>
+          <li class="td-dv-item" data-detail-acceptance-paired="true">
+            <span class="td-dv-mark" data-acceptance-status="met" role="img" aria-label="Met"><svg class="td-dv-tick" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4.5 4.5L19 7" /></svg></span>
+            <span class="td-dv-text">No unaddressed must-fix finding in the round’s review</span>
+          </li>
         </div>
 
         <div data-slot="description">
