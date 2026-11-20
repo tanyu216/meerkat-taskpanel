@@ -77,6 +77,55 @@ describe("board session writer", () => {
     assert.equal(calls.length, 0, "a wrong owner is worse than no row");
   });
 
+  it("carries the runtime id and cwd the drawer resumes from", () => {
+    const { run, calls } = recorder();
+    const board = createBoardSession({ opts: { state }, run });
+    board.register({
+      card: "TP-1",
+      seg: "worker",
+      owner: "Linus",
+      ownerKind: "claude",
+      phase: "worker",
+      pid: 4242,
+      round: 1,
+      meta: { native_session_id: "9dfec451-0087-423d-8160-29788a84718c", cwd: "/repo/.worktrees/TP-1" },
+    });
+    const joined = calls[0].args.join(" ");
+    assert.match(joined, /--meta native_session_id=9dfec451-0087-423d-8160-29788a84718c/);
+    assert.match(joined, /--meta cwd=\/repo\/\.worktrees\/TP-1/);
+  });
+
+  it("annotates a row with the id the first turn learned, keeping phase and pid", () => {
+    const { run, calls } = recorder();
+    const board = createBoardSession({ opts: { state }, run });
+    board.annotate({
+      card: "TP-1",
+      seg: "worker",
+      owner: "Linus",
+      ownerKind: "claude",
+      phase: "worker",
+      pid: 4242,
+      meta: { native_session_id: "sid-native", cwd: "/repo/.worktrees/TP-1" },
+    });
+    assert.deepEqual(calls[0].args.slice(0, 8), [
+      "session", "set", "TP-1", "--seg", "worker", "--owner", "Linus", "--owner-kind",
+    ]);
+    const joined = calls[0].args.join(" ");
+    assert.match(joined, /--phase worker/);
+    assert.match(joined, /--pid 4242/, "an omitted pid would blank the recorded one");
+    assert.match(joined, /--meta native_session_id=sid-native/);
+    assert.doesNotMatch(joined, /--goal /, "an omitted goal keeps the recorded sentence");
+    assert.doesNotMatch(joined, /round=/, "annotation adds no round metadata");
+  });
+
+  it("skips annotation with no identity and writes nothing", () => {
+    const { run, calls } = recorder();
+    const board = createBoardSession({ opts: { state }, run });
+    const result = board.annotate({ card: "TP-1", seg: "worker", owner: "" });
+    assert.equal(result.skipped, true);
+    assert.equal(calls.length, 0);
+  });
+
   it("closes by the natural key and swallows a never-registered row", () => {
     const { run, calls } = recorder((args) =>
       args.includes("list")
