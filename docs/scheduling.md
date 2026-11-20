@@ -202,6 +202,12 @@ changing with it; it does not parse prose.
 - A pool's start phase has its own budget (5 min) and its own kill deadline.
 - A turn past `LONG_TURN_VISIBLE_MS` (60 min) is listed by `taskctl doctor` — shown, never
   stopped. This is the one surface for "alive but not working" now that no timer ends a turn.
+- A **person** ends a stuck turn: `taskctl issue move <ref> todo` or `backlog` (also `canceled`
+  or `done`) leaves the claim cycle, so the subscriber writes an interrupt request and the pool
+  stops the live turn and deletes its session (ADR
+  [0017](adr/0017-a-claim-cycle-exit-interrupts-the-turn.md)). `blocked` is a claim-holding
+  status, so moving a card to `blocked` keeps its claim and does **not** interrupt the turn —
+  move it to a queue state to release it, or let the turn finish first.
 - A one-shot pass is bounded by its CLI child bound; an unreadable board fails the pass, not
   the process.
 
@@ -413,7 +419,7 @@ work; card dispatch is paused.
 | a `processing` row outlives two hours | the worker vanished without settling | requeue or resume it, bounded by the attempt and recovery counters (`STALE_CLAIM_FALLBACK_MS`) |
 | a `running` board session row with a dead pid | the turn died | the loop reconciles it at the next start, and the board's reaper closes it by 30 s + 15 s (ADR 0035); the live badge's client is a read-time derivation |
 | a pool stuck starting past its budget, or whose heartbeat stalled | `wedged` / `unresponsive` | the ping kills it after the grace; the next start reattaches. A long turn is not this: it keeps beating |
-| a card turn past an hour | possibly productive, possibly stuck | `taskctl doctor` lists it under `long_turns` (display only); a human moves the card if it is stuck |
+| a card turn past an hour | possibly productive, possibly stuck | `taskctl doctor` lists it under `long_turns` (display only); a human moves the card to `todo`/`backlog` if it is stuck, which interrupts the turn (ADR 0017) |
 | a row is enqueued during a long turn | the planner is not blocked by the turn | the next 1 s pass dispatches it when a slot and the project cap allow, and a finished turn frees its slot as soon as it settles (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) |
 | the board is down | writes fail | the queue row keeps the work; the next pass retries; the card is never moved to hide it |
 | whole-host CPU ≥ the pause threshold (default 90%) | the machine is saturated | no claim and no new turn; rows stay `pending` with their counters unchanged, in-flight turns finish, and the first pass below the threshold resumes (ADR [0034](adr/0034-host-cpu-pause-gate.md)) |

@@ -34,6 +34,7 @@ import {
   main,
 } from "../../src/orchestrator/doctor.mjs";
 import { bumpsDeliveryRound } from "../../src/core/domain/status.mjs";
+import { LONG_TURN_VISIBLE_MS } from "../../src/foundation/loop-state.mjs";
 import { DEFAULT_REVIEW_REOPEN_MAX } from "../../src/core/domain/workflow.mjs";
 import { parseArgs } from "../../src/orchestrator/options.mjs";
 
@@ -567,7 +568,7 @@ describe("taskctl doctor — the report", () => {
 
   it("lists a turn running past the display threshold, and stops nothing", async () => {
     const dir = tempDir();
-    const { script } = sentinel(dir, {
+    const { script, record } = sentinel(dir, {
       tasks: [
         { identifier: "T-1", title: "Long turn", status: "in_progress", heartbeat_at: at(5 * MIN) },
         { identifier: "T-2", title: "Short turn", status: "in_progress", heartbeat_at: at(5 * MIN) },
@@ -578,6 +579,7 @@ describe("taskctl doctor — the report", () => {
         {
           id: "T-1-worker",
           card: "T-1",
+          worker_key: "alice:T-1:1",
           queue_kind: "handoff",
           status: "processing",
           claimedAt: at(2 * 60 * MIN),
@@ -585,22 +587,63 @@ describe("taskctl doctor — the report", () => {
         {
           id: "T-2-worker",
           card: "T-2",
+          worker_key: "alice:T-2:1",
           queue_kind: "handoff",
           status: "processing",
           claimedAt: at(10 * MIN),
         },
       ],
     });
+    const queueBefore = readFileSync(join(dir, "cards.queue.json"), "utf8");
+    // The retired config key must not feed the threshold: it is a constant.
+    writeFileSync(
+      join(dir, "config.env"),
+      "MEERKAT_TASKPANEL_SESSION_TURN_TIMEOUT=60\n",
+    );
+    const env = { HOME: dir, MEERKAT_TASKPANEL_SESSION_TURN_TIMEOUT: "60" };
 
-    const report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
-    assert.equal(report.long_turns.threshold_ms, 60 * MIN, "the threshold is named in the report");
+    const previousCalls = process.env.TP_CALLS;
+    process.env.TP_CALLS = record;
+    let report;
+    try {
+      report = doctorReport(optsFor(dir, script), env, deps());
+    } finally {
+      if (previousCalls === undefined) delete process.env.TP_CALLS;
+      else process.env.TP_CALLS = previousCalls;
+    }
+
+    assert.equal(report.long_turns.threshold_ms, LONG_TURN_VISIBLE_MS, "one exported constant");
     assert.deepEqual(
-      report.long_turns.rows.map((row) => [row.ref, row.age_ms]),
-      [["T-1", 120 * MIN]],
-      "only the turn past the threshold is listed, oldest first",
+      report.long_turns.rows.map((row) => [
+        row.ref,
+        row.worker_key,
+        row.turn_started_at,
+        row.age_ms,
+      ]),
+      [["T-1", "alice:T-1:1", at(2 * 60 * MIN), 120 * MIN]],
+      "the row names the card, its worker key, the turn's start and its age, oldest first",
     );
     assert.equal(report.long_turns.total, 1);
     assert.ok(report.attention_reasons.includes("long_turns: 1"));
+
+    // Display only, pinned three ways: the queue file is untouched, no board
+    // call moves a card, and no board call writes a heartbeat on the turn's
+    // behalf. The doctor has no kill path at all.
+    assert.equal(readFileSync(join(dir, "cards.queue.json"), "utf8"), queueBefore);
+    const calls = readFileSync(record, "utf8")
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line));
+    assert.equal(
+      calls.some((argv) => argv.includes("move")),
+      false,
+      "the doctor never moves a card",
+    );
+    assert.equal(
+      calls.some((argv) => argv.includes("heartbeat")),
+      false,
+      "the doctor never sends a heartbeat for a turn",
+    );
 
     let out = "";
     const exit = await main(
@@ -614,21 +657,16 @@ describe("taskctl doctor — the report", () => {
         "--actor-kind", "claude",
         "--home", dir,
       ],
-      { HOME: dir },
+      env,
       deps(),
       { out: (text) => (out += text) },
     );
     assert.equal(exit, 0);
     const parsed = JSON.parse(out);
     assert.deepEqual(
-      parsed.long_turns.rows.map((row) => row.ref),
-      ["T-1"],
+      parsed.long_turns.rows.map((row) => [row.ref, row.worker_key]),
+      [["T-1", "alice:T-1:1"]],
       "doctor --json carries the display-only long-turn row",
-    );
-    assert.equal(
-      readFileSync(join(dir, "cards.queue.json"), "utf8").includes('"processing"'),
-      true,
-      "a long turn keeps its row; the doctor never stops it",
     );
   });
 

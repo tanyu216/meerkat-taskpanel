@@ -940,7 +940,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   // 5a. Turns that have been running longer than the display threshold. A turn
   // has no wall-clock bound (ADR 0039), so nothing is stopped; this row is the
   // one way a human sees "alive but not working". `claimedAt` is the claim's
-  // start, written just before the send.
+  // start, written just before the send; `worker_key` names the session the
+  // human would look at. Display only: the doctor never moves a card, kills a
+  // turn or writes a heartbeat.
   const longTurns = { threshold_ms: LONG_TURN_VISIBLE_MS, rows: [], total: 0 };
   for (const row of queueRows) {
     if (String(row?.status ?? "") !== "processing") continue;
@@ -950,9 +952,10 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     if (ageMs < LONG_TURN_VISIBLE_MS) continue;
     longTurns.rows.push({
       ref: row?.card ?? null,
+      worker_key: typeof row?.worker_key === "string" ? row.worker_key : null,
       role: row?.role ?? null,
       queue_kind: row?.queue_kind ?? "handoff",
-      claimed_at: row?.claimedAt,
+      turn_started_at: row?.claimedAt ?? null,
       age_ms: ageMs,
     });
   }
@@ -1886,7 +1889,8 @@ function humanReport(report) {
     );
     for (const row of report.long_turns.rows) {
       lines.push(
-        `  ${row.ref ?? "?"}  ${row.role ?? row.queue_kind}  ${minutes(row.age_ms)}`.trimEnd(),
+        `  ${row.ref ?? "?"}  ${row.worker_key ?? row.role ?? row.queue_kind}  ` +
+          `since ${row.turn_started_at ?? "?"}  ${minutes(row.age_ms)}`.trimEnd(),
       );
     }
   }

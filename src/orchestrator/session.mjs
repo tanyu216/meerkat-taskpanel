@@ -2807,10 +2807,35 @@ export function createSessionPool(input = {}) {
     // path the turn takes.
     const sendCardJob = async (job) => {
       const pulse = startCardPulse(job);
+      const startedAt = now();
+      let outcome = "failed";
+      let error = null;
       try {
-        return await sendCardTurn(job);
+        const result = await sendCardTurn(job);
+        const turn = result?.outcome;
+        if (turn?.ok === true) outcome = "ok";
+        else if (turn?.interrupted === true) outcome = "interrupted";
+        if (turn?.ok !== true && typeof turn?.error === "string") error = turn.error;
+        return result;
       } finally {
         pulse.stop();
+        // A turn has no wall-clock bound; its duration is the fact that makes a
+        // stalled pool visible. One `card_turn` record per finished turn, in
+        // the same shape as `skill_opener`: the age distribution is computed
+        // from these lines, never from a timer.
+        const durationMs = Math.max(0, now() - startedAt);
+        const timing = {
+          key: job.key,
+          card: job.cards[0]?.card ?? null,
+          duration_ms: durationMs,
+          outcome,
+          ...(error === null ? {} : { error }),
+        };
+        log(`session: ${job.key} card turn finished in ${durationMs}ms (${outcome})`, {
+          level: outcome === "ok" ? "info" : "warn",
+          event: "card_turn",
+          ...timing,
+        });
       }
     };
     const sends = jobs.map((job) => sendCardJob(job));

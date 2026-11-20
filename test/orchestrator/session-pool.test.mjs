@@ -1766,6 +1766,52 @@ describe("session pool", () => {
     await pool.stop();
   });
 
+  it("records one card_turn duration line per finished turn", async (t) => {
+    const f = fixture(t);
+    const logs = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const record = logs.find((entry) => entry.meta?.event === "card_turn");
+    assert.ok(record, `one turn emits one duration line: ${JSON.stringify(logs)}`);
+    assert.equal(record.meta.card, "T-1");
+    assert.equal(record.meta.key, workerKey("T-1", 1));
+    assert.equal(record.meta.outcome, "ok");
+    assert.equal(record.meta.level, "info");
+    assert.equal(typeof record.meta.duration_ms, "number");
+    assert.ok(record.meta.duration_ms >= 0, "the duration is a measured age, not a timer");
+    assert.equal("error" in record.meta, false, "a successful turn carries no error");
+  });
+
+  it("names a failed card_turn with its error and warn level", async (t) => {
+    const f = fixture(t);
+    const logs = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool({ behavior: () => ({ ok: false, error: "turn failed" }) }),
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const record = logs.find((entry) => entry.meta?.event === "card_turn");
+    assert.ok(record);
+    assert.equal(record.meta.outcome, "failed");
+    assert.equal(record.meta.level, "warn");
+    assert.equal(record.meta.error, "turn failed");
+    assert.equal(record.meta.card, "T-1");
+    assert.equal(record.meta.key, workerKey("T-1", 1));
+  });
+
   it("checks a retried handoff against the board before dispatching it", async (t) => {
     const f = fixture(t);
     const fake = fakePool();
