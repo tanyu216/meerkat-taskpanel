@@ -12,6 +12,8 @@
  */
 
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 import { readOnlyDeniedTools } from "../../foundation/role-tools.mjs";
 import { lineSplitter, writeJsonLine } from "../kind-session.mjs";
@@ -24,7 +26,8 @@ import { lineSplitter, writeJsonLine } from "../kind-session.mjs";
  * reviewer — are the exception: their write tools are denied. A deny rule is
  * enforced even under `bypassPermissions`, where an allow list would be inert.
  *
- * @param {{opts: object, sessionId?: string|null, role?: string, systemPrompt?: string|null}} input
+ * @param {{opts: object, sessionId?: string|null, role?: string, skillPath?: string|null,
+ *   systemPrompt?: string|null}} input
  * @returns {string[]}
  */
 export function sessionArgs(input) {
@@ -43,10 +46,29 @@ export function sessionArgs(input) {
   if (input.sessionId !== undefined && input.sessionId !== null && input.sessionId !== "") {
     args.push("--resume", String(input.sessionId));
   }
-  // The card's context is a system prompt from the first turn, so a lost opener
-  // turn cannot leave the agent without the card, plan, flags or board rules.
+  // The role skill is loaded at open, not by a `/<skill>` turn: the CLI takes a
+  // string here (it does not read a file), so the entry is read and shipped with
+  // the directory note that keeps its relative `references/...` resolvable from
+  // the card's cwd. The card's own context follows in the same value — the CLI
+  // documents one `<prompt>`, so a second flag could silently replace this one.
+  const systemParts = [];
+  if (typeof input.skillPath === "string" && input.skillPath !== "") {
+    try {
+      const body = readFileSync(input.skillPath, "utf8");
+      systemParts.push(
+        `Skill directory: ${dirname(input.skillPath)}.\n` +
+          "Relative paths in this skill resolve against that directory.\n\n" +
+          body,
+      );
+    } catch {
+      // A missing skill file contributes nothing; the card context still does.
+    }
+  }
   if (typeof input.systemPrompt === "string" && input.systemPrompt !== "") {
-    args.push("--append-system-prompt", input.systemPrompt);
+    systemParts.push(input.systemPrompt);
+  }
+  if (systemParts.length > 0) {
+    args.push("--append-system-prompt", systemParts.join("\n\n"));
   }
   return args;
 }
@@ -96,8 +118,8 @@ function waitFor(predicate, timeoutMs, stepMs = 50) {
 class ClaudeSession {
   /**
    * @param {{opts: object, cwd: string, sessionId?: string|null, role?: string,
-   *   systemPrompt?: string|null, bin?: string, log: (line: string) => void,
-   *   onEvent?: (event: object) => void}} input
+   *   skillPath?: string|null, systemPrompt?: string|null, bin?: string,
+   *   log: (line: string) => void, onEvent?: (event: object) => void}} input
    */
   constructor(input) {
     this.opts = input.opts;
@@ -305,7 +327,8 @@ export function createClaudePool(input) {
   return {
     actorKind: "claude",
     /**
-     * @param {{cwd: string, sessionId?: string|null, role?: string, systemPrompt?: string|null}} options
+     * @param {{cwd: string, sessionId?: string|null, role?: string, skillPath?: string|null,
+     *   systemPrompt?: string|null}} options
      */
     openSession(options) {
       const session = new ClaudeSession({
@@ -313,6 +336,7 @@ export function createClaudePool(input) {
         cwd: options.cwd,
         sessionId: options.sessionId ?? null,
         role: options.role ?? "worker",
+        skillPath: options.skillPath ?? null,
         systemPrompt: options.systemPrompt ?? null,
         bin: input.bin,
         env: input.env,

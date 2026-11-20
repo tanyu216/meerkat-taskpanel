@@ -490,23 +490,26 @@ describe("director discovery", () => {
 });
 
 describe("skill loading support", () => {
-  it("names only the hosts verified to expand a `/skill` opener, and fails closed", () => {
-    assert.equal(supportsSkillOpener("claude"), true);
+  it("names no host that expands a `/skill` opener, and fails closed", () => {
+    // Every kind the loop ships now loads its role skill inside the adapter, so
+    // the message-opener list is empty. The predicate stays for the future host
+    // that has no injection point.
+    assert.equal(supportsSkillOpener("claude"), false);
     assert.equal(supportsSkillOpener("codex"), false);
     assert.equal(supportsSkillOpener("pi"), false);
     assert.equal(supportsSkillOpener(undefined), false);
     assert.equal(supportsSkillOpener(null), false);
   });
 
-  it("loads the skill inside the adapter on Codex and Pi", () => {
+  it("loads the skill inside the adapter on every kind", () => {
+    assert.equal(supportsInlineSkill("claude"), true);
     assert.equal(supportsInlineSkill("codex"), true);
     assert.equal(supportsInlineSkill("pi"), true);
-    assert.equal(supportsInlineSkill("claude"), false);
     assert.equal(supportsInlineSkill("openclaw"), false);
   });
 
   it("has one mode per kind", () => {
-    assert.equal(skillLoadMode("claude"), "opener");
+    assert.equal(skillLoadMode("claude"), "inline");
     assert.equal(skillLoadMode("codex"), "inline");
     assert.equal(skillLoadMode("pi"), "inline");
     assert.equal(skillLoadMode("openclaw"), "none");
