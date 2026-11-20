@@ -78,6 +78,10 @@
 
 ### 2.4 B10 · 创建
 
+> **已撤回（R20，2026-11-20）。** 本节的 kind 切换与结构化 evolution 面板被
+> `DESIGN.md` §37 撤回：创建面只剩 R18/R19 的一段描述、三条例句与项目；持续改进由 intake
+> lane 从描述建 `backlog` 草稿、人再确认冻结。下表是 R20 之前的记录，仅作历史。
+
 | 座位 | 本轮取值 |
 |---|---|
 | 状态 | `form[data-create-task-form][data-create-kind="task\|evolution"]` |

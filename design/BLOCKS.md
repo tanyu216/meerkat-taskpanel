@@ -1043,28 +1043,17 @@ where the stamp is `[data-activity-at]` — 实测全文档 `[data-activity-row]
 **只在 `[data-activity-row]` / `[data-activity-actor]` 这两枚属性上同名**；抽屉族的
 `[data-activity-ts]` 与 B26 的 `[data-activity-at]` 不同名，不冲突。
 
-## B10 · Create surface — one switch, two panels
+## B10 · Create surface — one description, one project
 
-`dialog[data-create-task]` → `.td-modal-box.td-intake-box` → `form[data-create-task-form]`
-with `data-create-kind="task|evolution"`. Task (the default) is one description and one
-project; evolution is the one structured composer:
+`dialog[data-create-task]` → `.td-modal-box.td-intake-box` → `form[data-create-task-form]`.
 
 | Field | Hook |
 |---|---|
-| The kind switch | `[data-create-kind-option]` × 2 (`data-create-kind-option="task|evolution"`), `aria-pressed` on each; the form's `data-create-kind` is the state every other hook follows |
-| The description (task) | `[data-create-task-text]` — a `.td-textarea`, 8rem floor, labelled "Describe the work" |
-| Three examples (task) | `[data-create-task-example]` × 3 (`data-example-kind="simple|medium|complex"`) — a press **fills** the box |
-| Goal (evolution) | `[data-create-evo-goal]` — one sentence the evaluator holds the work to |
-| Criteria (evolution) | `[data-create-evo-criteria]` → `[data-create-evo-criterion]` rows; each row `[data-create-evo-criterion-text]` · `[data-create-evo-criterion-eval]` (`review|command`) · `[data-create-evo-criterion-command]` (revealed only by `command`) · `[data-create-evo-criterion-remove]`; `[data-create-evo-add]` adds a row, ceiling 128 |
-| Rounds (evolution) | `[data-create-evo-slice]` (1–12) · `[data-create-evo-max]` (1–64) |
+| The description | `[data-create-task-text]` — a `.td-textarea`, 8rem floor, labelled "Describe the work" |
+| Three examples | `[data-create-task-example]` × 3 (`data-example-kind="simple|medium|complex"`) — a press **fills** the box |
 | The project | `[data-create-task-project]` — the request's project; the default is the working one |
 | Hint | `[data-create-task-hint]` — says the supervisor hands this to the director, which files the cards |
-| Submit | `[data-create-task-submit]` — disabled until the box holds text and a project is chosen; on the evolution panel its word and the dialog title follow the kind |
-
-The two panels are `[data-create-panel="task"]` and `[data-create-panel="evolution"]`,
-mutually exclusive through `hidden`. The title (`[data-create-task-title]`) and the submit
-label are restated by `writeCreateKind`, because `translateTree` re-words both from the
-task keys on a language switch.
+| Submit | `[data-create-task-submit]` — disabled until the box holds text and a project is chosen |
 
 > **R18 — the routing left this surface.** The dialog used to carry the eight routing fields
 > (priority, assignee, project, status, reporter, labels, parent, depends-on) plus the
@@ -1073,16 +1062,14 @@ task keys on a language switch.
 > stay editable in the **drawer** (B09/B22/B23/B25), so a human can still correct a card once
 > it exists. The retired relation fields are B24.
 
-**TP-0234 — evolution is the one creation path that stays structured.** The task
-composer is a description because the director decides the card's fields; an evolution's
-goal and criteria are different in kind: they are the **frozen contract** every round is
-evaluated against, and no agent may edit them after the freeze (ADR 0027). So the
-evolution panel keeps Goal, one row per criterion with its evaluation form, the checkpoint
-cadence (1–12) and the safety cap (1–64), and states the freeze before the submit. The
-`command` evaluation and its command row are the forward half of P3 (TP-0231): the
-prototype designs the end state, and the implementation must not accept a command row
-before the service stores one. The receipt is `toast.evolutionCreated` — the human
-completed this creation, unlike the intake toast.
+> **R20 — the kind switch and the evolution panel are withdrawn.** TP-0234 had added
+> `[data-create-kind-option]` × 2 and a structured evolution panel (goal, criterion rows,
+> checkpoint cadence, safety cap) that created a pre-frozen card. The kind, like every other
+> routing fact, is the director's: a description that names an outcome reached over several
+> deliveries is filed by the intake lane as a `backlog` evolution draft, with the criteria
+> taken **verbatim** from the person's words and the derived ones proposed for confirmation
+> (`skills/meerkat-director/references/intake.md`). The person confirms the freeze outside
+> this dialog; the create surface asks for one description and one project, and nothing else.
 
 **The panel is narrower than the old form.** `.td-modal-box.td-intake-box` is
 `min(640px, calc(100vw − 32px))`; the scrim keeps a 16px gutter per side. The two classes are

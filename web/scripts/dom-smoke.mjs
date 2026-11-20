@@ -5068,11 +5068,10 @@ export async function run() {
         submitDisabled: submit?.disabled ?? null,
         examples: document.querySelectorAll("[data-create-task] [data-create-task-example]").length,
         twoCol: document.querySelectorAll("[data-create-task] [data-create-two-col]").length,
-        // TP-0234 — one title seat whose copy follows the kind, and the two
-        // mutually exclusive panels behind the switch.
         titleField: document.querySelectorAll("[data-create-task] [data-create-task-title]").length,
         titleText: document.querySelector("[data-create-task] [data-create-task-title]")?.textContent.trim() ?? null,
-        kindValue: document.querySelector("[data-create-task] [data-create-task-form]")?.getAttribute("data-create-kind") ?? null,
+        // R20 — the kind switch and its structured panel are gone; the dialog
+        // asks for one description and one project.
         kindOptions: document.querySelectorAll("[data-create-task] [data-create-kind-option]").length,
         panels: document.querySelectorAll("[data-create-task] [data-create-panel]").length,
       };
@@ -5085,9 +5084,8 @@ export async function run() {
     composerCheck(composerState.twoCol === 0, "the old two-column routing form is still rendered");
     composerCheck(composerState.titleField === 1, `the composer has ${composerState.titleField} title seats, expected 1`);
     composerCheck(composerState.titleText === "New task", `the dialog title is ${JSON.stringify(composerState.titleText)}, expected "New task"`);
-    composerCheck(composerState.kindValue === "task", `the form opens on kind ${JSON.stringify(composerState.kindValue)}, expected task`);
-    composerCheck(composerState.kindOptions === 2, `found ${composerState.kindOptions} kind rows, expected 2`);
-    composerCheck(composerState.panels === 2, `found ${composerState.panels} create panels, expected 2`);
+    composerCheck(composerState.kindOptions === 0, `found ${composerState.kindOptions} kind rows, expected none since R20`);
+    composerCheck(composerState.panels === 0, `found ${composerState.panels} create panels, expected none since R20`);
 
     // R19 — the examples are a reading ladder, one full-width row each.
     const composerRows = await page.evaluate(() => {
@@ -5159,12 +5157,12 @@ export async function run() {
 
     // --- TP-0234 · the evolution surfaces ------------------------------------
     //
-    // Four faces over one kind: the card's badge and progress line, the Kind
-    // filter, the drawer's brief/progress ledger, and the create panel's frozen
-    // composer. The prototype is the design oracle for the hooks; these legs
-    // read the built app. Numbers are asserted as **relations the wire states**
-    // (round/max, met/total, slice, increment), never as a demo's hard-coded
-    // count.
+    // Three faces over one kind: the card's badge and progress line, the Kind
+    // filter, and the drawer's brief/progress ledger. The prototype is the
+    // design oracle for the hooks; these legs read the built app. Numbers are
+    // asserted as **relations the wire states** (round/max, met/total, slice,
+    // increment), never as a demo's hard-coded count. (R20 withdrew the fourth
+    // face, the create panel's frozen composer.)
     const evoFailures = [];
     const evoCheck = (ok, message) => { if (!ok) evoFailures.push(message); };
 
@@ -5536,81 +5534,6 @@ export async function run() {
     evoCheck(taskDrawer.progressSection === 0, "a childless card drew a Progress section; the ratio needs children to state");
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
-
-    // ④ the create panel: Task/Evolution switch, the frozen-brief fields, and a
-    //    real `POST /api/v1/tasks` whose body carries the freeze.
-    await page.click("[data-new-task]");
-    await page.waitForTimeout(250);
-    await page.click('[data-create-task] [data-create-kind-option="evolution"]');
-    await page.waitForTimeout(120);
-    const evoPanel = await page.evaluate(() => {
-      const root = document.querySelector("[data-create-task]");
-      const painted = (el) => !!el && el.getClientRects().length > 0;
-      return {
-        kindValue: root.querySelector("[data-create-task-form]")?.getAttribute("data-create-kind") ?? null,
-        title: root.querySelector("[data-create-task-title]")?.textContent.trim() ?? null,
-        submit: root.querySelector("[data-create-task-submit]")?.textContent.trim() ?? null,
-        taskPanelShown: painted(root.querySelector('[data-create-panel="task"]')),
-        evolutionPanelShown: painted(root.querySelector('[data-create-panel="evolution"]')),
-        criterionRows: root.querySelectorAll("[data-create-evo-criterion]").length,
-        evalDisabled: root.querySelector("[data-create-evo-criterion-eval]")?.disabled ?? null,
-        commandRows: root.querySelectorAll("[data-create-evo-criterion-command]").length,
-        slice: root.querySelector("[data-create-evo-slice]")?.value ?? null,
-        max: root.querySelector("[data-create-evo-max]")?.value ?? null,
-        submitDisabled: root.querySelector("[data-create-task-submit]")?.disabled ?? null,
-      };
-    });
-    evoCheck(evoPanel.kindValue === "evolution", `the switch wrote ${JSON.stringify(evoPanel.kindValue)}`);
-    evoCheck(evoPanel.title === "New evolution" && evoPanel.submit === "Create evolution", `the dialog words are ${JSON.stringify([evoPanel.title, evoPanel.submit])}`);
-    evoCheck(evoPanel.taskPanelShown === false && evoPanel.evolutionPanelShown === true, "the two panels are not mutually exclusive");
-    evoCheck(evoPanel.criterionRows === 2, `the panel opens with ${evoPanel.criterionRows} criterion rows, expected 2`);
-    evoCheck(evoPanel.evalDisabled === true, "the evaluation seat must be disabled before P3");
-    evoCheck(evoPanel.commandRows === 0, "the command row must not render before P3");
-    evoCheck(evoPanel.slice === "12" && evoPanel.max === "12", `the budget defaults are ${JSON.stringify([evoPanel.slice, evoPanel.max])}`);
-    evoCheck(evoPanel.submitDisabled === true, "an empty evolutionary brief leaves the submit enabled");
-
-    const evoGoal = "The board stays responsive at 500 cards";
-    const evoCriteria = ["First paint under 1s", "List keeps server pagination"];
-    await page.fill("[data-create-task] [data-create-evo-goal]", evoGoal);
-    await page.locator("[data-create-task] [data-create-evo-criterion-text]").nth(0).fill(evoCriteria[0]);
-    await page.locator("[data-create-task] [data-create-evo-criterion-text]").nth(1).fill(evoCriteria[1]);
-    await page.waitForTimeout(120);
-    const evoReady = await page.evaluate(() => ({
-      submitDisabled: document.querySelector("[data-create-task] [data-create-task-submit]")?.disabled ?? null,
-    }));
-    evoCheck(evoReady.submitDisabled === false, "the submit stays disabled after a complete brief");
-
-    const evoPosted = [];
-    await page.route("**/api/v1/tasks", async (route) => {
-      if (route.request().method() !== "POST") return route.continue();
-      evoPosted.push(JSON.parse(route.request().postData() ?? "{}"));
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          ok: true,
-          data: { task: { id: "td_new_evo", identifier: "TD-NEW", kind: "evolution", version: 1, evolution: { slice_rounds: 12 } } },
-        }),
-      });
-    });
-    await page.click("[data-create-task] [data-create-task-submit]");
-    await page.waitForTimeout(500);
-    const evoSubmitted = await page.evaluate(() => ({
-      hidden: document.querySelector("[data-create-task]")?.hidden ?? null,
-      toasts: [...document.querySelectorAll("[data-toast-region] [data-toast-text]")].map((el) => el.textContent.trim()),
-    }));
-    evoCheck(evoPosted.length === 1, `the submit posted ${evoPosted.length} create requests`);
-    evoCheck(evoPosted[0]?.kind === "evolution", `the posted kind is ${JSON.stringify(evoPosted[0]?.kind)}`);
-    evoCheck(evoPosted[0]?.title === evoGoal && evoPosted[0]?.goal === evoGoal, `the posted title/goal are ${JSON.stringify([evoPosted[0]?.title, evoPosted[0]?.goal])}`);
-    evoCheck(JSON.stringify(evoPosted[0]?.criterion) === JSON.stringify(evoCriteria), `the posted criteria are ${JSON.stringify(evoPosted[0]?.criterion)}`);
-    evoCheck(evoPosted[0]?.max_rounds === 12, `the posted max_rounds is ${JSON.stringify(evoPosted[0]?.max_rounds)}`);
-    evoCheck(evoPosted[0]?.slice_rounds === undefined, "the default checkpoint cadence must not ride the create wire");
-    evoCheck(typeof evoPosted[0]?.project_id === "string" && evoPosted[0].project_id !== "", "the posted project_id is empty");
-    evoCheck(typeof evoPosted[0]?.idem === "string" && evoPosted[0].idem.length > 0, "the posted request carries no idempotency key");
-    evoCheck(evoSubmitted.hidden === true, "a successful evolution submit left the dialog open");
-    evoCheck(evoSubmitted.toasts.some((line) => line.includes("Evolution created")), `the evolution receipt did not appear (${JSON.stringify(evoSubmitted.toasts)})`);
-    await page.unroute("**/api/v1/tasks");
-    await page.waitForTimeout(2900); // the evolution toast retires
 
     // --- R12 · the filters bar's one line, and the board's equal-height chain ---
     //

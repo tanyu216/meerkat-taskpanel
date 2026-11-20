@@ -221,31 +221,6 @@
       "createTask.example.medium": "After the filter-bar refactor lands, add label filtering to the board.",
       "createTask.example.complex": "Ship the intake composer: Linus implements it, then Turing writes and runs the regression tests once the implementation is delivered.",
       "createTask.field.project": "Project",
-      /* the second creation path — the only structured composer, because the
-         goal and criteria are the frozen contract, not a description */
-      "createTask.kind": "What are you creating?",
-      "createTask.kind.task": "Task",
-      "createTask.kind.evolution": "Evolution",
-      "createTask.evolution.title": "New evolution",
-      "createTask.evolution.lead": "An evolution repeats plan → deliver → evaluate until every criterion is met or the safety cap is reached. You freeze the goal and the criteria; agents cannot change them.",
-      "createTask.evolution.goal": "Goal",
-      "createTask.evolution.goalPlaceholder": "Say what should be true when this evolution is done…",
-      "createTask.evolution.goalHint": "One sentence the evaluator can hold the work to.",
-      "createTask.evolution.criteria": "Criteria",
-      "createTask.evolution.criterionPlaceholder": "A criterion the reviewer can judge…",
-      "createTask.evolution.evaluation": "Evaluation",
-      "createTask.evolution.eval.review": "Review",
-      "createTask.evolution.eval.command": "Command",
-      "createTask.evolution.commandPlaceholder": "Command whose output is the evidence…",
-      "createTask.evolution.removeCriterion": "Remove criterion",
-      "createTask.evolution.addCriterion": "Add criterion",
-      "createTask.evolution.criteriaHint": "Each criterion is evaluated every round; at most 128.",
-      "createTask.evolution.slice": "Checkpoint cadence",
-      "createTask.evolution.sliceHint": "Every 1–12 rounds, the director checks in.",
-      "createTask.evolution.maxRounds": "Safety cap",
-      "createTask.evolution.maxRoundsHint": "1–64 rounds; the hard stop for agents.",
-      "createTask.evolution.freeze": "Creating this evolution freezes the criteria. Agents cannot edit them afterwards.",
-      "createTask.evolution.submit": "Create evolution",
       /* The two roster controls: free text, fuzzy match, no roster editor. */
       "combo.assigneePlaceholder": "Search or type a new name…",
       "combo.reporterPlaceholder": "Search or type a new name…",
@@ -301,7 +276,6 @@
       "toast.intakeAccepted": "Received — the director is filing the cards",
       "toast.intakeConsumed": "Cards created:",
       "toast.intakeFailed": "Could not file cards:",
-      "toast.evolutionCreated": "Evolution created — criteria frozen",
       "toast.projectCreated": "Created project",
       "toast.projectSwitched": "Switched to project",
       "toast.copied": "Copied to clipboard",
@@ -603,29 +577,6 @@
       "createTask.example.medium": "等筛选栏重构完成后，给看板加标签筛选。",
       "createTask.example.complex": "实现需求投递框：由 Linus 开发，交付后由 Turing 编写并执行回归测试。",
       "createTask.field.project": "项目",
-      "createTask.kind": "创建什么？",
-      "createTask.kind.task": "任务",
-      "createTask.kind.evolution": "持续改进",
-      "createTask.evolution.title": "新建持续改进",
-      "createTask.evolution.lead": "持续改进会按「计划 → 执行 → 评估」循环，直到每条判据都达成或到达安全上限。目标和判据由你冻结，agent 不能修改。",
-      "createTask.evolution.goal": "目标",
-      "createTask.evolution.goalPlaceholder": "用一句话说明这轮持续改进完成时应该是什么样……",
-      "createTask.evolution.goalHint": "一句话，评估者可以据此判断工作是否达标。",
-      "createTask.evolution.criteria": "判据",
-      "createTask.evolution.criterionPlaceholder": "评审者可以判断的一条判据……",
-      "createTask.evolution.evaluation": "评估方式",
-      "createTask.evolution.eval.review": "评审",
-      "createTask.evolution.eval.command": "命令",
-      "createTask.evolution.commandPlaceholder": "输出即证据的命令……",
-      "createTask.evolution.removeCriterion": "删除判据",
-      "createTask.evolution.addCriterion": "添加判据",
-      "createTask.evolution.criteriaHint": "每条判据每一轮都会评估，最多 128 条。",
-      "createTask.evolution.slice": "检查点间隔",
-      "createTask.evolution.sliceHint": "每 1–12 轮由 director 检查一次。",
-      "createTask.evolution.maxRounds": "安全上限",
-      "createTask.evolution.maxRoundsHint": "1–64 轮，agent 的硬性停点。",
-      "createTask.evolution.freeze": "创建后判据即冻结，agent 不能修改。",
-      "createTask.evolution.submit": "创建持续改进",
       "combo.assigneePlaceholder": "搜索或输入新姓名…",
       "combo.reporterPlaceholder": "搜索或输入新姓名…",
       "combo.empty": "无匹配——使用时将保存为新姓名。",
@@ -677,7 +628,6 @@
       "toast.intakeAccepted": "已收到，director 正在拆卡",
       "toast.intakeConsumed": "已创建：",
       "toast.intakeFailed": "拆卡失败：",
-      "toast.evolutionCreated": "已创建持续改进，判据已冻结",
       "toast.projectCreated": "已创建项目",
       "toast.projectSwitched": "已切换到项目",
       "toast.copied": "已复制",
@@ -2314,11 +2264,6 @@
        come after it. */
     renderActivityFilters();
 
-    /* TP-0234 — the create dialog's title and submit label follow the kind in
-       force. `translateTree` has just re-worded both hooks back to the task
-       copy, so the active kind restates them here. */
-    writeCreateKind($("[data-create-task-form]").attr("data-create-kind") || "task");
-
     applyFilters();
   }
 
@@ -2886,64 +2831,10 @@
 
   /* The composer holds one value, so the native reset plus the project and the
      box is the whole opening state. */
-  /* TP-0234 — the create surface's kind switch. The two panels are one form:
-     `data-create-kind` on the form is the state, and the title, the submit
-     label and which panel is on screen all follow from that one write. */
-  var CREATE_TITLE_KEY = {
-    task: "createTask.title",
-    evolution: "createTask.evolution.title",
-  };
-  var CREATE_SUBMIT_KEY = {
-    task: "createTask.submit",
-    evolution: "createTask.evolution.submit",
-  };
-  /* The rows the markup ships with. The dialog opens on this many blank rows;
-     a reset returns to it rather than to one, so the first composition is the
-     same as every later one. */
-  var INITIAL_CRITERION_ROWS = 2;
-
-  function writeCreateKind(kind) {
-    if (kind !== "evolution") kind = "task";
-    var $form = $("[data-create-task-form]");
-    $form.attr("data-create-kind", kind);
-    $form.find("[data-create-kind-option]").each(function () {
-      $(this).attr(
-        "aria-pressed",
-        String($(this).attr("data-create-kind-option") === kind)
-      );
-    });
-    $form.find("[data-create-panel]").each(function () {
-      $(this).prop("hidden", $(this).attr("data-create-panel") !== kind);
-    });
-    $("[data-create-task-title]").text(text(CREATE_TITLE_KEY[kind]));
-    $("[data-create-task-submit]").text(text(CREATE_SUBMIT_KEY[kind]));
-  }
-
-  /* One criterion row, blank: the evaluation goes back to review and the
-     command field (which only a `command` row shows) is emptied and hidden. */
-  function resetCriterionRow($row) {
-    $row.find("[data-create-evo-criterion-text]").val("");
-    $row.find("[data-create-evo-criterion-eval]").val("review");
-    $row.find("[data-create-evo-criterion-command]").val("").prop("hidden", true);
-  }
-
   function resetCreateTask($form) {
     if ($form[0] && typeof $form[0].reset === "function") $form[0].reset();
     $("[data-create-task-project]").val(state.project);
     $form.find("[data-create-task-text]").val("");
-    $form.find("[data-create-evo-goal]").val("");
-    /* Drop the rows the last composition added, then blank the ones the
-       markup ships. `form.reset()` restores the static rows' default values,
-       but not `hidden` on the command field, so every surviving row is reset
-       through the same writer the add button uses. */
-    var $rows = $form.find(
-      "[data-create-evo-criteria] [data-create-evo-criterion]"
-    );
-    $rows.slice(INITIAL_CRITERION_ROWS).remove();
-    $rows.slice(0, INITIAL_CRITERION_ROWS).each(function () {
-      resetCriterionRow($(this));
-    });
-    writeCreateKind("task");
   }
 
 
@@ -4917,73 +4808,11 @@
       $("[data-create-task-text]").val(String($(this).text() || ""));
     });
 
-    /* TP-0234 — the create surface's kind switch and its criteria rows. Every
-       control here is delegated on the form, so the structural panel swap
-       never has to re-bind anything. */
-    $("[data-create-task-form]").on("click", "[data-create-kind-option]", function () {
-      writeCreateKind($(this).attr("data-create-kind-option"));
-    });
-
-    $("[data-create-task-form]").on("click", "[data-create-evo-add]", function () {
-      var $rows = $("[data-create-evo-criteria] [data-create-evo-criterion]");
-      if ($rows.length >= 128) return; // the domain's ceiling, not a layout cap
-      var $clone = $rows.first().clone();
-      resetCriterionRow($clone);
-      $("[data-create-evo-criteria]").append($clone);
-      $clone.find("[data-create-evo-criterion-text]").trigger("focus");
-    });
-
-    $("[data-create-task-form]").on("click", "[data-create-evo-criterion-remove]", function () {
-      var $row = $(this).closest("[data-create-evo-criterion]");
-      var $rows = $("[data-create-evo-criteria] [data-create-evo-criterion]");
-      if ($rows.length <= 1) {
-        resetCriterionRow($row);
-        $row.find("[data-create-evo-criterion-text]").trigger("focus");
-        return;
-      }
-      $row.remove();
-    });
-
-    /* A criterion evaluated by a command carries that command as its evidence;
-       choosing `command` is what reveals the field. */
-    $("[data-create-task-form]").on("change", "[data-create-evo-criterion-eval]", function () {
-      var $row = $(this).closest("[data-create-evo-criterion]");
-      var $command = $row.find("[data-create-evo-criterion-command]");
-      var isCommand = $(this).val() === "command";
-      $command.prop("hidden", !isCommand);
-      if (isCommand) $command.trigger("focus");
-    });
-
     /* The prototype has no supervisor, so the submit is the receipt the
-       implementation shows: the request was accepted for the decision lane.
-       Evolution is the one creation path the human completes themselves — the
-       goal and criteria are frozen with the card — so its receipt says so. */
+       implementation shows: the request was accepted for the decision lane. */
     $("[data-create-task-form]").on("submit", function (event) {
       event.preventDefault();
       var $form = $(this);
-      var kind = $form.attr("data-create-kind") || "task";
-
-      if (kind === "evolution") {
-        var goal = $.trim(String($form.find("[data-create-evo-goal]").val() || ""));
-        var criteria = [];
-        $form.find("[data-create-evo-criterion-text]").each(function () {
-          var value = $.trim(String($(this).val() || ""));
-          if (value) criteria.push(value);
-        });
-        if (!goal) {
-          $form.find("[data-create-evo-goal]").trigger("focus");
-          return;
-        }
-        if (!criteria.length) {
-          $form.find("[data-create-evo-criterion-text]").first().trigger("focus");
-          return;
-        }
-        closeModal("[data-create-task]");
-        resetCreateTask($form);
-        toast(text("toast.evolutionCreated"), "success");
-        bumpRevision();
-        return;
-      }
 
       var description = $.trim(String($form.find("[data-create-task-text]").val() || ""));
       if (!description) {

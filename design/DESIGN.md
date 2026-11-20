@@ -2965,3 +2965,44 @@ accent-soft、ink-1..4、line-strong、active、danger、warning、`--r-full`）
 - **未回改：** B09 的 TP-0075 supplement 说抽屉对 `task` 也显示 Task 徽章；本轮设计改
   为默认不显示。这是设计轮的取舍，由 TP-0235 落地并在实现侧一并调整。
 - **不在本轮：** 截图重拍、`tw.css` 增量、`web/**` 实现、board/CLI 契约。
+
+## 37. Review round R20 — 创建面回到一个输入框
+
+Terry 的 2026-11-20 要求：移除创建任务弹窗里的「持续改进」tab，只保留创建任务的输入框，
+所有创建需求都从这一个框提。
+
+### 37.1 决定，以及 kind 回到 director
+
+R18/R19 的 composer（一段描述 + 三条例句 + 项目）恢复成唯一的面。TP-0234 的 kind 切换与
+结构化 evolution 面板整体撤回：kind 和其它路由事实一样由 director 决定，不在创建面上问人。
+
+这不需要新增任何机制。`skills/meerkat-director/references/intake.md` § When the description
+is an evolution 已经规定：一段指出「跨多次交付达成的结果」或含 always / every run / 永远 /
+持续改进 等全称措辞的描述，由 director 建成一张 `backlog` evolution 草稿——goal 取人的原话、
+判据逐字取自描述、只被隐含的判据放进 `confirm_request` 请人确认；人确认后冻结才离开 backlog。
+
+### 37.2 撤回了什么
+
+| 撤回项 | 现在由谁承担 |
+|---|---|
+| `[data-create-kind-option]` × 2 与 form 的 `data-create-kind` | 无需：没有第二种创建面 |
+| `[data-create-panel="task|evolution"]` 两个面板 | 无：form 下就是描述、例句、项目 |
+| `[data-create-evo-goal]`、判据行、`-slice`、`-max` | director 从描述建草稿；判据是人的原话 |
+| `toast.evolutionCreated` | intake 收据 `toast.intakeAccepted` + 结果回读 |
+| `web` 的 `createEvolution` / `api.createTask` | 删除；`POST /api/v1/tasks` 本身保留给 CLI/agent |
+
+代价（记录）：网页不再能直接产出一张**预冻结**的 evolution 卡；冻结的确认在 CLI / 聊天里
+完成（`taskctl issue update <ref> --evolution-freeze`，或在 `confirm_request` 后回复
+confirm）。这是本轮明确接受的取舍；给网页补确认入口不在本轮。
+
+### 37.3 测量与下游
+
+- 原型与实现同轮改：`design/prototype/index.html`、`design/prototype/app.js`、
+  `design/BLOCKS.md` B10。
+- i18n 三份镜像（`app.js` 的 `MESSAGES`、两份 catalogue）同删 24 个键（en/zh 同键同序）。
+- 设计 oracle：`STALE_PROSE_COUNTS` 重测为 **851 hooks / 319 keys**；README 的 key-pair
+  声明同步为 319。
+- 面板几何回到 R18 composer：`min(640px, calc(100vw − 32px))`，16px 侧沟，描述框 8rem；
+  本轮没有新增样式、token 或 hook。
+- **不在本轮：** 截图重拍（`10`/`26` 帧若含 kind switch 才需重拍）、`tw.css` 增量、
+  服务端/CLI 契约、网页冻结确认入口。

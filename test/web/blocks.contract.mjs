@@ -241,8 +241,6 @@ export const DOMAINS = Object.freeze({
    * stored N/A conservatively as `not_met`).
    */
   EVO_STATUS: Object.freeze(["met", "partial", "not_met", "pending"]),
-  /** B10 — the create surface's two panels, named on the form's own attribute. */
-  CREATE_KIND: Object.freeze(["task", "evolution"]),
   /** Overlay panel states (B18/B19). */
   PANEL_STATE: Object.freeze(["closed", "open"]),
   /** Token reveal icons (B19). */
@@ -2302,30 +2300,13 @@ const BLOCKS = [
     status: "active",
     required: [
       "[data-create-task-form]",
-      // TP-0234 — the title and the two panels follow the kind switch; the form
-      // states which kind is in force.
       "[data-create-task-title]",
-      "[data-create-kind-option]",
-      "[data-create-panel]",
       "[data-create-task-text]",
       "[data-create-task-examples]",
       "[data-create-task-example]",
       "[data-create-task-project]",
       "[data-create-task-hint]",
       "[data-create-task-submit]",
-      // TP-0234 — the evolution panel's structured composer. The evaluation
-      // seat is resident (the only form P1 stores is `review`, and it is
-      // disabled); `command` and its row are deliberately not rendered before
-      // P3 (TP-0231).
-      "[data-create-evo-goal]",
-      "[data-create-evo-criteria]",
-      "[data-create-evo-criterion]",
-      "[data-create-evo-criterion-text]",
-      "[data-create-evo-criterion-eval]",
-      "[data-create-evo-criterion-remove]",
-      "[data-create-evo-add]",
-      "[data-create-evo-slice]",
-      "[data-create-evo-max]",
       "[data-modal-close]",
     ],
     states: [],
@@ -2333,31 +2314,23 @@ const BLOCKS = [
       { kind: "count", selector: "[data-create-task]", equals: 1 },
       { kind: "count", selector: "[data-create-task-panel]", equals: 1 },
       { kind: "count", selector: "[data-create-task-title]", equals: 1 },
-      { kind: "count", selector: "[data-create-kind-option]", equals: 2 },
-      {
-        kind: "domain",
-        selector: "[data-create-task-form]",
-        attribute: "data-create-kind",
-        subset: DOMAINS.CREATE_KIND,
-      },
-      { kind: "count", selector: "[data-create-panel]", equals: 2 },
-      { kind: "count", selector: "[data-create-panel=\"task\"]", equals: 1 },
-      { kind: "count", selector: "[data-create-panel=\"evolution\"]", equals: 1 },
       { kind: "count", selector: "[data-create-task-text]", equals: 1 },
       { kind: "count", selector: "[data-create-task-example]", equals: 3 },
       { kind: "count", selector: "[data-create-task-project]", equals: 1 },
       { kind: "count", selector: "[data-create-task-submit]", equals: 1 },
       { kind: "count", selector: "[data-create-task-hint]", equals: 1 },
       { kind: "text", probe: "[data-create-task-title]", oneOf: ["New task", "新建任务"] },
-      // The panel opens on two blank criterion rows (the prototype's own) and
-      // adds up to 128; the ceiling is the domain's `EVOLUTION_CRITERIA_MAX`.
-      { kind: "count", selector: "[data-create-evo-criterion]", equals: 2 },
       // R19 — the three examples are a reading ladder, one per row.
       { kind: "computed", probe: "[data-create-task-examples]", property: "flexDirection", equals: "column" },
       { kind: "absent", selector: "[data-create-two-col]" },
-      // P3 boundary — the `command` evaluation (TP-0231) has no service behind
-      // it yet, so the implementation must not render its input or accept one.
-      { kind: "absent", selector: "[data-create-evo-criterion-command]" },
+      // R20 — the kind switch and the structured evolution panel are withdrawn.
+      // The kind is the director's decision, taken from the description.
+      { kind: "absent", selector: "[data-create-kind-option]" },
+      { kind: "absent", selector: "[data-create-panel]" },
+      { kind: "absent", selector: "[data-create-evo-goal]" },
+      { kind: "absent", selector: "[data-create-evo-criteria]" },
+      { kind: "absent", selector: "[data-create-evo-slice]" },
+      { kind: "absent", selector: "[data-create-evo-max]" },
       { kind: "absent", selector: "[data-create-task-status]" },
       { kind: "absent", selector: "[data-create-task-priority]" },
       {
@@ -2370,7 +2343,10 @@ const BLOCKS = [
           "is selected. R19 — each example is its own full-width row, in simple → medium " +
           "→ complex order; across the set they name the routing vocabulary the description " +
           "may carry (a priority, a dependency, and a development → Turing-test handoff), " +
-          "and only the complex example names who handles the work.",
+          "and only the complex example names who handles the work. R20 — the Task/Evolution " +
+          "switch and the structured evolution panel are gone: the kind, like every other " +
+          "routing fact, is the director's, and an evolution-shaped description becomes a " +
+          "backlog draft with the person's own words as its goal and criteria.",
       },
       {
         kind: "manual",
@@ -3560,14 +3536,14 @@ const CONSISTENCY_ITEMS = [
 export const STALE_PROSE_COUNTS = Object.freeze([
   Object.freeze({
     claim: "252 `data-i18n*` hooks",
-    measured: 883,
-    detail: "566 `data-i18n` + 194 `-arg` + 98 `-aria-label` + 13 `-title` + 12 `-placeholder`",
+    measured: 851,
+    detail: "549 `data-i18n` + 194 `-arg` + 88 `-aria-label` + 13 `-title` + 7 `-placeholder`",
     verdict: "stale",
   }),
   Object.freeze({
     claim: "198 catalogue keys",
-    measured: 343,
-    detail: "en = 343 and zh = 343, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
+    measured: 319,
+    detail: "en = 319 and zh = 319, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
     verdict: "stale",
   }),
   Object.freeze({
