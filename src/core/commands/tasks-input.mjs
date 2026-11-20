@@ -164,11 +164,12 @@ const UPDATE = Object.freeze([
   both("kind", { vocab: UPDATABLE_KINDS }),
   both("labels", { repeat: true }),
   both("meta", { type: OBJECT }),
-  // ADR 0027 — the evolution edits. `goal`, `criterion` and `max_rounds` are
-  // human-only in the service; `slice_rounds` is the director's checkpoint
-  // decision; `evolution_freeze` writes the person's confirmation, which the
-  // director may perform only after a human `confirm` (or a human may do it
-  // directly).
+  // ADR 0027/0037 — the evolution edits. `goal`, `criterion_commands` and
+  // `max_rounds` are human-only in the service; `criterion` is a person's
+  // append or the Director's 1..3 per update; `slice_rounds` is the director's
+  // checkpoint decision; `evolution_freeze` writes the person's confirmation,
+  // which the director may perform only after a human `confirm` (or a human may
+  // do it directly).
   both("goal"),
   both("criterion", { repeat: true }),
   both("criterion_commands", { repeat: true }),

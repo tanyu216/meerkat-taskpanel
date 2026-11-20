@@ -17,6 +17,7 @@ import {
   ACCEPTANCE_MAX_ITEMS,
   CLAIM_STALE_ANY_MS,
   CLAIM_STALE_SAME_MS,
+  DIRECTOR_ACTOR_ID,
   HEARTBEAT_FRESH_MS,
   HUMAN_KIND,
   TASK_LIST_DEFAULT_LIMIT,
@@ -57,6 +58,7 @@ import {
 import { normalizeBlockedReason } from "../domain/blocked-reason.mjs";
 import { CREATABLE_KINDS, STATUS, TASK_KIND } from "../domain/enums.mjs";
 import {
+  EVOLUTION_CRITERIA_APPEND_MAX,
   appendEvolutionCriteria,
   applyCriterionCommands,
   buildEvolution,
@@ -64,6 +66,7 @@ import {
   evolutionIsFrozen,
   freezeEvolution,
   normalizeCriterionCommands,
+  normalizeEvolutionCriteria,
   withEvolutionGoal,
   withEvolutionMaxRounds,
   withEvolutionSliceRounds,
@@ -999,23 +1002,49 @@ export function updateTask(ctx, input) {
             hint: { fix: "create the card with --kind evolution" },
           });
         }
-        if (
-          (input.goal !== undefined ||
-            input.criterion !== undefined ||
-            input.criterionCommands !== undefined) &&
-          actor.kind !== HUMAN_KIND
-        ) {
-          const field =
-            input.goal !== undefined
-              ? "goal"
-              : input.criterion !== undefined
-                ? "criterion"
-                : "criterion_command";
+        // The goal and the evaluation commands stay the person's alone (G1).
+        if (input.goal !== undefined && actor.kind !== HUMAN_KIND) {
           throw new DomainError("VALIDATION_FAILED", {
-            message: "an evolution's goal, criteria and evaluation commands are a human decision",
-            details: { field, actorKind: actor.kind, actorId: actor.id },
-            hint: { fix: "ask a person to change the goal, append a criterion or set a command" },
+            message: "an evolution's goal is a human decision",
+            details: { field: "goal", actorKind: actor.kind, actorId: actor.id },
+            hint: { fix: "ask a person to change the goal with --goal" },
           });
+        }
+        if (input.criterionCommands !== undefined && actor.kind !== HUMAN_KIND) {
+          throw new DomainError("VALIDATION_FAILED", {
+            message: "an evolution's evaluation commands are a human decision",
+            details: { field: "criterion_command", actorKind: actor.kind, actorId: actor.id },
+            hint: { fix: "ask a person to set a command with --criterion-command" },
+          });
+        }
+        // ADR 0037 — the director may append a criterion. The person's freeze
+        // stays the card's origin; the append is the one growth the loop needs
+        // when the goal names a property the frozen list leaves unmeasured. It
+        // is bounded per update and append-only, because a wrong append is
+        // undone by a new evolution, not by an edit; a non-director agent keeps
+        // the person's rule. A new criterion is evaluated by the review.
+        if (input.criterion !== undefined && actor.kind !== HUMAN_KIND) {
+          if (actor.id !== DIRECTOR_ACTOR_ID) {
+            throw new DomainError("VALIDATION_FAILED", {
+              message: "an evolution's criteria are a human decision, or the director's append",
+              details: { field: "criterion", actorKind: actor.kind, actorId: actor.id },
+              hint: { fix: "ask a person to append a criterion, or let the Director lane append it" },
+            });
+          }
+          const additions = normalizeEvolutionCriteria(input.criterion);
+          if (additions.length > EVOLUTION_CRITERIA_APPEND_MAX) {
+            throw new DomainError("VALIDATION_FAILED", {
+              message: `the director may append at most ${EVOLUTION_CRITERIA_APPEND_MAX} criteria per update`,
+              details: {
+                field: "criterion",
+                actorKind: actor.kind,
+                actorId: actor.id,
+                max: EVOLUTION_CRITERIA_APPEND_MAX,
+                received: additions.length,
+              },
+              hint: { fix: "split the append across updates; the list is append-only" },
+            });
+          }
         }
         // The safety cap is the person's escalation decision (§3.4): only a
         // human raises or lowers it, and the hard bound stays 64 for everyone.

@@ -3,7 +3,9 @@
 **Status**: implemented. The fourth kind, the evaluation gate, replan, the budgets and the web
 view ship in the engine, CLI, contract and board; the decision is
 [ADR 0027](adr/0027-evolution-is-a-card-kind.md) (whose own status stays *Proposed* until a
-person accepts it). This page describes current behaviour.
+person accepts it). The director's criterion append is
+[ADR 0037](adr/0037-the-director-may-append-a-criterion.md), also *Proposed*. This page
+describes current behaviour.
 
 An **evolution** is a fourth card kind (`kind='evolution'`): a non-claimable container that
 carries a goal, a frozen criterion list, how each criterion is evaluated, and a safety cap. It
@@ -131,7 +133,10 @@ What these are not:
   director writes the freeze and releases the card. Before the freeze an evolution may be
   rewritten (the service updates both `criteria` and `acceptance_json`); afterwards criteria
   are **append-only**, enforced by a trigger. Changing an existing criterion is appending a new
-  one, never editing the old text — this holds for humans too.
+  one, never editing the old text — this holds for humans too. A person may append any number
+  within the 128 ceiling; the **director may append 1..3 criteria per update** (ADR 0037),
+  each evaluated by the review (`review`, never a `command:`), and each append writes both
+  places as before.
 - **The shape carries no card-count, batch or wall-clock field.** There is no
   `max_plan_cards`, `max_total_cards` or `max_wall_clock_ms`. `slice_rounds ∈ [1,12]` and
   `max_rounds ∈ [1,64]` are the only two numbers; both fail fast out of range, never clamp.
@@ -327,6 +332,11 @@ the director could idle without a plan. A row that fails twice fails, and the ev
   director writes the freeze and moves the card to `todo`. An unconfirmed evolution stays in
   `backlog`, visible through the confirmation SLA row and the console, and never enters `todo`
   on its own.
+- **The director appends a criterion.** During a replan or checkpoint, when the goal names a
+  property the frozen list leaves unmeasured, the director appends 1..3 criteria in one
+  `issue update --criterion`; each carries its evidence and its evaluation method in the
+  `decision` comment, the appended criterion is evaluated by the synthesis review, and the list
+  only grows. Changing a frozen criterion's wording stays a person's decision.
 - **A single-deliverable description keeps today's intake behaviour**: task cards, no
   evolution.
 - A replan/checkpoint row follows the intake row's admission: it is a project session turn,
@@ -338,7 +348,9 @@ the director could idle without a plan. A row that fails twice fails, and the ev
 | Decision | Who | When | Record |
 |---|---|---|---|
 | Continue/stop, next slice length, metric, each round's plan | **director** | every checkpoint / round | `decision` comment + `meta.checkpoint` + `meta.round_plan` |
-| Goal / criteria / safety (`max_rounds`, default 12, cap 64) | **human** | creation, freeze, escalation | `evolution_json` + audit |
+| Append a criterion (1..3 per update, ≤128 total) | **director** | replan / checkpoint, when the goal names an unmeasured property | `evolution_json` + `acceptance_json` + the activity rows + the `decision` comment |
+| Goal / evaluation commands / safety (`max_rounds`, default 12, cap 64) | **human** | creation, freeze, escalation | `evolution_json` + audit |
+| Rewording a frozen criterion | **human** | escalation | the person's new append (E2) |
 | `acceptance_mode` | the standard creation rules | creation | the card column; no evolution rule |
 | Whether the goal is reached | the card's `acceptance_mode` (`auto`: loop applying `APPROVE`; `human`: a person; `off`: the deliverer) | card close | the standard acceptance rules |
 | Each round's criteria verdicts | **reviewer** | every round | the review verdict |
@@ -346,14 +358,18 @@ the director could idle without a plan. A row that fails twice fails, and the ev
 | The hard cap of 64 | architecture/product | a new decision | ADR + code |
 | Loop defaults (slice/safety) | the operator | install/run | `.env` / flags |
 
-The director's limits: it may not amend the goal or criteria, may not exceed the safety cap,
-and may not perform the card's final acceptance. It decides iteration on evidence — review
-verdicts, criterion coverage, plan diffs and, when present, a metric trend — and escalates a
-goal change, the cap or its own inability to plan.
+The director's limits: it may not amend the goal, the evaluation commands or a frozen
+criterion's wording, may not exceed the safety cap, and may not perform the card's final
+acceptance. It **may append 1..3 criteria per update** within the 128 ceiling (ADR 0037),
+audited by the activity rows and named in the `decision` comment. It decides iteration on
+evidence — review verdicts, criterion coverage, plan diffs and, when present, a metric trend —
+and escalates a goal change, a rewording, the cap or its own inability to plan.
 
 **Project E2 carve-out.** The project's `docs/agents/decision-policy.md` assigns general E2 to
-the director. An evolution's goal and criteria are the person's and are human-only: an
-agent may propose, never amend.
+the director. An evolution's goal, evaluation commands and safety cap are the person's and are
+human-only, and the initial criteria are frozen by the person's freeze; the director's one
+criterion authority is the bounded append (ADR 0037). Any other agent may propose, never
+amend.
 
 ## Evaluation gate
 
@@ -461,7 +477,10 @@ children's states and reports, the previous round plan, and the current fan-in b
   a no-op), writing `meta.round_plan {round, refs, hash}`, and leaves a `decision` comment with
   the rationale, the change from the previous plan, and how each unmet criterion is covered;
 - settles by `readReplanOutcome`; two failures fail the row and the evolution holds `no_plan`;
-- **may not amend a criterion** — a criterion that must change is escalated to a person (E2).
+- **may append 1..3 criteria per update** (ADR 0037) when the goal names a property the frozen
+  list leaves unmeasured: each with its evidence and its evaluation method, named in the
+  `decision` comment, evaluated by the next synthesis review. It **may not amend a criterion** —
+  a frozen criterion whose wording must change is escalated to a person (E2).
 
 **The no-progress guard** is a pure function in the domain layer:
 
@@ -534,7 +553,9 @@ archived review card.
 | plan and evaluation both unchanged | director checkpoint; no new plan → `no_progress` hold |
 | replan produces no plan / fails twice | hold `no_plan` |
 | a child `blocked(decision)` / `awaiting` | the evolution waits; visible to a person; never routed around |
-| a criterion needs changing | a person decides; an agent may only propose |
+| the goal names a property the criteria leave unmeasured | the director appends 1..3 criteria (ADR 0037) with evidence and method; the next review evaluates them |
+| a frozen criterion's wording needs changing | a person decides; the list is append-only, so the repair is a new criterion — or a new evolution when the append was wrong |
+| a non-director agent appends a criterion | refused (`VALIDATION_FAILED`, field `criterion`); only a person or the Director lane may |
 | a person cancels | `canceled` (not acceptance) |
 | the director continues | the next slice, no human needed |
 | the director stops | no plan for the round; the card stays `todo` for a person (console `evolution-stopped`, doctor `STOPPED`); the person resumes through a release (`blocked → todo` round-trip or `reopen`), which starts a new epoch |
@@ -543,8 +564,10 @@ archived review card.
 
 ## Invariants
 
-- **G1 — a person freezes the goal.** Goal, criteria and the safety cap are human decisions; an
-  agent may only propose. Without a human freeze an evolution never enters an automatic round.
+- **G1 — a person freezes the goal.** The goal, the initial criteria and the safety cap are
+  human decisions; the director's only criterion authority is the bounded append (1..3 per
+  update, ≤128 total, ADR 0037), and any other agent may only propose. Without a human freeze
+  an evolution never enters an automatic round.
 - **G2 — evaluation is independent.** In `auto`/`human` the reviewer lane evaluates and the
   producer never evaluates its own evolution. `off` is the standard explicit trust opt-out and
   its cost is recorded at creation; it is not the default.
@@ -691,7 +714,8 @@ The design was staged so each card landed separately reviewable:
    (documentation only).
 2. **P1** — the shape: enum, `evolution_json`, the migration and its triggers, the parent
    matrix, wire (`role=evolution`), CLI, the contract snapshots, `kind` immutability, the
-   human-only goal/criteria/cap and the CAS write path, minimal web compatibility.
+   human-only goal/criteria/cap and the CAS write path, minimal web compatibility. (The
+   director's bounded criterion append was split out later, in ADR 0037.)
 3. **P2** — container behaviour: rollup (two sections), review dispatch, auto-start up the
    parent chain, scan skips, `epic → evolution → task`, current increment ≤32, detach after a
    round, detach-history queries.

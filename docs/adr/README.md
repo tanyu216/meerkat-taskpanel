@@ -45,7 +45,7 @@ what a change must comply with.
 | [0024](0024-a-rollup-cites-one-anchor-per-done-child.md) | A rollup carries one representative anchor per `done` child, cited by that child's item; the gap check rejects an uncited child | Proposed — amended by ADR 0026 (fan-in 32) |
 | [0025](0025-acceptance-lands-in-an-integration-worktree.md) | Acceptance merges in the project's own `.worktrees/.integration` worktree and advances `merge_ref`; the human's checkout is only fast-forwarded or not written at all. `--landing=checkout` restores the old in-checkout merge | Proposed |
 | [0026](0026-relation-fan-in-32.md) | Parent fan-in is 32 (chain depth stays 8); a rollup has at most 32 evidence anchors | Accepted |
-| [0027](0027-evolution-is-a-card-kind.md) | An evolution is a fourth card kind: a non-claimable container carrying a frozen criterion list, a synthesis review per round, replanning that detaches the current increment, and a `max_rounds` safety cap with a slice checkpoint | Proposed |
+| [0027](0027-evolution-is-a-card-kind.md) | An evolution is a fourth card kind: a non-claimable container carrying a frozen criterion list, a synthesis review per round, replanning that detaches the current increment, and a `max_rounds` safety cap with a slice checkpoint | Proposed — goal/criteria authority superseded by ADR 0037 |
 | [0028](0028-the-role-install-record-is-a-reconciled-projection.md) | The role install record (`recorded_on`, `record.orphans`) lives in `roles.json` as a reconciled projection; disk stays the routing truth, drift is reported | Accepted |
 | [0029](0029-planning-is-decoupled-from-turns.md) | A dispatch pass plans and starts its sends, and each turn settles on one chain as it finishes; `tickStartedAt` spans the oldest in-flight turn; a card is never dispatched twice while in flight | Proposed |
 | [0030](0030-dead-rows-recover-immediately.md) | A resident pool scans for dead rows on a 1 s clock; a gone process's row returns to `pending` (resume or requeue, capped), a live process is never preempted | Proposed |
@@ -54,6 +54,7 @@ what a change must comply with.
 | [0033](0033-gate-layers-ship-with-coding-init.md) | One gate list as `make` targets; `coding-init` ships the pre-commit/pre-push/pre-tag templates and a GitLab CI template; hooks are feedback, CI is the authority | Accepted |
 | [0034](0034-host-cpu-pause-gate.md) | A whole-host CPU threshold (default 90%, 5 s window) pauses new card and director turns; in-flight turns, recovery and poll are never gated, and an unreadable reading opens the gate | Proposed |
 | [0035](0035-board-side-session-reaper.md) | The board reaps its own dead session rows: one shared liveness predicate (pid + start token), a 15 s reaper with a 30 s grace closing `failed` through `closeSession` | Proposed |
+| [0037](0037-the-director-may-append-a-criterion.md) | The director may append 1..3 evolution criteria per update within the 128 ceiling; the goal, the evaluation commands, the safety cap and every other agent stay human-only; the append is append-only and audited | Proposed |
 
 ## Writing one
 

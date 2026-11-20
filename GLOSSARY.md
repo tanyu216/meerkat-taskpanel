@@ -444,6 +444,16 @@ propose one, never amend it.
 _中文_: 目标
 _Avoid_: objective, description
 
+**Criterion (evolution)**:
+One verbatim property in an evolution's frozen criterion list (`evolution_json.criteria`,
+1..128), which is also part of the acceptance baseline and which the synthesis review judges
+`met | partial | not_met`. The list is append-only once frozen: a person may append freely
+within the ceiling, and the **director** may append 1..3 criteria per update when the goal
+names a property the list leaves unmeasured ([ADR 0037](docs/adr/0037-the-director-may-append-a-criterion.md));
+an appended criterion evaluates as `review` unless a person froze a `command:` on it.
+_中文_: 判据
+_Avoid_: requirement, acceptance item (that is the card-level baseline), must-fix (that lives one round)
+
 **Evolution round**:
 One `plan → execute → evaluate → decide` pass of an evolution. It is the evolution card's own
 `delivery_round`, and one round is one increment, one synthesis review and one decision. It is

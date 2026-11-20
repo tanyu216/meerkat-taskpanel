@@ -14,7 +14,10 @@ project-rules step, never by a role or a card by hand.
   children's reports and the round digest — it does not re-review the children's diffs.
 - **Frozen criteria only.** The criterion list is the card's `evolution.criteria`, verbatim
   and append-only. A criterion the round did not address is a finding; a proposed rewording is
-  a person's E2 decision, never a review edit.
+  a person's E2 decision, never a review edit. A criterion added since the previous round is
+  legal only as the **director's append** (1..3 per update, ADR 0037): the `acceptance_changed`
+  activity row names `Director`, and the round's decision comment names the criterion, the goal
+  property it measures and its evaluation method.
 - **Observable commands.** The evolution has no lane, so the review runs in the project
   directory (`taskctl project dir <id>`), after the increment landed where the project's gate
   sees it. Run every `command:<cmd>` criterion verbatim there, inside the turn timeout, and
@@ -36,6 +39,8 @@ project-rules step, never by a role or a card by hand.
 ## Blocks APPROVE
 
 - A frozen criterion that is `partial`, `not_met`, missing, or `not_applicable`.
+- A criterion that grew this round without an audited Director append (its `acceptance_changed`
+  activity row and the decision-comment entry).
 - A `command:` criterion with no matching command anchor, or whose note does not record the
   exit code/output actually observed.
 - A review run from a child worktree, or an unobservable command treated as evidence.

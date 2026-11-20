@@ -43,6 +43,15 @@ import { acceptanceKey, mergeReportItems, normalizeAcceptanceText } from "./acce
 /** The most criteria one evolution may freeze. */
 export const EVOLUTION_CRITERIA_MAX = 128;
 
+/**
+ * The most criteria one director update may append (ADR 0037).
+ *
+ * The person may append any number within the 128 ceiling; the director's
+ * bound is small because an append is permanent — a wrong one is undone by a
+ * new evolution, not by an edit. `0` is not a value: an append is at least one.
+ */
+export const EVOLUTION_CRITERIA_APPEND_MAX = 3;
+
 // The four numbers live in `foundation/constants.mjs` so the loop's config
 // resolver reads the same copy; re-exported here because this module's public
 // surface (and the workflow's imports) has always named them.
