@@ -321,7 +321,16 @@ export function fixtureApi() {
       assignee: AGENT.claude,
       kind: "evolution",
       delivery_round: 2,
-      acceptance: ["Board first paint under 1s", "List keeps server pagination", "No filter drops the queue"],
+      // TP-0368 — the baseline is the coverage authority and may be appended to:
+      // the 4th entry is **not** a frozen criterion (it is absent from
+      // `evolution.criteria`), so the Acceptance tab lists it as an ordinary row
+      // while the ledger and the card's total stay at the three criteria.
+      acceptance: [
+        "Board first paint under 1s",
+        "List keeps server pagination",
+        "No filter drops the queue",
+        "Report the round's gap with an evidence anchor",
+      ],
       evolution: {
         goal: "The board stays responsive and accurate with 500 cards loaded",
         criteria: ["Board first paint under 1s", "List keeps server pagination", "No filter drops the queue"],
@@ -699,6 +708,9 @@ export function fixtureApi() {
           { text: "Board first paint under 1s", status: "met", note: "measured 420 ms (evidence[1])" },
           { text: "List keeps server pagination", status: "met", note: "evidence[2]" },
           { text: "No filter drops the queue", status: "met", note: "evidence[3]" },
+          // TP-0368 — the appended, non-criterion baseline entry is answered by
+          // the same authority; it renders as an ordinary row (no chip/round).
+          { text: "Report the round's gap with an evidence anchor", status: "met" },
         ],
         evidence: [],
         evidence_truncated: false,
@@ -5335,11 +5347,6 @@ export async function run() {
       const painted = (el) => !!el && el.getClientRects().length > 0;
       const drawer = document.querySelector("[data-detail-drawer]");
       const section = drawer?.querySelector("[data-detail-evolution]");
-      const rows = [...(drawer?.querySelectorAll("[data-evo-criterion]") ?? [])].map((row) => ({
-        status: row.getAttribute("data-evo-status"),
-        text: row.querySelector(".td-dv-text")?.textContent.trim() ?? "",
-        note: row.querySelector("[data-evo-round-note]")?.textContent.trim() ?? null,
-      }));
       const assigneeLabel = drawer?.querySelector("[data-detail-assignee-row].td-prop-label");
       const assigneeValue = drawer?.querySelector("[data-detail-assignee][data-detail-assignee-row]");
       return {
@@ -5362,7 +5369,9 @@ export async function run() {
           const el = drawer?.querySelector("[data-evo-meter]");
           return el ? { value: el.getAttribute("value"), max: el.getAttribute("max") } : null;
         })(),
-        rows,
+        // TP-0368 — the Details section no longer draws the criteria list; it
+        // lives once, in the Acceptance tab (read below).
+        detailsCriteriaRows: drawer?.querySelectorAll("[data-detail-evolution] [data-evo-criterion]").length ?? 0,
         history: drawer?.querySelectorAll("[data-evo-history]").length ?? 0,
         kindBadge: {
           shown: painted(drawer?.querySelector("[data-detail-kind]")),
@@ -5393,13 +5402,69 @@ export async function run() {
     evoCheck(evoDrawer.slice === "Every 6 rounds" && evoDrawer.increment === "1 card", `checkpoint/increment ${JSON.stringify([evoDrawer.slice, evoDrawer.increment])}`);
     evoCheck(evoDrawer.max === "24 rounds" && evoDrawer.frozen === "Terry · 2026-11-16", `budget ${JSON.stringify([evoDrawer.max, evoDrawer.frozen])}`);
     evoCheck(evoDrawer.meter?.value === "3" && evoDrawer.meter?.max === "3", `the meter is ${JSON.stringify(evoDrawer.meter)}, expected the review's 3/3`);
+    // TP-0368 — the frozen criteria are the evolution's item list and are drawn
+    // once, in the Acceptance tab. The Details section keeps the goal, progress
+    // and budget only.
     evoCheck(
-      JSON.stringify(evoDrawer.rows.map((row) => row.status)) === JSON.stringify(["met", "met", "met"]),
-      `the ledger statuses are ${JSON.stringify(evoDrawer.rows.map((row) => row.status))}, expected the review's answers`,
+      evoDrawer.detailsCriteriaRows === 0,
+      `the Details section still draws ${evoDrawer.detailsCriteriaRows} criterion row(s); the criteria live once, in the Acceptance tab`,
+    );
+
+    await page.click('[data-detail-tab="acceptance"]');
+    await page.waitForTimeout(150);
+    const evoAcceptance = await page.evaluate(() => {
+      const drawer = document.querySelector("[data-detail-drawer]");
+      const panel = drawer?.querySelector('[data-detail-panel="acceptance"]');
+      const list = panel?.querySelector("[data-detail-acceptance-list]");
+      const rows = [...(list?.querySelectorAll(".td-dv-item") ?? [])].map((row) => ({
+        criterion: row.hasAttribute("data-evo-criterion"),
+        status:
+          row.getAttribute("data-evo-status") ??
+          row.querySelector("[data-acceptance-status]")?.getAttribute("data-acceptance-status") ??
+          null,
+        paired: row.getAttribute("data-acceptance-paired"),
+        text: row.querySelector(".td-dv-text")?.firstChild?.textContent.trim() ?? "",
+        aria: row.querySelector("[data-acceptance-status]")?.getAttribute("aria-label") ?? null,
+        method: row.querySelector('[data-i18n="evo.eval.review"]')?.textContent.trim() ?? null,
+        round: row.querySelector("[data-evo-round-note]")?.textContent.trim() ?? null,
+      }));
+      return { painted: !!panel && panel.getClientRects().length > 0, count: rows.length, rows };
+    });
+    evoCheck(evoAcceptance.painted === true, "the Acceptance tab is not painted for the evolution card");
+    evoCheck(
+      evoAcceptance.count === 4,
+      `the evolution's Acceptance list read ${evoAcceptance.count} row(s), expected 3 criteria + 1 appended baseline entry`,
     );
     evoCheck(
-      JSON.stringify(evoDrawer.rows.map((row) => row.note)) === JSON.stringify(["Round 2", "Round 2", "Round 2"]),
-      `the ledger round notes are ${JSON.stringify(evoDrawer.rows.map((row) => row.note))}; the review's answers belong to round 2`,
+      JSON.stringify(evoAcceptance.rows.map((row) => row.criterion)) === JSON.stringify([true, true, true, false]),
+      `the row families are ${JSON.stringify(evoAcceptance.rows.map((row) => row.criterion))}, expected the three criteria then the ordinary row`,
+    );
+    evoCheck(
+      JSON.stringify(evoAcceptance.rows.map((row) => row.status)) === JSON.stringify(["met", "met", "met", "met"]),
+      `the Acceptance statuses are ${JSON.stringify(evoAcceptance.rows.map((row) => row.status))}, expected the review's answers`,
+    );
+    evoCheck(
+      JSON.stringify(evoAcceptance.rows.map((row) => row.round)) === JSON.stringify(["Round 2", "Round 2", "Round 2", null]),
+      `the met-round notes are ${JSON.stringify(evoAcceptance.rows.map((row) => row.round))}; the review's answers belong to round 2 and the ordinary row carries none`,
+    );
+    evoCheck(
+      JSON.stringify(evoAcceptance.rows.map((row) => row.method)) === JSON.stringify(["review", "review", "review", null]),
+      `the method chips are ${JSON.stringify(evoAcceptance.rows.map((row) => row.method))}, expected one per criterion and none on the ordinary row`,
+    );
+    // The acceptance's "无障碍名不变": the criterion mark's accessible name is
+    // still the ledger status word (`evo.status.met`), not the ordinary row's.
+    evoCheck(
+      JSON.stringify(evoAcceptance.rows.map((row) => row.aria)) === JSON.stringify(["Met", "Met", "Met", "Met"]),
+      `the mark accessible names are ${JSON.stringify(evoAcceptance.rows.map((row) => row.aria))}`,
+    );
+    evoCheck(
+      evoAcceptance.rows[0]?.text === "Board first paint under 1s" &&
+        evoAcceptance.rows[3]?.text === "Report the round's gap with an evidence anchor",
+      `the Acceptance rows read ${JSON.stringify(evoAcceptance.rows.map((row) => row.text))}`,
+    );
+    evoCheck(
+      evoAcceptance.rows.every((row) => row.paired === "true"),
+      `the Acceptance pairing is ${JSON.stringify(evoAcceptance.rows.map((row) => row.paired))}, expected every row paired`,
     );
     evoCheck(evoDrawer.history === 0, `the Evolution section renders ${evoDrawer.history} retired [data-evo-history] blocks; earlier increments now live in Relations`);
     evoCheck(evoDrawer.kindBadge.shown === true && evoDrawer.kindBadge.kind === "evolution" && evoDrawer.kindBadge.text === "Evolution", `the head badge is ${JSON.stringify(evoDrawer.kindBadge)}`);
