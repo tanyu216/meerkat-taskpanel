@@ -107,7 +107,7 @@ One logger, `src/foundation/log.mjs`; the operator's contract is
 
 | Rule | Statement | Enforcement |
 |---|---|---|
-| TS-34 | The authoritative gate is `npm run verify:docker`, run by `.githooks/pre-push` on every branch push and by CI on a remote push. The host-static loop is `npm run check`. A lane runs the checks its change needs and does not read the CI result; the remote push is the final gate. A red gate blocks delivery — it is never a leftover. | `.githooks/pre-push`, `.github/workflows/check.yml` |
+| TS-34 | The authoritative gate is `npm run verify:docker`, run by `.githooks/pre-push` on every branch push and by CI on a remote push. A lane runs the checks its change needs — the owning tests and the downstream suites, not the whole suite — and does not read the CI result; the remote push is the final gate. `npm run check` is the optional full local run (`verify` + the whole suite), never the lane gate. A red gate blocks delivery — it is never a leftover. | `.githooks/pre-push`, `.github/workflows/check.yml` |
 | TS-35 | Coverage floors are 80 % line, branch and function over `src/core/**`, `src/foundation/**`, `src/cli/**`, `src/server/**`. The numbers live once, in `package.json`'s `test:coverage` script. `web/` and `scripts/` are excluded by that decision, not by accident. | `npm run test:coverage` |
 | TS-36 | Mocks sit only at an external boundary (HTTP, the database, a spawned process) — never at an internal module. | review |
 | TS-37 | Migrations are append-only: never edit or delete a committed file, add a new number. | `scripts/verify/migrations.mjs` |
