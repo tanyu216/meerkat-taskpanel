@@ -211,8 +211,6 @@ export function poolReport(stateDir, options = {}) {
     phase: sessions.phase,
     startStartedAt: sessions.startStartedAt ?? null,
     heartbeatAt: sessions.heartbeatAt ?? null,
-    tickStartedAt: sessions.tickStartedAt ?? null,
-    turnTimeoutMs: sessions.turnTimeoutMs,
     isAlive,
     now,
   });

@@ -38,7 +38,6 @@ describe("cycle verdict", () => {
         cardStatus: "in_review",
         rowStatus: "done",
         attempts: 9,
-        timeouts: 9,
         recoveries: 9,
         now: NOW,
       }),
@@ -65,11 +64,7 @@ describe("cycle verdict", () => {
     );
   });
 
-  it("asks a human when the timeout or crash budget is spent", () => {
-    assert.deepEqual(cycleVerdict({ cardStatus: "in_progress", timeouts: 3, now: NOW }), {
-      level: "needs_human",
-      reason: "turn_timeouts",
-    });
+  it("asks a human when the crash-recovery budget is spent", () => {
     assert.deepEqual(cycleVerdict({ cardStatus: "in_progress", recoveries: 3, now: NOW }), {
       level: "needs_human",
       reason: "crash_recoveries",

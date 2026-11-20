@@ -307,8 +307,9 @@ healthcheck and the alert cannot disagree. It is an estimate, not an exact perce
 
 An evolution has no wall-clock, card-count or batch SLO, and this sidecar adds no series for
 one: a long run is legal, and a stalled process is already covered by the loop's own bounds
-(agent turn timeout, heartbeat, patrol stale, stale-claim takeover, attempts/recoveries). Do
-not build a "time per evolution" or "cards per evolution" alert on top of the counters.
+(pool heartbeat, patrol stale, stale-claim takeover, attempts/recoveries). A card turn has no
+wall-clock bound; a turn past an hour is doctor-visible under `long_turns`. Do not build a
+"time per evolution" or "cards per evolution" alert on top of the counters.
 
 The observation surface is the loop's own read verbs:
 

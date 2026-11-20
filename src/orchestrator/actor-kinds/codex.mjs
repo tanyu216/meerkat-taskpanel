@@ -21,9 +21,6 @@ import { dirname } from "node:path";
 
 import { lineSplitter, writeJsonLine } from "../kind-session.mjs";
 
-/** Per-turn cap used when the caller does not state one. */
-export const DEFAULT_TURN_TIMEOUT_MS = 60 * 60 * 1000;
-
 const CLIENT_INFO = Object.freeze({ name: "meerkat-taskpanel-loop", version: "1.0.0" });
 
 /**
@@ -249,13 +246,16 @@ class CodexSession {
         cwd: this.cwd,
       };
     }
-    const timeoutMs = Number(options.timeoutMs ?? this.opts?.sessionTurnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS);
+    const timeoutMs = Number(options.timeoutMs);
+    const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
     this.text = "";
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.finish({ ok: false, error: `turn timed out after ${timeoutMs}ms` });
-        this.interrupt().catch(() => {});
-      }, Math.max(1, timeoutMs));
+      const timer = bounded
+        ? setTimeout(() => {
+            this.finish({ ok: false, timedOut: true, error: `turn timed out after ${timeoutMs}ms` });
+            this.interrupt().catch(() => {});
+          }, timeoutMs)
+        : null;
       this.current = { resolve, timer };
       this.pool
         .request("turn/start", turnStartParams({ threadId: this.threadId, prompt }))

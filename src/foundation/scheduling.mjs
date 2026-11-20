@@ -143,14 +143,15 @@ export function resolveRecoverStale(input = {}) {
 }
 
 /**
- * Whether the liveness clock may stop a **wedged** resident pool.
+ * Whether the liveness clock may stop a resident pool that is alive but not
+ * working.
  *
- * Only `wedged` qualifies — a live pid whose dispatch tick has outlived the
- * shared send deadline (turn + `POOL_WEDGE_MARGIN_MS`). `starting` and
- * `unresponsive` are not stopped: the first is
- * a legitimate startup and the second is a blocked event loop that may recover.
- * Stopping it is what lets launchd/systemd restart the pool; the orphaned agent
- * child is protected from re-dispatch by the queue's owner-liveness check.
+ * Two facts qualify: a pool stuck in the `starting` phase past its budget, and
+ * a running pool whose heartbeat has stretched past the stale window and then
+ * the grace. A card turn has no wall-clock bound, so a long turn is never a
+ * kill signal — the heartbeat keeps beating through it. Stopping the pool is
+ * what lets launchd/systemd restart it; the orphaned agent child is protected
+ * from re-dispatch by the queue's owner-liveness check.
  * Precedence is the usual flag > environment > per-kind config > default **on**.
  *
  * @param {{flag?: unknown, env?: unknown, file?: Record<string, string>|null}} [input]

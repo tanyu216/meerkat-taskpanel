@@ -26,9 +26,9 @@ source.
    question, not an assumption.
 4. **Execute the smallest correct change.** Test-first where the project has tests; keep the tree
    coherent at every step. Iterate inside this turn — edit → run → (metric, when one exists) →
-   edit — within the turn timeout; the per-card rework cap does not count these iterations, and a
-   timeout is the outer loop's checkpoint. The report records the iteration count and the final
-   metric.
+   edit — with no wall-clock bound; the per-card rework cap does not count these iterations, and
+   an interrupted turn is the outer loop's checkpoint. The report records the iteration count
+   and the final metric.
 5. **Run the self-check.** `references/self-check.md` in both modes, before the report.
 6. **Deliver with evidence.** Commit, then deliver at `in_review` with the `commit` anchor, the
    acceptance mapping and the verification evidence; without a card, the report is the delivery.

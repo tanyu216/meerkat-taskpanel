@@ -73,7 +73,7 @@ import {
 } from "../../src/orchestrator/runtime.mjs";
 import {
   POOL_START_BUDGET_MS,
-  killDeadlineMs,
+  heartbeatKillDeadlineMs,
 } from "../../src/foundation/loop-state.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -220,14 +220,12 @@ describe("runPingTick", () => {
 
 describe("the ping's one kill authority", () => {
   const NOW = Date.parse("2026-01-01T02:00:00.000Z");
-  const TURN = 30 * 60 * 1_000;
   const iso = (ms) => new Date(ms).toISOString();
   const liveState = (extra = {}) => ({
     poolPid: 4242,
     poolPidStart: "token-1",
     phase: "running",
-    tickStartedAt: iso(NOW - (killDeadlineMs(TURN) + 1_000)),
-    turnTimeoutMs: TURN,
+    heartbeatAt: iso(NOW - (heartbeatKillDeadlineMs() + 1_000)),
     ...extra,
   });
   const harness = (extra = {}) => {
@@ -276,8 +274,8 @@ describe("the ping's one kill authority", () => {
     assert.equal(h.logs[0].event, "pool_killed");
     assert.equal(h.logs[0].level, "error");
     assert.match(h.logs[0].line, /SIGTERM/);
-    assert.equal(h.logs[0].phase, "tick");
-    assert.equal(h.logs[0].age_ms, killDeadlineMs(TURN) + 1_000);
+    assert.equal(h.logs[0].phase, "heartbeat");
+    assert.equal(h.logs[0].age_ms, heartbeatKillDeadlineMs() + 1_000);
     assert.equal(h.logs[0].pool_pid, 4242);
   });
 
@@ -305,7 +303,7 @@ describe("the ping's one kill authority", () => {
   it("never kills on lastTickOkAt's age", () => {
     const h = harness();
     const result = h.run({
-      state: liveState({ tickStartedAt: null, lastTickOkAt: iso(NOW - 6 * 60 * 60 * 1_000) }),
+      state: liveState({ heartbeatAt: iso(NOW - 1_000), lastTickOkAt: iso(NOW - 6 * 60 * 60 * 1_000) }),
     });
     assert.equal(result.acted, false);
     assert.deepEqual(h.kills, []);
@@ -326,8 +324,8 @@ describe("the ping's one kill authority", () => {
     // The failure record carries the same facts as the acted one, so one
     // `pool_killed` shape answers phase, age and pid whatever the outcome.
     assert.equal(h.logs[0].event, "pool_killed");
-    assert.equal(h.logs[0].phase, "tick");
-    assert.equal(h.logs[0].age_ms, killDeadlineMs(TURN) + 1_000);
+    assert.equal(h.logs[0].phase, "heartbeat");
+    assert.equal(h.logs[0].age_ms, heartbeatKillDeadlineMs() + 1_000);
     assert.equal(h.logs[0].pool_pid, 4242);
   });
 
@@ -342,13 +340,13 @@ describe("the ping's one kill authority", () => {
     assert.equal(h.logs[0].level, "error");
     assert.match(h.logs[0].line, /EACCES/);
     assert.equal(h.logs[0].event, "pool_killed");
-    assert.equal(h.logs[0].phase, "tick");
-    assert.equal(h.logs[0].age_ms, killDeadlineMs(TURN) + 1_000);
+    assert.equal(h.logs[0].phase, "heartbeat");
+    assert.equal(h.logs[0].age_ms, heartbeatKillDeadlineMs() + 1_000);
     assert.equal(h.logs[0].pool_pid, 4242);
     const acted = h.logs.at(-1);
     assert.equal(acted.event, "pool_killed");
-    assert.equal(acted.phase, "tick");
-    assert.equal(acted.age_ms, killDeadlineMs(TURN) + 1_000);
+    assert.equal(acted.phase, "heartbeat");
+    assert.equal(acted.age_ms, heartbeatKillDeadlineMs() + 1_000);
     assert.equal(acted.pool_pid, 4242);
   });
 });

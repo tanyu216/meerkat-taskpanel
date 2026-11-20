@@ -12,21 +12,20 @@ import {
   CPU_SAMPLE_WINDOW_MS,
   DEFAULT_CPU_PAUSE_PCT,
   LIVE_STATUSES,
+  LONG_TURN_VISIBLE_MS,
   OPENER_TIMEOUT_MS,
   POOL_HEARTBEAT_MS,
   POOL_KILL_GRACE_MS,
   POOL_STALE_MS,
   POOL_START_BUDGET_MS,
   POOL_VERDICTS,
-  POOL_WEDGE_MARGIN_MS,
   QUEUE_FILES,
   SESSION_DEFAULTS,
   SESSION_LOCK_FILE,
+  STALE_CLAIM_FALLBACK_MS,
   STATE_FILES,
-  effectiveTurnTimeoutMs,
-  killDeadlineMs,
+  heartbeatKillDeadlineMs,
   poolVerdict,
-  sendDeadlineMs,
   startKillDeadlineMs,
   statePathsForDir,
   wedgeKillAction,
@@ -76,12 +75,13 @@ describe("loop-state — the loop's state vocabulary", () => {
     assert.equal(POOL_STALE_MS, 6 * POOL_HEARTBEAT_MS);
     assert.equal(POOL_STALE_MS, 90_000);
     assert.equal(POOL_START_BUDGET_MS, 5 * 60_000);
-    assert.equal(POOL_WEDGE_MARGIN_MS, 2 * 60_000);
     assert.equal(OPENER_TIMEOUT_MS, 10 * 60_000);
     assert.equal(POOL_KILL_GRACE_MS, 60_000);
+    // The two fallbacks a bound-free turn leaves behind.
+    assert.equal(LONG_TURN_VISIBLE_MS, 60 * 60_000);
+    assert.equal(STALE_CLAIM_FALLBACK_MS, 2 * 60 * 60_000);
     assert.deepEqual(POOL_VERDICTS, [
       "running",
-      "busy",
       "starting",
       "unresponsive",
       "wedged",
@@ -97,7 +97,6 @@ describe("loop-state — the loop's state vocabulary", () => {
       poolMax: 8,
       projectIdleMs: 30 * 60 * 1000,
       sessionMaxAgeMs: 24 * 60 * 60 * 1000,
-      turnTimeoutMs: 60 * 60 * 1000,
       pollMs: 1000,
       cpuPausePct: 90,
     });
@@ -147,30 +146,15 @@ describe("loop-state — one liveness verdict", () => {
     assert.equal(wedged.live, true);
   });
 
-  it("is busy while a tick is in flight within its deadline, wedged past it", () => {
-    const turn = 30 * 60 * 1_000;
-    const busy = poolVerdict({
+  it("is running while the heartbeat is fresh and unresponsive past the stale window", () => {
+    const running = poolVerdict({
       ...LIVE,
       phase: "running",
-      tickStartedAt: ago(1_000),
-      // The heartbeat is old, but a tick in flight is the stronger fact.
-      heartbeatAt: ago(POOL_STALE_MS + 60_000),
-      turnTimeoutMs: turn,
+      heartbeatAt: ago(1_000),
     });
-    assert.equal(busy.verdict, "busy");
-    assert.equal(busy.live, true);
+    assert.equal(running.verdict, "running");
+    assert.equal(running.live, true);
 
-    const wedged = poolVerdict({
-      ...LIVE,
-      phase: "running",
-      tickStartedAt: ago(sendDeadlineMs(turn) + 1),
-      turnTimeoutMs: turn,
-    });
-    assert.equal(wedged.verdict, "wedged");
-    assert.equal(wedged.live, true);
-  });
-
-  it("is unresponsive while a live pid keeps a stale heartbeat and no tick is in flight", () => {
     const stale = poolVerdict({
       ...LIVE,
       phase: "running",
@@ -181,55 +165,14 @@ describe("loop-state — one liveness verdict", () => {
     const unwritten = poolVerdict({ ...LIVE, phase: "running", heartbeatAt: null });
     assert.equal(unwritten.verdict, "unresponsive");
     assert.match(unwritten.reason, /no heartbeat/);
-
-    const fresh = poolVerdict({
-      ...LIVE,
-      phase: "running",
-      heartbeatAt: ago(1_000),
-    });
-    assert.equal(fresh.verdict, "running");
-    assert.equal(fresh.live, true);
   });
 
-  it("derives the tick deadline from the turn plus the opener budget, not a constant", () => {
-    for (const turn of [1_200_000, 1_800_000, 7_199_000]) {
-      const deadline = turn + OPENER_TIMEOUT_MS + POOL_WEDGE_MARGIN_MS;
-      // One millisecond inside the deadline is still a busy tick for every turn.
-      const busy = poolVerdict({
-        ...LIVE,
-        phase: "running",
-        tickStartedAt: ago(deadline - 1),
-        turnTimeoutMs: turn,
-      });
-      assert.equal(
-        busy.verdict,
-        "busy",
-        `${turn}ms turn: the opener budget and margin are part of the deadline`,
-      );
-      const wedged = poolVerdict({
-        ...LIVE,
-        phase: "running",
-        tickStartedAt: ago(deadline + 1),
-        turnTimeoutMs: turn,
-      });
-      assert.equal(wedged.verdict, "wedged", `${turn}ms turn: past the deadline is wedged`);
-    }
-    assert.equal(effectiveTurnTimeoutMs(undefined), SESSION_DEFAULTS.turnTimeoutMs);
-    assert.equal(
-      sendDeadlineMs(undefined),
-      SESSION_DEFAULTS.turnTimeoutMs + OPENER_TIMEOUT_MS + POOL_WEDGE_MARGIN_MS,
-    );
-    assert.equal(killDeadlineMs(1_200_000), sendDeadlineMs(1_200_000) + 60_000);
-  });
-
-  it("keeps live and the six-state vocabulary in one relation", () => {
+  it("keeps live and the five-state vocabulary in one relation", () => {
     const samples = [
       poolVerdict({ ...LIVE, poolPid: null }),
       poolVerdict({ ...LIVE, isAlive: () => false }),
       poolVerdict({ ...LIVE, phase: "starting", startStartedAt: ago(1_000) }),
       poolVerdict({ ...LIVE, phase: "starting", startStartedAt: ago(POOL_START_BUDGET_MS + 1) }),
-      poolVerdict({ ...LIVE, phase: "running", tickStartedAt: ago(1_000) }),
-      poolVerdict({ ...LIVE, phase: "running", tickStartedAt: ago(2 * 60 * 60 * 1_000) }),
       poolVerdict({ ...LIVE, phase: "running", heartbeatAt: ago(POOL_STALE_MS + 1) }),
       poolVerdict({ ...LIVE, phase: "running", heartbeatAt: ago(1_000) }),
     ];
@@ -239,16 +182,26 @@ describe("loop-state — one liveness verdict", () => {
     }
     assert.deepEqual(new Set(samples.map((sample) => sample.verdict)), new Set(POOL_VERDICTS));
   });
+
+  it("never treats the age of the last successful tick as a liveness fact", () => {
+    // There is no turn bound; the old `lastTickOkAt` is display-only.
+    const running = poolVerdict({
+      ...LIVE,
+      phase: "running",
+      heartbeatAt: ago(1_000),
+      lastTickOkAt: ago(6 * 60 * 60 * 1_000),
+    });
+    assert.equal(running.verdict, "running");
+  });
 });
 
 describe("loop-state — the ping's one kill decision", () => {
-  const TURN = 30 * 60 * 1_000;
   const pool = (extra = {}) => ({
     poolPid: 4242,
     poolPidStart: "token-1",
     isAlive: (pid) => pid === 4242,
     now: () => NOW,
-    turnTimeoutMs: TURN,
+    heartbeatAt: ago(heartbeatKillDeadlineMs() + 1_000),
     ...extra,
   });
   const identity = { poolPid: 4242, poolPidStart: "token-1" };
@@ -260,27 +213,27 @@ describe("loop-state — the ping's one kill decision", () => {
     assert.equal(starting.action, "none");
     assert.match(starting.reason, /inside/);
 
-    const busyTick = wedgeKillAction(
-      pool({ phase: "running", tickStartedAt: ago(sendDeadlineMs(TURN) - 1) }),
+    const beating = wedgeKillAction(
+      pool({ phase: "running", heartbeatAt: ago(POOL_STALE_MS - 1) }),
     );
-    assert.equal(busyTick.action, "none");
-    assert.match(busyTick.reason, /inside/);
+    assert.equal(beating.action, "none");
+    assert.match(beating.reason, /inside/);
   });
 
   it("waits the 60 s grace after the phase deadline", () => {
-    // At the poolVerdict threshold the pool is already "wedged", but the ping
-    // may not act until the grace has passed.
+    // At the poolVerdict threshold the pool is already "wedged"/"unresponsive",
+    // but the ping may not act until the grace has passed.
     const starting = wedgeKillAction(
       pool({ phase: "starting", startStartedAt: ago(POOL_START_BUDGET_MS + 1) }),
     );
     assert.equal(starting.action, "none");
     assert.match(starting.reason, /grace/);
 
-    const tick = wedgeKillAction(
-      pool({ phase: "running", tickStartedAt: ago(sendDeadlineMs(TURN) + POOL_KILL_GRACE_MS - 1) }),
+    const stalled = wedgeKillAction(
+      pool({ phase: "running", heartbeatAt: ago(heartbeatKillDeadlineMs() - 1) }),
     );
-    assert.equal(tick.action, "none");
-    assert.match(tick.reason, /grace/);
+    assert.equal(stalled.action, "none");
+    assert.match(stalled.reason, /grace/);
   });
 
   it("asks for SIGTERM once a phase is past its deadline plus 60 s", () => {
@@ -297,13 +250,13 @@ describe("loop-state — the ping's one kill decision", () => {
       identity,
     );
 
-    const tick = wedgeKillAction(
-      pool({ phase: "running", tickStartedAt: ago(killDeadlineMs(TURN) + 1) }),
+    const stalled = wedgeKillAction(
+      pool({ phase: "running", heartbeatAt: ago(heartbeatKillDeadlineMs() + 1) }),
     );
-    assert.equal(tick.action, "sigterm");
-    assert.equal(tick.phase, "tick");
-    assert.equal(tick.deadlineMs, killDeadlineMs(TURN));
-    assert.equal(tick.ageMs, killDeadlineMs(TURN) + 1);
+    assert.equal(stalled.action, "sigterm");
+    assert.equal(stalled.phase, "heartbeat");
+    assert.equal(stalled.deadlineMs, heartbeatKillDeadlineMs());
+    assert.equal(stalled.ageMs, heartbeatKillDeadlineMs() + 1);
   });
 
   it("never treats lastTickOkAt's age as a kill signal", () => {
@@ -315,16 +268,17 @@ describe("loop-state — the ping's one kill decision", () => {
       }),
     );
     assert.equal(fastFailing.action, "none", "a fast-failing tick is degraded, not wedged");
-    assert.match(fastFailing.reason, /no tick in flight/);
+    assert.match(fastFailing.reason, /inside/);
   });
 
   it("does nothing for a gone pool or a phase whose age cannot be proven", () => {
     assert.equal(
-      wedgeKillAction(pool({ phase: "running", tickStartedAt: ago(10_000), isAlive: () => false })).action,
+      wedgeKillAction(pool({ phase: "running", heartbeatAt: ago(10_000), isAlive: () => false })).action,
       "none",
     );
     assert.equal(wedgeKillAction(pool({ phase: "starting", startStartedAt: null })).action, "none");
-    assert.equal(wedgeKillAction(pool({ phase: "running", tickStartedAt: "not-a-time" })).action, "none");
+    assert.equal(wedgeKillAction(pool({ phase: "running", heartbeatAt: null })).action, "none");
+    assert.equal(wedgeKillAction(pool({ phase: "running", heartbeatAt: "not-a-time" })).action, "none");
     // A different start token is a reused pid: never the pool this marker names.
     // Use this process's pid so a real token is readable and can mismatch.
     if (processStartToken(process.pid) !== null) {
@@ -334,7 +288,7 @@ describe("loop-state — the ping's one kill decision", () => {
         isAlive: () => true,
         now: () => NOW,
         phase: "running",
-        tickStartedAt: ago(killDeadlineMs(TURN) + 1),
+        heartbeatAt: ago(heartbeatKillDeadlineMs() + 1),
       });
       assert.equal(reused.action, "none");
       assert.match(reused.reason, /gone/);
@@ -342,22 +296,22 @@ describe("loop-state — the ping's one kill decision", () => {
   });
 
   it("SIGKILLs on a later ping, then acts no more; a new pool is a new wedge", () => {
-    // One wedge has one tickStartedAt; later pings only advance the clock.
-    const tickStartedAt = ago(killDeadlineMs(TURN) + 1);
-    const fired = wedgeKillAction(pool({ phase: "running", tickStartedAt }));
+    // One wedge has one heartbeat timestamp; later pings only advance the clock.
+    const heartbeatAt = ago(heartbeatKillDeadlineMs() + 1);
+    const fired = wedgeKillAction(pool({ phase: "running", heartbeatAt }));
     assert.equal(fired.action, "sigterm");
 
-    const samePing = wedgeKillAction(pool({ phase: "running", tickStartedAt, marker: fired.marker }));
+    const samePing = wedgeKillAction(pool({ phase: "running", heartbeatAt, marker: fired.marker }));
     assert.equal(samePing.action, "none", "one action per ping cadence, not two");
 
     const later = wedgeKillAction(
-      pool({ phase: "running", tickStartedAt, now: () => NOW + 60_000, marker: fired.marker }),
+      pool({ phase: "running", heartbeatAt, now: () => NOW + 60_000, marker: fired.marker }),
     );
     assert.equal(later.action, "sigkill");
     assert.equal(later.marker.wedgedSigkillAt, new Date(NOW + 60_000).toISOString());
 
     const afterKill = wedgeKillAction(
-      pool({ phase: "running", tickStartedAt, now: () => NOW + 120_000, marker: later.marker }),
+      pool({ phase: "running", heartbeatAt, now: () => NOW + 120_000, marker: later.marker }),
     );
     assert.equal(afterKill.action, "none");
     assert.match(afterKill.reason, /already killed/);
@@ -368,9 +322,8 @@ describe("loop-state — the ping's one kill decision", () => {
       poolPidStart: "token-2",
       isAlive: (pid) => pid === 5252,
       now: () => NOW,
-      turnTimeoutMs: TURN,
       phase: "running",
-      tickStartedAt,
+      heartbeatAt,
       marker: later.marker,
     });
     assert.equal(restarted.action, "sigterm");

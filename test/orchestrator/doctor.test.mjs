@@ -485,7 +485,7 @@ describe("taskctl doctor — the report", () => {
           queue_kind: "handoff",
           status: "failed",
           attempts: 3,
-          timeouts: 2,
+          recoveries: 2,
           retry_at: null,
           lastError: "session is closed",
         },
@@ -503,7 +503,7 @@ describe("taskctl doctor — the report", () => {
     assert.deepEqual(terminal.queue_row, {
       status: "failed",
       attempts: 3,
-      timeouts: 2,
+      recoveries: 2,
       retry_at: null,
       last_error: "session is closed",
     });
@@ -516,13 +516,13 @@ describe("taskctl doctor — the report", () => {
     assert.ok(report.attention_reasons.includes("undispatched_claims: 2"));
   });
 
-  it("shows both the attempt and timeout counters on an undispatched row", async () => {
+  it("shows both the attempt and recovery counters on an undispatched row", async () => {
     const dir = tempDir();
     const { script } = sentinel(dir, {
       tasks: [
         {
           identifier: "T-1",
-          title: "Timed out",
+          title: "Clean exit loop",
           status: "in_progress",
           heartbeat_at: at(600 * MIN),
         },
@@ -535,9 +535,9 @@ describe("taskctl doctor — the report", () => {
           queue_kind: "handoff",
           status: "failed",
           attempts: 0,
-          timeouts: 3,
+          recoveries: 3,
           retry_at: null,
-          lastError: "turn timed out after 3600000ms",
+          lastError: "claude exited (code=0, signal=null)",
         },
       ],
     });
@@ -560,8 +560,75 @@ describe("taskctl doctor — the report", () => {
     assert.equal(exit, 0);
     assert.match(
       out,
-      /queue failed after 0 attempt\(s\), 3 timeout\(s\)/,
-      "an operator can tell a timeout retry from a delivery retry",
+      /queue failed after 0 attempt\(s\), 3 recovery\(ies\)/,
+      "an operator can tell a crash retry from a delivery retry",
+    );
+  });
+
+  it("lists a turn running past the display threshold, and stops nothing", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, {
+      tasks: [
+        { identifier: "T-1", title: "Long turn", status: "in_progress", heartbeat_at: at(5 * MIN) },
+        { identifier: "T-2", title: "Short turn", status: "in_progress", heartbeat_at: at(5 * MIN) },
+      ],
+    });
+    seedState(dir, {
+      cards: [
+        {
+          id: "T-1-worker",
+          card: "T-1",
+          queue_kind: "handoff",
+          status: "processing",
+          claimedAt: at(2 * 60 * MIN),
+        },
+        {
+          id: "T-2-worker",
+          card: "T-2",
+          queue_kind: "handoff",
+          status: "processing",
+          claimedAt: at(10 * MIN),
+        },
+      ],
+    });
+
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+    assert.equal(report.long_turns.threshold_ms, 60 * MIN, "the threshold is named in the report");
+    assert.deepEqual(
+      report.long_turns.rows.map((row) => [row.ref, row.age_ms]),
+      [["T-1", 120 * MIN]],
+      "only the turn past the threshold is listed, oldest first",
+    );
+    assert.equal(report.long_turns.total, 1);
+    assert.ok(report.attention_reasons.includes("long_turns: 1"));
+
+    let out = "";
+    const exit = await main(
+      [
+        "--json",
+        "--state", join(dir, "state.json"),
+        "--log", join(dir, "supervisor.log"),
+        "--config", join(dir, "config.env"),
+        "--cli", script,
+        "--agent", "alice",
+        "--actor-kind", "claude",
+        "--home", dir,
+      ],
+      { HOME: dir },
+      deps(),
+      { out: (text) => (out += text) },
+    );
+    assert.equal(exit, 0);
+    const parsed = JSON.parse(out);
+    assert.deepEqual(
+      parsed.long_turns.rows.map((row) => row.ref),
+      ["T-1"],
+      "doctor --json carries the display-only long-turn row",
+    );
+    assert.equal(
+      readFileSync(join(dir, "cards.queue.json"), "utf8").includes('"processing"'),
+      true,
+      "a long turn keeps its row; the doctor never stops it",
     );
   });
 

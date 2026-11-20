@@ -1,6 +1,7 @@
 # 0029 — Planning is decoupled from turns
 
-- **Status:** Proposed (2026-11-18) — recorded by TP-0275.
+- **Status:** Proposed (2026-11-18) — recorded by TP-0275. The `tickStartedAt` marker is
+  removed by ADR 0039; the in-process registry still decides card-in-flight.
 - **Context:** The resident pool's dispatch tick planned a wave and then awaited every card
   turn in one `Promise.allSettled`, settling only after the last one. A row enqueued while a
   60-minute turn ran therefore waited for that turn — in practice rows with `attempts=0` sat

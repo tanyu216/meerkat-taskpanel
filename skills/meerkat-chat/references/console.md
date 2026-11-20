@@ -95,7 +95,7 @@ only for what the human asks about or what the reasons name.
 | `looping.awaiting` | cards parked on a human question (`awaiting_reason`, age) | surface them in the human's waiting register |
 | `looping.question_lane` | director rows that exhausted their two attempts (question, route or triage) | explain the failed turn; a route card is parked, a question card still waits, a triage leaves the producer `done` |
 | `looping.unowned` | `todo` cards nobody owns past the route window | the routing table has no shape for them — ask the human to assign |
-| `looping.orphaned` | processing rows whose agent child outlived twice the turn bound | report; do **not** re-dispatch the card under a live child |
+| `looping.orphaned` | processing rows whose agent child outlived the two-hour stale-claim fallback | report; do **not** re-dispatch the card under a live child |
 | `looping.landing_conflicts` | a card whose lane conflicted at landing twice or more (`rounds`, `last_round`) | the loop already reopened it for a merge-resolution round; the fix is the worker's merge, not a board move |
 | `landing_blocked` | `in_review` cards whose acceptance landing is held by a dirty project checkout (`code`, `project_dir`, `dirty`, `count`, `age_ms` from `first_at`) | name the checkout and the dirty files; cleaning it lets the next tick merge — never move the card |
 | `waiting.in_review` | delivered cards awaiting acceptance | feed the human's waiting register |

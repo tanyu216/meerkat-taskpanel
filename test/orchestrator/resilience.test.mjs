@@ -10,8 +10,9 @@
  *  1. An entry point that throws      → a `process_crash` record and cleanup.
  *  2. stdout written after the reader closed → EPIPE is survived, exit 0.
  *  3. A second tick while one holds the lock → skipped, no duplicate pass.
- *  4. A tick that never resolves while the heartbeat keeps writing → `wedged`,
- *     never mistaken for a healthy pool.
+ *  4. A turn that runs for hours while the heartbeat keeps writing → still
+ *     `running`; a turn has no wall-clock bound (ADR 0039). A pool stuck in its
+ *     startup phase → `wedged`, the one phase the ping still stops.
  *  5. A live pid with a stale heartbeat (event loop blocked) → still `live`
  *     (`unresponsive`), so a second tick is not started beside it.
  *  6. The pool startup window (`phase:"starting"`) → still `live` (`starting`),
@@ -167,7 +168,6 @@ function poolOpts(dir) {
     resident: "auto",
     state: join(dir, "supervisor.state.json"),
     sessionState: join(dir, "sessions.state.json"),
-    sessionTurnTimeoutMs: 1200 * 1000,
   };
 }
 
@@ -287,7 +287,7 @@ baseline("3. a second tick while one holds the lock is skipped, not run twice", 
 // 4. A tick that never resolves must not look healthy forever
 // ---------------------------------------------------------------------------
 
-baseline("4. a stuck tick on a live pid is reported as wedged, not as a healthy pool", async () => {
+baseline("4. a three-hour turn on a live pid keeps the pool running — no wall clock ends it", async () => {
   const dir = tempDir();
   const sleeper = await startSleeper();
   const now = Date.now();
@@ -296,36 +296,36 @@ baseline("4. a stuck tick on a live pid is reported as wedged, not as a healthy 
     poolPid: sleeper.pid,
     phase: "running",
     heartbeatAt: new Date(now).toISOString(),
-    // The turn has been in flight for three hours; the heartbeat kept beating.
+    // A turn has no bound; an old in-flight marker from an earlier release must
+    // not turn a beating pool into a wedge.
     tickStartedAt: new Date(now - 3 * 60 * 60 * 1000).toISOString(),
     projects: {},
   });
 
   const status = poolStatus({ opts: poolOpts(dir) });
   assert.equal(status.live, true, "the pool process exists; this is not a 'gone' verdict");
-  assert.equal(status.verdict, "wedged", "a tick past its deadline is wedged, however fresh the heartbeat");
+  assert.equal(status.verdict, "running", "a long turn is a working pool, whatever its age");
+  assert.equal(status.heartbeatAgeMs <= 90_000, true, "the heartbeat is the liveness proof");
 });
 
-baseline("4b. a 70-minute tick under the 60-minute turn default is busy, not wedged", async () => {
+baseline("4b. a pool stuck in its startup phase is still wedged", async () => {
   const dir = tempDir();
   const sleeper = await startSleeper();
   const now = Date.now();
   writeState(dir, {
     version: 2,
     poolPid: sleeper.pid,
-    phase: "running",
+    phase: "starting",
+    // Past the 5-minute start budget: the pid is alive but the pool never
+    // finished starting, so the ping's start deadline is the kill authority.
+    startStartedAt: new Date(now - 10 * 60 * 1000).toISOString(),
     heartbeatAt: new Date(now).toISOString(),
-    // Turn 60m + opener 10m + margin 2m = 72m: a legal long tick is still busy,
-    // not a wedge the ping would kill.
-    tickStartedAt: new Date(now - 70 * 60 * 1000).toISOString(),
-    turnTimeoutMs: 60 * 60 * 1000,
     projects: {},
   });
 
-  const status = poolStatus({
-    opts: { ...poolOpts(dir), sessionTurnTimeoutMs: 60 * 60 * 1000 },
-  });
-  assert.equal(status.verdict, "busy", "the opener budget is part of the deadline");
+  const status = poolStatus({ opts: poolOpts(dir) });
+  assert.equal(status.live, true);
+  assert.equal(status.verdict, "wedged", "a pool that never finished starting is wedged");
 });
 
 // ---------------------------------------------------------------------------

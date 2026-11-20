@@ -170,8 +170,9 @@ export function probeUnits(opts, deps = {}) {
 /**
  * The runtime verdict. `verdict` is one of:
  * `running | busy | starting | unresponsive | wedged | configured-idle |
- * partial | absent`. The first five are the pool's own `poolVerdict`; a live
- * pid is never reported `absent` because its heartbeat is stale.
+ * partial | absent`. `running | starting | unresponsive | wedged` are the
+ * pool's own `poolVerdict`; `busy` is a live one-shot continue lock. A live pid
+ * is never reported `absent` because its heartbeat is stale.
  *
  * @param {object} opts
  * @param {{isAlive?: Function, now?: Function, run?: Function, cpuPct?: number|null}} [deps]
@@ -218,8 +219,8 @@ export function probeSupervisor(opts, deps = {}) {
   let verdict;
   if (oneShotLive) verdict = "busy";
   // The pool's own state is `poolStatus`'s verdict, which comes from the one
-  // shared `poolVerdict`: running / busy / starting / unresponsive / wedged.
-  // A live pid is never reported as absent because its heartbeat is stale.
+  // shared `poolVerdict`: running / starting / unresponsive / wedged. A live
+  // pid is never reported as absent because its heartbeat is stale.
   else if (pool.live === true) verdict = pool.verdict ?? "running";
   else if (starting) verdict = "starting";
   else if (units.any) verdict = "configured-idle";
@@ -421,13 +422,9 @@ function humanReport(report) {
     (record) => String(record?.role ?? "worker") === "reviewer",
   );
   const reviewerRunning = reviewerRecords.filter((record) => workerRecordIsRunning(record)).length;
-  // The tick age is the evidence behind the `busy`/`wedged` verdict; the boot
-  // ledger is the evidence behind a restart loop. Both are reported even when
-  // the pool is absent, because "no ledger" is itself a fact.
-  const tickLine =
-    typeof report.pool.tickAgeMs === "number"
-      ? `${Math.round(report.pool.tickAgeMs / 1000)}s in flight`
-      : "idle";
+  // The heartbeat age behind the `running`/`unresponsive` verdict is on the pool
+  // line; the boot ledger is the evidence behind a restart loop. Both are
+  // reported even when the pool is absent, because "no ledger" is itself a fact.
   const healthLine =
     report.health === null
       ? "no boot ledger"
@@ -455,7 +452,6 @@ function humanReport(report) {
     ...(Array.isArray(report.roles) ? report.roles.map((line) => `  ${line}`) : []),
     `  pool:      ${pool}`,
     `  host:      ${cpuLine}`,
-    `  tick:      ${tickLine}`,
     `  health:    ${healthLine}`,
     ...(workerRecords.length > 0 ? [`  sessions:  ${workerLine}`] : []),
     `  continue:  ${report.continue.oneShot ? `one-shot pid ${report.continue.oneShot.pid}` : "idle"}`,

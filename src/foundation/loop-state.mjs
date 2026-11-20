@@ -105,7 +105,6 @@ export const SESSION_DEFAULTS = Object.freeze({
   poolMax: 8,
   projectIdleMs: 30 * 60 * 1000,
   sessionMaxAgeMs: 24 * 60 * 60 * 1000,
-  turnTimeoutMs: 60 * 60 * 1000,
   pollMs: 1000,
   cpuPausePct: DEFAULT_CPU_PAUSE_PCT,
 });
@@ -136,11 +135,23 @@ export const POOL_START_BUDGET_MS = 5 * 60_000;
  */
 export const OPENER_TIMEOUT_MS = 10 * 60_000;
 
-/** A tick may outlast its turn and its opener by this much before it is wedged. */
-export const POOL_WEDGE_MARGIN_MS = 2 * 60_000;
-
 /** The most the background reattach pass may spend, even on a long turn. */
 export const POOL_REATTACH_MAX_MS = 2 * 60_000;
+
+/**
+ * A card turn has no wall-clock bound: its child runs until it exits. This is
+ * the age at which the doctor *names* a processing row as a long turn — a
+ * display threshold, never a kill. It is the old turn default, so a turn past
+ * an hour is the one a human should see.
+ */
+export const LONG_TURN_VISIBLE_MS = 60 * 60_000;
+
+/**
+ * The age at which a `processing` row whose process is gone is requeued by
+ * `recoverStaleCards`. It used to be `2 × turn`; with no turn bound it is a
+ * fixed two-hour fallback beside the 1 s dead-row scan.
+ */
+export const STALE_CLAIM_FALLBACK_MS = 2 * 60 * 60_000;
 
 /**
  * How often the resident pool scans for dead rows. A `processing` row whose
@@ -166,53 +177,14 @@ export const POOL_KILL_GRACE_MS = 60_000;
  */
 export const STOP_DRAIN_MS = 10_000;
 
-/** The six states, in one closed list. */
+/** The five states, in one closed list. */
 export const POOL_VERDICTS = Object.freeze([
   "running",
-  "busy",
   "starting",
   "unresponsive",
   "wedged",
   "gone",
 ]);
-
-/**
- * The turn timeout a verdict must use. An absent or invalid value is the
- * documented default, never a second hardcoded threshold.
- *
- * @param {unknown} turnTimeoutMs
- * @returns {number}
- */
-export function effectiveTurnTimeoutMs(turnTimeoutMs) {
-  const value = Number(turnTimeoutMs);
-  return Number.isFinite(value) && value > 0 ? value : SESSION_DEFAULTS.turnTimeoutMs;
-}
-
-/**
- * When a tick in flight stops being a long turn and becomes a wedge.
- *
- * A card job is the opener (bounded by `OPENER_TIMEOUT_MS`) followed by the
- * card prompt (bounded by the turn), so the deadline has to cover both or a
- * legal 60-minute tick would be killed by ping.
- *
- * @param {unknown} turnTimeoutMs
- * @returns {number}
- */
-export function sendDeadlineMs(turnTimeoutMs) {
-  return effectiveTurnTimeoutMs(turnTimeoutMs) + OPENER_TIMEOUT_MS + POOL_WEDGE_MARGIN_MS;
-}
-
-/**
- * When an outside authority may act on a wedged pool: after the send has had
- * its own grace. The ping clock is the only authority that reads it; no
- * in-process timer acts on a pool.
- *
- * @param {unknown} turnTimeoutMs
- * @returns {number}
- */
-export function killDeadlineMs(turnTimeoutMs) {
-  return sendDeadlineMs(turnTimeoutMs) + POOL_KILL_GRACE_MS;
-}
 
 /**
  * When the outside authority may act on a pool stuck in the starting phase.
@@ -221,6 +193,17 @@ export function killDeadlineMs(turnTimeoutMs) {
  */
 export function startKillDeadlineMs() {
   return POOL_START_BUDGET_MS + POOL_KILL_GRACE_MS;
+}
+
+/**
+ * When the outside authority may act on a running pool whose heartbeat stalled.
+ * A live pid is not a working pool: the heartbeat is the pool's own proof that
+ * its event loop still turns, and a long card turn never stops it.
+ *
+ * @returns {number}
+ */
+export function heartbeatKillDeadlineMs() {
+  return POOL_STALE_MS + POOL_KILL_GRACE_MS;
 }
 
 /**
@@ -247,12 +230,15 @@ function ageMs(value, nowMs) {
 /**
  * The pool's one liveness verdict.
  *
- * Six states, and one relation: `live === (verdict !== "gone")`. The heartbeat
+ * Five states, and one relation: `live === (verdict !== "gone")`. The heartbeat
  * only decides between `running` and `unresponsive`; a live pid with a stale
  * heartbeat is still a live pool, so a second tick must not start beside it.
  *
- * Order matters: pid liveness, then the startup phase, then the in-flight tick,
- * then the heartbeat. A tick in flight outranks a stale heartbeat, and a
+ * There is no tick phase: a card turn runs until its child exits, so a turn in
+ * flight is not a liveness fact. The verdict is process level — pid, starting
+ * phase, heartbeat.
+ *
+ * Order matters: pid liveness, then the startup phase, then the heartbeat. A
  * `starting` phase inside its budget outranks everything except a dead pid.
  *
  * @param {{
@@ -261,21 +247,16 @@ function ageMs(value, nowMs) {
  *   phase?: unknown,
  *   startStartedAt?: unknown,
  *   heartbeatAt?: unknown,
- *   tickStartedAt?: unknown,
- *   turnTimeoutMs?: unknown,
  *   now?: () => number,
  *   isAlive?: (pid: number) => boolean,
  * }} [input]
  * @returns {{
- *   verdict: "running"|"busy"|"starting"|"unresponsive"|"wedged"|"gone",
+ *   verdict: "running"|"starting"|"unresponsive"|"wedged"|"gone",
  *   live: boolean,
  *   reason: string|null,
  *   phase: string|null,
  *   startAgeMs: number|null,
  *   heartbeatAgeMs: number|null,
- *   tickAgeMs: number|null,
- *   turnTimeoutMs: number,
- *   sendDeadlineMs: number,
  * }}
  */
 export function poolVerdict(input = {}) {
@@ -284,17 +265,12 @@ export function poolVerdict(input = {}) {
   const nowMs = typeof now === "function" ? now() : Number(now);
   const poolPid = integerOrNull(input.poolPid);
   const phase = typeof input.phase === "string" ? input.phase : null;
-  const turn = effectiveTurnTimeoutMs(input.turnTimeoutMs);
   const startAge = ageMs(input.startStartedAt, nowMs);
   const heartbeatAge = ageMs(input.heartbeatAt, nowMs);
-  const tickAge = ageMs(input.tickStartedAt, nowMs);
   const base = {
     phase,
     startAgeMs: startAge,
     heartbeatAgeMs: heartbeatAge,
-    tickAgeMs: tickAge,
-    turnTimeoutMs: turn,
-    sendDeadlineMs: sendDeadlineMs(turn),
   };
 
   // Liveness is the pid and its start token. The heartbeat is deliberately not
@@ -316,18 +292,6 @@ export function poolVerdict(input = {}) {
       live: true,
       reason: `starting for ${Math.round(startAge / 1000)}s`,
     };
-  }
-
-  if (tickAge !== null) {
-    if (tickAge > base.sendDeadlineMs) {
-      return {
-        ...base,
-        verdict: "wedged",
-        live: true,
-        reason: `tick in flight for ${Math.round(tickAge / 1000)}s`,
-      };
-    }
-    return { ...base, verdict: "busy", live: true, reason: null };
   }
 
   if (heartbeatAge === null || heartbeatAge > POOL_STALE_MS) {
@@ -354,12 +318,12 @@ function isoOf(value) {
 /**
  * The ping's one kill decision — the only authority allowed to stop a pool.
  *
- * A phase is *wedged* at its deadline (the same threshold `poolVerdict` uses);
- * the ping acts only after one more `POOL_KILL_GRACE_MS`, so a turn that is
- * merely finishing is never killed. The two phases have separate deadlines:
- * the starting phase at `POOL_START_BUDGET_MS` and a tick in flight at
- * `sendDeadlineMs`. `lastTickOkAt` is deliberately not an input: a fast-failing
- * tick is degraded, not wedged.
+ * A card turn has no wall-clock bound, so there is no tick phase to judge. Two
+ * facts remain: a pool stuck in the starting phase past `POOL_START_BUDGET_MS`,
+ * and a running pool whose heartbeat stopped past `POOL_STALE_MS` — both are
+ * "alive but not working". The ping acts only after one more
+ * `POOL_KILL_GRACE_MS`, so a pool merely finishing a turn is never killed (a
+ * long turn keeps beating). `lastTickOkAt` is deliberately not an input.
  *
  * The marker makes the decision act at most once per wedge. A wedge's identity
  * is the pool (`poolPid` + start token) and the phase timestamp; a restarted
@@ -372,8 +336,7 @@ function isoOf(value) {
  *   poolPidStart?: unknown,
  *   phase?: unknown,
  *   startStartedAt?: unknown,
- *   tickStartedAt?: unknown,
- *   turnTimeoutMs?: unknown,
+ *   heartbeatAt?: unknown,
  *   marker?: object|null,
  *   now?: () => number,
  *   isAlive?: (pid: number) => boolean,
@@ -382,7 +345,7 @@ function isoOf(value) {
  *   action: "none"|"sigterm"|"sigkill",
  *   reason: string,
  *   poolPid: number|null,
- *   phase: "starting"|"tick"|null,
+ *   phase: "starting"|"heartbeat"|null,
  *   startedAt: string|null,
  *   ageMs: number|null,
  *   deadlineMs: number|null,
@@ -413,7 +376,8 @@ export function wedgeKillAction(input = {}) {
   }
 
   // The starting phase is the stronger fact: a pool that has not finished
-  // starting has no tick to judge.
+  // starting has not claimed to be working. Anything else proves liveness by
+  // its heartbeat.
   let wedge;
   let rawStartedAt;
   let phaseDeadline;
@@ -422,16 +386,16 @@ export function wedgeKillAction(input = {}) {
     rawStartedAt = input.startStartedAt;
     phaseDeadline = POOL_START_BUDGET_MS;
   } else {
-    wedge = "tick";
-    rawStartedAt = input.tickStartedAt;
-    phaseDeadline = sendDeadlineMs(input.turnTimeoutMs);
+    wedge = "heartbeat";
+    rawStartedAt = input.heartbeatAt;
+    phaseDeadline = POOL_STALE_MS;
   }
   const startedAt = isoOf(rawStartedAt);
   const age = ageMs(rawStartedAt, nowMs);
   if (age === null || startedAt === null) {
     return none(
-      wedge === "tick"
-        ? "no tick in flight; lastTickOkAt is not a kill signal"
+      wedge === "heartbeat"
+        ? "no heartbeat; the stall cannot be proven"
         : "no start time; the deadline cannot be proven",
     );
   }

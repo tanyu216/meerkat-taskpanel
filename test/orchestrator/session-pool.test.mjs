@@ -42,6 +42,7 @@ import {
   transcriptFile,
   workerKey,
 } from "../../src/orchestrator/worker-session.mjs";
+import { POOL_REATTACH_MAX_MS } from "../../src/foundation/loop-state.mjs";
 import {
   POOL_HEARTBEAT_MS,
   POOL_STALE_MS,
@@ -75,7 +76,6 @@ function optsFor(f, overrides = {}) {
     sessionPoolMax: 8,
     projectIdleMs: 30 * 60 * 1000,
     sessionMaxAgeMs: 24 * 60 * 60 * 1000,
-    sessionTurnTimeoutMs: 30_000,
     sessionPollMs: 50,
     cli: join(f.dir, "cli.mjs"),
     glue: join(f.dir, "glue.sh"),
@@ -222,15 +222,6 @@ function setRecoveries(dir, ref, recoveries) {
   const value = JSON.parse(readFileSync(file, "utf8"));
   const row = value.cards.find((entry) => entry.card === ref);
   row.recoveries = recoveries;
-  writeFileSync(file, JSON.stringify(value), "utf8");
-}
-
-/** Force a queue row's independent timeout counter. */
-function setTimeouts(dir, ref, timeouts) {
-  const file = join(dir, "cards.queue.json");
-  const value = JSON.parse(readFileSync(file, "utf8"));
-  const row = value.cards.find((entry) => entry.card === ref);
-  row.timeouts = timeouts;
   writeFileSync(file, JSON.stringify(value), "utf8");
 }
 
@@ -1755,31 +1746,23 @@ describe("session pool", () => {
     await pool.stop();
   });
 
-  it("completes a timed-out handoff when the card already moved", async (t) => {
+  it("requeues a clean exit without spending an attempt", async (t) => {
     const f = fixture(t);
-    const fake = fakePool({
-      behavior: () => ({ ok: false, error: "turn timed out after 1ms" }),
-    });
-    const checks = [];
-    const pool = createSessionPool({
-      opts: optsFor(f),
-      kindPool: fake,
-      revalidateCard: ({ card: ref }) => {
-        checks.push(ref);
-        return { ok: true, status: "in_review", error: null };
-      },
-    });
+    const cleanExit = "claude exited (code=0, signal=null)";
+    const fake = fakePool({ behavior: () => ({ ok: false, error: cleanExit }) });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
     t.after(() => pool.stop());
     await pool.start();
     enqueueCard(join(f.dir), card(f, "T-1", f.app));
     await pool.tick();
 
     const [row] = readCards(f.dir).value.cards;
-    assert.equal(row.status, "done", "a delivered card is not retried");
-    assert.equal(row.lastError, "not re-dispatched: card is in_review");
-    assert.deepEqual(checks, ["T-1"]);
+    assert.equal(row.status, "pending", "a transient clean exit is requeued, not failed");
+    assert.equal(row.attempts, 0, "it is not a delivery attempt");
+    assert.equal(row.recoveries, 1, "the crash-recovery counter bounds it");
+    assert.equal(row.lastError, cleanExit);
     const handle = fake.opened.find((entry) => entry.role === "worker");
-    assert.equal(handle.closed, true, "a timed-out session is closed");
+    assert.equal(handle.closed, true, "the dead handle is closed");
     await pool.stop();
   });
 
@@ -2227,7 +2210,7 @@ describe("session pool", () => {
       behavior: ({ handle, prompt }) => {
         if (prompt.startsWith("/jobs")) {
           handle.closed = true;
-          return { ok: false, error: "turn timed out after 600000ms" };
+          return { ok: false, timedOut: true, error: "turn timed out after 600000ms" };
         }
         return {};
       },
@@ -3999,9 +3982,9 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     assert.equal(starting.poolPid, process.pid);
     assert.ok("poolPidStart" in starting, "the pool records its own start token");
     assert.ok("previousPoolPid" in starting, "the previous incarnation is named");
-    assert.equal(starting.tickStartedAt, null);
+    assert.equal("tickStartedAt" in starting, false, "a turn in flight is not a lifecycle fact");
     assert.ok("lastTickOkAt" in starting);
-    assert.equal(starting.turnTimeoutMs, optsFor(f).sessionTurnTimeoutMs);
+    assert.equal("turnTimeoutMs" in starting, false, "the pool publishes no turn bound");
 
     assert.equal((await pool.start()).ok, true);
     assert.equal(readState(f).phase, "running", "start() flips the phase once the lock is held");
@@ -4035,7 +4018,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     assert.equal(readState(f).phase, "starting");
   });
 
-  it("records a tick in flight, then clears it and marks the last successful tick", async (t) => {
+  it("publishes no in-flight marker and still marks the last successful tick", async (t) => {
     const f = fixture(t);
     let release;
     const gate = new Promise((resolve) => {
@@ -4054,12 +4037,15 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
 
     const tick = pool.tick();
     const during = readState(f);
-    assert.equal(typeof during.tickStartedAt, "string", "a tick in flight is written before it awaits");
+    assert.equal(
+      "tickStartedAt" in during,
+      false,
+      "a turn has no wall-clock bound, so there is no in-flight marker to write",
+    );
 
     release();
     await tick;
     const after = readState(f);
-    assert.equal(after.tickStartedAt, null, "a finished tick leaves no in-flight marker");
     assert.ok(Date.parse(after.lastTickOkAt) > 0, "the finished tick is the last successful one");
   });
 
@@ -4135,7 +4121,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
       log: (line, meta) => logs.push({ line, meta }),
       revalidateCard: async () => {
         // The first group's board read is slower than the whole reattach budget.
-        clock += optsFor(f).sessionTurnTimeoutMs + 1_000;
+        clock += POOL_REATTACH_MAX_MS + 1_000;
         return { ok: true, status: "in_progress" };
       },
     });
@@ -4630,10 +4616,10 @@ describe("pool shutdown — the in-flight tick is drained, never abandoned", () 
   });
 });
 
-describe("turn timeouts are transient", () => {
-  const timeoutError = "turn timed out after 30000ms";
+describe("a clean exit is a transient crash", () => {
+  const cleanExit = "claude exited (code=0, signal=null)";
 
-  it("reports a timed-out resume as transient instead of parking the card", async (t) => {
+  it("reports a clean-exit resume failure as transient instead of parking the card", async (t) => {
     const f = fixture(t);
     const cli = recordCli(f);
     let calls = 0;
@@ -4642,9 +4628,9 @@ describe("turn timeouts are transient", () => {
         calls += 1;
         if (calls === 1) return {};
         if (calls === 2) {
-          return { ok: false, resumeFailed: true, error: timeoutError };
+          return { ok: false, resumeFailed: true, error: cleanExit };
         }
-        return { ok: false, error: timeoutError };
+        return { ok: false, error: cleanExit };
       },
     });
     const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
@@ -4666,10 +4652,10 @@ describe("turn timeouts are transient", () => {
 
     const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
     const record = state.projects[workerKey("T-1", 1)];
-    assert.notEqual(record?.blocked, true, "a timed-out resume is not a park");
+    assert.notEqual(record?.blocked, true, "a clean exit below the bound is not a park");
     const row = readCards(f.dir).value.cards.find((entry) => entry.id === "T-1-worker-resume");
-    assert.equal(row.status, "pending", "the row waits out the timeout backoff");
-    assert.equal(row.timeouts, 1);
+    assert.equal(row.status, "pending", "the row is requeued at once");
+    assert.equal(row.recoveries, 1, "the crash-recovery counter bounds it");
     assert.equal(row.attempts, 0);
     const recorded = cli();
     assert.ok(
@@ -4684,10 +4670,10 @@ describe("turn timeouts are transient", () => {
     );
   });
 
-  it("releases the card to todo after the third timeout, with the note after the move", async (t) => {
+  it("parks the card after the third clean exit, with the note before the move", async (t) => {
     const f = fixture(t);
     const calls = recordCli(f);
-    const fake = fakePool({ behavior: () => ({ ok: false, error: timeoutError }) });
+    const fake = fakePool({ behavior: () => ({ ok: false, error: cleanExit }) });
     const pool = createSessionPool({
       opts: optsFor(f),
       kindPool: fake,
@@ -4696,34 +4682,30 @@ describe("turn timeouts are transient", () => {
     t.after(() => pool.stop());
     await pool.start();
     enqueueCard(join(f.dir), card(f, "T-1", f.app));
-    setTimeouts(f.dir, "T-1", 2);
+    setRecoveries(f.dir, "T-1", 2);
     await pool.tick();
 
     const [row] = readCards(f.dir).value.cards;
     assert.equal(row.status, "failed");
-    assert.equal(row.timeouts, 3);
-    assert.equal(row.attempts, 0, "three timeouts still spend no delivery attempt");
+    assert.equal(row.recoveries, 3);
+    assert.equal(row.attempts, 0, "three clean exits still spend no delivery attempt");
     const recorded = calls();
+    const commentAt = recorded.findIndex(
+      (argv) => argv.includes("comment") && argv.includes("add") && argv.includes("T-1"),
+    );
     const moveAt = recorded.findIndex(
-      (argv) => argv.includes("move") && argv.includes("T-1") && argv.includes("todo"),
+      (argv) => argv.includes("move") && argv.includes("T-1") && argv.includes("blocked"),
     );
-    const noteAt = recorded.findIndex(
-      (argv) =>
-        argv.includes("comment") &&
-        argv.includes("add") &&
-        argv.includes("T-1") &&
-        argv.includes("note"),
-    );
-    assert.ok(moveAt >= 0, `the card returns to todo: ${JSON.stringify(recorded)}`);
-    assert.ok(noteAt > moveAt, "the note is written after the move, so it is not routed as a question");
+    assert.ok(commentAt >= 0, `the park carries its reason: ${JSON.stringify(recorded)}`);
+    assert.ok(moveAt > commentAt, "holdCard comments, then parks the card");
     assert.equal(
-      recorded.some((argv) => argv.includes("move") && argv.includes("blocked")),
+      recorded.some((argv) => argv.includes("move") && argv.includes("todo")),
       false,
-      "a timeout never parks the card",
+      "a clean exit never returns the card to the queue",
     );
   });
 
-  it("does not move a card that is awaiting, in_review or unreadable after the third timeout", async (t) => {
+  it("does not park a card that is awaiting, in_review or unreadable after the third clean exit", async (t) => {
     for (const live of [
       { ok: true, status: "awaiting", error: null },
       { ok: true, status: "in_review", error: null },
@@ -4731,22 +4713,24 @@ describe("turn timeouts are transient", () => {
     ]) {
       const f = fixture(t);
       const calls = recordCli(f);
-      const fake = fakePool({ behavior: () => ({ ok: false, error: timeoutError }) });
-      // The pre-dispatch re-check passes (the card is still workable); the
-      // post-timeout re-check is where the card has moved or the board is down.
-      let checks = 0;
+      const fake = fakePool({ behavior: () => ({ ok: false, error: cleanExit }) });
+      // While the row is still `processing` the pre-dispatch re-check passes
+      // (the card is workable); once the bound has closed the row, the board
+      // read is where the card has moved or gone unreadable.
       const pool = createSessionPool({
         opts: optsFor(f),
         kindPool: fake,
         revalidateCard: () => {
-          checks += 1;
-          return checks === 1 ? { ok: true, status: "in_progress", error: null } : live;
+          const inFlight = readCards(f.dir).value.cards.some(
+            (entry) => entry.card === "T-1" && entry.status === "processing",
+          );
+          return inFlight ? { ok: true, status: "in_progress", error: null } : live;
         },
       });
       t.after(() => pool.stop());
       await pool.start();
       enqueueCard(join(f.dir), card(f, "T-1", f.app));
-      setTimeouts(f.dir, "T-1", 2);
+      setRecoveries(f.dir, "T-1", 2);
       await pool.tick();
 
       const [row] = readCards(f.dir).value.cards;
@@ -4756,25 +4740,15 @@ describe("turn timeouts are transient", () => {
         false,
         `${live.status ?? "an unreadable board"}: the card is never moved`,
       );
-      if (live.ok === true) {
-        assert.equal(row.status, "done", "the row is closed without re-dispatching");
-      } else {
-        assert.equal(row.status, "failed", "an unreadable board is fail-soft on the row only");
-      }
+      assert.equal(row.status, "failed", "the exhausted row is closed; the card itself is left alone");
       await pool.stop();
     }
   });
 
-  it("releases a timed-out review card to todo and re-dispatches it to the reviewer lane", async (t) => {
+  it("parks a review card after the third clean exit without touching the original card", async (t) => {
     const f = fixture(t);
     const calls = recordCli(f);
-    let turns = 0;
-    const fake = fakePool({
-      behavior: () => {
-        turns += 1;
-        return turns === 1 ? { ok: false, error: timeoutError } : {};
-      },
-    });
+    const fake = fakePool({ behavior: () => ({ ok: false, error: cleanExit }) });
     const pool = createSessionPool({
       opts: optsFor(f),
       kindPool: fake,
@@ -4787,38 +4761,29 @@ describe("turn timeouts are transient", () => {
       review_of: "T-0",
       review_round: 1,
     });
-    // Two timeouts already spent: this turn is the third and exhausts the bound.
-    setTimeouts(f.dir, "R-1", 2);
+    // Two clean exits already spent: this turn is the third and exhausts the bound.
+    setRecoveries(f.dir, "R-1", 2);
     await pool.tick();
 
     assert.ok(
       calls().some(
-        (argv) => argv.includes("move") && argv.includes("R-1") && argv.includes("todo"),
+        (argv) => argv.includes("move") && argv.includes("R-1") && argv.includes("blocked"),
       ),
-      "the review card itself returns to the queue",
+      "the review card itself is parked",
     );
     assert.equal(
       calls().some((argv) => argv.includes("T-0")),
       false,
       "the original card under review is never touched",
     );
-
-    enqueueCard(join(f.dir), { ...card(f, "R-1", f.app, "reviewer"), id: "R-1-reviewer-2" });
-    await pool.tick();
-    const reviewers = fake.opened.filter(
-      (handle) => handle.role === "reviewer" && handle.cwd === f.app,
-    );
-    assert.ok(reviewers.length >= 2, "the reviewer lane claims the released review card again");
   });
 
-  it("does not dispatch a handoff before its timeout backoff is due", async (t) => {
+  it("requeues a clean exit at once, with no backoff", async (t) => {
     const f = fixture(t);
-    let clock = Date.parse("2026-01-01T00:00:00.000Z");
-    const fake = fakePool({ behavior: () => ({ ok: false, error: timeoutError }) });
+    const fake = fakePool({ behavior: () => ({ ok: false, error: cleanExit }) });
     const pool = createSessionPool({
       opts: optsFor(f),
       kindPool: fake,
-      now: () => clock,
       revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
     });
     t.after(() => pool.stop());
@@ -4827,18 +4792,13 @@ describe("turn timeouts are transient", () => {
     await pool.tick();
 
     let [row] = readCards(f.dir).value.cards;
-    assert.equal(row.timeouts, 1);
-    assert.ok(Date.parse(row.retry_at) > clock, "the retry is in the future");
-    assert.equal(fake.opened.length, 1, "the first turn opened one session");
+    assert.equal(row.status, "pending");
+    assert.equal(row.recoveries, 1);
+    assert.equal(row.retry_at ?? null, null, "a clean exit waits for no backoff");
 
-    await pool.tick();
-    assert.equal(fake.opened.length, 1, "a handoff is not dispatched before retry_at");
-
-    clock += 3 * 60_000;
     await pool.tick();
     [row] = readCards(f.dir).value.cards;
-    assert.equal(row.timeouts, 2, "once due, the turn runs and counts a second timeout");
-    assert.equal(fake.opened.length, 2);
+    assert.equal(row.recoveries, 2, "the next pass runs the turn and counts again");
   });
 
   it("lets an unsettled question row keep blocking its card even before its own retry", async (t) => {
@@ -4976,7 +4936,6 @@ describe("the loop's card pulse", () => {
       const row = rowOf(f, "T-1");
       assert.equal(row.status, "interrupted", label);
       assert.equal(row.attempts, 0, `${label}: an interruption is not an attempt`);
-      assert.equal(row.timeouts, 0, `${label}: nor a timeout`);
       assert.equal(row.recoveries, 0, `${label}: nor a recovery`);
       assert.equal(fake.opened[0].interruptCalls, 1, `${label}: the adapter is interrupted`);
       assert.equal(
@@ -5122,7 +5081,6 @@ describe("a claim-cycle exit stops the turn (TP-0125)", () => {
     const row = rowOf(f, "T-1");
     assert.equal(row.status, "interrupted");
     assert.equal(row.attempts, 0, "an interruption is not a delivery attempt");
-    assert.equal(row.timeouts, 0, "nor a timeout");
     assert.equal(row.recoveries, 0, "nor a crash recovery");
     assert.equal(fake.opened[0].interruptCalls, 1, "the adapter's interrupt is the only lever");
     assert.equal(drain.interrupted >= 1, true);
@@ -5269,7 +5227,7 @@ describe("a claim-cycle exit stops the turn (TP-0125)", () => {
    */
   for (const [label, error] of [
     ["failure", "turn failed"],
-    ["timeout", "turn timed out after 30000ms"],
+    ["clean exit", "claude exited (code=0, signal=null)"],
   ]) {
     it(`a marker that lands during the ${label} settle spends no counter`, async (t) => {
       const f = fixture(t);
@@ -5297,7 +5255,6 @@ describe("a claim-cycle exit stops the turn (TP-0125)", () => {
       const row = rowOf(f, "T-1");
       assert.equal(row.status, "interrupted", `${label}: the exit outranks the settle`);
       assert.equal(row.attempts, 0, `${label}: no attempt is spent`);
-      assert.equal(row.timeouts, 0, `${label}: no timeout is spent`);
       assert.equal(row.recoveries, 0, `${label}: no recovery is spent`);
       assert.equal(fake.opened[0].interruptCalls, 1, `${label}: the adapter is interrupted`);
       await pool.stop();
@@ -5363,7 +5320,6 @@ describe("a claim-cycle exit stops the turn (TP-0125)", () => {
     const row = rowOf(f, "T-1");
     assert.equal(row.status, "interrupted", "the settle exits the row the drain could not");
     assert.equal(row.attempts, 0, "no attempt is spent");
-    assert.equal(row.timeouts, 0, "no timeout is spent");
     assert.equal(row.recoveries, 0, "no recovery is spent");
     assert.equal(handle.interruptCalls, 1, "the adapter was interrupted exactly once");
     await pool.stop();
@@ -5625,7 +5581,7 @@ describe("planner and turns are decoupled (TP-0275)", () => {
     );
   });
 
-  it("keeps tickStartedAt at the oldest in-flight turn and clears it when all settle", async (t) => {
+  it("runs two long turns with no in-flight marker and settles both", async (t) => {
     const f = fixture(t);
     let releaseAll;
     const gate = new Promise((resolve) => {
@@ -5643,24 +5599,23 @@ describe("planner and turns are decoupled (TP-0275)", () => {
 
     enqueueCard(join(f.dir), card(f, "T-1", f.app));
     await pool.tick({ dispatchOnly: true });
-    const first = stateOf(f).tickStartedAt;
-    assert.ok(first, "an in-flight turn publishes a start marker");
+    assert.equal(
+      "tickStartedAt" in stateOf(f),
+      false,
+      "an in-flight turn is not a lifecycle fact the pool publishes",
+    );
 
     enqueueCard(join(f.dir), card(f, "T-2", f.api));
     await pool.tick({ dispatchOnly: true });
-    assert.equal(
-      stateOf(f).tickStartedAt,
-      first,
-      "a later planner pass does not move the oldest in-flight start",
-    );
 
     releaseAll();
     assert.equal(
-      await waitFor(() => stateOf(f).tickStartedAt === null),
+      await waitFor(() =>
+        [rowOf(f, "T-1"), rowOf(f, "T-2")].every((row) => row.status === "done"),
+      ),
       true,
-      "the marker clears once every turn has settled",
+      "both turns settle despite never having a wall-clock bound",
     );
-    assert.equal(rowOf(f, "T-2").status, "done");
   });
 
   it("releases every planned card when a later claim cannot be revalidated", async (t) => {
@@ -5687,8 +5642,12 @@ describe("planner and turns are decoupled (TP-0275)", () => {
     await assert.rejects(pool.tick({ dispatchOnly: true }), /board read failed/);
 
     // The pass failed after both claims and before either send. Nothing is in
-    // flight, so the marker must clear and no card may stay registered.
-    assert.equal(stateOf(f).tickStartedAt, null, "a failed plan leaves no in-flight marker");
+    // flight, so no card may stay registered.
+    assert.equal(
+      "tickStartedAt" in stateOf(f),
+      false,
+      "a failed plan publishes no in-flight marker",
+    );
 
     const ids = readCards(f.dir).value.cards.map((row) => row.id);
     requeueCards(f.dir, ids);

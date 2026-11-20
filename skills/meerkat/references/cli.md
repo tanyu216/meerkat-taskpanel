@@ -193,13 +193,15 @@ the `taskctl` entry its child calls use; `--config <file>` the per-kind config (
 clocks; `--continue <yes|no>` enables the tick clock. `--opened-by <human|supervisor>`
 records who opened the loop; `--resident <auto|no>` says whether a resident pool is expected.
 `--control <internal|external>` marks a pool started by a live session (`external`); it changes neither the pool's lifetime nor what it dispatches, and there is no LLM control turn. `--session-max-age`,
-`--session-turn-timeout` (1200..7199 s), `--session-poll-ms`, `--session-pool-max`,
-`--project-concurrency` and `--project-idle-ms` bound the pool. `--max-concurrency` caps the
+`--session-poll-ms`, `--session-pool-max`,
+`--project-concurrency` and `--project-idle-ms` bound the pool; a card turn itself has no
+wall-clock cap. `--max-concurrency` caps the
 whole fleet; `--claim-unassigned <yes|no>` (or the shorthand `--assignee-only`) decides the
 claim pool; `--recover-stale <yes|no>` recovers stale in-progress claims (the board's assignee owns the recovery; a non-assignee needs the audited steal override), and
-`--recover-wedged <yes|no>` lets the ping clock stop a wedged pool one minute past its
-phase deadline (`turn + 3 min`, or the 5-minute start budget plus one); it SIGTERMs once per
-wedge, SIGKILLs on a later ping if the pool survives, and the service manager restarts it. `--workflow <yes|no>` applies the
+`--recover-wedged <yes|no>` lets the ping clock stop a pool that is alive but not working —
+stuck in the starting phase, or whose heartbeat stalled — one minute past its phase deadline
+(the 5-minute start budget plus one, or the 90-second stale window plus one); it SIGTERMs once
+per wedge, SIGKILLs on a later ping if the pool survives, and the service manager restarts it. `--workflow <yes|no>` applies the
 board's plan; the review card's assignee selects the reviewer role, and `--reviewer` is a
 deprecated no-op;
 `--workflow-max-actions` and `--review-aging-minutes` bound workflow execution and

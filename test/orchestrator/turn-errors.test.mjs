@@ -1,5 +1,5 @@
 /**
- * Turn-timeout classification: a timeout is a transient failure, not a card
+ * Transient-turn classification: a clean exit after an interrupt is not a card
  * failure. The predicate is the only thing that decides; the queue, the pool and
  * the hold path all read it.
  *
@@ -9,32 +9,22 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isTurnTimeoutError } from "../../src/orchestrator/turn-errors.mjs";
+import { isTransientTurnError } from "../../src/orchestrator/turn-errors.mjs";
 
 describe("turn errors — transient or real", () => {
-  it("recognises a turn timeout, bare or wrapped", () => {
-    assert.equal(isTurnTimeoutError("turn timed out after 1800000ms"), true);
-    assert.equal(isTurnTimeoutError("turn timed out after 60000ms"), true);
-    assert.equal(
-      isTurnTimeoutError("review session resume/replay failed: turn timed out after 60000ms"),
-      true,
-      "the pool wraps the adapter's text; the predicate reads the substring",
-    );
-    assert.equal(
-      isTurnTimeoutError(new Error("worker session resume/replay failed: turn timed out after 60000ms")),
-      true,
-      "an Error is stringified before matching",
-    );
-  });
-
   it("recognises the clean exit an interrupted turn leaves behind", () => {
-    assert.equal(isTurnTimeoutError("claude exited (code=0, signal=null)"), true);
-    assert.equal(isTurnTimeoutError("codex app-server exited (code=0, signal=null)"), true);
-    assert.equal(isTurnTimeoutError("pi exited (code=0, signal=null)"), true);
+    assert.equal(isTransientTurnError("claude exited (code=0, signal=null)"), true);
+    assert.equal(isTransientTurnError("codex app-server exited (code=0, signal=null)"), true);
+    assert.equal(isTransientTurnError("pi exited (code=0, signal=null)"), true);
     assert.equal(
-      isTurnTimeoutError("session: card T-1 failed: claude exited (code=0, signal=null)"),
+      isTransientTurnError("session: card T-1 failed: claude exited (code=0, signal=null)"),
       true,
       "the phrase may be embedded in a larger message",
+    );
+    assert.equal(
+      isTransientTurnError(new Error("session: card T-1 failed: pi exited (code=0, signal=null)")),
+      true,
+      "an Error is stringified before matching",
     );
   });
 
@@ -45,6 +35,8 @@ describe("turn errors — transient or real", () => {
       "spawn error: ENOENT",
       "claude exited (code=1, signal=null)",
       "pi exited (code=0, signal=SIGKILL)",
+      // A turn timeout is gone (ADR 0039), so its old text is just a failure.
+      "turn timed out after 1800000ms",
       "session is closed",
       "a turn is already in flight",
       "",
@@ -52,7 +44,7 @@ describe("turn errors — transient or real", () => {
       undefined,
       42,
     ]) {
-      assert.equal(isTurnTimeoutError(value), false, `${JSON.stringify(value)} is a real failure`);
+      assert.equal(isTransientTurnError(value), false, `${JSON.stringify(value)} is a real failure`);
     }
   });
 });

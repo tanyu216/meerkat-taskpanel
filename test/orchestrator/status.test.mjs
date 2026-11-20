@@ -99,19 +99,19 @@ describe("supervisor status", () => {
     assert.equal(report.pool.controlMode, "external");
   });
 
-  it("reports the shared pool verdict: busy, unresponsive and wedged are all live", () => {
+  it("reports the shared pool verdict: running, unresponsive and wedged are all live", () => {
     const dir = tempDir();
-    writePool(dir, { heartbeatAt: new Date(NOW).toISOString(), tickStartedAt: new Date(NOW - 1_000).toISOString() });
-    const busy = probeSupervisor(optsFor(dir), { isAlive: (pid) => pid === 4242, now: () => NOW, run: noUnits() });
-    assert.equal(busy.verdict, "busy");
-    assert.equal(busy.pool.live, true);
+    writePool(dir, { heartbeatAt: new Date(NOW).toISOString() });
+    const running = probeSupervisor(optsFor(dir), { isAlive: (pid) => pid === 4242, now: () => NOW, run: noUnits() });
+    assert.equal(running.verdict, "running");
+    assert.equal(running.pool.live, true);
 
     writePool(dir, { heartbeatAt: new Date(NOW - 10 * 60_000).toISOString() });
     const stale = probeSupervisor(optsFor(dir), { isAlive: (pid) => pid === 4242, now: () => NOW, run: noUnits() });
     assert.equal(stale.verdict, "unresponsive", "a stale heartbeat is not an absent supervisor");
     assert.equal(stale.pool.live, true);
 
-    writePool(dir, { tickStartedAt: new Date(NOW - 3 * 60 * 60_000).toISOString() });
+    writePool(dir, { phase: "starting", startStartedAt: new Date(NOW - 10 * 60_000).toISOString() });
     const wedged = probeSupervisor(optsFor(dir), { isAlive: (pid) => pid === 4242, now: () => NOW, run: noUnits() });
     assert.equal(wedged.verdict, "wedged");
     assert.equal(wedged.pool.live, true);
@@ -257,9 +257,9 @@ describe("supervisor status", () => {
     assert.match(text, /^ {2}scan set: {2}Jobs$/m);
   });
 
-  it("reports the boot ledger and the tick age", async () => {
+  it("reports the boot ledger and the heartbeat age", async () => {
     const dir = tempDir();
-    writePool(dir, { tickStartedAt: new Date(NOW - 12_000).toISOString() });
+    writePool(dir, { heartbeatAt: new Date(NOW - 12_000).toISOString() });
     const lastCrash = new Date(NOW - 90_000).toISOString();
     writeFileSync(
       join(dir, "supervisor.health.json"),
@@ -278,8 +278,8 @@ describe("supervisor status", () => {
       now: () => NOW,
       run: noUnits(),
     });
-    assert.equal(report.verdict, "busy");
-    assert.equal(report.pool.tickAgeMs, 12_000);
+    assert.equal(report.verdict, "running");
+    assert.equal(report.pool.heartbeatAgeMs, 12_000);
     assert.equal(report.health.lastCrash, lastCrash);
     assert.equal(report.health.bootFailures, 3, "the consecutive failed-start streak");
     assert.equal(report.health.starts.length, 2);
@@ -298,7 +298,7 @@ describe("supervisor status", () => {
     );
     assert.equal(code, 0);
     const text = out.join("");
-    assert.match(text, /^ {2}tick: {6}12s in flight$/m);
+    assert.match(text, /^ {2}pool: {6}running \(pid 4242, heartbeat 12s\)$/m);
     assert.match(text, new RegExp(`last crash ${lastCrash}`));
     assert.match(text, /3 consecutive failed starts/);
   });
