@@ -226,6 +226,7 @@ describe("evolutionFactsOf", () => {
       partial: 1,
       not_met: 0,
       metric: 0.75,
+      plan_hash: "abc",
       must_fix: ["tighten two"],
     });
     assert.deepEqual(facts.unmet, ["two", "three"]);
@@ -236,6 +237,36 @@ describe("evolutionFactsOf", () => {
       partial: 1,
       not_met: 1,
     });
+  });
+
+  it("reads the previous round's plan refs, and nothing from a malformed marker", () => {
+    const planned = evolutionFactsOf(
+      card({ meta: { round_plan: JSON.stringify({ round: 4, refs: ["T-1", "T-2"] }) } }),
+    );
+    assert.deepEqual(planned.last_plan, { round: 4, refs: ["T-1", "T-2"] });
+
+    // A domain-written marker is an object, not JSON text.
+    const objectPlan = evolutionFactsOf(
+      card({ meta: { round_plan: { round: 5, refs: ["T-3"] } } }),
+    );
+    assert.deepEqual(objectPlan.last_plan, { round: 5, refs: ["T-3"] });
+
+    // No marker, no round, or a marker from a person's hand: unknown, not zero.
+    assert.equal(evolutionFactsOf(card()).last_plan, null);
+    assert.equal(
+      evolutionFactsOf(card({ meta: { round_plan: JSON.stringify({ refs: ["T-1"] }) } })).last_plan,
+      null,
+    );
+    assert.deepEqual(
+      evolutionFactsOf(card({ meta: { round_plan: "{not json" } })).last_plan,
+      null,
+    );
+    assert.deepEqual(
+      evolutionFactsOf(card({ meta: { round_plan: JSON.stringify({ round: 3, refs: [1, null, " "] }) } }))
+        .last_plan,
+      { round: 3, refs: [] },
+      "only readable refs are named",
+    );
   });
 
   it("counts the current increment and the historical one separately", () => {

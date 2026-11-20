@@ -168,6 +168,47 @@ describe("card queue", () => {
     assert.equal(row.force_fresh, true);
   });
 
+  it("fills a missing decision packet on a same-round coalesce, never overwriting one", (t) => {
+    const dir = dirFor(t);
+    const packet = { version: 1, round: 1, max_rounds: 12 };
+    const decision = (extra = {}) => ({
+      ...card("E-1"),
+      role: "replan",
+      queue_kind: "question",
+      question_id: "replan|E-1|r1",
+      round: 1,
+      ...extra,
+    });
+
+    // A row queued before the packet existed (a failed read, an older loop).
+    enqueueCard(dir, decision());
+    const filled = enqueueCard(dir, decision({ decision_packet: packet }));
+    assert.equal(filled.coalesced, true);
+    assert.equal(filled.merged, true, "the packet fills the existing row");
+    assert.deepEqual(readCards(dir).value.cards[0].decision_packet, packet);
+
+    // A row that already carries one keeps it: a coalesce never overwrites.
+    const newer = { ...packet, max_rounds: 30 };
+    enqueueCard(dir, decision({ decision_packet: newer }));
+    assert.deepEqual(readCards(dir).value.cards[0].decision_packet, packet);
+  });
+
+  it("does not rewrite a processing row to add a packet", (t) => {
+    const dir = dirFor(t);
+    const decision = {
+      ...card("E-1"),
+      role: "replan",
+      queue_kind: "question",
+      question_id: "replan|E-1|r1",
+      round: 1,
+    };
+    enqueueCard(dir, decision);
+    claimCards(dir, { claimedBy: "/work/app", limit: 1 });
+    const result = enqueueCard(dir, { ...decision, decision_packet: { round: 1 } });
+    assert.equal(result.coalesced, true, "the in-flight turn already rendered its prompt");
+    assert.equal(readCards(dir).value.cards[0].decision_packet, undefined);
+  });
+
   it("leaves a processing row untouched and reports it superseded", (t) => {
     const dir = dirFor(t);
     enqueueCard(dir, card("T-1"));

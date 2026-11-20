@@ -18,8 +18,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
-import { runWorkflowPass } from "../../src/orchestrator/board.mjs";
+import { enqueueEvolutionDecision, runWorkflowPass } from "../../src/orchestrator/board.mjs";
 import { parseArgs } from "../../src/orchestrator/options.mjs";
+import { readCards } from "../../src/orchestrator/queue.mjs";
 
 const dirs = [];
 function tempDir() {
@@ -142,6 +143,175 @@ function commentWrites(dir, ref, kind = null) {
 function commentBody(argv) {
   return String(argv[argv.indexOf("--body") + 1] ?? "");
 }
+
+describe("enqueueEvolutionDecision — the decision packet", () => {
+  const CARD = {
+    identifier: "E-1",
+    status: "todo",
+    delivery_round: 2,
+    evolution: { goal: "reach the goal", slice_rounds: 4, max_rounds: 12 },
+    meta: {
+      checkpoint_round: "1",
+      round_plan: JSON.stringify({ round: 1, refs: ["PROJ-0009"] }),
+      round_digest: JSON.stringify({
+        round: 1,
+        met: 1,
+        partial: 1,
+        not_met: 2,
+        metric: 0.5,
+        plan_hash: "abc",
+        must_fix: ["tighten two"],
+      }),
+    },
+  };
+  const ACTION = { rework_round: 2, round: 1, decision: "replan", project_id: "P" };
+  const HISTORY = [
+    { identifier: "PROJ-0001", status: "done", meta: { plan_round: "1" } },
+    { identifier: "PROJ-0002", status: "todo", meta: { plan_round: "1" } },
+  ];
+  const REVIEW = { identifier: "PROJ-0100", review_round: 1 };
+  const REPORT = { round: 1, conclusion: "VERDICT: REJECT\nfindings" };
+
+  /** A sentinel `taskctl` for the seam's own reads. */
+  function board({ fail = null, card = CARD, history = HISTORY, reviews = [REVIEW], reports = [REPORT] } = {}) {
+    const calls = [];
+    const invoke = (args) => {
+      calls.push(args);
+      const isGet = args[0] === "issue" && args[1] === "get";
+      const isList = args[0] === "issue" && args[1] === "list";
+      if (isGet && args[2] === card.identifier) {
+        return fail === "card" ? { ok: false, error: "board down" } : { ok: true, data: { task: card } };
+      }
+      if (isGet) {
+        return fail === "review"
+          ? { ok: false, error: "board down" }
+          : { ok: true, data: { task: REVIEW, reports } };
+      }
+      if (isList && args.includes("--review-of")) {
+        return fail === "reviews" ? { ok: false, error: "board down" } : { ok: true, data: { tasks: reviews } };
+      }
+      if (isList) {
+        return fail === "history" ? { ok: false, error: "board down" } : { ok: true, data: { tasks: history } };
+      }
+      return { ok: true, data: {} };
+    };
+    return { invoke, calls };
+  }
+
+  const run = (dir, { invoke, card = CARD, action = ACTION } = {}) => {
+    const logs = [];
+    const result = enqueueEvolutionDecision({
+      stateDir: dir,
+      action: card === null ? action : { ...action, original_ref: card.identifier },
+      invoke,
+      log: (line, meta) => logs.push({ line: String(line), ...(meta ?? {}) }),
+      agent: "alice",
+      resolveTarget: () => ({ ok: true, dir: "/tmp/project" }),
+    });
+    return { result, logs };
+  };
+
+  it("attaches the packet built from the card, the reviewed increment and the newest review", (t) => {
+    const dir = tempDir();
+    const { invoke, calls } = board();
+    const { result, logs } = run(dir, { invoke });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.coalesced, false);
+    const row = readCards(dir).value.cards[0];
+    assert.equal(row.role, "replan");
+    assert.equal(row.card, "E-1");
+    assert.equal(row.round, 2);
+    assert.deepEqual(row.decision_packet, {
+      version: 1,
+      round: 2,
+      max_rounds: 12,
+      slice_rounds: 4,
+      checkpoint_round: 1,
+      digest: {
+        round: 1,
+        met: 1,
+        partial: 1,
+        not_met: 2,
+        metric: 0.5,
+        plan_hash: "abc",
+        must_fix: ["tighten two"],
+      },
+      increment: [
+        { ref: "PROJ-0001", status: "done" },
+        { ref: "PROJ-0002", status: "todo" },
+      ],
+      plan_refs: ["PROJ-0009"],
+      last_review: { round: 1, verdict: "REJECT" },
+    });
+    assert.equal(logs.filter((entry) => entry.level === "warn").length, 0, "no warning on success");
+
+    // The increment is read by `meta.evolution_of` + the digest's round — never
+    // by `--parent`, which the reject path has already detached.
+    const history = calls.find((argv) => argv.includes("list") && !argv.includes("--review-of"));
+    assert.ok(history, "the increment was read");
+    assert.ok(history.includes("--include-archived"));
+    assert.equal(history[history.indexOf("--meta") + 1], "evolution_of=E-1");
+    assert.equal(history.lastIndexOf("--meta") === history.indexOf("--meta"), false);
+    assert.deepEqual(
+      history.filter((value, index) => history[index - 1] === "--meta"),
+      ["evolution_of=E-1", "plan_round=1"],
+    );
+    assert.equal(history.includes("--parent"), false, "the detached increment is not read by edge");
+    // The review is read through its own card, not its listing projection.
+    assert.ok(calls.some((argv) => argv.includes("--review-of") && argv.includes("E-1")));
+    assert.ok(calls.some((argv) => argv.includes("get") && argv.includes("PROJ-0100")));
+  });
+
+  it("omits the packet, logs once, and still enqueues when a read fails", (t) => {
+    for (const fail of ["card", "history", "reviews", "review"]) {
+      const dir = tempDir();
+      const { invoke } = board({ fail });
+      const { result, logs } = run(dir, { invoke });
+
+      assert.equal(result.ok, true, `${fail}: the row still enqueues`);
+      const row = readCards(dir).value.cards[0];
+      assert.equal(row.card, "E-1", fail);
+      assert.equal(row.decision_packet, undefined, `${fail}: no packet is attached`);
+      assert.equal(logs.filter((entry) => entry.level === "warn").length, 1, `${fail}: one warning`);
+      assert.match(logs.find((entry) => entry.level === "warn").line, /decision packet omitted/);
+    }
+  });
+
+  it("reuses a pending row's packet instead of reading again", (t) => {
+    const dir = tempDir();
+    const first = board();
+    run(dir, { invoke: first.invoke });
+    const packet = readCards(dir).value.cards[0].decision_packet;
+    const readsBefore = first.calls.length;
+
+    // The retry's reads fail; the pending row's packet still lets it enqueue.
+    const second = board({ fail: "card" });
+    const { result, logs } = run(dir, { invoke: second.invoke });
+    assert.equal(result.ok, true);
+    assert.equal(result.coalesced, true);
+    assert.equal(second.calls.length, 0, "a pending packet means no second read");
+    assert.deepEqual(readCards(dir).value.cards[0].decision_packet, packet);
+    assert.equal(logs.length, 0);
+    assert.ok(readsBefore > 0);
+  });
+
+  it("still refuses when the project directory cannot be resolved", (t) => {
+    const dir = tempDir();
+    const { invoke } = board();
+    const result = enqueueEvolutionDecision({
+      stateDir: dir,
+      action: { ...ACTION, original_ref: "E-1" },
+      invoke,
+      log: () => {},
+      agent: "alice",
+      resolveTarget: () => ({ ok: false, code: "PROJECT_NOT_FOUND" }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "PROJECT_NOT_FOUND");
+    assert.equal(readCards(dir).value.cards.length, 0);
+  });
+});
 
 describe("runWorkflowPass — the evolution loop defaults", () => {
   it("sends both to the board's reconcile instead of letting it fall back to 12", async () => {

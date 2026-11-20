@@ -34,6 +34,7 @@ import {
   EVOLUTION_SLICE_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_MAX,
 } from "./constants.mjs";
+import { renderDecisionPacket } from "./decision-packet.mjs";
 import { parseEnvBool, parseEnvText } from "./env-file.mjs";
 import { DomainError } from "./errors.mjs";
 import { resolveRolePlatform } from "./role-platforms.mjs";
@@ -1390,8 +1391,20 @@ export function buildQuestionPrompt(rows, input = {}) {
       const round = Number(row.round ?? row.delivery_round ?? 1);
       const projectId = String(row.project ?? project);
       const checkpoint = row.checkpoint === true;
+      // A snapshot the loop read when it queued the row (TP-0365). The card and
+      // the read commands below are still the truth: the packet only saves the
+      // turn its first three reads, and a row queued before the packet existed
+      // simply has none.
+      const packet = renderDecisionPacket(row.decision_packet);
       lines.push(
         `${index + 1}) ${row.card} — evolution ${checkpoint ? "checkpoint" : "replan"} (round ${round}):`,
+        ...(packet === ""
+          ? []
+          : [
+              "   Decision packet (snapshot taken when this row was queued — the card is the",
+              "   truth and the reads below stay the fallback):",
+              ...packet.split("\n").map((line) => `   ${line}`),
+            ]),
         `   The evolution card is \`todo\` at round ${round} with no increment planned. Read it:`,
         `   taskctl issue get ${row.card} --json --include relations --include reports ${flags}`,
         "   Read the `## Evolution` brief: goal, frozen criteria, slice_rounds, max_rounds. The",

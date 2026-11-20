@@ -155,6 +155,7 @@ What these are not:
 | Plan record | `meta.round_plan {round, refs, hash}` + `round_digest.plan_hash` | the current round's plan; the previous hash sits in the digest so the guard does not depend on archived cards |
 | Current increment | each child's `meta.evolution_of` / `meta.plan_round`; the parent edge is removed after the round closes | the parent holds only the current increment (≤32); earlier cards, reports and reviews survive |
 | Evaluation history | the previous round's review report + `meta.round_digest` (counts, optional metric, plan hash, refs, must-fix) | no full `evolution_last` summary is stored; the digest is a bounded cache, the report is the semantic truth |
+| Decision input | the replan/checkpoint row's `decision_packet` (queue state, never board state) | the bounded snapshot the director's prompt renders: round/max/slice/checkpoint, the digest, the increment's refs and statuses, the previous plan's refs and the newest review's verdict and round |
 | Outcome | `meta.accepted_by` + `delivery_round` + the review report | no `evolution_result` field |
 
 `meta.checkpoint` has the fixed shape
@@ -317,6 +318,19 @@ The generic question rule — "not in `in_progress` is settled" — must not be 
 run while the card is `todo`, so a generic rule would settle the row the instant it started and
 the director could idle without a plan. A row that fails twice fails, and the evolution holds
 `no_plan`.
+
+**The decision packet is the row's input snapshot.** When the loop enqueues the row it reads the
+evolution card, the reviewed increment and the newest review, and stores one bounded
+`decision_packet` on the queue row: round/max/slice/checkpoint, the round digest (counts, metric,
+plan hash, must-fix), the increment's refs and statuses, the previous plan's refs, and the last
+review's verdict and round. The prompt renders it above the decision lines and says it is a
+snapshot: the card and the row's own read commands stay the truth and the fallback. The packet is
+bounded (≤1600 rendered characters, five must-fix items of 160 characters, twelve refs), built by
+one pure module (`src/foundation/decision-packet.mjs`) and never a board field. The increment is
+read by `meta.evolution_of` + the digest's round, not by the parent edge — the reject path
+detaches the increment before it dispatches. A read that fails logs one warning and omits the
+packet; the row still enqueues. A same-round coalesce fills a missing packet and never overwrites
+an existing one, and an in-flight row is not rewritten.
 
 ### Entry points
 

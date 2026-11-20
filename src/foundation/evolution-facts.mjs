@@ -9,13 +9,13 @@
  *
  * It reads what the card already carries — `delivery_round`, `meta.checkpoint`,
  * `meta.checkpoint_round`, `meta.loop_hold_code` / `meta.loop_hold_at`,
- * `meta.round_digest`, the frozen `evolution` brief — plus whatever the caller
- * has already read (the attached increment, the archived history, the latest
- * review report). A hold code is a **current** hold only while no later move
- * released it: `status_changed_at > loop_hold_at` is the person's new epoch, so
- * the code is reported as audit (`released`) rather than held, the same clock
- * `assessClose` and the workflow phase read. It performs no I/O and takes no
- * clock of its own.
+ * `meta.round_digest`, `meta.round_plan`, the frozen `evolution` brief — plus
+ * whatever the caller has already read (the attached increment, the archived
+ * history, the latest review report). A hold code is a **current** hold only
+ * while no later move released it: `status_changed_at > loop_hold_at` is the
+ * person's new epoch, so the code is reported as audit (`released`) rather than
+ * held, the same clock `assessClose` and the workflow phase read. It performs
+ * no I/O and takes no clock of its own.
  *
  * Node builtins only; this file must not import from `src/orchestrator` or
  * `src/core`.
@@ -121,8 +121,26 @@ export function evolutionFactsOf(card, input = {}) {
             typeof digestRaw.metric === "number" && Number.isFinite(digestRaw.metric)
               ? digestRaw.metric
               : null,
+          // The plan the reviewed increment carried, so the no-progress guard
+          // and the decision packet read the same hash.
+          plan_hash: nonEmpty(digestRaw.plan_hash),
           must_fix: Array.isArray(digestRaw.must_fix)
             ? digestRaw.must_fix.filter((item) => nonEmpty(item) !== null)
+            : [],
+        };
+
+  // `meta.round_plan` is the current round's plan record (`{round, refs}`);
+  // `round_digest` is the evaluated round. A marker without a round describes
+  // nothing, so it reads as absent rather than as an empty plan.
+  const planRaw = objectOf(meta.round_plan);
+  const planRound = intOrNull(planRaw.round);
+  const lastPlan =
+    planRound === null
+      ? null
+      : {
+          round: planRound,
+          refs: Array.isArray(planRaw.refs)
+            ? planRaw.refs.map((ref) => nonEmpty(ref)).filter((ref) => ref !== null)
             : [],
         };
 
@@ -217,6 +235,7 @@ export function evolutionFactsOf(card, input = {}) {
     checkpoint,
     hold,
     digest,
+    last_plan: lastPlan,
     last_review: lastReview,
     unmet,
     increment,

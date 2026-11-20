@@ -295,10 +295,19 @@ function enqueueCardUnlocked(stateDir, card) {
         carry_from_round: card.carry_from_round ?? existing.carry_from_round,
         force_fresh: existing.force_fresh === true || card.force_fresh === true,
       });
+      // A decision row's packet is a snapshot of the same round: a re-enqueue
+      // that carries one fills a row queued without it (an older loop, a read
+      // that failed). An existing packet is never overwritten.
+      const fillsPacket =
+        existing.status !== "processing" &&
+        (existing.decision_packet === undefined || existing.decision_packet === null) &&
+        card.decision_packet !== undefined &&
+        card.decision_packet !== null;
       const changed =
         merged.rework !== (existing.rework === true) ||
         merged.carry_from_round !== (existing.carry_from_round ?? null) ||
-        merged.force_fresh !== (existing.force_fresh === true);
+        merged.force_fresh !== (existing.force_fresh === true) ||
+        fillsPacket;
       if (changed) {
         if (existing.status === "processing") {
           // An in-flight row is not rewritten; the flag waits for the next
@@ -306,7 +315,11 @@ function enqueueCardUnlocked(stateDir, card) {
           return { ok: true, coalesced: true, replaced: false, superseded: true, error: null };
         }
         const index = value.cards.indexOf(existing);
-        value.cards[index] = { ...existing, ...merged };
+        value.cards[index] = {
+          ...existing,
+          ...merged,
+          ...(fillsPacket ? { decision_packet: card.decision_packet } : {}),
+        };
         const written = writeCards(stateDir, value);
         return {
           ok: written.ok,
