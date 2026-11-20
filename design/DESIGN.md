@@ -2966,6 +2966,22 @@ accent-soft、ink-1..4、line-strong、active、danger、warning、`--r-full`）
   为默认不显示。这是设计轮的取舍，由 TP-0235 落地并在实现侧一并调整。
 - **不在本轮：** 截图重拍、`tw.css` 增量、`web/**` 实现、board/CLI 契约。
 
+### 36.8 Revision, 2026-11-21 — 抽屉收回四行事实
+
+§36.4 / §36.5 是设计轮的记录，按原样保留；两处对「当前实现」的描述由本条取代。
+
+- **抽屉不再画检查点、本轮增量、安全上限和冻结署名。** 卡片面的一行
+  （`[data-evo-summary]` 的「第 N 轮 / 共 M 轮 · 每 S 轮 · K 张卡」）已经说过前三项，
+  进度行 `[data-evo-round]` 的分母就是 `max_rounds`；抽屉再排一遍，等于把一个数字说三次。
+  留下的是卡片面说不了的：Goal、判据 `met / total` 与进度条。
+- **数字仍只有一个来源。** 抽屉读 `round` / `max_rounds` / `met` / `total`；
+  `slice_rounds` 与当前增量留在卡片面，没有新增计数器。
+- **原型与实现同轮改。** `design/prototype/index.html` 与 `app.js` 的
+  `renderEvolutionDetail` 同删四行；`STALE_PROSE_COUNTS` 重测为 **846 hooks / 319 keys**
+  （少 5 个 `data-i18n` 席位；`MESSAGES` 键不动，`evo.frozenLabel` 仍被原型的活动流使用）。
+  `design/BLOCKS.md` B09 与 `test/web/blocks.contract.mjs` 的 `states` 同步；
+  `web/scripts/dom-smoke.mjs` 的反探针改为断言四行不再出现。
+
 ## 37. Review round R20 — 创建面回到一个输入框
 
 Terry 的 2026-11-20 要求：移除创建任务弹窗里的「持续改进」tab，只保留创建任务的输入框，

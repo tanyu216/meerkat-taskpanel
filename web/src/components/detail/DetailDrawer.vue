@@ -574,13 +574,6 @@ const evolutionGoal = computed(() => {
   const goal = evolutionOf(task.value).goal;
   return typeof goal === "string" ? goal : "";
 });
-/** `Terry · 2026-11-16` — who froze the brief and when; empty when unsaid. */
-const evolutionFrozen = computed(() => {
-  const evolution = evolutionOf(task.value);
-  const by = typeof evolution.frozen_by === "string" ? evolution.frozen_by : "";
-  const at = typeof evolution.frozen_at === "string" ? evolution.frozen_at.slice(0, 10) : "";
-  return [by, at].filter(Boolean).join(" · ");
-});
 /** The ledger's closed status vocabulary → the mark's accessible name. */
 const EVOLUTION_STATUS_KEYS = Object.freeze({
   met: "evo.status.met",
@@ -1913,11 +1906,16 @@ async function submitComment() {
            section here rather than a seventh tab. The whole section is card
            data: it hides for every card without an evolution slot, because an
            ordinary task has no goal or round budget. TP-0368 moved the frozen
-           criteria (the item list) to the Acceptance tab; this section keeps the
-           goal, the progress counts and the budget. The numbers are read from the
-           card's own frozen fields and this round's verdict — the review report
-           when it exists, else the latest delivery report (TP-0352) — so no
-           counter is invented here. -->
+           criteria (the item list) to the Acceptance tab. The ruling of
+           2026-11-21 then removed the checkpoint/increment facts and the whole
+           Budget block (safety cap and freeze attribution): the card face states
+           them in one line, and the round line already carries `max_rounds` as
+           its denominator, so repeating them here said one number three ways.
+           This section keeps only what the face cannot state — the goal, the
+           criteria ledger's met/total and the progress meter. The numbers are
+           read from the card's own frozen fields and this round's verdict — the
+           review report when it exists, else the latest delivery report
+           (TP-0352) — so no counter is invented here. -->
       <section class="td-section" data-detail-evolution :hidden="!isEvolution">
         <h3 class="td-section-title" data-i18n="evo.title">{{ $t("evo.title") }}</h3>
         <div data-detail-evolution-body>
@@ -1953,41 +1951,12 @@ async function submitComment() {
                 :max="evolutionProgress.total || 1"
                 aria-hidden="true"
               ></progress>
-              <div class="td-evo-facts">
-                <span class="td-evo-fact">
-                  <span data-i18n="evo.checkpoint">{{ $t("evo.checkpoint") }}</span>
-                  <span class="td-evo-muted" data-evo-slice>
-                    {{ $t("evo.everyRounds", unit(evolutionProgress.sliceRounds, "evo.rounds.one", "evo.rounds.many")) }}
-                  </span>
-                </span>
-                <span class="td-evo-fact">
-                  <span data-i18n="evo.increment">{{ $t("evo.increment") }}</span>
-                  <span class="td-evo-muted" data-evo-increment>
-                    {{ unit(evolutionProgress.increment, "evo.cards.one", "evo.cards.many") }}
-                  </span>
-                </span>
-              </div>
             </div>
 
             <!-- TP-0368 — the frozen criteria are not listed here. They are the
                  evolution's item list and live once, in the Acceptance tab,
                  with their evaluation method and met-round. This section answers
                  how far the round got; that tab answers which items got there. -->
-            <div class="td-evo-block">
-              <span class="td-evo-label" data-i18n="evo.budget">{{ $t("evo.budget") }}</span>
-              <div class="td-evo-facts">
-                <span class="td-evo-fact">
-                  <span data-i18n="evo.maxRounds">{{ $t("evo.maxRounds") }}</span>
-                  <span class="td-evo-muted" data-evo-max>
-                    {{ unit(evolutionProgress.maxRounds, "evo.rounds.one", "evo.rounds.many") }}
-                  </span>
-                </span>
-                <span v-if="evolutionFrozen" class="td-evo-fact">
-                  <span data-i18n="evo.frozenLabel">{{ $t("evo.frozenLabel") }}</span>
-                  <span class="td-evo-muted" data-evo-frozen>{{ evolutionFrozen }}</span>
-                </span>
-              </div>
-            </div>
 
             <!-- Earlier increments are not stated here. They are subtask cards
                  like the current one, so they live in the Relations tab's

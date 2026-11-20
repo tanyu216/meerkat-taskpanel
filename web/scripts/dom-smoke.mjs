@@ -5359,10 +5359,12 @@ export async function run() {
         deliveryMet: drawer?.querySelector("[data-evo-criteria-met]")?.getAttribute("data-evo-delivery-met") ?? null,
         reviewMet: drawer?.querySelector("[data-evo-criteria-met]")?.getAttribute("data-evo-review-met") ?? null,
         round: drawer?.querySelector("[data-evo-round]")?.textContent.trim() ?? null,
-        slice: drawer?.querySelector("[data-evo-slice]")?.textContent.trim() ?? null,
-        increment: drawer?.querySelector("[data-evo-increment]")?.textContent.trim() ?? null,
-        max: drawer?.querySelector("[data-evo-max]")?.textContent.trim() ?? null,
-        frozen: drawer?.querySelector("[data-evo-frozen]")?.textContent.trim() ?? null,
+        // The checkpoint cadence, the increment, the safety cap and the freeze
+        // attribution left the drawer on 2026-11-21; the card face states the
+        // first three, and `max_rounds` rides the round line's denominator. The
+        // probe keeps the ruling honest by counting any survivor.
+        retiredFacts:
+          drawer?.querySelectorAll("[data-evo-slice],[data-evo-increment],[data-evo-max],[data-evo-frozen]").length ?? 0,
         meter: (() => {
           const el = drawer?.querySelector("[data-evo-meter]");
           return el ? { value: el.getAttribute("value"), max: el.getAttribute("max") } : null;
@@ -5397,12 +5399,11 @@ export async function run() {
       `the ledger's source/halves are ${JSON.stringify([evoDrawer.criteriaSource, evoDrawer.deliveryMet, evoDrawer.reviewMet])}`,
     );
     evoCheck(evoDrawer.round === "Round 2 of 24", `the drawer states ${JSON.stringify(evoDrawer.round)}`);
-    evoCheck(evoDrawer.slice === "Every 6 rounds" && evoDrawer.increment === "1 card", `checkpoint/increment ${JSON.stringify([evoDrawer.slice, evoDrawer.increment])}`);
-    evoCheck(evoDrawer.max === "24 rounds" && evoDrawer.frozen === "Terry · 2026-11-16", `budget ${JSON.stringify([evoDrawer.max, evoDrawer.frozen])}`);
+    evoCheck(evoDrawer.retiredFacts === 0, `the drawer still draws ${evoDrawer.retiredFacts} retired checkpoint/increment/budget fact(s)`);
     evoCheck(evoDrawer.meter?.value === "3" && evoDrawer.meter?.max === "3", `the meter is ${JSON.stringify(evoDrawer.meter)}, expected the review's 3/3`);
     // TP-0368 — the frozen criteria are the evolution's item list and are drawn
-    // once, in the Acceptance tab. The Details section keeps the goal, progress
-    // and budget only.
+    // once, in the Acceptance tab. The Details section keeps the goal and
+    // progress only.
     evoCheck(
       evoDrawer.detailsCriteriaRows === 0,
       `the Details section still draws ${evoDrawer.detailsCriteriaRows} criterion row(s); the criteria live once, in the Acceptance tab`,
