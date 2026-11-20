@@ -89,17 +89,17 @@ of this diff.
 
 **Purpose.** Produce the evidence the delivery rests on.
 
-**Watch for.** Run the tests that cover the changed files and the downstream impact the plan
-named — the owning tests plus the reachable consumers, contracts, migrations, config and data —
-and the mandatory gates in `self-check.md`: **100%** pass; line/branch/function coverage **≥80%**
-over the changed and affected modules; mocks only at http, websocket, db, redis and comparable
-external boundaries; internal modules stay real. Widen to the whole suite when the change touches
-a shared contract, schema, migration, config key or entry point, or the affected set is not
-derivable. The security audit is the reviewer's; this card records `n/a — reviewer's audit`.
-The full suite and security scans are the remote push's final gate. A red check is a blocker; a
-waiver is an E4 decision through the ladder.
+**Watch for.** Run the tests that cover the change and its reachable impact — the owning tests
+plus the consumers, contracts, configuration and data the change touches — and the mandatory
+gates in `self-check.md`: **100%** pass; line/branch/function coverage **≥80%** over the changed
+and affected modules; mocks only at http, websocket, db, redis and comparable external
+boundaries; internal modules stay real. Keep the scope to what the change needs; widen when its
+impact is unbounded. Record a gate outside the lane's reach as `n/a — gate outside lane`, naming
+why it sits outside. The security audit is the reviewer's; this card records
+`n/a — reviewer's audit`. A red check is a blocker; a waiver is an E4 decision through the
+ladder.
 
-**Essentials.** The commands, exit codes and coverage recorded; the files selected and why each
+**Essentials.** The commands, exit codes and coverage recorded; the scope selected and why each
 excluded suite is unaffected; a red check is not delivered.
 
 ### 6. Self-check

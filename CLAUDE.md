@@ -57,11 +57,13 @@ cost, never a silent drift.
   (`test/core/**`, `test/server/**`, `test/cli/**`, `test/orchestrator/**`, `test/concurrency/**`,
   `test/web/**`, `test/install/**`). Add browser legs to `test/web/blocks.dom.test.mjs`; a second
   browser file flakes the shared harness.
-- Iterate with the host-static checks (`npm run check`). `npm run verify:docker` is the
-  **push-time gate, not a work step**: `.githooks/pre-push` runs it on every branch push and CI
-  runs the same container suite. Run it by hand only as a deliberate final check, not in the
-  edit loop. It bakes the **working tree** at build start, so **commit before you push**;
-  `SKIP_CONTAINER_VERIFY=1` skips it for one push.
+- Iterate with the checks the change needs: the owning test files and the downstream suites the
+  plan names. `npm run check` is the optional **full** local run (`verify` + the whole suite),
+  not the lane gate — the whole suite and the security arms are the remote push's (TS-34).
+  `npm run verify:docker` is the **push-time gate, not a work step**: `.githooks/pre-push` runs
+  it on every branch push and CI runs the same container suite. Run it by hand only as a
+  deliberate final check, not in the edit loop. It bakes the **working tree** at build start, so
+  **commit before you push**; `SKIP_CONTAINER_VERIFY=1` skips it for one push.
 - Report, then wait: do not call the task complete, integrate it or delete anything without the
   user's confirmation.
 
@@ -78,7 +80,7 @@ advances only by merging `dev`, after the user confirms.
 - **Land only after confirmation**: commit every path you touched (`git commit -- <path>`), then
   `git checkout dev && git merge --no-ff <branch>`, then `git worktree remove <path>` **before**
   `git branch -d <branch>` (git refuses to delete a branch still checked out; use `-d`, never
-  `-D`), and re-run `npm run check` on the merged tree.
+  `-D`), and re-run the affected checks on the merged tree.
 - **Never edit `CHANGELOG.md` here.**
 
 ### CHANGELOG.md is written only on the release branch

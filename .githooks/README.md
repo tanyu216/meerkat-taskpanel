@@ -44,7 +44,7 @@ gate in `pre-push`, after the static ones:
   announced (and are not part of the image unless the build context includes them).
 
 Because the gate lives here, merging into `dev` no longer ends with a separate
-container run: the merge is followed by `npm run check` (host-static), and the
+container run: the merge is followed by the affected checks (TS-34), and the
 container suite runs on the push itself — and again in CI's `docker` job. Needs a
 Docker daemon; without one the push is refused with `verify:docker`'s own message.
 Skip it for one push with:
