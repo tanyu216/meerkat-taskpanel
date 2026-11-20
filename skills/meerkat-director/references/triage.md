@@ -8,7 +8,7 @@ create it when the director is sure; when it is unsure, read `escalation.md` and
 
 ## The close-out ledger
 
-Read, for the current delivery round:
+Read, for the current round:
 
 - the `## Handoff` block — its `Downstream cards`, `Delivery shape`, `Acceptance source` and
   `Open questions / leftovers` lines;
@@ -31,7 +31,7 @@ The ledger is the scope boundary at close: work the delivery leaves outside the 
 owned card, a recorded decline or an escalation. An item it leaves unnamed is a scope change
 (E1): create it when the director can name it; when unsure, follow `escalation.md` first.
 
-The round is complete when every item above has a disposition, every stage of the matched graph
+The round is complete when every item has a disposition, every stage of the matched graph
 exists, and the marker's value names what was created. An item with no disposition leaves the round open.
 
 ## When the producer is an evolution
@@ -59,9 +59,9 @@ only source for multi-role epic shapes; the generic mechanics and the exact comm
    with the recipe's parent edge and set `meta.epic_stage=<id>`, so a recipe re-run reuses it.
 4. Create every missing stage with the recipe's idempotency convention: the same
    `--parent <epic> --target <stage-id>` pair and `meta.epic_graph` / `meta.epic_stage`;
-   classification lives in the project's `docs/agents/epic-graphs.md` and the role skills, and
-   a graph stage keeps the graph's own idempotency convention. An adopted producer's existing
-   hints stay as they are.
+   design and verification classification lives in the project's `docs/agents/epic-graphs.md`
+   and the role skills, and a graph stage keeps the graph's own idempotency convention. An
+   adopted producer's hints stay as they are.
 5. When no graph matches, or the producer matches no stage, keep the per-deliverable behavior:
    one card per deliverable with its accountable role, seeded from the handoff's
    `Acceptance source`.
