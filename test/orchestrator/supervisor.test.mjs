@@ -1210,6 +1210,110 @@ describe("runPollTick (injected deps)", () => {
     assert.equal(result.spawned, 0);
   });
 
+  it("skips a candidate outside this host's projects.json before admission", async () => {
+    const claim = spy(async () => ({ ok: true }));
+    const spawnWorker = spy(async () => ({ ok: true, pid: 7 }));
+    const admit = spy(async () => ({ ok: true }));
+    // A spy returning an exhausted streak proves the hold path is never reached:
+    // the remote card must not even begin its deferral run.
+    const recordDefer = spy(() => ({ count: 5, code: "PROJECT_DIR_UNMAPPED" }));
+    const holdCard = spy(async () => ({ ok: true }));
+    const logs = [];
+
+    const result = await runPollTick({
+      agents: ["alice"],
+      registry: EMPTY_REGISTRY(),
+      config: BASE_CONFIG,
+      readCandidates: async () => [
+        { ...candidate("T-1"), project: "LOCAL" },
+        { ...candidate("T-2"), project: "REMOTE" },
+      ],
+      isLocalProject: (project) => project === "LOCAL",
+      claim,
+      spawnWorker,
+      admit,
+      recordDefer,
+      holdCard,
+      now: () => "2026-10-10T00:00:00.000Z",
+      log: (line) => logs.push(line),
+    });
+
+    assert.deepEqual(claim.calls.map(([identifier]) => identifier), ["T-1"]);
+    assert.equal(result.spawned, 1);
+    assert.equal(result.deferred, 0, "a non-local card is not a deferral");
+    assert.equal(result.skippedNonLocal, 1);
+    assert.equal(admit.count(), 1, "admission never sees the remote card");
+    assert.equal(recordDefer.count(), 0, "no deferral ledger row, so no Board comment");
+    assert.equal(holdCard.count(), 0, "never parked");
+    assert.equal(logs.filter((line) => /not mapped on this host/.test(line)).length, 1);
+  });
+
+  it("logs one summary line when two scanners offer the same remote card", async () => {
+    const logs = [];
+    const result = await runPollTick({
+      agents: ["alice", "bob"],
+      registry: EMPTY_REGISTRY(),
+      config: BASE_CONFIG,
+      readCandidates: async () => [
+        { ...candidate("T-1"), project: "LOCAL" },
+        { ...candidate("T-2"), project: "REMOTE" },
+      ],
+      isLocalProject: (project) => project === "LOCAL",
+      claim: async () => ({ ok: true }),
+      spawnWorker: async () => ({ ok: true, pid: 1 }),
+      now: () => "2026-10-10T00:00:00.000Z",
+      log: (line) => logs.push(line),
+    });
+
+    assert.equal(result.spawned, 1);
+    assert.equal(result.skippedNonLocal, 1, "one card, however many scans offered it");
+    assert.deepEqual(
+      logs.filter((line) => /not mapped on this host/.test(line)),
+      ["skip 1 candidate(s) not mapped on this host: T-2 (REMOTE)"],
+    );
+  });
+
+  it("keeps a candidate without a project — the missing fact fails open", async () => {
+    const claim = spy(async () => ({ ok: true }));
+    const result = await runPollTick({
+      agents: ["alice"],
+      registry: EMPTY_REGISTRY(),
+      config: BASE_CONFIG,
+      readCandidates: async () => [
+        { identifier: "T-9", agent: "alice", reason: "ready", title: "unknown project" },
+        { ...candidate("T-1"), project: "" },
+      ],
+      isLocalProject: () => false,
+      claim,
+      spawnWorker: async () => ({ ok: true, pid: 1 }),
+      now: () => "2026-10-10T00:00:00.000Z",
+      log: () => {},
+    });
+
+    assert.deepEqual(claim.calls.map(([identifier]) => identifier), ["T-9", "T-1"]);
+    assert.equal(result.skippedNonLocal, 0);
+  });
+
+  it("leaves the scan unfiltered when no predicate is supplied (older caller)", async () => {
+    const claim = spy(async () => ({ ok: true }));
+    const result = await runPollTick({
+      agents: ["alice"],
+      registry: EMPTY_REGISTRY(),
+      config: BASE_CONFIG,
+      readCandidates: async () => [
+        { ...candidate("T-1"), project: "LOCAL" },
+        { ...candidate("T-2"), project: "REMOTE" },
+      ],
+      claim,
+      spawnWorker: async () => ({ ok: true, pid: 1 }),
+      now: () => "2026-10-10T00:00:00.000Z",
+      log: () => {},
+    });
+
+    assert.equal(claim.count(), 2);
+    assert.equal(result.skippedNonLocal, 0);
+  });
+
   it("claims before it wakes, and records the running card", async () => {
     const order = [];
     const registry = EMPTY_REGISTRY();

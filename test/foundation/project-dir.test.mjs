@@ -35,6 +35,7 @@ import {
   mergeProjectEntries,
   parseProjectMap,
   parseProjectMapDocument,
+  localProjectIdentities,
   readProjectMapForEdit,
   removeProjectEntry,
   resolveProjectDir,
@@ -299,6 +300,76 @@ describe("resolveWakeDir (the worker's cwd, or a coded refusal)", () => {
     });
     assert.equal(result.ok, false);
     assert.equal(result.code, PROJECT_DIR_CODES.MAP_UNREADABLE);
+  });
+});
+
+describe("localProjectIdentities (which projects this host carries)", () => {
+  it("counts every entry with a project name, including one with no directory", () => {
+    const result = localProjectIdentities({
+      projectsJson: FILE,
+      read: () =>
+        JSON.stringify({
+          projects: [
+            { project: "code", local_path: "/code/code" },
+            { project: "ops" },
+            { project: "pad", local_path: "  " },
+            "junk",
+            null,
+            { local_path: "/no/name" },
+          ],
+        }),
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.file, FILE);
+    assert.deepEqual([...result.projects].sort(), ["code", "ops", "pad"]);
+  });
+
+  it("is an empty set for an empty map — not a failure", () => {
+    const result = localProjectIdentities({ projectsJson: FILE, read: () => '{"projects":[]}' });
+    assert.equal(result.ok, true);
+    assert.equal(result.projects.size, 0);
+  });
+
+  it("refuses a missing file, so the caller can decide to fail open", () => {
+    const result = localProjectIdentities({
+      projectsJson: FILE,
+      read: () => {
+        throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, PROJECT_DIR_CODES.MAP_UNREADABLE);
+    assert.equal(result.file, FILE);
+    assert.match(result.message, /cannot read the project map/);
+  });
+
+  it("refuses malformed JSON rather than reading it as an empty map", () => {
+    const result = localProjectIdentities({ projectsJson: FILE, read: () => "{ nope" });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, PROJECT_DIR_CODES.MAP_UNREADABLE);
+  });
+
+  it("reads the given map path and encoding", () => {
+    const seen = [];
+    const result = localProjectIdentities({
+      projectsJson: FILE,
+      read: (path, encoding) => {
+        seen.push([path, encoding]);
+        return '{"projects":[{"project":"A"}]}';
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(seen, [[FILE, "utf8"]]);
+  });
+
+  it("matches as `resolveProjectDir` does: the entry name is exact", () => {
+    const result = localProjectIdentities({
+      projectsJson: FILE,
+      read: () => JSON.stringify({ projects: [{ project: " A " }] }),
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.projects.has("A"), false);
+    assert.equal(result.projects.has(" A "), true);
   });
 });
 

@@ -436,6 +436,7 @@ export function createTask(ctx, input) {
         actorId: actor.id,
         event: "task_created",
         changes: {
+          project_id: task.projectId,
           identifier: task.identifier,
           status: task.status,
           priority: task.priority,

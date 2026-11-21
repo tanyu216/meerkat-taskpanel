@@ -122,6 +122,16 @@ describe("commands/tasks — create and update", () => {
     });
   });
 
+  it("puts the project id on the task_created activity (the loop's local-project filter reads it)", async () => {
+    await board(async ({ db, commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "Ship M1", actor: AGENT });
+      const activity = db
+        .prepare("SELECT changes_json FROM task_activities WHERE event='task_created' AND task_id = ?")
+        .get(task.id);
+      assert.equal(JSON.parse(activity.changes_json).project_id, "proj");
+    });
+  });
+
   it("refuses an unknown project and a bad payload, writing nothing", async () => {
     await board(async ({ db, commands }) => {
       const before = revision(db);

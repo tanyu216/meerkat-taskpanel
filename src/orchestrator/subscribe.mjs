@@ -39,6 +39,7 @@ import {
   VERSION,
 } from "../foundation/constants.mjs";
 import { statePathsForDir } from "../foundation/loop-state.mjs";
+import { localProjectIdentities } from "../foundation/project-dir.mjs";
 
 import { beginBootHealth } from "./boot-health.mjs";
 import { isInterruptActivity, requestInterrupt } from "./interrupts.mjs";
@@ -181,7 +182,9 @@ export function isOwnWrite(activity, context) {
  * that is working correctly.
  *
  * @param {object} activity
- * @param {{agents: string[]}} context
+ * @param {{agents: string[], isLocalProject?: ((project: string) => boolean)}} context
+ *   `isLocalProject` is optional on purpose: a caller that does not supply it
+ *   (or a frame without a project) keeps the pre-filter behaviour.
  * @returns {"dispatch"|"ignore"}
  */
 export function classify(activity, context) {
@@ -204,6 +207,21 @@ export function classify(activity, context) {
     return "dispatch";
   }
   if (isOwnWrite(activity, context)) return "ignore";
+  // `task_created` is the one frame that names a project (the writer puts
+  // `project_id` on its `changes`), so it is the one event filtered by what this
+  // host carries. A frame without the field is an older board or a board that
+  // never wrote it: fail open, because a silent loop is worse than a rescan the
+  // poll discards.
+  if (event === "task_created") {
+    const project = typeof changes.project_id === "string" ? changes.project_id.trim() : "";
+    if (
+      project !== "" &&
+      typeof context?.isLocalProject === "function" &&
+      context.isLocalProject(project) === false
+    ) {
+      return "ignore";
+    }
+  }
   if (event === "task_updated") {
     const fields = Array.isArray(activity?.changes?.fields) ? activity.changes.fields : [];
     return fields.some((field) => UPDATED_FIELDS.has(field)) ? "dispatch" : "ignore";
@@ -394,6 +412,29 @@ export async function runSubscribe(opts, env = process.env, deps = {}) {
     log("subscribe: event dispatch is disabled (--continue=no or --event-continue=no)");
   }
 
+  // `task_created` names a project, and this host wakes only for the projects
+  // its own `projects.json` registers. The map is re-read per event (it is
+  // small) so a `taskctl project map set` applies without a restart; a map that
+  // cannot be read turns the filter **off** and says so once, because failing
+  // closed would silently stop the whole loop.
+  const readLocalProjects = deps.localProjectIdentities ?? localProjectIdentities;
+  let mapFailureLogged = false;
+  const isLocalProject = (project) => {
+    const map = readLocalProjects({ projectsJson: opts.projectsJson });
+    if (!map.ok) {
+      if (!mapFailureLogged) {
+        mapFailureLogged = true;
+        log(
+          `subscribe: ${map.message ?? "the project map is unreadable"}; the local-project filter is off`,
+          { level: "warn" },
+        );
+      }
+      return true;
+    }
+    mapFailureLogged = false;
+    return map.projects.has(project);
+  };
+
   const scheduler = createDispatchScheduler({
     run:
       deps.runContinue ??
@@ -537,7 +578,10 @@ export async function runSubscribe(opts, env = process.env, deps = {}) {
               log(`subscribe: could not write an interrupt request: ${written.error}`, { level: "debug" });
             }
           }
-          if (dispatchEnabled && classify(data, { agents: opts.agents }) === "dispatch") {
+          if (
+            dispatchEnabled &&
+            classify(data, { agents: opts.agents, isLocalProject }) === "dispatch"
+          ) {
             scheduler.notify();
           }
         },

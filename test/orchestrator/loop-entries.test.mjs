@@ -857,6 +857,65 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     assert.equal(existsSync(join(dirname(record), "state.json")), false, "dry-run writes no registry");
   });
 
+  it("poll never touches a candidate whose project is not in this host's projects.json", () => {
+    const dir = tempDir("tp-poll-foreign-project-");
+    const app = join(dir, "app");
+    mkdirSync(app, { recursive: true });
+    // P is this host's; Q belongs to another machine sharing the board.
+    writeFileSync(
+      join(dir, "projects.json"),
+      JSON.stringify({ projects: [{ project: "P", local_path: app }] }),
+    );
+    writeLivePool(dir);
+    const home = join(dir, "home");
+    seedRole(home, "claude", "worker", "Worker");
+    const record = join(dir, "calls.jsonl");
+    const script = join(dir, "foreign-cli.mjs");
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const argv = process.argv.slice(2);",
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        "let data = { candidates: [], tasks: [], actions: [], comments: [], reports: [], workflow: { alerts: [], actions: [], changes: [], summary: {} } };",
+        "if (argv.includes('candidates')) {",
+        "  data = { candidates: [",
+        "    { identifier: 'T-1', project: 'P', agent: 'Worker', reason: 'ready' },",
+        "    { identifier: 'X-9', project: 'Q', agent: 'Worker', reason: 'ready' },",
+        "  ] };",
+        "}",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
+      ].join("\n"),
+    );
+
+    const run = runEntry(
+      "passes.mjs",
+      [
+        "--actor-kind", "claude", "--agent", "alice",
+        "--home", home,
+        "--cli", script, "--repo", dir,
+        "--state", join(dir, "state.json"), "--log", join(dir, "log"),
+        "--config", join(dir, ".env.claude"),
+      ],
+      { TP_SENTINEL: record, MEERKAT_TASKPANEL_CONFIG_DIR: dir },
+      "poll",
+    );
+    assert.equal(run.status, 0, run.stderr);
+
+    const logText = readFileSync(join(dir, "log"), "utf8");
+    assert.match(logText, /skip 1 candidate\(s\) not mapped on this host: X-9 \(Q\)/);
+    // T-1 still reaches the claim path (here admission defers it: the sentinel
+    // offers no board to open the brief watch), so the filter is not "skip all".
+    assert.match(logText, /defer T-1|enqueued T-1/);
+    assert.doesNotMatch(logText, /defer X-9/);
+
+    const touched = calls(record).filter((argv) => argv.some((arg) => String(arg).includes("X-9")));
+    assert.deepEqual(touched, [], "no claim, comment, move or assign ever names the foreign card");
+
+    const { cards } = readDeferralLedger(dir).value;
+    assert.equal("X-9" in cards, false, "the remote card never enters the deferral streak");
+  });
+
   it("scans the public pool as the discovered Worker role, not as the writer identity", () => {
     // setup-meerkat may never have run, so no scan-set key exists — none is needed:
     // the Worker role skill is what owns the public pool. The writer identity

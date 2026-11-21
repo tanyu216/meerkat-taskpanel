@@ -323,6 +323,13 @@ the failure codes and the operating rules as its **deployed contract**
   names no directory (a complete answer for an operations project); `PROJECT_DIR_UNMAPPED` for
   no entry at all — the "stop and ask the user" answer. A wake (`project dir --require-dir`)
   refuses both of the last two, because a worker must start somewhere.
+- **An entry also answers "is this card my work?"** The loop on this host wakes for a
+  `task_created` and recognises a poll candidate only when the card's project has an entry here.
+  That is entry **existence**, not directory health: an operations project (`dir: null`) is local,
+  and a registered project whose directory has gone bad is still local — its broken path is the
+  admission deferral and the doctor's report, never a silent skip. With no readable map the
+  filter is off and the loop behaves as before (fail open), because a loop that silently stopped
+  would be worse than one rescan.
 - **No reverse lookup.** `run_dir` can be a generic inbox, so a directory does not resolve to a
   project; that question is for the user.
 - **Only `taskctl project map` writes the map.** Writes are atomic (temp file + rename), preserve
@@ -339,8 +346,11 @@ Two events are project-scoped and task-less, and each names its project:
 | `project_updated` | `updateProject`, `readmeSet` | `project`, `fields` (the patched field names) |
 
 Both are **task-less** events: the web board answers any task-less event by reloading projects →
-rosters → tasks (debounced), and the loop's subscriber watches them. The full catalogue is
-[events.md](events.md).
+rosters → tasks (debounced). A **task-scoped** event also names its project now:
+`task_created.changes.project_id` lets a host-local consumer drop another machine's new card
+without a board read. It does not make the event project-scoped — it still refreshes one task, and
+the server projection and the hub never read the field ([events.md](events.md) §4.6, §5.4). The
+full catalogue is [events.md](events.md).
 
 ## Contracts and gates
 
