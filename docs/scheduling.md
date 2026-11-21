@@ -253,9 +253,17 @@ Guards:
   there is no per-role reservation; whichever cards are offered first take the slots. The
   candidate read is **weight-ordered**, so "first" means the highest-weight card (tier, then
   priority, time in status, age, SLA pressure and downstream fan-out), not the oldest one.
-- **Admission before the claim.** A card whose project is unmapped, or whose target
-  directory is missing, is deferred **before** the claim, so the board never shows a claim
-  that has nowhere to run. Three consecutive admission failures back off (30 s → 1 h).
+- **This host's projects only.** The scan drops a candidate whose `project` has no entry in the
+  machine-local `projects.json` before admission is even attempted, so a shared board's other
+  machines' cards are never claimed, never enter the deferral ledger, never get a `Board`
+  comment and are never moved to `blocked` by this host. The event subscriber applies the same
+  test to `task_created` (`events.md` §5.4). A missing candidate `project` or an unreadable map
+  fails open: the card is processed exactly as before.
+- **Admission before the claim.** A card whose project is mapped but whose target directory is
+  missing or unusable, is deferred **before** the claim, so the board never shows a claim that
+  has nowhere to run. Being registered is what makes a project local; a broken directory is a
+  deferral and a doctor row, never a silent skip. Three consecutive admission failures back off
+  (30 s → 1 h).
 - **A full fleet defers**, rather than piling up handoffs.
 
 ### Idempotent wake + a concurrency cap
@@ -563,8 +571,13 @@ changed actor kind or a changed installed skill opens a fresh generation.
 ## Where a worker runs
 
 A card runs in its own worktree, resolved from the machine-local `projects.json`
-(`local_path ?? run_dir`). A project that is unmapped, or that names no directory, is
-deferred **before** the claim. `--workspace=shared` is the explicit opt-out.
+(`local_path ?? run_dir`). **A project with no entry is not this host's work**: the poll's
+candidate scan drops it first (above), so this host never claims, comments on or holds another
+machine's card, and every other wake path that needs that project's directory simply skips. A
+project that is registered but names no directory, or whose directory is missing or not a
+checkout, is deferred **before** the claim by the paths that do claim, and reported by the
+doctor. An unreadable or absent map fails open — the filter is off and the old admission refusal
+is what a card meets. `--workspace=shared` is the explicit opt-out.
 
 ### Deferred admission
 

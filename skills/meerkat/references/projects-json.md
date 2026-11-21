@@ -115,6 +115,21 @@ taskctl project map set Community --no-dir
 directory "so the command works". If a worker must start somewhere, give the entry a
 `--run-dir`; without one, a wake for that project is refused.
 
+## The map also scopes the loop
+
+An entry's **existence** — not its directory's health — is what makes a project *this host's
+work*. On a shared board, the loop on this machine:
+
+- wakes for a `task_created` only when the card's `project_id` has an entry here;
+- drops a poll candidate whose `project` has no entry, so it is never claimed, never enters the
+  deferral ledger, never gets a `Board` comment and is never moved to `blocked` by this host.
+
+`--no-dir` projects are local; so is an entry whose directory has since gone missing — its broken
+path is the admission deferral and the `taskctl doctor` report, not a reason to hide the card. A
+missing or unreadable map turns the filter **off** (fail open), so a fresh install and a damaged
+file keep today's behaviour rather than silently stopping the loop. The map is read per event and
+per poll, so `project map set|remove` applies without restarting the loop.
+
 ## Unregistered: no fallback — ask
 
 A project absent from the file has no registered directory (`PROJECT_DIR_UNMAPPED`), and the

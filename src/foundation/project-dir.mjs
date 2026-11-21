@@ -439,6 +439,52 @@ export function defaultProjectsJson(env = process.env, options = {}) {
   return join(resolveConfigDir({ env, cwd: options.cwd, root: options.root }), PROJECT_MAP_FILENAME);
 }
 
+/**
+ * The project identities this host carries: every `projects.json` entry with a
+ * string `project`, whether or not it names a directory.
+ *
+ * This is the loop's "is this my work?" question, asked **before** a directory
+ * is needed: an entry that exists is local even when it is an operations project
+ * (`dir: null`) or names a directory that has gone bad — a broken path is
+ * admission's and the doctor's report, not a reason to make the card invisible.
+ * The match is the same exact `entry.project === project` `resolveProjectDir`
+ * uses, so a poll filter and an admission refusal never disagree about a name.
+ *
+ * A missing, unreadable or malformed map is a refusal, not an empty set: the
+ * caller decides whether to fail open (today's behaviour) or stop, and reports
+ * which way it went. There is no cached read — the file is small and a
+ * `taskctl project map set` must apply to the next event or tick without a
+ * restart.
+ *
+ * @param {{projectsJson?: string, env?: NodeJS.ProcessEnv, read?: (path: string, encoding: string) => string}} [input]
+ * @returns {{ok: true, projects: Set<string>, file: string} | {ok: false, code: string, message: string, file?: string|null}}
+ */
+export function localProjectIdentities(input = {}) {
+  const read = input.read ?? readFileSync;
+  const projectsJson = input.projectsJson ?? defaultProjectsJson(input.env ?? process.env);
+  const where = projectsJson ? ` at ${projectsJson}` : "";
+
+  let text;
+  try {
+    text = read(projectsJson, "utf8");
+  } catch (err) {
+    return failure(
+      PROJECT_DIR_CODES.MAP_UNREADABLE,
+      `cannot read the project map${where} (${err?.code ?? err?.message ?? "unknown error"}).`,
+      { file: projectsJson },
+    );
+  }
+
+  const map = parseProjectMap(text, { file: projectsJson });
+  if (!map.ok) return map;
+
+  const projects = new Set();
+  for (const entry of map.entries) {
+    if (typeof entry.project === "string" && entry.project !== "") projects.add(entry.project);
+  }
+  return { ok: true, projects, file: projectsJson };
+}
+
 /** Distinguishes concurrent temp files in one process. */
 let writeCounter = 0;
 

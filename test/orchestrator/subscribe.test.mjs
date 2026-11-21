@@ -101,6 +101,37 @@ describe("loop/subscribe — event rules", () => {
     );
   });
 
+  it("wakes only for a task_created in a project this host carries", () => {
+    const created = (project) =>
+      activity("task_created", {
+        changes: project === undefined ? {} : { project_id: project },
+        actor_kind: "human",
+        actor_id: "terry",
+      });
+    const local = { agents: [], isLocalProject: (project) => project === "LOCAL" };
+
+    assert.equal(classify(created("LOCAL"), local), "dispatch");
+    assert.equal(classify(created("REMOTE"), local), "ignore");
+    // Fail open: no project identity on the frame is an older board, and the
+    // loop must keep working against it.
+    assert.equal(classify(created(undefined), local), "dispatch");
+    assert.equal(classify(created(""), local), "dispatch");
+    assert.equal(classify(created(7), local), "dispatch");
+    // An older caller that passes no predicate keeps today's behaviour.
+    assert.equal(classify(created("REMOTE"), { agents: [] }), "dispatch");
+  });
+
+  it("does not filter events other than task_created", () => {
+    // Only `task_created` carries a project id; a moved card still wakes even
+    // when its project would not.
+    const moved = activity("task_moved", {
+      changes: { from: "in_progress", to: "todo" },
+      actor_kind: "human",
+      actor_id: "terry",
+    });
+    assert.equal(classify(moved, { agents: [], isLocalProject: () => false }), "dispatch");
+  });
+
   it("dispatches task_updated only for candidacy-affecting fields", () => {
     const update = (fields) => activity("task_updated", { changes: { fields }, actor_kind: "human", actor_id: "terry" });
     assert.equal(classify(update(["assigneeId", "assigneeKind"]), { agents: [] }), "dispatch");
@@ -584,6 +615,109 @@ describe("loop/subscribe — the process loop", () => {
     );
     assert.equal(code, 0);
     assert.equal(runs, 1);
+  });
+
+  it("does not wake for a task_created outside this host's projects.json", async () => {
+    const controller = new AbortController();
+    let runs = 0;
+    const seen = [];
+    await runSubscribe(
+      { agents: ["linus"], eventDebounceMs: 0, eventDebounceMaxMs: 0, eventContinueMinMs: 0, sseIdleMs: 1_000, projectsJson: "/cfg/projects.json" },
+      {},
+      {
+        controller,
+        dispatchEnabled: true,
+        loopConfig: { continueEnabled: true, eventContinueEnabled: true },
+        log: () => {},
+        localProjectIdentities: ({ projectsJson }) => {
+          seen.push(projectsJson);
+          return { ok: true, projects: new Set(["LOCAL"]), file: projectsJson };
+        },
+        streamEvents: async ({ onOpen, onEvent }) => {
+          onOpen();
+          onEvent({
+            id: 1,
+            data: { event: "task_created", actor_kind: "human", actor_id: "terry", changes: { project_id: "REMOTE" } },
+          });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          controller.abort();
+          return { reason: "aborted" };
+        },
+        runContinue: async () => { runs += 1; },
+        sleep: async () => {},
+      },
+    );
+    assert.equal(runs, 0);
+    assert.deepEqual(seen, ["/cfg/projects.json"], "the map is the configured one");
+  });
+
+  it("wakes for a task_created in a project this host carries", async () => {
+    const controller = new AbortController();
+    let runs = 0;
+    await runSubscribe(
+      { agents: ["linus"], eventDebounceMs: 0, eventDebounceMaxMs: 0, eventContinueMinMs: 0, sseIdleMs: 1_000, projectsJson: "/cfg/projects.json" },
+      {},
+      {
+        controller,
+        dispatchEnabled: true,
+        loopConfig: { continueEnabled: true, eventContinueEnabled: true },
+        log: () => {},
+        localProjectIdentities: () => ({ ok: true, projects: new Set(["LOCAL"]), file: "/cfg/projects.json" }),
+        streamEvents: async ({ onOpen, onEvent }) => {
+          onOpen();
+          onEvent({
+            id: 1,
+            data: { event: "task_created", actor_kind: "human", actor_id: "terry", changes: { project_id: "LOCAL" } },
+          });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          controller.abort();
+          return { reason: "aborted" };
+        },
+        runContinue: async () => { runs += 1; },
+        sleep: async () => {},
+      },
+    );
+    assert.equal(runs, 1);
+  });
+
+  it("fails open on an unreadable map, warning once and still waking", async () => {
+    const controller = new AbortController();
+    const warnings = [];
+    let reads = 0;
+    let runs = 0;
+    await runSubscribe(
+      { agents: ["linus"], eventDebounceMs: 0, eventDebounceMaxMs: 0, eventContinueMinMs: 0, sseIdleMs: 1_000, projectsJson: "/cfg/projects.json" },
+      {},
+      {
+        controller,
+        dispatchEnabled: true,
+        loopConfig: { continueEnabled: true, eventContinueEnabled: true },
+        log: (line, meta) => {
+          if (meta?.level === "warn") warnings.push(line);
+        },
+        localProjectIdentities: () => {
+          reads += 1;
+          return { ok: false, code: "PROJECT_MAP_UNREADABLE", message: "no such file", file: "/cfg/projects.json" };
+        },
+        streamEvents: async ({ onOpen, onEvent }) => {
+          onOpen();
+          for (const id of [1, 2]) {
+            onEvent({
+              id,
+              data: { event: "task_created", actor_kind: "human", actor_id: `h${id}`, changes: { project_id: "REMOTE" } },
+            });
+          }
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          controller.abort();
+          return { reason: "aborted" };
+        },
+        runContinue: async () => { runs += 1; },
+        sleep: async () => {},
+      },
+    );
+    assert.equal(runs, 1, "the two events debounce into one turn");
+    assert.equal(reads, 2, "each task_created re-reads the map");
+    assert.equal(warnings.length, 1, "the unreadable map is named once, not once per event");
   });
 
   it("requires a live resident pool for every event-triggered turn", async () => {

@@ -72,6 +72,7 @@ const BOARD_LEVEL_ROWS = new Set(["leader_stalled", "inspector_liveness"]);
  *   release?: (identifier: string) => Promise<unknown>,
  *   recordDefer?: (identifier: string, failure: {code: string, reason: string, round: number}) => void,
  *   clearDeferral?: (identifier: string) => void,
+ *   isLocalProject?: ((project: string) => boolean)|null,
  *   limit?: number,
  *   verb?: string,
  *   now: () => string,
@@ -104,6 +105,11 @@ export async function runPollTick(deps) {
     // would make Jobs the default worker by accident. Explicit, or the scan
     // agent as the documented fallback.
     defaultAgent = null,
+    // The host's own project set. A candidate whose `project` is not in
+    // `projects.json` is not this machine's work: it never reaches admission,
+    // so it cannot produce a deferral, a Board comment or a `blocked` move.
+    // `null` (the default) is fail-open, for an older caller or a pure test.
+    isLocalProject = null,
     // The role layer, for the same reason the supervisor already loads it: the
     // card's **assignee** selects the executing role (ADR 0007/0015). Absent,
     // the assignee name is used as-is (an older caller or a pure test).
@@ -126,9 +132,17 @@ export async function runPollTick(deps) {
 
   const candidates = [];
   const deferredPlans = new Set();
+  // identifier → project, so the stale pool offering one card to every scanner
+  // produces one summary line, not one per scan.
+  const offHost = new Map();
   for (const agent of agents) {
     const found = await readCandidates(agent, { claimUnassigned: config.claimUnassigned === true });
     for (const candidate of found ?? []) {
+      const project = typeof candidate?.project === "string" ? candidate.project.trim() : "";
+      if (project !== "" && isLocalProject !== null && isLocalProject(project) === false) {
+        offHost.set(String(candidate.identifier ?? ""), project);
+        continue;
+      }
       const plan = planClaimIdentity(candidate, {
         roleSet,
         primaryKind,
@@ -160,6 +174,11 @@ export async function runPollTick(deps) {
         ...(unassigned ? { unassigned: true } : {}),
       });
     }
+  }
+
+  if (offHost.size > 0) {
+    const listed = [...offHost].map(([identifier, project]) => `${identifier} (${project})`).join(", ");
+    log(`skip ${offHost.size} candidate(s) not mapped on this host: ${listed}`);
   }
 
   const actions = planTick({ candidates, registry, config });
@@ -359,7 +378,7 @@ export async function runPollTick(deps) {
     );
   }
 
-  return { actions, spawned, claimed, conflicts, failed, deferred };
+  return { actions, spawned, claimed, conflicts, failed, deferred, skippedNonLocal: offHost.size };
 }
 
 /**

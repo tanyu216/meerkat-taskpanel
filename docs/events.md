@@ -305,6 +305,11 @@ stream. That is why the hub opens a filtered connection per distinct project (§
 filtering a shared one: an event naming a `task_id` does not say which project it belongs to, and
 learning that per event would be the board read this projection exists to avoid.
 
+One frame is the deliberate exception, and it is not a projection: `task_created` puts the
+writer's `project_id` on its `changes` (§7), so a host-local consumer can drop another machine's
+new card without a board read — see the loop subscriber's local-project rule (§5.4). The server
+projection and the hub never read that field; filtering still happens through `?project=<id>`.
+
 The cursor still only moves over emitted rows. A project-filtered stream therefore reads an empty
 page while other projects write, and would re-scan the same range on every poll; the stream reads
 the log's newest revision *before* each filtered page and, when the page is empty, advances the
@@ -413,6 +418,17 @@ queue, the worker-session state and the ledger are the dispatch authorities.
 `assigneeId`, `assigneeKind`, `kind`, `labels`, `meta`. The request's two terminal events are
 `IGNORED_EVENTS`: the decision lane or `Board` wrote them, and the request they name is no
 longer pending.
+
+One rule narrows `task_created` to this host's work. Its `changes.project_id` (the writer's
+project id) is compared against the entries in the host's `projects.json`; a project with no entry
+is another machine's and does not wake the loop. The predicate is *only* consulted for
+`task_created`: no other frame names a project, and asking the board per event is the cost this
+avoids. It **fails open** — a frame with no `project_id` (a board that predates the field, or an
+imported row) dispatches, and a map that cannot be read turns the filter off with one warning —
+because silently stopping every wake would be worse than one rescan the poll discards. A project
+that *is* registered stays local even when its directory is broken; that is admission's and the
+doctor's report, not grounds for hiding the card. The map is re-read per event, so
+`taskctl project map set` applies without restarting the subscriber.
 
 Two narrow field rules sit before the actor suppression (`CONDITIONAL_EVENTS` names
 `task_updated` and `comment_added`):
@@ -578,6 +594,8 @@ asked about, lazily, and shares it among that project's followers. The cost is n
 is asked about N projects holds N + 1 pollers for its lifetime (an idle hub still exits after five
 minutes). The alternative — carrying `project_id` on every frame and filtering in the hub — would
 put the predicate back in the client and make the CLI's "no board read per event" promise false.
+`task_created.changes.project_id` (§4.6) is not that alternative: the hub never reads it, and one
+frame's payload is not a per-event board lookup.
 
 A board restart is **transparent** to local consumers: the hub does not forward the board's
 `shutdown` frame. It reconnects and keeps the local streams open. It also re-renders every watch
@@ -685,7 +703,7 @@ should expect a new one.
 |---|---|---|---|---|
 | `project_created` | `commands/projects.mjs` | none | `project` | yes |
 | `project_updated` | `commands/projects.mjs` (`updateProject`, `readmeSet`) | none | `project`, `fields` | yes |
-| `task_created` | `commands/tasks.mjs` | task | `identifier`, `status`, `priority`, `acceptance_mode`, optional `idem`/`dictionaries`/`labels` | yes |
+| `task_created` | `commands/tasks.mjs` | task | `project_id`, `identifier`, `status`, `priority`, `acceptance_mode`, optional `idem`/`dictionaries`/`labels` | yes |
 | `task_updated` | `commands/tasks.mjs` | task | `fields` (field **names**), optional `dictionaries`/`labels` | yes |
 | `task_claimed` | `commands/tasks.mjs` | task | `from`, `to`, optional `stoleFrom`/`reason` | yes |
 | `task_heartbeat` | `commands/tasks.mjs` | task | `heartbeatAt` | **no — noise** |

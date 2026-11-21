@@ -18,7 +18,11 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
-import { resolveWakeDir, resolveWakeTarget } from "../foundation/project-dir.mjs";
+import {
+  localProjectIdentities,
+  resolveWakeDir,
+  resolveWakeTarget,
+} from "../foundation/project-dir.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
@@ -1095,11 +1099,27 @@ export async function runPollOnce(opts, env = process.env) {
     if (parsed !== null) runningCards.add(String(parsed.card));
   }
 
+  // The event subscriber wakes only for this host's projects; the poll must
+  // scan by the same rule or a foreign card would still be claimed and could be
+  // commented on and parked by this machine. Read once per tick (the file is
+  // small) so a map change applies on the next pass; an unreadable map turns
+  // the filter off rather than blinding the loop.
+  const localProjects = localProjectIdentities({ projectsJson: opts.projectsJson });
+  if (!localProjects.ok) {
+    log(
+      `poll: ${localProjects.message ?? "the project map is unreadable"}; ` +
+        "the local-project filter is off",
+      { level: "warn" },
+    );
+  }
+  const isLocalProject = localProjects.ok ? (project) => localProjects.projects.has(project) : null;
+
   const deps = {
     agents,
     registry,
     config,
     defaultAgent,
+    isLocalProject,
     // The role layer the poll's claim identity needs: a card is claimed and
     // dispatched by its assignee's role, not by whoever scanned it first.
     roleSet,
@@ -1210,7 +1230,8 @@ export async function runPollOnce(opts, env = process.env) {
   if (!opts.dryRun) saveRegistry(opts.state, registry);
   log(
     `poll: ${poll.actions.length} action(s), ${poll.spawned} enqueued, ${poll.deferred} deferred, ` +
-      `${poll.conflicts} refused, ${poll.failed} failed`,
+      `${poll.conflicts} refused, ${poll.failed} failed, ` +
+      `${poll.skippedNonLocal} skipped (not mapped on this host)`,
   );
   return poll.failed > 0 ? 1 : 0;
 }
