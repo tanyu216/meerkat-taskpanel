@@ -73,11 +73,11 @@ The system record is [docs/architecture.md](docs/architecture.md) — boundaries
 
 ## Screenshots
 
-Product prototype screenshots (the visual baseline for the board frontend):
+Screenshots from the test environment (the running board and an agent task drawer). The product prototype under [`design/prototype/`](design/prototype/) is the visual baseline for the board frontend.
 
-![Kanban board](design/prototype/screenshots/01-board-1512.png)
+![Kanban board](docs/assets/screenshots/board.png)
 
-![Agent task drawer](design/prototype/screenshots/03-drawer-agent.png)
+![Agent task drawer](docs/assets/screenshots/drawer.png)
 
 ## Repository layout
 

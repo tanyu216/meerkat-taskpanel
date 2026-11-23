@@ -73,11 +73,11 @@ Meerkat TaskPanel 是三层薄结构，依赖方向始终向内。`src/cli` 与 
 
 ## 截图
 
-产品原型截图（看板前端的视觉基线）：
+测试环境截图（运行中的看板与 Agent 任务抽屉）。看板前端的视觉基线是 [`design/prototype/`](design/prototype/) 下的产品原型：
 
-![看板](design/prototype/screenshots/01-board-1512.png)
+![看板](docs/assets/screenshots/board.png)
 
-![Agent 任务抽屉](design/prototype/screenshots/03-drawer-agent.png)
+![Agent 任务抽屉](docs/assets/screenshots/drawer.png)
 
 ## 仓库结构
 
