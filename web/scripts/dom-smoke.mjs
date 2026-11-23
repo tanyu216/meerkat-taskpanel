@@ -2879,6 +2879,35 @@ export async function run() {
       `a prerequisite's stage chip is not pinned to the card row's inline end (gap ${JSON.stringify(r14Depends.chipGap)}px)`,
     );
 
+    // TP-0388 — the downstream group: the card this one blocks (the fixture's
+    // `rel-blocks` edge, TD-1 → TD-3), read off the route's `blocks` half. The
+    // row keeps the card shape, so its stage chip is the roster's; the group is
+    // read-only, so it carries no button at all — neither an add box nor a row ✕.
+    const r14Blocks = await page.evaluate(() => {
+      const group = document.querySelector("[data-detail-blocks]");
+      const row = group?.querySelector("[data-detail-blocks-row]");
+      const card = row?.querySelector(".td-dv-card-row");
+      const chip = row?.querySelector("[data-detail-blocks-status]");
+      return {
+        rows: [...(group?.querySelectorAll("[data-detail-blocks-row]") ?? [])].map((entry) => ({
+          value: (entry.querySelector("[data-detail-blocks-value]")?.textContent ?? "").trim(),
+          title: (entry.querySelector("[data-detail-blocks-title]")?.textContent ?? "").trim(),
+          status: entry.querySelector("[data-detail-blocks-status]")?.getAttribute("data-status") ?? null,
+        })),
+        buttons: group?.querySelectorAll("button").length ?? null,
+        chipGap: card && chip ? Math.abs(card.getBoundingClientRect().right - chip.getBoundingClientRect().right) : null,
+      };
+    });
+    r14Check(
+      JSON.stringify(r14Blocks.rows) === JSON.stringify([{ value: "TD-3", title: "Wire the board", status: "todo" }]),
+      `the drawer's blocks rows read ${JSON.stringify(r14Blocks.rows)}, expected [{TD-3, Wire the board, todo}] (the blocks edge pointing *away* from this card)`,
+    );
+    r14Check(r14Blocks.buttons === 0, `the Blocks group is read-only but renders ${r14Blocks.buttons} button(s)`);
+    r14Check(
+      r14Blocks.chipGap !== null && r14Blocks.chipGap <= 0.5,
+      `a downstream card's stage chip is not pinned to the card row's inline end (gap ${JSON.stringify(r14Blocks.chipGap)}px)`,
+    );
+
     // TP-0075 ① — the head's kind badge. TD-1 is an ordinary card; the epic
     // leg below reads Epic, and the acceptance pass opens TD-REV and reads
     // Review (ADR 0014 gave a review card its own kind).
