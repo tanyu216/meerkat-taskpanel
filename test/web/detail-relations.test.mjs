@@ -176,6 +176,16 @@ describe("web/detail-relations — the area's empty predicate", () => {
     assert.equal(relationsEmptyOf({ ...empty, reviewOf: null }), true);
     assert.equal(relationsEmptyOf({ ...empty, reviewOf: undefined }), true);
   });
+
+  it("counts the reviews pointed at the card as a seventh thing it has (TP-0390)", () => {
+    // The reverse direction of the review target: a card whose only relation is
+    // the review cards auditing it still lists a row, so "no relations" above
+    // it was the same defect TP-0339 fixed on the other side. The rows are the
+    // Acceptance tab's own projection, so an empty read is an absent group.
+    assert.equal(relationsEmptyOf({ ...empty, reviewedBy: [{ id: "td_rev" }] }), false);
+    assert.equal(relationsEmptyOf({ ...empty, reviewedBy: [] }), true);
+    assert.equal(relationsEmptyOf({ ...empty, reviewedBy: undefined }), true);
+  });
 });
 
 describe("web/detail-relations — the new copy", () => {
@@ -194,6 +204,14 @@ describe("web/detail-relations — the new copy", () => {
   it("names the review kind in both languages, following GLOSSARY.md's 审核卡", () => {
     assert.equal(EXTRA.en["kind.review"], "Review");
     assert.equal(EXTRA.zh["kind.review"], "审核");
+  });
+
+  it("names the reviewing group in both languages, the mirror of 审核对象 (TP-0390)", () => {
+    // The audited card's group is the catalogue's own `relations.reviews`
+    // (「审核对象」); the reverse direction needs a key of its own, and its zh
+    // word follows GLOSSARY's 审核卡 for a review card.
+    assert.equal(EXTRA.en["relations.reviewedBy"], "Reviewed by");
+    assert.equal(EXTRA.zh["relations.reviewedBy"], "审核卡");
   });
 
   it("names the downstream group in both languages, beside the card's own 前置依赖 (TP-0388)", () => {

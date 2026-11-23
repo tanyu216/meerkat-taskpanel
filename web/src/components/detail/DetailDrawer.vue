@@ -639,12 +639,13 @@ const labelOptions = computed(() => labelRoster.value.map((name) => ({ name })))
 const descriptionHtml = computed(() => (task.value?.description ? renderMarkdown(task.value.description) : ""));
 
 /**
- * TP-0075 — the Relations area's projections. The area is six explicit groups
- * now: Reviews (the audited card, TP-0339), Parent, Children (the **whole**
- * descendant tree from the server), Depends on (rows plus an add-only box),
- * Blocks (the cards this one holds up, TP-0388) and Related. Each group renders
- * on its own data, never on the card's kind: an evolution's increment is a
- * descendant list exactly like an epic's children.
+ * TP-0075 — the Relations area's projections. The area is seven explicit groups
+ * now: Reviews (the audited card, TP-0339), Reviewed by (the cards auditing
+ * this one, TP-0390), Parent, Children (the **whole** descendant tree from the
+ * server), Depends on (rows plus an add-only box), Blocks (the cards this one
+ * holds up, TP-0388) and Related. Each group renders on its own data, never on
+ * the card's kind: an evolution's increment is a descendant list exactly like
+ * an epic's children.
  * `lib/detail-relations.js` owns the pure half (grouping, roster fallbacks,
  * empty predicate); this component only feeds it the current card's reads.
  *
@@ -700,6 +701,10 @@ const relationsEmpty = computed(() =>
     blocks: blocksRows.value,
     related: relatedRows.value,
     reviewOf: reviewOfRow.value,
+    // TP-0390 — the reviews pointed *at* this card. Same projection as the
+    // group and the Acceptance tab, so the predicate cannot call the area empty
+    // while a reviewing row is on screen.
+    reviewedBy: reviewRounds.value,
   }),
 );
 
@@ -2192,18 +2197,20 @@ async function submitComment() {
              rows plus an add-only box, whose row ✕ is the delete; Blocks
              (TP-0388) is the `blocks` rows — the cards this one holds up — and
              is read-only, since the edge is added and removed from the
-             prerequisite side. **Every group is data-driven**: it renders when
-             its read has rows, never because of the card's kind — an
-             evolution's increment is a descendant list exactly like an epic's
-             children. The group
+             prerequisite side. Reviewed by (TP-0390) is the Acceptance tab's
+             review list: the review cards pointed *at* this card, read from the
+             one projection and in its round order. **Every group is
+             data-driven**: it renders when its read has rows, never because of
+             the card's kind — an evolution's increment is a descendant list
+             exactly like an epic's children. The group
              hooks are stable: `[data-rel-group]` names the containers, each row
              carries `-value` (the identifier) and `-title`. -->
         <div class="td-rel" data-detail-relations>
           <!-- The area's own empty state: no parent, no descendant, no
-               dependency, no downstream card, no related edge and no audited
-               card. The Depends group still renders below because it owns the
-               add box — this span describes what the card has, not what the
-               section draws. -->
+               dependency, no downstream card, no related edge, no audited
+               card and no reviewing card. The Depends group still renders below
+               because it owns the add box — this span describes what the card
+               has, not what the section draws. -->
           <span v-if="relationsEmpty" class="td-rel-empty" data-i18n="relations.none">{{ $t("relations.none") }}</span>
 
           <!-- TP-0339 — what this review audits. A review card's own Relations
@@ -2228,6 +2235,41 @@ async function submitComment() {
                   >
                     <span class="td-status-dot" aria-hidden="true"></span>
                     <span data-detail-review-of-status-label>{{ $t(`status.${reviewOfRow.status}`) }}</span>
+                  </span>
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <!-- TP-0390 — the reverse of the group above: the review cards
+               pointed at this card. The rows *are* the Acceptance tab's list
+               (`reviewRounds`, round ascending), so the two places cannot
+               disagree about which cards review this one or how they order.
+               Read-only by design: the loop creates a review card and owns its
+               lifecycle, so the group has no ✕ and no add box. The row takes
+               the same card shape (identifier, title, stage chip at the inline
+               end); a card off the loaded page keeps its identifier and shows
+               no invented status. -->
+          <div v-if="reviewRounds.length" class="td-rel-group" data-rel-group="reviewed-by" data-detail-reviewed-by>
+            <span class="td-rel-group-title" data-i18n="relations.reviewedBy">{{ $t("relations.reviewedBy") }}</span>
+            <ul class="td-dv-list">
+              <li
+                v-for="row in reviewRounds"
+                :key="row.id || row.identifier"
+                class="td-dv-item"
+                data-detail-reviewed-by-row
+              >
+                <span class="td-dv-text td-dv-card-row">
+                  <span class="td-mono" data-detail-reviewed-by-value>{{ row.identifier }}</span>
+                  <span class="td-dv-card-title" data-detail-reviewed-by-title :title="row.title">{{ row.title }}</span>
+                  <span
+                    v-if="row.status"
+                    class="badge badge-sm td-chip td-chip-status ms-auto shrink-0"
+                    data-detail-reviewed-by-status
+                    :data-status="row.status"
+                  >
+                    <span class="td-status-dot" aria-hidden="true"></span>
+                    <span data-detail-reviewed-by-status-label>{{ $t(`status.${row.status}`) }}</span>
                   </span>
                 </span>
               </li>

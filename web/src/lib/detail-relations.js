@@ -147,19 +147,30 @@ export function blocksRowsOf(rows, taskId, lookup) {
  * its own still names the card it audits, so saying "no relations" beside that
  * row was the defect. The downstream group joined in TP-0388 for the mirror
  * reason: a card whose only edge points away from it is not relation-less.
+ * The reviewing group (TP-0390) is the review target's reverse: a card that no
+ * edge touches still lists the review cards auditing it.
  *
  * @param {{parent?: object|null, children?: unknown[], depends?: unknown[], blocks?: unknown[],
- *   related?: unknown[], reviewOf?: object|null}} [groups]
+ *   related?: unknown[], reviewOf?: object|null, reviewedBy?: unknown[]}} [groups]
  * @returns {boolean}
  */
 export function relationsEmptyOf(groups = {}) {
-  const { parent = null, children = [], depends = [], blocks = [], related = [], reviewOf = null } = groups;
+  const {
+    parent = null,
+    children = [],
+    depends = [],
+    blocks = [],
+    related = [],
+    reviewOf = null,
+    reviewedBy = [],
+  } = groups;
   return (
     parent === null &&
     children.length === 0 &&
     depends.length === 0 &&
     blocks.length === 0 &&
     related.length === 0 &&
-    reviewOf === null
+    reviewOf === null &&
+    reviewedBy.length === 0
   );
 }
