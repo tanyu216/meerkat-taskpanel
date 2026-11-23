@@ -195,6 +195,12 @@ export const EXTRA = {
     "drawer.children": "Children",
     "drawer.childrenEmpty": "No child cards",
     "relations.depends": "Depends on",
+    // TP-0388 — the downstream group's word. The catalogue already carries
+    // `relations.blocks` ("Blocks" / 「阻塞」), but it is the prototype's
+    // byte-locked label for its legacy chip group and a prototype hook resolves
+    // against it (`i18n.catalogue.test.mjs`), so the shipped group's word —
+    // 「后置」 against the card's 「前置依赖」 — is a key of its own here.
+    "relations.blocksGroup": "Blocks",
     // TP-0339 — the epic card's progress line and the review card's target.
     // `done` counts both `done` and `canceled` (the epic's closing vocabulary).
     "epic.subtasks.one": "%s subtask",
@@ -398,6 +404,8 @@ export const EXTRA = {
     "drawer.children": "子任务",
     "drawer.childrenEmpty": "暂无子任务",
     "relations.depends": "前置依赖",
+    // TP-0388 —— 后置组:本卡阻塞的卡(blocks 边 source = 本卡);前置依赖是另一侧。
+    "relations.blocksGroup": "后置",
     // TP-0339 —— epic 卡的进度行与 review 卡的被审对象;done 含 done + canceled。
     "epic.subtasks.one": "%s 个子任务",
     "epic.subtasks.many": "%s 个子任务",

@@ -1755,6 +1755,15 @@ const BLOCKS = [
       "[data-detail-review-of-title]",
       "[data-detail-review-of-status]",
       "[data-detail-review-of-status-label]",
+      // TP-0388 — the sixth group: the cards this one holds up (`blocks`).
+      // Exists only when the read has rows; read-only, so it carries no ✕ and
+      // no add box. The row keeps the Children group's card shape.
+      "[data-detail-blocks]",
+      "[data-detail-blocks-row]",
+      "[data-detail-blocks-value]",
+      "[data-detail-blocks-title]",
+      "[data-detail-blocks-status]",
+      "[data-detail-blocks-status-label]",
       // An evolution's children carry the round that planned them: the current
       // increment leads, earlier increments (found through `meta.evolution_of` +
       // `meta.plan_round`, never the detached parent edge) follow newest-first.
