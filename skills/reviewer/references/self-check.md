@@ -9,13 +9,13 @@ remember reading. It moves nothing — the loop applies the verdict. Board opera
 2. Every snapshot item has a status (`met`/`partial`/`not_met`/`not_applicable` with a reason),
    how you checked it, and an `evidence[n]`; at least one `command` anchor; every `met` was
    falsified once.
-3. The sha is recorded: every `path` anchor exists at the delivered commit
-   (`git -C <targetDir> show <sha>:<path>`), and a moved tree is stated.
+3. The locator is recorded: every `path` anchor exists at the delivered commit (`git -C <targetDir>
+   show <sha>:<path>`); a non-commit result records the command or operation record; a moved tree is stated.
 4. Earlier findings are answered — resolved with evidence or explicitly deferred; none dropped
    or softened into a note.
 5. Checks and audit recorded: the affected checks the declared gate names, or `n/a — none
-   declared`; a code-changing verdict carries the `security-checklist.md` row table (rows
-   dispositioned and anchored, no blank); the full gate is `n/a — gate outside lane`.
+   declared`; a code, configuration or credential change carries the `security-checklist.md` row
+   table (rows dispositioned and anchored, no blank); the full gate is `n/a — gate outside lane`.
 6. A REJECT's must-fix items are numbered, each with file/line, reproduction, expected versus
    actual and the missing case.
 7. The universal floor and every matching scenario were walked — `SKILL.md`, the protocol and

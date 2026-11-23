@@ -33,7 +33,8 @@ operations (brief, report, delivery) are the `meerkat` board skill's contract; d
 ## Delivery
 
 - **W8.** The deliverable is committed when it lives in a repository and the report carries the
-  `commit` anchor; otherwise the report carries the artifact or operation locator.
+  `commit` anchor; otherwise the report carries a `command` that reproduces the artifact or
+  operation record, or a `path` together with its `commit`.
 - **W9.** The report maps each acceptance item to its evidence, names every check run, and
   records any waiver with who granted it.
 - **W10.** When the work lives on a branch, the integration branch was merged into it, the

@@ -247,9 +247,11 @@ describe("handoffs without a role stay byte-identical", () => {
     // Re-pinned for ADR 0027: the child-cards line says "a container's children
     // (an evolution's increment)" — the old "an epic's children" misreads for
     // the second container kind.
+    // Re-pinned when a non-commit delivery began to verify at its artifact or
+    // operation record: a worker's general result can leave git.
     assert.equal(
       hash(buildReviewHandoff(REVIEW_INPUT)),
-      "5a067d93ac4f73951f46df2325557b421ed56e0b83e7992ec850574ab1953c4c",
+      "3c0bdfb09c584bd564f949579bedb33f16f2ab058a3621c9a56652861e710d5b",
     );
   });
 });
@@ -351,6 +353,11 @@ describe("reviewer handoff with a role", () => {
     assert.match(text, /`commit` anchor/);
     assert.match(text, /git -C <project dir> show <sha>:<path>/);
     assert.match(text, /The original's baseline already carries every earlier round's findings/);
+  });
+
+  it("names the non-commit verification path", () => {
+    assert.match(text, /When the report carries no `commit` anchor/);
+    assert.match(text, /artifact or operation record/);
   });
 
   it("keeps the reviewer out of awaiting", () => {

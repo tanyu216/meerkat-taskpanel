@@ -10,17 +10,17 @@ surface calls for and record it. Board operations are the `meerkat` board skill'
 |---|---|
 | [product-plan.md](product-plan.md) | brief, PRD, requirement set, product glossary or ADR |
 | [prototype.md](prototype.md) | prototype, UI/UX page, visual or interaction design |
-| [development.md](development.md) | architecture, implementation, refactor, docs/operations/release |
+| [development.md](development.md) | architecture, implementation, refactor, technical docs, or an operation/release that changes code or configuration |
 | [test-design.md](test-design.md) | test cases, a test plan, a verification design |
 | [test-execution.md](test-execution.md) | a test run, a regression proof, a performance result |
 | [epic-rollup.md](epic-rollup.md) | an epic, a rollup of child cards |
-| [generic.md](generic.md) | anything else, including non-engineering work |
+| [generic.md](generic.md) | anything else, including research, writing, data, operations and external-account work |
 
 ## Project-defined scenarios
 
 A target project extends the taxonomy without editing the skill: commit one markdown file per
 scenario under `docs/agents/review-scenarios/` in the project. The reviewer discovers them in
-the target card's worktree, reads them at the delivered sha, and applies every file whose
+the target card's worktree, reads them at the delivered result, and applies every file whose
 `Applies to:` line matches the card. A project scenario may name a target type no built-in
 scenario names — that is the supported way to add a bespoke audit floor.
 
@@ -52,7 +52,7 @@ protocol, or that would make a correct delivery fail, is itself a finding.
 ## Precedence
 
 1. **The protocol and the verdict rule are inviolable.** A project scenario adds checks; it
-   never weakens independence, verification at the delivered sha, falsifiable evidence, the red
+   never weakens independence, verification at the delivered result, falsifiable evidence, the red
    gate, the security table, snapshot coverage or the one-verdict rule. Only the decision ladder
    (worker → director → human) can waive a gate (E4 and its siblings); a scenario cannot.
 2. **Project convention vs a built-in scenario.** On how *this project* works — names, layout,
