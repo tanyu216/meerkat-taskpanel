@@ -5,7 +5,7 @@
  * no network), so `scripts/verify/lib/bundle.mjs` reproduces the agent kinds' detection
  * contract offline. These tests pin that reproduction: the shipped bundles must be
  * detected with the format each agent kind's profile declares, and the detector must follow
- * OpenClaw's documented precedence rather than accidentally matching the wrong format.
+ * the documented precedence rather than accidentally matching the wrong format.
  *
  * Run with: node --test
  */
@@ -58,7 +58,7 @@ describe("bundle: normalizePathList", () => {
 });
 
 // ---------------------------------------------------------------------------
-// detectBundle — mirrors OpenClaw's detection precedence
+// detectBundle — mirrors the detection precedence
 // ---------------------------------------------------------------------------
 
 describe("bundle: detectBundle", () => {

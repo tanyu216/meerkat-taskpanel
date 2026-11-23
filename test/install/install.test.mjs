@@ -99,14 +99,12 @@ describe("install.sh: targets", () => {
     assert.match(run.stderr, /server/, "the expected list names server");
   });
 
-  it("rejects --target openclaw with the manual-install pointer (exit 2)", () => {
-    // OpenClaw is no longer an install target: the installer must say where the two
-    // skills go now, not fall through to the generic invalid-target list.
+  it("rejects --target openclaw (exit 2)", () => {
+    // OpenClaw is not an install target: refuse it explicitly, rather than falling
+    // through to the generic invalid-target list.
     const run = runInstall(["--target", "openclaw", "--dry-run"]);
     assert.equal(run.status, 2);
-    assert.match(run.stderr, /OpenClaw is no longer an install target/);
-    assert.match(run.stderr, /meerkat and meerkat-chat/);
-    assert.match(run.stderr, /README\.md Practice guide/);
+    assert.match(run.stderr, /OpenClaw is not an install target/);
   });
 
   it("installs the runtime tree for --target server and no agent kind", () => {

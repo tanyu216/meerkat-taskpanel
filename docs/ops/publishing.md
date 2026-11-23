@@ -461,18 +461,7 @@ Nothing under `skills/` is a generated copy, and there is no generated loop payl
 loop is `src/orchestrator/` (reached through `taskctl run`) and the skills are source.
 Editing a skill or the loop is an ordinary source edit.
 
-## 5. OpenClaw
-
-OpenClaw is **not a publication target**. The release ships the npm package and the
-repository-root bundles; OpenClaw takes `skills/meerkat` and `skills/meerkat-chat` by hand.
-The step-by-step recipe is the OpenClaw subsection of the README's practice guide.
-
-There is still **no native manifest**: a *native* OpenClaw plugin is an in-process runtime
-module that must additionally ship `package.json#openclaw.extensions` and an entry point
-importing the OpenClaw plugin SDK — a real runtime dependency this zero-dependency project
-deliberately does not take. The repository ships none (it did until `plugins/` was emptied).
-
-## 6. Codex
+## 5. Codex
 
 Codex reads the same repository-root marketplace manifest as Claude
 (`.claude-plugin/marketplace.json`), and installs the same `./` bundle. It ships no manifest
@@ -487,7 +476,7 @@ codex plugin add meerkat-taskpanel@meerkat-taskpanel-marketplace
 codex plugin list
 ```
 
-## 7. Pi / Agent Skills
+## 6. Pi / Agent Skills
 
 The board's Pi package **is the repository's own `package.json`**: its `pi` object declares
 `skills` (the one tree) and `extensions` (the module in `.pi/extensions/` that re-registers
@@ -503,7 +492,7 @@ pi install <path>                   # the board
 pi list
 ```
 
-## 8. Skill wrappers ship with the bundle
+## 7. Skill wrappers ship with the bundle
 
 Every manifest points at the repository's one `skills/` tree, so the npm whitelist ships the
 skills directly and no bundle carries a generated copy of its own (see

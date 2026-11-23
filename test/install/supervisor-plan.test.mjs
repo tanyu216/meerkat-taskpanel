@@ -720,18 +720,20 @@ describe("supervisor: the docs and the implementation agree", () => {
     }
   });
 
-  it("OpenClaw is no longer an install target, and the loop kinds stay claude/codex/pi", () => {
+  it("OpenClaw is not an install target and the docs do not recommend it", () => {
     const scheduling = doc("docs/scheduling.md");
     assert.doesNotMatch(scheduling, /--target openclaw/, "scheduling must not present OpenClaw as a target");
-    assert.doesNotMatch(scheduling, /OpenClaw: no loop units/);
+    assert.doesNotMatch(scheduling, /OpenClaw/i);
 
-    const install = doc("docs/ops/install.md");
-    assert.match(install, /not an install target/i, "install docs must say OpenClaw is installed by hand");
-    assert.doesNotMatch(install, /--target openclaw/);
+    for (const relative of [
+      "README.md",
+      "README.zh-CN.md",
+      "docs/ops/install.md",
+      "docs/ops/publishing.md",
+    ]) {
+      assert.doesNotMatch(doc(relative), /openclaw/i, `${relative} must carry no OpenClaw narrative`);
+    }
 
-    const readme = doc("README.md");
-    assert.match(readme, /~\/\.openclaw\/skills/, "README must carry the manual skill destination");
-    assert.match(readme, /meerkat-chat/, "README must name the human console skill");
     assert.ok(!LOOP_KINDS.includes("openclaw"));
   });
 });

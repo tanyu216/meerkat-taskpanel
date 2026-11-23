@@ -84,9 +84,7 @@ describe("plugin manifests", () => {
   it("the board, Pi and marketplace manifests parse and carry required keys", async () => {
     // Two board manifests (the repository-root board plugin and the Pi package) + the
     // marketplace. Codex has no manifest of its own: it installs the same `./` bundle as
-    // Claude Code through the repository-root marketplace. OpenClaw has none either — it
-    // reads that same root bundle, so it ships no native manifest to keep in sync (it did
-    // until the `plugins/` directory was emptied).
+    // Claude Code through the repository-root marketplace.
     assert.equal(MANIFESTS.length, 3);
 
     const report = await validateManifests(ROOT);
@@ -127,7 +125,7 @@ describe("skill distribution", () => {
   it("keeps exactly one skills tree: nothing is distributed as a copy", async () => {
     // The invariant the whole distribution story exists for, asserted against the
     // checkout rather than a table — a table can only describe the copies it knows about.
-    // Every harness (claude, codex, pi, openclaw) reads the repository's
+    // Every harness (claude, codex, pi) reads the repository's
     // own `skills/` tree through its own manifest, so there is no generated copy anywhere.
     //
     // There is no generator to notice an orphan `plugins/` tree, so this is the guard:

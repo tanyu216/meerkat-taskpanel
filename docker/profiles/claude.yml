@@ -5,11 +5,10 @@ installer: scripts/install/claude.sh
 target_dir: .claude/skills/meerkat
 skill_entry: SKILL.md
 wrapper: scripts/run.mjs
-# Distribution bundle this agent kind installs from, and what its detector must report.
+# Distribution bundle this agent kind installs from, and what the detector must report.
 # Claude Code reads .claude-plugin/plugin.json; the repository-root marketplace
 # (.claude-plugin/marketplace.json) resolves this plugin to the repository root.
-# The format below is OpenClaw's, not Claude's: the root carries .claude-plugin/, which
-# OpenClaw's detector reports as claude.
+# The root carries .claude-plugin/, which the detector reports as claude.
 bundle: .
 bundle_kind: bundle
 bundle_format: claude

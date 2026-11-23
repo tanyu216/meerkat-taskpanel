@@ -69,7 +69,7 @@ and the API contract snapshot's tool section (which moves `schema_version` 3 →
 gone.
 
 An agent kind left with a registration should drop it — `claude mcp remove meerkat-taskpanel`,
-`codex mcp remove meerkat-taskpanel`, or the matching entry in OpenClaw's or Pi's MCP
+`codex mcp remove meerkat-taskpanel`, or the matching entry in Pi's MCP
 configuration. Nothing else changes: the skill drives the `taskctl` CLI directly, and the
 board's HTTP API, CLI and delivery gate are untouched. So an existing board needs no data
 migration at all — this is a surface removal, not a schema change of the board itself.
