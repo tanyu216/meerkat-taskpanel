@@ -1504,7 +1504,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     }
     assert.doesNotMatch(scenarios.join("\n"), /goal → acceptance → step → proof/i, "the three axes live once");
 
-    // The delivered-commit lane and the concurrency rule live in the protocol.
+    // The delivered-result lane and the concurrency rule live in the protocol.
     assert.match(protocol, /git -C/);
     assert.match(protocol, /git diff <sha>\^ <sha>|git show <sha> --/);
     assert.match(protocol, /target[^.]*worktree|original[^.]*worktree/i);
@@ -1515,6 +1515,13 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.doesNotMatch(all, /\.worktrees\//);
     assert.match(universal, /git -C/);
     assert.match(read("reviewer", "references/reviewer-handoff.md"), /git -C/);
+
+    // A commit is one locator; an artifact or operation record is another.
+    assert.match(protocol, /artifact or operation record/i);
+    assert.match(protocol, /code, configuration or credential change/i);
+    assert.match(read("reviewer", "references/scenarios/generic.md"), /delivered locator/i);
+    assert.match(read("reviewer", "references/self-check.md"), /non-commit/i);
+    assert.match(universal, /operations, an external account, a manual job/i);
 
     // The verdict rule and dispositions live in SKILL.md.
     assert.match(universal, /`APPROVE` only when/i);

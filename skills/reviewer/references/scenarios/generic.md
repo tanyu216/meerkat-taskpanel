@@ -17,8 +17,9 @@ evidence suggests.
 1. **Intent and authority.** Does the delivery answer the request that was actually made, for
    the requester who made it, within their authority? A substituted, narrowed or widened request
    is a finding.
-2. **Completeness.** Every promised deliverable exists at the delivered sha. Omissions,
-   partials and deferrals are named; nothing disappears silently.
+2. **Completeness.** Every promised deliverable exists at the delivered locator — the commit sha
+   when present, the artifact or operation record otherwise. Omissions, partials and deferrals are
+   named; nothing disappears silently.
 3. **Provenance.** Every fact, number, name, date, quotation and citation traces to a source
    that exists, is current, and says what the delivery says it says. An invented or dangling
    reference is a finding.
@@ -26,7 +27,8 @@ evidence suggests.
    names, figures, dates, units, versions, terms. Recompute anything arithmetically checkable.
 5. **Risk and irreversibility.** What does it commit — money, legal exposure, safety, data,
    reputation, time? Is the commitment within the stated authority? What is the failure mode,
-   and can it be undone? Name the worst credible outcome and its owner.
+   and can it be undone? Name the worst credible outcome and its owner. An operation record names
+   what ran, where, the result and who can undo it.
 6. **Fitness for the audience.** Language, register, format, sensitivity and redaction, privacy,
    and actionability: a reader can act, with an owner, a next step and a date.
 

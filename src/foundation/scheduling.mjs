@@ -1052,6 +1052,7 @@ export function buildReviewHandoff(input) {
     "meta.acceptance_derived=yes re-derive it — a narrowed acceptance list missing a requirement is a REJECT.",
     "Verify what was delivered, not the live tree: take this round's report `commit` anchor and",
     "read it with `git -C <project dir> show <sha>:<path>`; if the tree has moved, say so.",
+    "When the report carries no `commit` anchor, verify the delivered artifact or operation record instead.",
     "The original's baseline already carries every earlier round's findings — answer each one.",
     "",
     "Deliver:",

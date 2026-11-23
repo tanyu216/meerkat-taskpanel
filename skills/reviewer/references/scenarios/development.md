@@ -3,8 +3,9 @@
 Refines the universal floor in `SKILL.md` and `references/review-protocol.md`; read those first.
 Board operations are the `meerkat` board skill's contract.
 
-**Applies to:** architecture, implementation, refactoring, a bug fix, docs/operations/release,
-or a mixed delivery that changes code and its records.
+**Applies to:** architecture, implementation, refactoring, a bug fix, technical docs about the
+code, an operation or release that changes code or configuration, or a mixed delivery that
+changes code and its records.
 
 ## Checks
 
