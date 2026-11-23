@@ -3,8 +3,8 @@
  *
  * The loop's patrol used to watch exactly one row of the SLA table: an
  * `in_progress` card whose heartbeat went stale. That is one of seven rows, and
- * the two mechanisms that drive the same board (this loop and the openclaw-side
- * cron) were both blind to the other six — a card parked on the leader, a
+ * the two mechanisms that drive the same board (this loop and the peer cron)
+ * were both blind to the other six — a card parked on the leader, a
  * delivery nobody ever accepted, an unanswered confirmation gate, a defect
  * whose fix card was never created, a worker's unreleased question, and the
  * inspectors' own liveness. This module is the loop's half of the fix,
@@ -74,7 +74,7 @@ import {
 /** This mechanism's identity in the shared tuple (§4 #21). */
 export const MECHANISM = "loop-patrol";
 
-/** The other half of the mutual watchdog (§8.4) — the openclaw-side cron inspector. */
+/** The other half of the mutual watchdog (§8.4) — the peer cron inspector. */
 export const PEER_MECHANISM = "openclaw-cron";
 
 // The mechanism parameters now live in `sla-config.mjs` (the board reads them
@@ -104,8 +104,8 @@ export const LEADER_COMMENT_KINDS = Object.freeze(["confirm", "decision", "chang
  *
  * So the default filter is the board's own: **an author that is not a worker
  * agent**, i.e. `author_kind === "human"`. A deployment whose leader writes as
- * an `agent` (the openclaw side addresses its liaison by name, default the
- * current coordinator) narrows it further by passing `leaderId` — the *same*
+ * an `agent` addresses its liaison by name (default the current coordinator)
+ * and narrows it further by passing `leaderId` — the *same*
  * filter, one author narrower, which is how the two mechanisms keep one set.
  */
 export const LEADER_AUTHOR_KIND = "human";

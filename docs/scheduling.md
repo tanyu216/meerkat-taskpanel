@@ -759,7 +759,7 @@ token model are in [`access.md`](access.md).
 | codex | resident session, developer instructions on `thread/start`/`thread/resume` |
 | pi | resident session, appended system-prompt file |
 
-The per-kind install targets, skill loading and the OpenClaw exception are in
+The per-kind install targets and skill loading are in
 [`ops/install.md`](ops/install.md) and [`roles.md`](roles.md).
 
 ## The human's console

@@ -18,7 +18,7 @@
  * disagree about what a project's prefix is.
  *
  * Two projects whose prefix resolves to the same token are indistinguishable on
- * the board — both would hand out `OPENCLAW-TEAM-0007` — so creation refuses a
+ * the board — both would hand out `DEMO-0007` — so creation refuses a
  * prefix another project already owns. A declared prefix that normalizes to
  * *nothing* is refused too: it would leave a project that can never mint a card,
  * and (M8) a resolved prefix outside `^[A-Z0-9]{1,4}$` is refused on every

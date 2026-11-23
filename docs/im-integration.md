@@ -286,7 +286,7 @@ reviewed again when the adapter work starts.
 | Telegram | `grammy` | Active npm; Telegraf has more stars but an older npm release |
 | Teams | `microsoft/teams-sdk` | `botbuilder-js` is archived; needs Azure + public HTTPS |
 | WhatsApp | `baileys` (or Cloud API) | Baileys is headless but an RC and unofficial; Cloud API is the compliant route |
-| WeChat | no dominant standalone SDK | Choose direct iLink, OpenClaw + Tencent plugin, or CLI-WeChat-Bridge (AGPL) — an explicit adapter decision |
+| WeChat | no dominant standalone SDK | Choose direct iLink or CLI-WeChat-Bridge (AGPL) — an explicit adapter decision |
 
 The full dated matrix (stars, last push, licence, npm version) lives in the adapter track, not
 in this document’s contract.
@@ -296,10 +296,6 @@ in this document’s contract.
 IM integration is the **next planned item**, ahead of the Epic view and iteration management.
 The reason: the supervisor currently has no human-facing channel, and every `awaiting` card
 depends on a human polling the board.
-
-Until it ships, an OpenClaw session with the `meerkat` and `meerkat-chat` skills installed by
-hand can front the board over OpenClaw's own IM channels — see the OpenClaw subsection of the
-README's practice guide.
 
 The first real adapter is a separate decision. Feishu or Slack is the recommended way to
 validate `channel-kit`; WeChat iLink is the least clean SDK ecosystem and should follow.

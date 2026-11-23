@@ -575,10 +575,10 @@ DRY_RUN="${DRY_RUN:-${MEERKAT_TASKPANEL_DRY_RUN:-}}"
 NO_AUTOMATION="${NO_AUTOMATION:-${MEERKAT_TASKPANEL_NO_AUTOMATION:-}}"
 SKIP_WEB_BUILD="${SKIP_WEB_BUILD:-${MEERKAT_TASKPANEL_SKIP_WEB_BUILD:-}}"
 
-# OpenClaw used to be a target and now has a documented manual route. Reject it before
-# the wizard can prefill from it; the normalizer below uses the same message.
+# OpenClaw is not a target. Reject it before the wizard can prefill from it; the
+# normalizer below uses the same message.
 reject_openclaw_target() {
-  die 'OpenClaw is no longer an install target - install the meerkat and meerkat-chat skills by hand; see README.md Practice guide -> OpenClaw'
+  die 'OpenClaw is not an install target'
 }
 for raw_target in $(printf '%s' "$TARGET" | tr ',' ' '); do
   [ "$raw_target" = "openclaw" ] && reject_openclaw_target
@@ -755,7 +755,7 @@ esac
 # `--supervisor-actor-kinds` names the primary kind for `enable` (one only); otherwise `enable` takes the FIRST
 # loop kind in --target order and `disable`/`status` take EVERY loop kind, so an old
 # three-supervisor install can be seen and stopped in one command. Only loop kinds are
-# accepted; an openclaw identity has no unit to enable here (docs/scheduling.md).
+# accepted; a non-loop identity has no unit to enable here (docs/scheduling.md).
 if ! SUPERVISOR_ACTOR_KINDS="$(supervisor_actor_kinds_value "$SUPERVISOR" "$SUPERVISOR_ACTOR_KINDS_FLAG" "$TARGETS")"; then
   exit 2
 fi

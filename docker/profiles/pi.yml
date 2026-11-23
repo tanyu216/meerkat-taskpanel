@@ -6,7 +6,7 @@ target_dir: .agents/skills/meerkat
 skill_entry: SKILL.md
 wrapper: scripts/run.mjs
 # Pi consumes the repository's own package.json — its `pi` field declares the skills
-# directory and the extension in `.pi/extensions/`. OpenClaw's detector reports the
+# directory and the extension in `.pi/extensions/`. The detector reports the
 # repository root's format for it, which is claude (see docker/profiles/claude.yml).
 bundle: .
 bundle_kind: bundle

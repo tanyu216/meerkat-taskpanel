@@ -2197,8 +2197,8 @@ const NO_OPEN_EDGES = Object.freeze({ blockersOpen: 0, unblocksOpen: 0 });
 
 /**
  * The claimable candidates for an assignee — the read a poll performs *before*
- * claiming, kept in lockstep with the openclaw-team `poll.mjs#scanCandidates`
- * criteria so a provider swap changes nothing on the framework side.
+ * claiming. The criteria below are this board's contract; a provider swap
+ * changes nothing on this side.
  *
  * A candidate is:
  *   * `ready` — `todo`, assigned to `assignee`, **auto-claimable** (not an

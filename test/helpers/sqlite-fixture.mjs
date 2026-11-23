@@ -1,8 +1,8 @@
 /**
  * Throwaway boards for the storage/commands tests.
  *
- * Every board is a fresh temp directory — `.data/` is never touched, and the
- * card-shaped markdown in `~/.openclaw/team/tasks` is never read (F9). Call
+ * Every board is a fresh temp directory — `.data/` is never touched, and
+ * card-shaped markdown outside the database is never read (F9). Call
  * `cleanupTempDirs()` from an `after` hook.
  */
 

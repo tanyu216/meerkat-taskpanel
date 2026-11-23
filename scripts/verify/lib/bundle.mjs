@@ -1,20 +1,17 @@
 /**
  * Offline plugin-bundle and marketplace inspector.
  *
- * The container image ships Node and the repository only — none of the three agent CLIs
+ * The container image ships Node and the repository only — none of the agent CLIs
  * (`claude`, `codex`, `pi`) and no network to install them (see
  * ARCHITECTURE §9.1: verification runs isolated, offline). So the container cannot ask
- * the OpenClaw CLI "do you recognize this bundle?".
+ * an agent CLI "do you recognize this bundle?".
  *
  * This module answers that question *offline* by reproducing the detection contract the
- * agent kinds actually apply, with the rules transcribed from the OpenClaw CLI that ships on
- * the developer machine (`openclaw 2026.9.8`, `dist/bundle-manifest-*.mjs`
- * `detectBundleManifestFormat` / `loadBundleManifest`, documented in
- * `docs/plugins/bundles.md` § "Detection precedence"). The agent-CLI run is the
- * supplementary cross-check (`scripts/verify/kind-cli.mjs`); this is what CI and the
- * container assert on.
+ * agent kinds actually apply, following the documented detection precedence. The agent-CLI
+ * run is the supplementary cross-check (`scripts/verify/kind-cli.mjs`); this is what CI and
+ * the container assert on.
  *
- * Detection precedence (OpenClaw):
+ * Detection precedence:
  *   1. `openclaw.plugin.json`, or a `package.json` carrying `openclaw.extensions`
  *      -> a NATIVE plugin (skill-only packs cannot use this: see docs/ops/install.md)
  *   2. `.codex-plugin/` | `.cursor-plugin/` | `.claude-plugin/` markers -> that bundle
@@ -38,15 +35,15 @@ export const CURSOR_MANIFEST = ".cursor-plugin/plugin.json";
 export const CLAUDE_MANIFEST = ".claude-plugin/plugin.json";
 /** Root-level Agent Plugins manifest. */
 export const AGENT_MANIFEST = "plugin.json";
-/** Native OpenClaw plugin manifest (root level, no dot-directory). */
+/** Native plugin manifest (root level, no dot-directory). */
 export const NATIVE_MANIFEST = "openclaw.plugin.json";
-/** npm package manifest — Pi's distribution unit (and native OpenClaw's, with extensions). */
+/** npm package manifest — Pi's distribution unit (and a native plugin's, with extensions). */
 export const PACKAGE_MANIFEST = "package.json";
 
 /** Agent Plugins `$schema` that promotes a root `plugin.json` to an Agent bundle. */
 export const AGENT_BUNDLE_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 
-/** Native OpenClaw entry-point candidates; their presence marks a native (non-bundle) package. */
+/** Native plugin entry-point candidates; their presence marks a native (non-bundle) package. */
 export const PLUGIN_ENTRY_CANDIDATES = ["index.ts", "index.js", "index.mjs", "index.cjs"];
 
 /** Default skill/content roots for a manifestless Claude layout. */
@@ -61,7 +58,7 @@ export const CLAUDE_DEFAULT_ROOTS = [
 
 /**
  * What each shipped agent-kind bundle is expected to look like. `dir` is repository-relative.
- * `openclawFormat` is what OpenClaw's detector reports for that directory.
+ * `openclawFormat` is what the detector reports for that directory.
  *
  * @type {Record<string, {dir: string, manifest: string, openclawKind: string, openclawFormat: string}>}
  */
@@ -73,7 +70,7 @@ export const KIND_BUNDLES = {
   //
   // `openclawFormat` is what the detector reports for the row's `dir` — not what the agent
   // kind calls itself. Three kinds share this one directory, and the root carries only
-  // `.claude-plugin/`, so the vendor's precedence settles on claude for all three.
+  // `.claude-plugin/`, so the detector's precedence settles on claude for all three.
   claude: {
     dir: ".",
     manifest: CLAUDE_MANIFEST,
@@ -135,7 +132,7 @@ function readJson(path) {
 
 /**
  * Normalize a manifest path field that may be a single string or a list of strings
- * (OpenClaw's `normalizeBundlePathList`).
+ * (the detector's `normalizeBundlePathList`).
  *
  * @param {unknown} value
  * @returns {string[]}
@@ -152,7 +149,7 @@ export function normalizePathList(value) {
 }
 
 /**
- * Detect the kind and bundle format of a plugin directory, mirroring OpenClaw's
+ * Detect the kind and bundle format of a plugin directory, mirroring the detector's
  * `detectBundleManifestFormat`.
  *
  * @param {string} rootDir
@@ -168,9 +165,9 @@ export function detectBundle(rootDir) {
     return { kind: "native", format: "native", manifestPath: NATIVE_MANIFEST };
   }
 
-  // 2. Client-specific bundle markers (OpenClaw checks codex/cursor/claude in order).
+  // 2. Client-specific bundle markers (checked codex/cursor/claude in order).
   //    Cursor stays in the table for detector fidelity: this repository no longer ships
-  //    a Cursor bundle, but OpenClaw's contract still recognizes one.
+  //    a Cursor bundle, but the detector still recognizes one.
   for (const [manifest, format] of [
     [CODEX_MANIFEST, "codex"],
     [CURSOR_MANIFEST, "cursor"],
@@ -204,7 +201,7 @@ export function detectBundle(rootDir) {
 }
 
 /**
- * Resolve the skill roots a bundle declares (OpenClaw's `resolveClaudeComponents` /
+ * Resolve the skill roots a bundle declares (the detector's `resolveClaudeComponents` /
  * `resolveCodexComponentDirs` / `resolveAgentSkillDirs`): declared paths are additive to
  * the format's defaults, and a default only counts when the directory exists.
  *
@@ -242,7 +239,7 @@ export function resolveSkillRoots(rootDir, format, raw = {}) {
 
 /**
  * A skill root may hold `SKILL.md` directly or one directory per skill. Return the
- * immediate children that actually contain a `SKILL.md` (OpenClaw loads only those).
+ * immediate children that actually contain a `SKILL.md` (the detector loads only those).
  *
  * @param {string} rootDir
  * @param {string} root rel dir

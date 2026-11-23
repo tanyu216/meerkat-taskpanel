@@ -414,11 +414,6 @@ export const SECRET_FILE_MODE = 0o600;
 
 /** A claim is "fresh" for 10 minutes; a fresher claim blocks other actors. */
 export const HEARTBEAT_FRESH_MS = 600_000;
-/**
- * Claim staleness thresholds — kept in lockstep with the openclaw-team
- * framework's `poll.mjs` (`CLAIM_STALE_SAME_MS` / `CLAIM_STALE_ANY_MS`) so the
- * candidate read returns the same recovery pool the poll would claim.
- */
 /** A claim older than 30 minutes is stale for its own holder (re-claimable by the same assignee). */
 export const CLAIM_STALE_SAME_MS = 30 * 60 * 1000;
 /**
@@ -821,8 +816,8 @@ export const TASK_ORDER_WEIGHTS = Object.freeze({ P: 0.3, W: 0.25, S: 0.2, A: 0.
 /**
  * Is the optional severity factor `L` in play? **No** (contract §4.2 / R9).
  *
- * `sev:*` is a documented convention (openclaw-team's ACL guide §15), not a
- * schema-checked column, so its weight is not spent until Terry rules otherwise
+ * `sev:*` is a documented convention, not a schema-checked column, so its
+ * weight is not spent until Terry rules otherwise
  * (contract §5.4 question 3). While it is off the *factor* is forced to `0` for
  * every card: the optional factor's share is left **unused, not redistributed**,
  * so the other five weights stay exactly the signed numbers and the contract's

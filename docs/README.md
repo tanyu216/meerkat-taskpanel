@@ -100,8 +100,8 @@ Installing, releasing and watching a deployment.
 
 | Document | Contents |
 |---|---|
-| [install.md](ops/install.md) | Installing: `npx` / npm and source-checkout methods, the server runtime tree at `~/.meerkat-taskpanel`, and installing the skill into Claude Code, Codex or Pi; OpenClaw's manual two-skill route; `install.sh` usage, the per-agent-kind table and flags. |
-| [publishing.md](ops/publishing.md) | Releasing a version: npm packaging / publish (the tarball is a runnable board carrying `web/dist`), the git tag + GitHub Release pipeline, and the per-agent publication steps (Claude Code marketplace / Codex / Pi; OpenClaw is not a publication target). |
+| [install.md](ops/install.md) | Installing: `npx` / npm and source-checkout methods, the server runtime tree at `~/.meerkat-taskpanel`, and installing the skill into Claude Code, Codex or Pi; `install.sh` usage, the per-agent-kind table and flags. |
+| [publishing.md](ops/publishing.md) | Releasing a version: npm packaging / publish (the tarball is a runnable board carrying `web/dist`), the git tag + GitHub Release pipeline, and the per-agent publication steps (Claude Code marketplace / Codex / Pi). |
 | [observability.md](ops/observability.md) | The metrics sidecar (`/metrics`, the SLO `/health` verdict, Prometheus rules, OTLP export) and the processes' own structured logs: levels, the text line, request correlation, redaction, `taskd.log` ownership and rotation, and the `TASKD_LOG_*` keys. |
 | [crash-contract.md](ops/crash-contract.md) | The two-layer crash contract: the fault classes recovered in place and their records, the process boundary (one `process_crash`, bounded cleanup, exit 1), the exits that are not crashes, and the real crash-to-ready window for launchd, systemd and compose — with the per-layer commands that re-run the proof. |
 

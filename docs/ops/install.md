@@ -26,8 +26,7 @@ place:
   it for the other agent kinds.
 
 > **"Actor kind" and "agent".** An **actor kind** is the application that runs the agent —
-> Claude Code, Codex, Pi / Agent Skills or OpenClaw. `--target` installs the first three;
-> OpenClaw is installed by hand (see [OpenClaw](#openclaw)). An **agent** is the identity
+> Claude Code, Codex or Pi / Agent Skills. `--target` installs all three. An **agent** is the identity
 > recorded on the board (`--agent jobs|linus|turing`, `install.sh --agent-name`). Kind
 > answers *which application*, agent answers *who*. A **host** in this repository means the
 > machine, never the application.
@@ -961,29 +960,6 @@ rm -rf ~/.claude/skills/meerkat ~/.claude/skills/{meerkat-director,meerkat-chat}
 # ~/.claude/meerkat-taskpanel is a backup after the one-time migration).
 ```
 
-### OpenClaw
-
-OpenClaw is **not an install target**. This installer installs and refreshes no skill under
-`~/.openclaw`, and there is no OpenClaw scheduling unit or supervisor. Install the runtime,
-then copy the two skills OpenClaw needs by hand:
-
-```bash
-npx meerkat-taskpanel install --target server
-cp -R skills/meerkat skills/meerkat-chat ~/.openclaw/skills/
-```
-
-The full recipe — identity environment, IM wiring and the limits — is the OpenClaw
-subsection of the README's practice guide. Passing `openclaw` as a target is rejected with a
-pointer to it.
-
-A hand-created `<program root>/.env.openclaw` is still read by `taskctl` as a per-agent
-default layer, and the file name follows the same pattern as the other kinds.
-
-> **No native manifest.** Meerkat TaskPanel does not ship an `openclaw.plugin.json`. A
-> *native* OpenClaw plugin is an in-process runtime module and would need
-> `package.json#openclaw.extensions` plus an entry point importing the OpenClaw plugin
-> SDK — a real dependency this zero-dependency project deliberately does not take.
-
 ### Codex
 
 ```bash
@@ -1075,7 +1051,7 @@ rm -rf ~/.agents/skills/meerkat ~/.agents/skills/{meerkat-director,meerkat-chat,
 > **The MCP integration has been removed — agent integration is skill-only.** The stdio
 > MCP server and its `meerkat-taskpanel-mcp` bin are gone. An agent kind left with an MCP
 > registration should drop it — `claude mcp remove meerkat-taskpanel`, `codex mcp remove
-> meerkat-taskpanel`, or the matching entry in OpenClaw's or Pi's MCP configuration. No
+> meerkat-taskpanel`, or the matching entry in Pi's MCP configuration. No
 > replacement is needed: the skill drives the `taskctl` CLI directly.
 
 The installed skill is self-contained but carries **no engine**: `install.sh` copies
@@ -1170,7 +1146,6 @@ are removed by deleting their destinations:
 
 ```bash
 rm -rf ~/.claude/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker}  # claude
-rm -rf ~/.openclaw/skills/{meerkat,meerkat-chat}                   # OpenClaw manual install, if present
 rm -rf ~/.codex/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker}   # codex
 rm -rf ~/.agents/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker} # pi
 ```
@@ -1197,5 +1172,3 @@ those directories, and nothing is sent over the network — see [`PRIVACY.md`](.
   `meerkat-director` skill, the `meerkat-chat` console and the five role skills replace it. Nothing deletes the old
   directory for you (it may contain a roles tree someone edited), and detection reports it as
   legacy. Re-run the install, verify the new skills, then remove the old directory yourself.
-- **OpenClaw does not pick up an upgraded skill** — OpenClaw is installed by hand; re-copy
-  `skills/meerkat` and `skills/meerkat-chat` after an upgrade (see [OpenClaw](#openclaw)).
