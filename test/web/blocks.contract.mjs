@@ -1731,12 +1731,13 @@ const BLOCKS = [
       "[data-detail-depends-status-label]",
       "[data-detail-depends-remove]",
       "[data-detail-depends-option]",
-      // TP-0075 ②③ — the Relations area's four group containers and their card
-      // rows. Parent/Children/Related exist only when the card has one, so they
-      // are `states`, not `required`. Each row states the identifier (`-value`)
-      // and the title (`-title`); a child row also states its stage in the head's
-      // own status chip (`-status` → `-status-label`), so an epic's list is
-      // readable without opening every child.
+      // TP-0075 ②③ — the Relations area's group containers and their card rows
+      // (the review-of group joined in TP-0339, the downstream Blocks group in
+      // TP-0388). Parent/Children/Blocks/Related exist only when the card has
+      // one, so they are `states`, not `required`. Each row states the
+      // identifier (`-value`) and the title (`-title`); a child row also states
+      // its stage in the head's own status chip (`-status` → `-status-label`),
+      // so an epic's list is readable without opening every child.
       "[data-rel-group]",
       "[data-detail-parent-row]",
       "[data-detail-parent-value]",
