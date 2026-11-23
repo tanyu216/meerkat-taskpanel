@@ -1733,7 +1733,8 @@ const BLOCKS = [
       "[data-detail-depends-option]",
       // TP-0075 ②③ — the Relations area's group containers and their card rows
       // (the review-of group joined in TP-0339, the downstream Blocks group in
-      // TP-0388). Parent/Children/Blocks/Related exist only when the card has
+      // TP-0388, the reviewers group in TP-0390).
+      // Parent/Children/Blocks/Related/Reviewed by exist only when the card has
       // one, so they are `states`, not `required`. Each row states the
       // identifier (`-value`) and the title (`-title`); a child row also states
       // its stage in the head's own status chip (`-status` → `-status-label`),
@@ -1756,6 +1757,15 @@ const BLOCKS = [
       "[data-detail-review-of-title]",
       "[data-detail-review-of-status]",
       "[data-detail-review-of-status-label]",
+      // TP-0390 — the reverse direction: the review cards pointed at this card.
+      // Same row shape as the group above (the Acceptance tab's own projection),
+      // same read-only discipline as Blocks: no ✕, no add box.
+      "[data-detail-reviewed-by]",
+      "[data-detail-reviewed-by-row]",
+      "[data-detail-reviewed-by-value]",
+      "[data-detail-reviewed-by-title]",
+      "[data-detail-reviewed-by-status]",
+      "[data-detail-reviewed-by-status-label]",
       // TP-0388 — the sixth group: the cards this one holds up (`blocks`).
       // Exists only when the read has rows; read-only, so it carries no ✕ and
       // no add box. The row keeps the Children group's card shape.

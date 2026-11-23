@@ -2808,10 +2808,12 @@ export async function run() {
     // not a typo).
     //
     // TP-0075 ②③ — the reader walks the **group containers**
-    // (`[data-rel-group]`). Parent / Children / Depends-on / Blocks rows read
-    // `identifier title`; Related keeps the prototype's link chips. TD-1 is an
-    // ordinary card, so it has no Children group at all, and the Blocks group is
-    // the fixture's `rel-blocks` edge (TD-1 → TD-3, the downstream direction).
+    // (`[data-rel-group]`). Parent / Children / Depends-on / Blocks / Reviewed
+    // by rows read `identifier title`; Related keeps the prototype's link chips.
+    // TD-1 is an ordinary card, so it has no Children group at all, the Blocks
+    // group is the fixture's `rel-blocks` edge (TD-1 → TD-3, the downstream
+    // direction) and the Reviewed-by group is TD-REV, the review card auditing
+    // TD-1 — the reverse of the review-of group TP-0339 added.
     // The Relations area is its own tab since the seven-tab shell: select it
     // before reading the rows, so the chip geometry is measured on a shown
     // panel rather than a hidden one (a hidden panel measures all zeros, which
@@ -2819,6 +2821,7 @@ export async function run() {
     await page.click('[data-detail-tab="relations"]');
     await page.waitForTimeout(120);
     const R14_RELATION_ROWS = [
+      "Reviewed by · TD-REV Review the onboarding copy",
       "Parent · PROJ-0007 Collect the install survey",
       "Depends on · TD-5 Fix the renderer",
       "Blocks · TD-3 Wire the board",
@@ -2829,16 +2832,16 @@ export async function run() {
         const word = group.querySelector(".td-rel-group-title")?.textContent.trim() ?? "";
         const rows = [
           ...group.querySelectorAll(
-            "[data-detail-parent-row], [data-detail-child], [data-detail-depends-row], [data-detail-blocks-row]",
+            "[data-detail-parent-row], [data-detail-child], [data-detail-depends-row], [data-detail-blocks-row], [data-detail-reviewed-by-row]",
           ),
         ].map((row) => {
           const value =
             row.querySelector(
-              "[data-detail-parent-value], [data-detail-child-value], [data-detail-depends-value], [data-detail-blocks-value]",
+              "[data-detail-parent-value], [data-detail-child-value], [data-detail-depends-value], [data-detail-blocks-value], [data-detail-reviewed-by-value]",
             )?.textContent.trim() ?? "";
           const title =
             row.querySelector(
-              "[data-detail-parent-title], [data-detail-child-title], [data-detail-depends-title], [data-detail-blocks-title]",
+              "[data-detail-parent-title], [data-detail-child-title], [data-detail-depends-title], [data-detail-blocks-title], [data-detail-reviewed-by-title]",
             )?.textContent.trim() ?? "";
           return [value, title].filter(Boolean).join(" ");
         });
@@ -2906,6 +2909,37 @@ export async function run() {
     r14Check(
       r14Blocks.chipGap !== null && r14Blocks.chipGap <= 0.5,
       `a downstream card's stage chip is not pinned to the card row's inline end (gap ${JSON.stringify(r14Blocks.chipGap)}px)`,
+    );
+
+    // TP-0390 — the reviewing group: the review cards pointed *at* TD-1 (the
+    // fixture's TD-REV), read from the same projection as the Acceptance tab's
+    // round list. The row keeps the card shape and its stage chip; the loop owns
+    // a review card's lifecycle, so the group is read-only and carries no
+    // button at all — neither an ✕ nor an add box.
+    const r14ReviewedBy = await page.evaluate(() => {
+      const group = document.querySelector("[data-detail-reviewed-by]");
+      const row = group?.querySelector("[data-detail-reviewed-by-row]");
+      const card = row?.querySelector(".td-dv-card-row");
+      const chip = row?.querySelector("[data-detail-reviewed-by-status]");
+      return {
+        rows: [...(group?.querySelectorAll("[data-detail-reviewed-by-row]") ?? [])].map((entry) => ({
+          value: (entry.querySelector("[data-detail-reviewed-by-value]")?.textContent ?? "").trim(),
+          title: (entry.querySelector("[data-detail-reviewed-by-title]")?.textContent ?? "").trim(),
+          status: entry.querySelector("[data-detail-reviewed-by-status]")?.getAttribute("data-status") ?? null,
+        })),
+        buttons: group?.querySelectorAll("button").length ?? null,
+        chipGap: card && chip ? Math.abs(card.getBoundingClientRect().right - chip.getBoundingClientRect().right) : null,
+      };
+    });
+    r14Check(
+      JSON.stringify(r14ReviewedBy.rows) ===
+        JSON.stringify([{ value: "TD-REV", title: "Review the onboarding copy", status: "done" }]),
+      `the drawer's reviewed-by rows read ${JSON.stringify(r14ReviewedBy.rows)}, expected [{TD-REV, Review the onboarding copy, done}] (the review card auditing this card)`,
+    );
+    r14Check(r14ReviewedBy.buttons === 0, `the Reviewed-by group is read-only but renders ${r14ReviewedBy.buttons} button(s)`);
+    r14Check(
+      r14ReviewedBy.chipGap !== null && r14ReviewedBy.chipGap <= 0.5,
+      `a reviewing card's stage chip is not pinned to the card row's inline end (gap ${JSON.stringify(r14ReviewedBy.chipGap)}px)`,
     );
 
     // TP-0075 ① — the head's kind badge. TD-1 is an ordinary card; the epic
