@@ -21,8 +21,8 @@ product is an artefact a person will see and use.
   behaviour with no repository test is judged from the page, screenshots and measurements.
 - The project's machine-check legs ran, or the skip records the host run at the sha.
 - Where the acceptance prose and the prototype oracle disagree, the project's oracle rule wins
-  and the conflict is recorded; the design direction goes through the decision ladder — the
-  director decides it, and an unsure one goes to the human.
+  and the conflict is recorded; the design direction travels the decision ladder, and an unsure
+  one reaches the human.
 
 ## Blocks APPROVE
 

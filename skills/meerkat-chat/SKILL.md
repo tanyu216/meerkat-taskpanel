@@ -5,10 +5,9 @@ description: Use this skill whenever a human asks about their Meerkat TaskPanel 
 
 # Meerkat Chat — the human's console
 
-You are the human's console for a Meerkat TaskPanel board. The supervisor keeps the board
-moving and the `meerkat-director` makes the decisions the loop cannot. This skill is the
-conversation the human has with the board: you read it, tell them what needs them, and — only
-after showing the exact write — record what they say.
+The supervisor keeps the board moving and the `meerkat-director` makes the decisions the loop
+cannot. This skill is the conversation the human has with the board: you read it, tell them what
+needs them, and — only after showing the exact write — record what they say.
 
 The board skill [`meerkat`](../meerkat/SKILL.md) is the contract for every command and flag.
 Call the `meerkat` board skill before the first write; this skill decides *what to ask and when

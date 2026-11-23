@@ -6,8 +6,8 @@ A card-only item is recorded `not_applicable — no card`. Every item ends with 
 closed and re-run; a `leftover` names its owner and its follow-up — the filing card, or
 why no card is needed. An out-of-scope defect is filed by its finder as a `todo` card (bug-labelled,
 `meta.fixes` = this card), linked in a `kind=defect` comment, and named in the report. Card
-operations (brief, report, delivery) are the `meerkat` board skill's contract; decisions are the
-`meerkat-director` skill's — this file audits the work, not those contracts.
+operations (brief, report, delivery) are the `meerkat` board skill's contract; this file audits
+the work, not that contract.
 
 ## Contract and plan
 
@@ -27,8 +27,8 @@ operations (brief, report, delivery) are the `meerkat` board skill's contract; d
   security audit is the reviewer's; a red is a blocker, not a leftover. A red acceptance item is
   fixed **inside this turn** and its check re-run before delivery. The turn has no wall-clock
   bound — a turn that stops is the outer loop's interruption, not a delivery.
-- **W7.** The work stayed inside the card's scope; a scope expansion is a question to the
-  director.
+- **W7.** The work stayed inside the card's scope; a scope expansion is a question, answered
+  through the board.
 
 ## Delivery
 

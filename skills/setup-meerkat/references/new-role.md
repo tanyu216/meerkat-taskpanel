@@ -103,7 +103,11 @@ The script uses the symlink-safe entry guard and writes **only into an installed
 The generated `SKILL.md` must say:
 
 - board operations are the `meerkat` skill's contract;
-- decisions are the `meerkat-director`'s `references/core.md`;
+- the role recommends; an unauthorized question holds the card, and the answer returns
+  through the board;
+- the role's craft is expert work; it adopts a matching skill the session offers, with this
+  skill's contract and the project's rules taking precedence, and with no match it does the work
+  and records what it checked;
 - the session takes the card's plan, executes the smallest correct change, runs the
   self-check and delivers at `in_review`;
 - never accept your own work, merge, rebase or push from the card.

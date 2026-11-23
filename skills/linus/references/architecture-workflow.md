@@ -6,12 +6,11 @@ directory design and technical standard — before any code is written. The scaf
 entry, the `docs/agents/` project rules, CI, the security toolchain and the project documents are
 instantiated by the command-only `coding-init` skill from the package this
 flow produces. A feature, module or behaviour change inside the recorded architecture belongs to
-`implementation-workflow.md`. The architecture direction is **E5**: the director decides it,
-and an unsure choice goes to the human. Product behaviour belongs to the implementation branch.
+`implementation-workflow.md`. The architecture direction is **E5**: it travels the ladder, and an
+unsure choice reaches the human. Product behaviour belongs to the implementation branch.
 
-Board operations are the `meerkat` board skill's contract; decisions follow the loop's
-the director's `core.md`. **Linus recommends, the director decides; an unsure
-business-strategy, architecture or implementation-approach matter goes to the human.**
+Board operations are the `meerkat` board skill's contract. The role recommends; an unauthorized
+question holds the card, and the answer returns through the board.
 
 ## Steps at a glance
 
@@ -40,22 +39,13 @@ gate applies only with a card; the commit does not, so commit once the human app
 
 ## Design stance
 
-Six principles are the tie-breakers in the decision round; the architecture package carries
-the evidence for each. Their canonical definitions live in `SKILL.md` §Six principles.
-
-| Principle | Evidence in the architecture |
-|---|---|
-| Simple | the fewest modules and patterns that meet the requirements; no abstraction before a second caller |
-| Reliable | every dependency's failure mode, timeout, retry and health signal is named |
-| Efficient | a measured cost and a stated bound; no optimization without a number |
-| Elegant | one source of truth, consistent naming, boring technology, least surprise |
-| Not over-engineered | every abstraction and dependency names its forcing function; the smallest skeleton |
-| High cohesion, low coupling | one owner per module, one-way dependencies, no reach-through or shared mutable state |
-
-When they conflict: simplicity and reliability win; efficiency needs a measurement; elegance
-constrains how, it never adds machinery. A boundary is not traded for speed, and crossing one
-is a recorded decision. The lists, named styles and default tools in this flow are not a menu:
-a better solution may be chosen, recorded with its rationale.
+The six principles — simple, reliable, efficient, elegant, not over-engineered,
+**high cohesion, low coupling** — are the tie-breakers in the decision round, and the
+architecture package carries the evidence for each; their canonical definitions live in
+`SKILL.md` §Six principles. When they conflict: simplicity and reliability win; efficiency
+needs a measurement; elegance constrains how, it never adds machinery. A boundary is not traded for speed, and
+crossing one is a recorded decision. The lists, named styles and default tools in this flow are not
+a menu: a better solution may be chosen, recorded with its rationale.
 
 ## When this flow applies
 
@@ -226,21 +216,20 @@ source of truth. The output is the requirement → artifact table in `plan.md`.
 
 ### 5. Architecture review
 
-**Purpose.** The director decides the architecture direction; Linus presents the case, and an
-unsure choice goes to the human.
+**Purpose.** Present the architecture direction for decision; Linus makes the case, and an unsure
+choice reaches the human.
 
-**Watch for.** E5 is the director's default, and a public API contract is E5; a configuration key
-that touches a secret is E4. A subagent leaves E5 to the director: stop and ask through the board;
-the director decides, and escalates an unsure E1–E5 matter to the human. Start implementation after the
-decision is recorded. A no-card audit records the open decision as `E5 pending`, not on a card.
+**Watch for.** A public API contract is E5; a configuration key that touches a secret is E4. A
+subagent leaves E5 to the board: stop and ask through the board; an unsure E1–E5 matter reaches
+the human. Start implementation after the decision is recorded. A no-card audit records the open
+decision as `E5 pending`, not on a card.
 
 **Essentials.** Present the architecture package: the design-stance evidence, the options, the
 style and stack ADRs, the recorded standard, the boundaries, the external contract, the
 configuration surface, the directory design, the gate and coverage policy, the security posture,
 the release and deploy policy, the community posture and the agent-instruction content. The human
-records the E5 decision; the director routes the escalation and the `meerkat` board skill and
-the director's `core.md` carry the mechanics. Record the decision on the card before implementation
-starts.
+records the E5 decision; the board routes the escalation and the `meerkat` board skill carries the
+mechanics. Record the decision on the card before implementation starts.
 
 ### 6. Deliver
 
@@ -248,8 +237,8 @@ starts.
 
 **Watch for.** A report that cites a path must carry the `commit` anchor; the board's delivery
 gate (`DELIVERY_NEEDS_COMMIT`) refuses one that does not. Deliver the committed tree; the
-supervisor's acceptance pass merges, rebases, pushes and cleans up. The director's triage
-creates the implementation card. The initialization is `coding-init`'s and is human-invoked;
+supervisor's acceptance pass merges, rebases, pushes and cleans up. The triage creates the
+implementation card. The initialization is `coding-init`'s and is human-invoked;
 name the run in the handoff rather than writing the scaffold here.
 
 **Essentials.** Commit the delivered tree on the card's branch. Call the `meerkat` board skill

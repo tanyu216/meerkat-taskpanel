@@ -101,5 +101,6 @@ workflows — is:
   (the director's triage). A card's design/verification shape comes from the project's
   `docs/agents/epic-graphs.md` and the role skills, never from a classification meta.
 
-Point at the installed role skills and the director's `references/core.md` for the
-detail. This index is not a second copy of their prose.
+Point at the installed role skills for the detail; the decision policy stays with the director
+lane, and the craft skills the session offers supply the method. This index is not a second copy
+of their prose.

@@ -42,7 +42,7 @@ The decision policy this handoff names controls the round. The prototype flow's 
 operational: test method, fidelity, participants or proxy, timebox, environment/data and the
 concept space. Run one decision round and record the answers in the prototype plan; ask through
 the board when a question is not yours. The product direction, the chosen concept's E3 decision
-and any scope or acceptance change belong to the director; an unsure one goes to the human.
+and any scope or acceptance change are questions; an unsure one reaches the human.
 
 ## Modes
 
@@ -202,8 +202,8 @@ product card or brief, questions, verdict, chosen direction and tokens, path, ev
 variants, commit, limitations, open questions; a missing field is `none — <reason>`. Deliver the
 committed tree; the supervisor's acceptance pass lands it, and acceptance belongs to the
 reviewer. A product flow reads that Handoff rather than this card's plan. A scope or acceptance
-change goes back to the product flow or the director, and the switcher and losing variants stay
-out of the delivery.
+change goes back to the product flow or the board's question path, and the switcher and losing
+variants stay out of the delivery.
 
 **Essentials.** The four gate results, any waiver, the evidence commit, the verdict and the
 return path.

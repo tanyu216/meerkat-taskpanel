@@ -91,7 +91,7 @@ describe("team roles: the cross-file seams", () => {
     assert.match(protocol, /falls back/i);
   });
 
-  it("files a non-blocking out-of-scope defect and asks the director for the exception", () => {
+  it("files a non-blocking out-of-scope defect and raises the exception as a question", () => {
     for (const role of ["jobs", "linus", "turing", "worker"]) {
       for (const rel of [`skills/${role}/SKILL.md`, `skills/${role}/role.json`]) {
         const text = read(rel);
@@ -100,11 +100,16 @@ describe("team roles: the cross-file seams", () => {
         assert.match(text, /meta\.fixes/i, `${rel}: the follow-up references the source card`);
         assert.match(text, /bug[- ]label|bug-labelled/i, `${rel}: the follow-up is bug-labelled`);
         assert.match(text, /card continues/i, `${rel}: the finder continues without a hold`);
-        assert.match(text, /question to the\s+director/i, `${rel}: the exception asks the director`);
+        assert.match(text, /question/i, `${rel}: the exception is a question`);
+        assert.match(
+          text,
+          /answer[^.]*board|board[^.]*answer/i,
+          `${rel}: the answer returns through the board`,
+        );
         assert.match(
           text,
           /fixes\s+it in passing/i,
-          `${rel}: leaves the in-card fix to the director's disposition`,
+          `${rel}: leaves the in-card fix to the answer's disposition`,
         );
         assert.doesNotMatch(
           text,

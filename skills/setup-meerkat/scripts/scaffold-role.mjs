@@ -40,7 +40,7 @@ const DEFAULT_SYSTEM_PROMPT = [
   "the loop holds the claim and closes the card at done.",
   "  taskctl issue heartbeat <ref> <flags>",
   "  taskctl issue deliver <ref> --report-file - <flags>",
-  "For a question, route it to the director: leave a `question` comment and hold the card with `issue wait`.",
+  "For a question, leave a `question` comment and hold the card with `issue wait`; the supervisor routes it.",
   '  taskctl comment add <ref> --kind question --body "..." <flags>',
   "  taskctl issue wait <ref> --question <id> <flags>",
 ].join("\n");
@@ -150,12 +150,18 @@ function renderSkill(role) {
     ``,
     `# ${role.agent} — ${role.title}`,
     ``,
-    `You are **${role.agent}**. ${role.summary}`,
+    `${role.summary}`,
     ``,
-    `Board operations are the \`meerkat\` skill's contract. Decisions are the`,
-    `\`meerkat-director\`'s \`references/core.md\`; when a choice is not yours, write`,
-    `an agent \`question\` comment and hold with \`issue wait\`. Never record a human decision`,
-    `as your own.`,
+    `Board operations are the \`meerkat\` skill's contract. The role recommends; an unauthorized`,
+    `question becomes an agent \`question\` comment, and the card holds for the answer through`,
+    `the board. Record a human decision as the human's.`,
+    ``,
+    `## Craft`,
+    ``,
+    `The role's craft is expert work. Before such a step, adopt a matching skill the session offers:`,
+    `take its checks and judgement, while this skill's contract, the card's frozen acceptance and the`,
+    `project's own rules take precedence over its mechanics. With no match, do the work yourself and`,
+    `record what you checked.`,
     ``,
     `## Steps at a glance`,
     ``,
@@ -226,7 +232,7 @@ function renderSelfCheck(role) {
 }
 
 function renderReviewerHandoff(role) {
-  return `# Reviewer handoff\n\nYou are **${role.agent}**. Review any delivered card dispatched for review, whatever its\ntarget type: walk the universal floor, then the shape refinements that match. A type no\nshape names still gets the floor and the project's own standards — never a skip.\n\nVerify the requirement ledger at the delivered commit, answer every baseline item with a\nfalsifiable evidence item, and return exactly one \`VERDICT: APPROVE\` or\n\`VERDICT: REJECT\` on the first line.\n`;
+  return `# Reviewer handoff\n\nReview any delivered card dispatched for review, whatever its target type: walk the universal\nfloor, then the shape refinements that match. A type no\nshape names still gets the floor and the project's own standards — never a skip.\n\nVerify the requirement ledger at the delivered commit, answer every baseline item with a\nfalsifiable evidence item, and return exactly one \`VERDICT: APPROVE\` or\n\`VERDICT: REJECT\` on the first line.\n`;
 }
 
 function filesFor(role) {

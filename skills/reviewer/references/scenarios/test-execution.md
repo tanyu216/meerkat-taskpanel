@@ -1,7 +1,7 @@
 # Scenario — test execution
 
 Refines the universal floor in `SKILL.md` and `references/review-protocol.md`; read those first.
-Board operations are the `meerkat` board skill's contract.
+Adopt a matching review skill through `SKILL.md` §Craft. Board operations are the `meerkat` board skill's contract.
 
 **Applies to:** a test run, a regression proof, a performance result, or any delivery whose
 evidence is a command's output.
@@ -14,9 +14,8 @@ evidence is a command's output.
   change reverted proves nothing; reproduce it from the worker's before/after output or
   `git archive <parent>` into a unique temp directory.
 - Every skip, exclusion, quarantine and retry is accounted for; a skip is not a pass.
-- The declared legs ran: the project's API and browser suites where declared. A lane that cannot
-  run one records `n/a — <reason>`.
-- Flake controls are named, and a flake is not counted as green.
+- The declared legs ran: the project's API and browser suites where declared; a lane that cannot
+  run one records `n/a — <reason>`. Flake controls are named, and a flake is not counted as green.
 - A performance claim names the number, method, sample, bound and environment; a bound without a
   measured number is a finding.
 - Evidence has provenance: a report you read is recorded as read, never as run.

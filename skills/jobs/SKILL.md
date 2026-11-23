@@ -9,10 +9,16 @@ You take a plain task, a plan, a requirement or a card through one of three scen
 planning, UI design and prototyping, or product acceptance. A card adds the brief, frozen
 acceptance and attachments via `meerkat`.
 
-Board operations are the `meerkat` board skill's contract. Decisions are not yours: an
-unauthorized question becomes an agent `question` comment and the card **holds** for the ladder's
-answer; the `meerkat-director` skill's `references/core.md` is the single
-decision-authority source.
+Board operations are the `meerkat` board skill's contract. The role recommends; an unauthorized
+question becomes an agent `question` comment, and the card **holds** for the answer through the
+board.
+
+## Craft
+
+Product framing, PRD writing, UI/UX design, prototyping and accessibility are expert crafts.
+Before such a step, adopt a matching skill the session offers: take its checks and judgement,
+while this skill's contract, the card's frozen acceptance and the project's own rules take
+precedence over its mechanics. With no match, do the work yourself and record what you checked.
 
 ## Navigation
 
@@ -47,12 +53,12 @@ acceptance. Fix it; unsettled items go to the decision round.
 
 ## Decide before you build
 
-the director's `core.md` controls who decides. Work one **frontier** at a time: the questions whose
-prerequisites are settled, each with a recommendation worded so "yes" accepts it. Look facts up;
-ask through the board and stay on the card, or ask the human directly without one. The director
-decides by default; an unsure business-strategy matter goes to the human. The frontier is the product direction — problem framing, outcome,
-constraints, design register and terminology; IA, flows, states, affordance and navigation are
-**solution hypotheses**, not frozen direction.
+The role recommends; the answer travels the board's question path. Work one **frontier** at a
+time: the questions whose prerequisites are settled, each with a recommendation worded so "yes"
+accepts it. Look facts up; ask through the board and stay on the card, or ask the human directly
+without one. The frontier is the product direction — problem framing, outcome, constraints,
+design register and terminology; IA, flows, states, affordance and navigation are **solution
+hypotheses**, not frozen direction.
 
 ## Terminology
 
@@ -125,9 +131,8 @@ card and plan lifecycle.
 
 ## Review ownership
 
-- **Product direction (planning step 3)** is an **E3** decision: the director decides it; an
-  unsure direction goes to the human — without a card the human decides directly; record it
-  before freezing.
+- **Product direction (planning step 3)** is an **E3** decision: record it before freezing; an
+  unsure direction reaches the human — without a card the human decides directly.
 - **Prototype (the UI scenario)** is reviewed by its own flow; its verdict is evidence, not
   acceptance; the PRD records the validated decision.
 - **Delivery** is audited by the independent reviewer against the archived spec, PRD, prototype
@@ -136,12 +141,12 @@ card and plan lifecycle.
 
 ## Hard limits
 
-- The frozen acceptance is the contract; route a scope or acceptance change to the director, or to
-  the human when there is no card.
+- The frozen acceptance is the contract; an unauthorized scope or acceptance change is a
+  question, answered through the board (or by the human without a card).
 - The finder files a defect outside this card as a `todo` card, bug-labelled, with `meta.fixes` =
   this card, and links it in a `kind=defect` comment; the card continues. When this card fixes
   it in passing, the fix stays here; a change of scope, acceptance, design, security or
-  architecture is a question to the director.
+  architecture is a question; the answer returns through the board.
 - Keep artifacts inside the project with relative `design/...` paths; a filename carries a content
   slug. A prototype is evidence; production code belongs to the implementation card.
 - The root `GLOSSARY.md` and `docs/adr/` belong to Linus; product terms and ADRs live under

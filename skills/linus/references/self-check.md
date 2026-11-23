@@ -59,7 +59,7 @@ rest of the evidence, and leave the wider run to whoever holds it.
   every ADR has alternatives, consequences and a status.
 - **A2.** The `## Tech stack` table in `docs/tech-spec.md` has its four core layers, pinned
   versions, and a container base image that matches the backend runtime. No row says `TBD`; a
-  choice outside the recommended baseline carries an E5 decision (the director's, or the human's when unsure).
+  choice outside the recommended baseline carries an E5 decision (the ladder's, or the human's when unsure).
 - **A3.** The handoff names the skeleton's entry point, build, local run, smoke test and container
   path, each with a command or a recorded `n/a`; `coding-init` proves them.
 - **A4.** The handoff names the gate path, the coverage floor and the failure probe that makes the

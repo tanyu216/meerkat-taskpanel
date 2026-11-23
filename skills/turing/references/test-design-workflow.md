@@ -3,75 +3,60 @@
 ## Steps
 
 1. Plan (adopt and audit)
-2. Inventory
-3. Write
-4. Review the plan
-5. Execute
-6. Security
-7. Regression
+2. Map acceptance to cases
+3. Write and challenge the cases
+4. Execute
+5. Security
+6. Regression
 
-Builds or refreshes the test inventory for a feature or change. The implementation is
-delivered for review; the supervisor lands it on acceptance, and the red-green cycle belongs
-to the implementation card. Board operations are the `meerkat` board skill's contract; the
-shared contract in `SKILL.md` (Delivery and Hard boundaries) applies; for a feature or behaviour change,
-the `## Handoff` block (or a project epic graph's stage row in `docs/agents/epic-graphs.md`
-when `meta.epic_graph` is set) names the archived spec/PRD, the acceptance source and the
-**named report** — read that report. Add `docs/tech-spec.md`, the architecture document and
-ADRs when they exist.
+Builds or refreshes the test inventory for a landed implementation; the supervisor lands it on
+acceptance, and the red-green cycle belongs to the implementation card. Board operations are the
+`meerkat` board skill's contract; the shared contract in `SKILL.md` (Delivery and Hard boundaries)
+applies; for a feature or behaviour change, the `## Handoff` block (or the project epic graph's
+stage row when `meta.epic_graph` is set) names the archived spec/PRD, the acceptance source and the
+**named report**; read that report. Add `docs/tech-spec.md`, the architecture document and the ADRs
+when they exist.
 
 ### 1. Plan (adopt and audit)
 
-Purpose: settle what the tests must prove. Leave behind `plan.md` and `test-plan.md` — without a
-card, both live with the change (the pull request body, or the commit message).
-When a plan already exists, extend it; otherwise call the `meerkat` board skill to adopt the
-plan `attachments` (a text `plan.md`, or a transcribed `plan.pdf` with its source);
+Purpose: settle what the tests must prove; leave behind `plan.md` and `test-plan.md`. Extend an
+existing plan; otherwise call the `meerkat` board skill to adopt the plan `attachments`;
 **no plan attached**: write it from the card and its frozen acceptance; with no card, the handed
 task, plan or requirement is the plan source. Settle the branch `frontier` in one decision round
 and record the answers in `test-plan.md`. **Audit the plan** in the three passes of `SKILL.md`
-§Plan audit — logic, blast radius and simplest reliable: every acceptance item maps to a
-scenario and its evidence; order, prerequisites, environments and mock boundaries are written;
-no scenario widens acceptance. `test-plan.md` carries scope, environments, data, mock policy,
-priority, entry/exit, the traceability matrix and the gates.
+§Plan audit — logic, blast radius and simplest reliable — so every acceptance item maps to a case
+and its evidence, and no case widens acceptance. `test-plan.md` carries scope, environments, data,
+mock policy, priority, entry/exit, the traceability matrix and the gates.
 
-### 2. Inventory
+### 2. Map acceptance to cases
 
-Purpose: enumerate what must be tested; leave behind requirement → test rows. Requirements
-and acceptance items → scenarios, classified unit, integration, API, browser, boundary,
-security and regression, with Must and Should. An acceptance item with no scenario is an
-omission; a scenario that widens acceptance is a question, not a test.
+Purpose: enumerate what must be tested; leave behind the requirement → test matrix. Requirements
+and acceptance items map to cases — unit, integration, API, browser, boundary, security,
+regression — with Must and Should. An acceptance item with no case is an omission.
 
-### 3. Write
+### 3. Write and challenge the cases
 
-Purpose: express each scenario against the landed implementation; leave behind tests and
-evidence rows in `plan.md`. Real input → real path → real output; the quality line is that
-the test would fail if the behaviour regressed. Cover boundaries (empty, maximum, unicode,
-concurrency, failure), API contracts and browser flows. Keep tests deterministic, offline
-and isolated; reject coverage padding, constructor-only and mock-only tests.
+Purpose: express each case against the landed implementation; leave behind tests and evidence rows
+in `plan.md`. Real input → real path → real output, and the test would fail if the behaviour
+regressed. The matrix sets the boundaries, the API contracts and the browser flows. Adopt a
+matching test-design skill when the session offers one; otherwise write and challenge the cases
+yourself. Tests stay deterministic, offline and isolated; coverage padding, constructor-only and
+mock-only tests are not evidence.
 
-### 4. Review the plan
+### 4. Execute
 
-Purpose: prove the inventory is complete and honest; leave behind the checked matrix, the
-coverage reading and the review findings in `test-plan.md`. Every acceptance item has a
-test; a test that still passes when the behaviour regresses is not evidence. Traceability,
-test quality, missing branches, data isolation and determinism are reviewed. Resolve a
-blocker before the affected run.
+Purpose: validate the tests themselves; leave behind command, exit code, coverage and evidence
+rows. Run the suites the change and its blast radius need — unit, integration, API and browser as
+applicable — not the whole project. This validates the tests, not the delivery.
 
-### 5. Execute
+### 5. Security
 
-Purpose: validate the tests themselves; leave behind command, exit code, coverage and
-evidence rows. Run the suites covering the change and its blast radius — unit, integration,
-API and browser as applicable — not the whole project. This validates the tests, not the
-delivery.
+Purpose: cover the change's security surface; leave behind the cases and their evidence. Cover
+authorization, input validation, secrets, injection, path traversal and SSRF, including API
+authentication. The manual checklist is the reviewer's audit; this card records
+`n/a — reviewer's audit` and leaves the verdict to the reviewer.
 
-### 6. Security
-
-Purpose: cover the change's security surface with test scenarios; leave behind the cases and
-their evidence. Cover authorization, input validation, secrets, injection, path traversal and
-SSRF, including API authentication. The documented scan is the CI final gate and the manual
-checklist is the reviewer's audit; this card records `n/a — reviewer's audit` and leaves the
-verdict to the reviewer.
-
-### 7. Regression
+### 6. Regression
 
 Purpose: keep the surrounding behaviour intact; leave behind the existing-suite run and the
 regression tests the change needs. Confirm no published contract, schema or migration broke.

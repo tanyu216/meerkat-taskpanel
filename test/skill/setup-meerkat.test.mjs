@@ -1113,7 +1113,7 @@ describe("scaffold-role.mjs — render and validate a role skill", () => {
     const generated = readFileSync(join(dir, "SKILL.md"), "utf8");
     assert.match(generated, /\nname: ops\n/);
     assert.doesNotMatch(generated, /disable-model-invocation/);
-    for (const heading of ["## Steps at a glance", "## Your work", "## Workflow", "## Hard limits"]) {
+    for (const heading of ["## Craft", "## Steps at a glance", "## Your work", "## Workflow", "## Hard limits"]) {
       assert.ok(generated.includes(heading), `the generated role has ${heading}`);
     }
     assert.match(readFileSync(join(dir, "references", "workflow.md"), "utf8"), /^# Workflow/m);
