@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  blocksRowsOf,
   descendantRows,
   detailKind,
   parentRowOf,
@@ -29,6 +30,7 @@ import { EXTRA } from "../../web/src/i18n/extra.mjs";
 
 const roster = new Map([
   ["td_TD_1", { identifier: "TD-1", title: "Draft the onboarding copy" }],
+  ["td_TD_3", { identifier: "TD-3", title: "Wire the board", status: "todo" }],
   ["td_TD_5", { identifier: "TD-5", title: "Fix the renderer" }],
   ["td_PROJ_0007", { identifier: "PROJ-0007", title: "Collect the install survey" }],
 ]);
@@ -120,6 +122,33 @@ describe("web/detail-relations — Parent and Related", () => {
   });
 });
 
+describe("web/detail-relations — the downstream Blocks list (TP-0388)", () => {
+  // The `blocks` half of the read is this card as the source: these are the
+  // cards it holds up. The reverse edge (this card waiting on TD-5) is the
+  // Depends group's, never this one's.
+  const blocks = [
+    { id: "rel-blocks-out", type: "blocks", source: "td_TD_1", target: "td_TD_3" },
+    { id: "rel-blocks-in", type: "blocks", source: "td_TD_5", target: "td_TD_1" },
+  ];
+
+  it("lists only the edges pointing away from the card, resolved with the roster's status", () => {
+    assert.deepEqual(blocksRowsOf(blocks, "td_TD_1", lookup), [
+      { key: "rel-blocks-out", id: "td_TD_3", identifier: "TD-3", title: "Wire the board", status: "todo" },
+    ]);
+  });
+
+  it("falls back to the raw id, an empty title and no status for a card off the loaded page", () => {
+    const [row] = blocksRowsOf(
+      [{ id: "rel-x", type: "blocks", source: "td_TD_1", target: "td_off_page" }],
+      "td_TD_1",
+      lookup,
+    );
+    assert.deepEqual(row, { key: "rel-x", id: "td_off_page", identifier: "td_off_page", title: "", status: "" });
+    assert.deepEqual(blocksRowsOf(undefined, "td_TD_1", lookup), []);
+    assert.deepEqual(blocksRowsOf(blocks, "td_NO_EDGES", lookup), [], "a card that blocks nothing has no rows");
+  });
+});
+
 describe("web/detail-relations — the area's empty predicate", () => {
   const empty = { parent: null, children: [], depends: [], related: [] };
 
@@ -130,6 +159,13 @@ describe("web/detail-relations — the area's empty predicate", () => {
     assert.equal(relationsEmptyOf({ ...empty, depends: [{ relationId: 1 }] }), false);
     assert.equal(relationsEmptyOf({ ...empty, related: [{ id: "x" }] }), false);
     assert.equal(relationsEmptyOf(), true, "a missing argument reads as no relations");
+  });
+
+  it("counts a downstream Blocks row as a sixth thing the card has (TP-0388)", () => {
+    // A card whose only edge points *away* is not relation-less; saying
+    // "no relations" above its own Blocks list was the defect this excludes.
+    assert.equal(relationsEmptyOf({ ...empty, blocks: [{ id: "x" }] }), false);
+    assert.equal(relationsEmptyOf({ ...empty, blocks: [] }), true);
   });
 
   it("counts the review target as a fifth thing the card has (TP-0339)", () => {
@@ -158,6 +194,13 @@ describe("web/detail-relations — the new copy", () => {
   it("names the review kind in both languages, following GLOSSARY.md's 审核卡", () => {
     assert.equal(EXTRA.en["kind.review"], "Review");
     assert.equal(EXTRA.zh["kind.review"], "审核");
+  });
+
+  it("names the downstream group in both languages, beside the card's own 前置依赖 (TP-0388)", () => {
+    // The catalogue's `relations.blocks` is the prototype's byte-locked word for
+    // its legacy chip group (「阻塞」), so the shipped group's word is its own key.
+    assert.equal(EXTRA.en["relations.blocksGroup"], "Blocks");
+    assert.equal(EXTRA.zh["relations.blocksGroup"], "后置");
   });
 
   it("names the epic progress and the review target line in both languages (TP-0339)", () => {

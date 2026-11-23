@@ -54,6 +54,7 @@ import { attachmentRows } from "../../lib/attachments.js";
 import { canResume, resumeCommand } from "../../lib/session-resume.js";
 import { errorTextKey } from "../../i18n/messages.mjs";
 import {
+  blocksRowsOf,
   descendantRows,
   detailKind,
   parentRowOf,
@@ -638,11 +639,12 @@ const labelOptions = computed(() => labelRoster.value.map((name) => ({ name })))
 const descriptionHtml = computed(() => (task.value?.description ? renderMarkdown(task.value.description) : ""));
 
 /**
- * TP-0075 — the Relations area's projections. The area is five explicit groups
+ * TP-0075 — the Relations area's projections. The area is six explicit groups
  * now: Reviews (the audited card, TP-0339), Parent, Children (the **whole**
- * descendant tree from the server), Depends on (rows plus an add-only box) and
- * Related. Each group renders on its own data, never on the card's kind: an
- * evolution's increment is a descendant list exactly like an epic's children.
+ * descendant tree from the server), Depends on (rows plus an add-only box),
+ * Blocks (the cards this one holds up, TP-0388) and Related. Each group renders
+ * on its own data, never on the card's kind: an evolution's increment is a
+ * descendant list exactly like an epic's children.
  * `lib/detail-relations.js` owns the pure half (grouping, roster fallbacks,
  * empty predicate); this component only feeds it the current card's reads.
  *
@@ -680,6 +682,13 @@ const childGroups = computed(() => {
   return childRows.value.length > 0 ? [{ round: null, cards: childRows.value }] : [];
 });
 const relatedRows = computed(() => relatedRowsOf(relationEdges.value, task.value?.id, rosterLookup));
+/**
+ * TP-0388 — the cards this one holds up. The route's dedicated `blocks` half is
+ * the source: its rows are this card as the edge's source, so the group reads
+ * the downstream direction and never borrows the Depends group's edges. The
+ * status is the roster's (an off-page card keeps its identifier and no chip).
+ */
+const blocksRows = computed(() => blocksRowsOf(detail.value?.relations?.blocks, task.value?.id, rosterLookup));
 const dependsRows = computed(() => detailDepends.value);
 const relationsEmpty = computed(() =>
   relationsEmptyOf({
@@ -688,6 +697,7 @@ const relationsEmpty = computed(() =>
     // current increment's `descendants`.
     children: childGroups.value.flatMap((group) => group.cards),
     depends: dependsRows.value,
+    blocks: blocksRows.value,
     related: relatedRows.value,
     reviewOf: reviewOfRow.value,
   }),
@@ -2179,17 +2189,21 @@ async function submitComment() {
              the card's whole recursive descendant tree, served by the relations
              route (`relations.descendants`), so a grandchild is a row without
              paging the browser roster; Depends on is the card's `blocked_by`
-             rows plus an add-only box, whose row ✕ is the delete. **Every group
-             is data-driven**: it renders when its read has rows, never because
-             of the card's kind — an evolution's increment is a descendant list
-             exactly like an epic's children. The group
+             rows plus an add-only box, whose row ✕ is the delete; Blocks
+             (TP-0388) is the `blocks` rows — the cards this one holds up — and
+             is read-only, since the edge is added and removed from the
+             prerequisite side. **Every group is data-driven**: it renders when
+             its read has rows, never because of the card's kind — an
+             evolution's increment is a descendant list exactly like an epic's
+             children. The group
              hooks are stable: `[data-rel-group]` names the containers, each row
              carries `-value` (the identifier) and `-title`. -->
         <div class="td-rel" data-detail-relations>
           <!-- The area's own empty state: no parent, no descendant, no
-               dependency, no related edge and no audited card. The Depends group still renders
-               below because it owns the add box — this span describes what the
-               card has, not what the section draws. -->
+               dependency, no downstream card, no related edge and no audited
+               card. The Depends group still renders below because it owns the
+               add box — this span describes what the card has, not what the
+               section draws. -->
           <span v-if="relationsEmpty" class="td-rel-empty" data-i18n="relations.none">{{ $t("relations.none") }}</span>
 
           <!-- TP-0339 — what this review audits. A review card's own Relations
@@ -2335,6 +2349,36 @@ async function submitComment() {
               aria-key="relations.depends"
               @update:model-value="addDependsRow"
             />
+          </div>
+
+          <!-- TP-0388 — what this card holds up: the other end of the Depends
+               edge, read off the route's `blocks` half (source = this card).
+               Read-only by design: adding or removing an edge is the
+               prerequisite side's act, so this group has no ✕ and no box. It
+               renders only when the read has rows — like Parent and Children,
+               not the Depends group, which owns the add box. The row takes the
+               same card shape (identifier, title, stage chip at the inline
+               end); a card off the loaded page keeps its identifier and shows
+               no invented status. -->
+          <div v-if="blocksRows.length" class="td-rel-group" data-rel-group="blocks" data-detail-blocks>
+            <span class="td-rel-group-title" data-i18n="relations.blocksGroup">{{ $t("relations.blocksGroup") }}</span>
+            <ul class="td-dv-list">
+              <li v-for="row in blocksRows" :key="row.key" class="td-dv-item" data-detail-blocks-row>
+                <span class="td-dv-text td-dv-card-row">
+                  <span class="td-mono" data-detail-blocks-value>{{ row.identifier }}</span>
+                  <span class="td-dv-card-title" data-detail-blocks-title :title="row.title">{{ row.title }}</span>
+                  <span
+                    v-if="row.status"
+                    class="badge badge-sm td-chip td-chip-status ms-auto shrink-0"
+                    data-detail-blocks-status
+                    :data-status="row.status"
+                  >
+                    <span class="td-status-dot" aria-hidden="true"></span>
+                    <span data-detail-blocks-status-label>{{ $t(`status.${row.status}`) }}</span>
+                  </span>
+                </span>
+              </li>
+            </ul>
           </div>
 
           <div v-if="relatedRows.length" class="td-rel-group" data-rel-group="related">

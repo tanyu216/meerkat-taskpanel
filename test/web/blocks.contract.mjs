@@ -1731,12 +1731,13 @@ const BLOCKS = [
       "[data-detail-depends-status-label]",
       "[data-detail-depends-remove]",
       "[data-detail-depends-option]",
-      // TP-0075 ②③ — the Relations area's four group containers and their card
-      // rows. Parent/Children/Related exist only when the card has one, so they
-      // are `states`, not `required`. Each row states the identifier (`-value`)
-      // and the title (`-title`); a child row also states its stage in the head's
-      // own status chip (`-status` → `-status-label`), so an epic's list is
-      // readable without opening every child.
+      // TP-0075 ②③ — the Relations area's group containers and their card rows
+      // (the review-of group joined in TP-0339, the downstream Blocks group in
+      // TP-0388). Parent/Children/Blocks/Related exist only when the card has
+      // one, so they are `states`, not `required`. Each row states the
+      // identifier (`-value`) and the title (`-title`); a child row also states
+      // its stage in the head's own status chip (`-status` → `-status-label`),
+      // so an epic's list is readable without opening every child.
       "[data-rel-group]",
       "[data-detail-parent-row]",
       "[data-detail-parent-value]",
@@ -1755,6 +1756,15 @@ const BLOCKS = [
       "[data-detail-review-of-title]",
       "[data-detail-review-of-status]",
       "[data-detail-review-of-status-label]",
+      // TP-0388 — the sixth group: the cards this one holds up (`blocks`).
+      // Exists only when the read has rows; read-only, so it carries no ✕ and
+      // no add box. The row keeps the Children group's card shape.
+      "[data-detail-blocks]",
+      "[data-detail-blocks-row]",
+      "[data-detail-blocks-value]",
+      "[data-detail-blocks-title]",
+      "[data-detail-blocks-status]",
+      "[data-detail-blocks-status-label]",
       // An evolution's children carry the round that planned them: the current
       // increment leads, earlier increments (found through `meta.evolution_of` +
       // `meta.plan_round`, never the detached parent edge) follow newest-first.

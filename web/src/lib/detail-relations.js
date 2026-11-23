@@ -3,8 +3,8 @@
  *
  * The Relations section used to be three read-only kind groups plus a
  * multi-chip `depends_on` control. It is now explicit groups — Reviews (the
- * audited card, TP-0339), Parent, Children, Depends on, Related — each one row
- * per card (identifier + title).
+ * audited card, TP-0339), Parent, Children, Depends on, Blocks (the cards this
+ * one holds up, TP-0388), Related — each one row per card (identifier + title).
  * The card's whole descendant tree arrives from the server
  * (`GET /tasks/:ref/relations` → `descendants`), because the browser's roster is
  * one page and the drawer must not page it to find a grandchild. The data, not
@@ -106,26 +106,59 @@ export function relatedRowsOf(relations, taskId, lookup) {
 }
 
 /**
+ * The cards this one holds up — the `blocks` half of the read (source = this
+ * card, target = the card waiting). The other direction is the Depends group's,
+ * so the filter keeps the two lists from ever sharing an edge.
+ *
+ * The relation id is the row key for the same reason `relatedRowsOf` uses it: a
+ * label is not unique. Identity and title come from the roster, the raw id
+ * standing in when the loaded page does not hold the card; the status is the
+ * roster's alone — a relation row crosses the wire without one, and inventing
+ * `""` as a status would draw an empty pill, so a missing card renders none.
+ *
+ * @param {unknown} rows the `blocks` half of the relations read
+ * @param {string} taskId
+ * @param {(id: string) => {identifier?: string, title?: string, status?: string}|undefined} lookup
+ * @returns {{key: unknown, id: string, identifier: string, title: string, status: string}[]}
+ */
+export function blocksRowsOf(rows, taskId, lookup) {
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row) => row?.type === "blocks" && row.source === taskId && row.target)
+    .map((row) => {
+      const card = typeof lookup === "function" ? lookup(row.target) : null;
+      return {
+        key: row.id,
+        id: String(row.target),
+        identifier: String(card?.identifier ?? row.target),
+        title: String(card?.title ?? ""),
+        status: String(card?.status ?? ""),
+      };
+    });
+}
+
+/**
  * Is the whole Relations area empty? True only when there is no parent, no
- * descendant, no dependency, no related edge and no review target — the groups'
- * data, not their containers. The Depends-on group always renders (it owns the
- * add box), so the predicate is about what the card has, never what is on
- * screen.
+ * descendant, no dependency, no downstream card, no related edge and no review
+ * target — the groups' data, not their containers. The Depends-on group always
+ * renders (it owns the add box), so the predicate is about what the card has,
+ * never what is on screen.
  *
  * The review target joined the list in TP-0339: a review card with no edge of
  * its own still names the card it audits, so saying "no relations" beside that
- * row was the defect.
+ * row was the defect. The downstream group joined in TP-0388 for the mirror
+ * reason: a card whose only edge points away from it is not relation-less.
  *
- * @param {{parent?: object|null, children?: unknown[], depends?: unknown[], related?: unknown[],
- *   reviewOf?: object|null}} [groups]
+ * @param {{parent?: object|null, children?: unknown[], depends?: unknown[], blocks?: unknown[],
+ *   related?: unknown[], reviewOf?: object|null}} [groups]
  * @returns {boolean}
  */
 export function relationsEmptyOf(groups = {}) {
-  const { parent = null, children = [], depends = [], related = [], reviewOf = null } = groups;
+  const { parent = null, children = [], depends = [], blocks = [], related = [], reviewOf = null } = groups;
   return (
     parent === null &&
     children.length === 0 &&
     depends.length === 0 &&
+    blocks.length === 0 &&
     related.length === 0 &&
     reviewOf === null
   );

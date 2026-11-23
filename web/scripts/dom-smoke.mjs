@@ -2801,15 +2801,17 @@ export async function run() {
       `the head minus its ${r14Close.tabsHeight}px tab strip (plus the withdrawn 12px padding, minus the strip's 8px margin) is ${r14HeadBase}px, expected R14's 78.6px ±1`,
     );
 
-    // The three rows in render order, word · identifier — the words are the
-    // catalogue's (`relations.parent|related` + TP-0075's `relations.depends`),
-    // the identifiers the resolved refs (PROJ-0007 for the parent edge, which is
-    // the fixture's own id derivation, not a typo).
+    // The four rows in render order, word · identifier — the words are the
+    // implementation's (`relations.parent|related`, TP-0075's `relations.depends`
+    // and TP-0388's `relations.blocksGroup`), the identifiers the resolved refs
+    // (PROJ-0007 for the parent edge, which is the fixture's own id derivation,
+    // not a typo).
     //
-    // TP-0075 ②③ — the reader walks the **four group containers**
-    // (`[data-rel-group]`). Parent / Children / Depends-on rows read
+    // TP-0075 ②③ — the reader walks the **group containers**
+    // (`[data-rel-group]`). Parent / Children / Depends-on / Blocks rows read
     // `identifier title`; Related keeps the prototype's link chips. TD-1 is an
-    // ordinary card, so it has no Children group at all.
+    // ordinary card, so it has no Children group at all, and the Blocks group is
+    // the fixture's `rel-blocks` edge (TD-1 → TD-3, the downstream direction).
     // The Relations area is its own tab since the seven-tab shell: select it
     // before reading the rows, so the chip geometry is measured on a shown
     // panel rather than a hidden one (a hidden panel measures all zeros, which
@@ -2819,22 +2821,27 @@ export async function run() {
     const R14_RELATION_ROWS = [
       "Parent · PROJ-0007 Collect the install survey",
       "Depends on · TD-5 Fix the renderer",
+      "Blocks · TD-3 Wire the board",
       "Related · TD-4",
     ];
     const r14Relations = await page.evaluate(() =>
       [...document.querySelectorAll("[data-detail-relations] [data-rel-group]")].map((group) => {
         const word = group.querySelector(".td-rel-group-title")?.textContent.trim() ?? "";
-        const rows = [...group.querySelectorAll("[data-detail-parent-row], [data-detail-child], [data-detail-depends-row]")].map(
-          (row) => {
-            const value =
-              row.querySelector("[data-detail-parent-value], [data-detail-child-value], [data-detail-depends-value]")
-                ?.textContent.trim() ?? "";
-            const title =
-              row.querySelector("[data-detail-parent-title], [data-detail-child-title], [data-detail-depends-title]")
-                ?.textContent.trim() ?? "";
-            return [value, title].filter(Boolean).join(" ");
-          },
-        );
+        const rows = [
+          ...group.querySelectorAll(
+            "[data-detail-parent-row], [data-detail-child], [data-detail-depends-row], [data-detail-blocks-row]",
+          ),
+        ].map((row) => {
+          const value =
+            row.querySelector(
+              "[data-detail-parent-value], [data-detail-child-value], [data-detail-depends-value], [data-detail-blocks-value]",
+            )?.textContent.trim() ?? "";
+          const title =
+            row.querySelector(
+              "[data-detail-parent-title], [data-detail-child-title], [data-detail-depends-title], [data-detail-blocks-title]",
+            )?.textContent.trim() ?? "";
+          return [value, title].filter(Boolean).join(" ");
+        });
         const links = [...group.querySelectorAll("[data-relation-link]")].map((button) => button.textContent.trim());
         return [word, ...rows, ...links].join(" · ");
       }),
@@ -2870,6 +2877,35 @@ export async function run() {
     r14Check(
       r14Depends.chipGap !== null && r14Depends.chipGap <= 0.5,
       `a prerequisite's stage chip is not pinned to the card row's inline end (gap ${JSON.stringify(r14Depends.chipGap)}px)`,
+    );
+
+    // TP-0388 — the downstream group: the card this one blocks (the fixture's
+    // `rel-blocks` edge, TD-1 → TD-3), read off the route's `blocks` half. The
+    // row keeps the card shape, so its stage chip is the roster's; the group is
+    // read-only, so it carries no button at all — neither an add box nor a row ✕.
+    const r14Blocks = await page.evaluate(() => {
+      const group = document.querySelector("[data-detail-blocks]");
+      const row = group?.querySelector("[data-detail-blocks-row]");
+      const card = row?.querySelector(".td-dv-card-row");
+      const chip = row?.querySelector("[data-detail-blocks-status]");
+      return {
+        rows: [...(group?.querySelectorAll("[data-detail-blocks-row]") ?? [])].map((entry) => ({
+          value: (entry.querySelector("[data-detail-blocks-value]")?.textContent ?? "").trim(),
+          title: (entry.querySelector("[data-detail-blocks-title]")?.textContent ?? "").trim(),
+          status: entry.querySelector("[data-detail-blocks-status]")?.getAttribute("data-status") ?? null,
+        })),
+        buttons: group?.querySelectorAll("button").length ?? null,
+        chipGap: card && chip ? Math.abs(card.getBoundingClientRect().right - chip.getBoundingClientRect().right) : null,
+      };
+    });
+    r14Check(
+      JSON.stringify(r14Blocks.rows) === JSON.stringify([{ value: "TD-3", title: "Wire the board", status: "todo" }]),
+      `the drawer's blocks rows read ${JSON.stringify(r14Blocks.rows)}, expected [{TD-3, Wire the board, todo}] (the blocks edge pointing *away* from this card)`,
+    );
+    r14Check(r14Blocks.buttons === 0, `the Blocks group is read-only but renders ${r14Blocks.buttons} button(s)`);
+    r14Check(
+      r14Blocks.chipGap !== null && r14Blocks.chipGap <= 0.5,
+      `a downstream card's stage chip is not pinned to the card row's inline end (gap ${JSON.stringify(r14Blocks.chipGap)}px)`,
     );
 
     // TP-0075 ① — the head's kind badge. TD-1 is an ordinary card; the epic
