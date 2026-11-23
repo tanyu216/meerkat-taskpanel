@@ -1,7 +1,7 @@
 # Scenario — test case authoring
 
 Refines the universal floor in `SKILL.md` and `references/review-protocol.md`; read those first.
-Board operations are the `meerkat` board skill's contract.
+Adopt a matching review skill through `SKILL.md` §Craft. Board operations are the `meerkat` board skill's contract.
 
 **Applies to:** test cases, a test plan, a verification design, or the test portion of a feature
 card.
@@ -10,13 +10,11 @@ card.
 
 - Acceptance-to-case matrix: every acceptance item names the case that proves it and the
   expected result; every case traces back to an acceptance item or a stated risk.
-- Negative and adversarial cases: invalid input, boundary values, permission denial, empty and
-  large input, concurrency and retry, a failure at each external boundary.
-- Environment and data are specified and reproducible; fixtures are honest and do not encode the
-  author's expectation as the oracle.
+- Cases are adversarial and honest: invalid input, boundary values, permission denial, empty
+  and large input, concurrency and retry, a failure at each external boundary; environment and
+  data are reproducible, and fixtures do not encode the author's expectation as the oracle.
 - Mocks only at external boundaries; a test that mocks the contract away proves nothing.
-- Tests are deterministic and isolated: no time, order, network or shared-state dependence; a
-  flake control (seed, fake clock, retry policy) is named.
+- Tests are deterministic and isolated, with any flake control named.
 - A regression case is red against the defect and green after the fix, and names the defect it
   pins.
 - A performance case names the number, method, sample and bound.

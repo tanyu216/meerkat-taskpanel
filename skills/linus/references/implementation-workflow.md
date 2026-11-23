@@ -3,24 +3,21 @@
 A feature inside the recorded architecture, a behaviour change, or a bug fix. The design is
 decided; make the smallest correct change and prove it.
 
-Board operations are the `meerkat` board skill's contract; decisions follow the loop's
-the director's `core.md`. **Linus recommends, the director decides; an unsure business-strategy,
-architecture or implementation-approach matter goes to the human.**
+Board operations are the `meerkat` board skill's contract. The role recommends; an unauthorized
+question holds the card, and the answer returns through the board.
 
 ## Steps at a glance
 
 1. Understand and reproduce.
-2. Design the smallest change.
-3. Implement test-first.
-4. Review your change.
-5. Verify the gates.
-6. Run the self-check.
-7. Deliver.
+2. Design and implement test-first.
+3. Review and verify the gates.
+4. Run the self-check.
+5. Deliver.
 
 ## Decision frontier
 
 The round settles the smallest design, files and contracts, test selection and any dependency.
-Record the answers in `plan.md`; Linus recommends, the director decides.
+Record the answers in `plan.md`; the role recommends; the decision is not the role's.
 
 This card's plan is the one **written or adopted by you** and audited before starting. Without a
 card there is no `.meerkat/<id>/`: the plan and the requirement → evidence table live with the
@@ -42,67 +39,53 @@ implements only its scope.
 **Essentials.** The restated goal; the failing test and reproduction for a bug; the blast radius
 in `plan.md`.
 
-### 2. Design the smallest change
+### 2. Design and implement test-first
 
-**Purpose.** Choose the smallest correct design and name its evidence.
+**Purpose.** Choose the smallest correct design and make the behaviour change with the test that
+proves it.
 
-**Watch for.** Apply the six principles with evidence for this change: **simple** — one obvious
-path; **reliable** — the failure paths and their tests; **efficient** — the measured budget or no
-claim; **elegant** — one place per concern; **not over-engineered** — every abstraction names its
-forcing function; **high cohesion, low coupling** — each module or function has **one reason to change**, dependencies point one way. Simplicity and reliability first; efficiency needs a
+**Watch for.** Apply the six principles (`SKILL.md` §Six principles) with evidence for this
+change — simple, reliable, efficient, elegant, not over-engineered, high cohesion and low coupling.
+Each module or function has **one reason to change**, dependencies point one way, and every
+abstraction names its forcing function. Simplicity and reliability first; efficiency needs a
 measurement; elegance constrains how, never adds machinery. A departure is a **recorded
 decision**, never silent drift. Definitions live in `docs/architecture.md`; `docs/tech-spec.md`
-carries the enforceable rules.
+carries the enforceable rules. Test-first is the default; a bug is reproduced by a failing test at
+the root cause before the fix. Keep the change scoped: no speculative abstraction, dependency
+without a decision, or drive-by rename.
 
-**Essentials.** The files and contracts; the decision answers; terms checked in `GLOSSARY.md`;
-the test files selected and why the rest is unaffected; an independent deliverable is not split by you — the card's layers are `not the layers of one change`, so ask the director.
+**Inner micro-iteration.** Inside one turn, loop edit → run → (metric, when the project has one) →
+edit as often as the work needs. There is no wall-clock bound on the turn, and an interrupted turn
+is the outer loop's checkpoint, not a new card round; the per-card rework cap does not count these
+iterations. The delivery report records the iteration count and the final metric, when one exists.
 
-### 3. Implement test-first
+**Essentials.** The files and contracts; the decision answers; terms checked in `GLOSSARY.md`; the
+test files selected and why the rest is unaffected; the red → green → refactor cycle; a test that
+fails without the change; the scoped diff; an independent deliverable stays whole — the card's
+layers are `not the layers of one change`, so ask through the board.
 
-**Purpose.** Make the behaviour change with the test that proves it.
+### 3. Review and verify the gates
 
-**Watch for.** Test-first is the default; a bug is reproduced by a failing test at the root cause
-before the fix. Keep the change scoped: no speculative abstraction, dependency without a
-decision, or drive-by rename.
+**Purpose.** Catch the gaps the tests leave, then produce the evidence the delivery rests on.
 
-**Inner micro-iteration.** Inside one turn, loop edit → run → (metric, when the project has
-one) → edit as often as the work needs. There is no wall-clock bound on the turn, and an
-interrupted turn is the outer loop's checkpoint, not a new card round; the per-card rework cap
-does not count these iterations. The delivery report records the iteration count and the final
-metric, when one exists.
+**Watch for.** Review the change and its tests against the Craft clause in `SKILL.md`; adopt a
+matching code-review skill when the session offers one, otherwise review them yourself. Keep the
+project's contract, logging and dead-code rules: a new key flow logs its `info` line and a new
+failure path one `error` line with its code, secrets stay out of the log, and dead code goes only
+when it is proven dead. Then run the tests that cover the change and its reachable impact — the
+owning tests plus the consumers, contracts, configuration and data the change touches — and the
+gates in `self-check.md`: **100%** pass; line/branch/function coverage **≥80%** on the changed and
+affected modules; mocks only at http, websocket, db, redis and comparable external boundaries, with
+internal modules real. Keep the scope to what the change needs; widen when the impact is unbounded.
+Record a gate outside the lane as
+`n/a — gate outside lane`. The security audit is the reviewer's; this card records
+`n/a — reviewer's audit`. A red check is a blocker; a waiver is an E4 decision through the ladder.
 
-**Essentials.** The red → green → refactor cycle; a test that fails without the change; the
-scoped diff; the iteration count and final metric in the report.
+**Essentials.** The findings and fixes; the logging evidence; the commands, exit codes and coverage
+recorded; the scope selected and why each excluded suite is unaffected; a red check is not
+delivered.
 
-### 4. Review your change
-
-**Purpose.** Catch the gaps the tests leave before the gates.
-
-**Watch for.** Correctness, public contracts, migrations, error paths, dead code, logging and
-tests. A new key flow emits its `info` line and a new failure path one `error` line with its
-code; keep secrets out of logs. Remove dead code only when proven dead; keep a refactor out
-of this diff.
-
-**Essentials.** The findings and fixes; the logging evidence.
-
-### 5. Verify the gates
-
-**Purpose.** Produce the evidence the delivery rests on.
-
-**Watch for.** Run the tests that cover the change and its reachable impact — the owning tests
-plus the consumers, contracts, configuration and data the change touches — and the mandatory
-gates in `self-check.md`: **100%** pass; line/branch/function coverage **≥80%** over the changed
-and affected modules; mocks only at http, websocket, db, redis and comparable external
-boundaries; internal modules stay real. Keep the scope to what the change needs; widen when its
-impact is unbounded. Record a gate outside the lane's reach as `n/a — gate outside lane`, naming
-why it sits outside. The security audit is the reviewer's; this card records
-`n/a — reviewer's audit`. A red check is a blocker; a waiver is an E4 decision through the
-ladder.
-
-**Essentials.** The commands, exit codes and coverage recorded; the scope selected and why each
-excluded suite is unaffected; a red check is not delivered.
-
-### 6. Self-check
+### 4. Self-check
 
 **Purpose.** Audit the evidence before delivery.
 
@@ -112,20 +95,21 @@ requirement and acceptance item maps to code, a test or evidence.
 **Essentials.** The requirement/acceptance → code/test/evidence table in `plan.md`, one
 disposition per row.
 
-### 7. Deliver
+### 5. Deliver
 
 **Purpose.** Make the change reviewable and auditable.
 
-**Watch for.** The tree is committed and the report carries the `commit` anchor; the board's delivery gate (`DELIVERY_NEEDS_COMMIT`) refuses a report that does not. Deliver the committed tree; the supervisor's acceptance pass merges, rebases, pushes and cleans up. A production bug fix
-carries a committed regression test. Turing's verification is a downstream follow-up card:
-outside a project epic graph a card without a verification card sets
-`meta.stage_handoff=required` and names the verification scope; inside a graph the verification
-stage already exists and the report names it. A defect follow-up filed as its own card stands
-on its own.
+**Watch for.** The tree is committed and the report carries the `commit` anchor; the board's
+delivery gate (`DELIVERY_NEEDS_COMMIT`) refuses a report that does not. Deliver the committed
+tree; the supervisor's acceptance pass merges, rebases, pushes and cleans up. A production bug fix
+carries a committed regression test. Turing's verification is a downstream follow-up card: outside
+a project epic graph a card without a verification card sets `meta.stage_handoff=required` and
+names the verification scope; inside a graph the verification stage already exists and the report
+names it. A defect follow-up filed as its own card stands on its own.
 
-**Essentials.** Commit the delivered tree; call the `meerkat` board skill to deliver at
-`in_review` with what changed, the tests and gates, the evidence anchors, the acceptance
-mapping, the `## Handoff` when the card has one, and the leftovers.
+**Essentials.** Commit the delivered tree; call the `meerkat` board skill to deliver at `in_review`
+with what changed, the tests and gates, the evidence anchors, the acceptance mapping, the
+`## Handoff` when the card has one, and the leftovers.
 
 ## Boundaries
 

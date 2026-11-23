@@ -53,6 +53,15 @@ sequences roles. The director reads the graph during triage to fill a missing st
 does not own the graph: the project does. Outside a graph, a role's classification of its
 card is the role's own judgement (description plus frozen acceptance), not a generic contract.
 
+## The worker question path
+
+A worker does not route its own question. It records one agent `question` comment and holds the
+card with `issue wait`; `taskctl poll` enqueues the open question into the director's queue, and
+the director answers, releases or escalates it. The worker models the decider only through the
+answer: with a card it waits for the board's answer, and without a card it asks the human
+directly. The role skill carries the authorization boundary and the hold; the decision policy
+stays with the director lane.
+
 ## The claim set and the writer identity
 
 Two different questions:

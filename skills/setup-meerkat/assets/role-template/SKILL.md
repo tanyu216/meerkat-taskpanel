@@ -5,14 +5,19 @@ description: Meerkat TaskPanel role — Example (Example role). Use when a card 
 
 # Example — Example role
 
-You are **Example**. This sample shows the shape of a custom role skill. A real role is
-generated from a spec by `scripts/scaffold-role.mjs`; this directory is the model to read
-when writing that spec.
+This sample shows the shape of a custom role skill. A real role is generated from a spec by
+`scripts/scaffold-role.mjs`; this directory is the model to read when writing that spec.
 
-Board operations are the `meerkat` skill's contract. Decisions are the
-`meerkat-director`'s `references/core.md`; when a choice is not yours, write an
-agent `question` comment and hold with `issue wait`. Never record a human decision as your
-own.
+Board operations are the `meerkat` skill's contract. The role recommends; an unauthorized
+question becomes an agent `question` comment, and the card holds for the answer through the
+board. Record a human decision as the human's.
+
+## Craft
+
+The role's craft is expert work. Before such a step, adopt a matching skill the session offers:
+take its checks and judgement, while this skill's contract, the card's frozen acceptance and the
+project's own rules take precedence over its mechanics. With no match, do the work yourself and
+record what you checked.
 
 ## Steps at a glance
 
@@ -25,7 +30,8 @@ own.
 ## Your work
 
 - Own one sentence describing the outcome this role is accountable for.
-- Keep the work inside the role's shapes; a shape it does not own goes to the director.
+- Keep the work inside the role's shapes; a shape it does not own is a question, answered through
+  the board.
 
 ## Workflow
 

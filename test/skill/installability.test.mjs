@@ -127,6 +127,62 @@ describe("installed skills: self-contained references", () => {
     assert.ok(canonical >= 19, "the canonical call form is used across the shipped skills");
   });
 
+  it("keeps every role's prose inside its own skill tree", () => {
+    // Roles are installed per kind; a path into a sibling role dangles on a kind
+    // that installed only this one. The board and director are named, not pathed.
+    const roles = ["jobs", "linus", "turing", "reviewer", "worker"];
+    const foreign = roles.map((role) => `skills/${role}/`);
+    for (const role of roles) {
+      for (const file of filesUnder(join(SKILLS, role))) {
+        const text = readFileSync(file, "utf8");
+        for (const path of foreign) {
+          if (path === `skills/${role}/`) continue;
+          assert.ok(!text.includes(path), `${relative(ROOT, file)} points into ${path}`);
+        }
+      }
+    }
+  });
+
+  it("keeps the decision policy out of a role's tree", () => {
+    // The director's policy is the director lane's input. A role raises a
+    // question and holds; its prose names neither the policy file nor its path,
+    // and it does not route the question to a decider by name.
+    for (const role of ["jobs", "linus", "turing", "reviewer", "worker"]) {
+      for (const file of filesUnder(join(SKILLS, role))) {
+        const text = readFileSync(file, "utf8");
+        const rel = relative(ROOT, file);
+        assert.doesNotMatch(
+          text,
+          /meerkat-director\/references\/|references\/core\.md|references\/rounds\.md/,
+          `${rel} points at another skill's references`,
+        );
+        assert.doesNotMatch(
+          text,
+          /question to the director|route (?:it|a [^.]*?) to the director/i,
+          `${rel} routes a question to a named decider`,
+        );
+      }
+    }
+  });
+
+  it("keeps the role scaffold's question path board-mediated", () => {
+    const surfaces = [
+      ["role template", join(SKILLS, "setup-meerkat", "assets", "role-template", "SKILL.md")],
+      ["role template identity", join(SKILLS, "setup-meerkat", "assets", "role-template", "role.json")],
+      ["scaffold", join(SKILLS, "setup-meerkat", "scripts", "scaffold-role.mjs")],
+    ];
+    for (const [name, file] of surfaces) {
+      const text = readFileSync(file, "utf8");
+      assert.doesNotMatch(
+        text,
+        /references\/core\.md|route it to the director|question to the director/i,
+        `${name}: the question path is board-mediated`,
+      );
+    }
+    assert.match(readFileSync(surfaces[0][1], "utf8"), /## Craft/, "the template ships the craft clause");
+    assert.match(readFileSync(surfaces[2][1], "utf8"), /## Craft/, "the scaffold generates the craft clause");
+  });
+
   it("scans YAML assets as well as prose and code", () => {
     assert.ok(SCANNED.has(".yml"));
     assert.ok(SCANNED.has(".yaml"));

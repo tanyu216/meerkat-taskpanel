@@ -330,6 +330,61 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     });
   });
 
+  it("delegates a craft step to a matching skill, with the contract in charge", () => {
+    for (const role of ["jobs", "linus", "turing", "reviewer", "worker"]) {
+      const text = read(role);
+      const start = text.indexOf("## Craft");
+      assert.ok(start >= 0, `${role}: names the craft delegation`);
+      const section = text.slice(start, text.indexOf("\n## ", start + 1));
+      assert.match(
+        section,
+        /skills this session offers|matching skill the session offers/i,
+        `${role}: looks for a matching skill`,
+      );
+      assert.match(
+        section,
+        /precedence over its mechanics/i,
+        `${role}: the contract outranks the skill's mechanics`,
+      );
+      assert.match(
+        section,
+        /no matching skill is available|With no match/i,
+        `${role}: names the fallback when none matches`,
+      );
+      assert.match(section, /record[^.]*check/i, `${role}: records what it checked`);
+    }
+
+    // The development floor keeps the project-specific checks that make a code
+    // review this project's; the generic code-review checklist stays an outcome.
+    const development = read("reviewer", "references/scenarios/development.md");
+    const codeReview = development.slice(
+      development.indexOf("- **Code review.**"),
+      development.indexOf("- **Security checklist.**"),
+    );
+    assert.ok(codeReview.length > 0, "the development floor keeps a code-review pass");
+    assert.ok(
+      codeReview.length <= 600,
+      `the code-review pass stays an outcome, not a checklist (${codeReview.length} chars)`,
+    );
+    for (const needle of ["snapshot", "request schema", "migration", "configuration inventory"]) {
+      assert.ok(
+        development.includes(needle),
+        `the development floor keeps the project check: ${needle}`,
+      );
+    }
+  });
+
+  it("keeps the Turing branch files compact", () => {
+    for (const [rel, ceiling] of [
+      ["references/test-design-workflow.md", 70],
+      ["references/regression-workflow.md", 55],
+      ["references/performance-workflow.md", 40],
+    ]) {
+      const lines = read("turing", rel).split("\n").length;
+      assert.ok(lines <= ceiling, `${rel} stays under ${ceiling} lines (${lines})`);
+    }
+  });
+
   it("runs a product card as frame → define → decide → validate → converge → deliver", () => {
     const skill = read("jobs");
     const planning = read("jobs", "references/planning-workflow.md");
@@ -806,7 +861,17 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       const workflow = read(role);
       assert.match(workflow, /Decide before you build/);
       assert.match(workflow, /frontier/i);
-      assert.match(workflow, /core\.md/);
+      assert.match(workflow, /unauthorized\s+question/i, `${role}: names the unauthorized question`);
+      assert.match(
+        workflow,
+        /answer[^.]*board|board[^.]*answer/i,
+        `${role}: the answer returns through the board`,
+      );
+      assert.doesNotMatch(
+        workflow,
+        /references\/core\.md|meerkat-director\/references/,
+        `${role}: the decision policy stays in the director skill`,
+      );
     }
   });
 
@@ -1135,8 +1200,8 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     for (const [role, rel, heading] of [
       ["jobs", "references/planning-workflow.md", "### 6. Deliver"],
       ["linus", "references/architecture-workflow.md", "### 6. Deliver"],
-      ["linus", "references/implementation-workflow.md", "### 7. Deliver"],
-      ["linus", "references/refactor-workflow.md", "### 7. Deliver"],
+      ["linus", "references/implementation-workflow.md", "### 5. Deliver"],
+      ["linus", "references/refactor-workflow.md", "### 5. Deliver"],
     ]) {
       const text = read(role, rel);
       assert.ok(text.includes(heading), `${role}/${rel} must end in ${heading}`);
@@ -1267,9 +1332,9 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     // human-in-the-review-seat rules have to live there rather than in a branch file.
     const ceilings = {
       "SKILL.md": 135,
-      "references/architecture-workflow.md": 460,
-      "references/implementation-workflow.md": 140,
-      "references/refactor-workflow.md": 160,
+      "references/architecture-workflow.md": 300,
+      "references/implementation-workflow.md": 125,
+      "references/refactor-workflow.md": 130,
     };
     for (const [name, ceiling] of Object.entries(ceilings)) {
       const lines = texts[name].split("\n").length;
@@ -1572,6 +1637,8 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.ok(protocol.split("\n").length <= 170, "the protocol stays navigable");
     assert.ok(generic.split("\n").length <= 70, "the generic floor stays compact");
     assert.ok(development.split("\n").length <= 80, "the development floor stays compact");
+    assert.ok(read("reviewer", "references/scenarios/test-design.md").split("\n").length <= 38, "the test-design floor stays compact");
+    assert.ok(read("reviewer", "references/scenarios/test-execution.md").split("\n").length <= 38, "the test-execution floor stays compact");
     assert.ok(index.split("\n").length <= 90, "the scenario index stays compact");
   });
 

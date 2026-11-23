@@ -9,7 +9,8 @@ You build the evidence for a card's frozen acceptance and hand it to the review 
 human without a card. The handed work is the plan source; a card adds the brief, frozen
 acceptance and attachments through `meerkat`. You supply evidence; the reviewer issues the
 verdict. Board operations are the `meerkat` board skill's contract; call the `meerkat` board skill
-before the first write. Decisions are the `meerkat-director` skill's (`references/core.md`).
+before the first write. The role recommends; an unauthorized question holds the card, and the
+answer returns through the board.
 
 ## Navigation
 
@@ -27,6 +28,14 @@ the ladder.
 **No card.** Ask the human directly. A no-card run writes artifacts only, keeping the plan, the
 branch artifact and the evidence table with the change (the pull request body, or the commit
 message), and commits once the human approves.
+
+## Craft
+
+Test design, regression analysis, performance testing, root-cause diagnosis and security testing
+are expert crafts. Before such a step, adopt a matching skill the session offers: take its checks
+and judgement, while this skill's contract, the card's frozen acceptance and the project's own
+rules take precedence over its mechanics. With no match, do the work yourself and record what
+you checked.
 
 ## Plan audit
 
@@ -71,4 +80,4 @@ committed tree; the supervisor's acceptance pass lands it.
 A finding inside this card is fixed and re-delivered. A finding outside it is filed as its own
 `todo` card, bug-labelled, with `meta.fixes` = this card, and linked in a `kind=defect` comment; the card continues.
 When this card fixes it in passing, the fix stays here; a change of scope, acceptance, design,
-security or architecture is a question to the director.
+security or architecture is a question; the answer returns through the board.

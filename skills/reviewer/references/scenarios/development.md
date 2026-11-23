@@ -1,7 +1,7 @@
 # Scenario — development
 
 Refines the universal floor in `SKILL.md` and `references/review-protocol.md`; read those first.
-Board operations are the `meerkat` board skill's contract.
+Adopt a matching review skill through `SKILL.md` §Craft. Board operations are the `meerkat` board skill's contract.
 
 **Applies to:** architecture, implementation, refactoring, a bug fix, technical docs about the
 code, an operation or release that changes code or configuration, or a mixed delivery that
@@ -27,18 +27,18 @@ own evidence in the report — and still return one verdict.
   reverted; a bug fix is red at the parent and green at the delivery. A read-only reviewer uses
   the worker's before/after output or `git archive <parent>` into a unique temp directory;
   worktrees and branches stay untouched.
-- **Unit tests.** Domain behaviour, branches, error codes and invariants; the test mirrors the
-  subject; no I/O leakage. Run the suites covering the change and its impact, not the whole project.
-- **Integration tests against the contract.** Real boundaries, not a mocked-away contract:
-  API/CLI snapshots, the declared request schema, the error envelope, storage and domain
-  vocabulary parity, wire fields. Mocks only at external boundaries. A surface change without a
-  snapshot update is a finding; a change that does not touch the surface needs none.
+- **Unit tests.** The tests would fail if the behaviour regressed, with no I/O leakage; run the
+  suites covering the change and its impact, not the whole project.
+- **Integration tests against the contract.** API/CLI snapshots, the declared request schema,
+  the error envelope, storage and domain vocabulary parity and wire fields; mocks only at
+  external boundaries. A surface change without a snapshot update is a finding; a change that
+  does not touch the surface needs none.
 - **Code against architecture and technical standards.** Dependency direction, naming, a domain
   error with a stable code, the configuration inventory in both directions, logging and
   redaction, dependency and network policy, DB-first invariants, append-only migrations,
   explicit contracts.
-- **Code review.** Correctness and edge cases, error handling, concurrency and resources,
-  compatibility, dead code, readability, test quality, unrelated changes. Every finding names a
+- **Code review.** Review the change and its tests for correctness, safety and maintainability,
+  adopting a matching code-review skill when the session offers one. Every finding names a
   rule, a reproducible failure or a missing case; a preference without a declared standard is
   not a must-fix.
 - **Security checklist.** Every `security-checklist.md` row; the checklist is a floor, not a

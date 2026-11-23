@@ -10,9 +10,16 @@ an operational run or a manual job. The card's brief and frozen `acceptance` are
 without a card, the handed work is.
 
 Board operations are the `meerkat` board skill's contract; call the `meerkat` board skill before
-the first write. Decisions are not yours: the `meerkat-director` skill's `references/core.md` is
-the single decision-authority source — an unauthorized question becomes an agent `question`
-comment and the card **holds** for the ladder's answer.
+the first write. The role recommends; an unauthorized question becomes an agent `question`
+comment, and the card **holds** for the answer through the board.
+
+## Craft
+
+The work's craft — code, research, writing, data work, operations or a manual job — is expert
+work. Before such a step, adopt a matching skill the session offers: take its checks and
+judgement, while this skill's contract, the card's frozen acceptance and the project's own rules
+take precedence over its mechanics. With no match, do the work yourself and record what you
+checked.
 
 ## Steps at a glance
 
@@ -45,7 +52,7 @@ failure mode named. Fix it; a gap is a question.
 ## Decision rounds
 
 Settle the whole frontier in one round — numbered questions, a recommendation each, the facts
-looked up yourself. The protocol is the `meerkat-director` skill's `references/rounds.md`.
+looked up yourself. The answer returns through the board.
 
 ## Hard limits
 
@@ -56,7 +63,8 @@ looked up yourself. The protocol is the `meerkat-director` skill's `references/r
 - The finder files a defect outside this card as a bug-labelled `todo` card with
   `meta.fixes` = this card, linked in a `kind=defect` comment; the card continues. When this card
   fixes it in passing, the fix stays here; a change of scope, acceptance, design, security or
-  architecture is a question to the director.
-- Keep the frozen acceptance as the scope; a scope expansion is a question to the director.
+  architecture is a question; the answer returns through the board.
+- Keep the frozen acceptance as the scope; a scope expansion is a question, answered through the
+  board.
 - Deliver the finished result; landing and cleanup belong to the supervisor's acceptance pass, or
   to the human without a card.
