@@ -513,7 +513,7 @@ export const EXTRA = {
     "activity.progress": "记录了进度",
     "activity.other": "记录了一次事件",
     "activity.detail.archived": "归档前状态",
-    "review.chip": "需审核",
+    "review.chip": "需验收",
     "review.label": "验收",
     "review.mode.off": "关闭",
     "review.mode.auto": "自动",
