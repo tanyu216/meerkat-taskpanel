@@ -5,10 +5,10 @@ description: Use this skill when an agent must operate a Meerkat TaskPanel card 
 
 # Meerkat TaskPanel
 
-A local-first task board for AI Agent teams, driven through the `taskctl` CLI. This page is the
-**universal contract**; scheduling is the supervisor's and the `meerkat-director` decides what
-it cannot. `src/…` and `docs/…` name the source repository, not this skill. Three layers: this
-page, one scenario page per operation (Start here), the deep authorities (Deep references).
+A local-first task board for AI Agent teams, driven through `taskctl`. This page is the
+**universal contract**; scheduling is the supervisor's and `meerkat-director` decides the rest.
+`src/…` and `docs/…` name the source repository. Three layers: this page, a scenario page per
+operation (Start here), the deep authorities (Deep references).
 
 ## Start here
 
@@ -71,20 +71,21 @@ not the authority; English is not the default.
 
 1. **Writing on a card** — read its title and description; a mixed body takes the dominant one.
 2. **Creating one** (no body yet) — the first writer: the human here, then recent project
-   cards, then `README.md`/`CLAUDE.md`/`GLOSSARY.md`.
+   cards, then `README.md`/`CLAUDE.md`/`GLOSSARY.md`; English only with no signal.
 3. **Replying to a human** mirrors their language; it is not card text.
 
 **Never translated:** identifiers, command lines, flags, error codes, status literals
-(`in_progress`, `E2`), paths, code, logs, a quoted sentence. A review card's first
+(`in_progress`, `E2`), field names, paths, code, logs, a quoted sentence. A review card's first
 line stays exactly `VERDICT: APPROVE` or `VERDICT: REJECT`.
 
 **Write it plainly.** A comment, question or report is read by a person: everyday words, naming
-the thing, not board shorthand (claim, heartbeat, round, baseline). A question especially
-matters most: the human can only answer what they understand.
+the thing, not board shorthand (claim, heartbeat, round, baseline, gate, rollup, waiver). A
+question especially matters most: the human can only answer what they understand.
 
 **A frozen acceptance item is a matching key, not prose.** Each report entry's `text` repeats it
-character for character; `note`, `conclusion` and `leftovers` stay in the card's language.
-Prose fields are Markdown, the item's `text` plain ([files.md](references/cli/files.md)).
+character for character; `note`, `conclusion` and `leftovers` stay in the card's language, and
+another author's or frozen text stays as it is. Prose fields are Markdown, the item's `text`
+plain ([files.md](references/cli/files.md)).
 
 ## Claim one card, deliver it, stop
 
@@ -120,8 +121,7 @@ re-claim, deliver a report whose first line is exactly `VERDICT: APPROVE` or
 
 Never force a conflict (*Reading a refusal*). Stamp every write with `--actor-kind <kind>
 --session-id <id>` ([identity](references/scenarios/setup.md#session-identity)). `issue meta
---if-version` for machine keys; `issue update --meta` sends no CAS. The board runs no timer;
-add no second poller.
+--if-version` for machine keys; `issue update --meta` sends no CAS.
 [execute.md#coordination](references/scenarios/execute.md#coordinating-with-other-agents).
 
 ## Reading discipline
