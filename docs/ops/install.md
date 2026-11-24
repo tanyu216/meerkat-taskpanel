@@ -345,7 +345,7 @@ claimable.
 | Artefact | Where | What |
 |---|---|---|
 | director skill | `<primary-agent-dir>/skills/meerkat-director/` | the decision hub as a skill: its `SKILL.md` plus the decision policy and operator view. The execution body is `taskctl run` in the runtime tree, not a copy. Always **copied**, never symlinked; the runtime finds it wherever it is installed |
-| chat skill | `<primary-agent-dir>/skills/meerkat-chat/` | the human's console as a skill: its `SKILL.md` plus the console, answering and acceptance references. It carries no execution body; every write is the `meerkat` board skill's command. Always **copied**, never symlinked |
+| chat skill | `<primary-agent-dir>/skills/meerkat-chat/` | the human's console as a skill: its `SKILL.md` router plus the status, answer, accept, health and edit pages and the console and watch deep references. It carries no execution body; every write is the `meerkat` board skill's command. Always **copied**, never symlinked |
 | setup skill | `<primary-agent-dir>/skills/setup-meerkat/` | `/setup-meerkat`: detect, repair, and move a role between kinds. Always **copied**, never symlinked |
 | init skill | `<primary-agent-dir>/skills/coding-init/` | `/coding-init`: scaffold, project documents and `docs/agents/` rules, agent instructions, worktree rules and guard, security toolchain and CI gates. Always **copied**, never symlinked |
 | role skills | `<agent-dir>/skills/<role>/` for every discovered role (the standard five are jobs, linus, turing, reviewer, worker) | each role's workflow, `role.json` and references. The list is data (`scripts/install/lib/role-skills.mjs`), not a hard-coded set. Always **copied**; where a role is installed is the platform that runs it |

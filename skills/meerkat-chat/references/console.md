@@ -39,7 +39,7 @@ The human-owned queue, already filtered to what is actually unanswered.
   turn is interrupted and the next claim is fresh (ADR 0017).
 - `kind: "agent-question"` — an `in_progress` card carries a worker question the director has
   not settled. The card needs a requeue after the answer (see
-  [`answering.md`](answering.md#answer-an-in_progress-agent-question)).
+  [`answer.md`](answer.md#answer-an-in_progress-agent-question)).
 - `kind: "blocked-decision"` — a `blocked` card whose `blocked_reason` is `decision`: the loop
   parked it (rework cap or review-reopen exhaustion) and posted its question there. The row
   carries `status: "blocked"` and `blocked_reason: "decision"`. **A comment does not resume a
