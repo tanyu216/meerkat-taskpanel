@@ -43,6 +43,8 @@ records it.
 
 Resolve the project the card belongs to from the project map the `meerkat` board skill owns,
 the directory's only source, and read `<project directory>/docs/agents/decision-policy.md`.
+There is no `decision-policy.md` in this skill's `references/`: the project's file is the only
+copy, and this skill states the default it refines.
 
 No such file: the defaults apply silently. A short pointer to the project's real rules: follow
 it. A file that is unreadable, states no recognizable rule or contradicts itself: apply the default

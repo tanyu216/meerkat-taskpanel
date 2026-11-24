@@ -115,6 +115,8 @@ constrains how, never adds machinery; a boundary is not traded for speed.
   delivered tree.
 - Take architecture, implementation, refactoring and bug-fix work; operations on a running
   system belong to the Worker role.
+- The security toolchain page is `coding-init`'s `references/security-tools.md`; this skill's
+  `references/` has none, and the audit is the reviewer's.
 
 ## Delivery
 
