@@ -212,12 +212,25 @@ describe("chat skill: watch mode on the waiting queue", () => {
     assert.match(watchText(), /taskctl console --json/);
   });
 
-  it("watches only questions and pending acceptance, and leaves doctor one-shot", () => {
+  it("watches questions, acceptance and stall notices, and leaves doctor one-shot", () => {
     const watch = watchText();
     assert.match(watch, /questions\[\]/);
     assert.match(watch, /pending_acceptance/);
+    assert.match(watch, /stall/i);
     assert.match(watch, /taskctl doctor/);
     assert.match(watch, /one-shot|on request|not part of/i);
+  });
+
+  it("names the stall notice and the reasons that stay out of the reminder", () => {
+    // A stall row is a watchdog notice, not a question: the console and the skill
+    // must say so, and the allowlist principle must be written down where a future
+    // watchdog reason is added.
+    const skill = readFileSync(join(CHAT_SKILL, "SKILL.md"), "utf8");
+    const consoleDoc = readFileSync(join(CHAT_SKILL, "references", "console.md"), "utf8");
+    assert.match(skill, /kind: "stall"/);
+    assert.match(consoleDoc, /kind: "stall"/);
+    assert.match(consoleDoc, /blocked_dependency/);
+    assert.match(consoleDoc, /allowlist|next actor is the human|next act.*human/i);
   });
 
   it("notifies and never writes, and is not a second dispatcher", () => {
@@ -231,6 +244,7 @@ describe("chat skill: watch mode on the waiting queue", () => {
     assert.match(watch, /awaiting:<ref>:<awaiting_reason \?\? "-">:<asked_at \?\? sha1\(question\)>/);
     assert.match(watch, /agent-question:<ref>:<asked_at \?\? sha1\(question\)>:<sha1\(question\)>/);
     assert.match(watch, /acceptance:<ref>:<delivery_round>/);
+    assert.match(watch, /stall:<ref>:<reason>:<since/);
     assert.match(watch, /task_resumed/);
     assert.match(watch, /task_delivered/);
     assert.match(watch, /report_written/);
@@ -257,6 +271,7 @@ describe("chat skill: watch mode on the waiting queue", () => {
     assert.match(watch, /--event task_moved:changes\.to=awaiting/);
     assert.match(watch, /--event comment_added:changes\.kind=question/);
     assert.match(watch, /--event task_delivered/);
+    assert.match(watch, /--event task_updated:changes\.fields=meta/);
     assert.match(watch, /15-second heartbeat/i);
     assert.match(watch, /never part of the\s+hold/i);
     assert.match(text, /ten minutes/i);

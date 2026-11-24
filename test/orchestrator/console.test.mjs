@@ -766,4 +766,227 @@ describe("the live-session console — the stall watchdog", () => {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].kind, "blocked-external", "the existing row keeps its evidence");
   });
+
+  it("lists a stalled `todo` card once, aged from the stall's own clock", async () => {
+    const dir = tempDir();
+    const tasks = {
+      awaiting: [],
+      in_progress: [],
+      blocked: [],
+      in_review: [],
+      todo: [
+        {
+          identifier: "T-40",
+          title: "Nobody claimed this",
+          status: "todo",
+          stall: {
+            reason: "unknown_stall",
+            since: "2025-12-31T22:00:00Z",
+            next_action: "dispatch or release the card",
+            paths: [],
+          },
+        },
+      ],
+    };
+    const { script } = sentinelCli(dir, { tasks, comments: {} });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    const rows = result.questions.filter((entry) => entry.ref === "T-40");
+    assert.equal(rows.length, 1, "one stall row for a todo card, not one per read");
+    assert.equal(rows[0].kind, "stall");
+    assert.equal(rows[0].status, "todo");
+    assert.equal(rows[0].stall.reason, "unknown_stall");
+    assert.equal(rows[0].age_ms, 2 * 60 * 60_000, "the row is aged from stall.since");
+  });
+
+  it("keeps only the stall reasons whose next actor is the human", async () => {
+    const dir = tempDir();
+    const tasks = {
+      awaiting: [],
+      in_progress: [],
+      in_review: [],
+      blocked: [
+        {
+          identifier: "T-41",
+          status: "blocked",
+          blocked_reason: "clarify",
+          stall: { reason: "blocked_clarify", since: "2025-12-31T21:00:00Z", next_action: "answer the question", paths: [] },
+        },
+        {
+          identifier: "T-42",
+          status: "blocked",
+          blocked_reason: "out_of_bounds",
+          stall: { reason: "blocked_out_of_bounds", since: "2025-12-31T21:00:00Z", next_action: "decide whether to take it", paths: [] },
+        },
+        {
+          identifier: "T-43",
+          status: "blocked",
+          blocked_reason: "unknown",
+          stall: { reason: "blocked_unknown", since: "2025-12-31T21:00:00Z", next_action: "inspect the card", paths: [] },
+        },
+        {
+          identifier: "T-45",
+          status: "blocked",
+          blocked_reason: "decision",
+          stall: { reason: "blocked_decision", since: "2025-12-31T21:00:00Z", next_action: "record the decision", paths: [] },
+        },
+      ],
+      todo: [
+        {
+          identifier: "T-44",
+          status: "todo",
+          stall: { reason: "unknown_stall", since: "2025-12-31T21:00:00Z", next_action: "dispatch the card", paths: [] },
+        },
+      ],
+    };
+    // T-45's hold question was answered but the card was never released: the
+    // blocked row is skipped and the stall row is the remaining signal.
+    const comments = {
+      "T-45": [
+        { kind: "note", author_kind: "human", body: "Keep the baseline.", created_at: "2025-12-31T21:30:00Z" },
+        { kind: "question", author_kind: "claude", body: "Decide: ...", created_at: "2025-12-31T21:00:00Z" },
+      ],
+    };
+    const { script } = sentinelCli(dir, { tasks, comments });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    for (const ref of ["T-41", "T-42", "T-43", "T-44", "T-45"]) {
+      const rows = result.questions.filter((entry) => entry.ref === ref);
+      assert.equal(rows.length, 1, `${ref} has exactly one row`);
+      assert.equal(rows[0].kind, "stall", `${ref} is a stall notice`);
+    }
+    assert.equal(result.questions.find((entry) => entry.ref === "T-43").stall.reason, "blocked_unknown");
+  });
+
+  it("leaves the loop's own and another card's stall reasons out of the queue", async () => {
+    const dir = tempDir();
+    const tasks = {
+      awaiting: [],
+      in_progress: [],
+      todo: [],
+      in_review: [
+        {
+          identifier: "R-1",
+          status: "in_review",
+          kind: "review",
+          stall: { reason: "review_unapplied", since: "2025-12-31T21:00:00Z", next_action: "check the loop log", paths: [] },
+        },
+        {
+          identifier: "T-46",
+          status: "in_review",
+          stall: { reason: "landing_hold", since: "2025-12-31T21:00:00Z", next_action: "clean the checkout", paths: [] },
+        },
+      ],
+      blocked: [
+        {
+          identifier: "T-47",
+          status: "blocked",
+          blocked_reason: "dependency",
+          stall: { reason: "blocked_dependency", since: "2025-12-31T21:00:00Z", next_action: "clear the blocker", paths: [] },
+        },
+        {
+          identifier: "T-48",
+          status: "blocked",
+          blocked_reason: "defect",
+          stall: { reason: "blocked_defect", since: "2025-12-31T21:00:00Z", next_action: "land the fix", paths: [] },
+        },
+        {
+          identifier: "T-49",
+          status: "blocked",
+          blocked_reason: "resource",
+          stall: { reason: "blocked_resource", since: "2025-12-31T21:00:00Z", next_action: "free the resource", paths: [] },
+        },
+      ],
+    };
+    const { script } = sentinelCli(dir, { tasks, comments: {} });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    assert.deepEqual(result.questions, [], "none of these puts the next act on the human's desk");
+  });
+
+  it("does not repeat a card the console already lists with a richer row", async () => {
+    const dir = tempDir();
+    const tasks = {
+      awaiting: [
+        {
+          identifier: "T-50",
+          title: "Already waiting",
+          status: "awaiting",
+          stall: { reason: "awaiting_question", since: "2025-12-31T22:00:00Z", next_action: "answer it", paths: [] },
+        },
+        {
+          identifier: "T-51",
+          title: "Waiting with a stale stall",
+          status: "awaiting",
+          stall: { reason: "unknown_stall", since: "2025-12-31T22:00:00Z", next_action: "inspect", paths: [] },
+        },
+      ],
+      in_progress: [],
+      blocked: [
+        {
+          identifier: "T-52",
+          title: "Held for a decision",
+          status: "blocked",
+          blocked_reason: "decision",
+          stall: { reason: "blocked_decision", since: "2025-12-31T22:00:00Z", next_action: "record the decision", paths: [] },
+        },
+      ],
+      in_review: [],
+      todo: [
+        {
+          id: "e-9",
+          identifier: "E-9",
+          title: "Stopped evolution",
+          status: "todo",
+          kind: "evolution",
+          delivery_round: 5,
+          evolution: { slice_rounds: 4, max_rounds: 12 },
+          meta: { checkpoint: JSON.stringify({ round: 5, decision: "stop" }) },
+          stall: { reason: "unknown_stall", since: "2025-12-31T22:00:00Z", next_action: "inspect", paths: [] },
+        },
+      ],
+    };
+    const comments = {
+      "T-50": [
+        { kind: "question", author_kind: "claude", body: "Which option?", created_at: "2025-12-31T22:00:00Z" },
+      ],
+      "T-51": [
+        { kind: "question", author_kind: "claude", body: "Which option?", created_at: "2025-12-31T22:00:00Z" },
+      ],
+      "T-52": [
+        { kind: "question", author_kind: "claude", body: "Decide: ...", created_at: "2025-12-31T22:00:00Z" },
+      ],
+    };
+    const { script } = sentinelCli(dir, { tasks, comments });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    for (const ref of ["T-50", "T-51"]) {
+      const rows = result.questions.filter((entry) => entry.ref === ref);
+      assert.equal(rows.length, 1, `${ref} keeps its one awaiting row`);
+      assert.equal(rows[0].kind, "awaiting");
+    }
+    const decisionRows = result.questions.filter((entry) => entry.ref === "T-52");
+    assert.equal(decisionRows.length, 1, "T-52 keeps its blocked-decision row");
+    assert.equal(decisionRows[0].kind, "blocked-decision");
+    const evolutionRows = result.questions.filter((entry) => entry.ref === "E-9");
+    assert.equal(evolutionRows.length, 1, "the stopped evolution keeps its evolution row");
+    assert.equal(evolutionRows[0].kind, "evolution-stopped");
+    assert.equal(
+      result.questions.some((entry) => entry.kind === "stall"),
+      false,
+      "no card is listed twice",
+    );
+  });
 });

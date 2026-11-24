@@ -30,6 +30,9 @@ taskctl comment list <ref> --limit 20 --json
 `taskctl console --json` already applies these predicates; use `comment list` to read the body and
 to confirm an answer that arrived in the board UI.
 
+A `kind: "stall"` console row is not a question — it has no comment to answer. See
+[`watch.md`](watch.md) and the console's `stall` field in [`console.md`](console.md).
+
 ## Read the whole round first
 
 A worker or the director may ask Q1..Qn in one string. Settle the whole frontier, not the first
