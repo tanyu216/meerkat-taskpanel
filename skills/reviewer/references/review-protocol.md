@@ -1,6 +1,6 @@
 # Reviewer protocol — the nine mandatory steps
 
-`SKILL.md` carries the stance, router and the one verdict rule; this file is what you do. Read it
+`SKILL.md` carries the stance, router and one verdict rule; this file is what you do. Read it
 in full before Step 0. Board operations are the `meerkat` board skill's contract. Every step is
 a floor: record each extra check and skip; an extra finding blocks `APPROVE`. An unlisted type
 is not exempt.
@@ -30,12 +30,12 @@ tree is not the delivery.
 
 **Purpose.** Judge the sources, not the report's summary.
 **Do.** Read the description, comments, the frozen acceptance (the original's list plus this
-card's generic items), the brief (`.meerkat/<original>/card.md`), `plan.md`, report and evidence,
+card's generic items), the brief (`.meerkat/<original>/card.md`), `plan.md`, report, evidence,
 prior findings, and the `## Handoff` block — in the original's description when a design stage
 adopted it, in this round's report when `meta.stage_handoff=required`. A rework/fix child
 (`meta.rework_of`) inherits its parent epic's handoff. Read the project's standards:
 `CLAUDE.md`/`AGENTS.md`, `docs/tech-spec.md`, `docs/architecture.md`, `CONTRIBUTING.md`, ADRs,
-glossary, `design/contracts/`, `docs/agents/` incl. `review-scenarios/`.
+glossary, `design/contracts/`, `docs/agents/` incl. `review-scenarios/`, `docs/ops/`.
 **Watch for.** The report as the only source; a missing block, field or design input (a
 `REJECT`); a narrowed source set.
 
@@ -55,7 +55,7 @@ copied from the report that narrows the acceptance — a `REJECT`.
 **Do.** With a commit, read only the target card's worktree/branch (the handoff's `targetDir`):
 the round's `commit` via `git -C <targetDir> show <sha>:<path>` and `git diff <sha>^ <sha>`;
 record the sha. Without one,
-read the artifact where delivered, re-run the recorded `command`, read the operation record, and
+read the artifact where delivered, re-run the recorded `command`, read the operation record,
 record the locator. Reviewers run in parallel: the primary checkout, other worktrees and the
 shared tree stay read-only. Run the affected tests in the target worktree; a check needing a clean tree or missing
 environment records `n/a — gate unobservable in lane`; in shared mode keep the target branch
@@ -68,12 +68,14 @@ past the sha — state it.
 
 **Purpose.** Every acceptance claim is falsifiable.
 **Do.** Every original acceptance item and review-card generic item gets `met`, `partial`,
-`not_met` or `not_applicable` (with a reason), how it was checked, and an `evidence[n]`. `met`
+`not_met` or `not_applicable` (with a reason), how checked, and an `evidence[n]`. `met`
 needs falsifiable proof: a command exiting 0 now and failing when the item breaks, or a `path`
 whose check resolves it. Evidence is `commit`/`path`/`command`/`coverage`: a `command` anchor has
 `cmd` and an integer `exit_code`, a `coverage` anchor's `lines` is 0–100, a `path` anchor carries
-its `commit`. Record at least one `command` anchor even with no gate. Explain every
-`partial`/`not_met` in leftovers and name plan deviations.
+its `commit`. Record at least one `command` anchor even with no gate. Evidence provenance: a
+screenshot's sha and environment, a benchmark's environment, command and sample, a scan's tool,
+scope and sha, coverage's scope. Explain every `partial`/`not_met` in leftovers and name plan
+deviations.
 **Watch for.** A `path`, `commit` or coverage number treated as proof; a `met` without
 `evidence[n]`; an unreproducible `met`.
 
@@ -98,9 +100,9 @@ observed red stays a `REJECT`. Check waivers against the target ASVS level in `d
 (default **L2**): a valid recorded human waiver can accept risk; an expired or invalid one is a
 `REJECT`. Walk every `references/security-checklist.md` row — a floor, not a ceiling — and add the
 surface checks the change calls for. A code, configuration or credential change carries the row
-table — every Tier 1 row, each touched Tier 2 row, Tier 3 at the target level, disposition and
-anchor each; a blank row, unwalked tier or missing table is a `REJECT`, and a delivery outside
-those surfaces records one `n/a — <reason>` per tier.
+table — every Tier 1 row, each touched Tier 2 row, Tier 3 at the target level, each dispositioned
+and anchored; a blank row, unwalked tier or missing table is a `REJECT`; outside those surfaces,
+one `n/a — <reason>` per tier.
 **Watch for.** An invented gate; a blank row; a worker self-check assumed to cover security —
 the manual rows are yours.
 
@@ -113,11 +115,11 @@ under the target's `docs/agents/review-scenarios/`, listed at the delivered resu
 dir); a delivery that adds or edits one is judged by the stricter of the base and delivered text.
 A mixed card reads every match; an unlisted type follows the generic floor plus the project's own
 standards; record the classification and why no named floor matched. Add the plan-quality
-refinement and any check the surface and risk call for.
+refinement and any surface/risk check called for.
 **Watch for.** An unlisted type treated as exempt; a PRD Must with no testable acceptance; an
 untraced Must; a test that passes with the change reverted; a stale rollup.
 
-**Plan-quality refinement — a plan in the delivery or its evidence.** Judge **logic** (goal →
+**Plan-quality refinement — a plan in the delivery or evidence.** Judge **logic** (goal →
 acceptance → step → proof), **boundaries** (callers, contracts, migrations, config, data, tests,
 docs, rollout, states) and **simplicity** (the smallest reliable option; each dependency failure
 mode and abstraction forcing function named). A gap leaving an acceptance item unprovable or a
@@ -129,10 +131,9 @@ criteria, `command:<cmd>` runs in the project directory, every criterion `met`).
 ## 9. Write the verdict, run the self-check and deliver
 
 **Purpose.** One verdict, on the review card.
-**Do.** Apply the verdict rule in `SKILL.md`; its blocking list and wire format are the one home.
-Number the must-fix items — file/line, reproduction, expected versus actual, missing case —
-blocking first. Record the locator, gate command and exit, uncovered ledger rows and findings
-re-checked. Put the verdict on the review card; run `references/self-check.md`.
-**Watch for.** A softened gate, security finding, missing item or handoff path; an open check; a
+**Do.** Apply the verdict rule in `SKILL.md`; its blocking list, must-fix shape and wire format
+are the one home. Record the locator, gate command and exit, uncovered ledger rows and findings
+rechecked. Put the verdict on the review card; run `references/self-check.md`.
+**Watch for.** A softened gate, security finding, missing item or handoff path; an open check;
 self-review.
 **Beyond.** Write the strongest reason to `REJECT`, then show why it does not hold.
