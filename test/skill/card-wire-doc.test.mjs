@@ -135,6 +135,20 @@ describe("records.md — facts that used to be wrong", () => {
     assert.ok(kinds.includes("question"), "a worker's question is a comment kind");
   });
 
+  it("says when each comment kind is written, not only that it exists", () => {
+    // The enum alone leaves an agent guessing which kind to pass. The table gives
+    // every kind its use; the decision/resume split is the part a wrong kind breaks.
+    const start = RECORDS.indexOf("## Comments");
+    const end = RECORDS.indexOf("\n## ", start);
+    const section = RECORDS.slice(start, end === -1 ? RECORDS.length : end);
+    const rows = [...section.matchAll(/^\|\s*`([a-z_]+)`\s*\|/gm)].map((match) => match[1]);
+    assert.deepEqual(rows.sort(), [...COMMENT_KINDS].sort(), "one use row per kind");
+    assert.match(section, /human-authored/i, "the decision trail reads a human author");
+    assert.match(section, /`confirm_request`[^\n]*request, not a decision/i);
+    assert.match(section, /`discuss`[^\n]*board UI/i);
+    assert.match(section, /resume gate|the record, never the resume/i);
+  });
+
   it("lists the eight blocked reasons, and a write of any other value is refused", () => {
     const start = BLOCKED.indexOf("## blocked_reason");
     const end = BLOCKED.indexOf("\n## ", start);
