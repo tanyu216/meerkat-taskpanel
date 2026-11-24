@@ -178,6 +178,10 @@ export const EXTRA = {
     "drawer.tab.acceptance": "Acceptance",
     "drawer.tab.leftovers": "Leftovers",
     "drawer.tab.sessions": "Sessions",
+    // TP-0407 — the property grid's created row. Implementation-only: the
+    // prototype's grid carries no creation stamp, so its catalogue is silent
+    // and this seat must not shadow a catalogue key.
+    "prop.created": "Created",
     // TP-0075 — the head's kind badge and the Relations area's new groups. The
     // badge is a word, not a colour; `epic` keeps its English spelling in the
     // Chinese mirror (GLOSSARY.md: 中文镜像沿用英文). ADR 0014 adds the third
@@ -418,6 +422,8 @@ export const EXTRA = {
     "drawer.tab.acceptance": "验收",
     "drawer.tab.leftovers": "遗留",
     "drawer.tab.sessions": "会话",
+    // TP-0407 —— 属性网格的创建时间行；原型没有这个字段，所以只落在本表。
+    "prop.created": "创建时间",
     // 同上：头部卡类型徽章与 Relations 的四个分组；epic 中文沿用英文。
     // ADR 0014 —— review 成为第三 kind，徽章读「审核」（GLOSSARY.md：审核卡）。
     "kind.task": "任务",
