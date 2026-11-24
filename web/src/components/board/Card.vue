@@ -10,7 +10,8 @@
  *
  * A human card keeps the agent badge element but hides it and gives it no
  * platform (matching the prototype); an agent card shows the badge with the
- * platform and the role handle.
+ * platform its own assignment snapshot names — or the generic `agent` marker
+ * when it recorded none — and the role handle.
  */
 import { computed } from "vue";
 
@@ -23,11 +24,9 @@ import { t, unit } from "../../i18n/index.js";
 import {
   allowedTargets,
   board,
-  isAgentKind,
+  cardBadgeOf,
   isAwaiting,
   kindLabel,
-  platformOf,
-  platformOfKind,
   priorityOf,
   projectNameOf,
   stageOf,
@@ -140,11 +139,19 @@ const assigneeName = computed(() => props.task.assignee?.display_name ?? "");
 // `data-assignee-kind` is a closed design domain (`agent | human`), so it is
 // derived from the kind rather than carrying it: since 0023 a kind is a platform.
 const assigneeKind = computed(() => kindLabel(props.task.assignee?.kind));
-const isAgent = computed(() => isAgentKind(props.task.assignee?.kind));
-// The badge prefers the **card's own** reference — that is the act's platform —
-// and falls back to the registry's aggregate for a card whose reference recorded
-// none (every card written before 0023, and any the backfill could not place).
-const platform = computed(() => platformOfKind(props.task.assignee?.kind) ?? platformOf(assigneeName.value));
+/**
+ * TP-0440 — the badge reads the card's **own** assignee snapshot and nothing
+ * else. A platform kind states its platform; a kind that names none (the
+ * generic `agent`, the 96% case on the live board) states the generic marker,
+ * so an agent card's badge is never empty. It does **not** fall back to the
+ * assignee's name or the roster: an assignee moves between platforms, and the
+ * snapshot is what this card recorded at assignment time.
+ */
+const badge = computed(() => cardBadgeOf(props.task.assignee?.kind));
+const isAgent = computed(() => badge.value !== null);
+const badgeText = computed(() =>
+  badge.value === null ? "" : badge.value.platform ?? t("card.agentUnrecorded"),
+);
 const labels = computed(() => props.task.labels ?? []);
 const labelsCsv = computed(() => labels.value.join(","));
 const monogram = computed(() => (assigneeName.value ? assigneeName.value.trim().charAt(0).toUpperCase() : "?"));
@@ -360,7 +367,7 @@ function onMenu(event) {
       <span class="avatar" :hidden="isAgent">
         <span class="inline-flex items-center justify-center size-5 rounded-[999px] bg-(--brand-active) text-(--brand-text-2) text-[11px] font-medium" data-card-assignee :title="assigneeName">{{ monogram }}</span>
       </span>
-      <span class="badge badge-xs normal-case" data-card-agent-badge :data-agent-platform="isAgent ? platform : undefined" :hidden="!isAgent">{{ isAgent ? platform : "" }}</span>
+      <span class="badge badge-xs normal-case" data-card-agent-badge :data-agent-platform="badge?.platform ?? undefined" :hidden="badge === null">{{ badgeText }}</span>
       <span v-if="isAgent" class="td-mono text-[11px] text-(--brand-text-3)" data-card-agent-role>{{ assigneeName }}</span>
 
       <div class="inline-flex items-center gap-2 ms-auto">

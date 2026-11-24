@@ -16,6 +16,7 @@ import { describe, it } from "node:test";
 import {
   DESIGN_PLATFORMS,
   authorLabel,
+  cardBadgeOf,
   isAgentKind,
   isSystemKind,
   kindLabel,
@@ -39,6 +40,35 @@ describe("platformOfKind", () => {
       assert.equal(isAgentKind(platform), true);
     }
     for (const kind of ["agent", "human", "unknown", "", null, undefined]) assert.equal(platformOfKind(kind), null);
+  });
+});
+
+describe("cardBadgeOf — a card badge reads the card's own snapshot", () => {
+  it("states the platform the snapshot names", () => {
+    for (const platform of NINE) {
+      assert.deepEqual(cardBadgeOf(platform), { platform });
+    }
+  });
+
+  it("falls back to the generic marker when the snapshot names no platform", () => {
+    // `agent` is the 96% case on the live board: the assignment recorded the
+    // category, not the platform. Any other kind the design has no face for
+    // reads the same — the badge never guesses a platform.
+    for (const kind of ["agent", "unknown", "worker", "  agent  "]) {
+      assert.deepEqual(cardBadgeOf(kind), { platform: null });
+    }
+  });
+
+  it("hides the badge for a person", () => {
+    for (const kind of ["human", "", " ", null, undefined]) assert.equal(cardBadgeOf(kind), null);
+  });
+
+  it("takes only the kind: there is no name argument to infer a platform from", () => {
+    // The signature is the guarantee. An assignee who moves between platforms
+    // must not repaint cards assigned earlier, and the roster's identity
+    // projection (`platformForActor`, below) is a different question.
+    assert.equal(cardBadgeOf.length, 1);
+    assert.deepEqual(cardBadgeOf("agent"), { platform: null });
   });
 });
 
