@@ -22,6 +22,7 @@ import {
 } from "../foundation/constants.mjs";
 import { CARD_BRIEF_FILE, cardDirRel } from "../foundation/card-brief.mjs";
 import { writeCardFileAtomic } from "../foundation/card-write.mjs";
+import { ensureRuntimeExcluded, runtimeProjectDir } from "../foundation/runtime-dir.mjs";
 import { DomainError } from "../foundation/errors.mjs";
 
 /**
@@ -62,18 +63,40 @@ export function watchPath(dir, identifier) {
  * with the loop's exporter. This wrapper keeps the CLI's error contract: an
  * empty render is a `DomainError`, not a silent no-op.
  *
+ * The write is also where an **untracked** `.meerkat/` gets its clone-local
+ * exclude (TP-0392): the brief path is the one place the writer knows which
+ * project it is writing into. The exclude is housekeeping and stays
+ * best-effort — the card write is the contract — so the result rides beside the
+ * write outcome and no failure is thrown. A custom `--out` path is not the
+ * brief and never touches a repository's exclude.
+ *
  * @param {string} file
  * @param {string} markdown
- * @returns {{path: string, changed: boolean}}
+ * @param {{run?: Function}} [options] the git seam, injectable for tests
+ * @returns {{path: string, changed: boolean, exclude: object|null}}
  */
-export function writeCardFile(file, markdown) {
+export function writeCardFile(file, markdown, options = {}) {
   if (typeof markdown !== "string" || markdown === "") {
     throw new DomainError("CLI_IO", {
       message: `export watch: the board rendered no card for ${basename(file)}`,
       details: { path: file },
     });
   }
-  return writeCardFileAtomic({ file, content: markdown });
+  const outcome = writeCardFileAtomic({ file, content: markdown });
+  const projectDir = runtimeProjectDir(file);
+  let exclude = null;
+  if (projectDir !== null) {
+    try {
+      exclude = ensureRuntimeExcluded({
+        projectDir,
+        ...(typeof options.run === "function" ? { run: options.run } : {}),
+      });
+    } catch {
+      // A housekeeping failure never fails the card write.
+      exclude = { ok: false, added: false, reason: "threw" };
+    }
+  }
+  return { ...outcome, exclude };
 }
 
 /**
