@@ -3186,4 +3186,35 @@ describe("taskctl doctor — the stall watchdog and the runtime directory", () =
     assert.deepEqual(report.runtime_tracked, [], "no project map, no probe");
     assert.equal(report.attention_reasons.some((reason) => /stalls/.test(reason)), false);
   });
+
+  it("still reports the stall reasons the chat's reminder scope excludes", () => {
+    // The chat console keeps a human-reminder allowlist (TP-0402); the doctor is
+    // the full inspection and must keep reading every reason the watchdog wrote.
+    const dir = tempDir();
+    const tasks = [
+      {
+        identifier: "T-510",
+        status: "in_review",
+        kind: "review",
+        status_changed_at: at(90 * MIN),
+        stall: { reason: "review_unapplied", since: at(90 * MIN), next_action: "check the loop log", paths: [] },
+      },
+      {
+        identifier: "T-511",
+        status: "blocked",
+        blocked_reason: "dependency",
+        status_changed_at: at(90 * MIN),
+        stall: { reason: "blocked_dependency", since: at(90 * MIN), next_action: "clear the blocker", paths: [] },
+      },
+    ];
+    const { script } = sentinel(dir, { tasks });
+    seedState(dir, { cards: [] });
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+    assert.deepEqual(
+      report.stalls.cards.map((card) => card.reason).sort(),
+      ["blocked_dependency", "review_unapplied"],
+      "the doctor is not limited by the chat's allowlist",
+    );
+    assert.equal(report.stalls.total, 2);
+  });
 });

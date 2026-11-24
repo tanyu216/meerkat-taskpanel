@@ -45,6 +45,22 @@ The human-owned queue, already filtered to what is actually unanswered.
   carries `status: "blocked"` and `blocked_reason: "decision"`. **A comment does not resume a
   blocked card** — record the answer and then release it `blocked → todo` in the same act. The
   row disappears once the card is moved.
+- `kind: "stall"` — the watchdog's notice that a card stopped making progress and a person is the
+  next actor. It is **not a question**: there is no comment to answer. Three fields mislead a
+  reader who expects a question row — `question` is a `"<reason>: <next action>"` string,
+  `asked_at` is `stall.since`, and `blocked_reason` is `null`; read the reason from the `stall`
+  object. It covers a `todo` card nobody claimed, a clarify to answer, a decision still open, an
+  out-of-bounds request and an unknown block.
+  The console lists only the reasons whose next actor is the human — an **allowlist**:
+  `unknown_stall`, `blocked_clarify`, `blocked_decision`, `blocked_out_of_bounds`,
+  `blocked_unknown`. A new watchdog reason stays silent until someone decides it warrants waking
+  a person.
+  Out of the reminder scope: `landing_hold` (the scheduler's; the landing hold's own
+  `blocked-external` row is the operator signal and is unaffected), `review_unapplied` (the loop
+  recovers it), `awaiting_question` (the awaiting row already carries it), `blocked_dependency`
+  (the blocker card owns it), `blocked_defect` (the fix card), `blocked_external` (the external
+  block row), `blocked_resource` (environment and dispatch). `taskctl doctor` still reports every
+  one of them under `stalls`.
 - `kind: "blocked-external"` — operator work no agent and no board decision can move (a real
   host, a manual acceptance, a restart, a project checkout that must be cleaned). It has two
   origins:
@@ -101,6 +117,7 @@ only for what the human asks about or what the reasons name.
 | `waiting.in_review` | delivered cards awaiting acceptance | feed the human's waiting register |
 | `review_unapplied` | `in_review` review cards carrying a delivered report for their own round past the threshold (`round`, `age_ms`) | a verdict the loop never applied or re-dispatched — report it; do not apply it yourself |
 | `blocked_acceptance` | the board refused a close; the card still carries the marker | show the refusal and what it demands |
+| `stalls` | the watchdog's active records (`ref`, `status`, `reason`, `since`, `age_ms`, `next_action`, `paths`) | the console lists only the reasons whose next actor is the human; the doctor lists every reason. A reason the console did not announce belongs to the loop or to another card — report it, never move the card on your own |
 | `handoff_unconsumed` | an accepted producer's required handoff has no decision for its round | report; the director creates the proposed card, or the human records that none is needed |
 | `unlanded` | `done` cards whose lane branch is not in the project's branch | report; the fix is a git merge |
 | `workspaces` | stale workspace registry records | report |
@@ -161,11 +178,17 @@ Waiting on you:
 - PROJ-0042 (awaiting, E3, 3 hours) — question: …; answering it returns the card to todo.
 - PROJ-0041 (in_review, acceptance_mode=human) — current-round report covers 4/4 items; waiting for your acceptance.
 
+Stuck (needs you):
+- PROJ-0039 (todo, unknown_stall, 5 hours) — nobody claimed it; dispatch or release it.
+- PROJ-0044 (blocked, blocked_clarify, 2 hours) — an open question only you can answer.
+
 Worth a look:
 - PROJ-0038 heartbeat stopped 41 minutes ago (assignee=linus); the loop's stale recovery owns it, I did not touch it.
 - PROJ-0035 is done, but lane/PROJ-0035-fix-rail is not merged into dev.
 ```
 
-The order is the human's attention order: questions, acceptance, then health. Each line names
-the card, the state and the next act — never just a status word. The example is English for
-readability; write the report in the human's language.
+The order is the human's attention order: questions, acceptance, stalled cards, then health.
+Each line names the card, the state and the next act — never just a status word. A stalled card
+is announced once per `(reason, since)`; it does not wait its turn behind the one-card-at-a-time
+answer flow, because there is nothing to answer. The example is English for readability; write
+the report in the human's language.
