@@ -328,6 +328,9 @@ describe("commands/tasks — create and update", () => {
       });
       assert.equal(reportedExplicit.reporterKind, "codex");
 
+      const kindOnly = commands.updateTask({ id: first.id, reporterKind: "pi", actor: AGENT });
+      assert.equal(kindOnly.reporterKind, "pi", "a kind-only patch describes the reference already on the card");
+
       assert.throws(
         () =>
           commands.updateTask({
