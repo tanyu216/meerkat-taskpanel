@@ -12,10 +12,10 @@
  * BLOCKS.md's header contradicts its own body and the shipped DOM. The two claims
  * `STALE_PROSE_COUNTS` keeps — "**252** `data-i18n*` hooks" and "**198** catalogue
  * keys" — were already wrong when they were written; measured today against
- * `design/prototype/index.html` and `design/prototype/app.js`, the document carries **883**
- * `data-i18n*` attributes (566 `data-i18n` + 194 `-arg` + 98 `-aria-label` +
- * 13 `-title` + 12 `-placeholder`) and the prototype's `MESSAGES` holds **343 keys per
- * language** (en = 343, zh = 343, exact parity; the shipped extraction drops the
+ * `design/prototype/index.html` and `design/prototype/app.js`, the document carries **894**
+ * `data-i18n*` attributes (586 `data-i18n` + 195 `-arg` + 88 `-aria-label` +
+ * 18 `-title` + 7 `-placeholder`) and the prototype's `MESSAGES` holds **340 keys per
+ * language** (en = 340, zh = 340, exact parity; the shipped extraction drops the
  * prototype-only keys). Only the
  * "7 columns · 18 cards · 18 detail templates" line survives measurement. A contract
  * that quoted "252" or "198" would be wrong the day it was written, and one that

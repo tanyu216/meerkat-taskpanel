@@ -34,12 +34,20 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../..");
 const SCRIPT = resolve(ROOT, "web/scripts/dom-smoke.mjs");
 const COMBO_SCRIPT = resolve(ROOT, "web/scripts/combo-menu-geometry.mjs");
+const TELEMETRY_SCRIPT = resolve(ROOT, "web/scripts/session-telemetry-prototype.mjs");
 const HAS_DIST = existsSync(resolve(ROOT, "web/dist/index.html"));
 
-/** Run one host-side leg and translate its exit code into skip / fail / pass. */
-function runLeg(t, script, label) {
+/**
+ * Run one host-side leg and translate its exit code into skip / fail / pass.
+ *
+ * `requiresDist` is per leg because they do not read the same document: the two
+ * shipped-app legs need `web/dist`, while TP-0415's design leg opens
+ * `design/prototype/index.html` over `file://` and must still run where the app
+ * has never been built (a fresh worktree, the normal state of a design round).
+ */
+function runLeg(t, script, label, { requiresDist = true } = {}) {
   if (!existsSync(script)) return t.skip(`${script} is missing`);
-  if (!HAS_DIST) return t.skip("web/dist is not built — run `npm -w web run build`");
+  if (requiresDist && !HAS_DIST) return t.skip("web/dist is not built — run `npm -w web run build`");
 
   const result = spawnSync(process.execPath, [script], { cwd: ROOT, encoding: "utf8", timeout: 180_000 });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
@@ -59,5 +67,9 @@ describe("web/blocks.dom — the browser layer", () => {
 
   it("holds the combo popup's box and row metrics on both surfaces", (t) => {
     runLeg(t, COMBO_SCRIPT, "the combo-menu geometry leg");
+  });
+
+  it("renders B16's session telemetry strip on the prototype (TP-0415)", (t) => {
+    runLeg(t, TELEMETRY_SCRIPT, "the B16 session telemetry leg", { requiresDist: false });
   });
 });

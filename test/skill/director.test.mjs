@@ -791,6 +791,17 @@ describe("board skill: the language of a card", () => {
     assert.match(section, /question especially/i);
   });
 
+  it("keeps the fallback, the never-translated class and the frozen-text rule", () => {
+    // TP-0410 round 2: compressing this section dropped three operative rules the card
+    // freezes as not-reduced — the no-signal fallback, `field names` in the never-translated
+    // list, and "another author's or frozen text stays as it is" — and narrowed the
+    // shorthand examples. They are cheap to state and costly to lose.
+    assert.match(section, /English only with no signal/i);
+    assert.match(section, /never translated[\s\S]{0,160}field names/i);
+    assert.match(section, /another author's or frozen text stays as it is/i);
+    assert.match(section, /claim, heartbeat, round, baseline, gate, rollup, waiver/i);
+  });
+
   it("carries the plain-words rule into the rework comment the board writes", () => {
     // A REJECT's findings after the verdict line are copied into the rework comment
     // word for word, so the reviewer — not the board — chooses the words the next
