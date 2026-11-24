@@ -30,12 +30,27 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SKILL = readFileSync(join(ROOT, "skills/meerkat/SKILL.md"), "utf8");
 const CLI = readFileSync(join(ROOT, "skills/meerkat/references/cli/files.md"), "utf8");
 
-/** The text of one `##` section, up to the next `##` heading. */
+/**
+ * The text of one `##` section, up to the next `##` heading outside a fence.
+ * The fence is skipped so a template's own `## 背景` lines stay inside the section
+ * that shows them instead of ending it.
+ */
 function section(text, heading) {
   const start = text.indexOf(`## ${heading}`);
   assert.notEqual(start, -1, `the skill has no "## ${heading}" section`);
-  const next = text.indexOf("\n## ", start + 1);
-  return text.slice(start, next === -1 ? text.length : next);
+  const lines = text.slice(start).split("\n");
+  let fence = null;
+  for (let index = 1; index < lines.length; index += 1) {
+    const marker = /^\s*(```|~~~)/.exec(lines[index]);
+    if (marker !== null) {
+      fence = fence === null ? marker[1] : fence === marker[1] ? null : fence;
+      continue;
+    }
+    if (fence === null && lines[index].startsWith("## ")) {
+      return lines.slice(0, index).join("\n");
+    }
+  }
+  return text.slice(start);
 }
 
 describe("board skill: creating a card", () => {
@@ -205,6 +220,37 @@ describe("board skill: creating a card", () => {
     const doc = readFileSync(join(ROOT, "docs/agents/create-card.md"), "utf8");
     for (const word of ["off", "auto", "human"]) {
       assert.match(doc, new RegExp("`" + word + "`"), `the document names ${word}`);
+    }
+  });
+
+  it("writes the description as Markdown and carries the minimal template", () => {
+    // A description is rendered Markdown in the drawer and the CLI keeps any
+    // string; without a written rule a create lands as one wall of plain text.
+    // The rule names the required shape and the template every create copies.
+    const body = section(create, "Write the description as Markdown");
+    assert.match(body, /Markdown/, "the description's format is stated");
+    assert.match(body, /`##` heading/, "at least one heading is required");
+    assert.match(body, /list|table|code block/i, "a block form accompanies the heading");
+    assert.match(body, /fenced code/i, "commands, paths and logs are fenced");
+    assert.match(body, /```md/, "the template is a fenced block, not page headings");
+    assert.match(body, /never HTML|no HTML/i, "HTML is refused by the contract");
+    assert.match(body, /plain text/i, "the plain-text wall is named");
+    for (const anchor of ["## 背景", "## 范围", "## 约束", "## 验收"]) {
+      assert.ok(body.includes(anchor), `the template carries ${anchor}`);
+    }
+  });
+
+  it("keeps the description rule an author contract, not data validation", () => {
+    // Any string is still a legal description: the CLI stores it and taskd never
+    // rejects one. The project page records the choice and says who it binds.
+    const body = section(create, "Write the description as Markdown");
+    assert.match(body, /any string/i, "the skill does not turn the rule into a validator");
+    const doc = readFileSync(join(ROOT, "docs/agents/create-card.md"), "utf8");
+    assert.match(doc, /## The description is Markdown/, "the project document records the choice");
+    assert.match(doc, /any string is still (?:a )?(?:legal|valid) description/i);
+    assert.match(doc, /author contract/i, "the rule binds the author, not the tool");
+    for (const anchor of ["## 背景", "## 范围", "## 约束", "## 验收"]) {
+      assert.ok(doc.includes(anchor), `the project template carries ${anchor}`);
     }
   });
 
