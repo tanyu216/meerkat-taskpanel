@@ -153,6 +153,17 @@ describe("cli/argv — parseArgv", () => {
     assert.equal(equals.flags.envFile, "/tmp/custom.env");
   });
 
+  it("binds a value that itself starts with -- when it is spelled --name=value", () => {
+    // The space form cannot express this: the tokenizer has no command to ask
+    // whether `--acceptance` takes a value, so the next `--` token is a flag.
+    // The `=` form is the documented way to pass such a text (TP-0397).
+    const text = "--allow-partial 可放宽坏行比例但绕不过硬 ERROR";
+    const parsed = parse([
+      "issue", "create", `--acceptance=${text}`, "--acceptance=the thing works",
+    ]);
+    assert.deepEqual(parsed.flags.acceptance, [text, "the thing works"]);
+  });
+
   it("coerces numbers and kv pairs, and collects repeatable flags", () => {
     const parsed = parseArgv(
       ["issue", "create", "--meta", "a=1", "--meta", "b=two", "--label", "x", "--label", "y", "--if-version", "7"],
