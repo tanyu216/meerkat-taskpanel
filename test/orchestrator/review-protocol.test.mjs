@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
 import { tokenize } from "../../src/cli/argv.mjs";
-import { reviewCreateArgs } from "../../src/orchestrator/board.mjs";
+import { appendAcceptanceArgs, reviewCreateArgs } from "../../src/orchestrator/board.mjs";
 import { cleanupTempDirs, dataOf, withCli } from "../cli/helpers/cli-harness.mjs";
 
 after(cleanupTempDirs);
@@ -80,6 +80,43 @@ describe("the review-card protocol", () => {
     );
   });
 
+  it("binds the free-text review fields in the --flag=value form", () => {
+    // TP-0401 — title, description, target and idem are free text too: a card's
+    // title or a target could grow a leading `--`, and the space form would
+    // read it as a new flag. Every free-text field uses the `=` form, one rule
+    // for all of them.
+    const args = reviewCreateArgs(ACTION);
+    for (const field of ["title", "description", "target", "idem"]) {
+      const flag = `--${field}`;
+      assert.equal(
+        args.includes(flag),
+        false,
+        `${flag} must not be its own token: ${JSON.stringify(args)}`,
+      );
+      assert.ok(
+        args.includes(`${flag}=${ACTION[field]}`),
+        `${flag} must be bound with =: ${JSON.stringify(args)}`,
+      );
+    }
+    const flags = tokenize(args).flags;
+    assert.deepEqual(flags.get("title"), [ACTION.title]);
+    assert.deepEqual(flags.get("description"), [ACTION.description]);
+    assert.deepEqual(flags.get("target"), [ACTION.target]);
+    assert.deepEqual(flags.get("idem"), [ACTION.idem]);
+  });
+
+  it("appends a must-fix item that starts with -- in the = form", () => {
+    // The rejection path's appendAcceptance sends `issue update --acceptance=…`;
+    // a reviewer's must-fix text is free text and may start with `--` too.
+    const args = appendAcceptanceArgs("DEMO-0001", [DASHED_ITEM, "another"]);
+    assert.deepEqual(tokenize(args).flags.get("acceptance"), [DASHED_ITEM, "another"]);
+    assert.equal(
+      args.some((arg) => arg.startsWith("--allow-partial")),
+      false,
+      `the item must not reach argv as a flag of its own: ${JSON.stringify(args)}`,
+    );
+  });
+
   it("carries no human voice anywhere in board.mjs's create argvs", () => {
     const source = readFileSync(join(ROOT, "src/orchestrator/board.mjs"), "utf8");
     assert.equal(
@@ -130,6 +167,46 @@ describe("the review-card protocol", () => {
       assert.equal(created.task.meta.flow, "B");
       assert.equal(created.task.assignee.display_name, "jobs");
       assert.deepEqual(created.task.meta.acceptance, ACTION.acceptance);
+    });
+  });
+
+  it("a rejection's --leading must-fix reaches a real card's baseline", async () => {
+    await withCli(async (ctx) => {
+      ctx.run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
+      const card = dataOf(
+        ctx.run([
+          "issue", "create", "--project", "demo", "--title", "Original",
+          "--acceptance", "the thing works", "--json",
+        ]),
+      );
+      // The rejection path moves the card back to in_progress before appending:
+      // the baseline is frozen while the card is in_review.
+      dataOf(ctx.run(["issue", "move", card.task.identifier, "in_progress", "--json"]));
+      dataOf(
+        ctx.run(["issue", "deliver", card.task.identifier, "--report-file", "-", "--json"], {
+          input: JSON.stringify({
+            conclusion: "delivered",
+            acceptance: [{ text: "the thing works", status: "met", note: "the commit — evidence[1]" }],
+            evidence: [
+              { kind: "commit", sha: "abc1234" },
+              { kind: "path", path: "x" },
+            ],
+          }),
+        }),
+      );
+      dataOf(ctx.run(["issue", "move", card.task.identifier, "in_progress", "--json"]));
+
+      // Exactly the argv the loop's appendAcceptance sends, as the loop sends it.
+      const updated = dataOf(
+        ctx.run(
+          [...appendAcceptanceArgs(card.task.identifier, [DASHED_ITEM]), "--json"],
+          { actorKind: "system" },
+        ),
+      );
+      assert.deepEqual(updated.task.acceptance, ["the thing works", DASHED_ITEM]);
+      // The baseline is the column; its bumped revision is the board's own
+      // record that the append landed rather than being silently dropped.
+      assert.equal(updated.task.acceptance_revision, 2);
     });
   });
 
