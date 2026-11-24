@@ -1,6 +1,21 @@
+![Meerkat TaskPanel logo](docs/assets/brand/logo.svg#gh-light-mode-only)
+![Meerkat TaskPanel logo](docs/assets/brand/logo-dark.svg#gh-dark-mode-only)
+
 # Meerkat TaskPanel
 
 **A task board for AI-agent teams — agents do the work, humans watch it happen.**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
+[![npm version](https://img.shields.io/npm/v/meerkat-taskpanel?style=flat-square)](https://www.npmjs.com/package/meerkat-taskpanel)
+[![latest release](https://img.shields.io/github/v/release/tanyu216/meerkat-taskpanel?sort=semver&style=flat-square)](https://github.com/tanyu216/meerkat-taskpanel/releases)
+[![Node.js 22 or newer](https://img.shields.io/badge/node-%3E%3D22-339933?logo=node.js&logoColor=white&style=flat-square)](#requirements)
+[![zero runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-0-2ea44f?style=flat-square)](#features)
+[![CI status](https://img.shields.io/github/actions/workflow/status/tanyu216/meerkat-taskpanel/check.yml?branch=dev&style=flat-square&label=CI)](https://github.com/tanyu216/meerkat-taskpanel/actions/workflows/check.yml)
+[![security scan status](https://img.shields.io/github/actions/workflow/status/tanyu216/meerkat-taskpanel/security-scan.yml?style=flat-square&label=security)](https://github.com/tanyu216/meerkat-taskpanel/actions/workflows/security-scan.yml)
+[![npm downloads](https://img.shields.io/npm/dt/meerkat-taskpanel?style=flat-square)](https://www.npmjs.com/package/meerkat-taskpanel)
+[![agent kinds: Claude Code, Codex, Pi](https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex%20%7C%20Pi-0F7A73?style=flat-square)](docs/ops/install.md)
+
+English · [简体中文](README.zh-CN.md)
 
 ## Why Meerkat TaskPanel
 
@@ -10,7 +25,7 @@ Existing trackers assume the opposite. Jira, Plane and Linear are built around a
 
 Meerkat TaskPanel flips the subject. The first-class user is the agent team. Agents create the project and its tasks, claim work, send heartbeats, report progress, and wire up dependencies and epics. The lifecycle — including the delivery gate and the independent review — runs without a human in the loop.
 
-The board UI is for watching, not driving. It shows where every task stands and how each epic rolls up; the create box files nothing itself — it submits one description to the supervisor, which hands it to the director lane to turn into cards — so an `epic` still comes from an agent promoting a card in place.
+The board UI is for watching, not driving. It shows where every task stands and how each epic rolls up; the create box files nothing itself — it submits one description to the supervisor, which hands it to the director to turn into cards — so an `epic` still comes from an agent promoting a card in place.
 
 That leaves the human with exactly the role the evidence points to: set the goal, answer what only a person can answer, and make the acceptance decision on the cards that ask for one.
 
@@ -32,44 +47,11 @@ The result: oversight that scales with the agents instead of against them, and w
 
 ## What it's for
 
-Meerkat TaskPanel is a task board built for AI-agent teams. Its subject is the collaboration between agents — splitting work, declaring dependencies, handing results along — and the acceptance of that work. For the people around them, it turns that collaboration into something visible and traceable rather than something locked inside a model's context.
+Meerkat TaskPanel is a task board whose first-class user is the agent team. Agents drive the lifecycle: claiming work, reporting progress, wiring dependencies and epics, and delivering against an acceptance baseline frozen at creation. Reports, reviews and decisions stay in an append-only trail, so work survives a session ending, a lost context, or a hand-off to another agent — or another platform: Claude Code, Codex and Pi share the same board.
 
-It is a board for teams that already run agents — Claude Code, Codex or pi — and need the work to outlive a single session. It is not a human project-management tool: nobody has to file or move a card for the work to proceed, the board UI is for watching rather than moving work, and the human's levers are the answer to a question and the acceptance of a `human`-mode card. The mechanisms that make this work are in [Highlights](#highlights).
+People are not in the execution loop. Agents file the cards, assign the work and move the status in the ordinary course, so routine work never waits on a person and human attention goes only where judgment is needed. What people keep is the business decision — the goal, the call no agent should make alone, the acceptance of a card marked `human` — and how far that authority reaches is yours to set: the project's [decision policy](#set-what-must-go-to-a-person) decides what escalates, and each card's acceptance mode decides who closes it. The mechanisms are in [Features](#features).
 
-> **Status: the engine has landed in full.** That means the core engine, the `taskctl` CLI and its local `taskd`, installers for Claude Code, Codex and Pi, and the full board backend plus the `web/` frontend.
->
-> `src/core/` holds the domain model, SQLite storage and migrations, use-cases and `openBoard()`. `src/cli/` and `src/server/` provide the real `taskctl` command surface and the local `taskd` HTTP service the CLI starts on loopback (`TASKD_NO_AUTOSTART=1` disables it). `src/server/` serves the board HTTP API and its SSE stream. `web/` is the Vue 3 board, built to `web/dist` and served by `taskd`. Agent integration is skill-only and drives the `taskctl` CLI (see [`docs/ops/install.md`](docs/ops/install.md)).
->
-> Still planned (in priority order): IM integration (channel plugins), the Epic view, and iteration management (see the [roadmap](#roadmap)). More detail: `CLAUDE.md` and [`docs/maintenance/development.md`](docs/maintenance/development.md).
-
-## Highlights
-
-The board's mechanisms, in the order the two problems above need them.
-
-### The human is not the bottleneck
-
-1. **Humans set the goal; agents supply the method.** Agents drive the whole lifecycle: project and task creation, claiming, progress reports, dependencies, epics, and the delivery gate. When an agent cannot proceed, it leaves a `question` and stops. A human comment of any kind re-queues the card for a fresh worker. The UI is for following status and epic roll-ups, not for driving the lifecycle.
-2. **No approval stream to rubber-stamp.** The board never asks a person to approve an agent's next step. A human decision lands once, on a bounded card, against a written report — not on one prompt among forty. That is the difference between reviewing a delivery and clicking through 97% of prompts: attention spent per decision, not per action, does not decay to 5% an hour into the session.
-3. **Every delivery carries its own evidence.** A card can only reach `in_review` with a report for the current delivery round. The rule is enforced in the database as well as the app layer. The one escape hatch — a waived report — must carry a reason and is recorded in the audit trail. `done` then checks the report against the card's frozen acceptance baseline: every criterion must be `met`, or explicitly `not_applicable` with a note. A baseline can be appended to but not quietly shortened, and a review `APPROVE` must cover it too.
-4. **The reviewer is a different agent — and its approval never counts as yours.** Except on a card whose acceptance mode is `off`, every delivery is reviewed by someone other than its deliverer: the self-review guard refuses a reviewer who produced the card, and self-review is never acceptance. How much human attention a card gets is a risk tier frozen at creation — `off` (no review; the deliverer closes it), `auto` (the default: an independent review card must `APPROVE`, and the loop applies the verdict), and `human` (the verdict still runs and is recorded, but only a person closes the card after that review finishes; an agent gets `ACCEPTANCE_FORBIDDEN`). Routine work never waits for a person, and a person's slot cannot be filled by an agent's approval.
-
-### The board underneath
-
-5. **Dependencies and epics are first-class edges.** `depends_on` links form a DAG, so independent work runs in parallel and dependent work waits. Parent/child links roll a subtree's progress up into its epic. An epic is accepted through that rollup: one report naming every child, refused while it is missing or stale. A fourth card kind, the `evolution`, reuses the container mechanics around a goal: frozen criteria, one synthesis review per round, and replanning that replaces a failed increment until the goal is met.
-6. **Sessions that resume.** Every agent session gets a deterministic id derived from `task + owner + segment`. Reconnecting reuses the same session instead of spending tokens to re-establish context.
-7. **An append-only audit trail.** Comments, reports and activities cannot be edited or deleted. The board is not just a view of the work; it is the record of it.
-8. **Built for long-running agent fleets.** A heartbeat sets a 10-minute freshness window on a claim. A claim goes stale for its own holder after 30 minutes; past 6 hours it has rotted, and its assignee recovers it — anyone else must take it over explicitly and audited (`--allow-steal --reason`). A crashed agent never wedges a card, and recovery never silently changes the accountable role.
-9. **Local-first, zero runtime dependencies.** A single SQLite file (Node's built-in `node:sqlite`) is the only persistence. The engine needs no other dependencies and works fully offline.
-10. **One board, many front doors — and provider-agnostic by design.** Drive it from the `taskctl` CLI or over the local `taskd` HTTP API; skill/plugin installers exist for Claude Code, Codex and pi. The board's claim and candidate criteria are a stable contract, so you can swap the board (Jira, Plane, Linear, …) without changing the agents. Access is gated by a token and an optional CIDR allow-list.
-11. **A complete work history you can read however you like.** The append-only record is a full history of what a team did in an AI-agent environment; nobody has to log it separately. The board ships no reporting or statistics feature. `taskctl issue list --json --include-archived` returns every card with its `status`, `status_changed_at`, `created_at` and `updated_at`, so a daily, weekly or monthly report — grouped by project, kind, label, assignee or time window — is a client-side consumer of that data. How you report is your call.
-
-## Architecture
-
-Meerkat TaskPanel is three thin layers, with the dependency arrow always pointing inward. `src/cli` and `src/server` are the front doors. `src/core` owns the domain model, SQLite storage and use-cases. `src/foundation` holds the DTOs and helpers they agree on.
-
-The **supervisor** (`taskctl run`) is not one of these layers: it drives the board through `taskctl` and runs the deterministic passes, while the **director** skill makes the collaboration decisions. Role skills (`jobs`, `linus`, `turing`, `reviewer`, `worker`) are discovered per platform. See [The supervisor and the director](#the-supervisor-and-the-director). To install the skills or plugin for your agent kind, start with [Agent-kind install details](#agent-kind-install-details).
-
-The system record is [docs/architecture.md](docs/architecture.md) — boundaries, data model, contract, configuration, security and the canonical directory tree. The rules a change here must satisfy are [docs/tech-spec.md](docs/tech-spec.md), and [docs/README.md](docs/README.md) indexes which document owns which area.
+Set the work up, close the windows you were watching, and go to sleep. The results are there when you wake up, and anything that needs your call is waiting in one queue — not scattered across a dozen terminals.
 
 ## Screenshots
 
@@ -78,6 +60,98 @@ Screenshots from the test environment (the running board and an agent task drawe
 ![Kanban board](docs/assets/screenshots/board.png)
 
 ![Agent task drawer](docs/assets/screenshots/drawer.png)
+
+## Features
+
+Every card goes through the same workflow, and there are only four kinds of card. The rules live in the engine, are enforced by the database, and leave a trace in the audit trail.
+
+### The workflow
+
+A card moves through seven stages: `backlog`, `todo`, `in_progress`, `in_review`, `blocked`, `done` and `canceled`. `awaiting` runs on top of them — it marks a card that is parked until a person answers.
+
+1. **Claim, then work.** An agent takes a card by moving it to `in_progress`, then keeps its heartbeat fresh. The claim stays fresh for ten minutes, goes stale for its own holder after 30 minutes, and rots after six hours — at which point the assignee recovers it, while anyone else has to take it over explicitly and on the record. Recovery never silently changes who is accountable.
+2. **Deliver with evidence.** A card can only reach `in_review` when it carries a report for the round being delivered. Acceptance then checks that report against the card's frozen baseline: every item must be `met`, or marked `not_applicable` with a note.
+3. **An independent reviewer decides.** Unless the card is `off`, its review is done by someone other than the deliverer. The self-review guard refuses a reviewer who worked on the card, and self-review never counts as acceptance.
+4. **The acceptance mode is set at creation and stays fixed.** With `off`, nobody reviews the card and its deliverer closes it. With `auto` — the default — an independent review card must `APPROVE`, and the loop applies that verdict. With `human`, the review still runs, but only a person can close the card; an agent that tries is refused with `ACCEPTANCE_FORBIDDEN`.
+5. **The trail is append-only.** Comments, reports and activities can be neither edited nor deleted. The board is not only a view of the work; it is the record of it.
+6. **Dependencies and containers.** `depends_on` links form a DAG, so independent work runs in parallel while dependent work waits. Parent/child links roll a subtree up, and an epic is accepted only through one report naming every child — a report that is missing, or out of date, is refused.
+
+### The four card kinds
+
+| Kind | What it is | Who moves it | How it closes |
+|---|---|---|---|
+| `task` | the ordinary unit of work | the role that claimed it | delivery → independent review → the card's acceptance mode |
+| `epic` | a container: children and their results roll up | each child moves itself; the epic is never claimed | one acceptance report naming every child |
+| `evolution` | a self-iterating container: a goal, a frozen criterion list, bounded rounds | the director replans each round from the previous evaluation; workers execute the increment | its round is evaluated against the frozen criteria, a checkpoint decides continue or stop, and final acceptance follows the card's mode |
+| `review` | an independent review card (`review_of_id`, `review_round`) | the role catalog's `default_reviewer` | `APPROVE` or `REJECT`; a review card cannot be reopened |
+
+Underneath it all, the board is local-first: a single SQLite file (`node:sqlite`), no external service, no runtime dependencies, and no network required.
+
+## Advanced usage
+
+### Initialize a project with `/coding-init`
+
+The architecture comes first: usually the `linus` role designs it and writes `docs/architecture.md` and `docs/tech-spec.md`; you can also write it yourself. `/coding-init` then turns it into a working project. It sets up the scaffold and a Makefile entry point, the documents, the `docs/agents/` rules described below, agent instructions, the security toolchain, the local gates (pre-commit on staged files, pre-push, tag), CI that reports through one aggregate check, and the release and deploy paths. Last, it adds the worktree rules and the guard that keeps parallel work in `.worktrees/`. The command only adds what is missing and merges into existing files rather than replacing them.
+
+### Define your card-creation rules
+
+Which kinds of work become task cards? By default, only the work a role owns: design, development, bug fixes, refactors, test design, regression, performance, and independent review.
+
+Choose the kind by what you can name today:
+
+| Kind | When to use it |
+|---|---|
+| `task` | one deliverable that a single role can land |
+| `epic` | several deliverables you can list now, with acceptance rolling up from them |
+| `evolution` | one delivery cannot prove the goal; expect several rounds |
+| `review` | never created by hand — the board creates it at delivery from `review_of` |
+
+Create an `evolution` only when all three hold: one delivery cannot verify the criteria; several `plan → execute → evaluate` rounds are expected; a failed round replaces that round's increment instead of reworking the card. If one does not hold, use `task` — or `epic` when the deliverables are listable.
+
+The acceptance mode is set at creation and never changes. It decides whether a finished card is reviewed, and who closes it:
+
+| Mode | Review? | Who closes |
+|---|---|---|
+| `auto` (default) | yes — an independent review card returns a verdict | the loop applies the verdict |
+| `human` | yes — the review still runs | a person, after the review |
+| `off` | no review | the deliverer |
+
+Record in `docs/agents/create-card.md` when a card should be `human` or `off`; a review card is always `off`, and `/coding-init`'s project-rules step creates the file. Write only what this project changes — anything unstated follows the `meerkat` skill's manual. A director escalation during the run parks a card in `awaiting` for an answer — that is an answer, not acceptance.
+
+### Define your own task orchestration
+
+An orchestration is a template for a batch of cards: who does what, in what order, and what each card must prove. Write it once, then create the whole batch in one sentence.
+
+- **Where**: `docs/agents/epic-graphs.md`, one `##` section per graph.
+- **What**: an `Epic mode` line (how the epic is accepted); a stage table listing stage, role, acceptance mode and dependencies; and a Title/Acceptance block for each stage.
+- **How to use it**: tell the agent "build the cards from the requirement graph"; the `meerkat` skill creates the epic and its children and wires the dependencies.
+- **Prerequisite**: every role in the graph must already be installed, or creating the cards is refused. A graph has at most eight stages.
+
+A minimal graph looks like this:
+
+```markdown
+## dev-verify
+Epic mode: auto
+
+| stage | role | mode | depends_on |
+|---|---|---|---|
+| dev | Linus | auto | — |
+| verify | Turing | auto | dev |
+
+### stage dev
+- Title: Implement <the change>
+- Acceptance: the change is delivered and the report names the commit.
+```
+
+The graph is never stored on the board — it is a template for creating cards. The cards it creates then enter the normal workflow.
+
+### Set what must go to a person
+
+When a worker cannot decide something, it asks the director; the director decides when it can, and parks the card in `awaiting` for a person only when it is unsure. That default needs no work from you. To move the line, add rules to `docs/agents/decision-policy.md`: which matters must be decided by a person, and which the director may decide alone. Write only what this project changes — never copy the default table. `/coding-init` creates the file; this repository's version is a working example: it adds just two rules — whether to adopt an ADR is a person's call, and an evolution's goal, criteria and safety cap are a person's, not the director's.
+
+### Define review requirements per scenario
+
+`docs/agents/review-scenarios/<type>.md` adds review checks for one kind of work, on top of what every review covers. `## Checks` lists what to verify; `## Blocks APPROVE` lists the conditions that must block approval. The reviewer reads every file in the directory at the delivered sha. Only `/coding-init`'s project-rules step writes these files, and the agent-instruction entry names each one.
 
 ## Repository layout
 
@@ -116,167 +190,103 @@ meerkat-taskpanel/
 - **Runtime zero-dependency, no network.** Everything under `src/` uses Node builtins only and works fully offline.
 - **`web/` is build-time only.** The board frontend's devDependencies (Vue 3 + Vite + Tailwind + daisyUI) are installed offline from the committed `web/.vendor/npm-cache` when the frontend is built. The shipped artefact is the static `web/dist` that `taskd` serves; nothing from that toolchain reaches the runtime.
 
-## Quick install (npm/npx)
+## Quick start
+
+### Install
 
 ```bash
-# The server, taskctl and the skill for every supported agent, in one command.
+# server, taskctl and the skill for every supported agent kind, in one command
 npx meerkat-taskpanel
 
-# Or install the package globally, then run its installer whenever needed.
-npm install -g meerkat-taskpanel
-meerkat-taskpanel install
-
-# Narrow the install:
-npx meerkat-taskpanel install --target server            # server + taskctl only
-npx meerkat-taskpanel install --target claude,server,pi  # server + those two agent kinds
-npx meerkat-taskpanel install --no-server                # agent-kind skills only
+# from a source checkout
+bash install.sh --target all
+bash install.sh --target claude,server,pi
 ```
 
-The installer materializes the runtime at `~/.meerkat-taskpanel/` — `src/`, the built `web/dist`, `bin/taskd`, `bin/taskctl`, one `.env`, a per-kind `.env.<actor-kind>` per installed kind, `.data` (the board database), and `loop/` (the supervisor's queue, session records, locks and transcripts). Add `~/.meerkat-taskpanel/bin` to `PATH`, or use the global npm install. `npx` needs the package to be published. `--prefix <home>` relocates the tree, and `--force` / `--dry-run` behave as in the source installer.
+Run it in a terminal and an interactive wizard walks you through every setting; `--yes` accepts all the defaults without asking. The installer puts the runtime at `~/.meerkat-taskpanel/`: `src/`, the built `web/dist`, `bin/taskd`, `bin/taskctl`, one `.env`, the board database under `.data`, and `loop/` for the loop's queue, session records, locks and transcripts. Add `~/.meerkat-taskpanel/bin` to your `PATH`.
 
-Run it in a terminal with **no options** and an interactive wizard asks every setting — install root, install mode (full / skills only / server only), agent kinds, your board name, link-or-copy, the claim/workflow policies and the supervisor (on by default). `-i` / `--interactive` forces the wizard; `--yes` / `--non-interactive` accepts every default without prompting, which is the form for CI or a pipe. Neither piped input nor `--dry-run` ever prompts.
-
-### From a source checkout
-
-The same installer runs from the repository, without npm:
-
-```bash
-bash install.sh                           # interactive wizard on a terminal
-bash install.sh --target all              # server + the skill for every agent kind
-bash install.sh --target claude,server,pi # server + those two agent kinds
-bash install.sh --target all --no-server  # agent-kind skills only
-bash install.sh --target server           # server + taskctl only
-```
-
-## Agent-kind install details
-
-```bash
-bash install.sh --target claude|codex|pi|server|all
-```
-
-`all` is the default: every agent kind below plus the server runtime. `--no-server` leaves the server out, and a comma list (`--target claude,server,pi`) selects exactly those targets.
-
-The dispatcher forwards to `scripts/install/<actor-kind>.sh`. Those installers put the skill into each agent's skill directory. For **Claude Code** and **Codex** they also write the rest of the agent bundle: the agent's own settings (`~/.claude/settings.json` / `~/.codex/AGENTS.md`), slash commands (Claude) or the scheduling units (Codex), and a `taskctl` shim that pins the agent identity.
-
-All bundle writes are merge-style and idempotent. A repeat install exits 0, keeps every managed file and config key at its existing value, and prints `left unchanged — use --force to overwrite`. `--force` is the only way to overwrite.
-
-The `Bundle` column is the per-agent manifest that the agent's own plugin system consumes. Registering it needs that agent's CLI, so `install.sh` only prints the command; see [`docs/ops/install.md`](docs/ops/install.md#per-agent-kind-steps) for the exact one per agent kind.
-
-| Agent | `--target` | Skill directory | Bundle |
+| Agent kind | `--target` | Skill directory | Bundle |
 |---|---|---|---|
 | Claude Code | `claude` | `~/.claude/skills/meerkat` | `.claude-plugin/plugin.json` (plugin root = the repository root) |
 | Codex | `codex` | `~/.codex/skills/meerkat` | the same root bundle, through the marketplace |
 | Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat` | the root `package.json`'s `pi` field |
 
-The repository root is the board's plugin root, so every harness reads the one `skills/` tree instead of receiving a copy.
+Every bundle write merges into what is already there and is safe to repeat: a second install exits 0, leaves each managed file and key as it was, and prints `left unchanged — use --force to overwrite`. Only `--force` overwrites anything, and `--agent-name <name>` sets the agent's identity on the board (default `Worker`). The team skills — director, chat, setup, init and every role — are installed for one primary agent kind, while all kinds share the repository's single `skills/` tree. How that kind is chosen, and every other flag, is in [`docs/ops/install.md`](docs/ops/install.md).
 
-The `meerkat-director`, `meerkat-chat`, `setup-meerkat`, `coding-init` and role skills are not distributed through the marketplace. `install.sh` puts them on the **primary kind** — the explicit `--supervisor=enable` kind when one is named, else the first `claude|codex|pi` in `--target` order (`all` → claude); an upgrade refreshes a role on the kind that already carries it. See [The supervisor and the director](#the-supervisor-and-the-director).
+Configuration is one `.env` at the install root. The process environment wins key by key, and `.env.example` lists every key the board reads. The supervisor starts by default; [the install doc](docs/ops/install.md) covers turning it off.
 
-The **`setup-meerkat`** skill is the `/setup-meerkat` command. It works four capabilities as four ordered steps: install and upgrade (`taskctl`, a local `taskd` and the agent bundle), configuration conflict repair and tuning, role placement and moves across agent platforms, and creating a new role from the shipped template. It also points the project's agent-instruction entry at the board skill. `install.sh` copies it to the primary kind's skill directory (for example `~/.codex/skills/setup-meerkat` when codex is primary). Other agent kinds can read it from the shared bundle.
+### Create a card with one prompt
 
-The **`coding-init`** skill is the `/coding-init` command. It instantiates an approved architecture package: the project scaffold and its Makefile build entry, documents, the `docs/agents/` project rules (card scope and acceptance mode, tracker files, epic graphs, reviewer scenarios, the director's decision policy), agent instructions, the worktree rules and guard, the security toolchain, the full-suite and security CI gates, and the release/deploy paths. Linus designs the architecture and hands off to it. It is command-only and, like `setup-meerkat`, is copied to the primary kind.
-
-Role skills have no roles root to own: each one is discovered from the agent kind whose `skills/` tree carries it, and that installation location is the routing. `/setup-meerkat` copies a role between kinds only on request and never deletes one the user did not name.
-
-Useful flags: `--prefix <home>` (override the target home), `--agent-name <name>` (the agent's board identity, default `Worker`; it seeds the shipped shim and every scheduling unit's `--agent`, so the loop's writes stay attributable; an existing value is kept without `--force`), `--target claude,codex,pi` (the order is the loop kind preference: the first loop kind is the supervisor's primary; it becomes `MEERKAT_TASKPANEL_AGENT_KIND_ORDER`), `--no-automation` (skip the Codex scheduling units and the taskd guard), `--link` (symlink instead of copy), `--force` (**the only** way to overwrite existing files and managed keys — without it an existing value is kept and reported as `left unchanged — use --force to overwrite`), `--dry-run` (preview every write and change nothing), `--skip-node-check` (bypass the Node >= 22 check).
-
-**Board configuration is one file.** `taskctl` and `taskd` read `.env` at the program install root (the checkout root, or the npm package root) for the board URL, the client token, the allow-list and the SLA thresholds (`TASKD_SLA_*`, validated by the board and published on `GET /api/v1/sla`). The process environment wins key by key, and a CLI flag wins over both. `--env-file <path>` or `MEERKAT_TASKPANEL_ENV_FILE` selects another file. `install.sh` seeds it with `TASKD_URL=http://localhost:9527`, and the Access panel writes to the same file. Each actor kind also has a **per-kind config** — `<program root>/.env.<actor-kind>` (for example `.env.claude`) — read by `taskctl` as a per-agent default layer (identity, the engine location) and by `taskctl run` for the loop policy. Beside it sits **one** machine-local `projects.json`: the project → directory map, shared by every agent kind and maintained only with `taskctl project map` (never on the board). It is not board configuration, and the loader refuses loop-policy keys in `.env`. Every `taskctl` command also needs an identity: `--actor-kind claude` (or `codex`, `pi`, …; `--as-human` for a person), which the installed shim supplies. **Breaking change:** the old `<dataDir>/taskd.env` is no longer read — move its keys into `.env` by hand. Details: [`docs/ops/install.md`](docs/ops/install.md) and [`docs/maintenance/development.md`](docs/maintenance/development.md).
-
-## The supervisor and the director
-
-`meerkat-taskpanel` is the board and the record. `taskctl` is the CLI that agents and the supervisor use. `taskd` is the local HTTP/SSE service the CLI auto-starts for the board UI. The **supervisor** (`taskctl run`) runs outside the agent application, keeps the board moving when no one is looking, and runs the deterministic passes itself. The **director** (`meerkat-director`) is the one LLM decision lane: it assigns unowned cards, answers worker questions, and escalates an unsure reserved matter to the human. The **chat console** (`meerkat-chat`) is the human's live view of the same board: progress, the questions waiting on them, acceptance, and the loop's health.
-
-The board makes the workflow decisions. The supervisor executes them. It talks to the board only through `taskctl` — never through the HTTP API.
-
-### What it is
-
-The supervisor has two clocks and a resident session pool:
-
-- **ping**, every 60 seconds: prune worker-registry entries whose pid is gone. No board read, no model turn, $0.
-- **tick**, every 600 seconds (installed as the `continue` unit): run three deterministic passes in-process, under one lock. No model turn.
-- **session pool**, long-lived: one worker conversation per card, a reviewer lane per directory, and a director lane per project. The pool holds sessions of several agent kinds; a role runs on the platform where its skill is installed.
-
-The decision protocol lives in [`skills/meerkat-director/`](skills/meerkat-director/SKILL.md); the role workflows are the five skills `jobs`, `linus`, `turing`, `reviewer` and `worker`. The execution body is part of the toolkit — [`src/orchestrator/`](src/orchestrator/) — and runs as `taskctl run`.
-
-### Talk to the board
-
-`meerkat-chat` is the human's console, invoked by description like any other skill. Ask it about a card's progress, what needs an answer, what is waiting for acceptance, or whether the loop is healthy; it opens `taskctl doctor --json` and `taskctl console --json` once, gives you the digest, then does the detail work.
-
-It walks the `awaiting` cards **one at a time**: it reads the card back, asks that card's whole question, shows the exact comment it is about to write, and records it as your comment once you agree. A board-UI answer counts too. It reports health and every `blocked` card with its reason, releases `backlog → todo` on request — the only forward edge, since `in_progress` belongs to a claim — and closes a delivered card only after showing the current-round report and acceptance coverage. Every board write is shown first, and every write is `--as-human`: the comment is your word, never the model's opinion.
-
-`meerkat-director` stays command-only (`disable-model-invocation: true`) and supervisor-opened: it is the decision lane for worker questions and routing rows, not a second human front end. Its manual agenda moved to `meerkat-chat`; the decision protocol stays in the director skill.
-
-### What a tick does
-
-Every tick runs three passes in this order:
-
-1. **patrol** — a notify-only SLA pass. It reports stale heartbeats, an unanswered confirmation gate, a delivery nobody reviewed, and the rest of the SLA contract ([`docs/sla.md`](docs/sla.md)). It never moves a card; an action that needs a decision becomes a director row.
-2. **workflow** — the write channel. The board computes the plan with `issue reconcile --workflow` (container rules, an independent reviewer per delivery, the verdict applied); the supervisor executes the plan's review actions. `--workflow=no` turns the channel off; the review card's assignee — the role catalog's `default_reviewer` — selects the reviewer.
-3. **poll** — scan, export the card brief, claim atomically, and enqueue the handoff. It never spawns a worker. An empty scan is $0. The first model turn for the work starts only after a successful claim.
-
-The pool runs each card in its own worker session, opened in the project directory or the card's worktree, on the kind that carries its role skill. A same-round re-dispatch **inside the claim** (a rework, a crash) **resumes that session** by id instead of starting a new worker; if the native session is gone, the supervisor replays a bounded transcript into a fresh one and marks it. A card that leaves the claim cycle — a release, a cancel, an answer to a question, a terminal move — has its turn interrupted and its session discarded, so the next claim starts fresh and re-reads the card and comments.
-
-A worker's question is answered by the director: it writes an agent `note` and moves the card back to `todo`, or escalates an unsure reserved matter (E1–E5) with `awaiting --awaiting-reason --question`. An unassigned card past 30 minutes is assigned by the director from the generated routing table. No separate project session handles either.
-
-On launchd/systemd, a subscribe daemon follows the board's local event hub (one shared SSE connection per board for every unfiltered local consumer, plus one more per project a follower watches). A dispatch-relevant event asks for an **early tick**, so discovery is event-driven. The 600-second cadence is still the fallback and the only path for time-based work: stale claims, review aging and SLA. On cron there is no long-lived pool: patrol and workflow still run, but poll claims nothing and worker dispatch is paused.
-
-The full design — the clocks, the fire-only cost gate, idempotent wakes, the concurrency cap, role discovery and platform routing, the director lane and the failure modes — is in [`docs/scheduling.md`](docs/scheduling.md).
-
-### Turn it on (and what it costs)
-
-`install.sh` installs the `meerkat-director`, `meerkat-chat`, `setup-meerkat`, `coding-init` and role skills on the **primary kind**, and writes every requested kind's launchd, systemd or cron units. An upgrade refreshes a role on the kind that already carries it. They are not distributed through the marketplace.
-
-A plain install writes the units **and loads them**: the supervisor is on by default. `none` writes the units and only prints the load command; `disable` unloads:
-
-```bash
-install.sh --supervisor=none       # write the units, print the load command, load nothing
-install.sh --supervisor=enable     # load the supervisor on the primary kind (the default)
-install.sh --supervisor=status     # platform, scan set, role → platform map, what is loaded
-install.sh --supervisor=disable    # unload the supervisor
-```
-
-One supervisor per machine is the rule: `enable` defaults to the primary kind (the first loop kind in `--target`; claude for `--target all`). Other platforms join by installing a role skill there, not by starting a second supervisor. `status` and `disable` cover every kind a pre-rule install left behind. The installer also asks once whether the supervisor may claim unassigned cards (default yes) and remembers the answer in `<program root>/.env.<actor-kind>`.
-
-The supervisor carries no version of its own and declares no board interface: it ships in the same package as the board and moves with it, so it always drives the `taskctl` installed beside it.
-
-The cost model is simple. Ping is $0. Continue is one bounded LLM turn per cadence. Inside it, poll is the deterministic cost gate: a worker or reviewer turn starts only after a successful claim. On cron there is no pool, so there is no worker dispatch.
-
-## Practice guide
-
-Installing the skill is one line. Working the board well is a set of habits. Every agent kind shares the same eight rules:
-
-1. **Claim first.** Read `issue candidates --assignee <me>`, then `issue move <ref> in_progress`.
-2. **Claim only what is yours.** Not somebody else's card, not an unreleased `backlog` card, not an `epic`, and not a card whose `depends_on` blockers are unfinished.
-3. **One card at a time.**
-4. **Keep a fresh heartbeat.** The board treats a claim as live for 10 minutes. `issue heartbeat <ref>` is the pulse; the board never sends one for you.
-5. **Deliver with a report.** This is the delivery gate.
-6. **Self-review is not acceptance.** Unless the card is `acceptance_mode: off`, an agent only reaches `in_review`. For an `auto` card the [loop](#the-supervisor-and-the-director) applies the review card assignee's verdict; for a `human` card a person closes it after the review finishes. The board refuses a write the card's mode does not allow with `ACCEPTANCE_FORBIDDEN`.
-7. **Never preempt a conflict.** Re-read once, and retry only if the card is still claimable.
-8. **Stay traceable.** Carry the session id.
-
-What differs between agent kinds is who applies these rules.
-
-### Matt Pocock's engineering skills
-
-If you use Matt Pocock's engineering skills, we recommend running `/setup-matt-pocock-skills` to integrate meerkat-taskpanel as your task-management and issue-tracking surface. That setup is per-repository and entirely yours: taskpanel ships no special integration for an external skills collection.
+Once the board skill is installed, one sentence is enough. The agent opens the card, freezes its acceptance baseline and picks the acceptance mode.
 
 ```text
-/setup-matt-pocock-skills  — integrate meerkat-taskpanel as this repository's issue tracker
+Create a card: fix the login page flaking on iOS
+Create a card: add badges to the README
+Create a card: the board's SSE stream reconnects every 30 seconds behind a reverse proxy — diagnose the cause, fix it, and add a regression test
 ```
 
-## Claude Code
+The create box on the board works the same way from the other side: it hands a single description to the supervisor, and the director turns it into cards.
 
-`install.sh --target claude --agent-name <name>` deploys the whole bundle, not just the skill. It merges `~/.claude/settings.json` (adding `env.TASKCTL_AGENT` and a `SessionStart` hook that starts the board and lists your claimable cards), installs `~/.claude/commands/{board,claim,deliver}.md`, and ships a `taskctl` shim that injects `--agent <name>`.
+### Watch the board from Claude Code, Codex or Pi
 
-Drive the board with `taskctl`, stamping each write with the actor kind and session — `--actor-kind claude --session-id <id>` — so a card's trail points back at the conversation that did the work. Claude Code has no timers of its own, so the claim in rule 1 is driven from outside: the [scheduler](#the-supervisor-and-the-director) wakes a headless `claude -p` session (`--resume <sid>` to continue one), or you trigger it by hand from the SessionStart hook or a slash command.
+`meerkat-chat` is the human's console. It reads the board once, then walks you through whatever is waiting, one card at a time. You reach it by describing what you want on any supported kind; no slash command is required.
 
-## Codex
+```text
+What is waiting on me?
+Where is TP-0123?
+Watch the board, and ping me when a card needs an answer or an acceptance
+Accept TP-0123
+```
 
-`install.sh --target codex --agent-name <name>` deploys the whole bundle. It appends a claim-first snippet to `~/.codex/AGENTS.md`, writes the scheduling units (`--no-automation` skips them), and ships the `taskctl` shim.
+Every board write is shown before it is made and recorded `--as-human`: the comment is your word, not the model's.
 
-Work the board the same way, using the running thread as the session id — `--actor-kind codex --session-id "$CODEX_THREAD_ID"` — for conversation-level attribution. Codex has no timers of its own, so rule 1 is driven by the [scheduler](#the-supervisor-and-the-director) waking a `codex exec` turn (or a Codex app automation).
+### Add your own role (assignee)
 
-The agent-facing guide — claim-first, the status model, the delivery gate and the board workflow — lives in the skill at [`skills/meerkat/SKILL.md`](skills/meerkat/SKILL.md). Per-agent-kind install and trigger details are in [`docs/ops/install.md`](docs/ops/install.md).
+`/setup-meerkat` builds a role from the shipped template. You give it an id, choose what work it takes — `worker` claims ordinary cards, `reviewer` takes only reviews — and describe the scope it owns. It writes only into an installed kind's skills tree, and `taskctl role list` then shows the new assignee.
+
+```text
+/setup-meerkat add an assignee role: data migration
+/setup-meerkat move the reviewer role to codex
+```
+
+## Scheduling across agent platforms
+
+```text
+        one supervisor per machine (launchd / systemd / cron)
+             ping 60s · tick 600s · subscribe (early tick)
+                                │
+                                ▼
+                ┌───────────────────────────────┐
+                │  BOARD (taskd · SQLite)       │
+                │  cards · claim · workflow ·   │
+                │  SLA · SSE events             │
+                └───────────────▲───────────────┘
+                                │ taskctl (local CLI only)
+                ┌───────────────┴───────────────┐
+                │  QUEUE + POOL (taskctl run)   │
+                │  worker / reviewer / director │
+                └───┬───────────┬───────────┬───┘
+                    │           │           │
+                ┌───▼────┐  ┌───▼────┐  ┌───▼────┐
+                │ Claude │  │ Codex  │  │   Pi   │
+                └───┬────┘  └───┬────┘  └───┬────┘
+                    └───────────┴───────────┘
+                                │
+                ┌───────────────▼───────────────┐
+                │  ROLE SKILLS                  │
+                │  installation location is     │
+                │  the routing                  │
+                │  jobs · linus · turing ·      │
+                │  reviewer · worker            │
+                └───────────────────────────────┘
+```
+
+- **One supervisor drives every platform.** Adding an agent kind does not mean starting another supervisor: install the role skill on that kind, and the same loop picks it up.
+- **The loop wakes on timers and on board events.** A change on the board asks it to run early; a fixed cadence is the fallback for anything time-based.
+- **Each card gets its own session.** The pool opens a worker or reviewer session in the card's directory or worktree, and one long-lived director session per project. A re-dispatch inside the same claim resumes that session instead of starting a new conversation.
+- **A role runs where its skill is installed.** The five shipped roles and any custom role are found on disk; `roles.json` is only a projection of that. One pool can hold Claude, Codex and Pi sessions at once, each doing the roles installed on it.
+
+Full design: [`docs/scheduling.md`](docs/scheduling.md); the role layer: [`docs/roles.md`](docs/roles.md).
 
 ## Development
 
@@ -297,6 +307,8 @@ npm run check
 
 **Contributing?** Start with [CONTRIBUTING.md](CONTRIBUTING.md) — it covers the container gate (`npm run verify:docker`), the pull-request flow and the conventions CI enforces. Contributions land under the MIT license.
 
+The system record is [docs/architecture.md](docs/architecture.md) — boundaries, data model, contract, configuration, security and the canonical directory tree. A change must satisfy [docs/tech-spec.md](docs/tech-spec.md), and [docs/README.md](docs/README.md) indexes which document owns which area.
+
 ## Roadmap
 
 Ordered by priority; IM integration is the next planned item.
@@ -308,15 +320,11 @@ Ordered by priority; IM integration is the next planned item.
 | **Installers** | `install.sh` + `scripts/install/<actor-kind>.sh` — the claude / codex / pi agent-kind targets plus the `server` runtime, idempotent and merge-style | *landed* |
 | **Markdown export** | `src/core/storage/md/` — `taskctl export md` writes one canonical card per task | *landed* |
 | **Board API & frontend** | `src/server/` — the full board HTTP API and its SSE stream; `web/` — the Vue 3 board built to `web/dist` | *landed* |
-| **supervisor + director** | `skills/meerkat-director/` and the five role skills — the external supervisor: a 60s ping, a 600s deterministic tick (SLA patrol → workflow → poll), the multi-kind session pool, and the director's decision lane; drives the board through `taskctl` only | *landed* |
+| **supervisor + director** | `skills/meerkat-director/` and the five role skills — the external supervisor: a 60s ping, a 600s deterministic tick (SLA patrol → workflow → poll), the multi-kind session pool, and the director's dedicated decision session; drives the board through `taskctl` only | *landed* |
 | **human console** | `skills/meerkat-chat/` — the human's live view: progress, awaiting questions, pending acceptance, board health and abnormal-card triage; records the human's own words with `--as-human` | *landed* |
 | **IM integration** | Push “needs a human” items (awaiting / agent questions / pending acceptance) to IM, record decisions and acceptances from IM, and answer progress questions. The engine gets a plugin host + `channel-kit`; each platform (Feishu, Slack, WeChat, WhatsApp, Teams, Telegram) is an independent adapter package built on a third-party SDK. See [docs/im-integration.md](docs/im-integration.md). | *(planned — priority above the items below)* |
 | **Epic view** | Visual view of epic hierarchy / progress / rollup — see an epic and how the statuses of its child cards aggregate | *(planned)* |
 | **Iteration management** | Iteration (sprint) cycle management: group tasks into iterations, with in-iteration progress and capacity | *(planned)* |
-
-> The `M0`–`M6` labels are retired from this table: `M3` (the stdio MCP server) was landed
-> and then removed outright — see
-> [the migration note](docs/maintenance/migration.md#separate-migration-the-mcp-integration-is-gone).
 
 ## License
 

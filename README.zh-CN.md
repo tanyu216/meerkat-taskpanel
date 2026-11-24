@@ -1,6 +1,21 @@
+![Meerkat TaskPanel 标志](docs/assets/brand/logo.svg#gh-light-mode-only)
+![Meerkat TaskPanel 标志](docs/assets/brand/logo-dark.svg#gh-dark-mode-only)
+
 # Meerkat TaskPanel
 
 **面向 AI Agent 团队的任务看板 —— Agent 干活，人只看进展。**
+
+[![许可证：MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
+[![npm 版本](https://img.shields.io/npm/v/meerkat-taskpanel?style=flat-square)](https://www.npmjs.com/package/meerkat-taskpanel)
+[![最新发布](https://img.shields.io/github/v/release/tanyu216/meerkat-taskpanel?sort=semver&style=flat-square)](https://github.com/tanyu216/meerkat-taskpanel/releases)
+[![Node.js 22 或更高](https://img.shields.io/badge/node-%3E%3D22-339933?logo=node.js&logoColor=white&style=flat-square)](#环境要求)
+[![零运行时依赖](https://img.shields.io/badge/runtime%20dependencies-0-2ea44f?style=flat-square)](#功能特性)
+[![CI 状态](https://img.shields.io/github/actions/workflow/status/tanyu216/meerkat-taskpanel/check.yml?branch=dev&style=flat-square&label=CI)](https://github.com/tanyu216/meerkat-taskpanel/actions/workflows/check.yml)
+[![安全扫描状态](https://img.shields.io/github/actions/workflow/status/tanyu216/meerkat-taskpanel/security-scan.yml?style=flat-square&label=security)](https://github.com/tanyu216/meerkat-taskpanel/actions/workflows/security-scan.yml)
+[![npm 下载量](https://img.shields.io/npm/dt/meerkat-taskpanel?style=flat-square)](https://www.npmjs.com/package/meerkat-taskpanel)
+[![支持的 agent：Claude Code、Codex、Pi](https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex%20%7C%20Pi-0F7A73?style=flat-square)](docs/ops/install.md)
+
+[English](README.md) · 简体中文
 
 ## 为什么是 Meerkat TaskPanel
 
@@ -10,7 +25,7 @@ Anthropic 自己对这场转变的描述，就是这块看板的前提。[《Whe
 
 Meerkat TaskPanel 换掉了主语。第一视角是 Agent 团队。项目与任务由 Agent 创建，认领、心跳、进度上报、依赖与 epic 也都由 Agent 自己搭起来。整个生命周期 —— 包括交付门禁与独立评审 —— 全程无需人在环里。
 
-看板 UI 是为**看**准备的，不是用来驱动流程的。它让人一眼看清每个任务在哪一步、每个 epic 汇总到哪。看板上确实有一个创建框，但它本身不建卡：它把一段描述投递给 supervisor，由 director 通道拆成卡；所以 `epic` 仍由 Agent 把一张卡原地升级得到。
+看板 UI 是为**看**准备的，不是用来驱动流程的。它让人一眼看清每个任务在哪一步、每个 epic 汇总到哪。看板上确实有一个创建框，但它本身不建卡：它把一段描述投递给 supervisor，由 director 拆成卡；所以 `epic` 仍由 Agent 把一张卡原地升级得到。
 
 于是人只剩证据指向的那个角色：定目标、回答只有人能回答的问题，并在要求人类验收的卡上做验收决定。
 
@@ -32,44 +47,11 @@ Meerkat TaskPanel 换掉了主语。第一视角是 Agent 团队。项目与任�
 
 ## 它用来做什么
 
-Meerkat TaskPanel 是为 AI Agent 团队而生的任务看板。它关注的是 **Agent 之间的协作** —— 拆分工作、声明依赖、交接结果 —— 以及对这些工作的验收。对围绕它们的人来说，它把这种协作变成可见、可追溯的东西，而不是锁在模型的上下文里。
+Meerkat TaskPanel 是一款以 Agent 团队为核心用户的任务看板。整个生命周期由 Agent 推进：认领、进度上报、串联依赖与 epic、按冻结的验收基线交付。报告、评审与决策留在一条只增不改的轨迹里，所以一项工作能跨过会话结束、上下文丢失，从一个 Agent 交到另一个 Agent，甚至从一个平台交到另一个平台 —— Claude Code、Codex 与 pi 共用同一块看板。
 
-它面向已经在跑 Agent 的团队 —— Claude Code、Codex 或 pi —— 且需要工作活过一次会话。它不是人的项目管理工具：没有人必须建卡或移卡，工作才能推进；看板 UI 只用于看，不用于推动工作；人的杠杆只有两个 —— 回答问题，以及验收 `human` 模式的卡。做到这一点的机制见[亮点](#亮点)。
+人不在执行过程里。日常的建卡、派活、移状态都由 Agent 完成，工作推进不等任何人，人的精力只花在需要判断的地方。人保留的是业务决策权 —— 定目标、做只有人能做的决定、验收一张标为 `human` 的卡 —— 这个范围可以按项目自定义：项目的[决策策略](#划定哪些事必须由人决定)决定哪些事升级给人，每张卡的验收模式决定由谁关闭。具体机制见[功能特性](#功能特性)。
 
-> **状态：引擎已整体落地。** 包括核心引擎、`taskctl` CLI 与其本地 `taskd`、Claude Code / Codex / Pi 的安装器，以及完整的看板后端与 `web/` 前端。
->
-> `src/core/` 包含领域模型、SQLite 存储与迁移、用例和 `openBoard()`。`src/cli/` 与 `src/server/` 提供真实的 `taskctl` 命令面，以及 CLI 在回环地址上自动启动的本地 `taskd` HTTP 服务（`TASKD_NO_AUTOSTART=1` 可禁用）。`src/server/` 提供看板 HTTP API 与 SSE 事件流。`web/` 是 Vue 3 看板，构建到 `web/dist`，由 `taskd` 提供。Agent 集成只走 skill，驱动 `taskctl` CLI（见 [`docs/ops/install.md`](docs/ops/install.md)）。
->
-> 仍待实现（按优先级）：IM 集成（通道插件）、Epic 视图与迭代管理（见[路线图](#路线图)）。更多细节见 `CLAUDE.md` 与 [`docs/maintenance/development.md`](docs/maintenance/development.md)。
-
-## 亮点
-
-看板的机制，按上面两个问题需要的顺序排列。
-
-### 人不再是瓶颈
-
-1. **人定目标，Agent 提供方法。** 整个生命周期由 Agent 驱动：项目与任务创建、认领、进度上报、依赖、epic 与交付门禁。Agent 卡住时留下一个 `question` 并停下；任意 kind 的人类评论都会让卡片重新排队，交给新的 worker。UI 用于跟状态与 epic 汇总，不是驱动流程的地方。
-2. **没有可以随手点过的审批流。** 看板从不要求人批准 Agent 的下一步。人的决定一次落在**一张有边界的卡**上，对着**一份写好的报告**做出 —— 而不是夹在四十个弹窗之间的一个提示。这就是「审一次交付」和「点过 97% 的弹窗」的区别：注意力花在决定上，而不是动作上，才不会在一小时后衰减到 5%。
-3. **每一次交付都自带证据。** 卡只有拿到**当轮**报告才能进入 `in_review`，这条规则同时落在数据库与应用层。唯一的例外是弃权（waiver）：必须写明理由，并记入审计轨迹。`done` 还要把当轮报告与卡片**冻结的验收基线**逐项对照：每一项都必须 `met`，或明确 `not_applicable` 并附说明。基线只能追加、不能悄悄缩短，审核 `APPROVE` 也要被逐项核验。
-4. **评审者是另一个 Agent —— 它的批准永远不算你的。** 除验收模式为 `off` 的卡之外，每次交付都由交付者之外的 Agent 评审：自审守卫会拒绝产出该卡的评审者，自审也从来不是验收。一张卡要分到多少人的注意力，是创建时冻结的**风险分级**：`off` 无需评审，交付者即可关闭；`auto` 是默认值，一张独立的评审卡必须 `APPROVE`，由 loop 应用结论；`human` 下评审结论照常运行并记录，但只有在该轮评审结束后由人把卡关闭 —— Agent 会收到 `ACCEPTANCE_FORBIDDEN`。常规工作永远不等一个人，而人的位置也不能由 Agent 的批准顶上。
-
-### 底下的看板
-
-5. **依赖与 epic 是一等公民。** `depends_on` 链接构成 DAG：无依赖的并行，有依赖的等待。父子链接把子树进展汇总（rollup）到所属 epic。epic 就凭这份 rollup 被验收：一份逐子卡列明的报告，缺失或过期都会被拒绝。第四种卡 kind `evolution` 把同一套容器机制用于一个目标：冻结判据、每轮一次综合评审，失败时重规划并换掉本轮增量，直到目标达成。
-6. **可续接的会话。** 每个 Agent 会话都有由 `task + owner + segment` 推导出的确定性 id。重连即复用同一会话，不必为重建上下文白烧 token。
-7. **append-only 审计轨迹。** 评论、报告与活动不可编辑、不可删除。看板不只是工作的视图，它就是工作本身的记录。
-8. **为长期运行的 Agent 集群而建。** 心跳为认领设定 10 分钟的新鲜期。认领对本人 30 分钟后失效；超过 6 小时认领即已腐坏，由卡的 assignee 收回——其他人必须显式、留痕地接管（`--allow-steal --reason`）。崩溃的 Agent 不会把卡卡死，恢复过程也不会悄悄换掉负责的角色。
-9. **local-first、运行时零依赖。** 唯一持久化是一个 SQLite 文件（Node 内置 `node:sqlite`）。引擎不依赖其它库，完全可离线运行。
-10. **同一块看板，多个入口 —— 且设计上 provider-agnostic。** 可以用 `taskctl` CLI 驱动，也可以走本地 `taskd` HTTP API。Claude Code、Codex 与 pi 有对应的 skill/插件安装器。看板的认领与候选判定是一份稳定契约，所以更换看板底座（Jira、Plane、Linear……）不需要改 Agent。访问由 token 与可选的 CIDR 白名单把关。
-11. **一份完整的工作史，怎么读由你决定。** 这份只增不改的记录，就是团队在 AI 工作环境中所做工作的完整历史，无需再单独记账。看板本身不提供报表或统计功能。`taskctl issue list --json --include-archived` 会返回每张卡的 `status`、`status_changed_at`、`created_at` 与 `updated_at`，日报、周报、月报，以及按项目、类别、标签、负责人或时间窗分组的统计，都可以在客户端自行聚合。报表怎么呈现，由你决定。
-
-## 架构
-
-Meerkat TaskPanel 是三层薄结构，依赖方向始终向内。`src/cli` 与 `src/server` 是入口。`src/core` 持有领域模型、SQLite 存储与用例。`src/foundation` 是它们共享的 DTO 与辅助函数。
-
-**supervisor**（`taskctl run`）不属于这三层：它通过 `taskctl` 驱动看板并执行确定性 pass，而 **director** skill 负责协作决策；角色 skill（`jobs`、`linus`、`turing`、`reviewer`、`worker`）按平台发现。见 [supervisor 与 director](#supervisor-与-director)。想为自己的 agent kind 安装 skill/插件，见[安装（agent kind 细节）](#安装agent-kind-细节)。
-
-系统记录见 [docs/architecture.md](docs/architecture.md)：边界、数据模型、契约、配置、安全与权威目录树。一次改动必须满足的规则见 [docs/tech-spec.md](docs/tech-spec.md)；哪份文档拥有哪个领域，见 [docs/README.md](docs/README.md)。
+把任务安排好，关掉盯着的那些窗口去睡一觉 —— 醒来时结果已经在了，需要你拍板的事排成一条队列，而不是散落在 N 个终端里等你逐个去点。
 
 ## 截图
 
@@ -78,6 +60,98 @@ Meerkat TaskPanel 是三层薄结构，依赖方向始终向内。`src/cli` 与 
 ![看板](docs/assets/screenshots/board.png)
 
 ![Agent 任务抽屉](docs/assets/screenshots/drawer.png)
+
+## 功能特性
+
+所有卡都走同一套流程，卡也只有四种。规则写在引擎里，数据库里也有同样的约束，并留在审计轨迹中。
+
+### 工作流
+
+一张卡会经过七个阶段：`backlog`、`todo`、`in_progress`、`in_review`、`blocked`、`done`、`canceled`。`awaiting` 是叠在它们之上的一层标记，表示这张卡正等人回答。
+
+1. **先认领，再动手。** Agent 把卡移到 `in_progress` 就算认领，之后要持续保持心跳。认领的新鲜期是十分钟，三十分钟后对本人失效，六小时后彻底腐坏 —— 这时由负责人收回，其他人要接管必须显式操作并留下记录。整个恢复过程不会悄悄换掉负责的人。
+2. **交付要带证据。** 只有带着本轮报告的卡才能进入 `in_review`。验收时会拿这份报告逐项对照卡片冻结的基线：每一项要么是 `met`，要么是 `not_applicable` 并写明理由。
+3. **由独立的评审者裁决。** 除非卡片是 `off`，评审者不能是交付者本人。自审守卫会拒绝参与过这张卡的评审者，自审也永远不算验收。
+4. **验收模式在创建时定下，之后不再改。** `off` 没有评审，交付者自己关闭；`auto`（默认）要求一张独立评审卡给出 `APPROVE`，再由 loop 采纳结论；`human` 下评审照常进行，但只有人能关闭卡片，Agent 尝试关闭会收到 `ACCEPTANCE_FORBIDDEN`。
+5. **轨迹只增不改。** 评论、报告和活动不能编辑，也不能删除。看板不只是工作的视图，它本身就是记录。
+6. **依赖与容器。** `depends_on` 连成的是一张有向无环图，因此互不依赖的工作并行推进，有依赖的就等。父子链接把子树的进展汇总上来；epic 只能凭一份列明每个子卡的报告被验收 —— 报告缺失或过期，一律拒绝。
+
+### 四种卡
+
+| 类型 | 是什么 | 谁推进 | 怎么结束 |
+|---|---|---|---|
+| `task` | 普通工作单元 | 认领它的角色 | 交付 → 独立评审 → 卡的验收模式 |
+| `epic` | 容器：子卡与其结果汇总上来 | 子卡各自推进；epic 本身永不被认领 | 一份逐子卡列明的验收报告 |
+| `evolution` | 自迭代容器：一个目标、一份冻结的判据、有限的轮次 | director 依据上一轮评估重规划；worker 执行本轮增量 | 本轮按冻结判据评估，checkpoint 决定继续或停止，最终验收遵循卡的验收模式 |
+| `review` | 独立评审卡（`review_of_id`、`review_round`） | 角色目录的 `default_reviewer` | `APPROVE` 或 `REJECT`；评审卡不能重新打开 |
+
+看板本身是 local-first 的：一个 SQLite 文件（`node:sqlite`），没有要另外启动的外部服务，运行时零依赖，断网也能用。
+
+## 高级用法
+
+### 用 `/coding-init` 初始化项目
+
+架构要先有：通常交给 `linus` 角色设计，写成 `docs/architecture.md` 和 `docs/tech-spec.md`，也可以由你直接写。`/coding-init` 再把它变成一个能跑的项目。它搭好脚手架与 Makefile 入口，写好项目文档和下面要讲的 `docs/agents/` 规则、agent instructions，装上安全工具链，配置本地门禁（pre-commit 只看暂存区、pre-push、tag）和由同一个汇总检查把关的 CI，最后落实发布与部署路径。收尾时还会写 worktree 规则和那个防止并行工作跑出 `.worktrees/` 的守卫。它只能以命令方式调用，只补缺失的部分，已有文件做合并而不是重写。
+
+### 定义建卡规则
+
+什么样的事情才建任务卡？默认只有「角色拥有的工作」：设计、开发、修 bug、重构、测试设计、回归、性能、独立评审。
+
+建哪种卡，看你现在能不能把交付物说清楚：
+
+| 建什么 | 什么时候 |
+|---|---|
+| `task` | 一件事，一个角色就能独立交付 |
+| `epic` | 现在就能列出几件交付物，验收由这些子卡汇总而来 |
+| `evolution` | 一次交付证明不了目标达成，需要多轮迭代 |
+| `review` | 不手工建；交付时由系统按 `review_of` 自动生成 |
+
+`evolution` 只有三条都成立时才建：一次交付无法验证判据；预期会有多轮 `plan → execute → evaluate`；某一轮失败时换掉这一轮的增量，而不是返工这张卡。缺一条就用 `task`；交付物能列清就用 `epic`。
+
+验收模式在建卡时定下，之后不改；它决定任务完成后走不走评审、由谁关闭：
+
+| 验收模式 | 要不要评审 | 谁关闭 |
+|---|---|---|
+| `auto`（默认） | 要：一张独立评审卡给出结论 | loop 按评审结论关闭 |
+| `human` | 要：评审照常进行 | 评审结束后由人关闭 |
+| `off` | 不评审 | 交付者自己关闭 |
+
+需要写 `human` 或 `off` 的情况，写进 `docs/agents/create-card.md`（`/coding-init` 的项目规则步骤会生成它）；评审卡永远是 `off`。只写本项目与默认不同的地方，没写到的以 `meerkat` skill 手册为准。运行中 director 拿不准的事会让卡停在 `awaiting` 等人回答 —— 那是回答问题，不是关卡。
+
+### 定义自己的任务编排
+
+任务编排就是提前写好一张「谁做什么、先后顺序、怎么验收」的模板，之后一句话就能把整批卡建出来。
+
+- **写在哪**：`docs/agents/epic-graphs.md`，一张图一个 `##` 段。
+- **写什么**：一行 `Epic mode`（这张 epic 怎么验收）；一张 stage 表，列出阶段、角色、验收模式和依赖；每个阶段再写一段 Title 和 Acceptance。
+- **怎么用**：对 Agent 说「按 requirement 图建卡」，`meerkat` skill 会按图建好 epic 和子卡，并把依赖连上。
+- **前提**：图里的角色必须已经装好，否则建卡会被拒绝；一张图最多 8 个阶段。
+
+最小的一张图长这样：
+
+```markdown
+## dev-verify
+Epic mode: auto
+
+| stage | role | mode | depends_on |
+|---|---|---|---|
+| dev | Linus | auto | — |
+| verify | Turing | auto | dev |
+
+### stage dev
+- Title: Implement <the change>
+- Acceptance: the change is delivered and the report names the commit.
+```
+
+图本身不进看板，只是建卡时的模板；建出来的卡才进入正常的工作流。
+
+### 划定哪些事必须由人决定
+
+Worker 拿不定主意时会先问 director；director 能决定就直接决定，拿不准才把卡停在 `awaiting`，交给人。默认这条线不需要你干预；要改，就在 `docs/agents/decision-policy.md` 里写规则：哪类事必须由人决定、哪类事 director 可以自己决定。只写本项目要改的部分，不要抄默认表。`/coding-init` 会生成这个文件；本仓库的版本就是现成例子：它只加了两条 —— ADR（架构决策记录）是否采纳由人定；evolution 卡的目标、判据与安全上限由人定，director 不代决。
+
+### 按场景定义评审要求
+
+`docs/agents/review-scenarios/<type>.md` 在通用要求之外，为某一类工作追加评审检查。`## Checks` 列出要验证什么，`## Blocks APPROVE` 列出什么情况必须拒绝验收。评审者会在交付的 sha 上读目录里的每个文件。只有 `/coding-init` 的项目规则步骤会写这些文件，agent 指令入口会按名逐个列出。
 
 ## 仓库结构
 
@@ -97,8 +171,8 @@ meerkat-taskpanel/
 ├── skills/                       # meerkat（看板）、meerkat-director（决策）、
 │                                 #   meerkat-chat（人的实时对话台）、
 │                                 #   jobs/linus/turing/reviewer/worker（角色）、
-│                                 #   setup-meerkat（四个轮次；复制给主 kind）、
-│                                 #   coding-init（项目初始化；复制给主 kind）
+│                                 #   setup-meerkat（四个轮次；复制给主平台）、
+│                                 #   coding-init（项目初始化；复制给主平台）
 ├── .claude-plugin/               # marketplace + board 插件清单（插件根 = 仓根）
 ├── .pi/                          # Pi 扩展（由 package.json 的 `pi` 字段声明）
 ├── design/                       # 设计文档：DESIGN / BLOCKS、prototype/、brand/、assets/
@@ -116,167 +190,103 @@ meerkat-taskpanel/
 - **运行时零依赖、无需网络。** `src/` 下全部只用 Node 内置模块，完全离线可用。
 - **`web/` 仅构建期。** 看板前端的 devDependencies（Vue 3 + Vite + Tailwind + daisyUI）在构建前端时从随仓库提交的 `web/.vendor/npm-cache` 离线安装。交付产物是 `taskd` 提供的静态 `web/dist`；该工具链不会进入运行时。
 
-## 快速安装（npm/npx）
+## 快速开始
+
+### 安装
 
 ```bash
-# 一条命令：server + taskctl + 每个 agent kind 的 skill
+# 一条命令：server + taskctl + 每个 agent 平台的 skill
 npx meerkat-taskpanel
 
-# 或全局安装，之后随时运行安装器
-npm install -g meerkat-taskpanel
-meerkat-taskpanel install
-
-# 缩小范围
-npx meerkat-taskpanel install --target server            # 只装 server + taskctl
-npx meerkat-taskpanel install --target claude,server,pi  # server + 这两个 agent kind
-npx meerkat-taskpanel install --no-server                # 只装 agent kind 的 skills
+# 或从源码 checkout 安装
+bash install.sh --target all
+bash install.sh --target claude,server,pi
 ```
 
-安装器会把运行时放到 `~/.meerkat-taskpanel/`：`src/`、构建好的 `web/dist`、`bin/taskd`、`bin/taskctl`、一份 `.env`、每个已安装 kind 一份 `.env.<actor-kind>`、`.data`（看板数据库），以及 `loop/`（supervisor 的队列、会话记录、锁与 transcript）。把 `~/.meerkat-taskpanel/bin` 加入 `PATH`，或使用全局 npm 安装。`npx` 需要包已发布。`--prefix <home>` 可改安装根，`--force` / `--dry-run` 与源码安装一致。
+在终端里运行，会进入一个逐项询问的交互向导；加 `--yes` 则全部接受默认值、不再提问。安装器把运行时放到 `~/.meerkat-taskpanel/`：`src/`、构建好的 `web/dist`、`bin/taskd`、`bin/taskctl`、一份 `.env`、`.data` 下的看板数据库，以及 `loop/`（loop 的队列、会话记录、锁与对话记录）。把 `~/.meerkat-taskpanel/bin` 加进 `PATH` 即可。
 
-在终端里**不带任何参数**运行，会进入交互向导，逐项询问安装根、安装模式（完整 / 仅 skills / 仅 server）、agent 种类、你在看板上的名字、链接还是复制、认领/工作流策略以及 supervisor（默认启用）。`-i` / `--interactive` 强制进入向导；`--yes` / `--non-interactive` 全部接受默认值、完全不提问，适合 CI 或管道。管道输入与 `--dry-run` 也从不提问。
-
-### 从源码 checkout 安装
-
-同一个安装器也可以直接从仓库运行，不依赖 npm：
-
-```bash
-bash install.sh                           # 终端里进入交互向导
-bash install.sh --target all              # server + 每个 agent kind 的 skill
-bash install.sh --target claude,server,pi # server + 这两个 agent kind
-bash install.sh --target all --no-server  # 只装 agent kind 的 skills
-bash install.sh --target server           # 只装 server + taskctl
-```
-
-## 安装（agent kind 细节）
-
-```bash
-bash install.sh --target claude|codex|pi|server|all
-```
-
-`all` 是默认值：下面每个 agent kind 加上 server 运行时。`--no-server` 去掉 server；逗号列表（`--target claude,server,pi`）只装列出的目标。
-
-分发器转发到 `scripts/install/<actor-kind>.sh`。这些脚本把 skill 装进各 agent 的 skill 目录。对 **Claude Code** 与 **Codex**，它们还会写 bundle 的其余部分：agent 自身的设置（`~/.claude/settings.json` / `~/.codex/AGENTS.md`）、slash 命令（Claude）或认领触发脚本（Codex），以及一个固定身份的 `taskctl` 包装脚本。
-
-所有 bundle 写入都是合并式且幂等的。重复安装退出码为 0，受管文件与配置键一律保留旧值，并打印 `left unchanged — use --force to overwrite`。只有 `--force` 会覆盖。
-
-`Bundle` 列是该 agent kind 自身插件系统消费的清单文件。注册它需要对应 agent kind 的 CLI，因此 `install.sh` 只打印命令，不代为执行；每个 agent kind 的具体命令见 [`docs/ops/install.md`](docs/ops/install.md#per-agent-kind-steps)。
-
-| Agent | `--target` | Skill 落点 | Bundle |
+| Agent 平台 | `--target` | Skill 落点 | Bundle |
 |---|---|---|---|
 | Claude Code | `claude` | `~/.claude/skills/meerkat` | `.claude-plugin/plugin.json`（插件根 = 仓根） |
 | Codex | `codex` | `~/.codex/skills/meerkat` | 同一个仓根 bundle，经 marketplace 解析 |
 | Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat` | 仓根 `package.json` 的 `pi` 字段 |
 
-仓根就是 board 的插件根，每个 harness 都就地读那一份 `skills/`，不再各拿一份副本。
+所有 bundle 都按增量合并写入，重复安装也安全：第二次安装退出码为 0，受管文件与配置键保持原样，并打印 `left unchanged — use --force to overwrite`。只有 `--force` 会覆盖，`--agent-name <名>` 设定 Agent 在看板上的身份（默认 `Worker`）。团队 skill（director、chat、setup、init 与全部角色）装在同一个主平台上，而所有平台共用仓库里的同一份 `skills/`。主平台怎么选、还有哪些参数，见 [`docs/ops/install.md`](docs/ops/install.md)。
 
-`meerkat-director`、`meerkat-chat`、`setup-meerkat`、`coding-init` 与角色 skill 不走 marketplace 分发。`install.sh` 把它们装到**主 kind**——显式 `--supervisor=enable` 指定的 kind（若指定），否则是 `--target` 顺序里第一个 `claude|codex|pi`（`all` → claude）；升级时角色会在已承载它的 kind 上刷新。见 [supervisor 与 director](#supervisor-与-director)。
+配置只有安装根下的一份 `.env`。进程环境逐键优先，`.env.example` 列出了看板会读的每一个键。supervisor 默认启用；怎么关掉，见[安装文档](docs/ops/install.md)。
 
-**`setup-meerkat`** 就是 `/setup-meerkat` 命令。它把四种能力做成四个按序执行的轮次：安装与升级（`taskctl`、本地 `taskd` 与 agent 包）、配置冲突修复与参数优化、角色在 agent 平台间的放置与迁移、以及从自带模板创建一个新角色。它还会把项目的 agent-instruction 入口指向 board skill。`install.sh` 把它复制到主 kind 的 skill 目录（例如 codex 为主时是 `~/.codex/skills/setup-meerkat`）。其他 agent kind 可以从共享 bundle 就地读到。
+### 一句 prompt 建卡
 
-**`coding-init`** 就是 `/coding-init` 命令。它把已批准的架构包实例化：项目脚手架与其 Makefile 构建入口、项目文档、`docs/agents/` 项目规则（card scope 与 acceptance mode、tracker 文件、epic graph、review scenario、director 决策策略）、agent instructions、worktree 规则与 guard、安全工具链、全量测试与安全扫描 CI 门禁，以及 release/deploy 路径。Linus 负责架构设计并交接给它。它是 command-only，和 `setup-meerkat` 一样复制到主 kind。
-
-角色 skill 没有 roles root：每个角色从承载它的 agent kind 的 `skills/` 树里被发现，**安装位置就是路由**。`/setup-meerkat` 只在用户要求时把角色复制到另一个 kind，且绝不删除用户没点名的角色。
-
-常用参数：`--prefix <home>`（覆盖目标 home）、`--agent-name <名>`（该 Agent 在看板上的身份，默认 `Worker`；它同时种入随包 shim 与每个调度单元的 `--agent`，让 loop 的写入可归属；既有值不加 `--force` 会保留）、`--target claude,codex,pi`（顺序即 loop kind 优先级：第一个 loop kind 是 supervisor 的主 kind，并写入 `MEERKAT_TASKPANEL_AGENT_KIND_ORDER`）、`--no-automation`（跳过 Codex 调度单元与 taskd guard）、`--link`（软链而非拷贝）、`--force`（**唯一**的覆盖手段 —— 不加时既有值一律保留并提示 `left unchanged — use --force to overwrite`）、`--dry-run`（预览每次写入、不做任何改动）、`--skip-node-check`（跳过 Node >= 22 检查）。
-
-**看板配置只有一份文件。** `taskctl` 与 `taskd` 都读程序安装根（checkout 根或 npm 包根）的 `.env`，取看板 URL、客户端 token、allow-list 与 SLA 阈值（`TASKD_SLA_*`，由看板校验并通过 `GET /api/v1/sla` 发布）。进程环境逐键优先，CLI 参数再优先于两者。`--env-file <path>` 或 `MEERKAT_TASKPANEL_ENV_FILE` 可另指一个文件。`install.sh` 会写入一份含 `TASKD_URL=http://localhost:9527` 的 `.env`，Access 面板也写这个文件。每个 actor kind 还有一份**按 kind 的配置** —— `<program root>/.env.<actor-kind>`（例如 `.env.claude`）—— `taskctl` 会把它作为 per-agent 默认层读取（身份、引擎位置），`taskctl run` 则从同一份文件读 loop 策略。旁边还有**一份**机器本地的 `projects.json`：项目 → 目录映射，所有 agent kind 共用，只能通过 `taskctl project map` 维护（从不进看板）。它不是看板配置，loader 也拒绝把 loop 策略键写进 `.env`。每条 `taskctl` 命令还需带身份：`--actor-kind claude`（或 `codex`、`pi`……；人类用 `--as-human`），安装的包装脚本会自动补上。**破坏性变更：** 旧的 `<dataDir>/taskd.env` 不再读取 —— 请手工把其中的键搬进 `.env`。详见 [`docs/ops/install.md`](docs/ops/install.md) 与 [`docs/maintenance/development.md`](docs/maintenance/development.md)。
-
-## supervisor 与 director
-
-`meerkat-taskpanel` 是看板与记录。`taskctl` 是 Agent 和 supervisor 使用的 CLI。`taskd` 是 CLI 自动启动、给看板 UI 用的本地 HTTP/SSE 服务。**supervisor**（`taskctl run`）跑在 agent 应用之外，在没人看着时让看板继续转，并自己执行确定性 pass。**director**（`meerkat-director`）是唯一的 LLM 决策通道：派单、回答 worker 提问、把拿不准的保留事项升级给人。**对话台**（`meerkat-chat`）是人在同一块看板上的实时视图：进展、等你回复的问题、验收与 loop 健康。
-
-看板负责算 workflow 决策，supervisor 负责执行。它只通过 `taskctl` 跟看板打交道，从不调用 HTTP API。
-
-### 它是什么
-
-supervisor 有两个时钟和一个常驻会话池：
-
-- **ping**，每 60 秒：清掉 worker registry 里进程已退出的条目。不读看板、不起模型，$0。
-- **tick**，每 600 秒（安装单元名仍是 `continue`）：在进程内按顺序跑三个确定性 pass，一把锁。没有模型回合。
-- **会话池**，常驻：每张卡一个 worker 会话、每个目录一个 reviewer lane、每个项目一个 director lane。池可以同时持有多个 agent kind 的会话；角色在它 skill 所安装的平台上运行。
-
-决策协议在 [`skills/meerkat-director/`](skills/meerkat-director/SKILL.md)；角色工作流是五个独立 skill：`jobs`、`linus`、`turing`、`reviewer`、`worker`。执行体属于工具链（[`src/orchestrator/`](src/orchestrator/)），以 `taskctl run` 运行。
-
-### 和看板对话
-
-`meerkat-chat` 是人的对话台，和其他 skill 一样按描述触发。问它某张卡的进展、有什么等你回复、哪些卡待验收、loop 是否健康；它会先跑一次 `taskctl doctor --json` 与 `taskctl console --json`，给出摘要，再做细节。
-
-它一次一张卡地走 `awaiting`：把卡读回来，问完这张卡的全部问题，把准备写入的评论原文给你看，你点头后才以你的身份写下去。你在板上 UI 里回答也算数。它也报告健康状态和每张 `blocked` 卡的原因，按请求放行 `backlog → todo`（唯一的前进边；`in_progress` 属于认领），并且只在展示了当前轮报告与验收覆盖后才关闭已交付的卡。每次写板都先给你看，而且每次写入都是 `--as-human`：评论记录的是你的话，不是模型自己的意见。
-
-`meerkat-director` 仍是命令式 skill（`disable-model-invocation: true`）、由 supervisor 打开：它是 worker 提问与派单行的决策通道，不是第二个人工前端。它的人工对话议程已并入 `meerkat-chat`；决策协议仍留在 director skill。
-
-### 一次 tick 做什么
-
-每个 tick 按顺序跑三个 pass：
-
-1. **patrol** —— 只通知的 SLA 巡检。报告过期心跳、无人应答的确认门、没人验收的交付，以及 SLA 契约（[`docs/sla.md`](docs/sla.md)）的其余各项。它绝不动卡；需要决策的动作变成 director 行。
-2. **workflow** —— 写入通道。看板用 `issue reconcile --workflow` 计算计划（容器规则、为每笔交付派出独立审核员、应用结论）；supervisor 执行计划里的审核动作。`--workflow=no` 关闭这条通道；审核卡的 assignee（角色目录的 `default_reviewer`）决定审核员。
-3. **poll** —— 扫描、导出卡片 brief、原子认领、写交接队列。它不 spawn worker。空扫描 $0。只有认领成功后，这笔工作的第一个模型回合才会开始。
-
-会话池把每张卡放进它自己的 worker 会话，在项目目录或卡片 worktree 里打开，并跑在承载该角色 skill 的 kind 上。**仍在认领周期内**的同轮重派（返工、崩溃）会按 id **恢复**原会话；原生会话不存在时，supervisor 把一段有界转录重放进新会话并标记。卡片一旦离开认领周期（释放、取消、问题得到回答、进入终态），正在跑的 turn 会被中断、会话被丢弃，下次认领以全新会话启动并重读卡片与评论。
-
-worker 的提问由 director 回答：写 agent `note` 并把卡移回 `todo`，或用 `awaiting --awaiting-reason --question` 升级拿不准的保留事项（E1–E5）。超过 30 分钟仍未分配的卡由 director 按生成的路由表指派。不再另起专门的项目会话处理这些。
-
-在 launchd/systemd 上，subscribe 守护进程跟随看板的本地事件 hub（每块板一条共享 SSE，供所有未过滤的本地消费者共用；每多盯一个项目再加一条）。可派发的事件会请求一次**提前 tick**，所以发现是事件驱动的。600 秒周期仍是兜底，也是处理时间型工作（过期认领、审核老化、SLA）的唯一路径。cron 没有长驻会话池：patrol 与 workflow 照跑，但 poll 不认领，worker 派发暂停。
-
-完整设计 —— 时钟、只在触发时计费的成本闸门、幂等唤醒、并发上限、角色发现与平台路由、director lane 与失败模式 —— 见 [`docs/scheduling.md`](docs/scheduling.md)。
-
-### 如何开启（以及成本）
-
-`install.sh` 在**主 kind** 上安装 `meerkat-director`、`meerkat-chat`、`setup-meerkat`、`coding-init` 与角色 skill，并写入每个所选 kind 的 launchd、systemd 或 cron 单元。升级时角色会在已承载它的 kind 上刷新。它们不走 marketplace 分发。
-
-普通安装会**写**单元并**加载**它们：supervisor 默认启用。`none` 只写单元、只打印加载命令；`disable` 卸载：
-
-```bash
-install.sh --supervisor=none       # 只写单元、打印加载命令，不加载
-install.sh --supervisor=enable     # 在主 kind 上加载 supervisor（默认行为）
-install.sh --supervisor=status     # 平台、扫描集、role → 平台映射、加载状态
-install.sh --supervisor=disable    # 卸载 supervisor
-```
-
-一台机器只跑一套 supervisor：`enable` 默认作用于主 kind（`--target` 里第一个 loop kind；`--target all` 即 claude）。其他平台通过在那里安装角色 skill 加入，而不是再起一套 supervisor。`status` 与 `disable` 覆盖旧规则遗留的所有 kind。安装时还会问一次是否允许 supervisor 认领未分配的卡（默认允许），并把答案记在 `<program root>/.env.<actor-kind>`。
-
-supervisor 自身不带版本号，也不声明看板接口：它与看板同一个包发布、同步演进，因此总是驱动安装时与它同在一棵树里的 `taskctl`。
-
-成本模型很简单。ping 是 $0；tick 也不花 token（确定性 pass）。只有认领成功后打开的 worker/reviewer 会话，以及 question/route/escalation 派生的 director 行才是模型回合。cron 上没有会话池，也就没有 worker 派发。
-
-## 实践指南
-
-安装 skill 只需一行；把看板用好则是一套习惯。所有 agent kind 共享同一条八条规则：
-
-1. **认领优先。** 先 `issue candidates --assignee <我>`，再 `issue move <ref> in_progress`。
-2. **只领该领的。** 不是本人的卡、未释放的 `backlog` 卡、`epic`、以及 `depends_on` 阻塞项未完成的卡，都不领。
-3. **一次一卡。**
-4. **心跳保持新鲜。** 看板把认领视为存活 10 分钟。`issue heartbeat <ref>` 就是续期命令，看板不会代你续期。
-5. **交付带报告。** 这就是交付门禁。
-6. **自评不等于验收。** 除非卡片是 `acceptance_mode: off`，Agent 只到 `in_review`。`auto` 卡由 [loop](#supervisor-与-director) 应用审核员结论；`human` 卡在该轮评审结束后由人收口 `done`。越权的移动会被 `ACCEPTANCE_FORBIDDEN` 拒绝。
-7. **冲突不抢占。** 重读一次，仍可领才重试。
-8. **保持可追溯。** 带上会话 id。
-
-agent kind 之间的差异，只在**由谁执行这些规则**。
-
-### Matt Pocock 的工程 skills
-
-如果你使用 Matt Pocock 的工程类 skills，推荐运行 `/setup-matt-pocock-skills`，把 meerkat-taskpanel 集成为任务管理与问题追踪面。该集成按仓库配置、由你自行决定；taskpanel 不内置任何针对外部 skills 集合的专门集成。
+装好 board skill 后，一句话就够。Agent 会建卡、冻结验收基线，并选好验收模式。
 
 ```text
-/setup-matt-pocock-skills  集成 meerkat-taskpanel 进来作为 issues tracker
+建一张卡：修复登录页在 iOS 上抖动的问题
+建一张卡：给 README 加徽章
+建一张卡：看板的 SSE 流在反向代理后面每 30 秒重连一次 —— 排查原因、修复并补一条回归测试
 ```
 
-## Claude Code
+看板上的创建框是同一件事的另一侧：它把一段描述交给 supervisor，再由 director 拆成卡。
 
-`install.sh --target claude --agent-name <名>` 会部署完整 bundle，而不只是 skill。它会合并写入 `~/.claude/settings.json`（新增 `env.TASKCTL_AGENT` 与一个 `SessionStart` hook：启动看板并列出你的待领卡），安装 `~/.claude/commands/{board,claim,deliver}.md`，并随包提供注入 `--agent <名>` 的 `taskctl` 包装脚本。
+### 让 meerkat-chat 盯任务（Claude Code / Codex / Pi）
 
-随后用 `taskctl` 驱动看板，并在每次写入时带上 actor kind 与会话 —— `--actor-kind claude --session-id <id>` —— 让卡的轨迹指回动手的那段对话。Claude Code 本身没有定时器，所以规则 1 的认领由外部驱动：[调度器](#supervisor-与-director)唤醒一个 `claude -p` 无头会话（用 `--resume <sid>` 续接同一会话），你也可以从 SessionStart hook 或 slash 命令手动触发。
+`meerkat-chat` 是人的对话台。它先读一遍看板，然后一次一张卡地带你处理等你的事。在任何受支持的平台上，用一句话就能唤起它，不需要 slash 命令。
 
-## Codex
+```text
+看板现在有什么在等我？
+TP-0123 做到哪一步了？
+盯着看板，有卡需要我回答或验收就叫我
+验收 TP-0123
+```
 
-`install.sh --target codex --agent-name <名>` 会部署完整 bundle。它向 `~/.codex/AGENTS.md` 追加 claim-first 片段，写入调度单元（`--no-automation` 跳过），并随包提供 `taskctl` 包装脚本。
+每次写板都先给你看，并以 `--as-human` 记录：评论是你的话，不是模型自己的意见。
 
-以同样方式操作看板，并用当前线程作为会话 id —— `--actor-kind codex --session-id "$CODEX_THREAD_ID"` —— 做会话级归属。Codex 本身没有定时器，所以规则 1 由[调度器](#supervisor-与-director)唤醒 `codex exec` 回合（或使用 Codex 应用自动化）来驱动，随包的认领触发脚本作为最小后备。
+### 自定义角色（负责人）
 
-面向 agent 的指南 —— claim-first、状态模型、交付门与看板 workflow —— 在 skill 内：[`skills/meerkat/SKILL.md`](skills/meerkat/SKILL.md)。各 agent kind 的安装与触发细节见 [`docs/ops/install.md`](docs/ops/install.md)。
+`/setup-meerkat` 会按自带模板创建一个角色。你给它一个 id，选定它接哪类工作（`worker` 认领普通卡，`reviewer` 只接评审卡），再说明它负责的范围；它只会写进已安装平台的 skills 树，之后用 `taskctl role list` 就能看到它。
+
+```text
+/setup-meerkat 新增一个角色：数据迁移
+/setup-meerkat 把 reviewer 角色迁到 codex
+```
+
+## 跨 agent 平台调度
+
+```text
+        每台机器一套 supervisor（launchd / systemd / cron）
+             ping 60s · tick 600s · subscribe（事件驱动的提前 tick）
+                                │
+                                ▼
+                ┌───────────────────────────────┐
+                │  BOARD (taskd · SQLite)       │
+                │  cards · claim · workflow ·   │
+                │  SLA · SSE events             │
+                └───────────────▲───────────────┘
+                                │ taskctl (local CLI only)
+                ┌───────────────┴───────────────┐
+                │  QUEUE + POOL (taskctl run)   │
+                │  worker / reviewer / director │
+                └───┬───────────┬───────────┬───┘
+                    │           │           │
+                ┌───▼────┐  ┌───▼────┐  ┌───▼────┐
+                │ Claude │  │ Codex  │  │   Pi   │
+                └───┬────┘  └───┬────┘  └───┬────┘
+                    └───────────┴───────────┘
+                                │
+                ┌───────────────▼───────────────┐
+                │  ROLE SKILLS                  │
+                │  installation location is     │
+                │  the routing                  │
+                │  jobs · linus · turing ·      │
+                │  reviewer · worker            │
+                └───────────────────────────────┘
+```
+
+- **一个 supervisor 驱动所有平台。** 增加一个 agent 平台不需要再起一个 supervisor：把角色 skill 装到那个平台上，同一个 loop 就会用它。
+- **循环由定时器和看板事件共同驱动。** 看板一变，它就会提前醒来；没有事件时按固定节奏兜底。
+- **每张卡有自己的会话。** 会话池在卡的目录或 worktree 里打开 worker 或 reviewer 会话，每个项目还配一个常驻的 director 会话。同一次认领周期内的重派会恢复原会话，而不是重新开一段对话。
+- **角色在它 skill 所安装的地方运行。** 五个随包角色和所有自定义角色都从磁盘发现，`roles.json` 只是磁盘事实的映射。一个池里可以同时有 Claude、Codex、Pi 的会话，各自执行装在自己身上的角色。
+
+完整设计见 [`docs/scheduling.md`](docs/scheduling.md)；角色层见 [`docs/roles.md`](docs/roles.md)。
 
 ## 开发
 
@@ -295,7 +305,9 @@ node scripts/build.mjs               # 产出 dist/
 npm run check
 ```
 
-**想贡献？** 先读 [CONTRIBUTING.md](CONTRIBUTING.md) —— 它讲清了容器门禁（`npm run verify:docker`）、PR 流程，以及 CI 强制执行的约定。贡献以 MIT 许可落库。
+**想贡献？** 先读 [CONTRIBUTING.md](CONTRIBUTING.md) —— 它讲清了容器门禁（`npm run verify:docker`）、PR 流程，以及 CI 强制执行的约定。贡献按 MIT 许可提交。
+
+系统的权威记录是 [docs/architecture.md](docs/architecture.md)：边界、数据模型、契约、配置、安全与权威目录树。一次改动必须满足 [docs/tech-spec.md](docs/tech-spec.md)；哪份文档拥有哪个领域，见 [docs/README.md](docs/README.md)。
 
 ## 路线图
 
@@ -305,17 +317,14 @@ npm run check
 |---|---|---|
 | **引擎** | `src/core/` —— 领域模型、SQLite 存储与迁移、状态机、下沉到数据库触发器的各项不变量、`openBoard()` | *已落地* |
 | **CLI 与本地服务** | `src/cli/` —— `taskctl` 命令面，以及 CLI 自动启动的回环 `taskd` | *已落地* |
-| **安装器** | `install.sh` + `scripts/install/<actor-kind>.sh` —— claude / codex / pi 三个 agent kind 目标，外加 `server` 运行时；幂等且合并式写入 | *已落地* |
+| **安装器** | `install.sh` + `scripts/install/<actor-kind>.sh` —— claude / codex / pi 三个 agent 平台目标，外加 `server` 运行时；幂等且合并式写入 | *已落地* |
 | **md 导出** | `src/core/storage/md/` —— `taskctl export md` 为每张卡写一份规范 markdown | *已落地* |
 | **看板 API 与前端** | `src/server/` —— 完整的看板 HTTP API 及其 SSE 流；`web/` —— 构建到 `web/dist` 的 Vue 3 看板 | *已落地* |
-| **supervisor + director** | `skills/meerkat-director/` 与五个角色 skill —— 外部 supervisor：60 秒 ping、600 秒确定性 tick（SLA 巡检 → workflow → poll）、多 kind 会话池与 director 决策通道；只通过 `taskctl` 驱动看板 | *已落地* |
+| **supervisor + director** | `skills/meerkat-director/` 与五个角色 skill —— 外部 supervisor：60 秒 ping、600 秒确定性 tick（SLA 巡检 → workflow → poll）、多平台会话池与 director 专用决策会话；只通过 `taskctl` 驱动看板 | *已落地* |
 | **对话台** | `skills/meerkat-chat/` —— 人的实时视图：进展、awaiting 问题、待验收、看板健康与异常卡分诊；以 `--as-human` 原样记录人的话 | *已落地* |
 | **IM 集成** | 把“需要人”的项（awaiting / agent question / 待验收）推到 IM，在 IM 里记录决策与验收，并回答进展查询。引擎只提供插件宿主 + `channel-kit`；每个平台（飞书、Slack、微信、WhatsApp、Teams、Telegram）是独立适配器包，基于第三方 SDK。见 [docs/im-integration.md](docs/im-integration.md)。 | *（规划中 —— 优先于下列项）* |
-| **Epic 视图** | epic 层级 / 进展 / rollup 的可视化视图 —— 查看 epic 及其子卡状态的聚合 | *（规划中）* |
+| **Epic 视图** | epic 层级 / 进展 / 汇总的可视化视图 —— 查看 epic 及其子卡状态的聚合 | *（规划中）* |
 | **迭代管理** | 迭代（sprint）周期管理：任务归入迭代、迭代内进度与容量 | *（规划中）* |
-
-> 本表已弃用 `M0`–`M6` 编号：`M3`（stdio MCP 服务器）是先落地、后被整体移除的 —— 见
-> [迁移记录](docs/maintenance/migration.md#separate-migration-the-mcp-integration-is-gone)。
 
 ## 许可证
 
