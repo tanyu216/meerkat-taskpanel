@@ -1461,8 +1461,10 @@ const BLOCKS = [
         note:
           "Identity slot: a human card shows the monogram avatar with the agent badge and role " +
           "empty and hidden; an agent card hides the avatar (which still carries the monogram) " +
-          "and shows both [data-card-agent-badge] and [data-card-agent-role], so every card " +
-          "states the platform *and* the role name. Visibility is CSS, hence manual.",
+          "and shows both [data-card-agent-badge] and [data-card-agent-role]. The badge states " +
+          "the card's **own** assignee snapshot — a platform, or the generic `agent` marker " +
+          "when the assignment recorded none — so it is never empty on an agent card, and " +
+          "[data-agent-platform] rides only a real platform. Visibility is CSS, hence manual.",
       },
       {
         kind: "manual",
