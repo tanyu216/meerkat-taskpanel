@@ -25,6 +25,30 @@ A review card is always `off`. Do not add project-specific acceptance criteria a
 not to a project row, a configuration key, or a second local convention. If this project needs a
 rule, write it here and keep it to the three words above.
 
+## The description is Markdown
+
+Write a card's `--description` as Markdown: at least one `##` heading plus a list, a table or a
+code block; commands, paths and logs in fenced code; no HTML and no wall of plain text. The
+minimal template lives in the skill's `references/scenarios/create.md` § "Write the description
+as Markdown":
+
+```md
+## 目标
+- 这张卡要达成什么
+## 背景
+- 为什么要做
+## 范围
+- 做什么，不做什么
+## 约束
+- 边界与依赖
+## 验收
+- 可观察、可核对的结果
+```
+
+This is an **author contract, not validation**: any string is still a legal description. The CLI
+accepts it, `taskd` stores it, and the drawer renders it as Markdown — nothing rejects a card
+whose description is plain text.
+
 ## Acceptance items and the gates here
 
 Write each acceptance item as work the card can observe **in its own lane**: normally the

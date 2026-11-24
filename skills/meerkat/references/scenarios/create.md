@@ -62,6 +62,25 @@ project's `docs/agents/create-card.md`, or the container recipe that creates chi
 their edges exist. Never infer it from the kind, the follow-up shape or a defect. The INSERT gate:
 [`../lifecycle/transitions.md#8-creating-a-card-in-a-status`](../lifecycle/transitions.md#8-creating-a-card-in-a-status).
 
+## Write the description as Markdown
+
+`--description` takes any string, but write it as Markdown: at least one `##` heading plus a
+list, a table or a code block — never one wall of plain text, never HTML. Keep commands, paths
+and logs in fenced code. Minimal template:
+
+```md
+## 目标
+- 这张卡要达成什么
+## 背景
+- 为什么要做
+## 范围
+- 做什么，不做什么
+## 约束
+- 边界与依赖
+## 验收
+- 可观察、可核对的结果
+```
+
 ## Resolve the acceptance mode
 
 **Two defaults.** A planning or design card — brief, PRD, product glossary/ADR, prototype,

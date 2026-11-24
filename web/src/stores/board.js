@@ -23,7 +23,7 @@ import { api, ApiError } from "../services/api.js";
 // pure row builders can use it without pulling Vue into their unit tests. It is
 // re-exported here so a component has one import site.
 import { actorMatches } from "../lib/assignee-filter.js";
-import { authorLabel, isAgentKind, kindLabel, platformForActor, platformOfKind } from "../lib/actor-kind.js";
+import { authorLabel, cardBadgeOf, isAgentKind, kindLabel, platformForActor, platformOfKind } from "../lib/actor-kind.js";
 import {
   AWAITING,
   COLUMN_STATUSES,
@@ -36,7 +36,7 @@ import { mergeById } from "../lib/board-merge.js";
 import { cardKind, isEvolution } from "../lib/evolution.js";
 import { currentReviewRoundOf } from "../lib/review.js";
 
-export { authorLabel, isAgentKind, kindLabel, platformForActor, platformOfKind };
+export { authorLabel, cardBadgeOf, isAgentKind, kindLabel, platformForActor, platformOfKind };
 import { safeFileName } from "../lib/attachments.js";
 import {
   acceptanceWaitingTasks,

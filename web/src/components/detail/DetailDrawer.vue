@@ -24,6 +24,7 @@ import {
   board,
   addComment,
   addDepends,
+  cardBadgeOf,
   COLUMN_STATUSES,
   closeDetail,
   consumeDetailIntent,
@@ -176,8 +177,19 @@ const isAgent = computed(() => isAgentKind(task.value?.assignee?.kind));
  * the attribute off rather than writing an empty one.
  */
 const assigneeKind = computed(() => kindLabel(task.value?.assignee?.kind));
-// The card's own reference first (the act's platform), the registry aggregate as
-// the fallback for a reference that recorded none.
+/**
+ * TP-0443 — the assignee row's platform badge reads the card's **assignment
+ * snapshot** and nothing else, exactly as the board's card does (TP-0440, the
+ * one read port `cardBadgeOf`): a platform kind states its platform, and any
+ * other agent kind — the generic `agent`, the live board's 96% case — states
+ * the generic marker, so an agent card's badge is never empty. It has no name
+ * to infer from: an assignee moves between platforms, and the snapshot is what
+ * this card recorded at assignment time.
+ */
+const assigneeBadge = computed(() => cardBadgeOf(task.value?.assignee?.kind));
+// The **session rows'** execution platform, a different question: the card's
+// own reference first, the registry aggregate as the fallback for a reference
+// that recorded none. The assignee badge above deliberately does not read this.
 const platform = computed(() => platformOfKind(task.value?.assignee?.kind) ?? platformOf(assigneeName.value));
 const projectLabel = computed(() => board.projects.find((p) => p.id === task.value?.project_id)?.name ?? "");
 const initial = (name) => (name ? name.charAt(0).toUpperCase() : "?");
@@ -1936,7 +1948,7 @@ async function submitComment() {
               aria-key="prop.assignee"
               @blur="(value) => commitField('assignee', value)"
             />
-            <span v-if="isAgent" class="badge badge-xs td-agent-badge" data-detail-assignee-platform :data-agent-platform="platform">{{ platform }}</span>
+            <span v-if="assigneeBadge" class="badge badge-xs td-agent-badge" data-detail-assignee-platform :data-agent-platform="assigneeBadge.platform ?? undefined">{{ assigneeBadge.platform ?? $t("card.agentUnrecorded") }}</span>
           </div>
 
           <span class="td-prop-label" data-i18n="prop.reporter">{{ $t("prop.reporter") }}</span>

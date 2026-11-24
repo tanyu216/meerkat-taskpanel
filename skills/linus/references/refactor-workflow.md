@@ -94,8 +94,13 @@ migrations unchanged; the updated glossary/ADR.
 
 **Purpose.** Audit the evidence before delivery.
 
-**Watch for.** `self-check.md` (Refactor branch) is the authoritative checklist: every acceptance
-item maps to a pinning test or evidence, the behaviour held fixed is named, and the gates are green.
+**Watch for.** `work.md` §Shared checks and Step 3's gates run first; the items below are this branch's checklist.
+
+- **F1.** The behaviour-pinning tests fail when the behaviour changes and are green before and after.
+- **F2.** The observable behaviour, the published contract, the schema and the migrations are unchanged.
+- **F3.** Each step was green on its own; no feature or bug fix rode along.
+- **F4.** The candidate list, the rejected candidates and their reasons are in the plan; the chosen interface names what sits behind its seam and what it makes testable.
+- **F5.** **Step 0** held: every foundation input resolved, or the gap was resolved by the architecture card before the refactor began; this card recorded no foundation.
 
 **Essentials.** The acceptance → pinning test/evidence table in `plan.md`.
 

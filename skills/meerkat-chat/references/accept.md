@@ -1,12 +1,10 @@
 # Accepting a delivered card (`in_review → done`)
 
-Acceptance is the board's act of closing delivered work. It is not a status read and not a
-kindness: it says the current round's evidence covers the frozen contract. The card's own
-`acceptance_mode` names who may perform it.
+Operation 4. Acceptance is an act, not a status read and not a kindness: it says the current
+round's evidence covers the frozen contract. The card's `acceptance_mode` names who may do it.
 
-The one home of the matrix and the gate is
-[`../../meerkat/references/lifecycle/acceptance.md`](../../meerkat/references/lifecycle/acceptance.md)
-§7; the rules below are what chat needs to decide whether to offer the close.
+The matrix and the gate have one home — [`../../meerkat/references/lifecycle/acceptance.md`](../../meerkat/references/lifecycle/acceptance.md)
+§7; below is what chat needs to decide whether to offer the close.
 
 ## Who may close
 
@@ -17,18 +15,16 @@ The one home of the matrix and the gate is
 | `human` | yes — an agent reviewer | a human only, after the current-round review is finished |
 | a review card | — | a human, or any actor but its reviewer — never the one who wrote the verdict |
 
-Consequences for chat:
-
-- A `human` card is the human's to close, after its current-round review is finished. Offer it;
-  do not close it for them without the close being shown and confirmed.
-- A `human` card exists only where a project rule declares it. The norm is `auto`, and a
-  product planning or design card is `off` — closed by the loop without a review.
-- An `auto` card normally reaches `done` on the loop's write after an `APPROVE`. A human may
-  still close it as a fallback, but only after saying so and after the verdict is on the board.
+- A `human` card is the human's to close, after its current-round review is finished. Offer it; do
+  not close it for them without the close being shown and confirmed.
+- A `human` card exists only where a project rule declares it. The norm is `auto`, and a product
+  planning or design card is `off` — closed by the loop without a review.
+- An `auto` card normally reaches `done` on the loop's write after an `APPROVE`. A human may still
+  close it as a fallback, but only after saying so and after the verdict is on the board.
 - A review card is closed by a human or another actor — **never** the one who wrote the verdict.
-- `canceled` is abandonment, never a way to close a card. It has no child guard and leaves work
-  orphaned; a cancel interrupts the running turn and the next claim is fresh (ADR 0017). The
-  board asks first.
+- `canceled` is abandonment: never cancel a card to close it. It has no child guard and leaves work
+  orphaned; a cancel interrupts the running turn and the next claim is fresh (ADR 0017). The board
+  asks first.
 
 ## The evidence to read first
 
@@ -41,13 +37,13 @@ Read:
 - `acceptance_mode` — the closer selector;
 - `delivery_round` — the round the gate is watching;
 - `acceptance[]` — the frozen baseline (never `meta.acceptance`);
-- `reports[]` — find the report whose `round` is the current `delivery_round`;
+- `reports[]` — find the report whose `round` is the current delivery round;
 - `comments[]` — the delivery note, a waiver, or a reviewer's finding.
 
 A report counts only for the round it was written in. A rework (`in_review → in_progress`,
-`in_review → blocked`) bumps the round and voids the old report and waiver; the next delivery
-needs fresh evidence. A waiver (`--no-report --reason`) excuses the delivery gate for one round,
-**not** acceptance.
+`in_review → blocked`) bumps the round and voids the old report and waiver; the next delivery needs
+fresh evidence. A waiver (`--no-report --reason`) excuses the delivery gate for one round, **not**
+acceptance.
 
 ## The coverage test
 
@@ -58,41 +54,43 @@ For the current-round report, every `acceptance[]` item must appear by its text:
 - an item beyond the baseline also blocks if it is `partial`/`not_met` — the report itself says
   work is unfinished;
 - an empty baseline is vacuous and allowed;
-- on an `auto` or `human` card, each `met` must cite an `evidence[n]` that resolves within the report
-  (`ACCEPTANCE_INCOMPLETE`, `details.unsupported`).
+- on an `auto` or `human` card, each `met` must cite an `evidence[n]` that resolves within the
+  report (`ACCEPTANCE_INCOMPLETE`, `details.unsupported`).
 
-Show the human the arithmetic, not a verdict: "4/4 items covered; item 3 is `partial` and
-blocks". A report that covers the baseline is necessary, not sufficient — the reviewer judges
-whether the baseline covers the description and the plan.
+Show the human the arithmetic, not a verdict: "4/4 items covered; item 3 is `partial` and blocks".
+A report that covers the baseline is necessary, not sufficient — the reviewer judges whether the
+baseline covers the description and the plan.
 
 ## Review cards
 
-A card is a review card when the one identity reader says so (`review_of_id` / `review_round`
-on the wire; `role: review` in `issue get --json`). The `review` label is a discovery aid, not
-the predicate.
+A card is a review card when the one identity reader says so (`review_of_id` / `review_round` on the
+wire; `role: review` in `issue get --json`). The `review` label is a discovery aid, not the
+predicate.
 
 - The review report's first line is exactly `VERDICT: APPROVE` or `VERDICT: REJECT`.
 - `review_round` is the **original's** audited round; the review card's own `delivery_round` is a
   different number. Find the review card for the current original round:
   `taskctl issue list --review-of <ref> --json`, then filter `review_round`.
-- An `APPROVE` on an `auto` card lets the loop close it. A human may close it too, but the
-  verdict must be present.
+- An `APPROVE` on an `auto` card lets the loop close it. A human may close it too, but the verdict
+  must be present.
 - A `human` card can only be closed after its current-round review is **finished**;
-  `REVIEW_PENDING` applies to a person closing it while that review is still open. An `auto`
-  card's human fallback is allowed once the current-round `APPROVE` exists.
+  `REVIEW_PENDING` applies to a person closing it while that review is still open. An `auto` card's
+  human fallback is allowed once the current-round `APPROVE` exists.
+- An **evolution** is a container: show its round and the review's verdict on each frozen
+  criterion, and never close a draft (`backlog`) or a held one.
 
 ## The close
 
-```bash
-taskctl --as-human issue move <ref> done
-```
-
-Before running it, show the human:
+Show the human, before running anything:
 
 - the card, its mode and current round;
 - the report summary and the coverage arithmetic;
 - the review verdict, if any;
-- the exact command.
+- the exact command:
+
+```bash
+taskctl --as-human issue move <ref> done
+```
 
 After it, **re-read** the card and report `status: done` and the new `version`. If the move was
 refused, do not retry it until the missing fact is supplied.
@@ -109,5 +107,5 @@ refused, do not retry it until the missing fact is supplied.
 | `INVALID_TRANSITION` / `TERMINAL_STATE` | the card is not in `in_review` (or the move is not an edge) | read the card; do not force |
 | `VERSION_CONFLICT` | the card changed since the read | re-read once and retry with the fresh `--if-version` |
 
-Never edit the database, never use `--force` to bypass an acceptance refusal, and never close a
-card whose current-round evidence you have not read.
+Never edit the database, never use `--force` to bypass an acceptance refusal, and never close a card
+whose current-round evidence you have not read.

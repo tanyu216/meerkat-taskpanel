@@ -118,6 +118,31 @@ export function platformOfKind(kind) {
 }
 
 /**
+ * What a **card's** platform badge shows, from that card's own assignee
+ * snapshot and nothing else.
+ *
+ * The card states what the card recorded at assignment time (`assignee.kind`,
+ * the snapshot the wire projects from `tasks.assignee_kind`):
+ *
+ *   * `null` — a person's badge is hidden;
+ *   * `{ platform }` — the platform the snapshot names;
+ *   * `{ platform: null }` — the snapshot names no platform the design has a
+ *     face for (the generic `agent` above all). The card badge says the generic
+ *     marker; it never guesses.
+ *
+ * It deliberately takes **only** the kind: there is no handle to infer a
+ * platform from. An assignee moves between platforms, and the snapshot is what
+ * this card recorded — `platformForActor` below answers the roster's different
+ * question ("who is this, today") and must not leak into the card.
+ *
+ * @param {unknown} kind
+ * @returns {null | { platform: string|null }}
+ */
+export function cardBadgeOf(kind) {
+  return isAgentKind(kind) ? { platform: platformOfKind(kind) } : null;
+}
+
+/**
  * The platform an **actor row** belongs to, from its kind or — for an agent
  * whose kind is only the generic `agent` — from a handle that names a platform.
  *
