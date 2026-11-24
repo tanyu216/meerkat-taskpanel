@@ -126,14 +126,16 @@ function isoNow(now) {
  *
  * @param {{
  *   invoke: (args: string[]) => {ok: boolean, error?: string|null},
- *   stateDir: string, records?: object[],
+ *   stateDir: string, records?: object[], complete?: boolean,
  *   now?: number|string, log?: (line: string, meta?: object) => void,
- * }} input
+ * }} input `complete: false` means the caller's board read was a page: an
+ *   absent record is silence, not recovery, so nothing is cleared
  * @returns {{ok: boolean, commented: number, cleared: number}}
  */
 export function announceStalls(input) {
   const { invoke, stateDir } = input;
   const records = Array.isArray(input.records) ? input.records : [];
+  const complete = input.complete !== false;
   const log = typeof input.log === "function" ? input.log : () => {};
   const now = input.now ?? Date.now();
   const read = readStallLedger(stateDir);
@@ -179,7 +181,11 @@ export function announceStalls(input) {
   // Recovery clears the marker. A card that is no longer stalled may be off the
   // active board already (terminal), so the ledger — not the task list — names
   // what to clear. A failed clear keeps the entry and retries next tick.
-  for (const ref of Object.keys(ledger.cards)) {
+  //
+  // A **truncated** board read cannot tell "recovered" from "beyond the page":
+  // an absent record is silence, and clearing on it would drop a still-stalled
+  // card's marker and re-comment when the card reappears (TP-0392 r2).
+  for (const ref of complete ? Object.keys(ledger.cards) : []) {
     if (active.has(ref)) continue;
     const clearedMarker = invoke(["issue", "meta", ref, "--meta", "stall="]);
     if (!clearedMarker.ok) {

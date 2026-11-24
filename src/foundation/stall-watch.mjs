@@ -59,13 +59,33 @@ export const STALL_JUDGED_STATUSES = Object.freeze([
   "awaiting",
 ]);
 
+/**
+ * One stall reason per board blocked-reason literal, prefixed `blocked_`.
+ *
+ * A `dependency`, a `clarify` and an `external` block are different waits with
+ * different next actions, so a single `blocked_external` label would tell the
+ * reader something false. The literals mirror `src/core/domain/enums.mjs`
+ * (`BLOCKED_REASONS`) — `foundation` may not import `core`, and
+ * `test/orchestrator/stall-watch.test.mjs` pins the pair, the way the terminal
+ * statuses are mirrored elsewhere.
+ */
+export const BLOCKED_STALL_REASONS = Object.freeze([
+  "blocked_clarify",
+  "blocked_decision",
+  "blocked_dependency",
+  "blocked_out_of_bounds",
+  "blocked_defect",
+  "blocked_external",
+  "blocked_resource",
+  "blocked_unknown",
+]);
+
 /** The closed reason vocabulary the notice and the wire carry. */
 export const STALL_REASONS = Object.freeze([
   "landing_hold",
   "review_unapplied",
   "awaiting_question",
-  "blocked_external",
-  "blocked_decision",
+  ...BLOCKED_STALL_REASONS,
   "unknown_stall",
 ]);
 
@@ -104,6 +124,47 @@ function liveQueueRow(ref, queueRows) {
   );
 }
 
+/** The stall reason for a blocked card, from its named class. */
+function blockedStallReason(task) {
+  const literal = String(task?.blocked_reason ?? "").trim();
+  const reason = literal === "" ? "" : `blocked_${literal}`;
+  return BLOCKED_STALL_REASONS.includes(reason) ? reason : "blocked_unknown";
+}
+
+/** What the person can do about each class of block. */
+const BLOCKED_NEXT_ACTION = Object.freeze({
+  blocked_clarify: "answer the open question on the card, then move it out of blocked",
+  blocked_decision: "record the decision on the card, then move it out of blocked",
+  blocked_dependency: "clear the blocking dependency or its blocker card, then move it out of blocked",
+  blocked_out_of_bounds: "the work is outside the loop's bounds; decide whether to take it, then move it",
+  blocked_defect: "the defect fix is still pending; land it, then move this card out of blocked",
+  blocked_external: "clear the external blocker named on the card, then move it out of blocked",
+  blocked_resource: "free the resource the card needs, then move it out of blocked",
+  blocked_unknown: "the block names no category; inspect `taskctl doctor` and decide, then move it",
+});
+
+/** The fallback's own advice, by the card's status — never a generic "restart". */
+function unknownNextAction(status) {
+  if (status === "todo") {
+    return (
+      "nothing has dispatched this card; check its assignee and the project map with " +
+      "`taskctl doctor`, then let the poll pick it up"
+    );
+  }
+  if (status === "in_progress") {
+    return "no work is running it; check `taskctl doctor`, then release it back to todo or restart its turn";
+  }
+  if (status === "in_review") {
+    return "the delivery has not been accepted; check `taskctl doctor` and the loop log";
+  }
+  return "check `taskctl doctor` for this card";
+}
+
+/** Is this task a review card (its `review_of` names the audited card)? */
+function isReviewTask(task) {
+  return task?.review_of !== null && task?.review_of !== undefined && String(task.review_of) !== "";
+}
+
 /** The next action for a landing hold, by kind. */
 function landingNextAction(hold) {
   if (String(hold?.kind ?? "") === "conflict") {
@@ -136,6 +197,21 @@ export function planStalls(input = {}) {
   const reviewUnappliedMs = Number.isFinite(input.reviewUnappliedMs)
     ? Number(input.reviewUnappliedMs)
     : REVIEW_UNAPPLIED_MS;
+
+  // A review card with a live turn (or a queued handoff) is work *on its
+  // original*: the original's own row has no session, so without this the
+  // original reads as a stalled in_review card for as long as a long review
+  // runs. The card being reviewed is progressing by definition.
+  const reviewedWithLiveWork = new Set();
+  for (const task of tasks) {
+    if (!isReviewTask(task)) continue;
+    const original = String(task.review_of ?? "");
+    if (original === "") continue;
+    const reviewRef = String(task.identifier ?? "");
+    if (task?.live_session === true || liveQueueRow(reviewRef, queueRows) !== null) {
+      reviewedWithLiveWork.add(original);
+    }
+  }
 
   const records = [];
   for (const task of tasks) {
@@ -178,8 +254,7 @@ export function planStalls(input = {}) {
       continue;
     }
 
-    const isReview =
-      task?.review_of !== null && task?.review_of !== undefined && String(task.review_of) !== "";
+    const isReview = isReviewTask(task);
     if (isReview && status === "in_review" && task?.report_latest_id !== null && task?.report_latest_id !== undefined) {
       if (statusAge !== null && statusAge >= reviewUnappliedMs) {
         records.push({
@@ -220,34 +295,41 @@ export function planStalls(input = {}) {
         continue;
       }
       if (status === "blocked") {
-        const decision = String(task?.blocked_reason ?? "") === "decision";
+        const reason = blockedStallReason(task);
         records.push({
           identifier,
           status,
           round,
-          reason: decision ? "blocked_decision" : "blocked_external",
+          reason,
           since: task?.blocked_at ?? task?.status_changed_at ?? null,
-          next_action: decision
-            ? "record the decision on the card, then move it out of blocked"
-            : "clear the external blocker named on the card, then move it out of blocked",
+          next_action: BLOCKED_NEXT_ACTION[reason],
           paths: [],
           evidence: evidenceOf({ status, ageMs, task, row }),
         });
         continue;
       }
-      if (!live) {
-        records.push({
-          identifier,
-          status,
-          round,
-          reason: "unknown_stall",
-          since: progress === null ? null : new Date(progress).toISOString(),
-          next_action:
-            "run `taskctl doctor` for this card; if no work is actually running, release it back to todo or restart it",
-          paths: [],
-          evidence: evidenceOf({ status, ageMs, task, row }),
-        });
-      }
+      // A `human` delivery the board cleared is waiting for its person by
+      // design — the console already lists it as an acceptance. Judging it a
+      // stall would duplicate the row and tell the reader to restart work that
+      // is finished.
+      const humanAcceptanceWait =
+        status === "in_review" &&
+        !isReview &&
+        task?.acceptance_mode === "human" &&
+        task?.acceptance_ready === true;
+      if (humanAcceptanceWait) continue;
+      // Work on the review card is work on this original.
+      if (live || reviewedWithLiveWork.has(identifier)) continue;
+      records.push({
+        identifier,
+        status,
+        round,
+        reason: "unknown_stall",
+        since: progress === null ? null : new Date(progress).toISOString(),
+        next_action: unknownNextAction(status),
+        paths: [],
+        evidence: evidenceOf({ status, ageMs, task, row }),
+      });
     }
   }
   return records.sort((left, right) => String(left.since ?? "").localeCompare(String(right.since ?? "")));

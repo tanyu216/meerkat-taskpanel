@@ -503,17 +503,27 @@ progress?* The decision is one pure module, `foundation/stall-watch.mjs`; the pa
 only writer, and the console, the doctor and the drawer read the same record.
 
 **Reasons.** `landing_hold` (an active landing hold — the dirty checkout above), `review_unapplied`
-(a review verdict delivered but not applied after **15 minutes**), `awaiting_question`,
-`blocked_external` / `blocked_decision`, and `unknown_stall` — a card in any judged status
-(`todo`, `in_progress`, `in_review`, `blocked`, `awaiting`) with **no progress for 60 minutes**
-and no live work. `backlog` is a parking lane and is never judged.
+(a review verdict delivered but not applied after **15 minutes**), `awaiting_question`, one
+`blocked_<literal>` for each of the board's eight `blocked_reason` classes (`blocked_decision`,
+`blocked_clarify`, `blocked_dependency`, `blocked_external`, …; an unstated or unknown class is
+`blocked_unknown`, never "external"), and `unknown_stall` — a card in any judged status (`todo`,
+`in_progress`, `in_review`, `blocked`, `awaiting`) with **no progress for 60 minutes** and no live
+work. `backlog` is a parking lane and is never judged.
 
 **What is not a stall.** A `live_session` card, a queue row in `pending` or `processing`, or any
 progress event inside the bound (the newest of `status_changed_at`, `heartbeat_at`, `claimed_at`,
 `created_at`). `updated_at` is deliberately excluded: the watchdog's own `meta.stall` write bumps
-it, and counting it would let a notice reset its own clock. A long-running turn is the normal
-shape of work here; the wording is "no progress for X", never "broken". The bounds are
-conservative on purpose — a late alarm beats a noisy one.
+it, and counting it would let a notice reset its own clock. Two legitimate waits are exempt by
+construction: a `human` delivery the board has cleared (`acceptance_mode=human` and
+`acceptance_ready`) is the person's acceptance — the console already lists it — and an original
+whose **review card** has a live session or a queued handoff is being worked on. A long-running
+turn is the normal shape of work here; the wording is "no progress for X", never "broken". The
+bounds are conservative on purpose — a late alarm beats a noisy one.
+
+**A page is not the board.** The patrol reads `--active` up to `--board-limit` (500). When that
+read is truncated, an absent record is silence, not recovery: the watchdog still writes notices
+for the cards it sees, but it clears no marker and drops no ledger entry until a complete read
+confirms the card moved.
 
 **The write.** The first tick that sees a stall writes one `note` on the card (status, age,
 evidence, next action) and mirrors the record to `meta.stall`, which the wire projects as

@@ -279,12 +279,29 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       });
     }
   }
+  // TP-0242 — the console asks the same question the Web drawer does: a person
+  // owes an acceptance only on a `human` card the board has cleared. The list
+  // read used to be every `in_review` card, so `auto`/`off` deliveries (and a
+  // `human` card whose review round is still open) were presented as work for
+  // the human. `acceptance_ready` is the board's own close gate, so the filter
+  // cannot disagree with the move.
+  const pendingAcceptance = inReview.tasks
+    .filter((task) => task.acceptance_mode === "human" && task.acceptance_ready === true)
+    .map((task) => ({
+      ref: task.identifier,
+      title: task.title ?? null,
+      priority: task.priority ?? null,
+    }));
+
   // TP-0392 — the stall watchdog's records, read from the same `task.stall`
   // projection the drawer renders. A card already listed above (a landing hold,
-  // an open question) keeps its richer row; the stall row adds only what the
-  // other reads do not name — an `unknown_stall`, an unapplied review, an aging
-  // block. The card trail carries the full evidence.
-  const listedRefs = new Set(questions.map((row) => row.ref));
+  // an open question, an acceptance the person owes) keeps its richer row; the
+  // stall row adds only what the other reads do not name — an `unknown_stall`,
+  // an unapplied review, an aging block. The card trail carries the evidence.
+  const listedRefs = new Set([
+    ...questions.map((row) => row.ref),
+    ...pendingAcceptance.map((row) => row.ref),
+  ]);
   for (const task of [...awaiting.tasks, ...inProgress.tasks, ...blocked.tasks, ...inReview.tasks]) {
     const stall = task?.stall;
     if (stall === null || stall === undefined) continue;
@@ -303,20 +320,6 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       stall,
     });
   }
-
-  // TP-0242 — the console asks the same question the Web drawer does: a person
-  // owes an acceptance only on a `human` card the board has cleared. The list
-  // read used to be every `in_review` card, so `auto`/`off` deliveries (and a
-  // `human` card whose review round is still open) were presented as work for
-  // the human. `acceptance_ready` is the board's own close gate, so the filter
-  // cannot disagree with the move.
-  const pendingAcceptance = inReview.tasks
-    .filter((task) => task.acceptance_mode === "human" && task.acceptance_ready === true)
-    .map((task) => ({
-      ref: task.identifier,
-      title: task.title ?? null,
-      priority: task.priority ?? null,
-    }));
 
   // The evolution card's two un-blocked waiting states (ADR 0027 §6.3,
   // TP-0233): a `backlog` draft waits for the person's freeze, and a `todo`

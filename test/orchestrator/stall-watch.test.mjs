@@ -15,11 +15,13 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import {
+  BLOCKED_STALL_REASONS,
   planStalls,
   REVIEW_UNAPPLIED_MS,
   STALL_NO_PROGRESS_MS,
   stallOf,
 } from "../../src/foundation/stall-watch.mjs";
+import { BLOCKED_REASONS } from "../../src/core/domain/enums.mjs";
 import { announceStalls, readStallLedger } from "../../src/orchestrator/stall-notify.mjs";
 
 const NOW = Date.parse("2026-11-24T12:00:00.000Z");
@@ -92,6 +94,68 @@ describe("planStalls — the reason taxonomy", () => {
     const [blocked] = plan([task({ status: "blocked", blocked_reason: "external", blocked_at: ago(4 * 60 * 60_000) })]);
     assert.equal(blocked.reason, "blocked_external");
     assert.match(blocked.next_action, /blocker/i);
+  });
+
+  it("labels each blocked class by its own literal, not all as external", () => {
+    const blocked = (reason) =>
+      plan([task({ status: "blocked", blocked_reason: reason, blocked_at: ago(4 * 60 * 60_000) })])[0];
+    assert.equal(blocked("clarify").reason, "blocked_clarify");
+    assert.match(blocked("clarify").next_action, /answer the open question/i);
+    assert.equal(blocked("dependency").reason, "blocked_dependency");
+    assert.match(blocked("dependency").next_action, /dependency/i);
+    assert.equal(blocked("resource").reason, "blocked_resource");
+    assert.equal(blocked("decision").reason, "blocked_decision");
+    assert.equal(blocked("defect").reason, "blocked_defect");
+    assert.equal(blocked("out_of_bounds").reason, "blocked_out_of_bounds");
+    assert.equal(blocked("external").reason, "blocked_external");
+    assert.equal(blocked("").reason, "blocked_unknown", "an unstated class is not called external");
+    assert.equal(blocked("something-new").reason, "blocked_unknown");
+    assert.deepEqual(
+      BLOCKED_STALL_REASONS,
+      BLOCKED_REASONS.map((reason) => `blocked_${reason}`),
+      "the reason vocabulary mirrors the board's blocked literals",
+    );
+  });
+
+  it("does not call a legitimate wait a stall", () => {
+    // A `human` delivery the board has cleared is the person's acceptance: the
+    // console already lists it, and the card is finished, not stuck.
+    assert.deepEqual(
+      plan([
+        task({
+          status: "in_review",
+          acceptance_mode: "human",
+          acceptance_ready: true,
+          acceptance: ["done"],
+        }),
+      ]),
+      [],
+    );
+    // The same card with the board not ready is still judged: the loop has not
+    // finished applying a review.
+    assert.equal(
+      plan([task({ status: "in_review", acceptance_mode: "human", acceptance_ready: false })])[0].reason,
+      "unknown_stall",
+    );
+    // Work on the review card is work on its original.
+    const original = task({ identifier: "P-1", status: "in_review" });
+    const review = { identifier: "P-9", status: "in_progress", review_of: "P-1", live_session: true };
+    assert.deepEqual(plan([original, review]), [], "a live review is the original's progress");
+    const queued = { identifier: "P-9", status: "in_progress", review_of: "P-1", live_session: false };
+    assert.deepEqual(
+      plan([original, queued], { queueRows: [{ card: "P-9", status: "processing" }] }),
+      [],
+      "a processing review dispatch is progress too",
+    );
+    // A review card that is not live and not queued leaves the original stalled.
+    const stalled = plan([original, { ...queued }]).find((record) => record.identifier === "P-1");
+    assert.equal(stalled.reason, "unknown_stall");
+  });
+
+  it("advises by status instead of a generic restart", () => {
+    assert.match(plan([task({ status: "todo" })])[0].next_action, /dispatch/i);
+    assert.match(plan([task({ status: "in_progress" })])[0].next_action, /release it back to todo or restart/i);
+    assert.match(plan([task({ status: "in_review" })])[0].next_action, /not been accepted/i);
   });
 
   it("falls back to unknown_stall for a non-terminal card with no progress and no live work", () => {
@@ -274,6 +338,36 @@ describe("announceStalls — one note per (card, round, reason)", () => {
     const meta = recovered.calls.find((args) => args[1] === "meta");
     assert.equal(meta[meta.indexOf("--meta") + 1], "stall=", "the marker is emptied, not left stale");
     assert.equal(recovered.calls.filter((args) => args[1] === "add").length, 0, "recovery is not a comment");
+    assert.deepEqual(readStallLedger(dir).value.cards, {});
+  });
+
+  it("does not clear a marker on a truncated board read", () => {
+    const dir = tempDir();
+    const first = sentinel();
+    announceStalls({ invoke: first.invoke, stateDir: dir, records: plan([task()]), now: NOW });
+    assert.ok(readStallLedger(dir).value.cards["P-1"], "the notice is recorded");
+
+    const partial = sentinel();
+    const result = announceStalls({
+      invoke: partial.invoke,
+      stateDir: dir,
+      records: [],
+      complete: false,
+      now: NOW + 60_000,
+    });
+    assert.equal(result.cleared, 0);
+    assert.deepEqual(partial.calls, [], "no marker clear and no note on an incomplete read");
+    assert.ok(readStallLedger(dir).value.cards["P-1"], "the entry survives the page");
+
+    const complete = sentinel();
+    const recovered = announceStalls({
+      invoke: complete.invoke,
+      stateDir: dir,
+      records: [],
+      complete: true,
+      now: NOW + 120_000,
+    });
+    assert.equal(recovered.cleared, 1, "a complete read still clears the recovery");
     assert.deepEqual(readStallLedger(dir).value.cards, {});
   });
 

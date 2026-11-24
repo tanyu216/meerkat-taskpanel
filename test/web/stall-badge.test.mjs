@@ -17,13 +17,24 @@ import { describe, it } from "node:test";
 
 import { EXTRA } from "../../web/src/i18n/extra.mjs";
 
-const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/src");
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, "../..");
+const SRC = resolve(ROOT, "web/src");
 const DRAWER = readFileSync(resolve(SRC, "components/detail/DetailDrawer.vue"), "utf8");
 const CSS = readFileSync(resolve(SRC, "styles/app.css"), "utf8");
-const SMOKE = readFileSync(
-  resolve(dirname(fileURLToPath(import.meta.url)), "../../web/scripts/dom-smoke.mjs"),
-  "utf8",
-);
+const SMOKE = readFileSync(resolve(ROOT, "web/scripts/dom-smoke.mjs"), "utf8");
+const BLOCKS = readFileSync(resolve(ROOT, "design/BLOCKS.md"), "utf8");
+const CONTRACT = readFileSync(resolve(ROOT, "test/web/blocks.contract.mjs"), "utf8");
+
+/** The six hooks the stall marker owns, in both design records. */
+const STALL_HOOKS = [
+  "data-detail-stall-badge",
+  "data-detail-stall-badge-label",
+  "data-detail-stall",
+  "data-detail-stall-reason",
+  "data-detail-stall-paths",
+  "data-detail-stall-next",
+];
 
 /** The opening tag that carries `attribute`, wherever it is in `markup`. */
 function tagCarrying(markup, attribute) {
@@ -35,8 +46,14 @@ const REASONS = [
   "landing_hold",
   "review_unapplied",
   "awaiting_question",
-  "blocked_external",
+  "blocked_clarify",
   "blocked_decision",
+  "blocked_dependency",
+  "blocked_out_of_bounds",
+  "blocked_defect",
+  "blocked_external",
+  "blocked_resource",
+  "blocked_unknown",
   "unknown_stall",
 ];
 
@@ -71,6 +88,18 @@ describe("web · the stall marker", () => {
         const value = EXTRA[language]?.[key];
         assert.ok(typeof value === "string" && value !== "", `${language} is missing ${key}`);
       }
+    }
+  });
+
+  it("records every hook in the design block and its hand transcription", () => {
+    // The review round 1 finding: the drawer grew six hooks while neither
+    // `design/BLOCKS.md` B09 nor `test/web/blocks.contract.mjs` named them.
+    for (const hook of STALL_HOOKS) {
+      assert.ok(BLOCKS.includes(hook), `design/BLOCKS.md B09 is missing ${hook}`);
+      assert.ok(
+        CONTRACT.includes(`"[${hook}]"`),
+        `test/web/blocks.contract.mjs B09 does not require ${hook}`,
+      );
     }
   });
 

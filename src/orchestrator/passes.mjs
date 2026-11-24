@@ -1350,6 +1350,9 @@ export async function runPatrolOnce(opts, env = process.env) {
     const announced = announceStalls({
       stateDir,
       records: stalls,
+      // A truncated read is a page, not the board: a card missing from it is
+      // not evidence of recovery, so the marker is kept until a complete read.
+      complete: read.truncated !== true,
       log,
       invoke: (args) => runCli(opts, BOARD_ACTOR_ID, args, { actorKind: SYSTEM_KIND }),
     });

@@ -703,6 +703,42 @@ describe("the live-session console — the stall watchdog", () => {
     assert.equal(rows[0].age_ms, 2 * 60 * 60_000, "the row is aged from the stall's own clock");
   });
 
+  it("does not duplicate the acceptance row with a stale stall row", async () => {
+    const dir = tempDir();
+    const tasks = {
+      awaiting: [],
+      in_progress: [],
+      blocked: [],
+      in_review: [
+        {
+          identifier: "T-30",
+          title: "Accept me",
+          status: "in_review",
+          acceptance_mode: "human",
+          acceptance_ready: true,
+          stall: {
+            reason: "unknown_stall",
+            since: "2025-12-31T22:00:00Z",
+            next_action: "check the card",
+            paths: [],
+          },
+        },
+      ],
+    };
+    const { script } = sentinelCli(dir, { tasks, comments: {} });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    assert.deepEqual(result.pending_acceptance.map((entry) => entry.ref), ["T-30"]);
+    assert.equal(
+      result.questions.filter((entry) => entry.ref === "T-30").length,
+      0,
+      "the acceptance row is the person's only row for that card",
+    );
+  });
+
   it("does not add a stall row for a card already listed with a richer row", async () => {
     const dir = tempDir();
     const tasks = {
