@@ -15,12 +15,17 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
+import { tokenize } from "../../src/cli/argv.mjs";
 import { reviewCreateArgs } from "../../src/orchestrator/board.mjs";
 import { cleanupTempDirs, dataOf, withCli } from "../cli/helpers/cli-harness.mjs";
 
 after(cleanupTempDirs);
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
+
+// TP-0397 — the frozen item QS-0007's review card could not carry. It starts
+// with `--`, so as its own argv token the tokenizer reads it as a new flag.
+const DASHED_ITEM = "--allow-partial 可放宽坏行比例但绕不过硬 ERROR";
 
 const ACTION = Object.freeze({
   project_id: "demo",
@@ -31,7 +36,7 @@ const ACTION = Object.freeze({
   round: 1,
   target: "review:DEMO-0001:r1",
   idem: "loop-review|DEMO-0001|r1",
-  acceptance: ["the thing works"],
+  acceptance: ["the thing works", DASHED_ITEM],
 });
 
 const flagValue = (args, flag) => args[args.indexOf(flag) + 1];
@@ -59,6 +64,19 @@ describe("the review-card protocol", () => {
       args.some((arg) => arg === "--as-human" || arg.startsWith("--reporter")),
       false,
       `the loop must not file as the human: ${JSON.stringify(args)}`,
+    );
+  });
+
+  it("carries an acceptance item that starts with -- as a value, not a flag", () => {
+    // The CLI tokenizer does not know which flags take a value until the
+    // command is known, so `--acceptance <text>` reads a `--`-leading text as a
+    // new flag and leaves the option valueless. The `=` form binds it (TP-0397).
+    const args = reviewCreateArgs(ACTION);
+    assert.deepEqual(tokenize(args).flags.get("acceptance"), ACTION.acceptance);
+    assert.equal(
+      args.some((arg) => arg.startsWith("--allow-partial")),
+      false,
+      `the item must not reach argv as a flag of its own: ${JSON.stringify(args)}`,
     );
   });
 
@@ -111,7 +129,7 @@ describe("the review-card protocol", () => {
       assert.equal(created.task.meta.review_round, 1);
       assert.equal(created.task.meta.flow, "B");
       assert.equal(created.task.assignee.display_name, "jobs");
-      assert.deepEqual(created.task.meta.acceptance, ["the thing works"]);
+      assert.deepEqual(created.task.meta.acceptance, ACTION.acceptance);
     });
   });
 

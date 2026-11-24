@@ -83,6 +83,19 @@ export function boardRefusal(read) {
   };
 }
 
+/**
+ * A `--name=value` argv pair, for a free-text value.
+ *
+ * The space form is ambiguous to the tokenizer: it cannot know that
+ * `--acceptance` takes a value until the command is known, so a value that
+ * itself starts with `--` is read as a new flag and the option is left
+ * valueless (TP-0397 — a frozen acceptance item may start with `--`). The `=`
+ * form binds everything after it, dashes included.
+ */
+function optionArg(flag, value) {
+  return `${flag}=${String(value)}`;
+}
+
 export function reviewCreateArgs(action) {
   return [
     "issue", "create",
@@ -110,7 +123,7 @@ export function reviewCreateArgs(action) {
     "--review-round", String(action.round),
     "--target", action.target,
     "--idem", action.idem,
-    ...action.acceptance.flatMap((text) => ["--acceptance", text]),
+    ...action.acceptance.map((text) => optionArg("--acceptance", text)),
   ];
 }
 
@@ -1201,9 +1214,10 @@ export async function runWorkflowPass(opts, config, log) {
     appendAcceptance: (ref, items) => {
       // Append-only and idempotent at the board: a normalised duplicate is
       // ignored, and the baseline is unlocked once the rework move has landed.
+      // A reviewer's must-fix item is free text and may start with `--` too.
       const read = invoke([
         "issue", "update", ref,
-        ...items.flatMap((item) => ["--acceptance", String(item)]),
+        ...items.map((item) => optionArg("--acceptance", item)),
       ]);
       return read.ok ? { ok: true } : boardRefusal(read);
     },
