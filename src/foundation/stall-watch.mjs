@@ -76,16 +76,18 @@ function timeOf(value) {
   return Number.isFinite(at) ? at : null;
 }
 
-/** The newest evidence of progress this card carries, or `null`. */
+/**
+ * The newest evidence of progress this card carries, or `null`.
+ *
+ * `updated_at` is deliberately **not** here: the watchdog itself writes
+ * `meta.stall` through the ordinary task update, which bumps `updated_at`.
+ * Counting it would let the notice reset its own clock and clear itself on the
+ * next tick. Progress is a status change, a claim, a heartbeat, or the card's
+ * creation — events a stalled card does not produce by being noticed.
+ */
 function progressAt(task) {
   let newest = null;
-  for (const value of [
-    task?.updated_at,
-    task?.status_changed_at,
-    task?.heartbeat_at,
-    task?.claimed_at,
-    task?.created_at,
-  ]) {
+  for (const value of [task?.status_changed_at, task?.heartbeat_at, task?.claimed_at, task?.created_at]) {
     const at = timeOf(value);
     if (at !== null && (newest === null || at > newest)) newest = at;
   }
@@ -147,8 +149,7 @@ export function planStalls(input = {}) {
     const ageMs = progress === null ? null : Math.max(0, now - progress);
     const row = liveQueueRow(identifier, queueRows);
     const live = task?.live_session === true || row !== null;
-    const statusSince =
-      timeOf(task?.status_changed_at) ?? timeOf(task?.updated_at) ?? timeOf(task?.created_at);
+    const statusSince = timeOf(task?.status_changed_at) ?? timeOf(task?.created_at);
     const statusAge = statusSince === null ? null : Math.max(0, now - statusSince);
 
     const hold = holds.find((entry) => String(entry?.identifier ?? "") === identifier) ?? null;

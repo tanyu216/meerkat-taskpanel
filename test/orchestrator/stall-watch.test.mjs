@@ -126,17 +126,29 @@ describe("planStalls — the reason taxonomy", () => {
   });
 
   it("keeps quiet inside the bound, in backpack parking and on a terminal card", () => {
-    assert.deepEqual(plan([task({ updated_at: ago(STALL_NO_PROGRESS_MS - 60_000) })]), []);
+    assert.deepEqual(plan([task({ status_changed_at: ago(STALL_NO_PROGRESS_MS - 60_000) })]), []);
     assert.deepEqual(plan([task({ status: "backlog" })]), [], "backlog is a parking lane, not a stall");
     assert.deepEqual(plan([task({ status: "done" })]), []);
     assert.deepEqual(plan([task({ status: "canceled" })]), []);
   });
 
   it("takes the newest progress event, not only the status change", () => {
+    assert.deepEqual(
+      plan([task({ status_changed_at: ago(3 * 60 * 60_000), heartbeat_at: ago(5 * 60_000) })]),
+      [],
+      "a fresh heartbeat is progress",
+    );
+  });
+
+  it("does not count the watchdog's own marker write as progress", () => {
+    // `announceStalls` writes `meta.stall` through the ordinary task update,
+    // which bumps `updated_at`. If the clock read that field the notice would
+    // reset itself and clear on the next tick — a comment every other tick.
     const record = plan([
-      task({ status_changed_at: ago(3 * 60 * 60_000), updated_at: ago(5 * 60_000) }),
+      task({ status_changed_at: ago(3 * 60 * 60_000), updated_at: ago(60_000) }),
     ]);
-    assert.deepEqual(record, [], "a comment on the card is progress");
+    assert.equal(record.length, 1, "a recent updated_at alone is not progress");
+    assert.equal(record[0].reason, "unknown_stall");
   });
 
   it("clears the record when the card recovers", () => {

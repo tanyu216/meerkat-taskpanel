@@ -509,10 +509,11 @@ only writer, and the console, the doctor and the drawer read the same record.
 and no live work. `backlog` is a parking lane and is never judged.
 
 **What is not a stall.** A `live_session` card, a queue row in `pending` or `processing`, or any
-progress event inside the bound (the newest of `status_changed_at`, `updated_at`, `heartbeat_at`,
-`claimed_at`, `created_at`). A long-running turn is the normal shape of work here; the wording is
-"no progress for X", never "broken". The bounds are conservative on purpose — a late alarm beats a
-noisy one.
+progress event inside the bound (the newest of `status_changed_at`, `heartbeat_at`, `claimed_at`,
+`created_at`). `updated_at` is deliberately excluded: the watchdog's own `meta.stall` write bumps
+it, and counting it would let a notice reset its own clock. A long-running turn is the normal
+shape of work here; the wording is "no progress for X", never "broken". The bounds are
+conservative on purpose — a late alarm beats a noisy one.
 
 **The write.** The first tick that sees a stall writes one `note` on the card (status, age,
 evidence, next action) and mirrors the record to `meta.stall`, which the wire projects as
