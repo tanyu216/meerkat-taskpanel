@@ -14,7 +14,7 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
@@ -29,9 +29,12 @@ describe("chat skill: shape", () => {
   it("carries SKILL.md and its references, and no execution body", () => {
     assert.ok(existsSync(join(CHAT_SKILL, "SKILL.md")), "the skill must carry its charter");
     for (const rel of [
+      "references/status.md",
+      "references/answer.md",
+      "references/accept.md",
+      "references/health.md",
+      "references/edit.md",
       "references/console.md",
-      "references/answering.md",
-      "references/acceptance.md",
       "references/watch.md",
     ]) {
       assert.ok(existsSync(join(CHAT_SKILL, rel)), `${rel} must land`);
@@ -56,6 +59,35 @@ describe("chat skill: shape", () => {
       "the human's console must be invocable by the model, not command-only",
     );
     assert.equal(text.includes("$ARGUMENTS"), false, "the skill takes no argument placeholder");
+  });
+
+  it("folds the old answering and acceptance pages into the new ones", () => {
+    // One home per rule: the two old pages were merged into answer.md / accept.md and
+    // retired, and no numbered operation section is left in the entry.
+    for (const retired of ["references/answering.md", "references/acceptance.md"]) {
+      assert.equal(existsSync(join(CHAT_SKILL, retired)), false, `${retired} is folded away`);
+    }
+    const entry = readFileSync(join(CHAT_SKILL, "SKILL.md"), "utf8");
+    assert.equal(/^## \d\./m.test(entry), false, "the operations live in references, not the entry");
+  });
+
+  it("stays a router inside the 6 KB entry budget", () => {
+    // The entry is paid once per session; the operations live in references. The cap is
+    // the card's frozen budget, and every operation's page must be reachable from here.
+    const file = join(CHAT_SKILL, "SKILL.md");
+    assert.ok(statSync(file).size <= 6_000, `SKILL.md is ${statSync(file).size} B (≤ 6,000)`);
+    const text = readFileSync(file, "utf8");
+    for (const page of [
+      "references/status.md",
+      "references/answer.md",
+      "references/accept.md",
+      "references/health.md",
+      "references/edit.md",
+      "references/console.md",
+      "references/watch.md",
+    ]) {
+      assert.ok(text.includes(page), `the router reaches ${page}`);
+    }
   });
 });
 
@@ -131,6 +163,7 @@ describe("chat skill: the shipped files are language-neutral", () => {
 
 describe("chat skill: the four things a human asks for", () => {
   const text = readFileSync(join(CHAT_SKILL, "SKILL.md"), "utf8");
+  const page = (name) => readFileSync(join(CHAT_SKILL, "references", name), "utf8");
 
   it("opens the board once with the two read-only reads", () => {
     assert.match(text, /taskctl doctor --json/);
@@ -139,27 +172,30 @@ describe("chat skill: the four things a human asks for", () => {
   });
 
   it("reads a card with its trail before summarising progress", () => {
-    assert.match(text, /issue get <ref> --json --include comments --include reports/);
-    assert.match(text, /acceptance\[/);
-    assert.match(text, /report/i);
-    assert.match(text, /assignee/);
-    assert.match(text, /next act|next actor|what is left|next step/i);
+    const status = page("status.md");
+    assert.match(status, /issue get <ref> --json --include comments --include reports/);
+    assert.match(status, /acceptance\[/);
+    assert.match(status, /report/i);
+    assert.match(status, /assignee/);
+    assert.match(status, /next act|next actor|what is left|next step/i);
   });
 
   it("keeps a waiting register for questions and pending acceptance", () => {
-    assert.match(text, /questions\[\]/);
-    assert.match(text, /pending_acceptance/);
-    assert.match(text, /one card at a time/i);
-    assert.match(text, /awaiting/);
-    assert.match(text, /in_review/);
+    const status = page("status.md");
+    assert.match(status, /questions\[\]/);
+    assert.match(status, /pending_acceptance/);
+    assert.match(status, /one card at a time/i);
+    assert.match(status, /awaiting/);
+    assert.match(status, /in_review/);
   });
 
   it("answers a question in the human's own words, after showing them", () => {
-    assert.match(text, /comment add <ref>/);
-    assert.match(text, /--as-human/);
-    assert.match(text, /show .*before|before .*write|show the exact/i);
-    assert.match(text, /never paraphrase/i);
-    assert.match(text, /you decide|go with your recommendation/i, "delegation is a yes, not a licence to invent");
+    const answer = page("answer.md");
+    assert.match(answer, /comment add <ref>/);
+    assert.match(answer, /--as-human/);
+    assert.match(answer, /show .*before|before .*write|show the exact/i);
+    assert.match(answer, /never paraphrase/i);
+    assert.match(answer, /you decide|go with your recommendation/i, "delegation is a yes, not a licence to invent");
   });
 
   it("mirrors the human's language instead of defaulting to English", () => {
@@ -174,27 +210,30 @@ describe("chat skill: the four things a human asks for", () => {
     // An `awaiting` card requeues itself when a human comments; an `in_progress`
     // agent question does not, so the chat skill has to move that one to `todo`
     // after recording the answer or the stopped worker's card is left behind.
-    assert.match(text, /awaiting[^\n]*todo|todo[^\n]*awaiting/i);
-    assert.match(text, /in_progress[^\n]*todo|todo[^\n]*in_progress/i);
-    assert.match(text, /do not move it again|never move it again/i);
+    const answer = page("answer.md");
+    assert.match(answer, /awaiting[^\n]*todo|todo[^\n]*awaiting/i);
+    assert.match(answer, /in_progress[^\n]*todo|todo[^\n]*in_progress/i);
+    assert.match(answer, /do not move it again|never move it again/i);
   });
 
   it("accepts only a delivered, evidenced card in the mode the card names", () => {
-    assert.match(text, /acceptance_mode/);
-    assert.match(text, /issue move <ref> done/);
-    assert.match(text, /current (delivery )?round/i);
-    assert.match(text, /ACCEPTANCE_FORBIDDEN|REVIEW_PENDING|ACCEPTANCE_INCOMPLETE/);
-    assert.match(text, /never .*cancel|not .*cancel/i);
+    const accept = page("accept.md");
+    assert.match(accept, /acceptance_mode/);
+    assert.match(accept, /issue move <ref> done/);
+    assert.match(accept, /current (delivery )?round/i);
+    assert.match(accept, /ACCEPTANCE_FORBIDDEN|REVIEW_PENDING|ACCEPTANCE_INCOMPLETE/);
+    assert.match(accept, /never .*cancel|not .*cancel/i);
   });
 
   it("reports the loop's health and the abnormal cards without changing them", () => {
-    assert.match(text, /attention_reasons/);
-    assert.match(text, /stuck_cards/);
-    assert.match(text, /blocked_acceptance/);
-    assert.match(text, /unlanded/);
-    assert.match(text, /looping/);
-    assert.match(text, /blocked_reason/);
-    assert.match(text, /report only|never .*behind the human|do not .*unblock/i);
+    const health = page("health.md");
+    assert.match(health, /attention_reasons/);
+    assert.match(health, /stuck_cards/);
+    assert.match(health, /blocked_acceptance/);
+    assert.match(health, /unlanded/);
+    assert.match(health, /looping/);
+    assert.match(health, /blocked_reason/);
+    assert.match(health, /report only|never .*behind the human|do not .*unblock/i);
   });
 });
 
@@ -204,7 +243,7 @@ describe("chat skill: watch mode on the waiting queue", () => {
 
   it("enters on request with a ten-minute hold and a console safety read", () => {
     assert.match(text, /watch mode/i);
-    assert.match(text, /keep checking|notify me when a card needs me/i);
+    assert.match(watchText(), /keep checking|notify me when a card needs me/i);
     assert.match(watchText(), /taskctl events follow/);
     assert.match(watchText(), /--after <rev>/);
     assert.match(watchText(), /--hold 600000/);
@@ -225,9 +264,9 @@ describe("chat skill: watch mode on the waiting queue", () => {
     // A stall row is a watchdog notice, not a question: the console and the skill
     // must say so, and the allowlist principle must be written down where a future
     // watchdog reason is added.
-    const skill = readFileSync(join(CHAT_SKILL, "SKILL.md"), "utf8");
+    const status = readFileSync(join(CHAT_SKILL, "references", "status.md"), "utf8");
     const consoleDoc = readFileSync(join(CHAT_SKILL, "references", "console.md"), "utf8");
-    assert.match(skill, /kind: "stall"/);
+    assert.match(status, /kind: "stall"/);
     assert.match(consoleDoc, /kind: "stall"/);
     assert.match(consoleDoc, /blocked_dependency/);
     assert.match(consoleDoc, /allowlist|next actor is the human|next act.*human/i);
@@ -260,8 +299,8 @@ describe("chat skill: watch mode on the waiting queue", () => {
 
   it("hands the human's answer and acceptance to the existing flows", () => {
     const watch = watchText();
-    assert.match(watch, /answering\.md/);
-    assert.match(watch, /acceptance\.md/);
+    assert.match(watch, /answer\.md/);
+    assert.match(watch, /accept\.md/);
     assert.match(watch, /show-then-write/i);
   });
 
@@ -274,7 +313,7 @@ describe("chat skill: watch mode on the waiting queue", () => {
     assert.match(watch, /--event task_updated:changes\.fields=meta/);
     assert.match(watch, /15-second heartbeat/i);
     assert.match(watch, /never part of the\s+hold/i);
-    assert.match(text, /ten minutes/i);
+    assert.match(watch, /ten minutes/i);
   });
 
   it("owns one session, answers first, and never delegates or keeps state", () => {
@@ -293,9 +332,9 @@ describe("chat skill: watch mode on the waiting queue", () => {
     assert.match(watch, /lost its place/i);
     assert.match(watch, /announce the current queue once/i);
     assert.match(watch, /never add a state file/i);
-    assert.match(text, /dedicated session/i);
-    assert.match(text, /never delegate the watch/i);
-    assert.match(text, /lost its place/i);
+    assert.match(watch, /dedicated session/i);
+    assert.match(watch, /never delegate the watch/i);
+    assert.match(watch, /lost its place/i);
   });
 });
 
@@ -327,9 +366,12 @@ describe("chat skill: references resolve where the skill is installed", () => {
   const skillDir = CHAT_SKILL;
   const files = [
     "SKILL.md",
+    "references/status.md",
+    "references/answer.md",
+    "references/accept.md",
+    "references/health.md",
+    "references/edit.md",
     "references/console.md",
-    "references/answering.md",
-    "references/acceptance.md",
     "references/watch.md",
   ];
   const read = (rel) => readFileSync(join(skillDir, rel), "utf8");
