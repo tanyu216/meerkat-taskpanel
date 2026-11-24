@@ -340,6 +340,11 @@ export const EXTRA = {
     // term `Live` in every language; this key is the accessible name, so a
     // screen reader hears what the dot means rather than the colour.
     "card.live": "Live session",
+    // TP-0440 — the card's platform badge when the card's own assignment
+    // snapshot recorded the category `agent` rather than a platform. The badge
+    // states that fact; it never guesses a platform. The product term stays
+    // English in every language (GLOSSARY.md: 中文镜像沿用英文).
+    "card.agentUnrecorded": "agent",
   },
   zh: {
     "access.token.placeholder": "保存时将重新生成 access token",
@@ -535,5 +540,9 @@ export const EXTRA = {
     // TP-0260 — 卡片的实时会话标识。可见文字是产品术语 `Live`（各语言一致），
     // 这个键是它的无障碍名称。
     "card.live": "实时会话",
+    // TP-0440 —— 卡片自己的指派快照只记了类别 `agent`、没记平台时的平台 badge
+    // 文案。它陈述这一事实，不猜平台；产品术语两语言一致（GLOSSARY.md：中文镜像
+    // 沿用英文）。
+    "card.agentUnrecorded": "agent",
   },
 };
