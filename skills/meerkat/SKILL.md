@@ -1,6 +1,6 @@
 ---
 name: meerkat
-description: Use this skill when an agent must operate a Meerkat TaskPanel card through the local `taskctl` kanban — claim, heartbeat, comment, answer an on-card question, read or re-export the brief (`card.md`), create or split cards (uploading a plan, spec or reference file as an attachment), link relations, move status, deliver with a report, review, accept or reopen, and export the board as markdown. Trigger on Meerkat, taskpanel, taskctl, the task board, a task card, `card.md`, card file, `export md`, re-export, brief, deliver, heartbeat, acceptance, review, or an awaiting question; on a supervisor handoff or role workflow that only says read the brief or deliver the card. A human asking in a live session about progress, waiting questions, acceptance or board health is the `meerkat-chat` console's, not this mechanics contract. Works the same on any agent runtime — Claude, Codex and pi are all covered.
+description: Operate a Meerkat TaskPanel card via `taskctl` — claim, heartbeat, comment, answer an awaiting question, read the brief or re-export `card.md`, create or split cards with a plan attachment, move status, deliver with a report, accept or review, export the task board. Also on a task board, task card, `export md`, brief, deliver, heartbeat, acceptance, review, awaiting, a supervisor handoff or role workflow. Progress questions are `meerkat-chat`.
 ---
 
 # Meerkat TaskPanel
