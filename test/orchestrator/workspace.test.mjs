@@ -238,6 +238,62 @@ describe("orchestrator/workspace — create and remove", () => {
     assert.equal(result.code, "WORKSPACE_NOT_GIT");
   });
 
+  it("separates 'this is the checkout root' from 'this is inside a work tree'", () => {
+    const inside = (cmd, argv) => (argv.includes("--is-inside-work-tree") ? OK("true\n") : OK(""));
+    assert.equal(ws.isGitCheckout("/p/sub", { exists: () => false }), false);
+    assert.equal(ws.isInsideGitWorkTree("/p/sub", { run: inside }), true);
+    assert.equal(
+      ws.isInsideGitWorkTree("/p", { run: () => FAIL("fatal: not a git repository", 128) }),
+      false,
+      "git answering no is 'not inside', never a throw",
+    );
+    assert.equal(ws.isInsideGitWorkTree("/p", { run: () => null }), false, "git unavailable is 'not inside'");
+    assert.equal(ws.isInsideGitWorkTree("/p", { run: () => OK("false\n") }), false);
+    assert.equal(
+      ws.isWorkTreeDirectory("/p", { exists: () => true, run: () => FAIL("must not run", 128) }),
+      true,
+      "a checkout root short-circuits without shelling out",
+    );
+    assert.equal(ws.isWorkTreeDirectory("/p/sub", { exists: () => false, run: inside }), true);
+    assert.equal(
+      ws.isWorkTreeDirectory("/p/sub", { exists: () => false, run: () => FAIL("no", 128) }),
+      false,
+    );
+  });
+
+  it("creates a lane for a project directory inside a work tree, not only at its root", () => {
+    const { run, calls } = recorder([
+      ["--is-inside-work-tree", OK("true\n")],
+      ["rev-parse --abbrev-ref HEAD", OK("dev\n")],
+      ["worktree add", OK("")],
+    ]);
+    const result = ws.createWorkspace({
+      projectDir: "/p/sub",
+      entry: entryNone,
+      identifier: "TP-0002",
+      round: 1,
+      previousBranch: null,
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.workspace.project_dir, "/p/sub");
+    const probe = calls.find((call) => call.argv.includes("--is-inside-work-tree"));
+    assert.deepEqual(probe.argv, ["-C", "/p/sub", "rev-parse", "--is-inside-work-tree"]);
+    const add = calls.find((call) => call.argv.includes("worktree") && call.argv.includes("add"));
+    assert.deepEqual(add.argv, [
+      "-C",
+      "/p/sub",
+      "worktree",
+      "add",
+      "-b",
+      "lane/TP-0002",
+      "/p/sub/.worktrees/TP-0002",
+      "dev",
+    ]);
+  });
+
   it("re-attaches a surviving same-round lane branch without -b and without resolving a base", () => {
     const { run, calls } = recorder([
       ["worktree prune", OK("")],
@@ -716,6 +772,31 @@ describe("orchestrator/workspace — integration landing", () => {
       "old0000",
     ]);
     assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false);
+  });
+
+  it("recognises the primary checkout when the project is a repository subdirectory", () => {
+    // `git worktree list` names a worktree by its root, so a project mapped to
+    // /p/sub must be compared at /p — otherwise the human's own checkout reads
+    // as a foreign holder and every landing is refused.
+    const { run, calls } = recorder([
+      ["rev-parse --show-toplevel", OK("/p\n")],
+      ...baseResponses([{ path: "/p", branch: "dev" }]),
+      ["merge --ff-only", OK("")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace: { ...workspace, project_dir: "/p/sub" },
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.strategy, "integration");
+    const probe = calls.find((call) => call.argv.includes("--show-toplevel"));
+    assert.deepEqual(probe.argv, ["-C", "/p/sub", "rev-parse", "--show-toplevel"]);
+    const ff = calls.find((call) => call.argv.includes("--ff-only"));
+    assert.deepEqual(ff.argv, ["-C", "/p/sub", "merge", "--ff-only", "merge111"]);
+    assert.equal(calls.some((call) => call.argv.includes("update-ref")), false);
   });
 
   it("refuses when another worktree has the integration branch checked out", () => {
@@ -1894,6 +1975,91 @@ describe("orchestrator/workspace — real git", () => {
       );
     } finally {
       rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * A repository whose board project is one of its subdirectories — the shape
+   * `docs/projects.md` allows (`local_path` is any absolute directory) and the
+   * shape that has no `.git` of its own.
+   */
+  function makeSubdirRepo(prefix, sub = "sub") {
+    const root = mkdtempSync(join(tmpdir(), prefix));
+    const repo = join(root, "repo");
+    const project = join(repo, sub);
+    execFileSync("git", ["init", "-q", "-b", "dev", repo]);
+    execFileSync("git", ["-C", repo, "config", "user.email", "test@example.com"]);
+    execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
+    // `.worktrees/` has no leading slash, so it ignores the lane directory at
+    // any depth — including under the project's own subdirectory.
+    writeFileSync(join(repo, ".gitignore"), ".worktrees/\n");
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, "a.txt"), "a\n");
+    execFileSync("git", ["-C", repo, "add", "-A"]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "-m", "base"]);
+    return { root, repo, project };
+  }
+
+  it("creates a lane for a project mapped to a repository subdirectory", { skip: !gitAvailable }, () => {
+    const { root, project } = makeSubdirRepo("meerkat-subdir-create-");
+    try {
+      assert.equal(existsSync(join(project, ".git")), false, "the project directory has no .git of its own");
+      const created = ws.createWorkspace({
+        projectDir: project,
+        entry: null,
+        identifier: "TP-0100",
+        round: 1,
+        previousBranch: null,
+      });
+      assert.equal(created.ok, true, created.message);
+      assert.equal(created.workspace.project_dir, project);
+      assert.equal(created.workspace.path, join(project, ".worktrees", "TP-0100"));
+      // A worktree is a checkout of the whole repository: the project's own
+      // subtree is there, under the lane's root.
+      assert.ok(
+        existsSync(join(created.workspace.path, "sub", "a.txt")),
+        "the lane is a checkout of the base",
+      );
+      assert.equal(
+        git(created.workspace.path, "rev-parse", "--abbrev-ref", "HEAD"),
+        "lane/TP-0100",
+        "the lane branch is checked out in the new tree",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lands a subdirectory project's lane through the integration worktree", { skip: !gitAvailable }, () => {
+    const { root, repo, project } = makeSubdirRepo("meerkat-subdir-land-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      const landed = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
+      assert.equal(landed.ok, true, landed.message);
+      assert.equal(landed.strategy, "integration");
+      assert.equal(git(repo, "rev-parse", "--abbrev-ref", "HEAD"), "dev", "the human checkout stays on dev");
+      assert.equal(git(repo, "rev-parse", "dev"), landed.sha, "dev advanced to the merge commit");
+      assert.ok(existsSync(join(repo, "b.txt")), "the checkout was fast-forwarded past the landing");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lands a subdirectory project's lane in the checkout strategy", { skip: !gitAvailable }, () => {
+    const { root, repo, project } = makeSubdirRepo("meerkat-subdir-checkout-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      const landed = ws.landWorkspace({
+        workspace: lane,
+        entry: { merge_ref: "dev" },
+        strategy: "checkout",
+      });
+      assert.equal(landed.ok, true, landed.message);
+      assert.equal(landed.strategy, "checkout");
+      assert.equal(git(repo, "branch", "--show-current"), "dev");
+      assert.ok(existsSync(join(repo, "b.txt")), "the merge ran in the repository checkout");
+    } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });

@@ -17,7 +17,7 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -3310,6 +3310,77 @@ describe("worktree admission", () => {
     );
     assert.equal(review.ok, true);
     assert.equal(admission.dirFor("T-9"), worktree, "the reviewer sees the delivered tree");
+  });
+
+  it("keeps shared mode for a directory that is not inside a work tree", async () => {
+    const f = fixture();
+    rmSync(join(f.app, ".git"), { recursive: true, force: true });
+    const notGit = (cmd, argv) =>
+      argv.includes("--is-inside-work-tree")
+        ? { status: 128, stdout: "", stderr: "fatal: not a git repository" }
+        : { status: 0, stdout: "dev\n", stderr: "" };
+    const admission = admissionFor(f, notGit);
+    const result = await admission.admit(
+      { identifier: "T-6", agent: "alice" },
+      { identifier: "T-6", project: "P", delivery_round: 1 },
+    );
+    assert.equal(result.ok, true, result.why);
+    assert.equal(admission.dirFor("T-6"), f.app, "no lane: the project directory is the only target");
+    assert.equal(findWorkspace(f.dir, { identifier: "T-6" }), null);
+  });
+
+  // The bug TP-0394 fixes: a project may be mapped to a repository
+  // subdirectory (docs/projects.md allows any absolute local_path), where the
+  // project directory has no `.git` of its own. Admission must still take the
+  // worktree path — with real git, as the deployment runs.
+  const gitAvailable = (() => {
+    try {
+      execFileSync("git", ["--version"], { stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+
+  it("admits a project mapped to a repository subdirectory, with real git", { skip: !gitAvailable }, async () => {
+    const dir = tempDir("tp-worktree-subdir-");
+    const repo = join(dir, "repo");
+    const project = join(repo, "sub");
+    execFileSync("git", ["init", "-q", "-b", "dev", repo]);
+    execFileSync("git", ["-C", repo, "config", "user.email", "test@example.com"]);
+    execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
+    writeFileSync(join(repo, ".gitignore"), ".worktrees/\n");
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, "a.txt"), "a\n");
+    execFileSync("git", ["-C", repo, "add", "-A"]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "-m", "base"]);
+
+    const projectsJson = join(dir, "projects.json");
+    writeFileSync(projectsJson, JSON.stringify({ projects: [{ project: "P", local_path: project }] }));
+    const admission = createProjectAdmission({
+      opts: { projectsJson, actorKind: "claude", dryRun: false },
+      projectConcurrency: 2,
+      stateDir: dir,
+      workspaceMode: "worktree",
+      watchCards: () => ({ ok: true, running: true }),
+    });
+    const action = { identifier: "T-5", agent: "alice" };
+    const card = { id: "u5", identifier: "T-5", project: "P", delivery_round: 1, title: null };
+    const result = await admission.admit(action, card);
+    assert.equal(result.ok, true, result.why);
+
+    const lane = join(project, ".worktrees", "T-5");
+    assert.equal(admission.dirFor("T-5"), lane, "the worker runs in a lane, never the shared tree");
+    const record = findWorkspace(dir, { identifier: "T-5", round: 1 });
+    assert.equal(record.path, lane);
+    assert.equal(record.branch, "lane/T-5");
+    assert.equal(record.project_dir, project, "the project directory itself is not a checkout root");
+    assert.equal(existsSync(join(project, ".git")), false, "nothing was faked into the project directory");
+    assert.equal(
+      execFileSync("git", ["-C", lane, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim(),
+      "lane/T-5",
+      "the lane branch exists in a real repository",
+    );
   });
 });
 

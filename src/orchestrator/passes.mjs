@@ -71,6 +71,7 @@ import {
   createWorkspace,
   findWorkspace,
   isUsableWorkspaceRecord,
+  isWorkTreeDirectory,
   listPreviousWorkspaces,
   probeRef,
   removeWorkspace,
@@ -241,7 +242,14 @@ function prepareDispatchTarget({
     return { ok: true, targetDir: projectDir, workspace: null, created: false };
   }
 
-  if (workspaceMode !== "worktree" || !isGitCheckout(projectDir)) {
+  // "A lane can be created here" is the work-tree question, not the
+  // "is this directory the checkout root" one: a project may be mapped to a
+  // repository subdirectory (docs/projects.md allows any absolute local_path),
+  // which has no `.git` of its own but is still inside the work tree.
+  if (
+    workspaceMode !== "worktree" ||
+    !isWorkTreeDirectory(projectDir, { exists, run: runGit })
+  ) {
     return { ok: true, targetDir: projectDir, workspace: null, created: false };
   }
 
@@ -535,7 +543,7 @@ export function createProjectAdmission(input) {
       if (
         prepared.workspace === null &&
         projectConcurrency > 1 &&
-        isGitCheckout(projectDir) &&
+        isWorkTreeDirectory(projectDir, { exists, run: runGit }) &&
         !warnedCheckouts.has(projectDir)
       ) {
         warnedCheckouts.add(projectDir);
