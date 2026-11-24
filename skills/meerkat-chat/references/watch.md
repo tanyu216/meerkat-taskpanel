@@ -7,9 +7,10 @@ scheduler, not a second dispatcher, and not `taskctl export watch` (that refresh
 brief). `events follow` may ensure the local hub on demand; that is the command's own behavior,
 not something you manage, stop or restart.
 
-The queue is the console's `questions[]` (awaiting cards, open agent questions, and blocked
-`decision` holds) and `pending_acceptance[]` (delivered cards). `taskctl doctor` is not part of the
-watch: it stays a one-shot read or an answer to a direct question.
+The queue is the console's `questions[]` (awaiting cards, open agent questions, blocked
+`decision` holds, and white-listed stall notices — `kind: "stall"`) and `pending_acceptance[]`
+(delivered cards). `taskctl doctor` is not part of the watch: it stays a one-shot read or an
+answer to a direct question.
 
 ## Enter
 
@@ -68,17 +69,23 @@ taskctl console --json
 taskctl events follow --after <rev> --hold 600000 \
   --event task_moved:changes.to=awaiting \
   --event comment_added:changes.kind=question \
-  --event task_delivered
+  --event task_delivered \
+  --event task_updated:changes.fields=meta
 ```
 
 - `--hold` is a one-shot wait, not a silence bound: the first emitted event ends the command, or
   the bound does. It starts at `open`, so hub start-up is not charged to it. `--idle` cannot
   express this: the hub's 15-second heartbeat resets its clock, so any value at or above 15
   seconds never fires.
-- `--event` is a client-side filter and repeated flags OR together. The three above are the
+- `--event` is a client-side filter and repeated flags OR together. The four above are the
   whole "waiting on you" set: `task_moved` to `awaiting` parks a card on the human's rung;
   `comment_added` with `kind=question` is a worker that stopped to ask; `task_delivered` is a
-  delivery, which the filter cannot classify further.
+  delivery, which the filter cannot classify further; `task_updated` with `changes.fields=meta`
+  is how the watchdog writes and clears `meta.stall`, so it is the only way a `kind: "stall"`
+  notice reaches the watch. The filter compares the joined path value as a string, so it
+  matches a patch that writes **only** `meta`; a future patch that writes another field in the
+  same update would miss it, and the fallback is a bare `--event task_updated` (noisier but
+  safe). Do not substitute `comment_added:changes.kind=note` — far too noisy.
 - `event`: read the console, announce the changed set, then start the next hold with
   `--after <event.id>`. On a `task_delivered` record, read the card's `acceptance_mode` before
   calling it the human's.
@@ -108,7 +115,7 @@ once and then stay silent; do not exit because the queue emptied. One card is wo
 after the announcement.
 
 **Cost.** Announce only the changed set. Never reprint the whole queue; a quiet hold announces
-nothing. Keep the snapshot to the three keys, not the payloads. Each hold costs one command, so
+nothing. Keep the snapshot to the four keys, not the payloads. Each hold costs one command, so
 wait on the clock instead of looping the console.
 
 **A lost snapshot.** The snapshot lives in the conversation, not a state file. After a
@@ -122,12 +129,21 @@ from that read. Do not claim a resolution you did not observe, and never add a s
 awaiting:<ref>:<awaiting_reason ?? "-">:<asked_at ?? sha1(question)>
 agent-question:<ref>:<asked_at ?? sha1(question)>:<sha1(question)>
 acceptance:<ref>:<delivery_round>
+stall:<ref>:<reason>:<since ?? "-">
 ```
 
 When `asked_at` is absent, key on the question text itself; do not compute a hash by hand.
+A stall notice has no `question` to hash: key it on `(stall.reason, stall.since)`, announce it
+once, and say nothing again while both stay the same.
 
 - Invalidate on `task_resumed`, `task_delivered` and `report_written`.
 - Re-read on `comment_added`, `task_created`, `task_moved` and any status-change event.
+- A meta-only `task_updated` is both the stall's arrival and its clearing: re-read the console.
+  When a stall row vanishes, confirm the card left the wait with
+  `taskctl issue get <ref> --json` (`stall: null`) before announcing a resolution — the console
+  read is capped by `--board-limit`, so a bare disappearance is not proof.
+- A stalled card is announced as its own group, all new or escalated notices at once, and it
+  never blocks the one-question-at-a-time answer flow: there is no comment to answer.
 - `pending_acceptance[]` carries only `ref`, `title` and `priority`, and it already lists only
   a `human` card the board marks `acceptance_ready`. On first sight of a card, read
   `taskctl issue get <ref> --json` once to learn `delivery_round`.
@@ -155,6 +171,10 @@ When `asked_at` is absent, key on the question text itself; do not compute a has
 
 The human's reply is §3: show-then-write the exact `--as-human comment add`, plus the requeue
 for an `in_progress` agent question. See [`answering.md`](answering.md).
+
+A `kind: "stall"` row is not a question: there is no comment to answer. Report its reason, age
+and next act, and wait for the human's decision — never record an answer for it and never move
+the card on your own.
 
 Acceptance is §4: check the current delivery round and `acceptance_mode`, then show the exact
 close. See [`acceptance.md`](acceptance.md).

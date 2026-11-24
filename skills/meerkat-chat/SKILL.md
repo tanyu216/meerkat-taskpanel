@@ -44,7 +44,7 @@ taskctl console --json     # what is waiting on a human: questions, pending_acce
 Lead with one short digest before answering the specific question:
 
 ```text
-2 items need you (1 question to answer, 1 card to accept); the loop has 3 warnings.
+3 items need you (1 question to answer, 1 card to accept, 1 stalled card); the loop has 3 warnings.
 ```
 
 (The example is English for readability; write the digest in the human's language.)
@@ -94,9 +94,10 @@ derived, not a field: combine the uncovered `acceptance[]` items, the current re
 
 `taskctl console --json` is the human-owned queue. Read `questions[]` — `awaiting` cards,
 `in_progress` cards carrying an unanswered agent question, `blocked` cards whose
-`blocked_reason` is `decision` (the loop's rework/exhaustion hold), and `blocked` cards whose
-`blocked_reason` is `external` (operator work no agent can move) — and `pending_acceptance[]`
-for `in_review` cards. `taskctl doctor --json` adds the health rows.
+`blocked_reason` is `decision` (the loop's rework/exhaustion hold), `blocked` cards whose
+`blocked_reason` is `external` (operator work no agent can move), and the watchdog's stall
+notices (`kind: "stall"`) — and `pending_acceptance[]` for `in_review` cards.
+`taskctl doctor --json` adds the health rows.
 
 - **One card at a time.** Present the oldest or most urgent first; the next card opens only
   after this one's answer is recorded. A wall of questions gets a wall of vague answers.
@@ -108,6 +109,15 @@ for `in_review` cards. `taskctl doctor --json` adds the health rows.
 - **An `external` block is operator work.** No agent and no board decision can move it (a real
   host, a manual acceptance, a restart). Report it with the card's age and the action it needs;
   it leaves the list only when the operator records the result and releases it.
+- **A `kind: "stall"` row is the watchdog's notice, not a question.** The card stopped making
+  progress and the next act is the human's: a stalled `todo` nobody claimed, a clarify to
+  answer, a decision still open, an out-of-bounds request, an unknown block. It has no comment
+  to answer — its `question` is a `"<reason>: <next action>"` string, `asked_at` is
+  `stall.since` and `blocked_reason` is `null` (read `stall.reason`). Report the reason, the age
+  and the next act; §3 does not apply. The console lists only reasons whose next actor is the
+  human (its allowlist): the loop's own recovery, another card's dependency or defect, a
+  resource wait, and the awaiting/landing waits a richer row already carries stay out —
+  `taskctl doctor` still shows every reason.
 - **A pending acceptance is the human's.** `pending_acceptance[]` already filters to `human`
   cards the board marks `acceptance_ready`; `auto` closes on the loop's `APPROVE` and `off` is
   the deliverer's, so neither appears. Announce it as the human's act.
@@ -133,21 +143,23 @@ hold a watch over this register. It is a read-only wait on the board's event clo
 scheduler, a daemon or a second dispatcher, and it is not `taskctl export watch` (that refreshes
 one card's brief).
 
-- **Scope is this register only.** `questions[]` and `pending_acceptance[]`; `taskctl doctor` stays
-  a one-shot read or an answer to a direct question.
+- **Scope is this register only.** `questions[]` (including the `kind: "stall"` notices) and
+  `pending_acceptance[]`; `taskctl doctor` stays a one-shot read or an answer to a direct question.
 - **The hold.** One wait is one command:
 
   ```bash
   taskctl events follow --after <rev> --hold 600000 \
     --event task_moved:changes.to=awaiting \
     --event comment_added:changes.kind=question \
-    --event task_delivered
+    --event task_delivered \
+    --event task_updated:changes.fields=meta
   ```
 
   It ends the moment one of those records arrives, or after ten minutes with none. The first is
-  the signal to read the console and announce; the second is the safety read. `--idle` cannot
-  express this: the hub's 15-second heartbeat resets it, so any value at or above 15 seconds
-  never fires.
+  the signal to read the console and announce; the second is the safety read. A stall is written
+  and cleared by a meta-only `task_updated`, so the fourth filter is how a stall notice reaches
+  the watch at all. `--idle` cannot express this: the hub's 15-second heartbeat resets it, so
+  any value at or above 15 seconds never fires.
 - **The console read.** Read `taskctl console --json` for the baseline, after every hold,
   and after a degraded read. That is the whole cadence; do not poll between holds.
 - **One follower.** Run the hold in the runtime's background execution when it has one, so the
@@ -266,6 +278,7 @@ announces waiting cards only; health stays a one-shot read or an answer to a dir
 | `stuck_cards` | stale or unreadable heartbeat on a claimed card | name the holder and the age; the loop owns recovery — never heartbeat or steal for it |
 | `undispatched_claims` | a stale claim whose handoff rows are all terminal (or absent) | show the last row's status/attempts/error; only a human move frees the card |
 | `blocked_acceptance` | the board refused the close | show the refusal; offer a release only when the human says the blocker is gone |
+| `stalls` | the watchdog's active records (`reason`, `since`, `next_action`) | the console lists only the reasons whose next actor is the human; the doctor lists every reason. A reason the console did not announce belongs to the loop or to another card — name it, do not move the card |
 | `handoff_unconsumed` | an accepted producer's required handoff has no decision for its round | report; the director creates the proposed card, or the human records that none is needed |
 | `looping` | rework rounds, review reopens, dispatch retries, failed subagents, landing conflicts, and `held` cards the loop already parked | explain the loop; the fix is a decision (reject, cut scope, reassign), not a retry — a held card is released only by an explicit human move; a landing conflict is already back in the worker's hands |
 | `landing_blocked` | `in_review` cards whose acceptance landing is held by a dirty project checkout | name the checkout and the dirty files; never move the card |

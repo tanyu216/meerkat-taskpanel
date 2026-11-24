@@ -27,6 +27,11 @@
  * `acceptance_mode` says who closes it — the loop for `off`/`auto`, a person
  * for `human` — so the list is a reading, not a claim about who owes the act.
  *
+ * It also carries the watchdog's stall notices: `kind: "stall"` rows for the
+ * reasons whose next actor is the human (`HUMAN_STALL_REASONS`). A stall is not
+ * a question — there is no comment to answer; the row says the card stopped and
+ * what would move it.
+ *
  * Node builtins only.
  */
 
@@ -55,6 +60,24 @@ const USAGE = `Usage: taskctl console [--json] [--agent <name>] [--actor-kind <k
 
 One read-only cycle: supervisor status, questions waiting for a human, and
 in_review cards pending acceptance. It never writes to the board.`;
+
+// The chat's reminder scope (TP-0402). A stall earns a queue row only when a
+// person is the next actor. The loop's own recovery (`review_unapplied`),
+// another card's pending work (`blocked_dependency`, `blocked_defect`), a
+// visibility-only block (`blocked_resource`), and a wait the console already
+// represents by a richer row (`awaiting_question`, `landing_hold`,
+// `blocked_external`) stay out.
+//
+// This is an allowlist on purpose: a new watchdog reason is silent until someone
+// decides it warrants waking a person. `taskctl doctor` still reports every
+// reason the watchdog wrote.
+const HUMAN_STALL_REASONS = new Set([
+  "unknown_stall",
+  "blocked_clarify",
+  "blocked_decision",
+  "blocked_out_of_bounds",
+  "blocked_unknown",
+]);
 
 async function commentsFor(opts, agent, ref) {
   const read = runCli(opts, agent, ["comment", "list", ref, "--limit", "20"]);
@@ -293,34 +316,6 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       priority: task.priority ?? null,
     }));
 
-  // TP-0392 — the stall watchdog's records, read from the same `task.stall`
-  // projection the drawer renders. A card already listed above (a landing hold,
-  // an open question, an acceptance the person owes) keeps its richer row; the
-  // stall row adds only what the other reads do not name — an `unknown_stall`,
-  // an unapplied review, an aging block. The card trail carries the evidence.
-  const listedRefs = new Set([
-    ...questions.map((row) => row.ref),
-    ...pendingAcceptance.map((row) => row.ref),
-  ]);
-  for (const task of [...awaiting.tasks, ...inProgress.tasks, ...blocked.tasks, ...inReview.tasks]) {
-    const stall = task?.stall;
-    if (stall === null || stall === undefined) continue;
-    if (listedRefs.has(task.identifier)) continue;
-    listedRefs.add(task.identifier);
-    questions.push({
-      ref: task.identifier,
-      title: task.title ?? null,
-      status: task.status ?? null,
-      blocked_reason: null,
-      question: `${stall.reason}: ${stall.next_action ?? "inspect the card"}`,
-      asked_at: stall.since ?? null,
-      age_ms: stall.since === null || stall.since === undefined ? null : ageMs(stall.since),
-      answered_pending_release: false,
-      kind: "stall",
-      stall,
-    });
-  }
-
   // The evolution card's two un-blocked waiting states (ADR 0027 §6.3,
   // TP-0233): a `backlog` draft waits for the person's freeze, and a `todo`
   // evolution whose director checkpoint said `stop` waits for the person's
@@ -348,9 +343,9 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     });
   }
 
-  const todoEvolutions = await tasksWithStatus(opts, agent, "todo");
-  if (todoEvolutions.error !== null) errors.push(`todo: ${todoEvolutions.error}`);
-  for (const task of todoEvolutions.tasks) {
+  const todo = await tasksWithStatus(opts, agent, "todo");
+  if (todo.error !== null) errors.push(`todo: ${todo.error}`);
+  for (const task of todo.tasks) {
     if (task?.kind !== "evolution") continue;
     const facts = evolutionFactsOf(task);
     if (!facts.stopped) continue;
@@ -364,6 +359,44 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       answered_pending_release: false,
       kind: "evolution-stopped",
       evolution: await evolutionFactsFor(opts, agent, task, errors),
+    });
+  }
+
+  // TP-0392/TP-0402 — the stall watchdog's records, read from the same
+  // `task.stall` projection the drawer renders. The scan runs last so every
+  // richer row (an open question, a landing hold, a stopped evolution, an
+  // acceptance the person owes) is already in `questions` and suppresses the
+  // notice. A stalled `todo` card is the case the earlier scan missed: nobody
+  // claimed it, so no question row exists for it. Only a reason whose next actor
+  // is the human is a reminder; the doctor still reports the others. The card
+  // trail carries the evidence.
+  const listedRefs = new Set([
+    ...questions.map((row) => row.ref),
+    ...pendingAcceptance.map((row) => row.ref),
+  ]);
+  for (const task of [
+    ...awaiting.tasks,
+    ...inProgress.tasks,
+    ...blocked.tasks,
+    ...inReview.tasks,
+    ...todo.tasks,
+  ]) {
+    const stall = task?.stall;
+    if (stall === null || stall === undefined) continue;
+    if (!HUMAN_STALL_REASONS.has(String(stall.reason ?? ""))) continue;
+    if (listedRefs.has(task.identifier)) continue;
+    listedRefs.add(task.identifier);
+    questions.push({
+      ref: task.identifier,
+      title: task.title ?? null,
+      status: task.status ?? null,
+      blocked_reason: null,
+      question: `${stall.reason}: ${stall.next_action ?? "inspect the card"}`,
+      asked_at: stall.since ?? null,
+      age_ms: stall.since === null || stall.since === undefined ? null : ageMs(stall.since),
+      answered_pending_release: false,
+      kind: "stall",
+      stall,
     });
   }
 
