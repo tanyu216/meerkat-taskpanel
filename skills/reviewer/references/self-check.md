@@ -16,8 +16,7 @@ remember reading. It moves nothing — the loop applies the verdict. Board opera
 5. Checks and audit recorded: the affected checks the declared gate names, or `n/a — none
    declared`; a code, configuration or credential change carries the `security-checklist.md` row
    table (rows dispositioned and anchored, no blank); the full gate is `n/a — gate outside lane`.
-6. A REJECT's must-fix items are numbered, each with file/line, reproduction, expected versus
-   actual and the missing case.
+6. A REJECT's must-fix items are numbered and complete per the wire format in `SKILL.md`.
 7. The universal floor and every matching scenario were walked — `SKILL.md`, the protocol and
    any project scenario under `docs/agents/review-scenarios/`; a type no scenario names, or a
    mixed type, is not a skip; every skip and extra check is recorded; a matching scenario's
@@ -25,7 +24,7 @@ remember reading. It moves nothing — the loop applies the verdict. Board opera
 8. The verdict is independent — this session, the Step 0 subagent under `independent:
    delegated`, or a recorded human decision; the loop claimed the review card, I heartbeated
    only it, no card moved.
-9. First line: `VERDICT: APPROVE` or `VERDICT: REJECT`.
+9. The report's first line follows the wire format in `SKILL.md`.
 ## What may not be a leftover
 
 A red gate, a security finding, a missing acceptance item, a missing or invalid handoff path
