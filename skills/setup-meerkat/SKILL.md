@@ -19,7 +19,10 @@ files. Card operations are the `meerkat` board skill's contract. **Project initi
 `coding-init`'s**: the scaffold and its Makefile build entry, the project documents, the
 `docs/agents/` project rules, the agent-instruction baseline, the worktree rules and guard, and
 the security toolchain. This skill installs and configures, points at `coding-init` for those,
-and ships no copy of a role's prose.
+and ships no copy of a role's prose. The project-rule pages it once carried (`board-project.md`,
+`worktree-guard.md`, `director-project.md`) moved to `coding-init`; this skill's scripts are
+`detect.mjs`, `scaffold-role.mjs`, `audit-config.mjs` and `configure-env.mjs` — there is no
+`route-role.mjs`.
 
 In the commands below, `<skill-dir>` is the directory containing this `SKILL.md` and
 `<checkout>` is the detected source tree. Run the bundled scripts and `install.sh` by

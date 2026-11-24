@@ -10,23 +10,23 @@
  *
  * ---------------------------------------------------------------------------
  * Measured counts (host-static, re-pinned after R17 · T-20261013-184457,
- * R14 · T-20261014-082533, T-20261014-212017-3, TP-0074 and the
- * 2026-11-08 B16 Resume removal)
+ * R14 · T-20261014-082533, T-20261014-212017-3, TP-0074, the
+ * 2026-11-08 B16 Resume removal and TP-0415's B16 telemetry strip)
  * ---------------------------------------------------------------------------
- *   prototype MESSAGES  en 343 / zh 343 (exact 1:1 mirror)
- *   this catalogue      en 324 / zh 324 — the 343 minus the 19 prototype-only
+ *   prototype MESSAGES  en 340 / zh 340 (exact 1:1 mirror)
+ *   this catalogue      en 321 / zh 321 — the 340 minus the 19 prototype-only
  *                       keys listed below, still an exact 1:1 mirror (identical
  *                       key sets, identical key order, no duplicates, no empty
  *                       values)
- *   `%s` placeholders  296 keys carry none, 24 carry one, 4 carry two — and the
+ *   `%s` placeholders  311 keys carry none, 25 carry one, 4 carry two — and the
  *                       histogram is identical for en and zh, key for key (no
  *                       prototype-only key carries a placeholder)
- *   data-i18n* hooks    883 in `design/prototype/index.html`:
- *                         566 `data-i18n=`
- *                         194 `data-i18n-arg=`
- *                          98 `data-i18n-aria-label=`
- *                          13 `data-i18n-title=`
- *                          12 `data-i18n-placeholder=`
+ *   data-i18n* hooks    894 in `design/prototype/index.html`:
+ *                         586 `data-i18n=`
+ *                         195 `data-i18n-arg=`
+ *                          88 `data-i18n-aria-label=`
+ *                          18 `data-i18n-title=`
+ *                           7 `data-i18n-placeholder=`
  *
  * ---------------------------------------------------------------------------
  * Prototype-only keys (deliberately not shipped)
@@ -59,8 +59,8 @@
  * Its header has carried counts of its own, and they have drifted before: "626
  * `data-i18n*` hooks" and "282 catalogue keys" were stale when they were
  * written, and so were the "252 / 198" pair `STALE_PROSE_COUNTS` still records.
- * The header is re-synced in this round (883 hooks over all five attributes,
- * 343 keys per language), but the rule below is why no machine check trusts it:
+ * The header is re-synced in this round (894 hooks over all five attributes,
+ * 340 keys per language), but the rule below is why no machine check trusts it:
  * a prose number is a claim about two files, and the suite re-measures it from
  * those files instead. Machine checks must therefore count from the real
  * data/DOM and never assert a prose number from that header; every recorded
@@ -208,6 +208,27 @@ export const CATALOGUE = {
       "relations.none": "No relations",
       "drawer.session": "Agent session",
       "session.id": "Session",
+      "drawer.session.model": "Model",
+      "drawer.session.modelsMore": "+%s",
+      "drawer.session.tokens": "Tokens",
+      "drawer.session.tokensIn": "in",
+      "drawer.session.tokensOut": "out",
+      "drawer.session.tokensCached": "cached",
+      "drawer.session.costEstimate": "est.",
+      "drawer.session.duration": "Time",
+      "drawer.session.durationActive": "active",
+      "drawer.session.durationLastTurn": "last turn",
+      "drawer.session.durationLastActive": "last active",
+      "drawer.session.durationSince": "since",
+      "drawer.session.skills": "Skills",
+      "drawer.session.skillsInjected": "injected",
+      "drawer.session.skillsOpener": "opener",
+      "drawer.session.skillsInvoked": "invoked",
+      "drawer.session.skillsRead": "read",
+      "drawer.session.skillsPartial": "read (partial)",
+      "drawer.session.skillsSubagent": "subagent",
+      "drawer.session.skillsNotExhaustive": "Observed from runtime events — not exhaustive.",
+      "drawer.session.notReported": "not reported by the runtime",
       "drawer.attachments": "Attachments",
       "attachments.none": "No attachments",
       "drawer.comments": "Comments",
@@ -510,6 +531,27 @@ export const CATALOGUE = {
       "relations.none": "暂无关联",
       "drawer.session": "Agent 会话",
       "session.id": "会话",
+      "drawer.session.model": "模型",
+      "drawer.session.modelsMore": "+%s",
+      "drawer.session.tokens": "Token",
+      "drawer.session.tokensIn": "输入",
+      "drawer.session.tokensOut": "输出",
+      "drawer.session.tokensCached": "缓存",
+      "drawer.session.costEstimate": "估算",
+      "drawer.session.duration": "时间",
+      "drawer.session.durationActive": "活跃",
+      "drawer.session.durationLastTurn": "上轮",
+      "drawer.session.durationLastActive": "最后活跃",
+      "drawer.session.durationSince": "始于",
+      "drawer.session.skills": "技能",
+      "drawer.session.skillsInjected": "注入",
+      "drawer.session.skillsOpener": "开场加载",
+      "drawer.session.skillsInvoked": "调用",
+      "drawer.session.skillsRead": "读取",
+      "drawer.session.skillsPartial": "读取（部分）",
+      "drawer.session.skillsSubagent": "子代理",
+      "drawer.session.skillsNotExhaustive": "来自运行时事件，可能不完整。",
+      "drawer.session.notReported": "运行时未上报",
       "drawer.attachments": "附件",
       "attachments.none": "暂无附件",
       "drawer.comments": "评论",

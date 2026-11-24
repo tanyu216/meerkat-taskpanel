@@ -11,7 +11,7 @@
  */
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
@@ -154,20 +154,46 @@ describe("board skill: the scenario layout", () => {
     }
   });
 
-  it("names every deep-reference directory in the SKILL index", () => {
+  it("names only files in the SKILL deep-reference index", () => {
     const start = skill.indexOf("## Deep references");
     assert.ok(start >= 0, "SKILL.md has a ## Deep references section");
     const table = skill.slice(start);
-    for (const dir of ["references/cli/", "references/lifecycle/", "references/schema/"]) {
-      assert.ok(table.includes(dir), `the deep references table names ${dir}`);
+    // A directory entry makes the reader guess a filename inside it — the
+    // phantom-path reads this index exists to prevent.
+    assert.doesNotMatch(table, /`references\/[a-z-]+\/`/, "no directory line in the index");
+
+    const paths = [...table.matchAll(/`(references\/[^`]+)`/g)].map((match) =>
+      match[1].split("#")[0],
+    );
+    assert.ok(paths.length >= 15, `the index names ${paths.length} files`);
+    for (const path of paths) {
+      const file = join(SKILL, path);
+      assert.ok(
+        existsSync(file) && statSync(file).isFile(),
+        `${path} resolves to a file under skills/meerkat`,
+      );
     }
     for (const file of [
       "references/lifecycle/review.md",
       "references/projects-json.md",
       "references/capabilities.md",
     ]) {
-      assert.ok(table.includes(file), `the deep references table names ${file}`);
+      assert.ok(paths.includes(file), `the deep references table names ${file}`);
     }
+  });
+
+  it("states the reading discipline the file index relies on", () => {
+    const start = skill.indexOf("## Reading discipline");
+    assert.ok(start >= 0, "SKILL.md has a ## Reading discipline section");
+    const end = skill.indexOf("\n## ", start + 1);
+    const section = skill.slice(start, end === -1 ? skill.length : end);
+    assert.match(section, /Read\b[\s\S]{0,160}file/i, "reads take files, never directories");
+    assert.match(section, /--help/, "a flag comes from the command, not from cli.md");
+    assert.match(section, /re-?read|once per session/i, "a page is read once");
+    // The phantom paths that cost the measured reads, named where they belong.
+    assert.match(section, /scenarios\/epic\.md/, "the absent epic page is named");
+    assert.match(section, /reviewer`? skill/, "the review protocol's real home is named");
+    assert.match(section, /docs\/agents\/decision-policy\.md/, "the project policy's real path");
   });
 
   it("does not let a scenario invent a flag the CLI index does not carry", () => {
@@ -187,8 +213,8 @@ describe("board skill: the scenario layout", () => {
   });
 
   it("holds the token budget", () => {
-    assert.ok(size(SKILL_MD) <= 16_500, `SKILL.md is ${size(SKILL_MD)} B (≤ 16.5 KB)`);
-    assert.ok(tokens(size(SKILL_MD)) <= 4_200, "SKILL.md stays under 4,200 tokens");
+    assert.ok(size(SKILL_MD) <= 8_500, `SKILL.md is ${size(SKILL_MD)} B (≤ 8.5 KB)`);
+    assert.ok(tokens(size(SKILL_MD)) <= 2_150, "SKILL.md stays under 2,150 tokens");
     assert.ok(tokens(size(CLI_MD)) <= 7_000, "cli.md stays under 7,000 tokens");
 
     for (const name of NAMES) {
@@ -202,7 +228,10 @@ describe("board skill: the scenario layout", () => {
         tokens(size(SKILL_MD)) +
         tokens(size(page)) +
         [...targets].reduce((sum, file) => sum + tokens(size(file)), 0);
-      const bound = name === "review" ? 9_500 : 8_000;
+      // The claim → deliver path is the common path every workflow crosses, so it
+      // carries the 6,000-token budget. `review` pays for its protocol page; the
+      // other scenarios keep the per-scenario ceiling.
+      const bound = name === "execute" ? 6_000 : 8_000;
       assert.ok(cost <= bound, `${name} loads ${cost} tokens (≤ ${bound})`);
     }
 

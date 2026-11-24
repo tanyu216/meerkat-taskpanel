@@ -2688,6 +2688,26 @@ const BLOCKS = [
           "property this repo defines or uses. Registered as the deviation " +
           "`design/fidelity-r14.md` §8.3 `DF-4`.",
       },
+      {
+        kind: "manual",
+        note:
+          "TP-0415 · P0 — the session telemetry strip. A session row may carry a " +
+          "four-row definition list `[data-session-telemetry]` after `[data-agent-session-id]`: " +
+          "`[data-session-model]` (the runtime-reported model, primary first, a set " +
+          "capped at `+N`), `[data-session-tokens]` (the four counters split, plus the " +
+          "cost estimate; no scalar total), `[data-session-duration]` (running: " +
+          "active · since; closed/failed: active · last turn · last active) and " +
+          "`[data-session-skills]` (one `[data-session-skill]` chip per skill, each " +
+          "naming its evidence in `[data-skill-sources]`; the role skill leads, five " +
+          "chips show and the rest are `+N`). The sample covers running, closed, " +
+          "partial (missing values render `—` with the reason on `title`) and " +
+          "no-telemetry (the strip is absent, not an empty skeleton). **Design round " +
+          "only**: these seven hooks are recorded here and in `design/BLOCKS.md` B16 " +
+          "but are deliberately not in this block's `required` yet — `required` feeds " +
+          "`implementationSelectors()`, which `blocks.bundle.test.mjs` demands in the " +
+          "built bundle, and P0 ships no product code. The implementation card moves " +
+          "them in with the strip (plan §8.4, §11 P0/P1).",
+      },
     ],
   },
 
@@ -3579,14 +3599,14 @@ const CONSISTENCY_ITEMS = [
 export const STALE_PROSE_COUNTS = Object.freeze([
   Object.freeze({
     claim: "252 `data-i18n*` hooks",
-    measured: 846,
-    detail: "544 `data-i18n` + 194 `-arg` + 88 `-aria-label` + 13 `-title` + 7 `-placeholder`",
+    measured: 894,
+    detail: "586 `data-i18n` + 195 `-arg` + 88 `-aria-label` + 18 `-title` + 7 `-placeholder`",
     verdict: "stale",
   }),
   Object.freeze({
     claim: "198 catalogue keys",
-    measured: 319,
-    detail: "en = 319 and zh = 319, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
+    measured: 340,
+    detail: "en = 340 and zh = 340, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
     verdict: "stale",
   }),
   Object.freeze({

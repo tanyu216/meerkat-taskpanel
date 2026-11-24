@@ -240,6 +240,66 @@
       .td-evo-history[open] .td-evo-history-summary {
         margin-bottom: 6px;
       }
+
+      /* ---- 会话遥测条（TP-0415 · B16 P0 设计轮）----
+         一条会话行内的四行定义列表：Model / Tokens / Time / Skills。
+         只读现有 token：本节不新增自定义属性、不引入颜色字面量。
+         本页局部样式，实现卡负责把它们搬进共享组件表。 */
+      .td-st {
+        display: grid;
+        gap: 3px;
+        margin: 6px 0 0;
+      }
+      .td-st-row {
+        display: grid;
+        grid-template-columns: 52px minmax(0, 1fr);
+        gap: 8px;
+        align-items: baseline;
+      }
+      .td-st-label {
+        font-size: 11px;
+        line-height: 1.4;
+        color: var(--color-td-ink-3);
+      }
+      .td-st-value {
+        margin: 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 4px;
+        font-size: 12px;
+        line-height: 1.45;
+        color: var(--color-td-ink-2);
+      }
+      .td-st-mono {
+        font-family: var(--font-mono);
+      }
+      .td-st-chip {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 4px;
+        padding: 0 6px;
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--color-td-ink-2);
+        background-color: var(--color-td-surface);
+        border: 1px solid var(--color-td-line-strong);
+        border-radius: var(--r-full);
+      }
+      .td-st-source {
+        font-size: 11px;
+        color: var(--color-td-ink-3);
+      }
+      .td-st-more {
+        font-size: 11px;
+        color: var(--color-td-ink-3);
+      }
+      .td-st-missing {
+        color: var(--color-td-ink-3);
+      }
+      .td-st-sep {
+        color: var(--color-td-line-strong);
+      }
     </style>
 
   </head>
@@ -5121,9 +5181,164 @@ The work is found by evaluating it, not by predicting it: each round plans the s
           <article class="td-comment td-comment-decision"><span class="avatar"><span class="td-avatar">T</span></span><div><div class="td-comment-meta"><span class="font-medium text-td-ink">Terry</span><span class="badge badge-sm td-chip" data-i18n="comment.decision">decision</span><span class="td-mono" title="2026-10-08 07:55" data-i18n="time.hoursAgo" data-i18n-arg="4">4h ago</span></div><div class="td-comment-body">Escape closes the drawer only, never the board selection. Moving this to In Progress today.</div></div></article>
         </div>
         <div data-slot="agent-session">
+          <!-- TP-0415 · B16 P0 样例：一条会话轨迹的四条会话行，覆盖四种状态。
+               state: running —— 时长只有 active · since（实时行，末轮未收口）。
+               state: closed  —— 时长 active · last turn · last active（已收口，保留最后快照）。
+               state: partial —— 运行时只报了一部分：缺值座位渲染「—」并在 title 说明未上报。
+               state: no-telemetry —— 行仍在，但没有任何遥测值：整条遥测条隐藏。 -->
           <div class="td-session" data-agent-session>
-            <div class="flex items-center gap-2"><span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span><span class="td-mono text-xs text-td-ink-2" data-agent-platform-value>--agent-platform claude</span><button type="button" class="btn btn-outline btn-xs" style="margin-left: auto" data-agent-resume data-i18n="drawer.resume">Resume</button></div>
-            <div class="mt-2 flex items-center gap-2"><span class="text-xs text-td-ink-3" data-i18n="session.id">Session</span><span class="td-copy" data-agent-session-id>sess_claude_01HQ19XD1NZZQ</span></div>
+            <div class="flex items-center gap-2">
+              <span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span>
+              <span class="td-mono text-xs text-td-ink-2" data-agent-platform-value>--agent-platform claude</span>
+              <button type="button" class="btn btn-outline btn-xs" style="margin-left: auto" data-agent-resume data-i18n="drawer.resume">Resume</button>
+            </div>
+            <div class="mt-2 flex items-center gap-2">
+              <span class="text-xs text-td-ink-3" data-i18n="session.id">Session</span>
+              <span class="td-copy" data-agent-session-id>sess_claude_01HQ19XD1NZZQ</span>
+            </div>
+            <dl class="td-st" data-session-telemetry>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.model">Model</dt>
+                <dd class="td-st-value" data-session-model title="deepseek-flash 86% of output · gpt-4o-mini 14%">
+                  <span class="td-st-chip td-st-mono">deepseek-flash</span>
+                  <span class="td-st-more">+1</span>
+                </dd>
+              </div>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.tokens">Tokens</dt>
+                <dd class="td-st-value td-st-mono" data-session-tokens title="input 187776 · output 132206 · cache read 43526272 · cache write 0 · runtime-report">
+                  187.8k <span class="td-st-source" data-i18n="drawer.session.tokensIn">in</span>
+                  <span class="td-st-sep">·</span>
+                  132.2k <span class="td-st-source" data-i18n="drawer.session.tokensOut">out</span>
+                  <span class="td-st-sep">·</span>
+                  43.5M <span class="td-st-source" data-i18n="drawer.session.tokensCached">cached</span>
+                  <span class="td-st-sep">·</span>
+                  $1.23 <span class="td-st-source" data-i18n="drawer.session.costEstimate">est.</span>
+                </dd>
+              </div>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.duration">Time</dt>
+                <dd class="td-st-value" data-session-duration title="started 2026-11-24 18:49 · active 21m · last turn 4m · 7 turns">
+                  <span class="td-st-source" data-i18n="drawer.session.durationActive">active</span> 21m
+                  <span class="td-st-sep">·</span>
+                  <span class="td-st-source" data-i18n="drawer.session.durationSince">since</span> 11-24 18:49
+                </dd>
+              </div>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.skills">Skills</dt>
+                <dd class="td-st-value" data-session-skills title="observed from runtime events — not exhaustive. Each chip: source · count · via · last at">
+                  <span class="td-st-chip td-st-mono" data-session-skill data-skill-sources="host-inject">linus <span class="td-st-source" data-i18n="drawer.session.skillsInjected">injected</span></span>
+                  <span class="td-st-chip td-st-mono" data-session-skill data-skill-sources="skill-tool file-read" title="meerkat · invoked 2 · read 1 · main · 2026-11-24 19:08 · catalog">meerkat <span class="td-st-source" data-i18n="drawer.session.skillsInvoked">invoked</span> ×2</span>
+                  <span class="td-st-chip td-st-mono" data-session-skill data-skill-sources="file-read" title="pdf · read (partial) · main · 2026-11-24 19:02 · catalog · partial reads 1">pdf <span class="td-st-source" data-i18n="drawer.session.skillsPartial">read (partial)</span></span>
+                  <span class="td-st-chip td-st-mono" data-session-skill data-skill-sources="file-read" title="superpowers · read 1 · subagent · 2026-11-24 18:57 · catalog">superpowers <span class="td-st-source" data-i18n="drawer.session.skillsRead">read</span></span>
+                  <span class="td-st-chip td-st-mono" data-session-skill data-skill-sources="skill-tool" title="claude-api · invoked 1 · main · 2026-11-24 18:52 · catalog">claude-api <span class="td-st-source" data-i18n="drawer.session.skillsInvoked">invoked</span> ×1</span>
+                  <span class="td-st-more">+2</span>
+                </dd>
+              </div>
+            </dl>
+          </div>
+          <div class="td-session" data-agent-session>
+            <div class="flex items-center gap-2">
+              <span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span>
+              <span class="td-mono text-xs text-td-ink-2" data-agent-platform-value>--agent-platform claude</span>
+            </div>
+            <div class="mt-2 flex items-center gap-2">
+              <span class="text-xs text-td-ink-3" data-i18n="session.id">Session</span>
+              <span class="td-copy" data-agent-session-id>sess_claude_01HQ0G7P2R4T</span>
+            </div>
+            <dl class="td-st" data-session-telemetry>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.model">Model</dt>
+                <dd class="td-st-value" data-session-model>
+                  <span class="td-st-chip td-st-mono">claude-opus-5-5</span>
+                </dd>
+              </div>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.tokens">Tokens</dt>
+                <dd class="td-st-value td-st-mono" data-session-tokens title="input 26400 · output 18900 · cache read 3100000 · cache write 0 · runtime-report">
+                  26.4k <span class="td-st-source" data-i18n="drawer.session.tokensIn">in</span>
+                  <span class="td-st-sep">·</span>
+                  18.9k <span class="td-st-source" data-i18n="drawer.session.tokensOut">out</span>
+                  <span class="td-st-sep">·</span>
+                  3.1M <span class="td-st-source" data-i18n="drawer.session.tokensCached">cached</span>
+                  <span class="td-st-sep">·</span>
+                  $0.84 <span class="td-st-source" data-i18n="drawer.session.costEstimate">est.</span>
+                </dd>
+              </div>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.duration">Time</dt>
+                <dd class="td-st-value" data-session-duration title="active 1h 12m · last turn 4m · last active 2026-11-24 17:40 · 3 turns">
+                  <span class="td-st-source" data-i18n="drawer.session.durationActive">active</span> 1h 12m
+                  <span class="td-st-sep">·</span>
+                  <span class="td-st-source" data-i18n="drawer.session.durationLastTurn">last turn</span> 4m
+                  <span class="td-st-sep">·</span>
+                  <span class="td-st-source" data-i18n="drawer.session.durationLastActive">last active</span> <span data-i18n="time.hoursAgo" data-i18n-arg="2">2h ago</span>
+                </dd>
+              </div>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.skills">Skills</dt>
+                <dd class="td-st-value" data-session-skills title="observed from runtime events — not exhaustive. Each chip: source · count · via · last at">
+                  <span class="td-st-chip td-st-mono" data-session-skill data-skill-sources="host-inject">linus <span class="td-st-source" data-i18n="drawer.session.skillsInjected">injected</span></span>
+                  <span class="td-st-chip td-st-mono" data-session-skill data-skill-sources="skill-tool" title="meerkat · invoked 3 · main · 2026-11-24 17:12 · catalog">meerkat <span class="td-st-source" data-i18n="drawer.session.skillsInvoked">invoked</span> ×3</span>
+                </dd>
+              </div>
+            </dl>
+          </div>
+          <div class="td-session" data-agent-session>
+            <div class="flex items-center gap-2">
+              <span class="badge badge-xs td-agent-badge" data-agent-platform="codex">codex</span>
+              <span class="td-mono text-xs text-td-ink-2" data-agent-platform-value>--agent-platform codex</span>
+            </div>
+            <div class="mt-2 flex items-center gap-2">
+              <span class="text-xs text-td-ink-3" data-i18n="session.id">Session</span>
+              <span class="td-copy" data-agent-session-id>sess_codex_01HPZQ8M3K5W</span>
+            </div>
+            <dl class="td-st" data-session-telemetry>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.model">Model</dt>
+                <dd class="td-st-value" data-session-model>
+                  <span class="td-st-chip td-st-mono">gpt-5.1-codex</span>
+                </dd>
+              </div>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.tokens">Tokens</dt>
+                <dd class="td-st-value td-st-mono" data-session-tokens title="input 26400 · output not reported · cache read not reported · cache write not reported · runtime-report">
+                  26.4k <span class="td-st-source" data-i18n="drawer.session.tokensIn">in</span>
+                  <span class="td-st-sep">·</span>
+                  <span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span> <span class="td-st-source" data-i18n="drawer.session.tokensOut">out</span>
+                  <span class="td-st-sep">·</span>
+                  <span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span> <span class="td-st-source" data-i18n="drawer.session.tokensCached">cached</span>
+                  <span class="td-st-sep">·</span>
+                  <span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span> <span class="td-st-source" data-i18n="drawer.session.costEstimate">est.</span>
+                </dd>
+              </div>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.duration">Time</dt>
+                <dd class="td-st-value" data-session-duration title="active 3m · last turn not reported · 1 turn">
+                  <span class="td-st-source" data-i18n="drawer.session.durationActive">active</span> 3m
+                  <span class="td-st-sep">·</span>
+                  <span class="td-st-source" data-i18n="drawer.session.durationLastTurn">last turn</span>
+                  <span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span>
+                </dd>
+              </div>
+              <div class="td-st-row">
+                <dt class="td-st-label" data-i18n="drawer.session.skills">Skills</dt>
+                <dd class="td-st-value" data-session-skills>
+                  <span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span>
+                </dd>
+              </div>
+            </dl>
+          </div>
+          <div class="td-session" data-agent-session>
+            <!-- state: no-telemetry —— 旧行 / 人工行没有遥测值：不画空骨架，整条遥测条缺席。 -->
+            <div class="flex items-center gap-2">
+              <span class="badge badge-xs td-agent-badge" data-agent-platform="pi">pi</span>
+              <span class="td-mono text-xs text-td-ink-2" data-agent-platform-value>--agent-platform pi</span>
+            </div>
+            <div class="mt-2 flex items-center gap-2">
+              <span class="text-xs text-td-ink-3" data-i18n="session.id">Session</span>
+              <span class="td-copy" data-agent-session-id>sess_pi_01HPY2B6C7D9</span>
+            </div>
           </div>
         </div>
         <div data-slot="activity">

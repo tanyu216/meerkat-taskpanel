@@ -32,7 +32,8 @@ The work selects the scenario; with no card, the handed task, plan or requiremen
   planning card that needs prototype evidence enters at product step 4 and returns to step 5
   with the verdict.
 - **Product acceptance** — the Must → evidence ledger against a delivered build.
-  `references/acceptance-workflow.md`.
+  `references/acceptance-workflow.md` — that exact file; there is no
+  `product-acceptance-workflow.md`.
 
 A card that crosses scenarios starts in product planning and hands the UI work its validation
 brief; the director's triage decides the split.

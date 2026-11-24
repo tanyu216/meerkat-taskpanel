@@ -51,7 +51,7 @@ describe("team roles: the cross-file seams", () => {
 
   it("keeps the coverage floor at 80 or stricter in both roles", () => {
     assert.match(read("skills/turing/references/self-check.md"), /≥80%/);
-    assert.match(read("skills/linus/references/self-check.md"), /≥80%/);
+    assert.match(read("skills/linus/references/work.md"), /≥80%/);
   });
 
   it("has no dangling shared-workflow reference", () => {
@@ -76,11 +76,12 @@ describe("team roles: the cross-file seams", () => {
     assert.match(linus, /defect follow-up/i);
     const meerkat = read("skills/meerkat/SKILL.md");
     assert.match(meerkat, /defect follow-up[\s\S]{0,140}stands on its own/i);
-    const implementation = read("skills/linus/references/implementation-workflow.md");
+    const implementation = read("skills/linus/references/work.md");
     assert.match(implementation, /downstream follow-up/i);
     assert.match(implementation, /defect follow-up/i);
     for (const role of ["linus", "turing"]) {
-      const check = read(`skills/${role}/references/self-check.md`);
+      const audit = role === "linus" ? "work.md" : "self-check.md";
+      const check = read(`skills/${role}/references/${audit}`);
       assert.match(check, /defect is filed\s+by its finder as a\s+`todo` card/i);
     }
   });
