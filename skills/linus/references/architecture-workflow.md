@@ -6,7 +6,7 @@ directory design and technical standard — before any code is written. The scaf
 entry, the `docs/agents/` project rules, CI, the security toolchain and the project documents are
 instantiated by the command-only `coding-init` skill from the package this
 flow produces. A feature, module or behaviour change inside the recorded architecture belongs to
-`implementation-workflow.md`. The architecture direction is **E5**: it travels the ladder, and an
+`work.md`. The architecture direction is **E5**: it travels the ladder, and an
 unsure choice reaches the human. Product behaviour belongs to the implementation branch.
 
 Board operations are the `meerkat` board skill's contract. The role recommends; an unauthorized
@@ -206,8 +206,36 @@ command instantiates; a missing fact is a question, not a scaffold decision.
 
 **Purpose.** Audit the architecture package before presenting it.
 
-**Watch for.** `self-check.md` (Architecture branch) is the authoritative checklist; this flow
-does not restate it.
+**Watch for.** `work.md` §Shared checks and Step 3's gates run first; the architecture items
+below are this branch's checklist, and an audit satisfies A3, A4 and A5 by
+`observed — <file:line>` or `not run — <reason>`, only by an observed exit code.
+
+- **A1.** Every quality attribute and constraint maps to the architecture document or an ADR; every ADR has alternatives, consequences and a status.
+- **A2.** The `## Tech stack` table in `docs/tech-spec.md` has its four core layers, pinned versions and a container base image matching the backend runtime; no row says `TBD`; a choice outside the recommended baseline carries an E5 decision.
+- **A3.** The handoff names the skeleton's entry point, build, local run, smoke test and container path, each with a command or a recorded `n/a`; `coding-init` proves them.
+- **A4.** The handoff names the gate path, the coverage floor and the failure probe that makes the gate red; `coding-init` initializes it. No secret, host-absolute path or generated file is committed.
+- **A5.** The E5 architecture decision is recorded before implementation starts.
+- **A6.** The handoff names the `GLOSSARY.md` content and the `## Product language` pointer; ADRs live at `docs/adr/NNNN-<slug>.md`, written by `coding-init`.
+- **A7.** The **design stance** is evidenced: the simplest reliable option was chosen, every abstraction and dependency names its forcing function, no layer exists only for symmetry, and each module has one reason to change with dependencies pointing one way.
+- **A8.** The **architecture style** is recorded and justified — DDD with bounded contexts and aggregates, or a named simpler style with DDD's rejection and cost — and the tree instantiates it.
+- **A9.** When the system exposes an **external contract** over HTTP, the envelope, error codes, validation and pagination are recorded, one helper implements the envelope, and the canonical contract matches the handlers; otherwise record `n/a — <reason>`.
+- **A10.** The **configuration surface** is recorded: `.env.example` names every key the application reads, the loader fails loudly on a missing required key, and the reload policy lists reloadable and restart-required keys.
+- **A11.** The **directory tree** and the **agent-instruction content** (entry points, non-obvious directories, pointers) are handed to `coding-init`, which writes the file.
+- **A12.** `docs/tech-spec.md` is complete: every section filled, the stack table there alone, every rule naming its **enforcement point**.
+- **A13.** The **design principles** bind **every agent** — simple, reliable, efficient, elegant, not over-engineered, high cohesion and low coupling, with the conflict ordering.
+- **A14.** The **logging** contract is recorded: one logging module, the `info`/`error` sites, the correlation id and the no-secret rule; `coding-init` creates the module.
+- **A15.** The release and deploy paths are recorded separately, each with its `n/a`; a published version is immutable (fix forward), and every deploy has a healthcheck, a post-deploy check and a recorded rollback. The gate command naming the reviewer's checks is `meta.review_gate`.
+- **A16.** The handoff carries the **working agreement**, the **change and integration policy** and the **operational invariants**; `coding-init` writes them into the baseline.
+- **A17.** The handoff names where a card **starts from** and **lands into**, the protected line, the isolation for parallel work and the **commit rule** that makes a delivery verifiable.
+- **A18.** **Constants and enumerations** have one home each: a deployment-dependent value is a configuration key, not a literal; each enum has one definition with a wire form and an unknown-value policy, and the constraint, contract and label map agree.
+- **A19.** The **security posture** is recorded: each arm's tool, version floor, command, report and waiver policy, the block threshold, the waiver window, the strict switch, the exit codes and the ASVS level.
+- **A20.** The document set is planned and single-sourced in the handoff: `README.md`, `GLOSSARY.md`, `CONTRIBUTING.md`, `CHANGELOG.md` and the community group; `coding-init` writes the files, and no two documents own the same rule.
+- **R1.** Every derived fact carries its disposition (`inherited — <path>`, `reconstructed — <evidence>`, `not recorded — review question`, `n/a — <reason>`), and a reconstruction names the E5 it awaits.
+- **R2.** The scaffold was observed, not re-run: each recorded row maps to an artifact that resolves, or to `missing — <reason>` with its follow-up.
+- **R3.** Gate honesty: every gate names its real entry point and a failure probe; a placeholder is `not a gate — <reason>`; an unexecuted gate is `not run — <reason>`, claimed only by an observed exit code.
+- **R4.** A release that changes stored data records its backup, recovery, startup-apply behaviour and the older-store upgrade path.
+- **R5.** Every exposure-widening default is recorded with its blast radius; an audit records it rather than changing it.
+- **R6.** Verifiability: the coverage floor names every runtime subsystem or its `n/a`; every parity check enumerates its enforcement sites.
 
 **Essentials.** Every requirement and quality attribute maps to the architecture document or an
 ADR; the design stance is evidenced; the recorded standard is complete and every rule names its
