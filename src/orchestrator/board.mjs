@@ -86,11 +86,12 @@ export function boardRefusal(read) {
 /**
  * A `--name=value` argv pair, for a free-text value.
  *
- * The space form is ambiguous to the tokenizer: it cannot know that
- * `--acceptance` takes a value until the command is known, so a value that
- * itself starts with `--` is read as a new flag and the option is left
- * valueless (TP-0397 — a frozen acceptance item may start with `--`). The `=`
- * form binds everything after it, dashes included.
+ * The space form is ambiguous to the tokenizer: it cannot know that a flag
+ * takes a value until the command is known, so a value that itself starts with
+ * `--` is read as a new flag and the option is left valueless (TP-0397 — a
+ * frozen acceptance item may start with `--`, and TP-0401 — so may a title,
+ * description, target or idempotency key). The `=` form binds everything after
+ * it, dashes included.
  */
 function optionArg(flag, value) {
   return `${flag}=${String(value)}`;
@@ -103,8 +104,8 @@ export function reviewCreateArgs(action) {
     // ADR 0014 — a review is its own kind. The marker is still what the
     // resolver resolves; `review` is the word the loop states.
     "--kind", "review",
-    "--title", action.title,
-    "--description", action.description,
+    optionArg("--title", action.title),
+    optionArg("--description", action.description),
     "--assignee", action.reviewer,
     "--assignee-kind", "agent",
     "--label", "review",
@@ -121,9 +122,17 @@ export function reviewCreateArgs(action) {
       .flatMap(([key, value]) => ["--meta", `${key}=${value}`]),
     "--review-of", action.original_ref,
     "--review-round", String(action.round),
-    "--target", action.target,
-    "--idem", action.idem,
+    optionArg("--target", action.target),
+    optionArg("--idem", action.idem),
     ...action.acceptance.map((text) => optionArg("--acceptance", text)),
+  ];
+}
+
+/** The `issue update` argv that appends acceptance items to a card. */
+export function appendAcceptanceArgs(ref, items) {
+  return [
+    "issue", "update", String(ref),
+    ...items.map((item) => optionArg("--acceptance", item)),
   ];
 }
 
@@ -1215,10 +1224,7 @@ export async function runWorkflowPass(opts, config, log) {
       // Append-only and idempotent at the board: a normalised duplicate is
       // ignored, and the baseline is unlocked once the rework move has landed.
       // A reviewer's must-fix item is free text and may start with `--` too.
-      const read = invoke([
-        "issue", "update", ref,
-        ...items.map((item) => optionArg("--acceptance", item)),
-      ]);
+      const read = invoke(appendAcceptanceArgs(ref, items));
       return read.ok ? { ok: true } : boardRefusal(read);
     },
     // Acceptance lands the work *before* the card reaches `done`: the lane is
