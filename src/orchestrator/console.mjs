@@ -279,6 +279,31 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       });
     }
   }
+  // TP-0392 — the stall watchdog's records, read from the same `task.stall`
+  // projection the drawer renders. A card already listed above (a landing hold,
+  // an open question) keeps its richer row; the stall row adds only what the
+  // other reads do not name — an `unknown_stall`, an unapplied review, an aging
+  // block. The card trail carries the full evidence.
+  const listedRefs = new Set(questions.map((row) => row.ref));
+  for (const task of [...awaiting.tasks, ...inProgress.tasks, ...blocked.tasks, ...inReview.tasks]) {
+    const stall = task?.stall;
+    if (stall === null || stall === undefined) continue;
+    if (listedRefs.has(task.identifier)) continue;
+    listedRefs.add(task.identifier);
+    questions.push({
+      ref: task.identifier,
+      title: task.title ?? null,
+      status: task.status ?? null,
+      blocked_reason: null,
+      question: `${stall.reason}: ${stall.next_action ?? "inspect the card"}`,
+      asked_at: stall.since ?? null,
+      age_ms: stall.since === null || stall.since === undefined ? null : ageMs(stall.since),
+      answered_pending_release: false,
+      kind: "stall",
+      stall,
+    });
+  }
+
   // TP-0242 — the console asks the same question the Web drawer does: a person
   // owes an acceptance only on a `human` card the board has cleared. The list
   // read used to be every `in_review` card, so `auto`/`off` deliveries (and a

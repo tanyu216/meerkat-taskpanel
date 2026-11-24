@@ -1,0 +1,295 @@
+/**
+ * The stall watchdog's **one** decision.
+ *
+ * A cause-specific fix removes a known cause; it cannot prove absence. This
+ * module is the symptom layer: given a board snapshot, the dispatch queue, the
+ * worker sessions' evidence and the landing-hold ledger, it answers "is this
+ * non-terminal card actually making progress?" — and, when not, names the
+ * reason, the evidence and the next action in product language.
+ *
+ * The rules that are load-bearing:
+ *
+ *   * **Liveness wins.** A `live_session` card, or a `pending`/`processing`
+ *     queue row for it, is never a stall: a long-running turn is the normal
+ *     shape of work here, not a symptom.
+ *   * **One bound, conservative.** A card with no known reason and no progress
+ *     for {@link STALL_NO_PROGRESS_MS} is `unknown_stall`. The bound is long on
+ *     purpose: a noisy alarm is worse than a late one.
+ *   * **Known clocks are reused.** A delivered-but-unapplied review uses
+ *     {@link REVIEW_UNAPPLIED_MS} (moved here from the doctor, so both the
+ *     watchdog and `taskctl doctor` read one number); an active landing hold is
+ *     already durable evidence and is reported on sight.
+ *   * **`backlog` is parking, not work.** The watchdog covers the queue's
+ *     statuses (`todo`, `in_progress`, `in_review`, `blocked`, `awaiting`); a
+ *     backlog card is knowingly parked and has no dispatch expectation.
+ *   * **An unknown card is not a stall.** When a timestamp cannot be read the
+ *     card is skipped rather than guessed at: the detector never invents age.
+ *
+ * Pure: no `node:` specifiers, no clock of its own (`now` is an input), no I/O.
+ * The loop persists the decision (`orchestrator/stall-notify.mjs`); the wire
+ * projects it back out through {@link stallOf}.
+ */
+
+import { TERMINAL_STATUSES } from "./sla-patrol.mjs";
+
+/**
+ * How long a card may sit with no progress event before the fallback fires.
+ *
+ * Sixty minutes: the patrol, the workflow pass and the poll all run in minutes,
+ * so an hour of silence is not "the next tick has not run yet". Below that the
+ * warning would fire on every ordinary wait between passes.
+ */
+export const STALL_NO_PROGRESS_MS = 60 * 60_000;
+
+/**
+ * How long a delivered review verdict may sit unapplied before it is a stall.
+ *
+ * The loop applies a verdict on its next workflow pass (seconds); an hour-old
+ * report is not the reviewer's clock, it is a card whose outcome nobody wrote.
+ * The same constant is `taskctl doctor`'s `review_unapplied` threshold.
+ */
+export const REVIEW_UNAPPLIED_MS = 15 * 60_000;
+
+/** The statuses a non-terminal card can be in when the watchdog judges it. */
+export const STALL_JUDGED_STATUSES = Object.freeze([
+  "todo",
+  "in_progress",
+  "in_review",
+  "blocked",
+  "awaiting",
+]);
+
+/** The closed reason vocabulary the notice and the wire carry. */
+export const STALL_REASONS = Object.freeze([
+  "landing_hold",
+  "review_unapplied",
+  "awaiting_question",
+  "blocked_external",
+  "blocked_decision",
+  "unknown_stall",
+]);
+
+/** A wire timestamp as milliseconds, or `null`. */
+function timeOf(value) {
+  if (typeof value !== "string" || value.trim() === "") return null;
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? at : null;
+}
+
+/** The newest evidence of progress this card carries, or `null`. */
+function progressAt(task) {
+  let newest = null;
+  for (const value of [
+    task?.updated_at,
+    task?.status_changed_at,
+    task?.heartbeat_at,
+    task?.claimed_at,
+    task?.created_at,
+  ]) {
+    const at = timeOf(value);
+    if (at !== null && (newest === null || at > newest)) newest = at;
+  }
+  return newest;
+}
+
+/** The queue row working this card, newest first; `null` when none is live. */
+function liveQueueRow(ref, queueRows) {
+  const statuses = new Set(["pending", "processing"]);
+  return (
+    (Array.isArray(queueRows) ? queueRows : []).find(
+      (row) => String(row?.card ?? "") === ref && statuses.has(String(row?.status ?? "")),
+    ) ?? null
+  );
+}
+
+/** The next action for a landing hold, by kind. */
+function landingNextAction(hold) {
+  if (String(hold?.kind ?? "") === "conflict") {
+    return "resolve the merge conflict in the listed files; the loop retries after a resolution round";
+  }
+  if (String(hold?.kind ?? "") === "unlanded") {
+    return "merge the lane branch by hand, or reopen the card for a fresh lane";
+  }
+  return "commit, stash or clean the listed paths in the target checkout; the next tick retries";
+}
+
+/**
+ * One stall record per non-terminal card that is not progressing.
+ *
+ * @param {{
+ *   tasks?: object[], queueRows?: object[], landingHolds?: object[],
+ *   now?: string|number, noProgressMs?: number, reviewUnappliedMs?: number,
+ * }} [input] `landingHolds` are the **active** holds (`activeLandingHolds`)
+ * @returns {Array<{identifier: string, status: string, round: number,
+ *   reason: string, since: string|null, next_action: string, paths: string[],
+ *   evidence: object}>}
+ */
+export function planStalls(input = {}) {
+  const tasks = Array.isArray(input.tasks) ? input.tasks : [];
+  const queueRows = Array.isArray(input.queueRows) ? input.queueRows : [];
+  const holds = Array.isArray(input.landingHolds) ? input.landingHolds : [];
+  const now = timeOf(typeof input.now === "number" ? new Date(input.now).toISOString() : input.now);
+  if (now === null) return [];
+  const noProgressMs = Number.isFinite(input.noProgressMs) ? Number(input.noProgressMs) : STALL_NO_PROGRESS_MS;
+  const reviewUnappliedMs = Number.isFinite(input.reviewUnappliedMs)
+    ? Number(input.reviewUnappliedMs)
+    : REVIEW_UNAPPLIED_MS;
+
+  const records = [];
+  for (const task of tasks) {
+    const identifier = String(task?.identifier ?? "");
+    if (identifier === "") continue;
+    const status = String(task?.status ?? "");
+    if (TERMINAL_STATUSES.includes(status)) continue;
+    if (status === "backlog" || !STALL_JUDGED_STATUSES.includes(status)) continue;
+    const round = Number(task?.delivery_round ?? 1);
+    const progress = progressAt(task);
+    const ageMs = progress === null ? null : Math.max(0, now - progress);
+    const row = liveQueueRow(identifier, queueRows);
+    const live = task?.live_session === true || row !== null;
+    const statusSince =
+      timeOf(task?.status_changed_at) ?? timeOf(task?.updated_at) ?? timeOf(task?.created_at);
+    const statusAge = statusSince === null ? null : Math.max(0, now - statusSince);
+
+    const hold = holds.find((entry) => String(entry?.identifier ?? "") === identifier) ?? null;
+    if (hold !== null) {
+      const paths = [
+        ...(Array.isArray(hold.dirty) ? hold.dirty : []),
+        ...(Array.isArray(hold.conflicts) ? hold.conflicts : []),
+      ].map(String);
+      records.push({
+        identifier,
+        status,
+        round: Number(hold.round ?? round),
+        reason: "landing_hold",
+        since: typeof hold.first_at === "string" ? hold.first_at : (hold.last_at ?? null),
+        next_action: landingNextAction(hold),
+        paths,
+        evidence: {
+          status,
+          age_ms: ageMs,
+          live_session: task?.live_session === true,
+          queue: row === null ? "none" : String(row.status),
+          hold_kind: hold.kind ?? "dirty",
+          hold_code: hold.code ?? null,
+        },
+      });
+      continue;
+    }
+
+    const isReview =
+      task?.review_of !== null && task?.review_of !== undefined && String(task.review_of) !== "";
+    if (isReview && status === "in_review" && task?.report_latest_id !== null && task?.report_latest_id !== undefined) {
+      if (statusAge !== null && statusAge >= reviewUnappliedMs) {
+        records.push({
+          identifier,
+          status,
+          round,
+          reason: "review_unapplied",
+          since: task?.status_changed_at ?? null,
+          next_action:
+            "nothing on the card is waiting for a person; check `taskctl doctor` and the loop log — the verdict was never applied",
+          paths: [],
+          evidence: {
+            status,
+            age_ms: statusAge,
+            live_session: task?.live_session === true,
+            queue: row === null ? "none" : String(row.status),
+            report_latest_id: task.report_latest_id,
+          },
+        });
+        continue;
+      }
+    }
+
+    // The known holds are judged by the same no-progress bound: a card parked
+    // on a person ten seconds ago is not yet news.
+    if (ageMs !== null && ageMs >= noProgressMs) {
+      if (status === "awaiting") {
+        records.push({
+          identifier,
+          status,
+          round,
+          reason: "awaiting_question",
+          since: task?.status_changed_at ?? null,
+          next_action: "answer the question on the card",
+          paths: [],
+          evidence: evidenceOf({ status, ageMs, task, row }),
+        });
+        continue;
+      }
+      if (status === "blocked") {
+        const decision = String(task?.blocked_reason ?? "") === "decision";
+        records.push({
+          identifier,
+          status,
+          round,
+          reason: decision ? "blocked_decision" : "blocked_external",
+          since: task?.blocked_at ?? task?.status_changed_at ?? null,
+          next_action: decision
+            ? "record the decision on the card, then move it out of blocked"
+            : "clear the external blocker named on the card, then move it out of blocked",
+          paths: [],
+          evidence: evidenceOf({ status, ageMs, task, row }),
+        });
+        continue;
+      }
+      if (!live) {
+        records.push({
+          identifier,
+          status,
+          round,
+          reason: "unknown_stall",
+          since: progress === null ? null : new Date(progress).toISOString(),
+          next_action:
+            "run `taskctl doctor` for this card; if no work is actually running, release it back to todo or restart it",
+          paths: [],
+          evidence: evidenceOf({ status, ageMs, task, row }),
+        });
+      }
+    }
+  }
+  return records.sort((left, right) => String(left.since ?? "").localeCompare(String(right.since ?? "")));
+}
+
+/** The evidence object both the notice and the doctor can read. */
+function evidenceOf({ status, ageMs, task, row }) {
+  return {
+    status,
+    age_ms: ageMs,
+    live_session: task?.live_session === true,
+    queue: row === null ? "none" : String(row.status),
+  };
+}
+
+/**
+ * The wire projection of a card's persisted stall record.
+ *
+ * The loop writes `meta.stall` as a compact JSON string (`issue meta` carries
+ * strings); the board projects it to `task.stall` here, so a client never has to
+ * parse a meta value. Anything that is not a readable record — absent, empty
+ * (the clear marker), malformed, or missing a reason — is `null`: the read never
+ * fails because a card carries junk in a metadata bag.
+ *
+ * @param {object|null|undefined} task
+ * @returns {{reason: string, since: string|null, next_action: string|null, paths: string[]}|null}
+ */
+export function stallOf(task) {
+  const raw = task?.meta?.stall;
+  if (typeof raw !== "string" || raw.trim() === "") return null;
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const reason = typeof value.reason === "string" && value.reason.trim() !== "" ? value.reason : null;
+  if (reason === null) return null;
+  return {
+    reason,
+    since: typeof value.since === "string" && value.since !== "" ? value.since : null,
+    next_action: typeof value.next_action === "string" && value.next_action !== "" ? value.next_action : null,
+    paths: Array.isArray(value.paths) ? value.paths.map(String) : [],
+  };
+}

@@ -55,6 +55,7 @@ import { reviewIdentityOf } from "../foundation/review-identity.mjs";
 import { isContainer } from "../foundation/task-kind.mjs";
 import { PATROL_STALE_MS, planPatrol } from "../foundation/scheduling.mjs";
 import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
+import { REVIEW_UNAPPLIED_MS } from "../foundation/stall-watch.mjs";
 import {
   collectLocalBoardRefs,
   readBoard,
@@ -127,6 +128,15 @@ export const LOOP_SUBAGENT_FAILED_MIN = 3;
 export const LOOP_LANDING_CONFLICT_MIN = 2;
 
 /**
+ * Bounds on the informational `runtime_tracked` probe: one `git ls-files` per
+ * distinct project on the active board. Both caps are display bounds, not
+ * policy — a project with more tracked runtime paths than this still gets a
+ * count and the `capped` flag.
+ */
+export const RUNTIME_TRACKED_MAX_PROJECTS = 50;
+export const RUNTIME_TRACKED_MAX_PATHS = 50;
+
+/**
  * How long a delivered review verdict may sit unapplied before it is a finding.
  *
  * The loop applies a verdict on its next workflow pass (seconds), so this is not
@@ -135,8 +145,12 @@ export const LOOP_LANDING_CONFLICT_MIN = 2;
  * a report for its own round is a card whose outcome the loop has not written.
  * The incident behind this line (QT-0086) sat nine hours; 15 minutes separates
  * "the pass has not run yet" from "the pass cannot apply it".
+ *
+ * TP-0392 moved the number to `foundation/stall-watch.mjs` so the stall
+ * watchdog and this inspection share one clock; the re-export keeps the
+ * doctor's public surface (and its tests) unchanged.
  */
-export const REVIEW_UNAPPLIED_MS = 15 * 60_000;
+export { REVIEW_UNAPPLIED_MS };
 
 /** Ledger statuses that mean the subagent did not finish its work. */
 const LEDGER_FAILURE_STATUSES = new Set(["failed", "interrupted", "stale"]);
@@ -1043,6 +1057,63 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   stuck.total = stuck.in_progress.length;
   waiting.total = waiting.in_review.length;
 
+  // 6b. The stall watchdog's active records. The loop is the one writer (the
+  // patrol persists them and mirrors the marker to `meta.stall`); this
+  // inspection reads the same projection the drawer does, so "the card says it
+  // is stalled" and "doctor says it is stalled" cannot disagree.
+  const stalls = { cards: [], total: 0 };
+  if (board.error === null) {
+    for (const task of tasks) {
+      const stall = task?.stall;
+      if (stall === null || stall === undefined) continue;
+      const since = stall.since ?? task.status_changed_at ?? null;
+      const at = typeof since === "string" ? Date.parse(since) : Number.NaN;
+      stalls.cards.push({
+        ref: task.identifier,
+        title: task.title ?? null,
+        status: task.status ?? null,
+        reason: stall.reason,
+        since,
+        age_ms: Number.isFinite(at) ? Math.max(0, nowMs - at) : null,
+        next_action: stall.next_action ?? null,
+        paths: Array.isArray(stall.paths) ? stall.paths : [],
+      });
+    }
+    stalls.cards.sort(byAgeDesc);
+  }
+  stalls.total = stalls.cards.length;
+
+  // 6c. A tracked path under a project's `.meerkat/` is informational: the
+  // project chose to version the loop's own process directory. Landings are
+  // unaffected — the dirt predicate exempts the directory unless the incoming
+  // delta writes it — and the board never commits it. Not an attention reason
+  // and not a hold: the remedy (commit it yourself, or `git rm --cached` to
+  // return to the default) is the project's call.
+  const runtimeTracked = { projects: [], total: 0 };
+  if (board.error === null) {
+    const projectNames = new Set();
+    for (const task of tasks) {
+      const project = String(task?.project_id ?? task?.project ?? "").trim();
+      if (project !== "") projectNames.add(project);
+    }
+    for (const project of [...projectNames].slice(0, RUNTIME_TRACKED_MAX_PROJECTS)) {
+      const target = resolveWakeTarget({ project, projectsJson: opts.projectsJson });
+      if (target.ok !== true) continue;
+      const tracked = gitRead(git, target.dir, ["ls-files", "-z", "--", ".meerkat"]);
+      if (tracked === null) continue;
+      const paths = tracked.split("\0").filter((path) => path !== "");
+      if (paths.length === 0) continue;
+      runtimeTracked.projects.push({
+        project,
+        project_dir: target.dir,
+        count: paths.length,
+        paths: paths.slice(0, RUNTIME_TRACKED_MAX_PATHS),
+        capped: paths.length > RUNTIME_TRACKED_MAX_PATHS,
+      });
+    }
+    runtimeTracked.total = runtimeTracked.projects.length;
+  }
+
   // 6a. A stale claim is only recoverable while some handoff row can still be
   // dispatched. When every row for the card is terminal (`failed`/`done`) the
   // stale re-claim has no work to pick up and the card waits for a human — the
@@ -1749,6 +1820,9 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   // Display only: a long turn may be productive work, but it is the one fact
   // that shows a live-but-stuck pool now that no timer ends it.
   if (longTurns.total > 0) attentionReasons.push(`long_turns: ${longTurns.total}`);
+  // The symptom layer: a card the watchdog has already marked. The record is
+  // the loop's; this line makes it discoverable from the inspection too.
+  if (stalls.total > 0) attentionReasons.push(`stalls: ${stalls.total}`);
   // An evolution is a person's to unfreeze or restart. A draft waits for the
   // freeze; a stopped one waits for the decision the director declined to make;
   // a no-done increment and an orphaned child are both findings of a container
@@ -1808,6 +1882,8 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     claim_refusals: claimRefusals,
     blocked_cards: blockedCards,
     stuck_cards: stuck,
+    stalls,
+    runtime_tracked: runtimeTracked.projects,
     undispatched_claims: undispatched,
     dispatch,
     review_unapplied: reviewUnapplied,
@@ -1909,6 +1985,18 @@ function humanReport(report) {
         ? `stale ${minutes(card.age_ms)} > ${minutes(card.threshold_ms)}`
         : `heartbeat-unreadable (${card.detail ?? "unknown"})`;
     lines.push(`  ${card.ref}  in_progress  ${why}  ${card.title ?? ""}`.trimEnd());
+  }
+
+  if (report.stalls.total > 0) {
+    lines.push(
+      `stalls      ${report.stalls.total} card(s) marked by the watchdog — the card trail says why`,
+    );
+    for (const card of report.stalls.cards) {
+      lines.push(
+        `  ${card.ref}  ${card.reason}  ${card.status ?? "?"}  ${minutes(card.age_ms ?? 0)}` +
+          `${card.paths.length === 0 ? "" : `  ${card.paths.join(", ")}`}  ${card.title ?? ""}`.trimEnd(),
+      );
+    }
   }
 
   if (report.undispatched_claims.total > 0) {
@@ -2197,6 +2285,15 @@ function humanReport(report) {
         `  ${card.ref}  ${card.code ?? "?"}  ${card.project_dir ?? "?"}  ${detail}  ${card.title ?? ""}`.trimEnd(),
       );
     }
+  }
+
+  // Informational only: the project chose to version the loop's process
+  // directory. It never blocks a landing and is never a hold.
+  for (const project of report.runtime_tracked ?? []) {
+    lines.push(
+      `runtime tracked  ${project.project}  ${project.count} path(s) under .meerkat/  ` +
+        `${project.paths.slice(0, 3).join(", ")}${project.capped ? " …" : ""}`,
+    );
   }
 
   lines.push(`errors      ${report.errors.length === 0 ? "none" : report.errors.join("; ")}`);

@@ -3123,3 +3123,67 @@ describe("taskctl doctor — evolutions", () => {
     assert.doesNotMatch(out, /hold evolution_cap/);
   });
 });
+
+describe("taskctl doctor — the stall watchdog and the runtime directory", () => {
+  it("reports the loop's stall records and keeps runtime_tracked informational", () => {
+    const dir = tempDir();
+    const projectDir = tempDir();
+    const tasks = [
+      {
+        identifier: "T-500",
+        title: "Stalled card",
+        status: "in_progress",
+        project_id: "proj",
+        status_changed_at: at(90 * MIN),
+        stall: {
+          reason: "unknown_stall",
+          since: at(90 * MIN),
+          next_action: "run taskctl doctor for this card",
+          paths: [],
+        },
+      },
+      { identifier: "T-501", title: "Healthy card", status: "in_progress" },
+    ];
+    const { script } = sentinel(dir, { tasks });
+    seedState(dir, { cards: [] });
+    const opts = optsFor(dir, script);
+    opts.projectsJson = join(dir, "projects.json");
+    writeJson(opts.projectsJson, { projects: [{ project: "proj", local_path: projectDir }] });
+
+    const report = doctorReport(opts, { HOME: dir }, deps({
+      git: (_cmd, argv) =>
+        argv.includes("ls-files") ? ok(".meerkat/T-500/card.md\0") : { status: 1, stdout: "", stderr: "" },
+    }));
+
+    assert.deepEqual(report.stalls.cards.map((card) => card.ref), ["T-500"], "only the marked card");
+    assert.equal(report.stalls.cards[0].reason, "unknown_stall");
+    assert.equal(report.stalls.cards[0].age_ms, 90 * MIN);
+    assert.ok(
+      report.attention_reasons.some((reason) => /stalls: 1/.test(reason)),
+      "a stalled card is an attention reason",
+    );
+    assert.deepEqual(
+      report.runtime_tracked.map((entry) => entry.project),
+      ["proj"],
+      "a tracked .meerkat/ path is reported",
+    );
+    assert.equal(report.runtime_tracked[0].count, 1);
+    assert.deepEqual(report.runtime_tracked[0].paths, [".meerkat/T-500/card.md"]);
+    assert.equal(
+      report.attention_reasons.some((reason) => /runtime/.test(reason)),
+      false,
+      "runtime_tracked is informational: it never adds attention",
+    );
+  });
+
+  it("reports nothing when no card carries a stall and nothing is tracked", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, { tasks: [{ identifier: "T-600", status: "in_progress" }] });
+    seedState(dir, { cards: [] });
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+    assert.deepEqual(report.stalls.cards, []);
+    assert.equal(report.stalls.total, 0);
+    assert.deepEqual(report.runtime_tracked, [], "no project map, no probe");
+    assert.equal(report.attention_reasons.some((reason) => /stalls/.test(reason)), false);
+  });
+});

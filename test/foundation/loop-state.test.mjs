@@ -49,9 +49,12 @@ describe("loop-state — the loop's state vocabulary", () => {
       interrupts: join("/state", "interrupts"),
       // TP-0175 — a landing blocked on a dirty project checkout.
       landingHolds: join("/state", "landing-holds.json"),
+      // TP-0392 — the stall watchdog's notification ledger.
+      stallNotified: join("/state", "stall-notified.json"),
     });
     assert.equal(STATE_FILES.deferrals, "deferrals.json");
     assert.equal(STATE_FILES.landingHolds, "landing-holds.json");
+    assert.equal(STATE_FILES.stallNotified, "stall-notified.json");
     assert.equal(STATE_FILES.poolWedge, "pool-wedge.json");
     assert.equal(STATE_FILES.health, "supervisor.health.json");
     assert.equal(STATE_FILES.boardHealth, "board-health.json");

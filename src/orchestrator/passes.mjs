@@ -24,6 +24,7 @@ import {
   resolveWakeTarget,
 } from "../foundation/project-dir.mjs";
 import { reviewIdentityOf } from "../foundation/review-identity.mjs";
+import { planStalls } from "../foundation/stall-watch.mjs";
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { candidateArgs, pruneRegistry } from "../foundation/scheduling.mjs";
@@ -51,11 +52,13 @@ import {
 } from "./deferrals.mjs";
 import { effectiveScanAgents, parseArgs, resolveLoopConfig, roleIsReviewer, roleIsWorker, USAGE } from "./options.mjs";
 import {
+  activeLandingHolds,
   pruneLandingHolds,
   readLandingHoldLedger,
   unlandedHoldSettled,
   writeLandingHoldLedger,
 } from "./landing-holds.mjs";
+import { announceStalls, pruneStallLedger, readStallLedger, writeStallLedger } from "./stall-notify.mjs";
 import { isKindAvailable } from "./platforms.mjs";
 import { defaultReviewerAgent, loadRoles, selectWorkerRole } from "../foundation/roles.mjs";
 import { planPatrolClaim } from "../foundation/scheduling.mjs";
@@ -1286,9 +1289,10 @@ export async function runPatrolOnce(opts, env = process.env) {
   // reviewer may still need the tree after delivery. A path still named by a
   // queued (pending or processing) row is left alone.
   const deferrals = deferralRecorderFor(opts, stateDir, log);
+  const queueRows = readCards(stateDir).value.cards;
   const busyPaths = new Set(
-    readCards(stateDir)
-      .value.cards.filter((card) => card.status === "pending" || card.status === "processing")
+    queueRows
+      .filter((card) => card.status === "pending" || card.status === "processing")
       .map((card) => card.target_dir),
   );
   if (opts.dryRun !== true) {
@@ -1331,6 +1335,33 @@ export async function runPatrolOnce(opts, env = process.env) {
     if (prunedHolds.dropped.length > 0) {
       writeLandingHoldLedger(stateDir, prunedHolds.ledger);
     }
+
+    // The stall watchdog: the symptom layer over every non-terminal card. The
+    // patrol is the seam that already holds the board snapshot, the queue and
+    // the landing holds, so the decision and the card notice cost no extra
+    // read. One note per (card, round, reason); the marker is the wire's
+    // `task.stall`, which the drawer renders.
+    const stalls = planStalls({
+      tasks,
+      queueRows,
+      landingHolds: activeLandingHolds(holds.value),
+      now: Date.now(),
+    });
+    const announced = announceStalls({
+      stateDir,
+      records: stalls,
+      log,
+      invoke: (args) => runCli(opts, BOARD_ACTOR_ID, args, { actorKind: SYSTEM_KIND }),
+    });
+    if (announced.commented > 0 || announced.cleared > 0) {
+      log(
+        `stall: ${announced.commented} notice(s) written, ${announced.cleared} cleared ` +
+          `(${stalls.length} active)`,
+      );
+    }
+    const prunedStalls = pruneStallLedger(readStallLedger(stateDir).value, { nowMs: Date.now() });
+    for (const drop of prunedStalls.dropped) log(`stall: dropping ${drop.identifier} (${drop.why})`);
+    if (prunedStalls.dropped.length > 0) writeStallLedger(stateDir, prunedStalls.ledger);
   }
 
   // A stale patrol turn must not act on a card that is parked on an unanswered
