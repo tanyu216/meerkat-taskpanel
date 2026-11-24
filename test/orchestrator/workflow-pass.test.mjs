@@ -13,7 +13,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -562,5 +562,83 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
       0,
       "no hold was ever recorded, so nothing was cleared",
     );
+  });
+});
+
+gitDescribe("runWorkflowPass — QS-0014: the board's own .meerkat/ export", () => {
+  function git(cwd, ...args) {
+    const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+    assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
+    return result.stdout;
+  }
+
+  it("lands past a tracked, modified card.md on the checkout's own branch", async () => {
+    const dir = tempDir();
+    const projectDir = tempDir();
+    git(projectDir, "init", "-b", "dev");
+    git(projectDir, "config", "user.email", "test@example.com");
+    git(projectDir, "config", "user.name", "Test");
+    writeFileSync(join(projectDir, "README.md"), "# p\n");
+    // The project tracks the loop's export — the real-user choice QS-0014 made.
+    mkdirSync(join(projectDir, ".meerkat", "PROJ-0001"), { recursive: true });
+    writeFileSync(join(projectDir, ".meerkat", "PROJ-0001", "card.md"), "# Card\n");
+    git(projectDir, "add", "README.md", ".meerkat/PROJ-0001/card.md");
+    git(projectDir, "commit", "-m", "init, with the exported card");
+
+    const path = join(projectDir, ".worktrees", "PROJ-0001");
+    git(projectDir, "worktree", "add", "-b", "lane/PROJ-0001", path, "dev");
+    writeFileSync(
+      join(dir, "workspaces.json"),
+      JSON.stringify({
+        version: 1,
+        workspaces: [
+          {
+            identifier: "PROJ-0001",
+            round: 1,
+            path,
+            branch: "lane/PROJ-0001",
+            base_ref: "dev",
+            project_dir: projectDir,
+            created_by_loop: true,
+          },
+        ],
+      }),
+    );
+    // The lane has work to land.
+    writeFileSync(join(path, "lane.txt"), "landed\n");
+    git(path, "add", "lane.txt");
+    git(path, "commit", "-m", "lane work");
+    // The hub rewrote the export after the lane was created. The file is
+    // tracked and dirty in the checkout that holds the integration branch, and
+    // no merge_ref is declared: the incident's exact shape.
+    writeFileSync(join(projectDir, ".meerkat", "PROJ-0001", "card.md"), "# Card\n\n## Report\nnew\n");
+    assert.match(git(projectDir, "status", "--porcelain"), /M \.meerkat\/PROJ-0001\/card\.md/);
+
+    const { result, logs } = await run(dir, "worktree");
+
+    assert.equal(result.executed, 1, `the acceptance lands: ${JSON.stringify(logs)}`);
+    assert.equal(result.failed, 0);
+    assert.equal(
+      existsSync(join(dir, "landing-holds.json")),
+      false,
+      "the board's own file is not a hold",
+    );
+    // The original is done and the review card is closed.
+    const calls = callsOf(dir);
+    assert.ok(
+      calls.some((argv) => argv.includes("move") && argv.includes("PROJ-0001") && argv.includes("done")),
+      "the original reaches done",
+    );
+    assert.ok(
+      calls.some((argv) => argv.includes("move") && argv.includes("PROJ-0002") && argv.includes("done")),
+      "the review card closes",
+    );
+    // The export is untouched and still modified: the board never committed it.
+    assert.equal(
+      readFileSync(join(projectDir, ".meerkat", "PROJ-0001", "card.md"), "utf8"),
+      "# Card\n\n## Report\nnew\n",
+    );
+    assert.match(git(projectDir, "status", "--porcelain"), /M \.meerkat\/PROJ-0001\/card\.md/);
+    assert.match(git(projectDir, "log", "-1", "--format=%s"), /merge: PROJ-0001/);
   });
 });
