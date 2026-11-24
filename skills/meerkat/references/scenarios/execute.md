@@ -57,10 +57,47 @@ A card **you claimed yourself** registers one row
 delivery (`session close <ref> --seg manual --owner <name>`) — one row per card per segment; a
 **dispatched** card's `worker`/`reviewer` row is the loop's.
 
-## Handoff
+## Coordinating with other agents
 
-A producer card that hands work on follows `../../SKILL.md#stage-markers`: set
-`meta.stage_handoff=required` and put a `## Handoff` block in this round's report.
+- **Never force a conflict** — the retry rule is in the core's *Reading a refusal*.
+- **Stamp every write with your identity:** `--actor-kind <kind> --session-id <id>`
+  ([derivation and the offline script](setup.md#session-identity)).
+- **A self-claimed card owns its row** (`--seg manual`); a dispatched card's is the loop's.
+- **Metadata has two writers.** `issue meta` is a read-modify-write with `--if-version` that
+  preserves value types; `issue update --meta` merges but stringifies and sends no CAS, so a
+  concurrent write can be lost. Use `issue meta` for machine keys. Neither writes `acceptance[]`.
+- **The board runs no timer.** The supervisor owns the scheduler — add no second poll.
+
+## Stage markers
+
+A producer card that hands work on sets `meta.stage_handoff=required` and puts a `## Handoff`
+block in its **current-round report**. The marker covers downstream work; a defect follow-up
+filed as its own card stands on its own. The foundation records the gate command that names the
+reviewer's checks as the project's `meta.review_gate`. These keys are read by the role skills and
+the reviewer; write them with `issue meta` (its `--if-version` CAS form), not with a second local
+convention. A card's design and verification shape is not a board field: a project's
+`docs/agents/epic-graphs.md` and the role skills classify a card, and a role that cannot
+classify one asks and holds.
+
+## Finding the data you need
+
+One read often answers several questions; the full field list and meanings are
+[`../schema/wire.md#reading-a-card-as-json`](../schema/wire.md#reading-a-card-as-json)
+and [`../schema/records.md#field-reference`](../schema/records.md#field-reference).
+
+| I need… | Run | Read |
+|---|---|---|
+| the card, who is on it, the claim and its heartbeat | `issue get <ref> --json` | `data.task` |
+| the acceptance contract (frozen) | `issue get <ref> --json` | `data.task.acceptance[]` — never `meta.acceptance` |
+| the parent, children, ancestors, blockers | `relation list <ref> --json` | `data.{parent_chain,children,ancestors,blocked_by,blocks}` |
+| the comment and decision trail | `comment list <ref> --json` | `data.comments[]` |
+| the delivery reports and their evidence | `report list <ref> --json` | `data.reports[]` |
+| waivers and attachments | `issue get <ref> --json` | `data.report_waivers[]`, `data.attachments[]` |
+| the whole picture in one read | `issue get <ref> --json --include comments --include reports --include relations --include sessions` | `data.{task,comments,reports,relations,sessions}` |
+| cards in a slice | `issue list … --json` | `data.tasks[]` |
+| the project ↔ directory map | `project dir <p> --json` | `data.dir` |
+
+The **activity** trail has no CLI verb: `GET /api/v1/tasks/:ref/activities`.
 
 <!-- read-next:begin -->
 - [`../lifecycle/claims.md#5-claims-and-heartbeats`](../lifecycle/claims.md#5-claims-and-heartbeats)
