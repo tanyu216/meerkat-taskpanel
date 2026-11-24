@@ -662,19 +662,80 @@ function dirtyPaths(stdout) {
 }
 
 /**
+ * Is this path inside the loop's own per-task process directory?
+ *
+ * `.meerkat/` is the loop's runtime state — the hub rewrites `card.md` there on
+ * every event — not the project's source. A landing must not be blocked by the
+ * board's own bookkeeping, so the dirty predicate exempts this directory
+ * (unless the incoming delta writes the path; see `landingBlockers`). The text
+ * comes from `MEERKAT_PROCESS_DIR`, the same constant the writers use.
+ *
+ * @param {unknown} path a project-relative path
+ * @returns {boolean}
+ */
+export function isRuntimePath(path) {
+  const value = String(path ?? "");
+  return value === MEERKAT_PROCESS_DIR || value.startsWith(`${MEERKAT_PROCESS_DIR}/`);
+}
+
+/**
+ * The path a porcelain v1 line names, or `null` when the line cannot be read
+ * without guessing.
+ *
+ * A rename or copy carries two paths in one line, and a name git had to quote
+ * carries escapes; slicing such a line would produce a path the delta never
+ * names. Both are `null`, which the caller treats as "not runtime" — the
+ * conservative direction, where a real change still blocks the landing.
+ *
+ * @param {string} line
+ * @returns {string|null}
+ */
+function porcelainPath(line) {
+  const status = line.slice(0, 2);
+  if (status.includes("R") || status.includes("C")) return null;
+  let raw = line.slice(3);
+  if (raw.includes('\\"') || raw.includes("\\\\")) return null;
+  if (raw.startsWith('"') && raw.endsWith('"')) raw = raw.slice(1, -1);
+  return raw === "" ? null : raw;
+}
+
+/** The runtime path a tracked porcelain line names, or `null`. */
+function runtimePathOfLine(line) {
+  const path = porcelainPath(line);
+  return path !== null && isRuntimePath(path) ? path : null;
+}
+
+/**
+ * Does the incoming delta write this path, beneath it, or in a parent directory?
+ *
+ * An unreadable delta answers `true`: a runtime change the loop cannot judge is
+ * kept, which defers the landing instead of risking a file the loop does not
+ * own.
+ */
+function pathInDelta(path, incoming) {
+  if (!(incoming instanceof Set)) return true;
+  for (const candidate of incoming) {
+    if (candidate === path) return true;
+    if (candidate.startsWith(`${path}/`)) return true;
+    if (path.startsWith(`${candidate}/`)) return true;
+  }
+  return false;
+}
+
+/**
  * The status lines that actually block a landing.
  *
- * A **tracked** change is the human's work and always blocks. An **untracked**
- * file is only unsafe when the incoming diff writes it — its path, a path
- * beneath it, or a path it stands in the way of as a directory. Anything else
- * is left where it is: git's own "untracked working tree file would be
- * overwritten" stays the last safety net.
+ * A **tracked** change outside the loop's process directory is the human's work
+ * and always blocks. A tracked change **under `.meerkat/`** is the loop's own
+ * runtime state and is dropped, unless the incoming delta writes that path (the
+ * merge would touch it) or the delta cannot be read — both fail closed. An
+ * **untracked** file is only unsafe when the incoming diff writes it — its
+ * path, a path beneath it, or a path it stands in the way of as a directory.
+ * Anything else is left where it is: git's own "untracked working tree file
+ * would be overwritten" stays the last safety net.
  *
- * An unreadable incoming diff (`incoming === null`) blocks every untracked
- * path: the conservative side of the same rule, which defers the landing
- * instead of risking a file the loop does not own. An unreadable untracked set
- * answers with the tracked lines when there are any (the landing is refused
- * either way), `null` otherwise.
+ * An unreadable untracked set answers with the tracked lines when there are any
+ * (the landing is refused either way), `null` otherwise.
  *
  * @param {{
  *   projectDir: string, range: string, tracked: string[], run: Function,
@@ -685,10 +746,24 @@ function dirtyPaths(stdout) {
 function landingBlockers({ projectDir, range, tracked, run }) {
   const untracked = untrackedPaths({ projectDir, run });
   if (untracked === null) return tracked.length > 0 ? tracked : null;
-  if (untracked.length === 0) return tracked;
-  const incoming = incomingPaths({ projectDir, range, run });
-  const blocked = untracked.filter((path) => untrackedBlocks(path, incoming)).map((path) => `?? ${path}`);
-  return [...tracked, ...blocked];
+  let incoming = null;
+  let incomingRead = false;
+  const delta = () => {
+    if (!incomingRead) {
+      incoming = incomingPaths({ projectDir, range, run });
+      incomingRead = true;
+    }
+    return incoming;
+  };
+  const keptTracked = [];
+  for (const line of tracked) {
+    const runtime = runtimePathOfLine(line);
+    if (runtime === null || pathInDelta(runtime, delta())) keptTracked.push(line);
+  }
+  if (untracked.length === 0) return keptTracked;
+  const written = delta();
+  const blocked = untracked.filter((path) => untrackedBlocks(path, written)).map((path) => `?? ${path}`);
+  return [...keptTracked, ...blocked];
 }
 
 /**

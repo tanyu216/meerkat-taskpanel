@@ -552,6 +552,83 @@ describe("orchestrator/workspace — merge into the project branch", () => {
     assert.deepEqual(result.dirty, ["?? old.txt"]);
   });
 
+  it("names the loop's own process directory as a runtime path and nothing beside it", () => {
+    assert.equal(ws.isRuntimePath(".meerkat"), true, "the directory itself is runtime state");
+    assert.equal(ws.isRuntimePath(".meerkat/PROJ-0001/card.md"), true);
+    assert.equal(ws.isRuntimePath(".meerkat/PROJ-0001/plan.md"), true);
+    assert.equal(ws.isRuntimePath(".meerkatx/card.md"), false, "a lookalike prefix is not the directory");
+    assert.equal(ws.isRuntimePath(".meerkat"), true);
+    assert.equal(ws.isRuntimePath("src/.meerkat/card.md"), false, "only the project root's directory");
+    assert.equal(ws.isRuntimePath(".worktrees/PROJ-0001"), false);
+    assert.equal(ws.isRuntimePath(""), false);
+  });
+
+  it("merges past a tracked .meerkat/ change the incoming delta does not write", () => {
+    const { run, calls } = recorder([
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["diff --name-status", OK("A\0src/b.mjs\0")],
+      ["merge --no-ff", OK("Merge made by the 'ort' strategy.")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(calls.some((call) => call.argv.includes("--no-ff")), true);
+  });
+
+  it("refuses a tracked .meerkat/ change the incoming delta writes", () => {
+    const { run, calls } = recorder([
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["diff --name-status", OK("M\0.meerkat/PROJ-0001/card.md\0")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(result.dirty, [" M .meerkat/PROJ-0001/card.md"], "the merge would overwrite it");
+    assert.equal(calls.some((call) => call.argv.includes("--no-ff")), false);
+  });
+
+  it("refuses a tracked .meerkat/ change when the incoming delta cannot be read", () => {
+    const { run } = recorder([
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["diff --name-status", FAIL("fatal: bad revision", 128)],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(result.dirty, [" M .meerkat/PROJ-0001/card.md"], "fail closed");
+  });
+
+  it("keeps the human's path and drops only the runtime one", () => {
+    const { run } = recorder([
+      ["status --porcelain", OK(" M src/a.mjs\n M .meerkat/PROJ-0001/card.md\n")],
+      ["diff --name-status", OK("A\0src/b.mjs\0")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(result.dirty, [" M src/a.mjs"], "only the human's work is the hold's checklist");
+  });
+
+  it("treats an unclassifiable rename line as not runtime and keeps it", () => {
+    const { run } = recorder([
+      ["status --porcelain", OK("R  .meerkat/PROJ-0001/card.md -> src/card.md\n")],
+      ["diff --name-status", OK("A\0src/b.mjs\0")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY", "a parser that cannot classify a line fails closed");
+  });
+
   it("lands past an untracked directory when the incoming diff writes another file", () => {
     const { run } = recorder([
       ["ls-files --others", OK("notes/keep.txt\0")],
@@ -787,6 +864,59 @@ describe("orchestrator/workspace — integration landing", () => {
     );
     assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false, "nothing is written");
     assert.equal(calls.some((call) => call.argv.includes("update-ref")), false);
+  });
+
+  it("fast-forwards past a tracked .meerkat/ change the delta does not write", () => {
+    const { run, calls } = recorder([
+      ...baseResponses([{ path: "/p", branch: "dev" }]),
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["diff --name-status", OK("A\0src/b.mjs\0")],
+      ["merge --ff-only", OK("")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(calls.some((call) => call.argv.includes("--ff-only")), true);
+  });
+
+  it("defers when the delta writes a tracked .meerkat/ change", () => {
+    const { run, calls } = recorder([
+      ...baseResponses([{ path: "/p", branch: "dev" }]),
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["diff --name-status", OK("M\0.meerkat/PROJ-0001/card.md\0")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
+    assert.deepEqual(result.dirty, [" M .meerkat/PROJ-0001/card.md"]);
+    assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false);
+  });
+
+  it("defers when the delta cannot be read and a tracked .meerkat/ change is present", () => {
+    const { run } = recorder([
+      ...baseResponses([{ path: "/p", branch: "dev" }]),
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["diff --name-status", FAIL("fatal: bad revision", 128)],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
+    assert.deepEqual(result.dirty, [" M .meerkat/PROJ-0001/card.md"], "fail closed");
   });
 
   it("fast-forwards past an untracked file outside the incoming delta", () => {
