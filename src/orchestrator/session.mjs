@@ -16,7 +16,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -228,6 +228,24 @@ function isProcessAlive(pid) {
     return true;
   } catch (err) {
     return err?.code === "EPERM";
+  }
+}
+
+/**
+ * Whether a path an adapter was handed at open is still a readable file. An
+ * inline host loaded the role skill from exactly this path, so a missing or
+ * unreadable one means the conversation does not hold it.
+ *
+ * @param {unknown} path
+ * @returns {boolean}
+ */
+function isReadableFile(path) {
+  if (typeof path !== "string" || path === "") return false;
+  try {
+    accessSync(path, constants.R_OK);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -2729,17 +2747,24 @@ export function createSessionPool(input = {}) {
                       sessionId: entry.sessionId,
                     })
                 : buildWorkerDispatchPrompt({ row, handoff: row.handoff });
-          // A skipped opener (the reopen path) needs the same pointer a failed
-          // opener gets: the new conversation has not loaded the skill.
+          // A skipped opener (the reopen path) reopens the conversation with the
+          // same open options, so an inline host has already loaded the role
+          // skill into the system prompt; repeating the path would only make the
+          // agent read it a second time. A host with no injection point
+          // (opener/none), or a skill path that no longer resolves, still needs
+          // the pointer.
           const fallback =
-            (skipOpener || opened.ok !== true) && typeof job.skill?.path === "string"
+            (skipOpener || opened.ok !== true) &&
+            typeof job.skill?.path === "string" &&
+            !isReadableFile(job.openOptions.skillPath)
               ? `Role skill: ${job.skill.path} — read it before acting.\n\n`
               : "";
           appendWorkerTurn(stateDir, job.key, { kind: "dispatch", text: `${planMode} ${row.card}` });
           // A card turn runs until its child exits; only the opener is timed.
           const result = await entry.handle.send(`${fallback}${prompt}`);
           if (result?.ok === true && skipOpener === true) {
-            // The card prompt carried the skill pointer; record the skill as
+            // The reopened conversation holds the skill (the adapter loaded it
+            // at open) or the card prompt pointed at it; either way record it as
             // loaded so this session's next retry does not spend another opener.
             markOpener(entry, job.skill?.opener?.fingerprint ?? null);
           }
