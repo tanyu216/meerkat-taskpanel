@@ -22,7 +22,7 @@
 | `issue claim …` | **Claim, re-claim or take over.** On `todo` it behaves like `move … in_progress`; on `in_progress` it is the only recovery path. The holder may re-claim after 10 min; past 6 h the card's **assignee** re-claims it, while any other actor needs `--allow-steal --reason` (the audited override, also a `change` comment). A fresh claim by another actor is `EXECUTION_ACTIVE`. `--check-blockers` is opt-in: the board re-reads the card's `blocks` predecessors and refuses with `BLOCKED_BY_PREDECESSOR` (details carry the open predecessors) when one is not `done`. Claim does **not** re-check by default — the poll (`issue candidates`) already withholds blocked cards, and `issue move … in_progress` remains the caller's own responsibility. |
 | `issue heartbeat …` | Pulse a claim you hold. Refreshes `heartbeat_at` and nothing else; holder only; `in_progress` only; takes no flags of its own. |
 | `issue wait …` | The worker's bounded in-turn hold after it writes an agent `question`. Reads the card and the trail after the question every `--interval` (default 2000 ms); it never claims, moves or comments. `answered` (exit 0) **only** when the card was **released** (`todo`, or a status change after the question, including a released-then-reclaimed card); a `note` — the Director's or the worker's own — does not end the hold, because the settle is the release, not the author. `answer` still carries the bounded newer trail. `escalated` (exit 3) when the card is `awaiting`: park; a human answer resumes the session by id. `moved` (exit 3) when the card left the work states or another actor owns the claim. `timeout` (exit 3) after `--timeout` (default 110000, max 540000): re-invoke once when the runtime allows it, then park; the loop resumes the session when the release lands. `error` (exit 1) after three unreadable reads. While waiting it pulses the caller's own heartbeat every `--heartbeat` seconds (default 240; `0` disables) so the claim stays fresh. A non-zero exit is a **result**, not a failure: read `outcome` from `--json`. |
-| `issue assign …` | Assign. `--if-version` is forwarded and refuses a stale write with `VERSION_CONFLICT`. |
+| `issue assign …` | Assign or reassign. `--assignee-kind` writes the card's new **assignment snapshot** under the same derivation as `issue create` (the catalog role's single `installed_on` platform, else `agent`); a reassignment overwrites the old snapshot and the audit trail keeps the value it replaced. The structural spelling is a reassignment too: `--assignee-id` / `--reporter-id` write a stated `--assignee-kind` / `--reporter-kind` beside the id, and with none stated record `agent` (reporter: `human`) instead of leaving the previous value. `--if-version` is forwarded and refuses a stale write with `VERSION_CONFLICT`. |
 | `issue archive …` | Archive finished work (done/canceled; 7-day window by default). |
 | `issue meta …` | Merge metadata keys into a card, leaving other keys and their value types intact. The read-modify-write form: `--if-version` is forwarded and refuses a stale merge with `VERSION_CONFLICT`; without it, the version the command read guards the merge. |
 | `issue deliver …` | **Write the report and move, in one transaction.** The default destination is `in_review`; `--to done` is the `off` card's **direct acceptance** (any other `--to`, and a waiver with `--to done`, are usage errors). The two report forms are mutually exclusive. On an **epic** the report is its rollup: it must name every live child by `ref` (`ROLLUP_STALE` otherwise) and is stored with `is_rollup = 1`; `--no-report` is refused for an epic (`ROLLUP_REQUIRED`). |
@@ -40,8 +40,8 @@ taskctl issue create --project <id> --title <t> [flags]
 | `--title …` | **Required.** The one-line summary. |
 | `--acceptance-mode off\|auto\|human` | The card's acceptance decision. **Defaults:** a product planning or design card is `off`; every other card is `auto` when the mode is omitted. `off`: no review; the deliverer may close it directly (`in_progress → done`). `auto`: an independent review card must APPROVE before the loop closes it. `human`: a human closes it after the current-round review finishes; pass it only where a declared rule names it — the human's instruction, the project's `docs/agents/create-card.md`, or an epic graph's mode column. A review card is always `off`. |
 | `--acceptance …` | One acceptance item; repeat for each. |
-| `--assignee <text>` / `--assignee-id <id>` / `--assignee-kind <agent\|human>` | Route the card. `--assignee-id` bypasses the dictionary. When the local role catalog is non-empty, `--assignee` must name a role in it (see [`role`](#role)); `--force-create` is the documented escape. |
-| `--reporter <text>` / `--reporter-id <id>` / `--reporter-kind <agent\|human>` | Set the reporter. |
+| `--assignee <text>` / `--assignee-id <id>` / `--assignee-kind <platform\|human>` | Route the card. `--assignee-id` bypasses the dictionary. When the local role catalog is non-empty, `--assignee` must name a role in it (see [`role`](#role)); `--force-create` is the documented escape. `--assignee-kind` is the **assignment snapshot** (ADR 0041): omit it and the CLI writes the catalog role's `installed_on` platform when it names exactly one; several platforms, no catalog, or an id instead of a name write `agent` (the honest "platform not recorded"). An explicit value always wins. |
+| `--reporter <text>` / `--reporter-id <id>` / `--reporter-kind <platform\|human>` | Set the reporter. A reporter named by id with no `--reporter-kind` records `human`. |
 | `--description …` | The markdown description. |
 | `--priority …` | Urgency; a card with none reads as `medium`. |
 | `--kind task\|epic\|review\|evolution` | The card's stored type; default `task`. `review` needs `--review-of` (a markerless `review` is `VALIDATION_FAILED`); `evolution` (ADR 0027) is a container with a frozen brief and needs `--goal` and at least one `--criterion`, and its kind never changes. |
@@ -58,8 +58,10 @@ taskctl issue create --project <id> --title <t> [flags]
 step: the supervisor scans **the role skills it discovers** — installation location is the
 routing — so a card assigned to a name nobody scans is never claimed. Read `taskctl role list
 --json` first and pick a worker-lane role from `roles[].agent`, using `title`/`summary`/`shapes`
-to choose. Pass that one accountable role (`--assignee <role> --assignee-kind agent`) in the
-same call. An unassigned card is claimed as `Worker`, or routed by `meerkat-director`; never
+to choose. Pass that one accountable role (`--assignee <role>`) in the same call; do **not**
+state `--assignee-kind` on a role — the CLI writes the platform the catalog records for a
+role installed on exactly one, and `agent` when it cannot know (ADR 0041). An unassigned card
+is claimed as `Worker`, or routed by `meerkat-director`; never
 invent a role name. With no catalog yet (the supervisor has not run), the range is open and
 the same rule applies: name a discovered role. A reviewer-lane role is never routed an
 ordinary card; a person is named with `--assignee-kind human`.
@@ -196,9 +198,12 @@ A review card names the original it audits through the **declared** create field
 
 ```bash
 taskctl issue create --project PROJ --title "Review PROJ-0007" \
-  --assignee <reviewer> --assignee-kind agent --label review \
+  --assignee <reviewer> --label review \
   --review-of PROJ-0007 --review-round 1 --meta flow=B
 ```
+
+No `--assignee-kind`: the reviewer card's kind is derived from the reviewer role's catalog
+record like any other assignment (ADR 0041).
 
 `--review-of` takes an identifier or an id; `--review-round` is a positive integer and requires
 `--review-of`. When given, `--review-round` must equal the original's **current**

@@ -148,7 +148,11 @@ describe("board skill: creating a card", () => {
     assert.match(create, /role skill/i, "the role skill is the routing source at the create");
     assert.match(create, /SKILL\.md/, "the role workflow it is read from is named");
     assert.match(create, /--assignee <role>/, "the create carries the accountable role");
-    assert.match(create, /--assignee-kind agent/, "…and its kind, so the dictionary records a role");
+    // TP-0441/ADR 0041 — the kind is a snapshot the CLI derives from the role
+    // catalog. A page that still teaches an explicit `agent` would override that
+    // derivation and write the category where the platform is known.
+    assert.doesNotMatch(create, /--assignee-kind agent/, "the explicit category is not the rule any more");
+    assert.match(create, /installed on exactly one/, "the derivation rule is named");
     assert.match(create, /unowned|not a handoff/i, "an unassigned team card is named as unowned");
     assert.match(create, /no role installed/i, "the no-team case is stated");
     assert.match(create, /invent|do not guess|private role name/i, "no role is invented without a guide");

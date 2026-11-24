@@ -60,7 +60,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | `issue claim <ref> [--check-blockers] [--allow-steal --reason "<why>"]` | See [cli/issue.md](cli/issue.md). |
 | `issue heartbeat <ref>` | See [cli/issue.md](cli/issue.md). |
 | `issue wait <ref> [--question <comment-id>] [--timeout <ms>] [--interval <ms>] [--heartbeat <sec>]` | See [cli/issue.md](cli/issue.md). |
-| `issue assign <ref> [--assignee <text>] [--assignee-id <id>] [--reporter <text>] [--reporter-id <id>] [--force-create]` | See [cli/issue.md](cli/issue.md). |
+| `issue assign <ref> [--assignee <text>] [--assignee-kind <platform\|human>] [--assignee-id <id>] [--reporter <text>] [--reporter-kind <platform\|human>] [--reporter-id <id>] [--force-create]` | See [cli/issue.md](cli/issue.md). |
 | `issue archive <ref> [--days <n>]` | See [cli/issue.md](cli/issue.md). |
 | `issue meta <ref> --meta <k>=<v>…` | Read-modify-write merge; the global `--if-version` is forwarded and refuses a stale merge with `VERSION_CONFLICT`. See [cli/issue.md](cli/issue.md). |
 | `issue deliver <ref> --report-file <file\|-> [--to done] [--no-report --reason "<why>"] [--seg <seg>]` | See [cli/issue.md](cli/issue.md). |
@@ -73,8 +73,8 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | `--title <t>` | See [cli/issue.md](cli/issue.md). |
 | `--acceptance-mode off\|auto\|human` | See [cli/issue.md](cli/issue.md). |
 | `--acceptance <text>` | See [cli/issue.md](cli/issue.md). |
-| `--assignee <text>` / `--assignee-id <id>` / `--assignee-kind <agent\|human>` | See [cli/issue.md](cli/issue.md). |
-| `--reporter <text>` / `--reporter-id <id>` / `--reporter-kind <agent\|human>` | See [cli/issue.md](cli/issue.md). |
+| `--assignee <text>` / `--assignee-id <id>` / `--assignee-kind <platform\|human>` | See [cli/issue.md](cli/issue.md). |
+| `--reporter <text>` / `--reporter-id <id>` / `--reporter-kind <platform\|human>` | See [cli/issue.md](cli/issue.md). |
 | `--description <md>` | See [cli/issue.md](cli/issue.md). |
 | `--priority <low\|medium\|high\|urgent>` | See [cli/issue.md](cli/issue.md). |
 | `--kind task\|epic\|review\|evolution` | See [cli/issue.md](cli/issue.md). |

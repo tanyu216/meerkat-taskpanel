@@ -4910,6 +4910,14 @@
               "short": null
             },
             {
+              "flag": "assignee-kind",
+              "as": "string",
+              "value": "<platform|human>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "force-create",
               "as": "boolean",
               "value": null,
@@ -4929,6 +4937,14 @@
               "flag": "reporter-id",
               "as": "string",
               "value": "<id>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "reporter-kind",
+              "as": "string",
+              "value": "<platform|human>",
               "required": false,
               "repeat": false,
               "short": null
@@ -5055,7 +5071,7 @@
             {
               "flag": "assignee-kind",
               "as": "string",
-              "value": "<agent|human>",
+              "value": "<platform|human>",
               "required": false,
               "repeat": false,
               "short": null
@@ -5183,7 +5199,7 @@
             {
               "flag": "reporter-kind",
               "as": "string",
-              "value": "<agent|human>",
+              "value": "<platform|human>",
               "required": false,
               "repeat": false,
               "short": null

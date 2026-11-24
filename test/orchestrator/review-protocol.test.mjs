@@ -58,6 +58,14 @@ describe("the review-card protocol", () => {
     // The review-card assignee goes through the same catalog/lane guard as any
     // other card: the loop does not use the --force-create escape.
     assert.equal(args.includes("--force-create"), false, JSON.stringify(args));
+    // TP-0441 — the loop does not state the assignee's kind: a hard-coded
+    // `agent` would override the CLI's catalog derivation and write the
+    // category word where the role's single platform is known.
+    assert.equal(
+      args.some((arg) => arg === "--assignee-kind" || arg.startsWith("--assignee-kind=")),
+      false,
+      `the reviewer platform comes from the catalog, not the loop: ${JSON.stringify(args)}`,
+    );
     // The loop files in its own voice, never the human's: no reporter flag and
     // no --as-human, or an automated card would count as a leader event.
     assert.equal(

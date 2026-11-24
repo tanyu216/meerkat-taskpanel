@@ -700,19 +700,38 @@ export function sameCatalog(a, b) {
 }
 
 /**
- * The one assignee-range reader. Membership is by the role's `agent` or `id`,
- * case-insensitively — the same spelling `selectRole` accepts.
+ * The roster entry an assignee names, or `null`. Membership is by the role's
+ * `agent` or `id`, case-insensitively — the same spelling `selectRole` accepts.
+ *
+ * The role itself is returned rather than a boolean because the caller that
+ * resolves the range also needs the record: the assignment snapshot's platform
+ * comes from its `installed_on` (ADR 0041). One lookup serves both, and there is
+ * one spelling of "does this catalog hold that assignee".
+ *
+ * @param {object|null} catalog
+ * @param {unknown} assignee
+ * @returns {object|null}
+ */
+export function catalogRoleNamed(catalog, assignee) {
+  if (!nonEmptyString(assignee)) return null;
+  const key = assignee.trim().toLowerCase();
+  return (
+    (catalog?.roles ?? []).find(
+      (role) => role.agent.toLowerCase() === key || role.id.toLowerCase() === key,
+    ) ?? null
+  );
+}
+
+/**
+ * The assignee-range predicate. Delegates to the roster reader above so the
+ * membership spelling has one home.
  *
  * @param {object|null} catalog
  * @param {unknown} assignee
  * @returns {boolean}
  */
 export function catalogHasAssignee(catalog, assignee) {
-  if (!nonEmptyString(assignee)) return false;
-  const key = assignee.trim().toLowerCase();
-  return (catalog?.roles ?? []).some(
-    (role) => role.agent.toLowerCase() === key || role.id.toLowerCase() === key,
-  );
+  return catalogRoleNamed(catalog, assignee) !== null;
 }
 
 /** The assignee names a caller may use, in catalog order. */

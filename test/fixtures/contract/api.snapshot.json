@@ -1156,6 +1156,9 @@
             "assignee": {
               "type": "string"
             },
+            "assignee_kind": {
+              "type": "string"
+            },
             "criterion": {
               "items": {
                 "type": "string"
@@ -1215,6 +1218,9 @@
               "type": "string"
             },
             "reporter": {
+              "type": "string"
+            },
+            "reporter_kind": {
               "type": "string"
             },
             "slice_rounds": {
@@ -1286,6 +1292,9 @@
             "assignee_id": {
               "type": "string"
             },
+            "assignee_kind": {
+              "type": "string"
+            },
             "force_create": {
               "type": "boolean"
             },
@@ -1296,6 +1305,9 @@
               "type": "string"
             },
             "reporter_id": {
+              "type": "string"
+            },
+            "reporter_kind": {
               "type": "string"
             }
           },

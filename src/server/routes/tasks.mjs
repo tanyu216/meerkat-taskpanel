@@ -452,7 +452,11 @@ export function registerTaskRoutes(router, surface) {
       ifVersion: body.if_version,
       patch,
       assignee: body.assignee,
+      // ADR 0041 — the assignment snapshot, stated by a direct caller (the CLI
+      // derives it from the local role catalog and sends it on `create`/`assign`).
+      assigneeKind: body.assignee_kind,
       reporter: body.reporter,
+      reporterKind: body.reporter_kind,
       forceCreate: body.force_create === true,
       acceptanceMode: body.acceptance_mode,
       reason: body.reason,
@@ -580,7 +584,9 @@ export function registerTaskRoutes(router, surface) {
       ifVersion: body.if_version,
       patch,
       assignee: body.assignee,
+      assigneeKind: body.assignee_kind,
       reporter: body.reporter,
+      reporterKind: body.reporter_kind,
       forceCreate: body.force_create === true,
       actor,
     });

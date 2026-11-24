@@ -102,7 +102,7 @@ dispatcher or human releases it.
 
 ```bash
 taskctl --as-human issue create --project <p> --title "<stage title>" \
-  --assignee <Role> --assignee-kind agent --acceptance-mode <mode> \
+  --assignee <Role> --acceptance-mode <mode> \
   --acceptance "<item>" --acceptance "<item>" \
   --status backlog --parent <epic-identifier> --target <stage-id> \
   --meta epic_graph=<name> --meta epic_stage=<stage-id> --json
