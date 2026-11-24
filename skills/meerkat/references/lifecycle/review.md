@@ -81,7 +81,9 @@ taskctl issue deliver <review-ref> --report-file - <attribution flags>
 
 The report's `conclusion` must have **`VERDICT: APPROVE`** or **`VERDICT: REJECT`** as its
 **first line**. Everything after that line is carried into the rework comment, together with
-the report's `leftovers` — this is where the reviewer writes its findings once.
+the report's `leftovers` — this is where the reviewer writes its findings once. Write them for
+the person doing the rework, in plain words: the board copies them word for word, so board
+shorthand there becomes a task nobody can act on.
 
 Do not claim or heartbeat the original, and do not move either card: the board parses the
 verdict and the loop performs the writes, so a reviewer that moves a card is racing the

@@ -227,9 +227,12 @@ describe("handoffs without a role stay byte-identical", () => {
     // approved, stale tree stops conflicting.
     // Re-pinned when the default decider moved to the director: the worker is
     // told the director decides and only an unsure reserved matter escalates.
+    // Re-pinned when the example comment in Step 1 began naming the thing — the
+    // acceptance checklist filled in when the card was picked up — instead of
+    // board shorthand, matching the board skill's plain-words rule.
     assert.equal(
       hash(buildHandoff(WORKER_INPUT)),
-      "f8af88e92e1f32944940c25cf90c6775349fff7e973eadc08cb0b1f86c18a372",
+      "8c1c449a2a2ee300f7abf8c9de50206e38f9595fdd35a8084e93e920e69ceef6",
     );
   });
 
