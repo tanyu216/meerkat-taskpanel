@@ -255,6 +255,93 @@ describe("commands/tasks — create and update", () => {
     });
   });
 
+  // TP-0441 review round 1 — an assignment made by *id* is a reference like any
+  // other: the stated kind travels with it instead of being dropped because no
+  // dictionary name was resolved, and with none stated the snapshot becomes the
+  // honest unknown rather than the previous holder's platform.
+  it("writes the kind on an id-path assignment, and overwrites the old snapshot", async () => {
+    await board(({ commands }) => {
+      const first = commands.createTask({
+        projectId: "proj",
+        title: "First",
+        assignee: "Linus",
+        assigneeKind: "claude",
+        actor: AGENT,
+      });
+      const turing = commands.createTask({
+        projectId: "proj",
+        title: "Second",
+        assignee: "Turing",
+        assigneeKind: "codex",
+        actor: AGENT,
+      });
+
+      const explicit = commands.updateTask({
+        id: first.id,
+        patch: { assigneeId: turing.assigneeId },
+        assigneeKind: "pi",
+        actor: AGENT,
+      });
+      assert.equal(explicit.assigneeId, turing.assigneeId);
+      assert.equal(explicit.assigneeKind, "pi", "a stated kind lands beside an id, not only beside a name");
+
+      const unknown = commands.updateTask({
+        id: first.id,
+        patch: { assigneeId: first.assigneeId },
+        actor: AGENT,
+      });
+      assert.equal(
+        unknown.assigneeKind,
+        "agent",
+        "an id-only reassignment records the honest unknown, not the replaced snapshot",
+      );
+
+      const created = commands.createTask({
+        projectId: "proj",
+        title: "By id",
+        assigneeId: turing.assigneeId,
+        allowDup: true,
+        actor: AGENT,
+      });
+      assert.equal(created.assigneeKind, "agent", "a create by id with no kind records the honest unknown");
+      const createdExplicit = commands.createTask({
+        projectId: "proj",
+        title: "By id, stated",
+        assigneeId: turing.assigneeId,
+        assigneeKind: "codex",
+        allowDup: true,
+        actor: AGENT,
+      });
+      assert.equal(createdExplicit.assigneeKind, "codex");
+
+      const reported = commands.updateTask({
+        id: first.id,
+        patch: { reporterId: turing.assigneeId },
+        actor: AGENT,
+      });
+      assert.equal(reported.reporterKind, "human", "an id-only reporter keeps the human default");
+      const reportedExplicit = commands.updateTask({
+        id: first.id,
+        patch: { reporterId: turing.assigneeId },
+        reporterKind: "codex",
+        actor: AGENT,
+      });
+      assert.equal(reportedExplicit.reporterKind, "codex");
+
+      assert.throws(
+        () =>
+          commands.updateTask({
+            id: first.id,
+            patch: { assigneeId: turing.assigneeId },
+            assigneeKind: "",
+            actor: AGENT,
+          }),
+        (error) => error.code === "VALIDATION_FAILED",
+        "a blank snapshot kind is refused on the id path too",
+      );
+    });
+  });
+
   it("records a human writer as the reporter when the create names nobody (the creator IS the reporter)", async () => {
     await board(({ commands }) => {
       const task = commands.createTask({ projectId: "proj", title: "Ship M1", actor: HUMAN });

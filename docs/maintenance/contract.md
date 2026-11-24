@@ -59,7 +59,9 @@ The **filter** vocabulary and the **stored** vocabulary are not the same list (A
 `GET /tasks?assignee_kind=` remains closed to `human|agent` for filtering. The assignment
 writes (`tasks.create`, `tasks.assign`, and `tasks.update`'s wire-only spelling) declare
 `assignee_kind` / `reporter_kind`; the CLI derives the value from the local role catalog's
-`installed_on` and a direct caller may state it.
+`installed_on` and a direct caller may state it. An assignment made by id (`assignee_id` /
+`reporter_id`) follows the same rule: a stated kind is written, and with none stated the
+snapshot becomes `agent` (reporter: `human`), replacing the previous value.
 
 Nothing is a second copy of a list. The routes are *enumerated* by registering
 them against a stub router (registration only records `{method, pattern, handler,

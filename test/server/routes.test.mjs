@@ -385,6 +385,79 @@ describe("server/routes — the assignee kind on assignment (TP-0441)", () => {
     assert.equal(assigned.task.reporter.display_name, "Sam");
     assert.equal(assigned.task.reporter.kind, "human", "an unstated reporter kind keeps the human default");
   });
+
+  // Round 1 review — the structural id spelling is a way to assign, not a way
+  // to skip the snapshot: the stated kind lands, and with none stated the old
+  // snapshot is replaced by the honest unknown.
+  it("POST /tasks/:ref/assign writes the kind stated beside an assignee_id, and agent when none", async () => {
+    const card = await createCard("Kind by id");
+    const holder = dataOf(
+      await call("POST", "/api/v1/tasks", {
+        project_id: "demo",
+        title: "Id holder",
+        assignee: "id-holder",
+        assignee_kind: "claude",
+        allow_dup: true,
+      }),
+    ).task;
+
+    const stated = dataOf(
+      await call("POST", `/api/v1/tasks/${card.identifier}/assign`, {
+        assignee_id: holder.assignee.id,
+        assignee_kind: "codex",
+      }),
+    );
+    assert.equal(stated.task.assignee.id, holder.assignee.id);
+    assert.equal(stated.task.assignee.kind, "codex", "the explicit kind travels with the id");
+
+    const unknown = dataOf(
+      await call("POST", `/api/v1/tasks/${card.identifier}/assign`, { assignee_id: holder.assignee.id }),
+    );
+    assert.equal(unknown.task.assignee.kind, "agent", "an id-only reassignment overwrites the old snapshot");
+  });
+
+  it("POST /tasks writes agent for an id-only assignee and the stated kind otherwise", async () => {
+    const holder = dataOf(
+      await call("POST", "/api/v1/tasks", {
+        project_id: "demo",
+        title: "Create id holder",
+        assignee: "create-holder",
+        assignee_kind: "claude",
+        allow_dup: true,
+      }),
+    ).task;
+
+    const byId = dataOf(
+      await call("POST", "/api/v1/tasks", {
+        project_id: "demo",
+        title: "Created by id",
+        assignee_id: holder.assignee.id,
+        allow_dup: true,
+      }),
+    ).task;
+    assert.equal(byId.assignee.id, holder.assignee.id);
+    assert.equal(byId.assignee.kind, "agent", "a create by id with no kind records the honest unknown");
+
+    const stated = dataOf(
+      await call("POST", "/api/v1/tasks", {
+        project_id: "demo",
+        title: "Created by id, stated",
+        assignee_id: holder.assignee.id,
+        assignee_kind: "codex",
+        allow_dup: true,
+      }),
+    ).task;
+    assert.equal(stated.assignee.kind, "codex");
+  });
+
+  it("PATCH /tasks/:ref applies a kind stated on its own to the assignee already on the card", async () => {
+    const card = await createCard("Kind only");
+    const patched = dataOf(
+      await call("PATCH", `/api/v1/tasks/${card.identifier}`, { assignee_kind: "pi" }),
+    );
+    assert.equal(patched.task.assignee.display_name, "starter");
+    assert.equal(patched.task.assignee.kind, "pi", "a kind-only patch describes the reference already there");
+  });
 });
 
 describe("server/routes — the evolution kind (ADR 0027)", () => {

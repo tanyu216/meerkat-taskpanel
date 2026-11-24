@@ -12,7 +12,7 @@
 import { ARCHIVE_AFTER_DAYS, HEARTBEAT_FRESH_MS, IDENTIFIER_PATTERN, LABEL_MAX_LEN } from "../../foundation/constants.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { identifierPrefix } from "../../foundation/ids.mjs";
-import { AWAITING_REASONS, STATUS, STATUSES, TASK_KINDS, UPDATABLE_KINDS } from "./enums.mjs";
+import { AWAITING_REASONS, STATUS, STATUSES, TASK_KINDS, UPDATABLE_KINDS, isActorKind } from "./enums.mjs";
 import { acceptanceFromJson } from "./acceptance.mjs";
 import { evolutionFromJson } from "./evolution.mjs";
 import { normalizeBlockedReason } from "./blocked-reason.mjs";
@@ -244,6 +244,30 @@ export function normalizeLabels(value) {
 // ---------------------------------------------------------------------------
 
 /**
+ * The kind recorded beside a reference (ADR 0041).
+ *
+ * A caller that states one must state a non-empty string — there is no
+ * vocabulary to check it against, but a blank snapshot records nothing. One
+ * that states nothing gets `fallback`: `null` when there is no reference at
+ * all, and the lane's honest category when there is.
+ *
+ * @param {unknown} value the kind the caller stated, if any
+ * @param {string|null} fallback the kind to record when none was stated
+ * @param {string} field the wire field name, for the error details
+ * @returns {string|null}
+ */
+function snapshotKind(value, fallback, field) {
+  if (value === undefined || value === null) return fallback;
+  if (!isActorKind(value)) {
+    throw new DomainError("VALIDATION_FAILED", {
+      message: `${field} must be a non-empty string`,
+      details: { field, received: value },
+    });
+  }
+  return value;
+}
+
+/**
  * Validate and default a task creation payload.
  *
  * @param {object} input
@@ -311,10 +335,12 @@ export function normalizeTaskCreate(input, context) {
     // fresh card has no links, so there is nothing to record yet — `null` here is
     // "no link", and `resolveAssignment` fills both halves of the pair in one
     // patch when a *name* is given, while these two carry the kind for a caller
-    // that passed an id directly.
-    assigneeKind: input.assigneeKind ?? null,
+    // that passed an id directly. A reference made by id is a reference like any
+    // other (ADR 0041): with no kind stated the honest answer is the category —
+    // `agent` for an assignee, `human` for a reporter — never a blank beside it.
+    assigneeKind: snapshotKind(input.assigneeKind, input.assigneeId == null ? null : "agent", "assignee_kind"),
     reporterId: input.reporterId ?? null,
-    reporterKind: input.reporterKind ?? null,
+    reporterKind: snapshotKind(input.reporterKind, input.reporterId == null ? null : "human", "reporter_kind"),
     agentSession: input.agentSession ?? null,
     threadId: input.threadId ?? null,
     threadSource: input.threadSource ?? null,
@@ -468,6 +494,14 @@ export function normalizeTaskUpdate(input, context) {
   // The kind travels with its reference (0023): a caller that patches the
   // assignee may state what that assignee *is* in the same call, and one that
   // patches only the kind is stating something about the assignee already there.
+  // `snapshotKind` passes `null` through (an unassign clears the pair) and
+  // refuses a blank kind, the same rule the create path applies.
+  if (input.assigneeKind !== undefined) {
+    snapshotKind(input.assigneeKind, null, "assignee_kind");
+  }
+  if (input.reporterKind !== undefined) {
+    snapshotKind(input.reporterKind, null, "reporter_kind");
+  }
   for (const field of [
     "assigneeId",
     "assigneeKind",

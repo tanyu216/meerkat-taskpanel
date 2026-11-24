@@ -29,6 +29,10 @@ The writers follow one rule:
 - A direct caller may state `assignee_kind` / `reporter_kind` on `POST /tasks`,
   `POST /tasks/:id/assign` and `PATCH /tasks/:id`; the server has no role catalog, so it never
   derives one.
+- The structural spelling is a reference like any other. `--assignee-id` / `assignee_id` (and
+  the reporter's id spelling) records a stated kind beside the id, and with none stated records
+  the lane's honest unknown — `agent` for an assignee, `human` for a reporter — never `null`
+  beside a live id and never the previous holder's value. A blank kind is `VALIDATION_FAILED`.
 - A reassignment overwrites the snapshot. The dictionary audit row in the append-only
   `task_activities` trail records the kind written, so the replaced value stays readable.
 - The orchestrator states no kind: the CLI derives a review card's kind from the reviewer role

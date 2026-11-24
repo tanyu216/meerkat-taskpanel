@@ -788,7 +788,28 @@ export function updateTask(ctx, input) {
     input.acceptanceMode !== undefined
       ? assertCardAcceptance(input.acceptanceMode, "acceptance_mode")
       : undefined;
-  const base = input.patch ?? {};
+  const base = { ...(input.patch ?? {}) };
+  // ADR 0041 — the kind travels beside its reference. An assignment made by
+  // *id* (the structural spelling, which bypasses the dictionary) is still an
+  // assignment: it overwrites the card's snapshot with the kind the caller
+  // stated, or with the lane's honest unknown when none was stated, instead of
+  // leaving the previous holder's platform behind. A kind stated on its own
+  // describes the reference already on the card; `normalizeTaskUpdate` accepts
+  // that kind-only patch. A name wins over an id, as it does at the wire.
+  if (input.assignee === undefined) {
+    if (base.assigneeId !== undefined) {
+      base.assigneeKind = input.assigneeKind ?? (base.assigneeId === null ? null : "agent");
+    } else if (input.assigneeKind !== undefined) {
+      base.assigneeKind = input.assigneeKind;
+    }
+  }
+  if (input.reporter === undefined) {
+    if (base.reporterId !== undefined) {
+      base.reporterKind = input.reporterKind ?? (base.reporterId === null ? null : "human");
+    } else if (input.reporterKind !== undefined) {
+      base.reporterKind = input.reporterKind;
+    }
+  }
   // An assignee change is a patch in its own right, so the payload may be empty
   // as long as *something* ends up changing (checked once the dictionary has
   // been consulted).

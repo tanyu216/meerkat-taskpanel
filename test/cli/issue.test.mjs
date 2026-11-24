@@ -2403,6 +2403,56 @@ describe("cli/issue — the assignee range is the local role catalog", () => {
     });
   });
 
+  // Round 1 review — `--assignee-id` is a way to assign, not a way to skip the
+  // snapshot. The stated kind travels with the id, and with none stated the old
+  // snapshot is replaced by `agent` (the honest unknown) instead of lingering.
+  it("writes the kind on the --assignee-id path, and overwrites the old snapshot there too", async () => {
+    await board(async ({ run }) => {
+      const dir = makeTempDir();
+      seedCatalog(dir, [
+        role("jobs", "Jobs", { installed_on: ["claude"] }),
+        role("turing", "Turing", { installed_on: ["codex"] }),
+      ]);
+      const card = dataOf(create(run, ["--assignee", "Jobs"], envFor(dir)));
+      const ref = card.task.identifier;
+      const jobsId = card.task.assignee.id;
+      assert.equal(card.task.assignee.kind, "claude");
+
+      const turingId = dataOf(create(run, ["--assignee", "Turing", "--allow-dup"], envFor(dir))).task.assignee.id;
+
+      const explicit = dataOf(
+        run(["issue", "assign", ref, "--assignee-id", turingId, "--assignee-kind", "codex", "--json"], envFor(dir)),
+      );
+      assert.equal(explicit.task.assignee.id, turingId);
+      assert.equal(explicit.task.assignee.kind, "codex", "an explicit kind is not dropped on the id path");
+
+      const unknown = dataOf(run(["issue", "assign", ref, "--assignee-id", jobsId, "--json"], envFor(dir)));
+      assert.equal(unknown.task.assignee.id, jobsId);
+      assert.equal(
+        unknown.task.assignee.kind,
+        "agent",
+        "an id-only reassignment records the honest unknown, not the replaced snapshot",
+      );
+    });
+  });
+
+  it("records agent for a create by --assignee-id with no kind, and the stated kind otherwise", async () => {
+    await board(async ({ run }) => {
+      const dir = makeTempDir();
+      seedCatalog(dir, [role("jobs", "Jobs", { installed_on: ["claude"] })]);
+      const jobsId = dataOf(create(run, ["--assignee", "Jobs"], envFor(dir))).task.assignee.id;
+
+      const unknown = dataOf(create(run, ["--assignee-id", jobsId, "--allow-dup"], envFor(dir)));
+      assert.equal(unknown.task.assignee.id, jobsId);
+      assert.equal(unknown.task.assignee.kind, "agent");
+
+      const stated = dataOf(
+        create(run, ["--assignee-id", jobsId, "--assignee-kind", "codex", "--allow-dup"], envFor(dir)),
+      );
+      assert.equal(stated.task.assignee.kind, "codex");
+    });
+  });
+
   it("derives a review card's kind from the reviewer role's catalog record", async () => {
     await board(async ({ run }) => {
       const dir = makeTempDir();
