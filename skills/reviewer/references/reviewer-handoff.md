@@ -29,6 +29,5 @@ approves nothing. Round check: a stale round or locator stops the turn.
    code, config or credential change the verdict carries the row table — every row
    dispositioned and anchored; a blank row, an unwalked tier or a missing table is REJECT. An
    unwaived high/critical is REJECT.
-6. Deliver on the review card: first line `VERDICT: APPROVE` or `VERDICT: REJECT`; findings in
-   `leftovers`. A REJECT lists must-fix items (file/line, reproduction, expected vs actual,
-   missing case). A missing acceptance item is a REJECT.
+6. Deliver on the review card: apply the verdict rule in `SKILL.md` — its blocking list,
+   must-fix shape and wire format are the one home; findings go in `leftovers`.
