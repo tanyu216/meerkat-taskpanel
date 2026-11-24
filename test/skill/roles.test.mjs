@@ -759,18 +759,26 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
 
     const stance = arch.slice(arch.indexOf("## Design stance"), arch.indexOf("## When this flow applies"));
     const step2 = impl.slice(impl.indexOf("### 2."), impl.indexOf("### 3."));
+    const principles = impl.slice(impl.indexOf("## Six principles"), impl.indexOf("## Shared checks"));
     const implCheck = check.slice(check.indexOf("## Implementation branch"), check.indexOf("## Delivery"));
 
     assert.match(stance, /Six principles/i, "the stance names six principles");
     assert.match(stance, /High cohesion, low coupling/i, "the stance carries the sixth principle");
     assert.match(stance, /boundary is not traded for speed/i, "the sixth has its own conflict rule");
+    // The canonical definitions and the conflict ordering have one home: work.md.
+    assert.match(stance, /`work\.md` §Six principles/, "the stance points at the page that defines them");
+    assert.doesNotMatch(stance, /`SKILL\.md` §Six principles/, "the deleted SKILL section is not cited");
 
     for (const principle of [
       "simple|simplicity", "reliab", "efficien", "elegan", "over-?engineer",
       "high cohesion", "low coupling",
     ]) {
-      assert.match(step2, new RegExp(principle, "i"), `Step 2 applies ${principle}`);
+      assert.match(principles, new RegExp(principle, "i"), `the six principles carry ${principle}`);
     }
+    assert.match(principles, /simplicity\s+and reliability first/i, "the ordering puts simplicity and reliability first");
+    assert.match(principles, /efficiency needs a measurement/i, "the ordering bounds efficiency by a measurement");
+    assert.match(principles, /elegance constrains how[^.]*never adds\s+machinery/i, "the ordering keeps elegance out of machinery");
+    assert.match(step2, /§Six principles/, "Step 2 routes the reader to the definitions");
     assert.match(step2, /one reason to change/i, "cohesion has a testable form");
     assert.match(step2, /recorded decision|silent drift/i, "a departure is recorded");
     assert.match(step2, /docs\/architecture\.md/, "Step 2 points at the canonical definitions");
@@ -787,6 +795,44 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       assert.doesNotMatch(text, /\bfive (design )?principles\b/i, `${name} must not still say five principles`);
     }
     assert.match(linusIdentity, /high cohesion/i, "the Linus identity names the sixth principle");
+  });
+
+  it("resolves every section citation inside the Linus tree", () => {
+    const files = {
+      "SKILL.md": read("linus"),
+      "work.md": read("linus", "references/work.md"),
+      "architecture-workflow.md": read("linus", "references/architecture-workflow.md"),
+      "refactor-workflow.md": read("linus", "references/refactor-workflow.md"),
+    };
+    const headingsOf = (text) => {
+      const out = [];
+      let fenced = false;
+      for (const line of text.split("\n")) {
+        if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
+        if (fenced) continue;
+        const heading = /^#{1,6}\s+(.+?)\s*$/.exec(line);
+        if (heading) out.push(heading[1].replace(/[`*]/g, "").toLowerCase());
+      }
+      return out;
+    };
+    for (const [name, text] of Object.entries(files)) {
+      for (const match of text.matchAll(/`([A-Za-z0-9._-]+\.md)`\s*§([^\n]+)/g)) {
+        const target = files[match[1]];
+        assert.ok(target !== undefined, `${name} cites an unknown file ${match[1]}`);
+        const tail = match[2].toLowerCase();
+        const resolves = headingsOf(target).some((heading) => {
+          const number = /^(\d+)\./.exec(heading)?.[1];
+          const core = number ?? heading;
+          if (!tail.startsWith(core)) return false;
+          const rest = tail.slice(core.length);
+          return rest === "" || /^[\s.,;:)\-—]/.test(rest);
+        });
+        assert.ok(
+          resolves,
+          `${name} cites ${match[1]} §${match[2].slice(0, 40)}, which has no such heading`,
+        );
+      }
+    }
   });
 
   it("carries the decision method, split glossaries and the agent baseline", () => {

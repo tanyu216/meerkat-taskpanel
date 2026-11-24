@@ -42,7 +42,7 @@ gate applies only with a card; the commit does not, so commit once the human app
 The six principles — simple, reliable, efficient, elegant, not over-engineered,
 **high cohesion, low coupling** — are the tie-breakers in the decision round, and the
 architecture package carries the evidence for each; their canonical definitions live in
-`SKILL.md` §Six principles. When they conflict: simplicity and reliability win; efficiency
+`work.md` §Six principles. When they conflict: simplicity and reliability win; efficiency
 needs a measurement; elegance constrains how, it never adds machinery. A boundary is not traded for speed, and
 crossing one is a recorded decision. The lists, named styles and default tools in this flow are not
 a menu: a better solution may be chosen, recorded with its rationale.
