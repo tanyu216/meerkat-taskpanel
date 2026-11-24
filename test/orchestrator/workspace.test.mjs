@@ -563,6 +563,17 @@ describe("orchestrator/workspace — merge into the project branch", () => {
     assert.equal(ws.isRuntimePath(""), false);
   });
 
+  it("matches the process directory at the project's repo-root prefix", () => {
+    // Porcelain and diff paths are repo-root-relative: a project mapped to
+    // R/sub tracks `sub/.meerkat/<id>/card.md`, not `.meerkat/...` (TP-0392).
+    assert.equal(ws.isRuntimePath("sub/.meerkat/P-1/card.md", "sub/"), true);
+    assert.equal(ws.isRuntimePath("sub/.meerkat", "sub/"), true);
+    assert.equal(ws.isRuntimePath("sub/.meerkatx/card.md", "sub/"), false);
+    assert.equal(ws.isRuntimePath(".meerkat/P-1/card.md", "sub/"), false, "the repo root is not this project");
+    assert.equal(ws.isRuntimePath("sub/src/a.mjs", "sub/"), false);
+    assert.equal(ws.isRuntimePath("sub/.meerkat/P-1/card.md", "/"), false, "a slash-only prefix is empty");
+  });
+
   it("merges past a tracked .meerkat/ change the incoming delta does not write", () => {
     const { run, calls } = recorder([
       ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
@@ -615,6 +626,76 @@ describe("orchestrator/workspace — merge into the project branch", () => {
     });
     assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
     assert.deepEqual(result.dirty, [" M src/a.mjs"], "only the human's work is the hold's checklist");
+  });
+
+  it("exempts a subdirectory project's tracked runtime path", () => {
+    const { run, calls } = recorder([
+      ["rev-parse --show-prefix", OK("sub/\n")],
+      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\n")],
+      ["diff --name-status", OK("A\0sub/src/b.mjs\0")],
+      ["merge --no-ff", OK("Merge made by the 'ort' strategy.")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/r/sub/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/r/sub", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(calls.some((call) => call.argv.includes("--no-ff")), true);
+  });
+
+  it("refuses a subdirectory project's runtime path the delta writes", () => {
+    const { run } = recorder([
+      ["rev-parse --show-prefix", OK("sub/\n")],
+      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\n")],
+      ["diff --name-status", OK("M\0sub/.meerkat/P-1/card.md\0")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/r/sub/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/r/sub", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(result.dirty, [" M sub/.meerkat/P-1/card.md"]);
+  });
+
+  it("compares an untracked file with the delta in the repository's coordinates", () => {
+    // `git ls-files` is cwd-relative (to the project directory) while
+    // `git diff` is repo-root-relative; for a subdirectory project the same
+    // file is `notes.txt` in one and `sub/notes.txt` in the other.
+    const collides = ws.mergeWorkspace({
+      workspace: { path: "/r/sub/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/r/sub", identifier: "TP-0001" },
+      run: recorder([
+        ["rev-parse --show-prefix", OK("sub/\n")],
+        ["ls-files --others", OK("notes.txt\0")],
+        ["diff --name-status", OK("A\0sub/notes.txt\0")],
+      ]).run,
+    });
+    assert.equal(collides.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(collides.dirty, ["?? sub/notes.txt"], "named in the repository's coordinates");
+
+    const clear = ws.mergeWorkspace({
+      workspace: { path: "/r/sub/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/r/sub", identifier: "TP-0001" },
+      run: recorder([
+        ["rev-parse --show-prefix", OK("sub/\n")],
+        ["ls-files --others", OK("notes.txt\0")],
+        ["diff --name-status", OK("A\0other/notes.txt\0")],
+        ["merge --no-ff", OK("")],
+      ]).run,
+    });
+    assert.equal(clear.ok, true, clear.message);
+  });
+
+  it("fails closed when the project's repository prefix cannot be read", () => {
+    const { run } = recorder([
+      ["rev-parse --show-prefix", FAIL("fatal: not a git repository", 128)],
+      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\n")],
+      ["ls-files --others", OK("notes.txt\0")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/r/sub/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/r/sub", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(result.dirty, [" M sub/.meerkat/P-1/card.md", "?? notes.txt"]);
   });
 
   it("treats an unclassifiable rename line as not runtime and keeps it", () => {
@@ -917,6 +998,25 @@ describe("orchestrator/workspace — integration landing", () => {
     });
     assert.equal(result.code, "WORKSPACE_TARGET_BUSY");
     assert.deepEqual(result.dirty, [" M .meerkat/PROJ-0001/card.md"], "fail closed");
+  });
+
+  it("fast-forwards past a subdirectory project's tracked runtime path", () => {
+    const { run, calls } = recorder([
+      ...baseResponses([{ path: "/r/sub", branch: "dev" }]),
+      ["rev-parse --show-prefix", OK("sub/\n")],
+      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\n")],
+      ["diff --name-status", OK("A\0sub/src/b.mjs\0")],
+      ["merge --ff-only", OK("")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace: { ...workspace, project_dir: "/r/sub" },
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(calls.some((call) => call.argv.includes("--ff-only")), true);
   });
 
   it("fast-forwards past an untracked file outside the incoming delta", () => {
@@ -1755,6 +1855,66 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(git(project, "status", "--porcelain"), "", "the checkout is coherent and clean");
       assert.ok(existsSync(integrationTree(project)), "the integration worktree survives for reuse");
       assert.equal(git(integrationTree(project), "status", "--porcelain"), "", "it is left clean");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lands a subdirectory project past its own tracked .meerkat/ export", { skip: !gitAvailable }, () => {
+    // QS-0014's shape at a project mapped to a repository subdirectory: every
+    // porcelain path is `sub/...`, and the runtime exemption has to use the
+    // project's repo-root prefix or it misses the directory entirely.
+    const root = mkdtempSync(join(tmpdir(), "meerkat-land-subdir-"));
+    try {
+      execFileSync("git", ["-C", root, "init", "-b", "dev"]);
+      execFileSync("git", ["-C", root, "config", "user.email", "test@example.com"]);
+      execFileSync("git", ["-C", root, "config", "user.name", "Test"]);
+      const project = join(root, "sub");
+      mkdirSync(join(project, ".meerkat", "P-1"), { recursive: true });
+      writeFileSync(join(project, ".gitignore"), ".worktrees/\n");
+      writeFileSync(join(project, "README.md"), "# p\n");
+      writeFileSync(join(project, ".meerkat", "P-1", "card.md"), "# Card\n");
+      execFileSync("git", ["-C", root, "add", "-A"]);
+      execFileSync("git", ["-C", root, "commit", "-q", "-m", "init"]);
+
+      // The lane is created directly: `createWorkspace` still treats only a
+      // worktree root as a checkout (a pre-existing limitation for a project
+      // mapped to a subdirectory, outside this card's predicate fix). The
+      // landing path is what this test exercises.
+      const lanePath = join(project, ".worktrees", "P-1");
+      execFileSync("git", ["-C", project, "worktree", "add", "-b", "lane/P-1", lanePath, "dev"]);
+      writeFileSync(join(lanePath, "b.txt"), "b\n");
+      execFileSync("git", ["-C", lanePath, "add", "-A"]);
+      execFileSync("git", ["-C", lanePath, "commit", "-q", "-m", "work"]);
+      const lane = {
+        identifier: "P-1",
+        round: 1,
+        path: lanePath,
+        branch: "lane/P-1",
+        base_ref: "dev",
+        project_dir: project,
+        created_by_loop: true,
+      };
+      // The hub rewrote the tracked export after the lane existed.
+      writeFileSync(join(project, ".meerkat", "P-1", "card.md"), "# Card\n\n## Report\nnew\n");
+      assert.match(git(root, "status", "--porcelain"), /M sub\/\.meerkat\/P-1\/card\.md/);
+
+      const before = git(root, "rev-parse", "dev");
+      const result = ws.landWorkspace({ workspace: lane, entry: null, strategy: "checkout" });
+      assert.equal(result.ok, true, result.message);
+      assert.notEqual(result.sha, before);
+      assert.equal(git(root, "rev-parse", "dev"), result.sha, "the checkout branch advanced");
+      assert.equal(git(root, "log", "-1", "--format=%s"), "merge: P-1", "the lane merged in");
+      assert.equal(
+        readFileSync(join(project, ".meerkat", "P-1", "card.md"), "utf8"),
+        "# Card\n\n## Report\nnew\n",
+        "the export is untouched",
+      );
+      assert.match(
+        git(root, "status", "--porcelain"),
+        /M sub\/\.meerkat\/P-1\/card\.md/,
+        "it is still modified — the board never commits it",
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

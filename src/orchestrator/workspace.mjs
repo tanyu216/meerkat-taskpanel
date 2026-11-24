@@ -670,12 +670,44 @@ function dirtyPaths(stdout) {
  * (unless the incoming delta writes the path; see `landingBlockers`). The text
  * comes from `MEERKAT_PROCESS_DIR`, the same constant the writers use.
  *
- * @param {unknown} path a project-relative path
+ * `prefix` is the project directory's path inside its repository
+ * (`git rev-parse --show-prefix`, e.g. `sub/`), because porcelain and diff paths
+ * are **repo-root-relative**: a project mapped to `R/sub` tracks
+ * `sub/.meerkat/<id>/card.md`, which a bare `.meerkat/` match would miss. The
+ * default `""` is the repo-root project.
+ *
+ * @param {unknown} path a repo-root-relative path
+ * @param {string} [prefix] the project's repo-root prefix (`""` or `sub/`)
  * @returns {boolean}
  */
-export function isRuntimePath(path) {
+export function isRuntimePath(path, prefix = "") {
   const value = String(path ?? "");
-  return value === MEERKAT_PROCESS_DIR || value.startsWith(`${MEERKAT_PROCESS_DIR}/`);
+  if (value === "") return false;
+  const root = String(prefix ?? "").replace(/\/+$/g, "");
+  const dir = root === "" ? MEERKAT_PROCESS_DIR : `${root}/${MEERKAT_PROCESS_DIR}`;
+  return value === dir || value.startsWith(`${dir}/`);
+}
+
+/**
+ * The project directory's path inside its repository, with a trailing slash —
+ * `""` at the repo root, `sub/` for `R/sub` — or `null` when git cannot answer.
+ *
+ * The two reads this predicate combines disagree on their base: porcelain and
+ * `git diff` are repo-root-relative, while `git ls-files` without
+ * `--full-name` is **cwd-relative**. Normalising both to the prefix is what lets
+ * them be compared on one coordinate system, for the runtime exemption and for
+ * the untracked collision rule alike.
+ */
+function repoPrefixOf({ projectDir, run }) {
+  const read = run("git", ["-C", String(projectDir), "rev-parse", "--show-prefix"]);
+  if (read === null || read.status !== 0) return null;
+  const value = String(read.stdout ?? "").trim();
+  return value === "" ? "" : `${value.replace(/\/+$/, "")}/`;
+}
+
+/** One path moved from the project's cwd to the repository root. */
+function rootRelative(prefix, path) {
+  return prefix === "" ? path : `${prefix}${path}`;
 }
 
 /**
@@ -700,9 +732,9 @@ function porcelainPath(line) {
 }
 
 /** The runtime path a tracked porcelain line names, or `null`. */
-function runtimePathOfLine(line) {
+function runtimePathOfLine(line, prefix) {
   const path = porcelainPath(line);
-  return path !== null && isRuntimePath(path) ? path : null;
+  return path !== null && isRuntimePath(path, prefix) ? path : null;
 }
 
 /**
@@ -735,7 +767,10 @@ function pathInDelta(path, incoming) {
  * would be overwritten" stays the last safety net.
  *
  * An unreadable untracked set answers with the tracked lines when there are any
- * (the landing is refused either way), `null` otherwise.
+ * (the landing is refused either way), `null` otherwise. An unreadable
+ * **prefix** is the same class: without it a repo-root-relative porcelain path
+ * cannot be told from a project-relative one, so every tracked line is kept and
+ * every untracked path blocks — the conservative direction.
  *
  * @param {{
  *   projectDir: string, range: string, tracked: string[], run: Function,
@@ -744,8 +779,12 @@ function pathInDelta(path, incoming) {
  *   answer the untracked question
  */
 function landingBlockers({ projectDir, range, tracked, run }) {
-  const untracked = untrackedPaths({ projectDir, run });
-  if (untracked === null) return tracked.length > 0 ? tracked : null;
+  const loose = untrackedPaths({ projectDir, run });
+  if (loose === null) return tracked.length > 0 ? tracked : null;
+  const prefix = repoPrefixOf({ projectDir, run });
+  if (prefix === null) return [...tracked, ...loose.map((path) => `?? ${path}`)];
+  // Both reads now speak the repository root's coordinates.
+  const untracked = loose.map((path) => rootRelative(prefix, path));
   let incoming = null;
   let incomingRead = false;
   const delta = () => {
@@ -757,7 +796,7 @@ function landingBlockers({ projectDir, range, tracked, run }) {
   };
   const keptTracked = [];
   for (const line of tracked) {
-    const runtime = runtimePathOfLine(line);
+    const runtime = runtimePathOfLine(line, prefix);
     if (runtime === null || pathInDelta(runtime, delta())) keptTracked.push(line);
   }
   if (untracked.length === 0) return keptTracked;
