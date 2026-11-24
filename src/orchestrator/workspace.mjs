@@ -130,9 +130,47 @@ export function runGit(cmd, argv, options = DEFAULT_RUN_OPTIONS) {
   }
 }
 
-/** `.git` exists (a directory, or the `.git` file of a linked worktree). */
+/**
+ * `.git` exists (a directory, or the `.git` file of a linked worktree).
+ *
+ * This is the "is this directory a worktree root" question — the one a lane
+ * record's own tree and the sweep ask. Whether a **project** directory can host
+ * a lane is a different question; see `isWorkTreeDirectory`.
+ */
 export function isGitCheckout(dir, { exists = existsSync } = {}) {
   return exists(join(String(dir), ".git"));
+}
+
+/**
+ * Whether `dir` sits inside a git work tree — at the checkout root or in any
+ * directory beneath it.
+ *
+ * A project's `local_path` may name a **subdirectory** of its repository
+ * (`docs/projects.md` allows any absolute directory). Such a directory has no
+ * `.git` of its own, while `git worktree add` resolves against the repository it
+ * belongs to, so it can host a lane exactly like a checkout root.
+ *
+ * Git answering "no", failing to start, or exiting non-zero are all `false`:
+ * every one of them takes the caller's existing shared-tree fallback.
+ *
+ * @param {string} dir @param {{run?: Function}} [options]
+ */
+export function isInsideGitWorkTree(dir, { run = runGit } = {}) {
+  const probe = run("git", ["-C", String(dir), "rev-parse", "--is-inside-work-tree"]);
+  return probe !== null && probe.status === 0 && String(probe.stdout ?? "").trim() === "true";
+}
+
+/**
+ * The admission question: can a lane be created from this project directory?
+ *
+ * A checkout root answers without shelling out — the common, repo-root case,
+ * and the one the unit tests drive through an injected `exists`. Only a
+ * directory that is *inside* a work tree costs a git probe.
+ *
+ * @param {string} dir @param {{exists?: Function, run?: Function}} [options]
+ */
+export function isWorkTreeDirectory(dir, { exists = existsSync, run = runGit } = {}) {
+  return isGitCheckout(dir, { exists }) || isInsideGitWorkTree(dir, { run });
 }
 
 /**
@@ -375,11 +413,11 @@ export function createWorkspace(input) {
     log = () => {},
   } = input;
 
-  if (!isGitCheckout(projectDir, { exists })) {
+  if (!isWorkTreeDirectory(projectDir, { exists, run })) {
     return {
       ok: false,
       code: WORKSPACE_CODES.NOT_GIT,
-      message: `${projectDir} is not a git checkout; there is nothing to branch from`,
+      message: `${projectDir} is not inside a git work tree; there is nothing to branch from`,
     };
   }
 
@@ -873,6 +911,24 @@ function canonicalPath(path) {
   }
 }
 
+/**
+ * The root of the work tree `dir` belongs to — the path `git worktree list`
+ * names it by.
+ *
+ * A project mapped to a repository subdirectory has a working tree at the
+ * repository root; comparing the subdirectory itself with the worktree list
+ * would read the human's own checkout as a **foreign** holder of the
+ * integration branch and refuse every landing. A probe that cannot answer falls
+ * back to `dir`, which is the right answer for a checkout root and keeps the
+ * old comparison when git cannot speak.
+ */
+function checkoutRoot({ projectDir, run }) {
+  const read = run("git", ["-C", String(projectDir), "rev-parse", "--show-toplevel"]);
+  if (read === null || read.status !== 0) return String(projectDir);
+  const value = String(read.stdout ?? "").trim();
+  return value === "" ? String(projectDir) : value;
+}
+
 /** The commit a directory is on, or `null` when git cannot say. */
 function headSha(dir, run) {
   const read = run("git", ["-C", String(dir), "rev-parse", "HEAD"]);
@@ -1076,7 +1132,7 @@ export function integrateWorkspace(input) {
       message: `cannot list the worktrees of ${projectDir}`,
     };
   }
-  const primary = canonicalPath(projectDir);
+  const primary = canonicalPath(checkoutRoot({ projectDir, run }));
   const holders = parseWorktreeList(String(listed.stdout ?? ""))
     .filter((row) => row.branch === target.ref)
     .map((row) => canonicalPath(row.path));
