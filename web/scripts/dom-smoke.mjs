@@ -2999,6 +2999,10 @@ export async function run() {
       const row = group?.querySelector("[data-detail-blocks-row]");
       const card = row?.querySelector(".td-dv-card-row");
       const chip = row?.querySelector("[data-detail-blocks-status]");
+      // The group's gloss: the word 后置 alone does not state the edge's
+      // direction, so a line of copy sits under the title and above the rows.
+      const title = group?.querySelector(".td-rel-group-title");
+      const hint = group?.querySelector("[data-detail-blocks-hint]");
       return {
         rows: [...(group?.querySelectorAll("[data-detail-blocks-row]") ?? [])].map((entry) => ({
           value: (entry.querySelector("[data-detail-blocks-value]")?.textContent ?? "").trim(),
@@ -3007,6 +3011,12 @@ export async function run() {
         })),
         buttons: group?.querySelectorAll("button").length ?? null,
         chipGap: card && chip ? Math.abs(card.getBoundingClientRect().right - chip.getBoundingClientRect().right) : null,
+        hint: {
+          text: (hint?.textContent ?? "").trim(),
+          key: hint?.getAttribute("data-i18n") ?? null,
+          afterTitle: Boolean(title && hint && title.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING),
+          beforeRows: Boolean(hint && card && hint.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING),
+        },
       };
     });
     r14Check(
@@ -3017,6 +3027,15 @@ export async function run() {
     r14Check(
       r14Blocks.chipGap !== null && r14Blocks.chipGap <= 0.5,
       `a downstream card's stage chip is not pinned to the card row's inline end (gap ${JSON.stringify(r14Blocks.chipGap)}px)`,
+    );
+    // …and the gloss renders translated, under the title and above the rows —
+    // never as its own bare key (the drawer's copy is `$t`-rendered).
+    r14Check(
+      r14Blocks.hint.text.length > 0 &&
+        r14Blocks.hint.text !== r14Blocks.hint.key &&
+        r14Blocks.hint.afterTitle &&
+        r14Blocks.hint.beforeRows,
+      `the Blocks group's gloss reads ${JSON.stringify(r14Blocks.hint)} — expected translated copy under the title and above the rows`,
     );
 
     // TP-0390 — the reviewing group: the review cards pointed *at* TD-1 (the

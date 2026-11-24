@@ -201,6 +201,10 @@ export const EXTRA = {
     // against it (`i18n.catalogue.test.mjs`), so the shipped group's word —
     // 「后置」 against the card's 「前置依赖」 — is a key of its own here.
     "relations.blocksGroup": "Blocks",
+    // …and the one-line gloss under that word. 后置 says nothing about the
+    // edge's direction on its own, so the group states it: these are the cards
+    // that wait for this one.
+    "relations.blocksHint": "Cards that depend on this one — this card is their prerequisite.",
     // TP-0339 — the epic card's progress line and the review card's target.
     // `done` counts both `done` and `canceled` (the epic's closing vocabulary).
     "epic.subtasks.one": "%s subtask",
@@ -427,6 +431,9 @@ export const EXTRA = {
     "relations.depends": "前置依赖",
     // TP-0388 —— 后置组:本卡阻塞的卡(blocks 边 source = 本卡);前置依赖是另一侧。
     "relations.blocksGroup": "后置",
+    // ……以及这一组标题下的一行说明:只说「后置」读者分不清方向,
+    // 这一行点明是哪些卡在依赖本卡。
+    "relations.blocksHint": "依赖本卡的卡片 —— 本卡是它们的前置依赖。",
     // TP-0339 —— epic 卡的进度行与 review 卡的被审对象;done 含 done + canceled。
     "epic.subtasks.one": "%s 个子任务",
     "epic.subtasks.many": "%s 个子任务",

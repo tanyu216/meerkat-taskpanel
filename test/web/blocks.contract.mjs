@@ -1780,6 +1780,9 @@ const BLOCKS = [
       // Exists only when the read has rows; read-only, so it carries no ✕ and
       // no add box. The row keeps the Children group's card shape.
       "[data-detail-blocks]",
+      // The group's one-line gloss under the 后置 title: a copy seat inside the
+      // conditional group, so a `state` beside the rows it explains.
+      "[data-detail-blocks-hint]",
       "[data-detail-blocks-row]",
       "[data-detail-blocks-value]",
       "[data-detail-blocks-title]",
