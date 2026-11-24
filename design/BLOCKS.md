@@ -5,9 +5,9 @@ Tailwind class names are never part of the contract, and no anchor is positional
 
 Counts in the current build, measured in the live DOM: **7 columns · 19 cards ·
 19 detail templates** (`[data-slot]`: 19 description · 19 activity · 17 comments ·
-15 agent-session · 11 attachments · 10 relations · 1 evolution) · **883 `data-i18n*`
-hooks** in the shipped document (566 `data-i18n`, 194 `data-i18n-arg` and 123
-`aria-label` / `placeholder` / `title` variants) · **343 catalogue keys, `en` and `zh`
+15 agent-session · 11 attachments · 10 relations · 1 evolution) · **894 `data-i18n*`
+hooks** in the shipped document (586 `data-i18n`, 195 `data-i18n-arg` and 113
+`aria-label` / `placeholder` / `title` variants) · **340 catalogue keys, `en` and `zh`
 in exact parity.**
 
 **"35 blocks" means 35 *contract entries*, not 35 DOM blocks.** The DOM block
@@ -1263,6 +1263,33 @@ renders it — Terry's ruling of 2026-11-08: the board cannot resume a session (
 agent runtime owns that), so the control was a toast with no transport. The hook
 and its strings (`drawer.resume`, `toast.resume`) stay in the prototype as a
 prototype-only demonstration.
+
+### Session telemetry strip (TP-0415 · P0 design round)
+
+Inside a session row, after `[data-agent-session-id]`, the telemetry strip is a
+definition list `[data-session-telemetry]` with exactly four label/value rows. A
+row that carries no telemetry values (an old row, or a manual/human row) hides the
+whole strip — there is no empty four-row skeleton.
+
+| Row | Label key | Value seat | Content |
+|---|---|---|---|
+| Model | `drawer.session.model` | `[data-session-model]` | the runtime-reported model, primary first; a set shows the primary plus `+N` with the full list on `title`; never the harness (`owner_kind`) |
+| Tokens | `drawer.session.tokens` | `[data-session-tokens]` | the four counters split (`drawer.session.tokensIn` / `.tokensOut` / `.tokensCached`) plus `drawer.session.costEstimate`; no scalar total |
+| Time | `drawer.session.duration` | `[data-session-duration]` | running: `active` · `since`; closed/failed: `active` · `last turn` · `last active` |
+| Skills | `drawer.session.skills` | `[data-session-skills]` | one `[data-session-skill]` chip per skill, each naming its evidence in `[data-skill-sources]`; the role skill leads (`injected` / `opener`), every other chip carries its strongest source and its count; five chips show, the rest are `+N` |
+
+The payload samples four states: `running` (durations settle on turn boundaries; the
+live badge is unchanged), `closed`/`failed` (the last snapshot survives a failed
+turn), `partial` (the present fields render, each missing one renders `—` with
+`title` = `drawer.session.notReported`) and `no-telemetry` (the strip is absent). A
+`0` is a real value and renders as `0`; an unknown is `—`. A failed skill call, a
+prose mention and a path-only reference are never shown as a load; a partial read
+counts as a read, and its `title` says so. The strip is read-only.
+
+Hooks declared by this round, which the implementation card moves into the B16
+`required` list when it ships the strip: `[data-session-telemetry]`,
+`[data-session-model]`, `[data-session-tokens]`, `[data-session-duration]`,
+`[data-session-skills]`, `[data-session-skill]`, `[data-skill-sources]`.
 
 ## B17 · Error state
 

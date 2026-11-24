@@ -28,8 +28,8 @@
  * key counts via `t.diagnostic`. See the module header for the recorded
  * numbers and for the `BLOCKS.md` header discrepancy: its line quotes 626 hooks
  * (four of the five `data-i18n*` attributes, the 193 `data-i18n-arg` seats left
- * out) and 282 keys, while the documents measure 883 hooks and 343 prototype
- * `MESSAGES` keys, of which this catalogue ships the 324 that are not
+ * out) and 282 keys, while the documents measure 894 hooks and 340 prototype
+ * `MESSAGES` keys, of which this catalogue ships the 321 that are not
  * prototype-only.
  */
 
