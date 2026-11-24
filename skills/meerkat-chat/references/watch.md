@@ -170,14 +170,14 @@ once, and say nothing again while both stay the same.
 ## Handoff
 
 The human's reply is §3: show-then-write the exact `--as-human comment add`, plus the requeue
-for an `in_progress` agent question. See [`answering.md`](answering.md).
+for an `in_progress` agent question. See [`answer.md`](answer.md).
 
 A `kind: "stall"` row is not a question: there is no comment to answer. Report its reason, age
 and next act, and wait for the human's decision — never record an answer for it and never move
 the card on your own.
 
 Acceptance is §4: check the current delivery round and `acceptance_mode`, then show the exact
-close. See [`acceptance.md`](acceptance.md).
+close. See [`accept.md`](accept.md).
 
 A comment written in the board UI (`comment_added`) is already an answer: re-read, report the
 new status, and do not duplicate it. After a write, resume the watch from a fresh read only if

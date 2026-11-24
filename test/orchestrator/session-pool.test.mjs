@@ -2233,6 +2233,7 @@ describe("session pool", () => {
 
   it("replaces a closed handle and retries once without spending an attempt", async (t) => {
     const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
     let closedOnce = false;
     const fake = fakePool({
       behavior: ({ handle }) => {
@@ -2247,16 +2248,103 @@ describe("session pool", () => {
     const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
     t.after(() => pool.stop());
     await pool.start();
-    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app), agent: "Linus" });
     await pool.tick();
 
     const [row] = readCards(f.dir).value.cards;
     assert.equal(row.status, "done");
     assert.equal(row.attempts, 0, "a dead handle is not a work attempt");
+    const workers = fake.opened.filter(
+      (handle) => handle.role === "worker" && handle.cwd === f.app,
+    );
+    assert.equal(workers.length, 2, "a fresh conversation replaces the closed one");
+    // TP-0425 — an inline host receives the role skill at open, so the reopened
+    // conversation already holds it; a pointer would only buy a second read.
     assert.equal(
-      fake.opened.filter((handle) => handle.role === "worker" && handle.cwd === f.app).length,
-      2,
-      "a fresh conversation replaces the closed one",
+      workers[1].skillPath,
+      join(f.dir, ".claude", "skills", "linus", "SKILL.md"),
+      "the reopened conversation loads the role skill itself",
+    );
+    assert.equal(workers[1].prompts[0], "work T-1", "the card turn carries no skill pointer");
+    await pool.stop();
+  });
+
+  it("keeps the Role skill pointer on a reopen when no skill was loaded at open", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    let closedOnce = false;
+    const fake = fakePool({
+      behavior: ({ handle }) => {
+        if (!closedOnce) {
+          closedOnce = true;
+          handle.closed = true;
+          return { ok: false, error: "session is closed" };
+        }
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    // A kind with no injection point (skillLoadMode → "none"): the conversation
+    // cannot hold the skill unless the card prompt names it.
+    enqueueCard(join(f.dir), {
+      ...card(f, "T-1", f.app),
+      agent: "Linus",
+      actor_kind: "openclaw",
+    });
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "done");
+    const workers = fake.opened.filter(
+      (handle) => handle.role === "worker" && handle.cwd === f.app,
+    );
+    assert.equal(workers.length, 2, "a fresh conversation replaces the closed one");
+    assert.equal(workers[1].skillPath, null, "no adapter loaded the skill for this kind");
+    assert.equal(
+      workers[1].prompts[0],
+      `Role skill: ${join(f.dir, ".claude", "skills", "linus", "SKILL.md")} — read it before acting.\n\nwork T-1`,
+      "the card turn keeps the pointer when the conversation has no skill",
+    );
+    await pool.stop();
+  });
+
+  it("adds the Role skill pointer when the inline skill path no longer resolves", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const skillFile = join(f.dir, ".claude", "skills", "linus", "SKILL.md");
+    let closedOnce = false;
+    const fake = fakePool({
+      behavior: ({ handle }) => {
+        if (!closedOnce) {
+          closedOnce = true;
+          handle.closed = true;
+          // The role was uninstalled while the card ran: the reopened
+          // conversation is handed a path no adapter can read.
+          rmSync(skillFile);
+          return { ok: false, error: "session is closed" };
+        }
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app), agent: "Linus" });
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "done");
+    const workers = fake.opened.filter(
+      (handle) => handle.role === "worker" && handle.cwd === f.app,
+    );
+    assert.equal(workers.length, 2, "a fresh conversation replaces the closed one");
+    assert.equal(workers[1].skillPath, skillFile, "the adapter was handed the stale path");
+    assert.equal(
+      workers[1].prompts[0],
+      `Role skill: ${skillFile} — read it before acting.\n\nwork T-1`,
+      "a path the adapter cannot read does not count as a loaded skill",
     );
     await pool.stop();
   });
