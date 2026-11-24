@@ -98,10 +98,15 @@ export const SPELLING = Object.freeze({
     acceptance: { value: "<text>", summary: "Acceptance criterion; repeatable." },
     assignee: { value: "<text>", summary: "Free text; resolved against the dictionary." },
     assignee_id: { value: "<id>" },
-    assignee_kind: { value: "<agent|human>" },
+    assignee_kind: {
+      value: "<platform|human>",
+      summary:
+        "What the assignee is. Omit it: the local role catalog's single `installed_on` platform is " +
+        "written, and `agent` when the platform is not known. An explicit value always wins.",
+    },
     reporter: { value: "<text>" },
     reporter_id: { value: "<id>" },
-    reporter_kind: { value: "<agent|human>" },
+    reporter_kind: { value: "<platform|human>" },
     force_create: {
       summary:
         "Skip dictionary fuzzy matching, and allow an assignee outside the local role catalog " +
@@ -222,8 +227,15 @@ export const SPELLING = Object.freeze({
   }),
   [TASK_OPS.assign]: Object.freeze({
     assignee: { value: "<text>", summary: "Free text; resolved against the dictionary and the local role catalog." },
+    assignee_kind: {
+      value: "<platform|human>",
+      summary:
+        "What the assignee is, recorded as the card's new snapshot. Omit it: the catalog's single " +
+        "`installed_on` platform is written, else `agent`. An explicit value wins.",
+    },
     assignee_id: { value: "<id>" },
     reporter: { value: "<text>" },
+    reporter_kind: { value: "<platform|human>" },
     reporter_id: { value: "<id>" },
     force_create: {
       summary:

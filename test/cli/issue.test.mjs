@@ -2322,6 +2322,108 @@ describe("cli/issue — the assignee range is the local role catalog", () => {
     });
   });
 
+  // TP-0441 — the assignee kind is a snapshot of the assignment, and the local
+  // catalog is the most specific fact the CLI can know at that moment: a role
+  // installed on exactly one platform records that platform, anything else
+  // records the honest category `agent`.
+  it("writes the platform a single-platform role is installed on", async () => {
+    await board(async ({ run }) => {
+      const dir = makeTempDir();
+      seedCatalog(dir, [role("jobs", "Jobs", { installed_on: ["claude"] })]);
+      const card = dataOf(create(run, ["--assignee", "Jobs"], envFor(dir)));
+      assert.equal(card.task.assignee.kind, "claude");
+    });
+  });
+
+  it("writes `agent` when the role is installed on several platforms — never guesses", async () => {
+    await board(async ({ run }) => {
+      const dir = makeTempDir();
+      seedCatalog(dir, [role("jobs", "Jobs", { installed_on: ["claude", "codex"] })]);
+      const card = dataOf(create(run, ["--assignee", "Jobs"], envFor(dir)));
+      assert.equal(card.task.assignee.kind, "agent");
+    });
+  });
+
+  it("lets an explicit --assignee-kind override the catalog derivation", async () => {
+    await board(async ({ run }) => {
+      const dir = makeTempDir();
+      seedCatalog(dir, [role("jobs", "Jobs", { installed_on: ["claude"] })]);
+
+      const platform = dataOf(
+        create(run, ["--assignee", "Jobs", "--assignee-kind", "codex", "--allow-dup"], envFor(dir)),
+      );
+      assert.equal(platform.task.assignee.kind, "codex", "the explicit platform wins");
+
+      const human = dataOf(
+        create(run, ["--assignee", "Jobs", "--assignee-kind", "human", "--allow-dup"], envFor(dir)),
+      );
+      assert.equal(human.task.assignee.kind, "human", "the explicit human spelling wins");
+    });
+  });
+
+  it("writes `agent` with no catalog, an empty one, or a role with no platform", async () => {
+    await board(async ({ run }) => {
+      const absent = makeTempDir();
+      assert.equal(
+        dataOf(create(run, ["--assignee", "Anyone", "--allow-dup"], envFor(absent))).task.assignee.kind,
+        "agent",
+      );
+
+      const empty = makeTempDir();
+      seedCatalog(empty, []);
+      assert.equal(
+        dataOf(create(run, ["--assignee", "Anyone2", "--allow-dup"], envFor(empty))).task.assignee.kind,
+        "agent",
+      );
+
+      const uninstalled = makeTempDir();
+      seedCatalog(uninstalled, [role("jobs", "Jobs", { installed_on: [] })]);
+      assert.equal(
+        dataOf(create(run, ["--assignee", "Jobs", "--allow-dup"], envFor(uninstalled))).task.assignee.kind,
+        "agent",
+      );
+    });
+  });
+
+  it("derives the kind on issue assign exactly as on create, and takes an explicit one", async () => {
+    await board(async ({ run }) => {
+      const dir = makeTempDir();
+      seedCatalog(dir, [role("jobs", "Jobs", { installed_on: ["claude"] }), role("turing", "Turing", { installed_on: ["codex"] })]);
+      const card = dataOf(create(run, ["--assignee", "Jobs"], envFor(dir)));
+      const ref = card.task.identifier;
+      assert.equal(card.task.assignee.kind, "claude");
+
+      const moved = dataOf(run(["issue", "assign", ref, "--assignee", "Turing", "--json"], envFor(dir)));
+      assert.equal(moved.task.assignee.kind, "codex", "the reassignment writes the new role's platform");
+
+      const explicit = dataOf(
+        run(["issue", "assign", ref, "--assignee", "Jobs", "--assignee-kind", "pi", "--json"], envFor(dir)),
+      );
+      assert.equal(explicit.task.assignee.kind, "pi", "the explicit --assignee-kind wins on assign too");
+    });
+  });
+
+  it("derives a review card's kind from the reviewer role's catalog record", async () => {
+    await board(async ({ run }) => {
+      const dir = makeTempDir();
+      seedCatalog(dir, [
+        role("jobs", "Jobs"),
+        role("reviewer", "Reviewer", {
+          lanes: ["reviewer"],
+          default_reviewer: true,
+          installed_on: ["codex"],
+        }),
+      ]);
+      const original = createIssue(run, ["--title", "Original"]);
+      const ref = original.task.identifier;
+      deliverIssue(run, ref);
+
+      const created = dataOf(create(run, ["--review-of", ref, "--review-round", "1"], envFor(dir)));
+      assert.equal(created.task.assignee.display_name, "Reviewer");
+      assert.equal(created.task.assignee.kind, "codex");
+    });
+  });
+
   it("never checks the writer identity — a system writer naming a worker is checked", async () => {
     await board(async ({ run }) => {
       const dir = makeTempDir();

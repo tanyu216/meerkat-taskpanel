@@ -17,10 +17,7 @@
 import { CLI_EXIT } from "../../foundation/constants.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { norm } from "../../foundation/norm.mjs";
-import {
-  catalogAgentNames,
-  catalogHasAssignee,
-} from "../../foundation/role-catalog.mjs";
+import { catalogAgentNames } from "../../foundation/role-catalog.mjs";
 import {
   defaultRoleCatalogPath,
   readRoleCatalog,
@@ -83,7 +80,12 @@ function defaultReviewerAgent(catalog) {
  * The create/assign assignee range. A review card has one extra rule: its
  * assignee must name a reviewer-lane role, and the structural escapes
  * (`--assignee-id`, `--force-create`, a human assignee) cannot bypass it.
- * Returns the effective assignee so a review create can apply the default.
+ *
+ * Returns the effective assignee (so a review create can apply the default) and
+ * the catalog role it names, if any — the one lookup that can also say which
+ * platform the assignment is made against (ADR 0041).
+ *
+ * @returns {{assignee: string|undefined, role: object|null}}
  */
 function assertAssigneeInCatalog(ctx, { assignee, assigneeId, assigneeKind, forceCreate, reviewOf }) {
   const read = readRoleCatalog(defaultRoleCatalogPath(ctx.env ?? {}, { cwd: ctx.cwd }));
@@ -117,8 +119,10 @@ function assertAssigneeInCatalog(ctx, { assignee, assigneeId, assigneeKind, forc
       typeof assignee === "string" && assignee.trim() !== ""
         ? assignee.trim()
         : defaultReviewerAgent(catalog);
+    let reviewerRole = null;
     if (hasCatalog) {
       const role = catalogRoleNamed(catalog, effective);
+      reviewerRole = role;
       if (role === null) {
         throw new DomainError("ASSIGNEE_NOT_IN_CATALOG", {
           message: `assignee ${JSON.stringify(effective)} is not a role in the local role catalog`,
@@ -141,15 +145,16 @@ function assertAssigneeInCatalog(ctx, { assignee, assigneeId, assigneeKind, forc
         });
       }
     }
-    return effective;
+    return { assignee: effective, role: reviewerRole };
   }
 
-  if (forceCreate === true) return assignee;
-  if (typeof assigneeId === "string" && assigneeId.trim() !== "") return assignee;
-  if (assigneeKind === "human") return assignee;
-  if (typeof assignee !== "string" || assignee.trim() === "") return assignee;
-  if (!hasCatalog) return assignee;
-  if (catalogHasAssignee(catalog, assignee)) return assignee;
+  if (forceCreate === true) return { assignee, role: null };
+  if (typeof assigneeId === "string" && assigneeId.trim() !== "") return { assignee, role: null };
+  if (assigneeKind === "human") return { assignee, role: null };
+  if (typeof assignee !== "string" || assignee.trim() === "") return { assignee, role: null };
+  if (!hasCatalog) return { assignee, role: null };
+  const role = catalogRoleNamed(catalog, assignee);
+  if (role !== null) return { assignee, role };
 
   throw new DomainError("ASSIGNEE_NOT_IN_CATALOG", {
     message: `assignee ${JSON.stringify(assignee)} is not a role in the local role catalog`,
@@ -164,6 +169,27 @@ function assertAssigneeInCatalog(ctx, { assignee, assigneeId, assigneeKind, forc
         "to allow an assignee outside the catalog",
     },
   });
+}
+
+/**
+ * The kind an assignment is recorded under (ADR 0041).
+ *
+ * The most specific fact the CLI can know at the moment of assignment is the
+ * local role catalog's `installed_on`: a role installed on **exactly one**
+ * platform is known to run there, so that platform is the snapshot. Anything
+ * else — several platforms, no catalog, a role with no carriers — is honestly
+ * unknown at create time, and `agent` is the answer rather than a guess. An
+ * explicit `--assignee-kind` always wins; `undefined` leaves the server default
+ * (`agent`) in place.
+ *
+ * @param {string|undefined} explicitKind
+ * @param {{installed_on?: string[]}|null} role
+ * @returns {string|undefined}
+ */
+function derivedAssigneeKind(explicitKind, role) {
+  if (typeof explicitKind === "string" && explicitKind.trim() !== "") return explicitKind;
+  const installed = Array.isArray(role?.installed_on) ? role.installed_on : [];
+  return installed.length === 1 ? installed[0] : undefined;
 }
 
 /**
@@ -312,7 +338,7 @@ export const COMMANDS = [
       // The assignee range is the local role catalog; refuse before the board call.
       // A review card also defaults its assignee to the catalog's reviewer and
       // must name a reviewer-lane role.
-      const assignee = assertAssigneeInCatalog(ctx, {
+      const { assignee, role: assigneeRole } = assertAssigneeInCatalog(ctx, {
         assignee: flags.assignee,
         assigneeId: flags.assigneeId,
         assigneeKind: flags.assigneeKind,
@@ -334,7 +360,10 @@ export const COMMANDS = [
         meta: metaOf(flags),
         acceptance: flags.acceptance,
         assignee,
-        assignee_kind: flags.assigneeKind,
+        // ADR 0041 — the assignment's snapshot: an explicit kind, else the
+        // platform a single-platform catalog role is installed on, else the
+        // server's honest `agent` default.
+        assignee_kind: derivedAssigneeKind(flags.assigneeKind, assigneeRole),
         assignee_id: flags.assigneeId,
         reporter: flags.reporter,
         reporter_kind: flags.reporterKind,
@@ -1017,16 +1046,20 @@ export const COMMANDS = [
     positionals: [{ name: "ref", summary: "Task id or identifier." }],
     flags: projectFlags(TASK_OPS.assign),
     async run(ctx) {
-      assertAssigneeInCatalog(ctx, {
+      const { assignee, role: assigneeRole } = assertAssigneeInCatalog(ctx, {
         assignee: ctx.flags.assignee,
         assigneeId: ctx.flags.assigneeId,
         assigneeKind: ctx.flags.assigneeKind,
         forceCreate: ctx.flags.forceCreate === true,
       });
       const payload = await ctx.client.post(`/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}/assign`, projectBody(TASK_OPS.assign, {
-        assignee: ctx.flags.assignee,
+        assignee,
+        // ADR 0041 — a reassignment overwrites the snapshot with the same
+        // derivation `create` uses.
+        assignee_kind: derivedAssigneeKind(ctx.flags.assigneeKind, assigneeRole),
         assignee_id: ctx.flags.assigneeId,
         reporter: ctx.flags.reporter,
+        reporter_kind: ctx.flags.reporterKind,
         reporter_id: ctx.flags.reporterId,
         force_create: ctx.flags.forceCreate === true,
         // Same rule as `update`: the global rides the wire or is refused.

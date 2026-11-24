@@ -111,8 +111,11 @@ The create *is* the routing decision: when a role skill fits the card's work sha
 role's `SKILL.md` lists its shapes), name that one accountable role in the same call:
 
 ```bash
-taskctl issue create --project <p> --title "…" --kind task --assignee <role> --assignee-kind agent --acceptance "…"
+taskctl issue create --project <p> --title "…" --kind task --assignee <role> --acceptance "…"
 ```
+
+Omit `--assignee-kind` for a role: the CLI writes the catalog's platform when the role is
+installed on exactly one, else `agent` (ADR 0041). A person is `--assignee-kind human`.
 
 An unassigned card is **unowned**, not handed off: the supervisor's pool claim can take it as
 the Worker role, or the `meerkat-director` routes it. A shape no role describes goes to the

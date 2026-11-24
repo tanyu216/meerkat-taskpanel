@@ -107,7 +107,9 @@ export function reviewCreateArgs(action) {
     optionArg("--title", action.title),
     optionArg("--description", action.description),
     "--assignee", action.reviewer,
-    "--assignee-kind", "agent",
+    // ADR 0041 — no `--assignee-kind`: a hard-coded `agent` would override the
+    // CLI's catalog derivation and record the category where the reviewer
+    // role's single platform is known.
     "--label", "review",
     // 0038 — a review card is flow B and is never itself reviewed.
     "--acceptance-mode", "off",

@@ -114,8 +114,11 @@ const CREATE = Object.freeze([
   sugar("acceptance", "meta.acceptance", { repeat: true }),
   both("assignee"),
   // `assignee_kind` / `reporter_kind` say what that name *is* — `human`, or the
-  // platform it runs on. There is no list to check them against; `isActorKind`
-  // refuses a blank one, and that is the whole vocabulary.
+  // platform the assignment was made against. It is a **snapshot**, not a
+  // category (ADR 0041): the most specific kind known when the reference was
+  // written, and `agent` when no platform was known. There is no list to check
+  // it against; `isActorKind` refuses a blank one, and that is the whole
+  // vocabulary.
   both("assignee_kind"),
   both("assignee_id"),
   both("reporter"),
@@ -187,7 +190,12 @@ const UPDATE = Object.freeze([
   both("reason"),
   both("if_version", { type: INTEGER }),
   wireOnly("assignee"),
+  // ADR 0041 — a direct caller states the kind the reassignment was made
+  // against, the same snapshot `create` records. The CLI sends no such field on
+  // update: `issue assign` is the named surface for it.
+  wireOnly("assignee_kind"),
   wireOnly("reporter"),
+  wireOnly("reporter_kind"),
   wireOnly("force_create", { type: BOOLEAN }),
 ]);
 
@@ -248,8 +256,13 @@ const DELIVER = Object.freeze([
 
 const ASSIGN = Object.freeze([
   both("assignee"),
+  // ADR 0041 — the kind the reassignment is recorded under. A CLI caller omits
+  // it and lets the local role catalog derive the platform; a direct caller may
+  // state it. A reassignment overwrites the card's snapshot with this value.
+  both("assignee_kind"),
   both("assignee_id"),
   both("reporter"),
+  both("reporter_kind"),
   both("reporter_id"),
   both("force_create", { type: BOOLEAN }),
   both("if_version", { type: INTEGER }),

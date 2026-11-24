@@ -779,7 +779,7 @@ function applyAcceptanceOverride(ctx, input) {
 
 /**
  * @param {object} ctx
- * @param {{id: string, ifVersion?: number, patch?: object, actor: object, assignee?: string, reporter?: string, forceCreate?: boolean, acceptanceMode?: string, reason?: string}} input
+ * @param {{id: string, ifVersion?: number, patch?: object, actor: object, assignee?: string, assigneeKind?: string, reporter?: string, reporterKind?: string, forceCreate?: boolean, acceptanceMode?: string, reason?: string}} input
  */
 export function updateTask(ctx, input) {
   const actor = actorOf(input.actor);
@@ -819,12 +819,25 @@ export function updateTask(ctx, input) {
 
       const dictionaryAudit = [];
       if (input.assignee !== undefined) {
-        const resolved = resolveAssignment({ repos: ctx.repos, now }, { kind: "assignee", name: input.assignee, forceCreate: input.forceCreate });
+        // ADR 0041 — a reassignment writes its own snapshot; the CLI derives a
+        // platform when the catalog knows one, a direct caller may state it, and
+        // `agent` is the honest answer when nobody did.
+        const resolved = resolveAssignment({ repos: ctx.repos, now }, {
+          kind: "assignee",
+          name: input.assignee,
+          actorKind: input.assigneeKind ?? "agent",
+          forceCreate: input.forceCreate,
+        });
         Object.assign(patch, resolved.patch);
         dictionaryAudit.push(...resolved.audit);
       }
       if (input.reporter !== undefined) {
-        const resolved = resolveAssignment({ repos: ctx.repos, now }, { kind: "reporter", name: input.reporter, actorKind: "human", forceCreate: input.forceCreate });
+        const resolved = resolveAssignment({ repos: ctx.repos, now }, {
+          kind: "reporter",
+          name: input.reporter,
+          actorKind: input.reporterKind ?? "human",
+          forceCreate: input.forceCreate,
+        });
         Object.assign(patch, resolved.patch);
         dictionaryAudit.push(...resolved.audit);
       }

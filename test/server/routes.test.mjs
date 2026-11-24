@@ -348,6 +348,45 @@ describe("server/routes — tasks, the gate and deliver", () => {
   });
 });
 
+describe("server/routes — the assignee kind on assignment (TP-0441)", () => {
+  const createCard = async (title) =>
+    dataOf(
+      await call("POST", "/api/v1/tasks", {
+        project_id: "demo",
+        title,
+        assignee: "starter",
+        assignee_kind: "agent",
+        allow_dup: true,
+      }),
+    ).task;
+
+  it("PATCH /tasks/:ref writes the assignee_kind the caller states", async () => {
+    const card = await createCard("Kind on patch");
+    const patched = dataOf(
+      await call("PATCH", `/api/v1/tasks/${card.identifier}`, {
+        assignee: "patched-person",
+        assignee_kind: "claude",
+      }),
+    );
+    assert.equal(patched.task.assignee.display_name, "patched-person");
+    assert.equal(patched.task.assignee.kind, "claude");
+  });
+
+  it("POST /tasks/:ref/assign writes the stated kind and keeps the reporter default human", async () => {
+    const card = await createCard("Kind on assign");
+    const assigned = dataOf(
+      await call("POST", `/api/v1/tasks/${card.identifier}/assign`, {
+        assignee: "assign-person",
+        assignee_kind: "codex",
+        reporter: "Sam",
+      }),
+    );
+    assert.equal(assigned.task.assignee.kind, "codex");
+    assert.equal(assigned.task.reporter.display_name, "Sam");
+    assert.equal(assigned.task.reporter.kind, "human", "an unstated reporter kind keeps the human default");
+  });
+});
+
 describe("server/routes — the evolution kind (ADR 0027)", () => {
   const HUMAN_HEADERS = { "x-taskctl-actor": JSON.stringify({ kind: "human", id: "Terry" }) };
   const AGENT_HEADERS = { "x-taskctl-actor": JSON.stringify({ kind: "agent", id: "linus" }) };

@@ -206,8 +206,52 @@ describe("commands/tasks — create and update", () => {
 
       const activity = db.prepare("SELECT changes_json FROM task_activities WHERE event='task_created'").get();
       assert.deepEqual(JSON.parse(activity.changes_json).dictionaries, [
-        { dictionary: "assignee", id: entry.id, displayName: "Linus", action: "created" },
+        { dictionary: "assignee", id: entry.id, displayName: "Linus", action: "created", kind: "agent" },
       ]);
+    });
+  });
+
+  // TP-0441 — the dictionary audit carries the kind the reference was written
+  // under, so a reassignment's old snapshot stays readable in the older event
+  // (the activities table is append-only).
+  it("records the assigned kind in the dictionary audit, and keeps the old one on reassignment", async () => {
+    await board(({ db, commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Ship M1",
+        assignee: "Linus",
+        assigneeKind: "claude",
+        actor: AGENT,
+      });
+      assert.equal(task.assigneeKind, "claude");
+
+      const created = JSON.parse(
+        db.prepare("SELECT changes_json FROM task_activities WHERE event='task_created'").get().changes_json,
+      );
+      assert.equal(created.dictionaries[0].kind, "claude", "the created reference records the platform");
+
+      const updated = commands.updateTask({
+        id: task.id,
+        assignee: "Turing",
+        assigneeKind: "codex",
+        actor: AGENT,
+      });
+      assert.equal(updated.assigneeKind, "codex");
+      const reassigned = JSON.parse(
+        db
+          .prepare("SELECT changes_json FROM task_activities WHERE event='task_updated' ORDER BY id DESC")
+          .get().changes_json,
+      );
+      assert.equal(reassigned.dictionaries[0].kind, "codex", "the reassignment records its own kind");
+
+      // Both events survive: the append-only trail still says `claude` was the
+      // assignment's kind before the change.
+      const kinds = db
+        .prepare("SELECT changes_json FROM task_activities ORDER BY id")
+        .all()
+        .flatMap((row) => JSON.parse(row.changes_json).dictionaries ?? [])
+        .map((entry) => entry.kind);
+      assert.deepEqual(kinds, ["claude", "codex"]);
     });
   });
 
