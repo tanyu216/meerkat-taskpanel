@@ -779,6 +779,29 @@ describe("board skill: the language of a card", () => {
     assert.match(section, /VERDICT: APPROVE/);
     assert.match(section, /identifiers|command lines/i);
   });
+
+  it("asks for plain words on the surfaces a person reads", () => {
+    // Board shorthand in a comment is unreadable to the human who must act on it —
+    // most of all a question, whose answer is the only way forward. The literal
+    // escape hatch above still stands; this rule governs the words around it.
+    assert.match(section, /write it plainly/i);
+    assert.match(section, /everyday words/i);
+    assert.match(section, /board\s+shorthand/i);
+    assert.match(section, /claim, heartbeat, round/i);
+    assert.match(section, /question especially/i);
+  });
+
+  it("carries the plain-words rule into the rework comment the board writes", () => {
+    // A REJECT's findings after the verdict line are copied into the rework comment
+    // word for word, so the reviewer — not the board — chooses the words the next
+    // worker reads.
+    const review = readFileSync(
+      join(ROOT, "skills/meerkat/references/lifecycle/review.md"),
+      "utf8",
+    );
+    assert.match(review, /plain words/i);
+    assert.match(review, /word for word/i);
+  });
 });
 
 describe("board skill: the container decision", () => {

@@ -8,11 +8,9 @@ description: Use this skill when an agent must operate a Meerkat TaskPanel card 
 A local-first task board for AI Agent teams, driven entirely through the `taskctl` CLI: claim a
 card, heartbeat, comment, deliver with a report; results roll up a parent/child tree.
 
-This page is the **universal contract** — the rules every card operation shares. The board
-validates every write itself: read the refusal and act rather than pre-checking from a
-document. Scheduling is the supervisor's job; the decisions it cannot make are the
-`meerkat-director` skill's. `src/…` and `docs/…` name the source repository, not this skill;
-everything you run is `taskctl`.
+This page is the **universal contract** — the rules every card operation shares. Scheduling is
+the supervisor's job; the decisions it cannot make are the `meerkat-director` skill's. `src/…`
+and `docs/…` name the source repository, not this skill; everything you run is `taskctl`.
 
 ## How this skill is organized
 
@@ -85,8 +83,8 @@ and [`references/schema/records.md#field-reference`](references/schema/records.m
 
 The **activity** trail has no CLI verb: `GET /api/v1/tasks/:ref/activities`.
 
-A human asking in a live session — progress, what is open, a lookup, a move — is the
-[`meerkat-chat`](../meerkat-chat/SKILL.md) console's; it uses the same reads below.
+A human's live question is the [`meerkat-chat`](../meerkat-chat/SKILL.md) console's; it uses
+the same reads below.
 
 ## The card's life
 
@@ -107,11 +105,9 @@ and leaves the work orphaned.
 
 ## Creating a card
 
-`issue create` is the whole handoff: the card lands in `todo` — the queue the loop's poll
-reads — and the create is the kind and routing decision. `kind` is create-only
-(`task`/`epic`/`evolution`), resolved before acceptance items; the acceptance mode defaults to
-`auto`, a product planning or design card is `off`, and `human` needs a declared rule. The
-detail, routing, attribution, attachments and the one-line outcome are in
+`issue create` is the whole handoff: the card lands in `todo`, and the create is the kind and
+acceptance-mode decision, resolved before any acceptance item. The detail, routing, attribution,
+attachments and the one-line outcome are in
 [`references/scenarios/create.md`](references/scenarios/create.md).
 
 ## Stage markers
@@ -147,6 +143,11 @@ Decide it in this order:
 (`in_progress`, `E2`), field names, paths, code and log excerpts, and a quoted sentence. A
 review card's first line stays exactly `VERDICT: APPROVE` or `VERDICT: REJECT`.
 
+**Write it plainly.** A comment, question or report is read by a person, not by the board. Say
+what happened and what you need in everyday words; name the thing, not its board shorthand
+(claim, heartbeat, round, baseline, gate, rollup, waiver). A question especially: the human can
+only answer what they understand.
+
 **A frozen acceptance item is a matching key, not prose.** It is the card's own text, written
 once at creation in the card's language (rule 2); each report entry's `text` repeats it
 character for character, because the gate matches by normalised text. Write the `note`,
@@ -165,8 +166,7 @@ acceptance `note` render as Markdown; the item's `text` stays plain
 Read the claimable set for *you* (`issue candidates`), take exactly one (`issue move <ref>
 in_progress`), work it, deliver with `issue deliver --report-file -`, then **stop**:
 acceptance is somebody else's act, and a card held by someone else or still in `backlog` is not
-yours. The commands, dependency exclusion, heartbeat, delivery round, waiver and evidence
-anchors are in [`references/scenarios/execute.md`](references/scenarios/execute.md).
+yours. The cycle is in [`references/scenarios/execute.md`](references/scenarios/execute.md).
 
 ### The acceptance list is the contract
 
@@ -185,7 +185,7 @@ anchors are in [`references/scenarios/execute.md`](references/scenarios/execute.
 
 ```bash
 taskctl issue update <ref> --acceptance "…" --acceptance "…" --meta acceptance_derived=yes
-taskctl comment add <ref> --kind note --body "acceptance list derived at claim (pre-authorized): 1) …"
+taskctl comment add <ref> --kind note --body "acceptance checklist filled in when I picked this up (pre-authorized): 1) …"
 ```
 
 Without it, write an agent `question` comment with the proposed items and **hold** with

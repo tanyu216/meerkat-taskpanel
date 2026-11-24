@@ -148,6 +148,24 @@ note inline, so a multi-line note does not round-trip through `card.md`.
 separate questions table. The body is Markdown with real newlines; the export escapes them as
 `\n` to keep one record per line.
 
+| Kind | Write it when |
+|---|---|
+| `discuss` | the board UI's comment box sends it; never an agent stand-in for a human answer |
+| `decision` | recording a choice — the director's round record, or a human's decision |
+| `confirm` | recording a confirmation; a human's `confirm` closes an open `confirm_request` |
+| `confirm_request` | asking for a confirmation — a request, not a decision |
+| `change` | a correction, an audited override, or how a human decision is superseded |
+| `note` | the default: progress, an explanation, anything informative |
+| `defect` | reporting a defect; link the follow-up card with `--ref` and `meta.fixes` |
+| `question` | asking a human — the `awaiting` payload; never an answer |
+
+`decision`, `confirm` and `change` are the board's **decision kinds**: `listDecisions` and the
+reviewer's decision trail read only a **human-authored** one, so a human's words are recorded
+with `--as-human` ([`../scenarios/edit.md`](../scenarios/edit.md)); an agent's own choice is
+still a `decision` comment, but the board does not count it as a human decision. The kind is
+the record, never the resume: **any human comment** answers an `awaiting` card
+([`../lifecycle/transitions.md#1-the-vocabulary`](../lifecycle/transitions.md#1-the-vocabulary)).
+
 ```
 ## Sessions
 - seg:<name> · owner:<agent> · owner_kind:<platform> · id:<uuid> · goal:<one sentence> · phase:<p> · status:<s> · pid:<n> · <ts>

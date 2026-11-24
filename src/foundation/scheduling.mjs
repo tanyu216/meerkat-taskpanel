@@ -966,7 +966,7 @@ export function buildHandoff(input) {
     "  comment and hold. Changing an existing acceptance item is E2: the director decides it,",
     "  and the human decides it when the director is unsure.",
     `    taskctl issue update <card> --acceptance "..." --acceptance "..." --meta acceptance_derived=yes <flags>`,
-    `    taskctl comment add <card> --kind note --body "acceptance list derived at claim (pre-authorized): 1) ..." <flags>`,
+    `    taskctl comment add <card> --kind note --body "acceptance checklist filled in when I picked this up (pre-authorized): 1) ..." <flags>`,
     `  Comments: taskctl comment list <card> --limit 200 --json <flags>`,
     "  Too thin to yield checkable items, or blocked on a decision? Route it to the director:",
     "  add an agent question comment on the card, keep it in_progress, and hold.",
