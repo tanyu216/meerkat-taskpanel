@@ -69,6 +69,8 @@ list, a table or a code block — never one wall of plain text, never HTML. Keep
 and logs in fenced code. Minimal template:
 
 ```md
+## 目标
+- 这张卡要达成什么
 ## 背景
 - 为什么要做
 ## 范围

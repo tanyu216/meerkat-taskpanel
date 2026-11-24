@@ -30,6 +30,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SKILL = readFileSync(join(ROOT, "skills/meerkat/SKILL.md"), "utf8");
 const CLI = readFileSync(join(ROOT, "skills/meerkat/references/cli/files.md"), "utf8");
 
+/** The minimal description template, in the reading order the create page teaches. */
+const TEMPLATE = ["## 目标", "## 背景", "## 范围", "## 约束", "## 验收"];
+
 /**
  * The text of one `##` section, up to the next `##` heading outside a fence.
  * The fence is skipped so a template's own `## 背景` lines stay inside the section
@@ -235,8 +238,13 @@ describe("board skill: creating a card", () => {
     assert.match(body, /```md/, "the template is a fenced block, not page headings");
     assert.match(body, /never HTML|no HTML/i, "HTML is refused by the contract");
     assert.match(body, /plain text/i, "the plain-text wall is named");
-    for (const anchor of ["## 背景", "## 范围", "## 约束", "## 验收"]) {
-      assert.ok(body.includes(anchor), `the template carries ${anchor}`);
+    // The template's order is the reading order of a decision: what, why, where
+    // it stops, what bounds it, how it is proven.
+    let cursor = -1;
+    for (const anchor of TEMPLATE) {
+      const at = body.indexOf(anchor, cursor + 1);
+      assert.ok(at > cursor, `the template carries ${anchor} in order`);
+      cursor = at;
     }
   });
 
@@ -249,8 +257,11 @@ describe("board skill: creating a card", () => {
     assert.match(doc, /## The description is Markdown/, "the project document records the choice");
     assert.match(doc, /any string is still (?:a )?(?:legal|valid) description/i);
     assert.match(doc, /author contract/i, "the rule binds the author, not the tool");
-    for (const anchor of ["## 背景", "## 范围", "## 约束", "## 验收"]) {
-      assert.ok(doc.includes(anchor), `the project template carries ${anchor}`);
+    let cursor = -1;
+    for (const anchor of TEMPLATE) {
+      const at = doc.indexOf(anchor, cursor + 1);
+      assert.ok(at > cursor, `the project template carries ${anchor} in order`);
+      cursor = at;
     }
   });
 

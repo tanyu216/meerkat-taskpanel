@@ -33,6 +33,8 @@ minimal template lives in the skill's `references/scenarios/create.md` § "Write
 as Markdown":
 
 ```md
+## 目标
+- 这张卡要达成什么
 ## 背景
 - 为什么要做
 ## 范围
