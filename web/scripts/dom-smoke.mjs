@@ -30,7 +30,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { BROWSER_LAYER_RULES, IMPLEMENTED_CONTRACT_ITEMS } from "../../test/web/blocks.contract.mjs";
+import { BROWSER_LAYER_RULES, DOMAINS, IMPLEMENTED_CONTRACT_ITEMS } from "../../test/web/blocks.contract.mjs";
 import { applyPxVerdicts } from "./px-assert.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -131,12 +131,22 @@ function fixture(projectId, status, overrides = {}) {
   };
 }
 
-/** The agents/humans a card can be assigned to, with their platform dictionary. */
+/**
+ * The agents/humans a card can be assigned to, with their platform dictionary.
+ *
+ * TP-0440 — the assignee's `kind` is the **card's own assignment snapshot**, so
+ * the fixture carries both shapes the live board has: a platform kind (the
+ * badge states that platform, with `data-agent-platform`) and the generic
+ * `agent` snapshot (`AGENT.unrecorded` — the 96% case; the badge states the
+ * generic marker and carries no platform attribute). The actor roster below
+ * records `agent` for the same handle, so the retired name fallback found
+ * nothing here: the badge used to render empty, which is the reported defect.
+ */
 const AGENT = {
-  claude: { id: "a1", display_name: "linus", kind: "agent" },
-  codex: { id: "a2", display_name: "jobs", kind: "agent" },
-  openclaw: { id: "a3", display_name: "elon", kind: "agent" },
-  pi: { id: "a4", display_name: "assistant", kind: "agent" },
+  claude: { id: "a1", display_name: "linus", kind: "claude" },
+  codex: { id: "a2", display_name: "jobs", kind: "codex" },
+  openclaw: { id: "a3", display_name: "elon", kind: "openclaw" },
+  unrecorded: { id: "a4", display_name: "assistant", kind: "agent" },
   human: { id: "h1", display_name: "Terry", kind: "human" },
 };
 
@@ -172,8 +182,9 @@ function minimalPdf() {
  * The board is a kanban over seven statuses, so the sample must put a card in
  * **every** column — otherwise a column's visual (its dot, count, stripe) has no
  * render to compare. Beyond that it deliberately covers the contract's
- * dimensions: a human card beside the agent cards (B07 identity), all four agent
- * platforms (B03 presence / B07 badge), five labels and five priorities. Counts
+ * dimensions: a human card beside the agent cards (B07 identity), platform and
+ * generic-`agent` assignment snapshots (B07 badge, TP-0440), five labels and five
+ * priorities. Counts
  * here are fixture data, never asserted — the browser-layer rules assert
  * structure, not how many rows this function returns.
  */
@@ -228,7 +239,7 @@ export function fixtureApi() {
       title: "Draft the onboarding copy",
       priority: "low",
       labels: ["design"],
-      assignee: AGENT.pi,
+      assignee: AGENT.openclaw,
       // The two criteria its delivery reports answer, spelled exactly as the
       // report spells them so the Acceptance tab pairs by normalised text.
       acceptance: ["Criterion one", "Criterion two"],
@@ -364,7 +375,7 @@ export function fixtureApi() {
       acceptance_ready: true,
       acceptance: ["Audit the token store end to end", "Report the findings"],
     }),
-    fixture("p1", "in_review", { identifier: "TD-8", title: "Redesign the sidebar rail", priority: "low", labels: ["design", "ui"], assignee: AGENT.pi, acceptance_mode: "human", acceptance_ready: true }),
+    fixture("p1", "in_review", { identifier: "TD-8", title: "Redesign the sidebar rail", priority: "low", labels: ["design", "ui"], assignee: AGENT.unrecorded, acceptance_mode: "human", acceptance_ready: true }),
     // TP-0242 — a `human` card in review the board has NOT cleared (this round's
     // review is still open). The drawer must withhold both acceptance acts and
     // say why; the acceptance leg flips the field and re-reads to show them
@@ -397,7 +408,7 @@ export function fixtureApi() {
     // (10-03) → done TD-10 (09-28).
     fixture("p1", "done", { identifier: "TD-10", title: "Ship the CLI", priority: "low", labels: [], assignee: AGENT.human, status_changed_at: "2026-09-28T00:00:00Z" }),
     fixture("p1", "canceled", { identifier: "TD-11", title: "Drop the legacy importer", priority: "none", labels: ["perf"], assignee: AGENT.openclaw, status_changed_at: "2026-10-05T00:00:00Z" }),
-    fixture("p1", "done", { identifier: "TD-12", title: "Lock down the webhooks", priority: "medium", labels: ["security", "design"], assignee: AGENT.pi, status_changed_at: "2026-10-03T00:00:00Z" }),
+    fixture("p1", "done", { identifier: "TD-12", title: "Lock down the webhooks", priority: "medium", labels: ["security", "design"], assignee: AGENT.unrecorded, status_changed_at: "2026-10-03T00:00:00Z" }),
     // TP-0075 ② — one epic, two direct children and one grandchild. The drawer
     // opens TD-14 to prove the Children group is the **recursive** descendant
     // list (TD-17 is two levels down), and every descendant row carries the
@@ -405,7 +416,7 @@ export function fixtureApi() {
     fixture("p1", "todo", { identifier: "TD-14", title: "Epic: drawer overhaul", kind: "epic", priority: "high", labels: ["design"], assignee: AGENT.claude }),
     fixture("p1", "todo", { identifier: "TD-15", title: "Child: kind badge", priority: "medium", labels: [], assignee: AGENT.claude, parent_id: "td_TD_14" }),
     fixture("p1", "in_progress", { identifier: "TD-16", title: "Child: relations rows", priority: "medium", labels: ["ui"], assignee: AGENT.codex, parent_id: "td_TD_14" }),
-    fixture("p1", "backlog", { identifier: "TD-17", title: "Grandchild: descendant walk", priority: "low", labels: [], assignee: AGENT.pi, parent_id: "td_TD_15" }),
+    fixture("p1", "backlog", { identifier: "TD-17", title: "Grandchild: descendant walk", priority: "low", labels: [], assignee: AGENT.unrecorded, parent_id: "td_TD_15" }),
     // TP-0094 — p3's 250 cards: 220 backlog + 5 in each of the other six
     // columns. The priorities and labels cycle so the server-side filters have a
     // narrowing to find; the last card is the search needle, beyond the first
@@ -1802,6 +1813,72 @@ export async function run() {
       ...(boardWorkingSet.bannerKind === "terminal"
         ? []
         : [`the banner's data-truncated-kind is ${boardWorkingSet.bannerKind}, expected terminal`]),
+    );
+
+    /* TP-0440 — the card's platform badge reads the card's **own** assignee
+     * snapshot (`assignee.kind`) and nothing else. On an agent card it states
+     * the platform the snapshot names — and then carries that platform in
+     * `data-agent-platform`, a closed design domain — or, when the assignment
+     * recorded the generic `agent`, the generic marker with **no** platform
+     * attribute. The text is never empty on an agent card, which is the live
+     * board's defect this card fixes.
+     *
+     * The fixture carries both shapes (see `AGENT`). Its generic handle is
+     * `assistant`, which the roster records as `agent` too, so the retired
+     * `platformOf(name)` fallback resolved nothing: the old badge rendered an
+     * empty pill, and the non-empty assertion below is the reproduction.
+     */
+    const cardBadgeFailures = [];
+    const cardBadgeCheck = (ok, detail) => { if (!ok) cardBadgeFailures.push(detail); };
+    const cardBadges = await page.evaluate(() =>
+      [...document.querySelectorAll("[data-card]")].map((card) => {
+        const badge = card.querySelector("[data-card-agent-badge]");
+        return {
+          identifier: card.getAttribute("data-identifier"),
+          assigneeKind: card.getAttribute("data-assignee-kind"),
+          assignee: card.getAttribute("data-assignee"),
+          present: badge !== null,
+          hidden: badge?.hidden ?? null,
+          text: badge?.textContent?.trim() ?? null,
+          platform: badge?.getAttribute("data-agent-platform") ?? null,
+        };
+      }),
+    );
+    const agentBadges = cardBadges.filter((card) => card.assigneeKind === "agent");
+    const platformBadges = agentBadges.filter((card) => card.platform !== null);
+    const genericBadges = agentBadges.filter((card) => card.platform === null);
+    cardBadgeCheck(
+      platformBadges.length > 0 && genericBadges.length > 0,
+      `the board shows ${platformBadges.length} platform badge(s) and ${genericBadges.length} generic one(s), expected both`,
+    );
+    for (const card of agentBadges) {
+      cardBadgeCheck(card.present, `${card.identifier} has no [data-card-agent-badge]`);
+      cardBadgeCheck(card.hidden === false, `${card.identifier}'s agent badge is hidden`);
+      cardBadgeCheck(
+        typeof card.text === "string" && card.text.length > 0,
+        `${card.identifier}'s agent badge text is empty`,
+      );
+    }
+    for (const card of platformBadges) {
+      cardBadgeCheck(
+        DOMAINS.PLATFORM.includes(card.platform),
+        `${card.identifier}'s data-agent-platform ${JSON.stringify(card.platform)} is outside the design domain`,
+      );
+      cardBadgeCheck(
+        card.text === card.platform,
+        `${card.identifier}'s badge reads ${JSON.stringify(card.text)}, expected its platform ${JSON.stringify(card.platform)}`,
+      );
+    }
+    for (const card of genericBadges) {
+      cardBadgeCheck(
+        card.text === "agent",
+        `${card.identifier}'s generic badge reads ${JSON.stringify(card.text)}, expected "agent"`,
+      );
+    }
+    const humanBadge = cardBadges.find((card) => card.identifier === "PROJ-0007");
+    cardBadgeCheck(
+      humanBadge !== undefined && humanBadge.hidden === true && humanBadge.text === "" && humanBadge.platform === null,
+      `the human card's badge is ${JSON.stringify(humanBadge)}, expected hidden, empty and platformless`,
     );
 
     /* TP-0260 — the live-session badge (`live_session`, a derived wire field).
@@ -5775,6 +5852,63 @@ export async function run() {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
 
+    /* TP-0443 — the drawer's Assignee platform badge reads the card's **own**
+     * assignment snapshot (`assignee.kind`), exactly as the board's card badge
+     * does (TP-0440's `cardBadgeOf`), and never the assignee's name or the
+     * roster. The fixture's generic card (TD-8, `kind = "agent"`) is the live
+     * board's 96% case: the roster records the same handle as the category, so
+     * the retired `platformOf(name)` fallback resolved nothing and the badge
+     * rendered an empty pill. It now states the generic marker `agent` with no
+     * `data-agent-platform`; a platform snapshot (TD-15, `claude`) states its
+     * platform inside the design's closed domain; a person's badge is not
+     * rendered at all. */
+    const drawerBadgeFailures = [];
+    const drawerBadgeCheck = (ok, detail) => { if (!ok) drawerBadgeFailures.push(detail); };
+    const readDrawerAssigneeBadge = async (identifier) => {
+      await page.click(`[data-card][data-identifier="${identifier}"] [data-card-title]`);
+      await page.waitForTimeout(400);
+      const reading = await page.evaluate(() => {
+        const badge = document.querySelector("[data-detail-drawer] [data-detail-assignee-platform]");
+        return {
+          present: badge !== null,
+          text: badge?.textContent?.trim() ?? null,
+          platform: badge?.getAttribute("data-agent-platform") ?? null,
+        };
+      });
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(250);
+      return reading;
+    };
+    const platformSnapshot = await readDrawerAssigneeBadge("TD-15");
+    drawerBadgeCheck(platformSnapshot.present, "the platform-snapshot card (TD-15) renders no [data-detail-assignee-platform]");
+    drawerBadgeCheck(
+      platformSnapshot.text === "claude" && platformSnapshot.platform === "claude",
+      `TD-15's drawer badge reads ${JSON.stringify(platformSnapshot)}, expected "claude" with data-agent-platform="claude"`,
+    );
+    drawerBadgeCheck(
+      platformSnapshot.platform !== null && DOMAINS.PLATFORM.includes(platformSnapshot.platform),
+      `TD-15's data-agent-platform ${JSON.stringify(platformSnapshot.platform)} is outside the design domain`,
+    );
+    const genericSnapshot = await readDrawerAssigneeBadge("TD-8");
+    drawerBadgeCheck(genericSnapshot.present, "the generic-agent card (TD-8) renders no [data-detail-assignee-platform]");
+    drawerBadgeCheck(
+      typeof genericSnapshot.text === "string" && genericSnapshot.text.length > 0,
+      "TD-8's drawer badge text is empty; the generic `agent` snapshot must state the marker",
+    );
+    drawerBadgeCheck(
+      genericSnapshot.text === "agent",
+      `TD-8's drawer badge reads ${JSON.stringify(genericSnapshot.text)}, expected the generic marker "agent"`,
+    );
+    drawerBadgeCheck(
+      genericSnapshot.platform === null,
+      `TD-8's generic badge carries data-agent-platform ${JSON.stringify(genericSnapshot.platform)}; the closed domain has no generic value`,
+    );
+    const humanSnapshot = await readDrawerAssigneeBadge("PROJ-0007");
+    drawerBadgeCheck(
+      humanSnapshot.present === false,
+      `the human card's drawer badge reads ${JSON.stringify(humanSnapshot)}, expected no [data-detail-assignee-platform]`,
+    );
+
     // --- R12 · the filters bar's one line, and the board's equal-height chain ---
     //
     // `design/fidelity-r12-supplement.md` §5.4 hands this leg the assertions the
@@ -9622,6 +9756,8 @@ export async function run() {
         afterAnchor: r16AfterAnchor,
       },
       workingSet: { failures: boardSetFailures, ...boardWorkingSet },
+      cardBadge: { failures: cardBadgeFailures, cards: cardBadges },
+      drawerAssigneeBadge: { failures: drawerBadgeFailures, platform: platformSnapshot, generic: genericSnapshot, human: humanSnapshot },
       listPaging: { failures: listPagingFailures },
       geometry,
       notMeasured,
@@ -9842,6 +9978,26 @@ if (isEntryPoint) run().then(
             `and the banner stays down (${report.workingSet.bannerKind}) on a board smaller than one page`,
         );
       }
+      if (report.cardBadge.failures.length > 0) {
+        console.log(`TP-0440 (card platform badge) — ${report.cardBadge.failures.length} failed:`);
+        for (const failure of report.cardBadge.failures) console.log(`  ✗ ${failure}`);
+      } else {
+        const platforms = report.cardBadge.cards.filter((card) => card.platform !== null).map((card) => card.platform);
+        console.log(
+          `TP-0440 (card platform badge) — every agent card states a badge: platforms [${[...new Set(platforms)].join(", ")}] ` +
+            `with data-agent-platform in the design domain, and the generic \`agent\` snapshot with none; no agent badge is empty`,
+        );
+      }
+      if (report.drawerAssigneeBadge.failures.length > 0) {
+        console.log(`TP-0443 (drawer assignee platform badge) — ${report.drawerAssigneeBadge.failures.length} failed:`);
+        for (const failure of report.drawerAssigneeBadge.failures) console.log(`  ✗ ${failure}`);
+      } else {
+        console.log(
+          "TP-0443 (drawer assignee platform badge) — the drawer badge reads the card's own snapshot: " +
+            `TD-15 states "${report.drawerAssigneeBadge.platform.text}" with its platform attribute, ` +
+            `TD-8 states "${report.drawerAssigneeBadge.generic.text}" with none, and the human card renders no badge`,
+        );
+      }
       if (report.listPaging.failures.length > 0) {
         console.log(`TP-0094 (list pagination) — ${report.listPaging.failures.length} failed:`);
         for (const failure of report.listPaging.failures) console.log(`  ✗ ${failure}`);
@@ -9925,6 +10081,8 @@ if (isEntryPoint) run().then(
       report.liveSession.failures.length === 0 &&
       report.stall.failures.length === 0 &&
       report.workingSet.failures.length === 0 &&
+      report.cardBadge.failures.length === 0 &&
+      report.drawerAssigneeBadge.failures.length === 0 &&
       report.listPaging.failures.length === 0 &&
       interactionOk;
     process.exit(ok ? 0 : 1);
