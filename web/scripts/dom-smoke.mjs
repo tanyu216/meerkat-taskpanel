@@ -5852,6 +5852,63 @@ export async function run() {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
 
+    /* TP-0443 — the drawer's Assignee platform badge reads the card's **own**
+     * assignment snapshot (`assignee.kind`), exactly as the board's card badge
+     * does (TP-0440's `cardBadgeOf`), and never the assignee's name or the
+     * roster. The fixture's generic card (TD-8, `kind = "agent"`) is the live
+     * board's 96% case: the roster records the same handle as the category, so
+     * the retired `platformOf(name)` fallback resolved nothing and the badge
+     * rendered an empty pill. It now states the generic marker `agent` with no
+     * `data-agent-platform`; a platform snapshot (TD-15, `claude`) states its
+     * platform inside the design's closed domain; a person's badge is not
+     * rendered at all. */
+    const drawerBadgeFailures = [];
+    const drawerBadgeCheck = (ok, detail) => { if (!ok) drawerBadgeFailures.push(detail); };
+    const readDrawerAssigneeBadge = async (identifier) => {
+      await page.click(`[data-card][data-identifier="${identifier}"] [data-card-title]`);
+      await page.waitForTimeout(400);
+      const reading = await page.evaluate(() => {
+        const badge = document.querySelector("[data-detail-drawer] [data-detail-assignee-platform]");
+        return {
+          present: badge !== null,
+          text: badge?.textContent?.trim() ?? null,
+          platform: badge?.getAttribute("data-agent-platform") ?? null,
+        };
+      });
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(250);
+      return reading;
+    };
+    const platformSnapshot = await readDrawerAssigneeBadge("TD-15");
+    drawerBadgeCheck(platformSnapshot.present, "the platform-snapshot card (TD-15) renders no [data-detail-assignee-platform]");
+    drawerBadgeCheck(
+      platformSnapshot.text === "claude" && platformSnapshot.platform === "claude",
+      `TD-15's drawer badge reads ${JSON.stringify(platformSnapshot)}, expected "claude" with data-agent-platform="claude"`,
+    );
+    drawerBadgeCheck(
+      platformSnapshot.platform !== null && DOMAINS.PLATFORM.includes(platformSnapshot.platform),
+      `TD-15's data-agent-platform ${JSON.stringify(platformSnapshot.platform)} is outside the design domain`,
+    );
+    const genericSnapshot = await readDrawerAssigneeBadge("TD-8");
+    drawerBadgeCheck(genericSnapshot.present, "the generic-agent card (TD-8) renders no [data-detail-assignee-platform]");
+    drawerBadgeCheck(
+      typeof genericSnapshot.text === "string" && genericSnapshot.text.length > 0,
+      "TD-8's drawer badge text is empty; the generic `agent` snapshot must state the marker",
+    );
+    drawerBadgeCheck(
+      genericSnapshot.text === "agent",
+      `TD-8's drawer badge reads ${JSON.stringify(genericSnapshot.text)}, expected the generic marker "agent"`,
+    );
+    drawerBadgeCheck(
+      genericSnapshot.platform === null,
+      `TD-8's generic badge carries data-agent-platform ${JSON.stringify(genericSnapshot.platform)}; the closed domain has no generic value`,
+    );
+    const humanSnapshot = await readDrawerAssigneeBadge("PROJ-0007");
+    drawerBadgeCheck(
+      humanSnapshot.present === false,
+      `the human card's drawer badge reads ${JSON.stringify(humanSnapshot)}, expected no [data-detail-assignee-platform]`,
+    );
+
     // --- R12 · the filters bar's one line, and the board's equal-height chain ---
     //
     // `design/fidelity-r12-supplement.md` §5.4 hands this leg the assertions the
@@ -9700,6 +9757,7 @@ export async function run() {
       },
       workingSet: { failures: boardSetFailures, ...boardWorkingSet },
       cardBadge: { failures: cardBadgeFailures, cards: cardBadges },
+      drawerAssigneeBadge: { failures: drawerBadgeFailures, platform: platformSnapshot, generic: genericSnapshot, human: humanSnapshot },
       listPaging: { failures: listPagingFailures },
       geometry,
       notMeasured,
@@ -9930,6 +9988,16 @@ if (isEntryPoint) run().then(
             `with data-agent-platform in the design domain, and the generic \`agent\` snapshot with none; no agent badge is empty`,
         );
       }
+      if (report.drawerAssigneeBadge.failures.length > 0) {
+        console.log(`TP-0443 (drawer assignee platform badge) — ${report.drawerAssigneeBadge.failures.length} failed:`);
+        for (const failure of report.drawerAssigneeBadge.failures) console.log(`  ✗ ${failure}`);
+      } else {
+        console.log(
+          "TP-0443 (drawer assignee platform badge) — the drawer badge reads the card's own snapshot: " +
+            `TD-15 states "${report.drawerAssigneeBadge.platform.text}" with its platform attribute, ` +
+            `TD-8 states "${report.drawerAssigneeBadge.generic.text}" with none, and the human card renders no badge`,
+        );
+      }
       if (report.listPaging.failures.length > 0) {
         console.log(`TP-0094 (list pagination) — ${report.listPaging.failures.length} failed:`);
         for (const failure of report.listPaging.failures) console.log(`  ✗ ${failure}`);
@@ -10014,6 +10082,7 @@ if (isEntryPoint) run().then(
       report.stall.failures.length === 0 &&
       report.workingSet.failures.length === 0 &&
       report.cardBadge.failures.length === 0 &&
+      report.drawerAssigneeBadge.failures.length === 0 &&
       report.listPaging.failures.length === 0 &&
       interactionOk;
     process.exit(ok ? 0 : 1);
