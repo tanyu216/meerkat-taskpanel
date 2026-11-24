@@ -38,6 +38,14 @@ derived boolean (the board's own `in_review → done` judgement for a person), n
 column. The projection takes the value from its caller, so the snapshot freezes the field and
 its type like every other projection output.
 
+The stall watchdog (TP-0392) adds `task.stall` to the `task` wire shape — a derived object
+`{reason, since, next_action, paths}` or `null`, projected from the loop's `meta.stall` marker.
+The loop is the only writer (`issue meta` carries the record as a compact JSON string); the
+projection parses it defensively, so an absent, empty (the recovery clear) or malformed marker
+reads as `null` and never fails a card read. `reason` is the closed vocabulary in
+`foundation/stall-watch.mjs`; `null` means the card is making progress. Additive: it moved the
+`wire` section only, so the snapshot's `schema_version` is unchanged.
+
 The list read (TP-0094) adds three server-side filters to `GET /api/v1/tasks` — `priority`
 (the domain's four values), `q` (free text over identifier / title / labels) and
 `assignee_kind` (`human|agent`, the board's two-valued category) — and its response carries

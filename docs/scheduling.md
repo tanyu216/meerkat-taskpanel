@@ -495,6 +495,38 @@ snapshot the pass already holds; the pass emits no duplicate and never moves a c
 `--patrol-llm=yes`. The threshold table, the tier ladder and the working-hours basis live in
 [`sla.md`](sla.md); the code is `orchestrator/passes.mjs` and `foundation/scheduling.mjs`.
 
+## The stall watchdog: the symptom layer
+
+A cause-specific fix removes a known cause; it cannot prove absence. The patrol therefore judges
+every non-terminal card on the board and answers one question: *is this card actually making
+progress?* The decision is one pure module, `foundation/stall-watch.mjs`; the patrol pass is the
+only writer, and the console, the doctor and the drawer read the same record.
+
+**Reasons.** `landing_hold` (an active landing hold — the dirty checkout above), `review_unapplied`
+(a review verdict delivered but not applied after **15 minutes**), `awaiting_question`,
+`blocked_external` / `blocked_decision`, and `unknown_stall` — a card in any judged status
+(`todo`, `in_progress`, `in_review`, `blocked`, `awaiting`) with **no progress for 60 minutes**
+and no live work. `backlog` is a parking lane and is never judged.
+
+**What is not a stall.** A `live_session` card, a queue row in `pending` or `processing`, or any
+progress event inside the bound (the newest of `status_changed_at`, `updated_at`, `heartbeat_at`,
+`claimed_at`, `created_at`). A long-running turn is the normal shape of work here; the wording is
+"no progress for X", never "broken". The bounds are conservative on purpose — a late alarm beats a
+noisy one.
+
+**The write.** The first tick that sees a stall writes one `note` on the card (status, age,
+evidence, next action) and mirrors the record to `meta.stall`, which the wire projects as
+`task.stall`; the drawer renders its reason, paths and next step. A loop-state ledger
+(`stall-notified.json`) records the last `(card, round, reason)`, so a retry stays silent and a new
+round or a new reason speaks again. A recovered card has its marker cleared and its entry removed;
+the clear is retried on the next tick if a board write fails. No notice moves a card — the watchdog
+reports, the ordinary paths act.
+
+**Discovery.** The comment is the audit; `task.stall` drives the drawer badge, `taskctl console`
+lists the card in the human's queue, and `taskctl doctor` reports it under `attention` (and as a
+`stalls` section). An unknown cause needs no named reason to surface: no progress and no live work
+is enough.
+
 ## The workflow channel: review, acceptance and containers
 
 The **board owns the decisions** (reconcile notices, review outcomes, review dispatch); the
