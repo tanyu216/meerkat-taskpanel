@@ -213,8 +213,8 @@ describe("board skill: the scenario layout", () => {
   });
 
   it("holds the token budget", () => {
-    assert.ok(size(SKILL_MD) <= 16_500, `SKILL.md is ${size(SKILL_MD)} B (≤ 16.5 KB)`);
-    assert.ok(tokens(size(SKILL_MD)) <= 4_200, "SKILL.md stays under 4,200 tokens");
+    assert.ok(size(SKILL_MD) <= 8_500, `SKILL.md is ${size(SKILL_MD)} B (≤ 8.5 KB)`);
+    assert.ok(tokens(size(SKILL_MD)) <= 2_150, "SKILL.md stays under 2,150 tokens");
     assert.ok(tokens(size(CLI_MD)) <= 7_000, "cli.md stays under 7,000 tokens");
 
     for (const name of NAMES) {
@@ -228,7 +228,10 @@ describe("board skill: the scenario layout", () => {
         tokens(size(SKILL_MD)) +
         tokens(size(page)) +
         [...targets].reduce((sum, file) => sum + tokens(size(file)), 0);
-      const bound = name === "review" ? 9_500 : 8_000;
+      // The claim → deliver path is the common path every workflow crosses, so it
+      // carries the 6,000-token budget. `review` pays for its protocol page; the
+      // other scenarios keep the per-scenario ceiling.
+      const bound = name === "execute" ? 6_000 : 8_000;
       assert.ok(cost <= bound, `${name} loads ${cost} tokens (≤ ${bound})`);
     }
 
