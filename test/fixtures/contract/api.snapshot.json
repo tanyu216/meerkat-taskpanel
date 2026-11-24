@@ -2081,6 +2081,7 @@
         "role": "string",
         "sort_order": "number",
         "source_path": "string",
+        "stall": "object",
         "status": "string",
         "status_changed_at": "string",
         "thread_id": "string",

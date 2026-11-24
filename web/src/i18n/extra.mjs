@@ -269,6 +269,23 @@ export const EXTRA = {
     "drawer.reopenTooShort": "Say why — at least 8 characters.",
     "drawer.reopenConfirm": "Reopen card",
     "drawer.reopenCancel": "Cancel",
+    // TP-0392 — the stall watchdog. The reason labels are a closed vocabulary
+    // from `foundation/stall-watch.mjs`; the notice's next step is the loop's
+    // own sentence and is rendered verbatim.
+    "drawer.stall.badge": "Stalled",
+    "drawer.stall.paths": "Paths",
+    "drawer.stall.reason.landing_hold": "Landing paused",
+    "drawer.stall.reason.review_unapplied": "Review verdict not applied",
+    "drawer.stall.reason.awaiting_question": "Waiting on an answer",
+    "drawer.stall.reason.blocked_clarify": "Waiting on your clarification",
+    "drawer.stall.reason.blocked_decision": "Blocked on a decision",
+    "drawer.stall.reason.blocked_dependency": "Waiting on a dependency",
+    "drawer.stall.reason.blocked_out_of_bounds": "Outside the loop's bounds",
+    "drawer.stall.reason.blocked_defect": "Waiting on a defect fix",
+    "drawer.stall.reason.blocked_external": "Blocked externally",
+    "drawer.stall.reason.blocked_resource": "Waiting on a resource",
+    "drawer.stall.reason.blocked_unknown": "Blocked (unclassified)",
+    "drawer.stall.reason.unknown_stall": "No progress",
     // M1 · first-class `awaiting` and the 「等你回复」view (design §5). The
     // count key uses `%s` because the runtime fills positionally — `{n}` would
     // print itself (design §10-C2).
@@ -460,6 +477,22 @@ export const EXTRA = {
     "drawer.reopenTooShort": "请说明原因 —— 至少 8 个字符。",
     "drawer.reopenConfirm": "重开卡片",
     "drawer.reopenCancel": "取消",
+    // TP-0392 —— 卡住看门狗。原因是一组固定的词（见
+    // `foundation/stall-watch.mjs`）；下一步是调度器自己的句子，原样显示。
+    "drawer.stall.badge": "已卡住",
+    "drawer.stall.paths": "路径",
+    "drawer.stall.reason.landing_hold": "落地暂停",
+    "drawer.stall.reason.review_unapplied": "评审结论未应用",
+    "drawer.stall.reason.awaiting_question": "等待答复",
+    "drawer.stall.reason.blocked_clarify": "等待你的澄清",
+    "drawer.stall.reason.blocked_decision": "等待决策",
+    "drawer.stall.reason.blocked_dependency": "等待依赖",
+    "drawer.stall.reason.blocked_out_of_bounds": "超出调度范围",
+    "drawer.stall.reason.blocked_defect": "等待缺陷修复",
+    "drawer.stall.reason.blocked_external": "外部阻塞",
+    "drawer.stall.reason.blocked_resource": "等待资源",
+    "drawer.stall.reason.blocked_unknown": "阻塞(未分类)",
+    "drawer.stall.reason.unknown_stall": "无进展",
     "status.awaiting": "等你回复",
     "waiting.aria.badge": "等待你的回复",
     "waiting.reason.E1": "业务策略",

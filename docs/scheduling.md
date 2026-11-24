@@ -495,6 +495,49 @@ snapshot the pass already holds; the pass emits no duplicate and never moves a c
 `--patrol-llm=yes`. The threshold table, the tier ladder and the working-hours basis live in
 [`sla.md`](sla.md); the code is `orchestrator/passes.mjs` and `foundation/scheduling.mjs`.
 
+## The stall watchdog: the symptom layer
+
+A cause-specific fix removes a known cause; it cannot prove absence. The patrol therefore judges
+every non-terminal card on the board and answers one question: *is this card actually making
+progress?* The decision is one pure module, `foundation/stall-watch.mjs`; the patrol pass is the
+only writer, and the console, the doctor and the drawer read the same record.
+
+**Reasons.** `landing_hold` (an active landing hold — the dirty checkout above), `review_unapplied`
+(a review verdict delivered but not applied after **15 minutes**), `awaiting_question`, one
+`blocked_<literal>` for each of the board's eight `blocked_reason` classes (`blocked_decision`,
+`blocked_clarify`, `blocked_dependency`, `blocked_external`, …; an unstated or unknown class is
+`blocked_unknown`, never "external"), and `unknown_stall` — a card in any judged status (`todo`,
+`in_progress`, `in_review`, `blocked`, `awaiting`) with **no progress for 60 minutes** and no live
+work. `backlog` is a parking lane and is never judged.
+
+**What is not a stall.** A `live_session` card, a queue row in `pending` or `processing`, or any
+progress event inside the bound (the newest of `status_changed_at`, `heartbeat_at`, `claimed_at`,
+`created_at`). `updated_at` is deliberately excluded: the watchdog's own `meta.stall` write bumps
+it, and counting it would let a notice reset its own clock. Two legitimate waits are exempt by
+construction: a `human` delivery the board has cleared (`acceptance_mode=human` and
+`acceptance_ready`) is the person's acceptance — the console already lists it — and an original
+whose **review card** has a live session or a queued handoff is being worked on. A long-running
+turn is the normal shape of work here; the wording is "no progress for X", never "broken". The
+bounds are conservative on purpose — a late alarm beats a noisy one.
+
+**A page is not the board.** The patrol reads `--active` up to `--board-limit` (500). When that
+read is truncated, an absent record is silence, not recovery: the watchdog still writes notices
+for the cards it sees, but it clears no marker and drops no ledger entry until a complete read
+confirms the card moved.
+
+**The write.** The first tick that sees a stall writes one `note` on the card (status, age,
+evidence, next action) and mirrors the record to `meta.stall`, which the wire projects as
+`task.stall`; the drawer renders its reason, paths and next step. A loop-state ledger
+(`stall-notified.json`) records the last `(card, round, reason)`, so a retry stays silent and a new
+round or a new reason speaks again. A recovered card has its marker cleared and its entry removed;
+the clear is retried on the next tick if a board write fails. No notice moves a card — the watchdog
+reports, the ordinary paths act.
+
+**Discovery.** The comment is the audit; `task.stall` drives the drawer badge, `taskctl console`
+lists the card in the human's queue, and `taskctl doctor` reports it under `attention` (and as a
+`stalls` section). An unknown cause needs no named reason to surface: no progress and no live work
+is enough.
+
 ## The workflow channel: review, acceptance and containers
 
 The **board owns the decisions** (reconcile notices, review outcomes, review dispatch); the

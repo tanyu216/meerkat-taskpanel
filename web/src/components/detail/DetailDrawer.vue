@@ -173,6 +173,25 @@ const activities = computed(() => detail.value?.activities ?? []);
 const labelNames = computed(() => task.value?.labels ?? []);
 
 /**
+ * TP-0392 — the stall watchdog's active record. The wire projects the loop's
+ * `meta.stall` marker to `task.stall`; `null` means the card is making
+ * progress, so the badge and the notice disappear with the same data. The
+ * reason is a closed vocabulary (`foundation/stall-watch.mjs`): a known reason
+ * reads its translated label, and an unknown one falls back to its raw name
+ * rather than showing an i18n key.
+ */
+const stall = computed(() => task.value?.stall ?? null);
+const stallReasonText = computed(() => {
+  const reason = stall.value?.reason ?? "";
+  if (reason === "") return "";
+  const key = `drawer.stall.reason.${reason}`;
+  const text = t(key);
+  return text === key ? reason : text;
+});
+const stallPaths = computed(() => (Array.isArray(stall.value?.paths) ? stall.value.paths : []));
+const stallNextText = computed(() => stall.value?.next_action ?? "");
+
+/**
  * The attachment rows come from the **`attachments` table** — the listing
  * `openDetail` reads (`GET /api/v1/tasks/:ref/attachments`), which is the G2
  * ruling (T-20261014-212017-2: the table is the one source; `meta.attachments`
@@ -1543,6 +1562,21 @@ async function submitComment() {
           <span class="td-card-live-dot" data-detail-live-dot aria-hidden="true"></span>
           <span data-detail-live-label>Live</span>
         </span>
+        <!-- TP-0392 — the stall watchdog's short marker. It sits beside the
+             live badge for the same reason that one sits first: the reader who
+             opens the card should learn its state from the head. `task.stall`
+             is the wire's projection of the loop's marker; a card that is
+             making progress carries `null` and neither this badge nor the
+             notice below renders. -->
+        <span
+          v-if="stall"
+          class="badge badge-sm td-chip td-stall-chip"
+          data-detail-stall-badge
+          role="status"
+          :aria-label="$t('drawer.stall.badge')"
+        >
+          <span data-detail-stall-badge-label>{{ $t("drawer.stall.badge") }}</span>
+        </span>
         <!-- The status chip is a dot **and** a word (B09/§2.4: colour is never
              the only signal). daisyUI's `badge-sm` owns the box, `td-chip` the
              brand's metrics, `td-chip-status` the 6px dot. -->
@@ -1717,6 +1751,22 @@ async function submitComment() {
            the drawer is closed. Sessions is hidden by data (`hasSessions`), not
            by assignee kind. -->
       <div class="td-dv-panel" role="tabpanel" id="td-dv-panel-details" data-detail-panel="details" aria-labelledby="td-dv-tab-details" tabindex="0" :hidden="activeTab !== 'details'">
+
+      <!-- TP-0392 — the watchdog's full notice: why the card is not moving,
+           which paths are in the way and what the next step is. Product
+           language, never a git transcript: the loop writes the record, the
+           wire carries it, and a card that recovers loses it on the next read.
+           The next action is the loop's own sentence (it names the paths), so
+           it is rendered verbatim; the reason label is the translated
+           vocabulary word. -->
+      <div v-if="stall" class="td-stall" data-detail-stall role="status">
+        <p class="td-stall-reason" data-detail-stall-reason>{{ stallReasonText }}</p>
+        <p v-if="stallPaths.length > 0" class="td-stall-paths" data-detail-stall-paths>
+          {{ $t("drawer.stall.paths") }}:
+          <code v-for="(path, index) in stallPaths" :key="`${index}:${path}`">{{ path }}</code>
+        </p>
+        <p v-if="stallNextText" class="td-stall-next" data-detail-stall-next>{{ stallNextText }}</p>
+      </div>
 
       <section class="td-section">
         <h3 class="td-section-title" data-i18n="drawer.properties">{{ $t("drawer.properties") }}</h3>

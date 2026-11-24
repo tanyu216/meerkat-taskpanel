@@ -2526,6 +2526,31 @@ button.td-prop-value:hover {
 }
 .td-save-error[hidden] { display: none; }
 
+/* TP-0392 — the stall watchdog's notice and head chip. The notice reuses the
+   save-error box's shape with the warning pair (a stall is a wait, not a
+   failure); every value is an existing token. The head chip is a plain
+   `badge badge-sm td-chip` in the warning ink. */
+.td-stall {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-field);
+  background-color: color-mix(in oklab, var(--color-warning) 12%, transparent);
+  color: var(--brand-text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.td-stall p { margin: 0; }
+.td-stall-reason { color: var(--color-warning); font-weight: 600; }
+.td-stall-paths code {
+  margin-right: 6px;
+  font-family: var(--font-mono);
+  color: var(--brand-text-2);
+  overflow-wrap: anywhere;
+}
+.td-stall-next { color: var(--brand-text-2); }
+.td-stall-chip { color: var(--color-warning); border-color: var(--color-warning); }
+
 /* ------------------------------------------------------- access settings -- */
 
 /* B19 · the settings dialog is the prototype's **centred modal**, not a right-hand

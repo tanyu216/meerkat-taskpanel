@@ -16,6 +16,7 @@
 import { projectPrefix } from "./ids.mjs";
 import { reviewIdentityOf } from "./review-identity.mjs";
 import { slaToWire } from "./sla-config.mjs";
+import { stallOf } from "./stall-watch.mjs";
 
 /** Assignee/reporter ids are meaningless on their own; this is what resolves them. */
 export const NO_LOOKUP = () => null;
@@ -171,6 +172,12 @@ export function taskToWire(task, options = {}) {
   // cannot probe a process, so the default is the honest "not proven live"; a
   // claim or a heartbeat alone is never live.
   out.live_session = options.liveSession === true;
+  // TP-0392 — the stall watchdog's active record, projected from the loop's
+  // `meta.stall` marker. `null` when the card is making progress (the loop
+  // empties the marker on recovery); the drawer shows the reason, the paths and
+  // the next action from this one field. Parsing is defensive: a card's `meta`
+  // is a writable bag, and a junk value must never break a read.
+  out.stall = stallOf(task);
   return out;
 }
 

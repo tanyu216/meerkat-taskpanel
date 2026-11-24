@@ -104,6 +104,10 @@ function fixture(projectId, status, overrides = {}) {
     // the one live card, so the badge has exactly one render to assert and a
     // subtraction to prove the `false` half.
     live_session: overrides.live_session ?? false,
+    // TP-0392 — the stall watchdog's record (`task.stall`), null on a card that
+    // is making progress. The wire projects the loop's marker; the drawer shows
+    // the reason, the paths and the next step from it.
+    stall: overrides.stall ?? null,
     // 0032 — the card's frozen acceptance baseline (`task.acceptance` on the
     // wire). Present on every card: a card with no list answers `[]`, which is
     // the Acceptance tab's genuinely-empty case, distinct from "no verdict yet".
@@ -366,7 +370,23 @@ export function fixtureApi() {
     // say why; the acceptance leg flips the field and re-reads to show them
     // appear. Not cleared, so it adds no row to the Waiting queue.
     fixture("p1", "in_review", { identifier: "TD-18", title: "Delivered, review pending", priority: "medium", labels: [], assignee: AGENT.claude, acceptance_mode: "human" }),
-    fixture("p1", "blocked", { identifier: "TD-9", title: "Waiting on review", priority: "high", labels: ["bug"], assignee: AGENT.claude }),
+    // TP-0392 — the one card the stall watchdog has marked: a landing hold with
+    // one dirty path. The drawer renders the reason, the path and the next
+    // step from `task.stall`; every other card is `null`, which is the
+    // subtraction the browser leg uses.
+    fixture("p1", "blocked", {
+      identifier: "TD-9",
+      title: "Waiting on review",
+      priority: "high",
+      labels: ["bug"],
+      assignee: AGENT.claude,
+      stall: {
+        reason: "landing_hold",
+        since: "2026-10-01T00:00:00Z",
+        next_action: "commit, stash or clean the listed paths in the target checkout; the next tick retries",
+        paths: [" M README.md"],
+      },
+    }),
     // M1 · the 「等你回复」card. Its status is the overlay, so it is *listed* under
     // in_progress (the seventh column count does not change) and it wears the
     // badge; `awaiting_reason` is the entry category the badge carries.
@@ -1915,6 +1935,94 @@ export async function run() {
     }
     // The probe opened TD-5's drawer; the suite continues on the board. Close it
     // even on a failure, or the next leg's click lands on the scrim.
+    if (await page.evaluate(() => document.querySelector("[data-detail-drawer]")?.getAttribute("data-state") !== "closed")) {
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(250);
+    }
+
+    /* TP-0392 — the stall watchdog's notice (`task.stall`).
+     *
+     * TD-9 is the fixture's one marked card: a landing hold naming one dirty
+     * path. The drawer must say why, which path and what to do, from the wire
+     * field alone — the reason is the translated vocabulary word, the paths are
+     * the record's, and the next step is the loop's own sentence. The
+     * subtraction is the shared fixture: every other card carries `null`, so a
+     * second card's drawer must render neither the badge nor the notice.
+     */
+    const stallFailures = [];
+    const stallCheck = (condition, detail) => {
+      if (!condition) stallFailures.push(detail);
+    };
+    try {
+      await page.evaluate(() => {
+        const card = [...document.querySelectorAll("[data-card]")].find(
+          (el) => el.getAttribute("data-identifier") === "TD-9",
+        );
+        card?.querySelector("[data-card-title]")?.click();
+      });
+      try {
+        await page.waitForSelector("[data-detail-drawer][data-state='open'] [data-detail-stall]", { timeout: 5_000 });
+      } catch {
+        stallCheck(false, "TD-9's drawer never drew its stall notice");
+      }
+      const stallNotice = await page.evaluate(() => {
+        const box = document.querySelector("[data-detail-drawer] [data-detail-stall]");
+        const badge = document.querySelector("[data-detail-drawer] [data-detail-stall-badge]");
+        return {
+          present: box !== null,
+          reason: box?.querySelector("[data-detail-stall-reason]")?.textContent?.trim() ?? null,
+          // Verbatim: a porcelain line keeps its two status columns (" M …"),
+          // and the notice repeats the record exactly rather than re-formatting
+          // the evidence.
+          paths: [...(box?.querySelectorAll("[data-detail-stall-paths] code") ?? [])].map(
+            (el) => el.textContent,
+          ),
+          next: box?.querySelector("[data-detail-stall-next]")?.textContent?.trim() ?? null,
+          badge: badge?.querySelector("[data-detail-stall-badge-label]")?.textContent?.trim() ?? null,
+          ariaLabel: badge?.getAttribute("aria-label") ?? null,
+        };
+      });
+      stallCheck(stallNotice.present, "TD-9's drawer carries no [data-detail-stall] notice");
+      stallCheck(
+        stallNotice.reason === "Landing paused",
+        `the stall reason reads ${JSON.stringify(stallNotice.reason)}, expected "Landing paused"`,
+      );
+      stallCheck(
+        JSON.stringify(stallNotice.paths) === JSON.stringify([" M README.md"]),
+        `the stall paths are ${JSON.stringify(stallNotice.paths)}, expected [" M README.md"]`,
+      );
+      stallCheck(
+        /commit, stash or clean/.test(stallNotice.next ?? ""),
+        `the next step reads ${JSON.stringify(stallNotice.next)}, expected the loop's sentence`,
+      );
+      stallCheck(
+        stallNotice.badge === "Stalled",
+        `the head badge reads ${JSON.stringify(stallNotice.badge)}, expected "Stalled"`,
+      );
+      stallCheck(
+        stallNotice.ariaLabel === "Stalled",
+        `the head badge's aria-label is ${JSON.stringify(stallNotice.ariaLabel)}, expected "Stalled"`,
+      );
+
+      // The subtraction: an unmarked card has neither marker.
+      await page.evaluate(() => {
+        const card = [...document.querySelectorAll("[data-card]")].find(
+          (el) => el.getAttribute("data-identifier") === "TD-6",
+        );
+        card?.querySelector("[data-card-title]")?.click();
+      });
+      await page.waitForTimeout(300);
+      const cleanCard = await page.evaluate(() => ({
+        identifier: document.querySelector("[data-detail-identifier]")?.textContent?.trim() ?? null,
+        notice: document.querySelector("[data-detail-drawer] [data-detail-stall]") !== null,
+        badge: document.querySelector("[data-detail-drawer] [data-detail-stall-badge]") !== null,
+      }));
+      stallCheck(cleanCard.identifier === "TD-6", `the second card is ${cleanCard.identifier}, expected TD-6`);
+      stallCheck(!cleanCard.notice, "a card with no stall still drew the notice");
+      stallCheck(!cleanCard.badge, "a card with no stall still drew the badge");
+    } catch (err) {
+      stallFailures.push(`the stall probe could not run: ${err.message}`);
+    }
     if (await page.evaluate(() => document.querySelector("[data-detail-drawer]")?.getAttribute("data-state") !== "closed")) {
       await page.keyboard.press("Escape");
       await page.waitForTimeout(250);
@@ -9379,6 +9487,7 @@ export async function run() {
       reopen: { failures: reopenFailures },
       acceptanceActs: { failures: acceptanceActFailures },
       liveSession: { failures: liveSessionFailures },
+      stall: { failures: stallFailures },
       m1,
       m1Failures,
       r6: { failures: r6Failures, themeSweep, titleGeometry, listDetail, panel: panelGeometry, rail },
@@ -9690,6 +9799,15 @@ if (isEntryPoint) run().then(
             "and closing the session on the stream removes the badge without a reload",
         );
       }
+      if (report.stall.failures.length > 0) {
+        console.log(`TP-0392 (stall watchdog) — ${report.stall.failures.length} failed:`);
+        for (const failure of report.stall.failures) console.log(`  ✗ ${failure}`);
+      } else {
+        console.log(
+          "TP-0392 (stall watchdog) — the marked card's drawer names the reason, the paths and the next step, " +
+            "wears the head badge, and a card with no stall renders neither",
+        );
+      }
       if (report.acceptanceActs.failures.length > 0) {
         console.log(`M6 (acceptance acts) — ${report.acceptanceActs.failures.length} failed:`);
         for (const failure of report.acceptanceActs.failures) console.log(`  ✗ ${failure}`);
@@ -9744,6 +9862,7 @@ if (isEntryPoint) run().then(
       report.reopen.failures.length === 0 &&
       report.acceptanceActs.failures.length === 0 &&
       report.liveSession.failures.length === 0 &&
+      report.stall.failures.length === 0 &&
       report.workingSet.failures.length === 0 &&
       report.listPaging.failures.length === 0 &&
       interactionOk;

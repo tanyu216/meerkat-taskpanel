@@ -493,6 +493,25 @@ row. The card is not moved — `in_review → blocked` would bump the delivery r
 report the pending acceptance is bound to. The retry is the recovery probe: a clean checkout
 merges on the next tick and clears the hold.
 
+**The loop's own `.meerkat/` is not the human's work.** The board rewrites
+`.meerkat/<identifier>/card.md` from the event stream, so a project that tracks the export would
+otherwise read the board's own bookkeeping as an uncommitted change and defer every landing
+(TP-0392). The dirt predicate therefore drops a **tracked** path under `.meerkat/` unless the
+incoming delta writes it or the delta cannot be read — both fail closed — and the hold's path list
+names only the human's paths. A human path outside the directory blocks exactly as before, and a
+process-directory path the delta touches still defers (the merge would overwrite it). When the
+project tracks **no** path under `.meerkat/`, the first card write appends the whole directory to
+the clone's `info/exclude` — local, never committed, shared by every linked worktree. A project
+that tracks any path opts out of the exclude; `taskctl doctor` reports those paths as
+`runtime_tracked[]` informationally, with no hold and no attention. The board never commits the
+directory, and no user action is required for the default.
+
+**A stall is visible at the symptom level.** The patrol's watchdog names the reason and writes one
+note per (card, round, reason) with a `task.stall` marker the drawer, `taskctl console` and
+`taskctl doctor` all read. The dirty-checkout hold above is one of its reasons (`landing_hold`);
+the vocabulary, the bounds and the `unknown_stall` fallback are in
+[scheduling.md](scheduling.md#the-stall-watchdog-the-symptom-layer).
+
 **A refused acceptance is routed, not retried.** `ACCEPTANCE_INCOMPLETE` on an `approve` /
 `auto_accept` is not a plan race: the delivery report binds its round, so re-planning produces
 the same move. The executor comments the refused items on the original with `kind=change`,

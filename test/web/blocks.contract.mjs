@@ -1638,6 +1638,16 @@ const BLOCKS = [
       "[data-detail-live]",
       "[data-detail-live-dot]",
       "[data-detail-live-label]",
+      // TP-0392 — the loop's stall marker in its two seats: the head badge and
+      // the Details notice. Both are data-driven (`task.stall`), like the live
+      // badge; the bundle scan below proves the literals survive the compile,
+      // and the browser leg proves they render on the marked card only.
+      "[data-detail-stall-badge]",
+      "[data-detail-stall-badge-label]",
+      "[data-detail-stall]",
+      "[data-detail-stall-reason]",
+      "[data-detail-stall-paths]",
+      "[data-detail-stall-next]",
       // TP-0075 ① — the kind badge on the identifier/status row. The word is a
       // catalogue seat (never colour-only); the attribute carries the vocabulary.
       "[data-detail-kind]",

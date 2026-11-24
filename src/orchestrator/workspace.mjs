@@ -700,19 +700,115 @@ function dirtyPaths(stdout) {
 }
 
 /**
+ * Is this path inside the loop's own per-task process directory?
+ *
+ * `.meerkat/` is the loop's runtime state — the hub rewrites `card.md` there on
+ * every event — not the project's source. A landing must not be blocked by the
+ * board's own bookkeeping, so the dirty predicate exempts this directory
+ * (unless the incoming delta writes the path; see `landingBlockers`). The text
+ * comes from `MEERKAT_PROCESS_DIR`, the same constant the writers use.
+ *
+ * `prefix` is the project directory's path inside its repository
+ * (`git rev-parse --show-prefix`, e.g. `sub/`), because porcelain and diff paths
+ * are **repo-root-relative**: a project mapped to `R/sub` tracks
+ * `sub/.meerkat/<id>/card.md`, which a bare `.meerkat/` match would miss. The
+ * default `""` is the repo-root project.
+ *
+ * @param {unknown} path a repo-root-relative path
+ * @param {string} [prefix] the project's repo-root prefix (`""` or `sub/`)
+ * @returns {boolean}
+ */
+export function isRuntimePath(path, prefix = "") {
+  const value = String(path ?? "");
+  if (value === "") return false;
+  const root = String(prefix ?? "").replace(/\/+$/g, "");
+  const dir = root === "" ? MEERKAT_PROCESS_DIR : `${root}/${MEERKAT_PROCESS_DIR}`;
+  return value === dir || value.startsWith(`${dir}/`);
+}
+
+/**
+ * The project directory's path inside its repository, with a trailing slash —
+ * `""` at the repo root, `sub/` for `R/sub` — or `null` when git cannot answer.
+ *
+ * The two reads this predicate combines disagree on their base: porcelain and
+ * `git diff` are repo-root-relative, while `git ls-files` without
+ * `--full-name` is **cwd-relative**. Normalising both to the prefix is what lets
+ * them be compared on one coordinate system, for the runtime exemption and for
+ * the untracked collision rule alike.
+ */
+function repoPrefixOf({ projectDir, run }) {
+  const read = run("git", ["-C", String(projectDir), "rev-parse", "--show-prefix"]);
+  if (read === null || read.status !== 0) return null;
+  const value = String(read.stdout ?? "").trim();
+  return value === "" ? "" : `${value.replace(/\/+$/, "")}/`;
+}
+
+/** One path moved from the project's cwd to the repository root. */
+function rootRelative(prefix, path) {
+  return prefix === "" ? path : `${prefix}${path}`;
+}
+
+/**
+ * The path a porcelain v1 line names, or `null` when the line cannot be read
+ * without guessing.
+ *
+ * A rename or copy carries two paths in one line, and a name git had to quote
+ * carries escapes; slicing such a line would produce a path the delta never
+ * names. Both are `null`, which the caller treats as "not runtime" — the
+ * conservative direction, where a real change still blocks the landing.
+ *
+ * @param {string} line
+ * @returns {string|null}
+ */
+function porcelainPath(line) {
+  const status = line.slice(0, 2);
+  if (status.includes("R") || status.includes("C")) return null;
+  let raw = line.slice(3);
+  if (raw.includes('\\"') || raw.includes("\\\\")) return null;
+  if (raw.startsWith('"') && raw.endsWith('"')) raw = raw.slice(1, -1);
+  return raw === "" ? null : raw;
+}
+
+/** The runtime path a tracked porcelain line names, or `null`. */
+function runtimePathOfLine(line, prefix) {
+  const path = porcelainPath(line);
+  return path !== null && isRuntimePath(path, prefix) ? path : null;
+}
+
+/**
+ * Does the incoming delta write this path, beneath it, or in a parent directory?
+ *
+ * An unreadable delta answers `true`: a runtime change the loop cannot judge is
+ * kept, which defers the landing instead of risking a file the loop does not
+ * own.
+ */
+function pathInDelta(path, incoming) {
+  if (!(incoming instanceof Set)) return true;
+  for (const candidate of incoming) {
+    if (candidate === path) return true;
+    if (candidate.startsWith(`${path}/`)) return true;
+    if (path.startsWith(`${candidate}/`)) return true;
+  }
+  return false;
+}
+
+/**
  * The status lines that actually block a landing.
  *
- * A **tracked** change is the human's work and always blocks. An **untracked**
- * file is only unsafe when the incoming diff writes it — its path, a path
- * beneath it, or a path it stands in the way of as a directory. Anything else
- * is left where it is: git's own "untracked working tree file would be
- * overwritten" stays the last safety net.
+ * A **tracked** change outside the loop's process directory is the human's work
+ * and always blocks. A tracked change **under `.meerkat/`** is the loop's own
+ * runtime state and is dropped, unless the incoming delta writes that path (the
+ * merge would touch it) or the delta cannot be read — both fail closed. An
+ * **untracked** file is only unsafe when the incoming diff writes it — its
+ * path, a path beneath it, or a path it stands in the way of as a directory.
+ * Anything else is left where it is: git's own "untracked working tree file
+ * would be overwritten" stays the last safety net.
  *
- * An unreadable incoming diff (`incoming === null`) blocks every untracked
- * path: the conservative side of the same rule, which defers the landing
- * instead of risking a file the loop does not own. An unreadable untracked set
- * answers with the tracked lines when there are any (the landing is refused
- * either way), `null` otherwise.
+ * An unreadable untracked set answers with the tracked lines when there are any
+ * (the landing is refused either way), `null` otherwise. An unreadable
+ * **prefix** is the same class: without it a repo-root-relative porcelain path
+ * cannot be told from a project-relative one, so every tracked line is kept and
+ * every untracked path blocks — the conservative direction.
  *
  * @param {{
  *   projectDir: string, range: string, tracked: string[], run: Function,
@@ -721,12 +817,30 @@ function dirtyPaths(stdout) {
  *   answer the untracked question
  */
 function landingBlockers({ projectDir, range, tracked, run }) {
-  const untracked = untrackedPaths({ projectDir, run });
-  if (untracked === null) return tracked.length > 0 ? tracked : null;
-  if (untracked.length === 0) return tracked;
-  const incoming = incomingPaths({ projectDir, range, run });
-  const blocked = untracked.filter((path) => untrackedBlocks(path, incoming)).map((path) => `?? ${path}`);
-  return [...tracked, ...blocked];
+  const loose = untrackedPaths({ projectDir, run });
+  if (loose === null) return tracked.length > 0 ? tracked : null;
+  const prefix = repoPrefixOf({ projectDir, run });
+  if (prefix === null) return [...tracked, ...loose.map((path) => `?? ${path}`)];
+  // Both reads now speak the repository root's coordinates.
+  const untracked = loose.map((path) => rootRelative(prefix, path));
+  let incoming = null;
+  let incomingRead = false;
+  const delta = () => {
+    if (!incomingRead) {
+      incoming = incomingPaths({ projectDir, range, run });
+      incomingRead = true;
+    }
+    return incoming;
+  };
+  const keptTracked = [];
+  for (const line of tracked) {
+    const runtime = runtimePathOfLine(line, prefix);
+    if (runtime === null || pathInDelta(runtime, delta())) keptTracked.push(line);
+  }
+  if (untracked.length === 0) return keptTracked;
+  const written = delta();
+  const blocked = untracked.filter((path) => untrackedBlocks(path, written)).map((path) => `?? ${path}`);
+  return [...keptTracked, ...blocked];
 }
 
 /**

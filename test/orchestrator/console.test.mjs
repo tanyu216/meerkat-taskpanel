@@ -666,3 +666,104 @@ describe("the console and evolutions", () => {
     assert.match(out.join(""), /evolution: round 3\/12, slice 12, released evolution_cap/);
   });
 });
+
+describe("the live-session console — the stall watchdog", () => {
+  it("lists a stall the watchdog wrote as an actionable question, once", async () => {
+    const dir = tempDir();
+    const tasks = {
+      awaiting: [],
+      in_progress: [],
+      blocked: [],
+      in_review: [
+        {
+          identifier: "T-20",
+          title: "Stuck delivery",
+          status: "in_review",
+          stall: {
+            reason: "unknown_stall",
+            since: "2025-12-31T22:00:00Z",
+            next_action: "run `taskctl doctor` for this card",
+            paths: [],
+          },
+        },
+      ],
+    };
+    const { script } = sentinelCli(dir, { tasks, comments: {} });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    const rows = result.questions.filter((entry) => entry.ref === "T-20");
+    assert.equal(rows.length, 1, "one row, not one per read");
+    assert.equal(rows[0].kind, "stall");
+    assert.equal(rows[0].status, "in_review");
+    assert.equal(rows[0].stall.reason, "unknown_stall");
+    assert.match(rows[0].question, /taskctl doctor/);
+    assert.equal(rows[0].age_ms, 2 * 60 * 60_000, "the row is aged from the stall's own clock");
+  });
+
+  it("does not duplicate the acceptance row with a stale stall row", async () => {
+    const dir = tempDir();
+    const tasks = {
+      awaiting: [],
+      in_progress: [],
+      blocked: [],
+      in_review: [
+        {
+          identifier: "T-30",
+          title: "Accept me",
+          status: "in_review",
+          acceptance_mode: "human",
+          acceptance_ready: true,
+          stall: {
+            reason: "unknown_stall",
+            since: "2025-12-31T22:00:00Z",
+            next_action: "check the card",
+            paths: [],
+          },
+        },
+      ],
+    };
+    const { script } = sentinelCli(dir, { tasks, comments: {} });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    assert.deepEqual(result.pending_acceptance.map((entry) => entry.ref), ["T-30"]);
+    assert.equal(
+      result.questions.filter((entry) => entry.ref === "T-30").length,
+      0,
+      "the acceptance row is the person's only row for that card",
+    );
+  });
+
+  it("does not add a stall row for a card already listed with a richer row", async () => {
+    const dir = tempDir();
+    const tasks = {
+      awaiting: [],
+      in_progress: [],
+      blocked: [
+        {
+          identifier: "T-10",
+          title: "Needs a real host",
+          status: "blocked",
+          blocked_reason: "external",
+          blocked_at: "2025-12-31T20:00:00Z",
+          stall: { reason: "blocked_external", since: "2025-12-31T20:00:00Z", next_action: "clear it", paths: [] },
+        },
+      ],
+      in_review: [],
+    };
+    const { script } = sentinelCli(dir, { tasks, comments: {} });
+    const result = await consoleCycle(optsFor(dir, script), {
+      run: noUnits,
+      isAlive: () => false,
+      now: () => NOW,
+    });
+    const rows = result.questions.filter((entry) => entry.ref === "T-10");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].kind, "blocked-external", "the existing row keeps its evidence");
+  });
+});

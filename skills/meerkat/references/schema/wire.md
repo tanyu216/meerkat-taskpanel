@@ -92,6 +92,7 @@ Without `--include` the payload is byte-identical to what it always was.
 | `report_waiver` | object \| null | derived — the newest waiver as `{round, reason, waived_at}` |
 | `parent_id` | string \| null | derived — the parent's **UUID**; the edge is a relation, not a column |
 | `live_session` | boolean | derived — the card's conversation is running **now**: an `agent_sessions` row with `status='running'`, a non-null recorded pid, and that pid still the process the row was registered for — the live pid's start token matches `meta.pid_start` (a missing token degrades to the pid-only answer; a reused pid is `false`). A claim or heartbeat alone is `false` |
+| `stall` | object \| null | derived — the loop's active stall record: `{reason, since, next_action, paths}` projected from `meta.stall` (a compact JSON string the patrol writes). `null` while the card is making progress; an absent, empty (the recovery clear) or malformed marker reads `null`. `reason` is the closed vocabulary in `foundation/stall-watch.mjs`: `landing_hold`, `review_unapplied`, `awaiting_question`, one `blocked_<literal>` per board blocked class (`blocked_decision`, `blocked_clarify`, `blocked_dependency`, `blocked_out_of_bounds`, `blocked_defect`, `blocked_external`, `blocked_resource`, `blocked_unknown`), and `unknown_stall` |
 <!-- wire-card-fields:end -->
 
 Six things this table is easy to get wrong about:

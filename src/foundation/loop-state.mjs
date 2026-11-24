@@ -65,6 +65,12 @@ export const STATE_FILES = Object.freeze({
   // entry per card whose acceptance merge keeps finding the target checkout
   // dirty, so the human's console and the doctor can name it.
   landingHolds: "landing-holds.json",
+  // The stall watchdog's notification ledger (`orchestrator/stall-notify.mjs`):
+  // the last (card, round, reason) already written on the card, so a tick that
+  // sees the same stall stays silent. The marker itself is mirrored into the
+  // card's `meta.stall` for the wire; this file keeps the retry bookkeeping out
+  // of a metadata bag the user can edit.
+  stallNotified: "stall-notified.json",
   subscribe: "subscribe.state.json",
   sessionLock: "session.lock",
   runLock: "run.lock",
@@ -435,7 +441,7 @@ export function wedgeKillAction(input = {}) {
  * The state siblings that live beside `continue.state.json`.
  *
  * @param {string} stateDir
- * @returns {{continueState: string, slaLedger: string, workflowLedger: string, slaLastOk: string, deferrals: string, poolWedge: string, health: string, interrupts: string}}
+ * @returns {{continueState: string, slaLedger: string, workflowLedger: string, slaLastOk: string, deferrals: string, landingHolds: string, stallNotified: string, poolWedge: string, health: string, interrupts: string}}
  */
 export function statePathsForDir(stateDir) {
   const dir = String(stateDir);
@@ -446,6 +452,7 @@ export function statePathsForDir(stateDir) {
     slaLastOk: join(dir, STATE_FILES.slaLastOk),
     deferrals: join(dir, STATE_FILES.deferrals),
     landingHolds: join(dir, STATE_FILES.landingHolds),
+    stallNotified: join(dir, STATE_FILES.stallNotified),
     poolWedge: join(dir, STATE_FILES.poolWedge),
     health: join(dir, STATE_FILES.health),
     boardHealth: join(dir, STATE_FILES.boardHealth),

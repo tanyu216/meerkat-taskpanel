@@ -366,7 +366,17 @@ const PROBE_TASK = Object.freeze({
   createdAt: "probe",
   updatedAt: "probe",
   labels: ["probe"],
-  meta: { probe: true },
+  // TP-0392 — populated, so `task.stall` freezes as an object shape rather than
+  // `null`; the wire parses the loop's `meta.stall` marker.
+  meta: {
+    probe: true,
+    stall: JSON.stringify({
+      reason: "probe",
+      since: "probe",
+      next_action: "probe",
+      paths: ["probe"],
+    }),
+  },
   reportWaiverRound: 1,
   reportWaiverReason: "probe",
   reportWaivedAt: "probe",
