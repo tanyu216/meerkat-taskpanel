@@ -5178,6 +5178,15 @@ export async function run() {
         const input = document.querySelector("[data-detail-assignee-label]");
         const menu = document.querySelector("[data-assignee-menu]");
         const reporter = document.querySelector("[data-detail-reporter]");
+        // TP-0407 — the created row. Its expectation is computed **here**, from
+        // the page's own local getters, so a broken formatter in `lib/time.js`
+        // cannot validate itself; the raw ISO must survive in `<time datetime>`.
+        const created = document.querySelector("[data-detail-props] [data-detail-created]");
+        const createdTime = created?.querySelector("time");
+        const createdIso = createdTime?.getAttribute("datetime") ?? null;
+        const createdDate = createdIso ? new Date(createdIso) : null;
+        const valid = createdDate !== null && Number.isFinite(createdDate.getTime());
+        const pad = (n) => String(n).padStart(2, "0");
         return {
           identifier: document.querySelector("[data-detail-identifier]")?.textContent.trim() ?? null,
           assignee: input?.value ?? null,
@@ -5189,6 +5198,17 @@ export async function run() {
           reporterLabel: document.querySelector("[data-detail-reporter-label]")?.textContent.trim() ?? null,
           reporterAvatar: document.querySelector("[data-detail-reporter-avatar]")?.textContent.trim() ?? null,
           reporterSaveField: reporter?.hasAttribute("data-detail-save-field") ?? null,
+          createdPresent: created !== null,
+          createdSaveField: created?.hasAttribute("data-detail-save-field") ?? null,
+          createdLabel: created?.previousElementSibling?.textContent.trim() ?? null,
+          createdAfterReporter: reporter?.nextElementSibling === created?.previousElementSibling,
+          createdIso,
+          createdText: created?.textContent.trim() ?? null,
+          createdTimeText: createdTime?.textContent.trim() ?? null,
+          createdLocal: valid
+            ? `${createdDate.getFullYear()}-${pad(createdDate.getMonth() + 1)}-${pad(createdDate.getDate())} ${pad(createdDate.getHours())}:${pad(createdDate.getMinutes())}`
+            : null,
+          createdInvalid: /NaN|Invalid Date/.test(created?.textContent ?? ""),
         };
       });
     /** The board is a live list, so a card is addressed by identifier, never by DOM index. */
@@ -5213,6 +5233,28 @@ export async function run() {
     peopleCheck(backlogPeople.reporterLabel === "Terry", `the reporter label reads ${JSON.stringify(backlogPeople.reporterLabel)}, expected Terry`);
     peopleCheck(backlogPeople.reporterAvatar === "T", `the reporter avatar reads ${JSON.stringify(backlogPeople.reporterAvatar)}, expected T`);
     peopleCheck(backlogPeople.reporterSaveField === false, "the read-only reporter row still carries a save-field hook");
+    // TP-0407 — TD-1's creation stamp, rendered from the wire's ISO in the
+    // reader's local zone. The fixture serves `2026-10-01T00:00:00Z`, so the
+    // expected text is whatever *this* browser makes of that instant.
+    peopleCheck(backlogPeople.createdPresent, "TD-1's drawer has no [data-detail-created] row");
+    peopleCheck(
+      backlogPeople.createdAfterReporter === true,
+      "the created row does not sit directly after the reporter row",
+    );
+    peopleCheck(
+      backlogPeople.createdLabel === "Created" || backlogPeople.createdLabel === "创建时间",
+      `the created row's label reads ${JSON.stringify(backlogPeople.createdLabel)}, expected Created / 创建时间`,
+    );
+    peopleCheck(
+      backlogPeople.createdIso === "2026-10-01T00:00:00Z",
+      `the created row's <time datetime> is ${JSON.stringify(backlogPeople.createdIso)}, expected the wire's ISO`,
+    );
+    peopleCheck(
+      backlogPeople.createdText === backlogPeople.createdLocal && backlogPeople.createdTimeText === backlogPeople.createdLocal,
+      `the created row reads ${JSON.stringify(backlogPeople.createdText)} / ${JSON.stringify(backlogPeople.createdTimeText)}, expected the local render ${JSON.stringify(backlogPeople.createdLocal)}`,
+    );
+    peopleCheck(backlogPeople.createdSaveField === false, "the read-only created row carries a save-field hook");
+    peopleCheck(backlogPeople.createdInvalid === false, "the created row prints NaN or Invalid Date");
     await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
 

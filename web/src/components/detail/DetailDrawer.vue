@@ -49,7 +49,7 @@ import { isAcceptanceWaiting } from "../../lib/waiting-queue.js";
 import { resolveDetailTab } from "../../lib/activity-feed.js";
 import { renderMarkdown } from "../../lib/markdown.js";
 import { activityLine, relativeTime } from "../../lib/activity.js";
-import { newestFirst } from "../../lib/time.js";
+import { absoluteStamp, newestFirst } from "../../lib/time.js";
 import { attachmentRows } from "../../lib/attachments.js";
 import { canResume, resumeCommand } from "../../lib/session-resume.js";
 import { errorTextKey } from "../../i18n/messages.mjs";
@@ -153,6 +153,19 @@ const status = computed(() => task.value?.status ?? "backlog");
 const priority = computed(() => priorityOf(task.value));
 const assigneeName = computed(() => task.value?.assignee?.display_name ?? "");
 const reporterName = computed(() => task.value?.reporter?.display_name ?? "");
+/**
+ * TP-0407 — the card's creation stamp as a read-only property row. The wire
+ * carries ISO UTC; the row shows the reader's local wall clock through the same
+ * `absoluteStamp` every other absolute time uses, and keeps the raw ISO in the
+ * `<time datetime>`. A missing or unreadable stamp yields `null`, so the whole
+ * row (label and value together) is not rendered — never `NaN`/`Invalid Date`,
+ * and never a label stranded beside an empty cell.
+ */
+const createdStamp = computed(() => {
+  const iso = task.value?.created_at ?? "";
+  const text = absoluteStamp(iso);
+  return text ? { iso, text } : null;
+});
 // A kind is a platform since 0023, so "is this an agent" is "is it not the human".
 const isAgent = computed(() => isAgentKind(task.value?.assignee?.kind));
 /**
@@ -1929,6 +1942,20 @@ async function submitComment() {
             <span class="avatar"><span class="td-avatar" data-detail-reporter-avatar>{{ initial(reporterName) }}</span></span>
             <span data-detail-reporter-label>{{ reporterName }}</span>
           </div>
+
+          <!-- TP-0407 — the card's created stamp, read-only and directly after
+               the reporter. The wire value is ISO UTC; the visible text is the
+               reader's local `YYYY-MM-DD HH:mm` (`lib/time.js#absoluteStamp`,
+               the drawer's one absolute stamp), and `<time datetime>` keeps the
+               wire's own ISO. The whole row — label and value — is conditional:
+               a stamp that is missing or will not parse must not render an
+               `Invalid Date` or strand half of a two-column row. -->
+          <template v-if="createdStamp">
+            <span class="td-prop-label" data-i18n="prop.created">{{ $t("prop.created") }}</span>
+            <span class="td-prop-value td-mono" data-detail-created>
+              <time :datetime="createdStamp.iso">{{ createdStamp.text }}</time>
+            </span>
+          </template>
 
           <span class="td-prop-label" data-i18n="prop.project">{{ $t("prop.project") }}</span>
           <button type="button" class="td-prop-value" data-detail-project>

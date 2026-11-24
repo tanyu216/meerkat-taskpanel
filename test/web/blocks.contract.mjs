@@ -1672,6 +1672,10 @@ const BLOCKS = [
       "[data-detail-reporter]",
       "[data-detail-reporter-avatar]",
       "[data-detail-reporter-label]",
+      // TP-0407 — the card's creation stamp, a read-only property row after the
+      // reporter. It renders only when `created_at` is present and parses, which
+      // is why the seat-count rule below is scoped to the open drawer.
+      "[data-detail-created]",
       "[data-detail-project]",
       "[data-detail-project-label]",
       "[data-detail-labels]",
@@ -2241,14 +2245,20 @@ const BLOCKS = [
       // R14 D24 (A23) — the property grid's catalogue seats. It was "eight
       // `data-i18n` attributes, one per label row"; since T-20261014-212017-4 the
       // grid also *contains* the status and priority menus, whose option labels
-      // are seats too. TP-0075 removed the internal-id and version rows, so the
-      // arithmetic is **7 property labels + 7 status options + 5 priority
-      // options = 19**. That is a domain-fixed multiplicity of the kind this
-      // file's header allows (7 statuses ⇒ 7 columns, 3 editor modes), and it is
-      // a stronger statement than the old one: the grid holds exactly these seats
-      // and nothing else. A sixth priority or an eighth property row reds here,
-      // which is what the row-per-label rule meant all along.
-      { kind: "count", selector: "[data-i18n]", within: "[data-detail-props]", equals: 19 },
+      // are seats too. TP-0075 removed the internal-id and version rows, and
+      // TP-0407 added the created row, so the arithmetic is **8 property labels
+      // + 7 status options + 5 priority options = 20**. That is a domain-fixed
+      // multiplicity of the kind this file's header allows (7 statuses ⇒ 7
+      // columns, 3 editor modes), and it is a stronger statement than the old
+      // one: the grid holds exactly these seats and nothing else. A sixth
+      // priority or a ninth property row reds here, which is what the
+      // row-per-label rule meant all along.
+      //
+      // `drawer open` — TP-0407's created row is the grid's first data-dependent
+      // seat: a card whose `created_at` is missing or unreadable must not render
+      // the row at all, so the closed-drawer state (where the board has no card)
+      // legitimately holds 19. The count is measured on the loaded card.
+      { kind: "count", selector: "[data-i18n]", within: "[data-detail-props]", equals: 20, when: "drawer open" },
       // R14 D32/D37/D38 (A13/A14/A15) — *where* each body hook rides: the
       // description hook is on the content container (`div.td-gfm`), the four
       // stream hooks are on a `div`, and the session hook is on the `section`
