@@ -38,7 +38,6 @@ hidden until opened.
 | Path | What it is |
 |---|---|
 | `index.html` | the prototype — every block as static HTML with `data-*` hooks. Its drawer is the **six-tab** design (Details / Activity / Reports / Acceptance / Leftovers / Sessions), and the tab script is inline at the end of the document (I23; `app.js` is unchanged) |
-| `index-detail-mother.html` | **frozen** 2026-10-15 mother, kept only as the baseline the `index-detail-full/tabs/v2/v3/v4` proposal pages were built from; `check-detail-views.mjs` and `check-drawer-tabs.mjs` walk against it so those rounds' claims stay testable. Not a product screen, not linked from `index.html` |
 | `tw.css` | **build output** (Tailwind + daisyUI compiled). Do not edit by hand. |
 | `src/input.css` | the Tailwind build entry: `@theme` tokens, daisyUI themes, app components |
 | `app.js` | the jQuery (slim) interaction layer — interactions I1–I12, plus R3's roster controls (I13) and Markdown editor (I14), R5's label control (I15), R9's light-dismiss rule (I16), R10's board empty state (I17) and drawer auto-save (I18), R11's status filter (I19), R12x's activity feed (I21), and R13's assignee narrowing (I20 — **R13 修订 withdrew I22 and the clear it named**) |
@@ -51,6 +50,12 @@ hidden until opened.
 | `screenshots/` | capture set (board, wide board, drawer, dark, list, menu, filters, empty, language menu, access + token, Chinese, 5 viewports, the one-description create composer and the drawer's split editor) |
 | `package.json` | declared devDependencies + `build:css` script |
 | `.gitignore` | keeps `node_modules/` out of the repository |
+
+The 2026-10 proposal pages (`index-detail-*`, `index-brand-*`, `index-topbar-*`) and
+their two machine checks (`check-detail-views.mjs`, `check-drawer-tabs.mjs`) were removed
+on 2026-11-25: the design they proposed is the one `index.html` carries, and the rounds'
+records are `../fidelity-r12.md` (§2.3 边界 5) and `../fidelity-r13.md` (§10). Their
+history stays in git.
 
 `design-spec.md` §0 names these files `assets/tw.css`, `assets/app.js`,
 `assets/vendor/jquery.min.js` and `src.css`. The task card for this build fixed a
