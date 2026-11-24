@@ -14,14 +14,8 @@ and `docs/…` name the source repository, not this skill; everything you run is
 
 ## How this skill is organized
 
-Three layers: this page (what every operation shares), `references/scenarios/<operation>.md`
-(the runbook for one operation), and the deep authorities in `references/lifecycle/`,
-`references/schema/`, `references/cli/`, `review-protocol.md`, `projects-json.md` and
-`capabilities.md`.
-
-Open exactly one scenario page, then only the deep section it names. **Do not read `cli.md`,
-`lifecycle/*` or `schema/*` end to end**: the board is the authority and the refusal is the
-instruction.
+Three layers: this page (the shared contract), one scenario page per operation (chosen from
+Start here), and the deep authorities, listed **file by file** under Deep references.
 
 ## Start here
 
@@ -241,23 +235,32 @@ changed only with `taskctl project map` — never edited by hand. The directory 
 `docs/agents/` rule files, session identity and the brief watcher are in
 [`references/scenarios/setup.md`](references/scenarios/setup.md).
 
+## Reading discipline
+
+1. **Read takes a file.** Every path here is a file; no directory is readable, so never guess a
+   filename.
+2. **A flag comes from the command.** `taskctl <cmd> --help` never drifts; `cli.md` is prose.
+3. **Read once, never re-read.** Open only a scenario's `read-next` sections, never a whole page.
+4. **These do not exist.** No `references/scenarios/epic.md` (start at
+   `references/scenarios/create.md`); no review protocol (the `reviewer` skill's); a project
+   policy is `<project>/docs/agents/decision-policy.md`.
+
 ## Deep references
 
-Read only the section a scenario page names.
-
-| Topic | Authority |
-|---|---|
-| statuses, whitelist, reopen, guards, create | `references/lifecycle/transitions.md` |
-| delivery gate, round, acceptance baseline | `references/lifecycle/delivery.md` |
-| claims, heartbeats, stale takeover | `references/lifecycle/claims.md` |
-| containers, rollup, promotion | `references/lifecycle/containers.md` |
-| acceptance modes | `references/lifecycle/acceptance.md` |
-| refusals, enforced vs practice | `references/lifecycle/refusals.md` |
-| the board's workflow plan | `references/lifecycle/workflow.md` |
-| commands, flags, exit codes | `references/cli.md` |
-| command semantics, JSON envelope, returns | `references/cli/` |
-| the state model, delivery, review, acceptance, containers, refusals | `references/lifecycle/` |
-| the wire object, records, identifiers, blocked reasons | `references/schema/` |
-| the review card, its verdict and the loop's response | `references/lifecycle/review.md` |
-| the project ↔ directory map | `references/projects-json.md` |
-| supervisor bindings and live events | `references/capabilities.md` |
+- `references/lifecycle/transitions.md` — statuses, whitelist, reopen
+- `references/lifecycle/delivery.md` — delivery gate, round, baseline
+- `references/lifecycle/claims.md` — claims, heartbeats
+- `references/lifecycle/containers.md` — containers, rollup
+- `references/lifecycle/acceptance.md` — acceptance modes
+- `references/lifecycle/refusals.md` — refusal codes, enforced vs practice
+- `references/lifecycle/workflow.md` — the workflow plan
+- `references/lifecycle/review.md` — the review card, verdict
+- `references/cli.md` — the command index
+- `references/cli/core.md`, `references/cli/issue.md`, `references/cli/files.md`,
+  `references/cli/ops.md` — the command prose
+- `references/schema/wire.md` — the card wire object
+- `references/schema/records.md` — card fields, records, export
+- `references/schema/identifiers.md` — identifier syntax
+- `references/schema/blocked-reason.md` — blocked reasons
+- `references/projects-json.md` — the project map
+- `references/capabilities.md` — supervisor bindings
