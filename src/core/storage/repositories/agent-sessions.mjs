@@ -6,6 +6,12 @@
  * of inventing a second one.
  */
 
+import {
+  TELEMETRY_FIELDS,
+  TELEMETRY_RESET_FIELDS,
+  asTelemetryList,
+  decodeTelemetryList,
+} from "../../domain/session-telemetry.mjs";
 import { DomainError } from "../../../foundation/errors.mjs";
 import { sessionId as deriveSessionId } from "../../../foundation/ids.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
@@ -24,6 +30,99 @@ const CAMEL = {
   goal: "goal",
   meta_json: "meta",
 };
+
+/**
+ * Telemetry DTO field → column (0013).
+ *
+ * Kept apart from `CAMEL` because telemetry is merged by its own rule (omitted
+ * keeps, a changed `usage_session` resets) rather than the identity fields'
+ * plain merge. The two list fields are TEXT-encoded JSON in the column and
+ * arrays in the DTO.
+ */
+const TELEMETRY_COLUMNS = Object.freeze({
+  usageSession: "usage_session",
+  model: "model",
+  models: "models_json",
+  roleSkill: "role_skill",
+  roleSkillSource: "role_skill_source",
+  skills: "skills_json",
+  tokensInput: "tokens_input",
+  tokensOutput: "tokens_output",
+  tokensCacheRead: "tokens_cache_read",
+  tokensCacheWrite: "tokens_cache_write",
+  costUsd: "cost_usd",
+  startedAt: "started_at",
+  activeMs: "active_ms",
+  lastTurnMs: "last_turn_ms",
+  turns: "turns",
+  tokenSource: "token_source",
+  runtimeVersion: "runtime_version",
+});
+
+/** The list-valued telemetry fields (JSON TEXT in the row, arrays in the DTO). */
+const TELEMETRY_LISTS = Object.freeze(["models", "skills"]);
+
+/** The telemetry columns in the one order every statement binds them. */
+const TELEMETRY_COLUMN_NAMES = Object.freeze(Object.values(TELEMETRY_COLUMNS));
+
+/**
+ * The telemetry values one row carries, as the flat camelCase DTO.
+ * @param {object} row
+ */
+function telemetryFromRow(row) {
+  const out = {};
+  for (const [field, column] of Object.entries(TELEMETRY_COLUMNS)) {
+    out[field] = row?.[column] === undefined ? null : row[column];
+  }
+  out.models = decodeTelemetryList(row?.models_json);
+  out.skills = decodeTelemetryList(row?.skills_json);
+  return out;
+}
+
+/**
+ * The values to write for one register/close (plan §5.3).
+ *
+ * A supplied field replaces; an omitted one keeps the recorded value (this is
+ * what keeps a cold restart from erasing a good snapshot). The one exception is
+ * a **changed `usage_session`**: the values that belong to the old conversation
+ * are cleared, because the new conversation has not reported them yet — and an
+ * empty value there would otherwise be indistinguishable from a stale one.
+ *
+ * @param {object|null|undefined} current the stored row, `null` when none
+ * @param {Record<string, unknown>|undefined} incoming flat camelCase telemetry
+ * @returns {Record<string, unknown>}
+ */
+function mergeTelemetry(current, incoming) {
+  const stored = current === undefined || current === null ? null : telemetryFromRow(current);
+  const changed =
+    stored !== null &&
+    typeof stored.usageSession === "string" &&
+    stored.usageSession !== "" &&
+    typeof incoming?.usageSession === "string" &&
+    incoming.usageSession !== stored.usageSession;
+  const out = {};
+  for (const field of TELEMETRY_FIELDS) {
+    if (incoming !== undefined && incoming[field] !== undefined) {
+      out[field] = incoming[field];
+      continue;
+    }
+    if (changed && TELEMETRY_RESET_FIELDS.includes(field)) {
+      out[field] = TELEMETRY_LISTS.includes(field) ? [] : null;
+      continue;
+    }
+    out[field] = stored === null
+      ? (TELEMETRY_LISTS.includes(field) ? [] : null)
+      : stored[field];
+  }
+  return out;
+}
+
+/** Telemetry DTO → bound column values, in `TELEMETRY_COLUMN_NAMES` order (lists as JSON). */
+function telemetryBindings(telemetry) {
+  return Object.keys(TELEMETRY_COLUMNS).map((field) =>
+    TELEMETRY_LISTS.includes(field) ? JSON.stringify(asTelemetryList(telemetry[field])) : telemetry[field] ?? null,
+  );
+}
 
 /**
  * A session's opaque metadata. A broken or non-object value reads as an empty
@@ -74,6 +173,10 @@ export function agentSessionFromRow(row) {
   }
   // `meta_json` is TEXT; the DTO carries the decoded object, never the string.
   out.meta = decodeMeta(row.meta_json);
+  // 0013 — the telemetry columns are part of the same record. The two lists are
+  // TEXT-encoded arrays and read back as arrays, like `meta` reads back as an
+  // object; the scalars pass through (NULL stays NULL, never 0).
+  Object.assign(out, telemetryFromRow(row));
   return out;
 }
 
@@ -81,7 +184,9 @@ export function agentSessionFromRow(row) {
 export function createAgentSessionsRepository(db) {
   return {
     /**
-     * @param {{taskId: string, seg: string, owner: string, ownerKind: string, sessionId: string, phase?: string|null, pid?: number|null, status?: string, ts: string, goal?: string, meta?: object}} input
+     * @param {{taskId: string, seg: string, owner: string, ownerKind: string, sessionId: string, phase?: string|null, pid?: number|null, status?: string, ts: string, goal?: string, meta?: object, telemetry?: Record<string, unknown>}} input
+     *   `telemetry` is the flat camelCase DTO `normalizeSessionTelemetry` returns;
+     *   an omitted field keeps the recorded value (0013).
      */
     upsertByNaturalKey(input) {
       for (const field of ["taskId", "seg", "owner", "ownerKind", "sessionId"]) {
@@ -124,33 +229,39 @@ export function createAgentSessionsRepository(db) {
           details: { field: "status", allowed: ["running", "closed", "failed"] },
         });
       }
+      // 0013 — the telemetry columns are written in the same statement as the
+      // identity and `ts`, so the SSE cursor moves once and the drawer's refetch
+      // sees the new snapshot (plan §5.3). With no telemetry in the call the
+      // columns are not touched at all.
+      const withTelemetry = input.telemetry !== undefined;
+      const telemetry = withTelemetry ? mergeTelemetry(current, input.telemetry) : null;
+      const columns = [
+        "id", "task_id", "seg", "owner", "owner_kind", "session_id",
+        "phase", "pid", "status", "ts", "goal", "meta_json",
+        ...(withTelemetry ? TELEMETRY_COLUMN_NAMES : []),
+      ];
+      const values = [
+        id,
+        input.taskId,
+        input.seg,
+        input.owner,
+        input.ownerKind,
+        input.sessionId,
+        input.phase ?? null,
+        input.pid ?? null,
+        status,
+        input.ts,
+        goal,
+        JSON.stringify(meta),
+        ...(withTelemetry ? telemetryBindings(telemetry) : []),
+      ];
       try {
         db.prepare(
-          `INSERT INTO agent_sessions(id, task_id, seg, owner, owner_kind, session_id, phase, pid, status, ts, goal, meta_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO agent_sessions(${columns.join(", ")})
+           VALUES (${columns.map(() => "?").join(", ")})
            ON CONFLICT(task_id, seg, owner) DO UPDATE SET
-             owner_kind = excluded.owner_kind,
-             session_id = excluded.session_id,
-             phase = excluded.phase,
-             pid = excluded.pid,
-             status = excluded.status,
-             ts = excluded.ts,
-             goal = excluded.goal,
-             meta_json = excluded.meta_json`,
-        ).run(
-          id,
-          input.taskId,
-          input.seg,
-          input.owner,
-          input.ownerKind,
-          input.sessionId,
-          input.phase ?? null,
-          input.pid ?? null,
-          status,
-          input.ts,
-          goal,
-          JSON.stringify(meta),
-        );
+             ${columns.filter((column) => column !== "id").map((column) => `${column} = excluded.${column}`).join(",\n             ")}`,
+        ).run(...values);
       } catch (err) {
         throw mapSqliteError(err, { op: "agentSessions.upsert", table: "agent_sessions" });
       }
@@ -162,23 +273,34 @@ export function createAgentSessionsRepository(db) {
       return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
     },
 
-    /** @param {string} id */
-    close(id, { ts, status = "closed" } = {}) {
-      const info = db
-        .prepare("UPDATE agent_sessions SET status = ?, ts = ? WHERE id = ?")
-        .run(status, ts, id);
-      if (Number(info.changes) === 0) {
+    /**
+     * Close a row, optionally merging one last telemetry snapshot.
+     *
+     * **Close is a merge, never a blank**: a reaper closing a dead row carries no
+     * telemetry and the recorded values stay exactly as they were (plan §10). A
+     * supplied field replaces; an omitted one keeps.
+     *
+     * @param {string} id
+     * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>}} [options]
+     */
+    close(id, { ts, status = "closed", telemetry } = {}) {
+      const current = db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id);
+      if (current === undefined) {
         throw new DomainError("NOT_FOUND", { message: `no agent session ${id}`, details: { id } });
       }
+      const withTelemetry = telemetry !== undefined;
+      const assignments = ["status = ?", "ts = ?", ...(withTelemetry ? TELEMETRY_COLUMN_NAMES.map((column) => `${column} = ?`) : [])];
+      const values = [status, ts, ...(withTelemetry ? telemetryBindings(mergeTelemetry(current, telemetry)) : []), id];
+      db.prepare(`UPDATE agent_sessions SET ${assignments.join(", ")} WHERE id = ?`).run(...values);
       return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
     },
 
     /**
      * Close the session named by its natural key, or raise `NOT_FOUND`.
      * @param {string} taskId @param {string} seg @param {string} owner
-     * @param {{ts: string, status?: string}} options
+     * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>}} options
      */
-    closeByNaturalKey(taskId, seg, owner, { ts, status = "closed" } = {}) {
+    closeByNaturalKey(taskId, seg, owner, { ts, status = "closed", telemetry } = {}) {
       const row = db
         .prepare("SELECT id FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
         .get(taskId, seg, owner);
@@ -188,7 +310,7 @@ export function createAgentSessionsRepository(db) {
           details: { taskId, seg, owner },
         });
       }
-      return this.close(row.id, { ts, status });
+      return this.close(row.id, { ts, status, telemetry });
     },
 
     /** @param {string} taskId */

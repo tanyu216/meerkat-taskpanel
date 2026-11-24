@@ -6204,3 +6204,120 @@ describe("dead rows are recovered at once (TP-0277)", () => {
     );
   });
 });
+
+describe("session pool — the telemetry snapshot (TP-0416)", () => {
+  it("writes the role skill and the conversation at register, and the turn's readings at close", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const calls = recordCli(f);
+    const fake = fakePool({
+      behavior: async () => {
+        await waitMs(40);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const recorded = calls();
+    const set = recorded.find((argv) => argv.includes("session") && argv.includes("set"));
+    assert.ok(set, `a turn registers its telemetry; calls: ${JSON.stringify(recorded)}`);
+    const setValue = (flag) => set[set.indexOf(flag) + 1];
+    const worker = fake.opened.find((handle) => handle.role === "worker");
+    assert.equal(setValue("--role-skill"), "linus", "the role skill this dispatch opened with");
+    assert.equal(setValue("--role-skill-source"), "host-inject", "an inline host injects the skill");
+    assert.match(setValue("--started-at"), /^\d{4}-\d{2}-\d{2}T/, "the first dispatch stamps the start");
+    assert.equal(setValue("--usage-session"), worker.sessionId, "the runtime's own conversation");
+    assert.equal(setValue("--active-ms"), "0", "a first turn starts its counters at zero");
+    assert.equal(setValue("--turns"), "0");
+
+    const close = recorded.find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, `the terminal branch closes with the snapshot; calls: ${JSON.stringify(recorded)}`);
+    const closeValue = (flag) => close[close.indexOf(flag) + 1];
+    assert.ok(Number(closeValue("--active-ms")) >= 35, `active_ms was ${closeValue("--active-ms")}`);
+    assert.ok(Number(closeValue("--last-turn-ms")) >= 35, `last_turn_ms was ${closeValue("--last-turn-ms")}`);
+    assert.equal(closeValue("--turns"), "1");
+    assert.equal(closeValue("--usage-session"), worker.sessionId);
+    assert.equal(closeValue("--role-skill"), "linus", "the lane's role skill rides the close too");
+    await pool.stop();
+  });
+
+  it("annotates the model the runtime announced on init, and keeps the counters across the same conversation", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const calls = recordCli(f);
+    let fake;
+    fake = fakePool({
+      behavior: async ({ handle }) => {
+        // A fresh conversation: the adapter learns the runtime id and the model
+        // on `init`, after the row is already registered.
+        handle.sessionId = "sid-late";
+        fake.onEvent?.({ type: "init", sessionId: "sid-late", model: "deepseek-flash" });
+        await waitMs(30);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const sets = calls().filter((argv) => argv.includes("session") && argv.includes("set"));
+    assert.equal(sets.length, 2, `register plus one annotation; calls: ${JSON.stringify(calls())}`);
+    const annotation = sets[1];
+    const value = (flag) => annotation[annotation.indexOf(flag) + 1];
+    assert.equal(value("--usage-session"), "sid-late");
+    assert.equal(value("--model"), "deepseek-flash", "the LLM, never the harness");
+    assert.equal(value("--role-skill"), "linus");
+
+    // The accumulator lives in the pool's published state, so a restart inside
+    // the conversation continues instead of restarting.
+    const [record] = Object.values(pool.status().projects);
+    assert.equal(record.telemetry.usageSession, "sid-late");
+    assert.deepEqual(record.telemetry.models, ["deepseek-flash"]);
+    assert.equal(record.telemetry.turns, 1);
+    assert.ok(record.telemetry.activeMs >= 25);
+    await pool.stop();
+  });
+
+  it("never fails a turn when the telemetry board write is refused", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    // Every lifecycle write fails; the card turn still completes.
+    const failCli = join(f.dir, "cli.mjs");
+    writeFileSync(
+      failCli,
+      [
+        'process.stdout.write(JSON.stringify({ ok: false, error: { code: "CLI_IO", message: "board down" } }));',
+      ].join("\n"),
+      "utf8",
+    );
+    const fake = fakePool({
+      behavior: async () => {
+        await waitMs(20);
+        return {};
+      },
+    });
+    const logs = [];
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+    assert.ok(
+      logs.some((entry) => entry.meta?.event === "card_turn" && entry.meta?.outcome === "ok"),
+      `the turn still finished: ${JSON.stringify(logs.filter((e) => e.meta?.event === "card_turn"))}`,
+    );
+    await pool.stop();
+  });
+});

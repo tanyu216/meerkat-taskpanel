@@ -2667,6 +2667,17 @@ const BLOCKS = [
       "[data-agent-platform]",
       "[data-agent-platform-value]",
       "[data-agent-session-id]",
+      // TP-0416 · P1 — the telemetry strip the design round declared. The
+      // implementation ships Model / Time / Skills, so those six hooks are
+      // required now; `[data-session-tokens]` joins when P2 renders the Tokens
+      // row (a required hook the built bundle does not carry would red the
+      // gate for a row that deliberately does not exist yet).
+      "[data-session-telemetry]",
+      "[data-session-model]",
+      "[data-session-duration]",
+      "[data-session-skills]",
+      "[data-session-skill]",
+      "[data-skill-sources]",
     ],
     states: [],
     rules: [
@@ -2701,12 +2712,13 @@ const BLOCKS = [
           "naming its evidence in `[data-skill-sources]`; the role skill leads, five " +
           "chips show and the rest are `+N`). The sample covers running, closed, " +
           "partial (missing values render `—` with the reason on `title`) and " +
-          "no-telemetry (the strip is absent, not an empty skeleton). **Design round " +
-          "only**: these seven hooks are recorded here and in `design/BLOCKS.md` B16 " +
-          "but are deliberately not in this block's `required` yet — `required` feeds " +
-          "`implementationSelectors()`, which `blocks.bundle.test.mjs` demands in the " +
-          "built bundle, and P0 ships no product code. The implementation card moves " +
-          "them in with the strip (plan §8.4, §11 P0/P1).",
+          "no-telemetry (the strip is absent, not an empty skeleton). TP-0416 · P1 " +
+          "ships the strip's Model / Time / Skills rows, so their six hooks are in " +
+          "this block's `required` (plan §8.4, §11 P0/P1). " +
+          "`[data-session-tokens]` stays declared here and in `design/BLOCKS.md` " +
+          "B16 but is **not** required until P2 renders the Tokens row: `required` " +
+          "feeds `implementationSelectors()`, which `blocks.bundle.test.mjs` demands " +
+          "in the built bundle.",
       },
     ],
   },

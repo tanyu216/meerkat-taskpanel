@@ -6411,11 +6411,43 @@
           ],
           "flags": [
             {
+              "flag": "active-ms",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "cost-usd",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "failed",
               "as": "boolean",
               "value": null,
               "required": false,
               "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "last-turn-ms",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "model",
+              "as": "string",
+              "value": "<name>",
+              "required": false,
+              "repeat": true,
               "short": null
             },
             {
@@ -6427,9 +6459,105 @@
               "short": null
             },
             {
+              "flag": "role-skill",
+              "as": "string",
+              "value": "<name>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "role-skill-source",
+              "as": "string",
+              "value": "<host-inject|opener>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "runtime-version",
+              "as": "string",
+              "value": "<version>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "seg",
               "as": "string",
               "value": "<seg>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "skills",
+              "as": "string",
+              "value": "<json>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "started-at",
+              "as": "string",
+              "value": "<iso>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "token-source",
+              "as": "string",
+              "value": "<runtime-report|host-measured|mixed>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "tokens-cache-read",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "tokens-cache-write",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "tokens-input",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "tokens-output",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "turns",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "usage-session",
+              "as": "string",
+              "value": "<native-id>",
               "required": false,
               "repeat": false,
               "short": null
@@ -6525,9 +6653,33 @@
           ],
           "flags": [
             {
+              "flag": "active-ms",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "cost-usd",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "goal",
               "as": "string",
               "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "last-turn-ms",
+              "as": "number",
+              "value": "<n>",
               "required": false,
               "repeat": false,
               "short": null
@@ -6538,6 +6690,14 @@
               "value": null,
               "required": false,
               "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "model",
+              "as": "string",
+              "value": "<name>",
+              "required": false,
+              "repeat": true,
               "short": null
             },
             {
@@ -6573,6 +6733,30 @@
               "short": null
             },
             {
+              "flag": "role-skill",
+              "as": "string",
+              "value": "<name>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "role-skill-source",
+              "as": "string",
+              "value": "<host-inject|opener>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "runtime-version",
+              "as": "string",
+              "value": "<version>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "seg",
               "as": "string",
               "value": "<seg>",
@@ -6584,6 +6768,78 @@
               "flag": "session",
               "as": "string",
               "value": "<task-id>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "skills",
+              "as": "string",
+              "value": "<json>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "started-at",
+              "as": "string",
+              "value": "<iso>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "token-source",
+              "as": "string",
+              "value": "<runtime-report|host-measured|mixed>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "tokens-cache-read",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "tokens-cache-write",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "tokens-input",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "tokens-output",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "turns",
+              "as": "number",
+              "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "usage-session",
+              "as": "string",
+              "value": "<native-id>",
               "required": false,
               "repeat": false,
               "short": null

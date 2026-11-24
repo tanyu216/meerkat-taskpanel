@@ -55,7 +55,7 @@ const TINY = {
 describe("storage/migrations — the shipped set", () => {
   it("reads the shipped migrations in version order with stable checksums", () => {
     const migrations = listMigrations();
-    assert.deepEqual(migrations.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012"]);
+    assert.deepEqual(migrations.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
     assert.deepEqual(migrations.map((m) => m.name), [
       "init",
       "card_acceptance_model",
@@ -69,6 +69,7 @@ describe("storage/migrations — the shipped set", () => {
       "evolution_freeze",
       "evolution_container_guards",
       "evolution_goal_and_criteria_128",
+      "session_telemetry",
     ]);
     for (const migration of migrations) {
       assert.match(migration.checksum, /^[0-9a-f]{64}$/);
@@ -82,17 +83,17 @@ describe("storage/migrations — the shipped set", () => {
     const board = await createTempBoard({ migrate: false });
     try {
       const first = applyMigrations(board.db);
-      assert.deepEqual(first.applied.map((a) => a.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012"]);
+      assert.deepEqual(first.applied.map((a) => a.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
       assert.deepEqual(first.skipped, []);
       for (const entry of first.applied) assert.equal(typeof entry.ms, "number");
 
       const second = applyMigrations(board.db);
       assert.deepEqual(second.applied, [], "re-apply must be a no-op");
-      assert.deepEqual(second.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012"]);
+      assert.deepEqual(second.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
 
       const rows = board.db.prepare("SELECT version, checksum FROM schema_migrations ORDER BY version").all();
       assert.equal(rows.length, listMigrations().length, "one bookkeeping row per shipped file");
-      assert.deepEqual([...appliedMigrations(board.db).keys()], ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012"]);
+      assert.deepEqual([...appliedMigrations(board.db).keys()], ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
     } finally {
       board.close();
     }
@@ -1028,5 +1029,90 @@ describe("storage/migrations — the 0012 evolution goal upgrade", () => {
     } finally {
       board.close();
     }
+  });
+});
+
+describe("storage/migrations — the 0013 session telemetry columns", () => {
+  /** The counters the migration constrains; each is nullable and >= 0. */
+  const NUMERIC = Object.freeze([
+    "tokens_input",
+    "tokens_output",
+    "tokens_cache_read",
+    "tokens_cache_write",
+    "cost_usd",
+    "active_ms",
+    "last_turn_ms",
+    "turns",
+  ]);
+
+  it("adds every telemetry column and defaults the two lists to an empty array", async () => {
+    await withBoard(({ db }) => {
+      const columns = new Map(
+        db.prepare("PRAGMA table_info(agent_sessions)").all().map((column) => [column.name, column]),
+      );
+      for (const name of [
+        "usage_session",
+        "model",
+        "models_json",
+        "role_skill",
+        "role_skill_source",
+        "skills_json",
+        ...NUMERIC,
+        "started_at",
+        "token_source",
+        "runtime_version",
+      ]) {
+        assert.ok(columns.has(name), `agent_sessions is missing ${name}`);
+      }
+      assert.equal(columns.get("models_json").notnull, 1);
+      assert.match(String(columns.get("models_json").dflt_value), /\[\]/);
+      assert.equal(columns.get("skills_json").notnull, 1);
+      assert.match(String(columns.get("skills_json").dflt_value), /\[\]/);
+      // Every counter is optional: an old row and a row whose runtime reported
+      // nothing must read as unknown (NULL), never as a real zero.
+      for (const name of NUMERIC) assert.equal(columns.get(name).notnull, 0, `${name} must be nullable`);
+
+      insertProject(db);
+      insertTask(db, { id: "t1", identifier: "PROJ-1" });
+      db.prepare(
+        "INSERT INTO agent_sessions(id, task_id, seg, owner, owner_kind, session_id, status, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run("s1", "t1", "worker", "linus", "claude", "sess-1", "running", TS);
+
+      const row = db.prepare("SELECT * FROM agent_sessions WHERE id = 's1'").get();
+      assert.equal(row.models_json, "[]");
+      assert.equal(row.skills_json, "[]");
+      for (const name of NUMERIC) assert.equal(row[name], null, `${name} starts NULL`);
+      assert.equal(row.usage_session, null);
+      assert.equal(row.role_skill, null);
+    });
+  });
+
+  it("accepts a real zero and NULL, and refuses a negative on every counter", async () => {
+    await withBoard(({ db }) => {
+      insertProject(db);
+      insertTask(db, { id: "t1", identifier: "PROJ-1" });
+      db.prepare(
+        "INSERT INTO agent_sessions(id, task_id, seg, owner, owner_kind, session_id, status, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run("s1", "t1", "worker", "linus", "claude", "sess-1", "running", TS);
+
+      // Zero is a value, not a missing one.
+      db.prepare("UPDATE agent_sessions SET active_ms = 0, turns = 0, cost_usd = 0 WHERE id = 's1'").run();
+      const zero = db.prepare("SELECT active_ms, turns, cost_usd FROM agent_sessions WHERE id = 's1'").get();
+      assert.deepEqual({ ...zero }, { active_ms: 0, turns: 0, cost_usd: 0 });
+
+      // An ALTER-added CHECK is invisible to `contract/sql-parity` (it parses
+      // `CREATE TABLE` only), so this raw-SQL loop is the only pin that the
+      // counters cannot go negative.
+      for (const name of NUMERIC) {
+        assert.throws(
+          () => db.prepare(`UPDATE agent_sessions SET ${name} = -1 WHERE id = 's1'`).run(),
+          /CHECK constraint failed/,
+          `${name} must refuse a negative`,
+        );
+      }
+
+      db.prepare("UPDATE agent_sessions SET active_ms = NULL, cost_usd = NULL WHERE id = 's1'").run();
+      assert.equal(db.prepare("SELECT active_ms FROM agent_sessions WHERE id = 's1'").get().active_ms, null);
+    });
   });
 });

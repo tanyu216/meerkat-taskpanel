@@ -174,7 +174,14 @@ class CodexSession {
         this.closed = true;
         return { ok: false, error: `resumed thread id mismatch (${this.threadId} != ${resumeId})` };
       }
-      this.pool.onEvent?.({ type: "init", sessionId: this.sessionId, cwd: this.cwd });
+      // `Thread.model` is the thread's configured model — not per-turn execution
+      // telemetry, but the only model fact the app-server reports (plan §3.4).
+      this.pool.onEvent?.({
+        type: "init",
+        sessionId: this.sessionId,
+        cwd: this.cwd,
+        ...(typeof thread.model === "string" && thread.model !== "" ? { model: thread.model } : {}),
+      });
       return { ok: true };
     } catch (err) {
       this.closed = true;

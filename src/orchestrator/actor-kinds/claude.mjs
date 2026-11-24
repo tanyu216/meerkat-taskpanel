@@ -192,7 +192,15 @@ class ClaudeSession {
       if (this.resumeId !== null && this.sessionId !== this.resumeId) this.resumeMismatch = true;
     }
     if (event.type === "system" && event.subtype === "init") {
-      this.onEvent?.({ type: "init", sessionId: this.sessionId, cwd: this.cwd });
+      // TP-0416 — the runtime's model rides `init`. It is the LLM the session
+      // actually runs, which the harness kind (`claude`) is not: a gateway can
+      // route it anywhere.
+      this.onEvent?.({
+        type: "init",
+        sessionId: this.sessionId,
+        cwd: this.cwd,
+        ...(typeof event.model === "string" && event.model !== "" ? { model: event.model } : {}),
+      });
       return;
     }
     if (event.type === "assistant") {

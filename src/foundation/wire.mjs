@@ -361,6 +361,66 @@ export function attachmentToWire(attachment) {
 }
 
 /** @param {object} session a core AgentSession DTO */
+/**
+ * One session row's telemetry (0013), or `null` when it carries none.
+ *
+ * The nested object is the session-telemetry plan's §7.1 shape. `tokens` and
+ * `duration` always exist inside a non-null object — their members are nullable
+ * — so a client reads one stable shape whether the runtime reported a counter
+ * or not; a counter that was never reported is `null`, never `0` (`0` is a real
+ * value). A row with no telemetry at all (an old row, a manual/human row) is
+ * `null`, and the drawer hides the strip.
+ *
+ * @param {object} session an `agent_sessions` DTO
+ */
+export function sessionTelemetryToWire(session) {
+  const models = Array.isArray(session.models) ? session.models : [];
+  const skills = Array.isArray(session.skills) ? session.skills : [];
+  const scalars = [
+    session.usageSession,
+    session.model,
+    session.roleSkill,
+    session.roleSkillSource,
+    session.tokensInput,
+    session.tokensOutput,
+    session.tokensCacheRead,
+    session.tokensCacheWrite,
+    session.costUsd,
+    session.startedAt,
+    session.activeMs,
+    session.lastTurnMs,
+    session.turns,
+    session.tokenSource,
+    session.runtimeVersion,
+  ];
+  if (scalars.every((value) => value === null || value === undefined) && models.length === 0 && skills.length === 0) {
+    return null;
+  }
+  return {
+    usage_session: session.usageSession ?? null,
+    model: session.model ?? null,
+    models,
+    role_skill: session.roleSkill ?? null,
+    role_skill_source: session.roleSkillSource ?? null,
+    skills,
+    tokens: {
+      input: session.tokensInput ?? null,
+      output: session.tokensOutput ?? null,
+      cache_read: session.tokensCacheRead ?? null,
+      cache_write: session.tokensCacheWrite ?? null,
+    },
+    cost_usd: session.costUsd ?? null,
+    duration: {
+      started_at: session.startedAt ?? null,
+      active_ms: session.activeMs ?? null,
+      last_turn_ms: session.lastTurnMs ?? null,
+      turns: session.turns ?? null,
+    },
+    token_source: session.tokenSource ?? null,
+    runtime_version: session.runtimeVersion ?? null,
+  };
+}
+
 export function sessionToWire(session) {
   if (session === null || session === undefined) return null;
   return {
@@ -378,6 +438,9 @@ export function sessionToWire(session) {
     // 0036 — opaque host observations (harness, thread id, log path). The board
     // stores and returns them verbatim; it does not interpret the keys.
     meta: session.meta ?? {},
+    // TP-0416 — the runtime-reported snapshot (model set, durations, role skill,
+    // tokens, evidence). `null` when the row carries none.
+    telemetry: sessionTelemetryToWire(session),
   };
 }
 

@@ -53,6 +53,56 @@ function metaArgs(meta) {
 }
 
 /**
+ * TP-0416 — the telemetry snapshot → the CLI's telemetry flag group.
+ *
+ * The accumulator is camelCase (what the pool keeps); the flags are the frozen
+ * CLI surface. **Only known values are sent**: an `undefined`/`null` member is
+ * omitted, and the board's merge keeps whatever it recorded. That is what makes
+ * a cold start safe — it can never blank a good snapshot with a value it did not
+ * observe.
+ *
+ * @param {object|undefined|null} telemetry
+ * @returns {string[]}
+ */
+export function telemetryArgs(telemetry) {
+  if (telemetry === null || typeof telemetry !== "object") return [];
+  const args = [];
+  const models = Array.isArray(telemetry.models) ? telemetry.models : [];
+  for (const model of models) {
+    if (typeof model === "string" && model !== "") args.push("--model", model);
+  }
+  if (models.length === 0 && typeof telemetry.model === "string" && telemetry.model !== "") {
+    args.push("--model", telemetry.model);
+  }
+  const text = (flag, value) => {
+    if (typeof value === "string" && value !== "") args.push(flag, value);
+  };
+  const count = (flag, value) => {
+    if (Number.isInteger(value) && value >= 0) args.push(flag, String(value));
+  };
+  text("--role-skill", telemetry.roleSkill);
+  text("--role-skill-source", telemetry.roleSkillSource);
+  if (Array.isArray(telemetry.skills) && telemetry.skills.length > 0) {
+    args.push("--skills", JSON.stringify(telemetry.skills));
+  }
+  count("--tokens-input", telemetry.tokensInput);
+  count("--tokens-output", telemetry.tokensOutput);
+  count("--tokens-cache-read", telemetry.tokensCacheRead);
+  count("--tokens-cache-write", telemetry.tokensCacheWrite);
+  if (typeof telemetry.costUsd === "number" && Number.isFinite(telemetry.costUsd) && telemetry.costUsd >= 0) {
+    args.push("--cost-usd", String(telemetry.costUsd));
+  }
+  text("--started-at", telemetry.startedAt);
+  count("--active-ms", telemetry.activeMs);
+  count("--last-turn-ms", telemetry.lastTurnMs);
+  count("--turns", telemetry.turns);
+  text("--usage-session", telemetry.usageSession);
+  text("--token-source", telemetry.tokenSource);
+  text("--runtime-version", telemetry.runtimeVersion);
+  return args;
+}
+
+/**
  * @param {{
  *   opts: object,
  *   log?: (line: string, meta?: object) => void,
@@ -64,6 +114,7 @@ function metaArgs(meta) {
  *   register: (input: object) => object,
  *   annotate: (input: object) => object,
  *   close: (input: object) => object,
+ *   read: (input: object) => object|null,
  *   reconcile: (input: object) => object,
  * }}
  */
@@ -117,7 +168,7 @@ export function createBoardSession(input = {}) {
   /**
    * Run one session row as `running` (or refresh it for the new round).
    *
-   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, phase?: string|null, pid?: number|null, round?: number, generation?: number, planMode?: string|null, carry?: string|null, meta?: object}} input
+   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, phase?: string|null, pid?: number|null, round?: number, generation?: number, planMode?: string|null, carry?: string|null, meta?: object, telemetry?: object}} input
    */
   function register(input = {}) {
     const card = String(input.card ?? "");
@@ -156,6 +207,7 @@ export function createBoardSession(input = {}) {
       args.push("--meta", `carry=${input.carry}`);
     }
     args.push(...metaArgs(input.meta));
+    args.push(...telemetryArgs(input.telemetry));
     return call(args);
   }
 
@@ -169,7 +221,7 @@ export function createBoardSession(input = {}) {
    * re-registration that omits a field would blank it — `--goal` is the one
    * field deliberately left out, since the board keeps the recorded sentence.
    *
-   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, phase?: string|null, pid?: number|null, meta?: object}} input
+   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, phase?: string|null, pid?: number|null, meta?: object, telemetry?: object}} input
    */
   function annotate(input = {}) {
     const card = String(input.card ?? "");
@@ -194,6 +246,7 @@ export function createBoardSession(input = {}) {
     const pid = Number(input.pid);
     if (Number.isInteger(pid) && pid > 1) args.push("--pid", String(pid));
     args.push(...metaArgs(input.meta));
+    args.push(...telemetryArgs(input.telemetry));
     return call(args);
   }
 
@@ -202,7 +255,7 @@ export function createBoardSession(input = {}) {
    * board was down at the start of the turn) answers `NOT_FOUND`; that is not a
    * failure worth a line.
    *
-   * @param {{card: string, seg: string, owner: string, failed?: boolean}} input
+   * @param {{card: string, seg: string, owner: string, failed?: boolean, telemetry?: object}} input
    */
   function close(input = {}) {
     const card = String(input.card ?? "");
@@ -213,7 +266,34 @@ export function createBoardSession(input = {}) {
     }
     const args = ["session", "close", card, "--seg", seg, "--owner", owner];
     if (input.failed === true) args.push("--failed");
+    // The final snapshot merges with the close: the board keeps any value the
+    // pool did not observe (0013, plan §6.2).
+    args.push(...telemetryArgs(input.telemetry));
     return call(args, { ignore: ["NOT_FOUND"] });
+  }
+
+  /**
+   * Read one card's session row — the cold-start half of the telemetry merge
+   * (plan §6.3).
+   *
+   * The pool prefers its own state file; when a worker record predates the
+   * telemetry fields, the board row is the only place the snapshot exists, so
+   * one bounded read recovers it instead of restarting the counters at zero.
+   * Best effort: a board that is down answers `null`, exactly like every other
+   * write here.
+   *
+   * @param {{card: string, seg: string, owner: string}} input
+   * @returns {object|null} the wire session row, or null
+   */
+  function read(input = {}) {
+    const card = String(input.card ?? "");
+    const seg = String(input.seg ?? "");
+    const owner = String(input.owner ?? "").trim();
+    if (card === "" || seg === "" || owner === "") return null;
+    const listed = call(["session", "list", card, "--json"]);
+    if (listed?.ok !== true) return null;
+    const rows = Array.isArray(listed.data?.sessions) ? listed.data.sessions : [];
+    return rows.find((row) => row?.seg === seg && row?.owner === owner) ?? null;
   }
 
   /**
@@ -271,5 +351,5 @@ export function createBoardSession(input = {}) {
     return { ok: true, closed, skipped, failed, timedOut };
   }
 
-  return { loopId, register, annotate, close, reconcile };
+  return { loopId, register, annotate, close, read, reconcile };
 }

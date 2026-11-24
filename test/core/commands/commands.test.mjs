@@ -1012,3 +1012,104 @@ describe("commands/delivery — a path anchor needs a commit anchor", () => {
     });
   });
 });
+
+describe("commands/agent-sessions — telemetry (0013)", () => {
+  const register = (commands, task, telemetry, extra = {}) => commands.registerSession({
+    taskId: task.id,
+    seg: "worker",
+    owner: "linus",
+    ownerKind: "claude",
+    sessionId: "s-telemetry",
+    ...(telemetry === undefined ? {} : { telemetry }),
+    ...extra,
+  });
+
+  it("accepts the snake_case wire object and writes it flat", async () => {
+    await board(({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "telemetry", actor: AGENT });
+      const session = register(commands, task, {
+        usage_session: "native-1",
+        models: ["deepseek-flash", "gpt-4o-mini"],
+        role_skill: "linus",
+        role_skill_source: "host-inject",
+        started_at: TS,
+        active_ms: 60_000,
+        last_turn_ms: 30_000,
+        turns: 1,
+      });
+      assert.equal(session.usageSession, "native-1");
+      assert.deepEqual(session.models, ["deepseek-flash", "gpt-4o-mini"]);
+      assert.equal(session.model, "deepseek-flash", "the primary is the first of the set");
+      assert.equal(session.roleSkill, "linus");
+      assert.equal(session.roleSkillSource, "host-inject");
+      assert.equal(session.activeMs, 60_000);
+      assert.equal(session.lastTurnMs, 30_000);
+      assert.equal(session.turns, 1);
+    });
+  });
+
+  it("refuses a bad snapshot before writing anything", async () => {
+    await board(({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "bad telemetry", actor: AGENT });
+      assert.throws(
+        () => register(commands, task, { role_skill_source: "pasted" }),
+        (err) => err.code === "VALIDATION_FAILED" && err.details.field === "telemetry.role_skill_source",
+      );
+      assert.throws(
+        () => register(commands, task, { active_ms: -1 }),
+        (err) => err.code === "VALIDATION_FAILED" && err.details.field === "telemetry.active_ms",
+      );
+      assert.deepEqual(commands.listSessions({ taskId: task.id }), [], "a refused write stores no row");
+    });
+  });
+
+  it("resets the counters when the native session changes, and merges within one", async () => {
+    await board(({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "reset", actor: AGENT });
+      register(commands, task, {
+        usage_session: "native-1",
+        role_skill: "linus",
+        active_ms: 600_000,
+        turns: 4,
+      });
+      const merged = register(commands, task, { last_turn_ms: 1_000 });
+      assert.equal(merged.activeMs, 600_000, "same conversation merges");
+      assert.equal(merged.turns, 4);
+      const reset = register(commands, task, { usage_session: "native-2", started_at: TS2 });
+      assert.equal(reset.usageSession, "native-2");
+      assert.equal(reset.activeMs, null, "a new conversation starts its own counters");
+      assert.equal(reset.turns, null);
+      assert.equal(reset.roleSkill, "linus", "the lane's role skill is not a conversation counter");
+    });
+  });
+
+  it("closes with a final snapshot and preserves the values when the reaper closes without one", async () => {
+    let now = TS;
+    await board(({ commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "reaper telemetry", actor: AGENT });
+      const session = register(commands, task, {
+        usage_session: "native-1",
+        active_ms: 60_000,
+        turns: 1,
+        started_at: TS,
+      }, { pid: deadPid() });
+
+      now = TS2;
+      const reaped = commands.reapDeadSessions({ graceMs: 0 });
+      assert.deepEqual(reaped.reaped.map((row) => row.id), [session.id]);
+      const row = commands.listSessions({ taskId: task.id }).find((r) => r.id === session.id);
+      assert.equal(row.status, "failed");
+      assert.equal(row.activeMs, 60_000, "close is a merge: the reaper carries no payload and blanks nothing");
+      assert.equal(row.usageSession, "native-1");
+
+      // A close that does carry the final snapshot merges it.
+      const closed = commands.closeSession({
+        sessionId: session.id,
+        telemetry: { active_ms: 120_000, turns: 2, last_turn_ms: 60_000 },
+        actor: AGENT,
+      });
+      assert.equal(closed.activeMs, 120_000);
+      assert.equal(closed.turns, 2);
+    }, { clock: () => now });
+  });
+});

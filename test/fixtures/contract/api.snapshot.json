@@ -1694,6 +1694,79 @@
                 "running"
               ],
               "type": "string"
+            },
+            "telemetry": {
+              "additionalProperties": true,
+              "properties": {
+                "active_ms": {
+                  "type": "integer"
+                },
+                "cost_usd": {
+                  "type": "number"
+                },
+                "last_turn_ms": {
+                  "type": "integer"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "models": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "role_skill": {
+                  "type": "string"
+                },
+                "role_skill_source": {
+                  "enum": [
+                    "host-inject",
+                    "opener"
+                  ],
+                  "type": "string"
+                },
+                "runtime_version": {
+                  "type": "string"
+                },
+                "skills": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "started_at": {
+                  "type": "string"
+                },
+                "token_source": {
+                  "enum": [
+                    "host-measured",
+                    "mixed",
+                    "runtime-report"
+                  ],
+                  "type": "string"
+                },
+                "tokens_cache_read": {
+                  "type": "integer"
+                },
+                "tokens_cache_write": {
+                  "type": "integer"
+                },
+                "tokens_input": {
+                  "type": "integer"
+                },
+                "tokens_output": {
+                  "type": "integer"
+                },
+                "turns": {
+                  "type": "integer"
+                },
+                "usage_session": {
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "type": "object"
             }
           },
           "required": [],
@@ -1716,6 +1789,79 @@
                 "running"
               ],
               "type": "string"
+            },
+            "telemetry": {
+              "additionalProperties": true,
+              "properties": {
+                "active_ms": {
+                  "type": "integer"
+                },
+                "cost_usd": {
+                  "type": "number"
+                },
+                "last_turn_ms": {
+                  "type": "integer"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "models": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "role_skill": {
+                  "type": "string"
+                },
+                "role_skill_source": {
+                  "enum": [
+                    "host-inject",
+                    "opener"
+                  ],
+                  "type": "string"
+                },
+                "runtime_version": {
+                  "type": "string"
+                },
+                "skills": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "started_at": {
+                  "type": "string"
+                },
+                "token_source": {
+                  "enum": [
+                    "host-measured",
+                    "mixed",
+                    "runtime-report"
+                  ],
+                  "type": "string"
+                },
+                "tokens_cache_read": {
+                  "type": "integer"
+                },
+                "tokens_cache_write": {
+                  "type": "integer"
+                },
+                "tokens_input": {
+                  "type": "integer"
+                },
+                "tokens_output": {
+                  "type": "integer"
+                },
+                "turns": {
+                  "type": "integer"
+                },
+                "usage_session": {
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "type": "object"
             }
           },
           "required": [],
@@ -1744,6 +1890,79 @@
                 "running"
               ],
               "type": "string"
+            },
+            "telemetry": {
+              "additionalProperties": true,
+              "properties": {
+                "active_ms": {
+                  "type": "integer"
+                },
+                "cost_usd": {
+                  "type": "number"
+                },
+                "last_turn_ms": {
+                  "type": "integer"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "models": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "role_skill": {
+                  "type": "string"
+                },
+                "role_skill_source": {
+                  "enum": [
+                    "host-inject",
+                    "opener"
+                  ],
+                  "type": "string"
+                },
+                "runtime_version": {
+                  "type": "string"
+                },
+                "skills": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "started_at": {
+                  "type": "string"
+                },
+                "token_source": {
+                  "enum": [
+                    "host-measured",
+                    "mixed",
+                    "runtime-report"
+                  ],
+                  "type": "string"
+                },
+                "tokens_cache_read": {
+                  "type": "integer"
+                },
+                "tokens_cache_write": {
+                  "type": "integer"
+                },
+                "tokens_input": {
+                  "type": "integer"
+                },
+                "tokens_output": {
+                  "type": "integer"
+                },
+                "turns": {
+                  "type": "integer"
+                },
+                "usage_session": {
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "type": "object"
             }
           },
           "required": [],
@@ -1992,9 +2211,44 @@
         "session_id": "string",
         "status": "string",
         "task_id": "string",
+        "telemetry": "object",
         "ts": "string"
       },
       "shape": "session"
+    },
+    {
+      "fields": {
+        "cost_usd": "number",
+        "duration": "object",
+        "model": "string",
+        "models": "array",
+        "role_skill": "string",
+        "role_skill_source": "string",
+        "runtime_version": "string",
+        "skills": "array",
+        "token_source": "string",
+        "tokens": "object",
+        "usage_session": "string"
+      },
+      "shape": "session.telemetry"
+    },
+    {
+      "fields": {
+        "active_ms": "number",
+        "last_turn_ms": "number",
+        "started_at": "string",
+        "turns": "number"
+      },
+      "shape": "session.telemetry.duration"
+    },
+    {
+      "fields": {
+        "cache_read": "number",
+        "cache_write": "number",
+        "input": "number",
+        "output": "number"
+      },
+      "shape": "session.telemetry.tokens"
     },
     {
       "fields": {

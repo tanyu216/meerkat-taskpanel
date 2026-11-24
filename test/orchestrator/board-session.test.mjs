@@ -230,3 +230,89 @@ describe("board session writer", () => {
     assert.equal(calls.length, 0);
   });
 });
+
+describe("board session writer — telemetry (TP-0416)", () => {
+  it("sends the known snapshot as the telemetry flag group and omits the unknown", () => {
+    const { run, calls } = recorder();
+    const board = createBoardSession({ opts: { state }, run });
+    board.register({
+      card: "TP-1",
+      seg: "worker",
+      owner: "Linus",
+      ownerKind: "claude",
+      phase: "worker",
+      pid: 4242,
+      telemetry: {
+        usageSession: "native-1",
+        models: ["deepseek-flash", "gpt-4o-mini"],
+        roleSkill: "linus",
+        roleSkillSource: "host-inject",
+        startedAt: "2026-11-24T18:49:49.294Z",
+        activeMs: 60_000,
+        lastTurnMs: null,
+        turns: 1,
+        model: null,
+      },
+    });
+    const args = calls[0].args;
+    const joined = args.join(" ");
+    assert.match(joined, /--usage-session native-1/);
+    assert.deepEqual(args.filter((a, i) => args[i - 1] === "--model"), ["deepseek-flash", "gpt-4o-mini"]);
+    assert.match(joined, /--role-skill linus/);
+    assert.match(joined, /--role-skill-source host-inject/);
+    assert.match(joined, /--started-at 2026-11-24T18:49:49\.294Z/);
+    assert.match(joined, /--active-ms 60000/);
+    assert.match(joined, /--turns 1/);
+    assert.equal(joined.includes("--last-turn-ms"), false, "a null reading is omitted, not sent as 0");
+    assert.deepEqual(
+      args.slice(-2),
+      ["--usage-session", "native-1"],
+      "the telemetry group closes the row's argv",
+    );
+  });
+
+  it("falls back to the single model and sends skill evidence as JSON", () => {
+    const { run, calls } = recorder();
+    const board = createBoardSession({ opts: { state }, run });
+    board.close({
+      card: "TP-1",
+      seg: "worker",
+      owner: "Linus",
+      telemetry: { model: "claude-opus-5-5", skills: [{ name: "meerkat", sources: ["skill-tool"] }] },
+    });
+    const joined = calls[0].args.join(" ");
+    assert.match(joined, /--model claude-opus-5-5/);
+    assert.match(joined, /--skills \[\{"name":"meerkat","sources":\["skill-tool"\]\}\]/);
+    assert.match(joined, /^session close TP-1 --seg worker --owner Linus/);
+  });
+
+  it("writes nothing telemetry-wise when the caller observed nothing", () => {
+    const { run, calls } = recorder();
+    const board = createBoardSession({ opts: { state }, run });
+    board.register({ card: "TP-1", seg: "worker", owner: "Linus", ownerKind: "claude" });
+    const joined = calls[0].args.join(" ");
+    for (const flag of ["--model", "--usage-session", "--started-at", "--active-ms", "--turns"]) {
+      assert.equal(joined.includes(flag), false, `${flag} must not be sent without a value`);
+    }
+  });
+
+  it("reads one card's row back, and answers null when the board cannot be read", () => {
+    const rows = [
+      { seg: "reviewer", owner: "Linus", telemetry: { usage_session: null } },
+      { seg: "worker", owner: "Linus", telemetry: { usage_session: "native-1" } },
+    ];
+    const ok = recorder((args) =>
+      args[0] === "session" && args[1] === "list"
+        ? { ok: true, data: { sessions: rows } }
+        : { ok: true, data: {} },
+    );
+    const board = createBoardSession({ opts: { state }, run: ok.run });
+    assert.deepEqual(board.read({ card: "TP-1", seg: "worker", owner: "Linus" }), rows[1]);
+    assert.equal(board.read({ card: "TP-1", seg: "worker", owner: "Nobody" }), null);
+    assert.equal(ok.calls[0].args.join(" "), "session list TP-1 --json");
+
+    const down = recorder(() => ({ ok: false, code: "CLI_IO", error: "board is down" }));
+    const offline = createBoardSession({ opts: { state }, run: down.run, log: () => {} });
+    assert.equal(offline.read({ card: "TP-1", seg: "worker", owner: "Linus" }), null);
+  });
+});

@@ -45,7 +45,7 @@ rl.on("line", (line) => {
   if (msg.method === "thread/start" || msg.method === "thread/resume") {
     appendFileSync(join(base, "threads.jsonl"), JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
     const id = msg.params?.threadId ?? "th-" + nextThread++;
-    send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id, sessionId: id, cwd: msg.params?.cwd ?? null } } });
+    send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id, sessionId: id, model: "gpt-5.1-codex", cwd: msg.params?.cwd ?? null } } });
     return;
   }
   if (msg.method === "turn/start") {
@@ -295,5 +295,21 @@ rl.on("line", (line) => {
     const failed = await resumed.send("resume", { timeoutMs: 5000 });
     assert.equal(failed.ok, false);
     assert.equal(failed.resumeFailed, true);
+  });
+});
+
+describe("codex session telemetry — the model", () => {
+  it("publishes the thread's model on the init event", async (t) => {
+    const f = fixture(t);
+    const events = [];
+    const pool = createCodexPool({ opts: {}, bin: f.bin, log: f.log, onEvent: (event) => events.push(event) });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.app, role: "worker" });
+    const outcome = await session.send("hello", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    const init = events.find((event) => event.type === "init");
+    assert.ok(init, `no init event: ${JSON.stringify(events)}`);
+    assert.equal(init.model, "gpt-5.1-codex", "Thread.model is the one model fact the app-server reports");
+    await session.close();
   });
 });
