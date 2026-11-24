@@ -51,9 +51,10 @@ hidden until opened.
 | `package.json` | declared devDependencies + `build:css` script |
 | `.gitignore` | keeps `node_modules/` out of the repository |
 
-The 2026-10 proposal pages (`index-detail-*`, `index-brand-*`, `index-topbar-*`) and
-their two machine checks (`check-detail-views.mjs`, `check-drawer-tabs.mjs`) were removed
-on 2026-11-25: the design they proposed is the one `index.html` carries, and the rounds'
+The 2026-10 proposal pages (`index-detail-*`, `index-brand-*`, `index-topbar-*`), their
+two machine checks (`check-detail-views.mjs`, `check-drawer-tabs.mjs`) and their capture
+set (`screenshots/d2-*`, `screenshots/d2v*`) were removed on 2026-11-25: the design they
+proposed is the one `index.html` carries, and the rounds'
 records are `../fidelity-r12.md` (§2.3 边界 5) and `../fidelity-r13.md` (§10). Their
 history stays in git.
 
