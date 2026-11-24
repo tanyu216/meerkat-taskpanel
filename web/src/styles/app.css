@@ -2349,6 +2349,15 @@ button.td-prop-value:hover {
   font-size: var(--text-12);
   color: var(--brand-text-3);
 }
+/* One gloss line under a group title (the 后置 group states its direction).
+   One step quieter than the title it explains; the group's own 4px gap is the
+   only spacing. */
+.td-rel-group-hint {
+  margin: 0;
+  font-size: var(--text-11);
+  line-height: 1.45;
+  color: var(--brand-text-3);
+}
 /* An evolution's Children group carries the round that planned each subtask.
    The label speaks in the group title's own voice, one step quieter, so a round
    reads as a subdivision of Children rather than a second group. A non-evolution

@@ -2454,6 +2454,10 @@ async function submitComment() {
                no invented status. -->
           <div v-if="blocksRows.length" class="td-rel-group" data-rel-group="blocks" data-detail-blocks>
             <span class="td-rel-group-title" data-i18n="relations.blocksGroup">{{ $t("relations.blocksGroup") }}</span>
+            <!-- The word 后置 does not say the edge's direction by itself, so the
+                 group glosses it: every row below is a card that depends on this
+                 one. A line of copy, not a control — read-only, like the rows. -->
+            <p class="td-rel-group-hint" data-detail-blocks-hint data-i18n="relations.blocksHint">{{ $t("relations.blocksHint") }}</p>
             <ul class="td-dv-list">
               <li v-for="row in blocksRows" :key="row.key" class="td-dv-item" data-detail-blocks-row>
                 <span class="td-dv-text td-dv-card-row">

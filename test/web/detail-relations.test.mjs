@@ -221,6 +221,13 @@ describe("web/detail-relations — the new copy", () => {
     assert.equal(EXTRA.zh["relations.blocksGroup"], "后置");
   });
 
+  it("glosses the downstream group in both languages, so 后置 says who depends on whom", () => {
+    // 后置 alone reads as a second prerequisite list: the reader has to know the
+    // edge's direction to tell it from 前置依赖. The gloss states it in words.
+    assert.equal(EXTRA.en["relations.blocksHint"], "Cards that depend on this one — this card is their prerequisite.");
+    assert.equal(EXTRA.zh["relations.blocksHint"], "依赖本卡的卡片 —— 本卡是它们的前置依赖。");
+  });
+
   it("names the epic progress and the review target line in both languages (TP-0339)", () => {
     for (const key of [
       "epic.subtasks.one",
