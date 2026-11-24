@@ -17,7 +17,7 @@
 import { CLI_EXIT } from "../../foundation/constants.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { norm } from "../../foundation/norm.mjs";
-import { catalogAgentNames } from "../../foundation/role-catalog.mjs";
+import { catalogAgentNames, catalogRoleNamed } from "../../foundation/role-catalog.mjs";
 import {
   defaultRoleCatalogPath,
   readRoleCatalog,
@@ -56,16 +56,6 @@ const metaOf = (flags) => flags.meta;
  * `--assignee-id`, an explicit human assignee, no assignee at all, or no
  * usable catalog (bootstrap — before the supervisor's first sync).
  */
-function catalogRoleNamed(catalog, assignee) {
-  if (typeof assignee !== "string" || assignee.trim() === "") return null;
-  const key = assignee.trim().toLowerCase();
-  return (
-    (catalog?.roles ?? []).find(
-      (role) => role.agent.toLowerCase() === key || role.id.toLowerCase() === key,
-    ) ?? null
-  );
-}
-
 /** The role catalog's default reviewer, then any reviewer-lane role, then the
  * conventional name. The board never learns roles; this is the CLI's fallback. */
 function defaultReviewerAgent(catalog) {

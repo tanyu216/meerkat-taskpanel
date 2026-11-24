@@ -22,9 +22,10 @@ known at the moment the reference was written. It is one of:
 The writers follow one rule:
 
 - `taskctl issue create` / `taskctl issue assign`: an explicit `--assignee-kind` wins; otherwise
-  the local role catalog's `installed_on` decides — exactly one platform records that platform,
-  several (or none, or no catalog) record `agent`. The CLI derives it and sends the value; the
-  server keeps its `agent` default for direct callers who state nothing.
+  the local role catalog's `installed_on` decides — exactly one platform is sent as that
+  platform, and several (or none, or no catalog) send nothing, so the server's `agent` default
+  records the unknown. The server keeps that same `agent` default for a direct caller that
+  states nothing.
 - A direct caller may state `assignee_kind` / `reporter_kind` on `POST /tasks`,
   `POST /tasks/:id/assign` and `PATCH /tasks/:id`; the server has no role catalog, so it never
   derives one.

@@ -16,6 +16,7 @@ import {
   buildRoleCatalog,
   catalogAgentNames,
   catalogHasAssignee,
+  catalogRoleNamed,
   mergeDiscoveredCatalog,
   normalizeRoleCatalog,
   normalizeRoleRecordPayload,
@@ -213,6 +214,16 @@ describe("role-catalog — the assignee range", () => {
     assert.equal(catalogHasAssignee(catalog, "Nobody"), false);
     assert.equal(catalogHasAssignee(catalog, ""), false);
     assert.equal(catalogHasAssignee(null, "Jobs"), false);
+  });
+
+  // ADR 0041 — the range lookup hands back the roster record itself, because
+  // the assignment snapshot's platform comes from its `installed_on`.
+  it("returns the roster entry the assignee names, or null", () => {
+    const catalog = doc([role(), role({ id: "reviewer", agent: "Reviewer", lanes: ["reviewer"] })]);
+    assert.equal(catalogRoleNamed(catalog, "jobs").id, "jobs");
+    assert.equal(catalogRoleNamed(catalog, "  Reviewer ").id, "reviewer");
+    assert.equal(catalogRoleNamed(catalog, "Nobody"), null);
+    assert.equal(catalogRoleNamed(null, "Jobs"), null);
   });
 
   it("lists the agent names in catalog order", () => {
