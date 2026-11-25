@@ -24,7 +24,8 @@ without evidence is not met.
   or records `n/a`; no fact is owned twice.
 - **C8. Agent instructions.** The host's `init` step wrote the baseline; every command and pointer
   resolves; the entry names the `docs/agents/` rules this run wrote and every `review-scenarios/`
-  file by name; every line the entry already carried is still there.
+  file by name with its `Applies to:` summary, and `scripts/agent-entry.mjs --check` passes;
+  every line the entry already carried is still there.
 - **C9. Security toolchain.** Four arms with tool, version floor, command, report path and waiver
   policy; `security-tools.mjs --check` passes, or the arm records `n/a — offline`.
 - **C10. CI.** The remote push runs install → lint/format/typecheck → full tests with coverage →

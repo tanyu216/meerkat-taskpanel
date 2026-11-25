@@ -11,9 +11,12 @@ produce the same content directly and say so. Never hand-write the file yourself
 **Each skill writes the entry content it owns.** This step adds the baseline and the pointers to
 the `docs/agents/` rules this run wrote: `create-card.md`, the tracker files, `epic-graphs.md`
 when present, `decision-policy.md` when present, and `review-scenarios/` — the directory and
-**every file in it by name**. When the project carries a card board, it also points card work at
-the `meerkat` board skill, and copies no card mechanics. The install skill (`setup-meerkat`) adds
-the board pointers it owns in its own run.
+**every file in it by name, each with the file's own `Applies to:` line as its one-line
+summary**, so a reader routes to a scenario without opening the directory. Run
+`scripts/agent-entry.mjs --print` for the bullets and hand them to the init call;
+`scripts/agent-entry.mjs --check` proves the entry is in sync. When the project carries a card
+board, it also points card work at the `meerkat` board skill, and copies no card mechanics. The
+install skill (`setup-meerkat`) adds the board pointers it owns in its own run.
 
 Read the existing entry first and **carry every line it already has**: another skill's pointers
 are not this step's to remove. An entry whose content differs is a separate yes; on a host with
@@ -61,5 +64,5 @@ change to the command, a gate or the layout.
 ## Done when
 
 The baseline resolves every path and command, carries the eight sections above, names every
-`docs/agents/` rule this run wrote and every scenario file by name, and keeps every line the
-entry already had.
+`docs/agents/` rule this run wrote and every scenario file by name with its `Applies to:`
+summary, passes `scripts/agent-entry.mjs --check`, and keeps every line the entry already had.

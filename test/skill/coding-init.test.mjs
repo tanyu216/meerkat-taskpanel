@@ -57,8 +57,15 @@ describe("coding-init: a command-only project-initialization skill", () => {
     }
   });
 
+  it("lets a later run be scoped to the steps the change touches", () => {
+    const text = read();
+    assert.match(text, /--only project-rules,agent-instructions/);
+    assert.match(text, /idempotent/i, "a scoped re-run reports state, it does not restate it");
+  });
+
   it("ships the scaffold, CI template, security toolchain, project-rule assets and the guard", () => {
     for (const rel of [
+      "scripts/agent-entry.mjs",
       "scripts/security-tools.mjs",
       "scripts/worktree-init.mjs",
       "scripts/lib/atomic.mjs",
@@ -202,6 +209,9 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(instructions, /docs\/agents\//, "the baseline points at the project rules");
     assert.match(instructions, /review-scenarios\//, "the baseline names the scenario directory");
     assert.match(instructions, /every file in it by name/i, "the baseline names every scenario file");
+    assert.match(instructions, /Applies to:/, "the baseline takes each file's Applies to line");
+    assert.match(instructions, /agent-entry\.mjs --print/);
+    assert.match(instructions, /agent-entry\.mjs --check/);
     const release = read("references/release-deploy.md");
     assert.match(release, /healthcheck/i);
     assert.match(release, /rollback/i);

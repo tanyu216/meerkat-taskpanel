@@ -42,11 +42,12 @@ cost, never a silent drift.
   checks its change needs; the full suite and the security scans run in CI on a remote push.
   `/setup-meerkat` installs and configures the board and manages roles; it writes no project
   rules.
-- Reviewer scenarios live in `docs/agents/review-scenarios/` — currently `meerkat.md` and
-  `evolution.md` — and
-  the reviewer reads every file there at the delivered sha. Add or change one through the
-  installed `coding-init` skill's project-rules step, never by a role or a card by hand; the
-  agent-instruction entry names the directory and every file in it.
+- Reviewer scenarios live in `docs/agents/review-scenarios/`; the reviewer reads every file
+  there at the delivered sha. Add or change one through the installed `coding-init` skill's
+  project-rules step, never by a role or a card by hand; the entry names every file with the
+  file's `Applies to:` line as its summary, checked by `agent-entry.mjs --check`:
+  - `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.
+  - `docs/agents/review-scenarios/evolution.md` — a `kind: evolution` card's synthesis review for one `delivery_round`.
 - Card scope is the work a role owns. Outside the roles is outside the board: a question, a
   lookup, a one-off command, a scratch experiment or the change already being made in this
   conversation is not a card.

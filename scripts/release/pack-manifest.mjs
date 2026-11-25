@@ -104,6 +104,7 @@ export const REQUIRED = Object.freeze([
   "skills/coding-init/references/worktrees.md",
   "skills/coding-init/references/self-check.md",
   "skills/coding-init/references/evals.md",
+  "skills/coding-init/scripts/agent-entry.mjs",
   "skills/coding-init/scripts/security-tools.mjs",
   "skills/coding-init/scripts/worktree-init.mjs",
   "skills/coding-init/scripts/lib/atomic.mjs",

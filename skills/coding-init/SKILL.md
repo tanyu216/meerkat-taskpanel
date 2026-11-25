@@ -23,6 +23,11 @@ mechanics are the `meerkat` board skill's. Human-invoked (`/coding-init`): a car
 8. Record release and deploy.
 9. Initialize the worktree rules and guard, then verify.
 
+A later run may be scoped to the steps the change touches —
+`/coding-init --only project-rules,agent-instructions` for a new review scenario. Every step is
+idempotent and reports `written` / `unchanged` / `skip` / `conflict`; a step outside the scope is
+not run.
+
 ## 1. Read the architecture package
 
 Read the package and its `## Handoff` — `docs/architecture.md`, `docs/tech-spec.md`, the stack
@@ -63,8 +68,10 @@ up before merging it with consent. This step is the only writer of project revie
 
 Follow `references/agent-instructions.md` and call the host's `init` step once to write
 `CLAUDE.md` or `AGENTS.md`. The entry names every rule written in Step 4 — and every
-`review-scenarios/` file by name — points card work at the `meerkat` board skill, carries every
-line the existing entry already has, and resolves every command and path it states.
+`review-scenarios/` file by name, with the file's `Applies to:` line as its summary
+(`scripts/agent-entry.mjs --print` emits the bullets; `--check` proves the entry is in sync) —
+points card work at the `meerkat` board skill, carries every line the existing entry already has,
+and resolves every command and path it states.
 
 ## 6. Install the security toolchain
 
@@ -113,6 +120,7 @@ skills/coding-init/
 │               agent-instructions,security-tools,ci-gates,release-deploy,worktrees,
 │               self-check,evals}.md
 ├── evals/evals.json
+├── scripts/agent-entry.mjs
 ├── scripts/security-tools.mjs
 ├── scripts/worktree-init.mjs
 ├── scripts/lib/{atomic,entry-guard}.mjs
