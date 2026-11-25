@@ -178,6 +178,26 @@ function shellWords(segment) {
   return words;
 }
 
+/** A redirection operator or a redirect with its target attached (`>file`, `2>file`). */
+function isRedirectWord(word) {
+  return /^(?:\d*|&)?[<>]/.test(word);
+}
+
+/** An output redirection whose target is a separate word (`> file`, `2> file`). */
+function isOutputRedirectOperator(word) {
+  return /^(?:\d*|&)>>?\|?$/.test(word);
+}
+
+/** An output redirection whose target is attached (`>file`, `2>file`, `&>>file`). */
+function isAttachedOutputRedirect(word) {
+  return /^(?:\d*|&)>>?[^>|]/.test(word);
+}
+
+/** `-i`, `-i.bak`, `-ni`, `--in-place`: sed writes the file, its body is not printed. */
+function isSedInPlaceFlag(word) {
+  return /^--in-place/.test(word) || /^-[A-Za-z]*i/.test(word);
+}
+
 /**
  * The `SKILL.md` paths a shell command actually reads (plan §3.5).
  *
@@ -185,6 +205,11 @@ function shellWords(segment) {
  * `find` or a glob that merely names the path does not put the body into the
  * context and is not a load. Redirection-only segments and non-reader segments
  * are ignored. A quoted path with spaces survives the tokenizer.
+ *
+ * A path written rather than read is not a load: an output redirection target
+ * (`cat x > SKILL.md`, `>>`, `&>`, `2>`) and the file of a `sed` in-place edit
+ * (`sed -i … SKILL.md`) never enter the context, so neither is counted. Input
+ * redirection (`cat < SKILL.md`) still is.
  *
  * @param {unknown} command
  * @returns {string[]}
@@ -196,12 +221,19 @@ export function skillDocumentPathsInCommand(command) {
     const words = shellWords(segment);
     let reader = null;
     for (const word of words) {
-      if (word === "<" || word === ">" || word === ">>" || word.startsWith("<") || word.startsWith(">")) continue;
+      if (isRedirectWord(word)) continue;
       reader = basename(word);
       break;
     }
     if (reader === null || !READER_COMMANDS.has(reader)) continue;
-    for (const word of words) {
+    if (reader === "sed" && words.some(isSedInPlaceFlag)) continue;
+    for (let index = 0; index < words.length; index += 1) {
+      const word = words[index];
+      if (isAttachedOutputRedirect(word)) continue;
+      if (isOutputRedirectOperator(word)) {
+        index += 1;
+        continue;
+      }
       if (isSkillDocumentPath(word)) found.push(word);
     }
   }
