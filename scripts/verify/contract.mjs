@@ -326,6 +326,26 @@ const PROBE_SESSION = {
   ts: "probe",
   goal: "probe",
   meta: { probe: true },
+  // 0013 — populated so the projection emits the nested `telemetry` object and
+  // freezes its field names *and types*; left out, the shape would read `null`
+  // and freeze nothing.
+  usageSession: "probe",
+  model: "probe",
+  models: ["probe"],
+  roleSkill: "probe",
+  roleSkillSource: "probe",
+  skills: [{ name: "probe", sources: ["probe"], invocations: 1, reads: 1, partial_reads: 0, last_at: "probe", via: ["probe"], catalog: true }],
+  tokensInput: 1,
+  tokensOutput: 1,
+  tokensCacheRead: 1,
+  tokensCacheWrite: 1,
+  costUsd: 1.5,
+  startedAt: "probe",
+  activeMs: 1,
+  lastTurnMs: 1,
+  turns: 1,
+  tokenSource: "probe",
+  runtimeVersion: "probe",
 };
 
 /**
@@ -500,6 +520,14 @@ export function collectWire() {
   // frozen as `task.title`.
   out.push({ shape: "comment.author", fields: fieldTypes(comment.author) });
   out.push({ shape: "report.author", fields: fieldTypes(report.author) });
+  // 0013 — a client reads `telemetry.duration.active_ms` / `.tokens.input`, so
+  // the nested telemetry shapes are as frozen as the flat session ones.
+  const telemetry = shapes.session.telemetry;
+  if (telemetry !== null) {
+    out.push({ shape: "session.telemetry", fields: fieldTypes(telemetry) });
+    out.push({ shape: "session.telemetry.tokens", fields: fieldTypes(telemetry.tokens) });
+    out.push({ shape: "session.telemetry.duration", fields: fieldTypes(telemetry.duration) });
+  }
   out.push({ shape: "task.assignee", fields: fieldTypes(task.assignee) });
   out.push({ shape: "task.claimed_by_actor", fields: fieldTypes(task.claimed_by_actor) });
   out.push({ shape: "task.reporter", fields: fieldTypes(task.reporter) });

@@ -353,7 +353,14 @@ describe("server/sse-stream — the declared per-stream bounds", () => {
     assert.equal(limits[0].maxFrames, 2);
     assert.equal(limits[0].frames, 2, "the record names what was buffered");
     assert.ok(limits[0].bytes > 0);
-    assert.ok(limits[0].pausedMs >= 10);
+    // `pausedMs` is `Date.now() - pausedAt` measured when the slow timer fires.
+    // The timer is armed with a monotonic clock while `Date.now()` is realtime,
+    // and inside the container image the two skew by a millisecond or two: an
+    // exact `>= 10` reds here about half the runs (measured 2026-11-25, Node 24,
+    // Linux), while the same file passes 10/10 on the host. The record still has
+    // to name a wait of the declared order — not a zero and not a negative.
+    assert.ok(limits[0].pausedMs >= 5, `pausedMs=${limits[0].pausedMs}`);
+    assert.equal(limits[0].slowMs, 10, "the record names the declared window");
     assert.equal(res.ended, true, "the slow stream is closed, not left buffering");
     stream.close();
   });

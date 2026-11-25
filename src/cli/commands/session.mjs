@@ -11,11 +11,94 @@ import { sessionId as deriveSessionId } from "../../foundation/ids.mjs";
 import { usageError } from "../../foundation/transport/errors.mjs";
 import { table } from "../output/human.mjs";
 
+/**
+ * TP-0416 — the telemetry flag group shared by `session set` and `session close`.
+ *
+ * One group, one `telemetry` object in the POST body (plan §7.2): the loop
+ * observes the snapshot at a turn boundary and writes it with the same command
+ * that records the status, so a close carries the final values in the one
+ * transaction that closes the row.
+ *
+ * `--model` repeats: the model is a **set** (a gateway can route one harness to
+ * several models), and the board derives the primary from the first entry.
+ */
+const TELEMETRY_FLAGS = [
+  { flag: "model", key: "models", as: "string", value: "<name>", repeat: true, summary: "Telemetry: the model set (repeatable; the first is the primary)." },
+  { flag: "role-skill", key: "roleSkill", as: "string", value: "<name>", summary: "Telemetry: the role skill the lane loaded." },
+  { flag: "role-skill-source", key: "roleSkillSource", as: "string", value: "<host-inject|opener>", summary: "Telemetry: how the role skill entered the context." },
+  { flag: "skills", key: "skills", as: "string", value: "<json>", summary: "Telemetry: the aggregated skill-evidence array (JSON)." },
+  { flag: "tokens-input", key: "tokensInput", as: "number", value: "<n>", summary: "Telemetry: cumulative input tokens." },
+  { flag: "tokens-output", key: "tokensOutput", as: "number", value: "<n>", summary: "Telemetry: cumulative output tokens." },
+  { flag: "tokens-cache-read", key: "tokensCacheRead", as: "number", value: "<n>", summary: "Telemetry: cumulative cache-read tokens." },
+  { flag: "tokens-cache-write", key: "tokensCacheWrite", as: "number", value: "<n>", summary: "Telemetry: cumulative cache-write tokens." },
+  { flag: "cost-usd", key: "costUsd", as: "number", value: "<n>", summary: "Telemetry: the client-side cost estimate." },
+  { flag: "started-at", key: "startedAt", as: "string", value: "<iso>", summary: "Telemetry: the first turn of the usage session." },
+  { flag: "active-ms", key: "activeMs", as: "number", value: "<n>", summary: "Telemetry: summed finished-turn wall clock." },
+  { flag: "last-turn-ms", key: "lastTurnMs", as: "number", value: "<n>", summary: "Telemetry: the last finished turn's wall clock." },
+  { flag: "turns", key: "turns", as: "number", value: "<n>", summary: "Telemetry: finished turns in the usage session." },
+  { flag: "usage-session", key: "usageSession", as: "string", value: "<native-id>", summary: "Telemetry: the runtime conversation the values belong to." },
+  { flag: "token-source", key: "tokenSource", as: "string", value: "<runtime-report|host-measured|mixed>", summary: "Telemetry: the token provenance." },
+  { flag: "runtime-version", key: "runtimeVersion", as: "string", value: "<version>", summary: "Telemetry: the runtime build that reported the numbers." },
+];
+
+/** wire key for each telemetry flag (the body is snake_case). */
+const TELEMETRY_BODY_KEY = Object.freeze({
+  models: "models",
+  roleSkill: "role_skill",
+  roleSkillSource: "role_skill_source",
+  skills: "skills",
+  tokensInput: "tokens_input",
+  tokensOutput: "tokens_output",
+  tokensCacheRead: "tokens_cache_read",
+  tokensCacheWrite: "tokens_cache_write",
+  costUsd: "cost_usd",
+  startedAt: "started_at",
+  activeMs: "active_ms",
+  lastTurnMs: "last_turn_ms",
+  turns: "turns",
+  usageSession: "usage_session",
+  tokenSource: "token_source",
+  runtimeVersion: "runtime_version",
+});
+
+/**
+ * The `telemetry` body object built from the flags, or `undefined` when none was
+ * given (the board then keeps every recorded value — close is a merge).
+ *
+ * `--skills` is JSON because the evidence array is structured and a flat flag
+ * per member would be a second, drifting schema. A parse failure is a usage
+ * error (exit 2): it is "you typed it wrong", not "the board said no".
+ *
+ * @param {object} flags
+ * @returns {object|undefined}
+ */
+function telemetryBody(flags) {
+  const telemetry = {};
+  for (const [key, wireKey] of Object.entries(TELEMETRY_BODY_KEY)) {
+    if (flags[key] !== undefined) telemetry[wireKey] = flags[key];
+  }
+  if (flags.skills !== undefined) {
+    let parsed;
+    try {
+      parsed = JSON.parse(flags.skills);
+    } catch {
+      throw usageError("session: --skills must be a JSON array", {
+        fix: "pass the evidence array as JSON, e.g. --skills '[{\"name\":\"meerkat\",\"sources\":[\"skill-tool\"]}]'",
+      });
+    }
+    if (!Array.isArray(parsed)) {
+      throw usageError("session: --skills must be a JSON array", { fix: "the evidence is one array of skill objects" });
+    }
+    telemetry.skills = parsed;
+  }
+  return Object.keys(telemetry).length === 0 ? undefined : telemetry;
+}
+
 export const COMMANDS = [
   {
     name: "set",
     summary: "Register (or refresh) an agent session for a task.",
-    usage: "session set <id|identifier> --seg <seg> --owner-kind <name> [--owner <name>] [--phase <phase>] [--goal <text>] [--meta k=v]…",
+    usage: "session set <id|identifier> --seg <seg> --owner-kind <name> [--owner <name>] [--phase <phase>] [--goal <text>] [--meta k=v]… [telemetry flags]",
     positionals: [{ name: "ref", summary: "Task id or identifier." }],
     flags: [
       { flag: "seg", key: "seg", as: "string", value: "<seg>", required: true },
@@ -31,6 +114,7 @@ export const COMMANDS = [
         summary: "Repeatable opaque metadata (harness, thread_id, log, …); a re-registration merges.",
       },
       { flag: "session", key: "sessionRef", as: "string", value: "<task-id>", summary: "Task id used to derive the session id (defaults to the resolved one)." },
+      ...TELEMETRY_FLAGS,
     ],
     async run(ctx) {
       // The deterministic id needs the *resolved* task id, so the task is read
@@ -47,6 +131,7 @@ export const COMMANDS = [
         pid: ctx.flags.pid,
         goal: ctx.flags.goal,
         meta: ctx.flags.meta,
+        telemetry: telemetryBody(ctx.flags),
       });
       return { data: { session }, human: `session ${session.id} ${session.status} (seg ${session.seg}, owner ${session.owner})` };
     },
@@ -99,7 +184,7 @@ export const COMMANDS = [
   {
     name: "close",
     summary: "Close an agent session, by row id or by its (task, seg, owner) key.",
-    usage: "session close <id|identifier> [<session-id>] [--seg <seg>] [--owner <name>] [--failed]",
+    usage: "session close <id|identifier> [<session-id>] [--seg <seg>] [--owner <name>] [--failed] [telemetry flags]",
     positionals: [
       { name: "ref", summary: "Task id or identifier." },
       { name: "sessionId", summary: "Session row id; omit when using --seg.", required: false },
@@ -108,6 +193,7 @@ export const COMMANDS = [
       { flag: "seg", key: "seg", as: "string", value: "<seg>", summary: "Close the session named by this segment instead of a row id." },
       { flag: "owner", key: "owner", as: "string", value: "<name>", summary: "Owner for --seg (default: the acting actor)." },
       { flag: "failed", key: "failed", as: "boolean", summary: "Close as failed rather than closed." },
+      ...TELEMETRY_FLAGS,
     ],
     async run(ctx) {
       const hasId = ctx.args.sessionId !== undefined;
@@ -123,10 +209,11 @@ export const COMMANDS = [
         });
       }
       const status = ctx.flags.failed === true ? "failed" : "closed";
+      const telemetry = telemetryBody(ctx.flags);
       const base = `/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}/sessions`;
       const { session } = hasId
-        ? await ctx.client.post(`${base}/${encodeURIComponent(ctx.args.sessionId)}/close`, { status })
-        : await ctx.client.post(`${base}/close`, { seg: ctx.flags.seg, owner: ctx.flags.owner, status });
+        ? await ctx.client.post(`${base}/${encodeURIComponent(ctx.args.sessionId)}/close`, { status, telemetry })
+        : await ctx.client.post(`${base}/close`, { seg: ctx.flags.seg, owner: ctx.flags.owner, status, telemetry });
       return { data: { session }, human: `session ${session.id} → ${session.status}` };
     },
   },

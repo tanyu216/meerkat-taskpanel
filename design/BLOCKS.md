@@ -1286,10 +1286,13 @@ turn), `partial` (the present fields render, each missing one renders `—` with
 prose mention and a path-only reference are never shown as a load; a partial read
 counts as a read, and its `title` says so. The strip is read-only.
 
-Hooks declared by this round, which the implementation card moves into the B16
-`required` list when it ships the strip: `[data-session-telemetry]`,
-`[data-session-model]`, `[data-session-tokens]`, `[data-session-duration]`,
-`[data-session-skills]`, `[data-session-skill]`, `[data-skill-sources]`.
+Hooks declared by this round. TP-0416 · P1 moved the six the shipped strip
+renders into B16's `required`: `[data-session-telemetry]`,
+`[data-session-model]`, `[data-session-duration]`, `[data-session-skills]`,
+`[data-session-skill]`, `[data-skill-sources]`. `[data-session-tokens]` stays
+declared but joins `required` only when P2 renders the Tokens row — a required
+hook the built bundle does not carry would red the gate for a row that
+deliberately does not exist yet.
 
 ## B17 · Error state
 

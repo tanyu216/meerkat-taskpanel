@@ -1257,3 +1257,125 @@ describe("repositories/sessions and attachments and activities", () => {
     });
   });
 });
+
+describe("repositories/sessions — telemetry merge and reset (0013)", () => {
+  const register = (repos, task, telemetry, extra = {}) =>
+    repos.sessions.upsertByNaturalKey({
+      taskId: task.id,
+      seg: "worker",
+      owner: "linus",
+      ownerKind: "claude",
+      sessionId: "sess-board",
+      ts: TS,
+      ...(telemetry === undefined ? {} : { telemetry }),
+      ...extra,
+    });
+
+  it("keeps an omitted field and writes a supplied one", async () => {
+    await board(({ repos }) => {
+      const task = makeTask(repos);
+      const first = register(repos, task, {
+        usageSession: "native-1",
+        models: ["deepseek-flash"],
+        model: "deepseek-flash",
+        roleSkill: "linus",
+        roleSkillSource: "host-inject",
+        startedAt: TS,
+        activeMs: 60_000,
+        turns: 1,
+      });
+      assert.deepEqual(first.models, ["deepseek-flash"]);
+      assert.equal(first.model, "deepseek-flash");
+      assert.equal(first.activeMs, 60_000);
+
+      // Same conversation: the second write carries only what changed.
+      const second = register(repos, task, { activeMs: 120_000, turns: 2 }, { ts: TS2 });
+      assert.equal(second.activeMs, 120_000);
+      assert.equal(second.turns, 2);
+      assert.equal(second.usageSession, "native-1", "an omitted usage_session keeps the recorded one");
+      assert.equal(second.startedAt, TS, "an omitted started_at keeps the recorded one");
+      assert.deepEqual(second.models, ["deepseek-flash"], "an omitted model set keeps the recorded one");
+      assert.equal(second.roleSkill, "linus", "the lane's role skill survives");
+    });
+  });
+
+  it("resets the conversation-scoped values when usage_session changes, keeping the role skill", async () => {
+    await board(({ repos }) => {
+      const task = makeTask(repos);
+      register(repos, task, {
+        usageSession: "native-1",
+        models: ["deepseek-flash"],
+        roleSkill: "linus",
+        roleSkillSource: "opener",
+        startedAt: TS,
+        activeMs: 600_000,
+        lastTurnMs: 240_000,
+        turns: 4,
+        tokensInput: 12,
+      });
+      const reset = register(repos, task, { usageSession: "native-2", startedAt: TS2 }, { ts: TS2 });
+      assert.equal(reset.usageSession, "native-2");
+      assert.equal(reset.startedAt, TS2, "the new conversation's own start");
+      assert.deepEqual(reset.models, [], "the old model set is gone");
+      assert.equal(reset.model, null);
+      assert.equal(reset.activeMs, null, "the old active total is not carried over");
+      assert.equal(reset.lastTurnMs, null);
+      assert.equal(reset.turns, null);
+      assert.equal(reset.tokensInput, null);
+      assert.equal(reset.roleSkill, "linus", "role_skill is lane-scoped and survives");
+      assert.equal(reset.roleSkillSource, "opener");
+    });
+  });
+
+  it("does not reset when the same usage_session comes back", async () => {
+    await board(({ repos }) => {
+      const task = makeTask(repos);
+      register(repos, task, { usageSession: "native-1", activeMs: 10, turns: 1 });
+      const again = register(repos, task, { usageSession: "native-1", lastTurnMs: 5 }, { ts: TS2 });
+      assert.equal(again.activeMs, 10, "same conversation merges");
+      assert.equal(again.turns, 1);
+      assert.equal(again.lastTurnMs, 5);
+    });
+  });
+
+  it("leaves telemetry untouched when the call carries none", async () => {
+    await board(({ repos }) => {
+      const task = makeTask(repos);
+      register(repos, task, { usageSession: "native-1", activeMs: 10, roleSkill: "linus" });
+      const bare = register(repos, task, undefined, { ts: TS2, phase: "verify" });
+      assert.equal(bare.phase, "verify");
+      assert.equal(bare.activeMs, 10);
+      assert.equal(bare.roleSkill, "linus");
+    });
+  });
+
+  it("closes with a final snapshot, and a close with no snapshot keeps the values", async () => {
+    await board(({ repos, db }) => {
+      const task = makeTask(repos);
+      const session = register(repos, task, { usageSession: "native-1", activeMs: 10, turns: 1 });
+      const closed = repos.sessions.close(session.id, {
+        ts: TS2,
+        telemetry: { activeMs: 70_000, turns: 2, lastTurnMs: 60_000 },
+      });
+      assert.equal(closed.status, "closed");
+      assert.equal(closed.activeMs, 70_000);
+      assert.equal(closed.lastTurnMs, 60_000);
+
+      // The board-side reaper's path: no telemetry payload at all.
+      const reopened = repos.sessions.upsertByNaturalKey({
+        taskId: task.id,
+        seg: "worker",
+        owner: "turing",
+        ownerKind: "claude",
+        sessionId: "sess-board-2",
+        ts: TS,
+        telemetry: { usageSession: "native-2", activeMs: 5, turns: 1, startedAt: TS },
+      });
+      db.prepare("UPDATE agent_sessions SET status = 'running' WHERE id = ?").run(reopened.id);
+      const reaped = repos.sessions.close(reopened.id, { ts: TS2, status: "failed" });
+      assert.equal(reaped.status, "failed");
+      assert.equal(reaped.activeMs, 5, "a close without a payload merges, never blanks");
+      assert.equal(reaped.usageSession, "native-2");
+    });
+  });
+});

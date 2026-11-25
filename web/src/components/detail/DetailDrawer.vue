@@ -53,6 +53,7 @@ import { activityLine, relativeTime } from "../../lib/activity.js";
 import { absoluteStamp, newestFirst } from "../../lib/time.js";
 import { attachmentRows } from "../../lib/attachments.js";
 import { canResume, resumeCommand } from "../../lib/session-resume.js";
+import { sessionTelemetryView } from "../../lib/session-telemetry.js";
 import { errorTextKey } from "../../i18n/messages.mjs";
 import {
   blocksRowsOf,
@@ -481,6 +482,10 @@ const sessionTrail = computed(() => {
       // A row for a known runtime with no recorded id still says why there is
       // no command; an unknown owner kind (a human row, `system`) says nothing.
       resumeMissing: canResume(row.owner_kind) && resume === "",
+      // TP-0416 — the strip's three rows (Model / Time / Skills), or `null`
+      // when the row carries no telemetry at all; the drawer then draws no
+      // skeleton.
+      telemetry: sessionTelemetryView(row),
     };
   });
 });
@@ -2794,6 +2799,59 @@ async function submitComment() {
                 <span class="text-xs text-(--brand-text-3)" data-i18n="session.id">{{ $t("session.id") }}</span>
                 <span class="td-copy" data-agent-session-id @click="copyText(row.sessionId)">{{ row.sessionId }}</span>
               </div>
+              <!-- TP-0416 · B16 — the telemetry strip. A three-row definition
+                   list after the session id; a row with no telemetry has no
+                   strip at all (no empty skeleton). A missing reading is `—`
+                   with the reason on `title`, never a `0`; the model is the
+                   runtime's LLM (a set, primary + `+N`), never the harness. -->
+              <dl v-if="row.telemetry" class="td-st" data-session-telemetry>
+                <div class="td-st-row">
+                  <dt class="td-st-label" data-i18n="drawer.session.model">{{ $t("drawer.session.model") }}</dt>
+                  <dd class="td-st-value" data-session-model :title="row.telemetry.model?.title ?? undefined">
+                    <template v-if="row.telemetry.model">
+                      <span class="td-st-chip td-st-mono">{{ row.telemetry.model.primary }}</span>
+                      <span v-if="row.telemetry.model.more > 0" class="td-st-more">{{ $t("drawer.session.modelsMore", row.telemetry.model.more) }}</span>
+                    </template>
+                    <span v-else class="td-st-missing" data-session-missing :title="$t('drawer.session.notReported')">—</span>
+                  </dd>
+                </div>
+                <div class="td-st-row">
+                  <dt class="td-st-label" data-i18n="drawer.session.duration">{{ $t("drawer.session.duration") }}</dt>
+                  <dd class="td-st-value" data-session-duration :title="row.telemetry.duration?.title ?? undefined">
+                    <template v-if="row.telemetry.duration">
+                      <template v-for="(segment, index) in row.telemetry.duration.segments" :key="segment.key">
+                        <span v-if="index > 0" class="td-st-sep">·</span>
+                        <span class="td-st-source" :data-i18n="`drawer.session.${segment.key}`">{{ $t(`drawer.session.${segment.key}`) }}</span>
+                        <span v-if="segment.value === null" class="td-st-missing" data-session-missing :title="$t('drawer.session.notReported')">—</span>
+                        <span v-else-if="typeof segment.value === 'string'">{{ segment.value }}</span>
+                        <span v-else>{{ $t(segment.value.time.key, segment.value.time.arg) }}</span>
+                      </template>
+                    </template>
+                    <span v-else class="td-st-missing" data-session-missing :title="$t('drawer.session.notReported')">—</span>
+                  </dd>
+                </div>
+                <div class="td-st-row">
+                  <dt class="td-st-label" data-i18n="drawer.session.skills">{{ $t("drawer.session.skills") }}</dt>
+                  <dd class="td-st-value" data-session-skills :title="row.telemetry.skills?.title ?? undefined">
+                    <template v-if="row.telemetry.skills">
+                      <span
+                        v-for="chip in row.telemetry.skills.chips"
+                        :key="chip.name"
+                        class="td-st-chip td-st-mono"
+                        data-session-skill
+                        :data-skill-sources="chip.sources"
+                        :title="chip.title"
+                      >
+                        {{ chip.name }}
+                        <span class="td-st-source" :data-i18n="`drawer.session.${chip.sourceKey}`">{{ $t(`drawer.session.${chip.sourceKey}`) }}</span>
+                        <template v-if="chip.count">×{{ chip.count }}</template>
+                      </span>
+                      <span v-if="row.telemetry.skills.more > 0" class="td-st-more">+{{ row.telemetry.skills.more }}</span>
+                    </template>
+                    <span v-else class="td-st-missing" data-session-missing :title="$t('drawer.session.notReported')">—</span>
+                  </dd>
+                </div>
+              </dl>
               <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-(--brand-text-3)" :data-session-owner="row.owner" :data-session-seg="row.seg ?? undefined" :data-session-phase="row.phase ?? undefined">
                 <span>{{ $t("drawer.session.owner") }} <span class="font-medium td-mono">{{ row.owner }}</span></span>
                 <span v-if="row.seg !== null">{{ $t("drawer.session.seg") }} {{ row.seg }}</span>

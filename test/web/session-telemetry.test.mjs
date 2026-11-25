@@ -1,0 +1,229 @@
+/**
+ * B16 · the Sessions tab's telemetry strip — the values behind the drawer
+ * (TP-0416 · P1).
+ *
+ * The strip is a definition list of three rows in P1 (Model / Time / Skills;
+ * Tokens joins with P2). The structure and copy are TP-0415's; these cases pin
+ * the formatting and the states the browser leg cannot reach cheaply: missing
+ * vs zero, the `+N` caps, the partial-read marker and the model-set order.
+ */
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  SKILL_CHIP_LIMIT,
+  formatCompactNumber,
+  formatCost,
+  formatDuration,
+  formatSince,
+  sessionTelemetryView,
+  telemetryDurationView,
+  telemetryModelView,
+  telemetrySkillView,
+} from "../../web/src/lib/session-telemetry.js";
+
+describe("web/session-telemetry — compact numbers", () => {
+  it("keeps small values exact and one decimal at k and M", () => {
+    assert.equal(formatCompactNumber(0), "0");
+    assert.equal(formatCompactNumber(999), "999");
+    assert.equal(formatCompactNumber(1000), "1.0k");
+    assert.equal(formatCompactNumber(1200), "1.2k");
+    assert.equal(formatCompactNumber(187_776), "187.8k");
+    assert.equal(formatCompactNumber(43_526_272), "43.5M");
+  });
+
+  it("never rounds a positive value to zero, and rejects nonsense", () => {
+    assert.equal(formatCompactNumber(1), "1");
+    assert.equal(formatCompactNumber(-1), null);
+    assert.equal(formatCompactNumber("12"), null);
+    assert.equal(formatCompactNumber(null), null);
+    assert.equal(formatCompactNumber(Number.NaN), null);
+  });
+});
+
+describe("web/session-telemetry — durations", () => {
+  it("prints at most two units", () => {
+    assert.equal(formatDuration(0), "<1m");
+    assert.equal(formatDuration(59_000), "<1m");
+    assert.equal(formatDuration(4 * 60_000), "4m");
+    assert.equal(formatDuration((2 * 60 + 14) * 60_000), "2h 14m");
+    assert.equal(formatDuration(2 * 60 * 60_000), "2h");
+    assert.equal(formatDuration((3 * 24 + 4) * 60 * 60_000), "3d 4h");
+    assert.equal(formatDuration(3 * 24 * 60 * 60_000), "3d");
+  });
+
+  it("keeps an unknown value unknown", () => {
+    assert.equal(formatDuration(null), null);
+    assert.equal(formatDuration(-5), null);
+    assert.equal(formatDuration("4m"), null);
+  });
+
+  it("formats the cost estimate with two decimals and no currency word", () => {
+    assert.equal(formatCost(1.23), "$1.23");
+    assert.equal(formatCost(0), "$0.00");
+    assert.equal(formatCost(null), null);
+  });
+
+  it("formats the `since` stamp, and refuses an unparseable one", () => {
+    assert.match(formatSince("2026-11-24T18:49:49.294Z"), /^\d{2}-\d{2} \d{2}:\d{2}$/);
+    assert.equal(formatSince("yesterday"), null);
+    assert.equal(formatSince(null), null);
+  });
+});
+
+describe("web/session-telemetry — the model set", () => {
+  it("leads with the primary and counts the rest", () => {
+    assert.deepEqual(telemetryModelView({ models: ["deepseek-flash", "gpt-4o-mini"] }), {
+      primary: "deepseek-flash",
+      more: 1,
+      title: "deepseek-flash · gpt-4o-mini",
+    });
+    assert.deepEqual(telemetryModelView({ models: ["claude-opus-5-5"] }), {
+      primary: "claude-opus-5-5",
+      more: 0,
+      title: "claude-opus-5-5",
+    });
+  });
+
+  it("falls back to the single model field, and reports nothing when neither exists", () => {
+    assert.equal(telemetryModelView({ model: "claude-opus-5-5" }).primary, "claude-opus-5-5");
+    assert.equal(telemetryModelView({}), null);
+    assert.equal(telemetryModelView(null), null);
+  });
+
+  it("never invents a model from a harness — the field is the only source", () => {
+    assert.equal(telemetryModelView({ models: [], model: null }), null);
+  });
+});
+
+describe("web/session-telemetry — skills", () => {
+  it("leads with the role skill and its load source", () => {
+    const view = telemetrySkillView({ role_skill: "linus", role_skill_source: "host-inject" });
+    assert.equal(view.chips.length, 1);
+    assert.equal(view.chips[0].name, "linus");
+    assert.equal(view.chips[0].sourceKey, "skillsInjected");
+    assert.equal(view.chips[0].sources, "host-inject");
+    assert.equal(view.more, 0);
+  });
+
+  it("marks the opener source and merges evidence into the role chip", () => {
+    const view = telemetrySkillView({
+      role_skill: "linus",
+      role_skill_source: "opener",
+      skills: [{ name: "linus", sources: ["file-read"], reads: 2 }],
+    });
+    assert.equal(view.chips.length, 1, "one skill is one chip");
+    assert.equal(view.chips[0].sourceKey, "skillsOpener");
+    assert.equal(view.chips[0].sources, "opener file-read");
+    assert.match(view.chips[0].title, /read 2/);
+  });
+
+  it("carries an invocation count, a read, and the partial marker in the title", () => {
+    const view = telemetrySkillView({
+      skills: [
+        { name: "meerkat", sources: ["skill-tool", "file-read"], invocations: 2, reads: 1, last_at: "2026-11-24T19:08:00.000Z", via: ["main"], catalog: true },
+        { name: "pdf", sources: ["file-read"], reads: 1, partial_reads: 1, catalog: true },
+      ],
+    });
+    assert.equal(view.chips[0].sourceKey, "skillsInvoked");
+    assert.equal(view.chips[0].count, 2);
+    assert.match(view.chips[0].title, /invoked 2/);
+    assert.match(view.chips[0].title, /read 1/);
+    assert.equal(view.chips[1].sourceKey, "skillsPartial", "a partial read still reads, and says so");
+    assert.equal(view.chips[1].partial, true);
+    assert.match(view.chips[1].title, /partial reads 1/);
+  });
+
+  it("caps at five chips and counts the rest", () => {
+    const skills = Array.from({ length: 7 }, (_, i) => ({ name: `s${i}`, sources: ["skill-tool"], invocations: 1 }));
+    const view = telemetrySkillView({ skills });
+    assert.equal(view.chips.length, SKILL_CHIP_LIMIT);
+    assert.equal(view.more, 2);
+  });
+
+  it("drops a failed call and keeps a skill outside the catalog with its note", () => {
+    const view = telemetrySkillView({
+      skills: [
+        { name: "ghost", sources: ["skill-tool"], invocations: 1, failed: true },
+        { name: "local", sources: ["file-read"], reads: 1, catalog: false },
+      ],
+    });
+    assert.deepEqual(view.chips.map((chip) => chip.name), ["local"]);
+    assert.match(view.chips[0].title, /outside catalog/);
+  });
+
+  it("reports nothing when the row observed no skill", () => {
+    assert.equal(telemetrySkillView({ skills: [] }), null);
+    assert.equal(telemetrySkillView(null), null);
+  });
+});
+
+describe("web/session-telemetry — durations, state-dependent", () => {
+  const telemetry = {
+    duration: { started_at: "2026-11-24T18:49:49.294Z", active_ms: 1_260_000, last_turn_ms: 240_000, turns: 7 },
+  };
+
+  it("shows active · since while running", () => {
+    const view = telemetryDurationView(telemetry, { status: "running" });
+    assert.deepEqual(view.segments.map((s) => s.key), ["durationActive", "durationSince"]);
+    assert.equal(view.segments[0].value, "21m");
+    assert.match(view.segments[1].value, /^\d{2}-\d{2} \d{2}:\d{2}$/);
+    assert.match(view.title, /7 turns/);
+  });
+
+  it("shows active · last turn · last active once closed", () => {
+    const view = telemetryDurationView(telemetry, { status: "closed", ts: "2026-11-24T20:00:00.000Z", now: Date.parse("2026-11-24T22:00:00.000Z") });
+    assert.deepEqual(view.segments.map((s) => s.key), ["durationActive", "durationLastTurn", "durationLastActive"]);
+    assert.equal(view.segments[1].value, "4m");
+    assert.equal(view.segments[2].value.time.key, "time.hoursAgo");
+  });
+
+  it("keeps a missing reading as null so the caller renders an em dash, never 0", () => {
+    const view = telemetryDurationView({ duration: { active_ms: 180_000 } }, { status: "closed" });
+    assert.equal(view.segments[0].value, "3m");
+    assert.equal(view.segments[1].value, null);
+    assert.equal(view.segments[2].value, null);
+  });
+
+  it("reports nothing when no duration was ever recorded", () => {
+    assert.equal(telemetryDurationView({ duration: {} }, { status: "closed" }), null);
+  });
+});
+
+describe("web/session-telemetry — the whole strip", () => {
+  const session = {
+    status: "running",
+    ts: "2026-11-24T20:00:00.000Z",
+    telemetry: {
+      models: ["deepseek-flash"],
+      role_skill: "linus",
+      role_skill_source: "host-inject",
+      skills: [],
+      duration: { started_at: "2026-11-24T18:49:49.294Z", active_ms: 1_260_000 },
+    },
+  };
+
+  it("returns the three rows for a row with telemetry", () => {
+    const view = sessionTelemetryView(session);
+    assert.equal(view.model.primary, "deepseek-flash");
+    assert.equal(view.skills.chips[0].name, "linus");
+    assert.equal(view.duration.segments[0].value, "21m");
+  });
+
+  it("returns null — no strip — for a row without telemetry", () => {
+    assert.equal(sessionTelemetryView({ ...session, telemetry: null }), null);
+    assert.equal(sessionTelemetryView({ status: "closed" }), null);
+    assert.equal(sessionTelemetryView(null), null);
+  });
+
+  it("returns null when the telemetry object carries no value at all", () => {
+    assert.equal(
+      sessionTelemetryView({
+        status: "closed",
+        telemetry: { models: [], skills: [], duration: { started_at: null, active_ms: null, last_turn_ms: null, turns: null } },
+      }),
+      null,
+    );
+  });
+});

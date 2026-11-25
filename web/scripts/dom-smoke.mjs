@@ -610,10 +610,53 @@ export function fixtureApi() {
   // trail (one running, one closed) and the report family (two rounds; the
   // latest closes both criteria). The server routes are scoped by the task's
   // internal id, exactly as `agent-sessions.mjs` / `reports.mjs` list them.
+  // TP-0416 — both trail rows carry a telemetry snapshot so the shipped strip
+  // has a real face: the running Pi row a role-skill-only snapshot, the closed
+  // Claude row a two-model, six-evidence-skill one (the role skill plus six
+  // entries → five chips and `+2`).
   const sessions = {
     td_TD_1: [
-      { id: "sess-2", task_id: "td_TD_1", seg: "3", owner: "turing", owner_kind: "pi", session_id: "sess_pi_01HQ8ZM4K2", phase: "implement", pid: 4242, status: "running", goal: "implement the session goal field", ts: minutes(4) },
-      { id: "sess-1", task_id: "td_TD_1", seg: "2", owner: "linus", owner_kind: "claude", session_id: "sess_claude_01HQ18W7T4M2", phase: "review", pid: null, status: "closed", goal: "review the drawer ordering", ts: minutes(60) },
+      {
+        id: "sess-2", task_id: "td_TD_1", seg: "3", owner: "turing", owner_kind: "pi", session_id: "sess_pi_01HQ8ZM4K2", phase: "implement", pid: 4242, status: "running", goal: "implement the session goal field", ts: minutes(4),
+        telemetry: {
+          usage_session: "pi-native-1",
+          model: "gpt-5.1-codex",
+          models: ["gpt-5.1-codex"],
+          role_skill: "turing",
+          role_skill_source: "host-inject",
+          skills: [],
+          tokens: { input: null, output: null, cache_read: null, cache_write: null },
+          cost_usd: null,
+          // The running row's start stamp was never reported: the strip renders
+          // `since —` with the reason on `title`, never a `0`.
+          duration: { started_at: null, active_ms: 12 * 60_000, last_turn_ms: 4 * 60_000, turns: 2 },
+          token_source: null,
+          runtime_version: null,
+        },
+      },
+      {
+        id: "sess-1", task_id: "td_TD_1", seg: "2", owner: "linus", owner_kind: "claude", session_id: "sess_claude_01HQ18W7T4M2", phase: "review", pid: null, status: "closed", goal: "review the drawer ordering", ts: minutes(60),
+        telemetry: {
+          usage_session: "claude-native-1",
+          model: "deepseek-flash",
+          models: ["deepseek-flash", "gpt-4o-mini"],
+          role_skill: "linus",
+          role_skill_source: "host-inject",
+          skills: [
+            { name: "meerkat", sources: ["skill-tool", "file-read"], invocations: 2, reads: 1, partial_reads: 0, last_at: minutes(62), via: ["main"], catalog: true },
+            { name: "pdf", sources: ["file-read"], invocations: 0, reads: 1, partial_reads: 1, last_at: minutes(63), via: ["main"], catalog: true },
+            { name: "superpowers", sources: ["file-read"], invocations: 0, reads: 1, partial_reads: 0, last_at: minutes(65), via: ["subagent"], catalog: true },
+            { name: "claude-api", sources: ["skill-tool"], invocations: 1, reads: 0, partial_reads: 0, last_at: minutes(66), via: ["main"], catalog: true },
+            { name: "domain-modeling", sources: ["file-read"], invocations: 0, reads: 1, partial_reads: 0, last_at: minutes(67), via: ["main"], catalog: true },
+            { name: "tdd", sources: ["skill-tool"], invocations: 1, reads: 0, partial_reads: 0, last_at: minutes(68), via: ["main"], catalog: true },
+          ],
+          tokens: { input: 187_776, output: 132_206, cache_read: 43_526_272, cache_write: 0 },
+          cost_usd: 1.23,
+          duration: { started_at: minutes(180), active_ms: 72 * 60_000, last_turn_ms: 4 * 60_000, turns: 3 },
+          token_source: "runtime-report",
+          runtime_version: "2.1.292",
+        },
+      },
     ],
   };
   const reports = {
@@ -2505,6 +2548,91 @@ export async function run() {
     drawerTabsCheck(
       trailRead.goals.join("|") === "implement the session goal field|review the drawer ordering",
       `session goals read ${JSON.stringify(trailRead.goals)}`,
+    );
+
+    /* TP-0416 — the shipped telemetry strip (B16). Each trail row carries a
+       `[data-session-telemetry]` definition list of Model / Time / Skills; the
+       fixture gives the running Pi row a single model and the role skill only,
+       and the closed Claude row a two-model set and six skills (five chips and
+       `+1`). A row with no telemetry would carry no strip at all. */
+    const telemetryRead = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll("[data-detail-agent-session-body] [data-agent-session]")];
+      return rows.map((row) => {
+        const strip = row.querySelector("[data-session-telemetry]");
+        const chips = [...row.querySelectorAll("[data-session-skill]")];
+        return {
+          status: row.querySelector("[data-session-status]")?.getAttribute("data-session-status") ?? "",
+          hasStrip: strip !== null,
+          labels: strip ? [...strip.querySelectorAll("dt")].map((dt) => dt.textContent.trim()) : [],
+          model: row.querySelector("[data-session-model]")?.textContent?.trim() ?? null,
+          modelTitle: row.querySelector("[data-session-model]")?.getAttribute("title") ?? "",
+          duration: row.querySelector("[data-session-duration]")?.textContent?.trim() ?? "",
+          skills: row.querySelector("[data-session-skills]")?.textContent?.trim() ?? "",
+          chips: chips.map((chip) => ({
+            text: chip.textContent.trim(),
+            sources: chip.getAttribute("data-skill-sources") ?? "",
+            title: chip.getAttribute("title") ?? "",
+          })),
+          missing: [...row.querySelectorAll("[data-session-missing]")].map((el) => ({
+            text: el.textContent.trim(),
+            title: el.getAttribute("title") ?? "",
+          })),
+        };
+      });
+    });
+    const [runningRow, closedRow] = telemetryRead;
+    drawerTabsCheck(
+      telemetryRead.every((row) => row.hasStrip),
+      `a trail row without a telemetry strip: ${JSON.stringify(telemetryRead.map((row) => row.hasStrip))}`,
+    );
+    drawerTabsCheck(
+      JSON.stringify(runningRow?.labels) === JSON.stringify(["Model", "Time", "Skills"]),
+      `strip labels read ${JSON.stringify(runningRow?.labels)}, expected Model/Time/Skills`,
+    );
+    drawerTabsCheck(
+      runningRow?.model === "gpt-5.1-codex" && !runningRow.model.includes("+"),
+      `the running row's model reads ${JSON.stringify(runningRow?.model)}, expected the single model with no +N`,
+    );
+    drawerTabsCheck(
+      runningRow?.duration?.includes("since"),
+      `the running row's duration reads ${JSON.stringify(runningRow?.duration)}, expected active · since`,
+    );
+    drawerTabsCheck(
+      closedRow?.model?.includes("deepseek-flash") && closedRow.model.includes("+1"),
+      `the closed row's model reads ${JSON.stringify(closedRow?.model)}, expected the primary and +1`,
+    );
+    drawerTabsCheck(
+      /deepseek-flash.*gpt-4o-mini/.test(closedRow?.modelTitle ?? ""),
+      `the closed row's model title reads ${JSON.stringify(closedRow?.modelTitle)}, expected the full set`,
+    );
+    drawerTabsCheck(
+      closedRow?.duration?.includes("last turn") && closedRow.duration.includes("last active"),
+      `the closed row's duration reads ${JSON.stringify(closedRow?.duration)}, expected active · last turn · last active`,
+    );
+    drawerTabsCheck(
+      closedRow?.chips.length === 5 && (closedRow?.skills ?? "").includes("+2"),
+      `the closed row shows ${closedRow?.chips.length} skill chips and ${JSON.stringify(closedRow?.skills)}, expected five plus +2 (the role skill and six evidence entries)`,
+    );
+    drawerTabsCheck(
+      closedRow?.chips.every((chip) => chip.sources.length > 0),
+      "a skill chip carries no data-skill-sources evidence",
+    );
+    drawerTabsCheck(
+      closedRow?.chips.some((chip) => chip.title.includes("partial")),
+      "no skill chip marks a partial read on its title",
+    );
+    drawerTabsCheck(
+      closedRow?.missing.length === 0,
+      `the fully reported closed row rendered an em dash: ${JSON.stringify(closedRow?.missing)}`,
+    );
+    // The running row's start stamp was never reported: `—`, with the reason on
+    // `title` — never a `0`.
+    drawerTabsCheck(
+      runningRow?.missing.length === 1 &&
+        runningRow.missing[0].text === "—" &&
+        runningRow.missing[0].title.trim().length > 0 &&
+        !/(^|\s)0(\s|$)/.test(runningRow.duration ?? ""),
+      `the running row's missing reading is ${JSON.stringify(runningRow?.missing)} in ${JSON.stringify(runningRow?.duration)}, expected one em dash with a title`,
     );
 
     /* The session id copies itself — or, with no clipboard permission in the

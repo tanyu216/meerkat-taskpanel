@@ -2327,6 +2327,66 @@ button.td-prop-value:hover {
   border: var(--border) solid var(--brand-border);
   border-radius: var(--radius-field);
 }
+/* TP-0416 · B16 — the session telemetry strip (the design round's `.td-st*`,
+   moved here from the prototype's page styles). A three-row definition list
+   inside a session row; geometry is the prototype's, colour comes only from the
+   design tokens (the `--color-td-*` vocabulary is this app's `--brand-*`), so
+   no literal enters this file. */
+.td-st {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0 0;
+}
+.td-st-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
+}
+.td-st-label {
+  font-size: var(--text-11);
+  line-height: 1.4;
+  color: var(--brand-text-3);
+}
+.td-st-value {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1);
+  font-size: var(--text-12);
+  line-height: 1.45;
+  color: var(--brand-text-2);
+}
+.td-st-mono {
+  font-family: var(--font-mono);
+}
+.td-st-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  padding: 0 6px;
+  font-size: var(--text-11);
+  line-height: 16px;
+  color: var(--brand-text-2);
+  background-color: var(--brand-surface);
+  border: var(--border) solid var(--brand-border-strong);
+  border-radius: var(--radius-full);
+}
+.td-st-source {
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+}
+.td-st-more {
+  font-size: var(--text-11);
+  color: var(--brand-text-3);
+}
+.td-st-missing {
+  color: var(--brand-text-3);
+}
+.td-st-sep {
+  color: var(--brand-border-strong);
+}
 
 /* TP-0075 ②③ · the relations area: four stacked groups, one card row each.
    Parent / Children / Depends on read identifier-then-title on one 28px line

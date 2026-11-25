@@ -3,6 +3,7 @@
  * trail, and the resume key (§4.1).
  */
 
+import { normalizeSessionTelemetry } from "../domain/session-telemetry.mjs";
 import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { requireSessionMeta } from "../storage/repositories/agent-sessions.mjs";
@@ -60,11 +61,16 @@ export function liveSessionTaskIds(repos, taskIds) {
 
 /**
  * @param {object} ctx
- * @param {{taskId: string, seg: string, owner?: string, actor?: object, ownerKind: string, sessionId: string, phase?: string|null, pid?: number|null, status?: string, goal?: string, meta?: object}} input
+ * @param {{taskId: string, seg: string, owner?: string, actor?: object, ownerKind: string, sessionId: string, phase?: string|null, pid?: number|null, status?: string, goal?: string, meta?: object, telemetry?: object}} input
+ *   `telemetry` is the snake_case body object (plan §7.2); it is validated here
+ *   and written flat. An omitted field keeps its recorded value.
  */
 export function registerSession(ctx, input) {
   const actor = actorOf(input.actor ?? { kind: BOARD_ACTOR.kind, id: input.owner ?? BOARD_ACTOR.id });
   const now = ctx.now();
+  // Validate before the transaction opens: a bad snapshot is a refusal, not a
+  // half-written row.
+  const telemetry = normalizeSessionTelemetry(input.telemetry);
   const pid = input.pid ?? null;
   // Check the caller's `meta` before the spread below: a spread over a string
   // or an array turns it into an index object, which the repository would then
@@ -101,6 +107,7 @@ export function registerSession(ctx, input) {
         // The same rule for meta: an omitted object keeps the recorded keys, a
         // supplied one merges into them.
         meta,
+        telemetry,
       });
       ctx.repos.activities.append({
         taskId: task.id,
@@ -124,20 +131,24 @@ export function registerSession(ctx, input) {
  * a resumed conversation can close itself without a read first.
  *
  * @param {object} ctx
- * @param {{sessionId?: string, taskId?: string, seg?: string, owner?: string, actor?: object, status?: "closed"|"failed"}} input
+ * @param {{sessionId?: string, taskId?: string, seg?: string, owner?: string, actor?: object, status?: "closed"|"failed", telemetry?: object}} input
  */
 export function closeSession(ctx, input) {
   const actor = actorOf(input.actor ?? BOARD_ACTOR);
   const now = ctx.now();
+  // Close is a merge: a reaper or a caller with no snapshot passes nothing and
+  // the recorded telemetry survives (0013, plan §10).
+  const telemetry = normalizeSessionTelemetry(input.telemetry);
 
   return transaction(
     ctx.db,
     () => {
       const session = input.sessionId !== undefined
-        ? ctx.repos.sessions.close(input.sessionId, { ts: now, status: input.status ?? "closed" })
+        ? ctx.repos.sessions.close(input.sessionId, { ts: now, status: input.status ?? "closed", telemetry })
         : ctx.repos.sessions.closeByNaturalKey(input.taskId, input.seg, input.owner, {
             ts: now,
             status: input.status ?? "closed",
+            telemetry,
           });
       ctx.repos.activities.append({
         taskId: session.taskId,

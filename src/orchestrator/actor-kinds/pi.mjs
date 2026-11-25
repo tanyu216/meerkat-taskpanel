@@ -86,6 +86,9 @@ class PiSession {
     this.resumeId = input.sessionId ?? null;
     this.resumeMismatch = false;
     this.sawSettled = false;
+    // The last model announced on a finalized message, so one message stream
+    // reports each distinct model once (TP-0416).
+    this.reportedModel = null;
     this.log = input.log;
     this.onEvent = input.onEvent ?? null;
     this.closed = false;
@@ -200,6 +203,13 @@ class PiSession {
     if (event.type === "message_end") {
       const text = assistantText(event.message);
       if (text !== "") this.text += text;
+      // TP-0416 — Pi reports the model on each finalized message, not on
+      // `get_state`; the first distinct one is the session's model (plan §4.3).
+      const model = event.message?.model;
+      if (typeof model === "string" && model !== "" && model !== this.reportedModel) {
+        this.reportedModel = model;
+        this.onEvent?.({ type: "model", sessionId: this.sessionId, model });
+      }
       return;
     }
     if (event.type === "agent_settled") {

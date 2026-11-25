@@ -7,11 +7,40 @@
  */
 
 import { sessionToWire } from "../../foundation/wire.mjs";
-import { int, intOrUndefined, obj, REQUEST, shape, str } from "../requests.mjs";
+import { ROLE_SKILL_SOURCES, TOKEN_SOURCES } from "../../core/index.mjs";
+import { arr, int, intOrUndefined, obj, oneOf, REQUEST, shape, str } from "../requests.mjs";
 import { resolveTask } from "../task-view.mjs";
 
 // Declared request schemas, frozen by the contract snapshot (`routes[].request`)
 // — see `src/server/requests.mjs` for the vocabulary.
+
+/**
+ * TP-0416 — the telemetry snapshot both session writes accept (plan §7.2).
+ *
+ * One nested object, never a flat spray of body fields: the loop sends the
+ * values it observed together, and `session set` / `session close` share the
+ * shape so a snapshot can be written at either boundary. Every member is
+ * optional — an omitted one keeps the recorded value (0013's merge rule).
+ */
+const TELEMETRY_BODY = shape({
+  usage_session: str(),
+  model: str(),
+  models: arr(str()),
+  role_skill: str(),
+  role_skill_source: oneOf(ROLE_SKILL_SOURCES),
+  skills: arr(obj()),
+  tokens_input: int(),
+  tokens_output: int(),
+  tokens_cache_read: int(),
+  tokens_cache_write: int(),
+  cost_usd: { type: "number" },
+  started_at: str(),
+  active_ms: int(),
+  last_turn_ms: int(),
+  turns: int(),
+  token_source: oneOf(TOKEN_SOURCES),
+  runtime_version: str(),
+});
 
 /** `POST /api/v1/tasks/:ref/sessions` — register (or resume) a conversation. */
 const REGISTER_BODY = shape({
@@ -24,13 +53,19 @@ const REGISTER_BODY = shape({
   status: REQUEST.sessionStatus,
   goal: str(),
   meta: obj(),
+  telemetry: TELEMETRY_BODY,
 });
 
 /** `POST /api/v1/tasks/:ref/sessions/:sessionId/close` — `status` defaults to `closed`. */
-const CLOSE_BODY = shape({ status: REQUEST.sessionStatus });
+const CLOSE_BODY = shape({ status: REQUEST.sessionStatus, telemetry: TELEMETRY_BODY });
 
 /** `POST /api/v1/tasks/:ref/sessions/close` — close by the natural key. */
-const CLOSE_BY_KEY_BODY = shape({ seg: str(), owner: str(), status: REQUEST.sessionStatus });
+const CLOSE_BY_KEY_BODY = shape({
+  seg: str(),
+  owner: str(),
+  status: REQUEST.sessionStatus,
+  telemetry: TELEMETRY_BODY,
+});
 
 /** `GET /api/v1/sessions` — the board-wide read; at least one filter is required. */
 const LIST_QUERY = shape({
@@ -72,6 +107,7 @@ export function registerSessionRoutes(router, surface) {
       status: body.status,
       goal: body.goal,
       meta: body.meta,
+      telemetry: body.telemetry,
       actor,
     });
     return { session: sessionToWire(registered) };
@@ -84,6 +120,7 @@ export function registerSessionRoutes(router, surface) {
       seg: body.seg,
       owner: body.owner ?? actor?.id,
       status: body.status,
+      telemetry: body.telemetry,
       actor,
     });
     return { session: sessionToWire(closed) };
@@ -94,6 +131,7 @@ export function registerSessionRoutes(router, surface) {
     const closed = commands.closeSession({
       sessionId: params.sessionId,
       status: body.status,
+      telemetry: body.telemetry,
       actor,
     });
     return { session: sessionToWire(closed) };

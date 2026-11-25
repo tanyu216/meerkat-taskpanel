@@ -29,7 +29,7 @@ appendFileSync(join(base, "argv.jsonl"), JSON.stringify(args) + "\\n");
 appendFileSync(join(base, "cwd"), process.cwd() + "\\n");
 appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, path: process.env.PATH }) + "\\n");
 
-process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "deepseek-flash" }) + "\\n");
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const message = JSON.parse(line);
@@ -377,5 +377,25 @@ rl.on("line", () => process.exit(1));
     assert.equal(freshOutcome.ok, false);
     assert.equal(freshOutcome.resumeFailed, false, "a fresh spawn failure is not a resume failure");
     await fresh.close();
+  });
+});
+
+describe("claude session telemetry — the model", () => {
+  it("publishes the runtime-reported model on the init event, never the harness kind", async (t) => {
+    const f = fixture(t);
+    const events = [];
+    const pool = createClaudePool({
+      opts: {},
+      log: f.log,
+      bin: f.bin,
+      onEvent: (event) => events.push(event),
+    });
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    await handle.send("hello");
+    await handle.close();
+    const init = events.find((event) => event.type === "init");
+    assert.ok(init, `no init event: ${JSON.stringify(events)}`);
+    assert.equal(init.sessionId, "sid-fake-1");
+    assert.equal(init.model, "deepseek-flash", "the LLM the runtime ran, not `claude`");
   });
 });

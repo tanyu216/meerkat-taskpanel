@@ -246,3 +246,96 @@ describe("cli/session", () => {
     });
   });
 });
+
+describe("cli/session — telemetry flags (TP-0416)", () => {
+  it("sends one telemetry object on set, merges on set, and writes the final snapshot on close", async () => {
+    await withCli(async ({ run }) => {
+      run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
+      run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
+
+      const set = dataOf(
+        run([
+          "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "claude", "--owner", "linus",
+          "--model", "deepseek-flash", "--model", "gpt-4o-mini",
+          "--role-skill", "linus", "--role-skill-source", "host-inject",
+          "--usage-session", "native-1",
+          "--started-at", "2026-11-24T18:49:49.294Z",
+          "--active-ms", "60000", "--last-turn-ms", "30000", "--turns", "1",
+          "--json",
+        ]),
+      );
+      assert.equal(set.session.telemetry.usage_session, "native-1");
+      assert.equal(set.session.telemetry.model, "deepseek-flash");
+      assert.deepEqual(set.session.telemetry.models, ["deepseek-flash", "gpt-4o-mini"]);
+      assert.equal(set.session.telemetry.role_skill, "linus");
+      assert.equal(set.session.telemetry.role_skill_source, "host-inject");
+      assert.equal(set.session.telemetry.duration.active_ms, 60_000);
+
+      // A second set carries only what changed; the omitted fields merge.
+      const merged = dataOf(
+        run([
+          "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "claude", "--owner", "linus",
+          "--active-ms", "120000", "--turns", "2",
+          "--json",
+        ]),
+      );
+      assert.equal(merged.session.telemetry.duration.active_ms, 120_000);
+      assert.equal(merged.session.telemetry.usage_session, "native-1");
+      assert.equal(merged.session.telemetry.role_skill, "linus");
+
+      const closed = dataOf(
+        run([
+          "session", "close", "DEMO-0001", "--seg", "worker", "--owner", "linus",
+          "--last-turn-ms", "60000", "--turns", "3",
+          "--json",
+        ]),
+      );
+      assert.equal(closed.session.status, "closed");
+      assert.equal(closed.session.telemetry.duration.turns, 3);
+      assert.equal(closed.session.telemetry.duration.last_turn_ms, 60_000);
+      assert.equal(closed.session.telemetry.duration.active_ms, 120_000, "close merges the recorded total");
+    });
+  });
+
+  it("parses --skills as JSON and refuses a non-array as a usage error", async () => {
+    await withCli(async ({ run }) => {
+      run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
+      run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
+
+      const set = dataOf(
+        run([
+          "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "claude", "--owner", "linus",
+          "--skills", '[{"name":"meerkat","sources":["skill-tool"],"invocations":2}]',
+          "--json",
+        ]),
+      );
+      assert.deepEqual(set.session.telemetry.skills, [
+        { name: "meerkat", sources: ["skill-tool"], invocations: 2, reads: 0, partial_reads: 0, last_at: null, via: [], catalog: true },
+      ]);
+
+      for (const bad of ["not-json", '{"name":"x"}']) {
+        const refused = run([
+          "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "claude", "--owner", "linus",
+          "--skills", bad, "--json",
+        ]);
+        assert.equal(refused.status, 2, `${bad} is a usage error`);
+        assert.equal(errorOf(refused).code, "CLI_USAGE");
+        assert.match(errorOf(refused).message, /--skills must be a JSON array/);
+      }
+    });
+  });
+
+  it("refuses an invalid snapshot with the server's VALIDATION_FAILED", async () => {
+    await withCli(async ({ run }) => {
+      run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
+      run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
+      const refused = run([
+        "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "claude", "--owner", "linus",
+        "--role-skill-source", "pasted", "--json",
+      ]);
+      assert.equal(refused.status, 1);
+      assert.equal(errorOf(refused).code, "VALIDATION_FAILED");
+      assert.equal(errorOf(refused).details.field, "telemetry.role_skill_source");
+    });
+  });
+});

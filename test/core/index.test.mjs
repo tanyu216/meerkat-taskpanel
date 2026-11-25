@@ -43,6 +43,8 @@ const PLANNED = [
   "domain/acceptance-mode.mjs",
   // ADR 0027 — the evolution container's frozen brief.
   "domain/evolution.mjs",
+  // TP-0416 — the session telemetry vocabularies and normaliser.
+  "domain/session-telemetry.mjs",
   "domain/index.mjs",
   "storage/paths.mjs",
   "storage/driver.mjs",

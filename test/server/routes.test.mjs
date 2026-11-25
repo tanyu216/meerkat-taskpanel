@@ -972,8 +972,13 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
     assert.equal(registered.session.goal, "ship the drawer ordering");
     assert.deepEqual(registered.session.meta, { harness: "claude" });
 
+    // A row registered without telemetry reports `telemetry: null` — the drawer
+    // hides the strip rather than drawing an empty skeleton.
+    assert.equal(registered.session.telemetry, null);
+
     // A re-registration that omits the goal keeps the one already recorded; a
-    // partial meta merges into the recorded object.
+    // partial meta merges into the recorded object; the telemetry snapshot joins
+    // it in the same write.
     dataOf(
       await call("POST", `/api/v1/tasks/${REF}/sessions`, {
         seg: "seg2",
@@ -982,6 +987,16 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
         session_id: "d144dea1-f923-5ed8-8e6e-6e889abf76e5",
         phase: "verify",
         meta: { thread_id: "t1" },
+        telemetry: {
+          usage_session: "native-abc",
+          models: ["deepseek-flash"],
+          role_skill: "linus",
+          role_skill_source: "host-inject",
+          started_at: "2026-11-24T18:49:49.294Z",
+          active_ms: 60_000,
+          last_turn_ms: 30_000,
+          turns: 1,
+        },
       }),
     );
 
@@ -990,11 +1005,33 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
     assert.equal(listed.sessions[0].goal, "ship the drawer ordering");
     assert.equal(listed.sessions[0].phase, "verify");
     assert.deepEqual(listed.sessions[0].meta, { harness: "claude", thread_id: "t1" });
+    assert.deepEqual(listed.sessions[0].telemetry, {
+      usage_session: "native-abc",
+      model: "deepseek-flash",
+      models: ["deepseek-flash"],
+      role_skill: "linus",
+      role_skill_source: "host-inject",
+      skills: [],
+      tokens: { input: null, output: null, cache_read: null, cache_write: null },
+      cost_usd: null,
+      duration: {
+        started_at: "2026-11-24T18:49:49.294Z",
+        active_ms: 60_000,
+        last_turn_ms: 30_000,
+        turns: 1,
+      },
+      token_source: null,
+      runtime_version: null,
+    });
 
     const closed = dataOf(
-      await call("POST", `/api/v1/tasks/${REF}/sessions/${registered.session.id}/close`, {}),
+      await call("POST", `/api/v1/tasks/${REF}/sessions/${registered.session.id}/close`, {
+        telemetry: { active_ms: 90_000, last_turn_ms: 30_000, turns: 2 },
+      }),
     );
     assert.equal(closed.session.status, "closed");
+    assert.equal(closed.session.telemetry.duration.active_ms, 90_000, "close carries the final snapshot");
+    assert.equal(closed.session.telemetry.usage_session, "native-abc", "an omitted field keeps its value");
 
     // The natural-key close, and the board-wide read. A second session makes
     // the owner filter non-vacuous.
@@ -1006,11 +1043,13 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
         session_id: "c0ffee00-0000-5000-8000-000000000003",
       }),
     );
+    assert.equal(second.session.telemetry, null, "a row with no telemetry reports null");
     const closedByKey = dataOf(
       await call("POST", `/api/v1/tasks/${REF}/sessions/close`, { seg: "seg3", owner: "linus" }),
     );
     assert.equal(closedByKey.session.id, second.session.id);
     assert.equal(closedByKey.session.status, "closed");
+    assert.equal(closedByKey.session.telemetry, null, "a close with no snapshot leaves the row's null");
 
     const boardWide = dataOf(await call("GET", "/api/v1/sessions?owner=linus"));
     assert.deepEqual(boardWide.sessions.map((s) => s.id).sort(), [registered.session.id, second.session.id].sort());

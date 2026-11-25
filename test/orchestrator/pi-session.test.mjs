@@ -45,7 +45,7 @@ rl.on("line", (line) => {
       send({ type: "tool_result", toolName: "subagent", result: { agentId: "pi-child-1" } });
     }
     if (text.includes("HANG")) return;
-    send({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "done" }] } });
+    send({ type: "message_end", message: { role: "assistant", model: "gpt-5.1-codex", content: [{ type: "text", text: "done" }] } });
     send({ type: "turn_end" });
     send({ type: "agent_end" });
     send({ type: "agent_settled" });
@@ -264,5 +264,20 @@ rl.on("line", (line) => {
     assert.equal(failed.ok, false);
     assert.equal(failed.resumeFailed, true);
     await resumed.close();
+  });
+});
+
+describe("pi session telemetry — the model", () => {
+  it("announces the model on the first finalized message, once", async (t) => {
+    const f = fixture(t);
+    const events = [];
+    const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log, onEvent: (event) => events.push(event) });
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await handle.send("hello", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    const models = events.filter((event) => event.type === "model");
+    assert.equal(models.length, 1, `expected one model event: ${JSON.stringify(events)}`);
+    assert.equal(models[0].model, "gpt-5.1-codex");
+    await handle.close();
   });
 });

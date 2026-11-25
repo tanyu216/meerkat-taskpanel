@@ -10,7 +10,7 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
@@ -23,7 +23,14 @@ const SRC = resolve(ROOT, "web/src");
 const DRAWER = readFileSync(resolve(SRC, "components/detail/DetailDrawer.vue"), "utf8");
 const CSS = readFileSync(resolve(SRC, "styles/app.css"), "utf8");
 const SMOKE = readFileSync(resolve(ROOT, "web/scripts/dom-smoke.mjs"), "utf8");
-const BLOCKS = readFileSync(resolve(ROOT, "design/BLOCKS.md"), "utf8");
+// `design/` is excluded from the container image (`.dockerignore`): the design
+// record is host-only, like every other design-derived check. The contract half
+// of this file runs in both trees, so this reads "" where the record is absent
+// and the one test that needs it says so instead of failing the file (the
+// "absent source ⇒ skip with a reason" precedent, `test/design/**`).
+const BLOCKS = existsSync(resolve(ROOT, "design/BLOCKS.md"))
+  ? readFileSync(resolve(ROOT, "design/BLOCKS.md"), "utf8")
+  : "";
 const CONTRACT = readFileSync(resolve(ROOT, "test/web/blocks.contract.mjs"), "utf8");
 
 /** The six hooks the stall marker owns, in both design records. */
@@ -91,11 +98,14 @@ describe("web · the stall marker", () => {
     }
   });
 
-  it("records every hook in the design block and its hand transcription", () => {
+  it("records every hook in the design block and its hand transcription", (t) => {
     // The review round 1 finding: the drawer grew six hooks while neither
     // `design/BLOCKS.md` B09 nor `test/web/blocks.contract.mjs` named them.
+    if (BLOCKS === "") {
+      t.diagnostic("design/ is not in this tree — the design-block half is host-only");
+    }
     for (const hook of STALL_HOOKS) {
-      assert.ok(BLOCKS.includes(hook), `design/BLOCKS.md B09 is missing ${hook}`);
+      if (BLOCKS !== "") assert.ok(BLOCKS.includes(hook), `design/BLOCKS.md B09 is missing ${hook}`);
       assert.ok(
         CONTRACT.includes(`"[${hook}]"`),
         `test/web/blocks.contract.mjs B09 does not require ${hook}`,

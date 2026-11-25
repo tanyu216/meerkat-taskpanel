@@ -565,7 +565,13 @@ export function createSessionPool(input = {}) {
    * @param {string|null|undefined} actorKind
    */
   const getKindPool = (actorKind) => {
-    if (injectedKindPool !== null) return injectedKindPool;
+    if (injectedKindPool !== null) {
+      // An injected kind pool is the same seam the real one is: it publishes
+      // its runtime events to this pool's handler, so a test can drive an
+      // `init` (and the telemetry it carries) through the real path.
+      injectedKindPool.onEvent = handleEvent;
+      return injectedKindPool;
+    }
     const kind = typeof actorKind === "string" && actorKind !== "" ? actorKind : (opts.actorKind ?? "claude");
     if (injectedKindPools.has(kind)) return injectedKindPools.get(kind);
     if (!kindPools.has(kind)) {
@@ -736,6 +742,10 @@ export function createSessionPool(input = {}) {
       lastResumeAt: worker.lastResumeAt ?? previous.lastResumeAt ?? null,
       lastError: worker.lastError ?? null,
       openerFingerprint: entry.openerFingerprint ?? previous.openerFingerprint ?? null,
+      // TP-0416 — the per-conversation accumulator survives a pool restart, so
+      // `active_ms`/`turns` continue instead of restarting (plan §6.3). It is
+      // also what re-keying a rework carries into the next round's key.
+      telemetry: worker.telemetry ?? previous.telemetry ?? null,
       closedAt: null,
     };
   }
@@ -1159,7 +1169,30 @@ export function createSessionPool(input = {}) {
       eventSession.lastUsedAt = nowIso(now);
       if (event.type === "init" && typeof event.sessionId === "string") {
         eventSession.sessionId = event.sessionId;
+        // TP-0416 — the conversation switch happens **before** the model below
+        // is recorded: a new native id restarts the counters (plan §5.3), and
+        // the model the same `init` reports belongs to the new conversation,
+        // not the one the reset discards.
+        const telemetry = sessionTelemetryOf(eventSession);
+        if (telemetry !== null) {
+          const advanced = advanceUsageSession(telemetry, event.sessionId);
+          if (advanced !== telemetry) eventSession.worker.telemetry = advanced;
+        }
         persistState();
+      }
+      // TP-0416 — the runtime's model, on `init` (Claude/Codex) or the first
+      // `message_end` (Pi). Kept as a set in first-seen order; P2 reorders by
+      // output-token share once the cumulative usage is captured. Never derived
+      // from `owner_kind`: a gateway can route one harness to any model.
+      if ((event.type === "init" || event.type === "model")
+        && typeof event.model === "string"
+        && event.model.trim() !== "") {
+        const model = event.model.trim();
+        const telemetry = sessionTelemetryOf(eventSession);
+        if (telemetry !== null && !telemetry.models.includes(model)) {
+          telemetry.models.push(model);
+          persistState();
+        }
       }
       if (event.type === "subagent" && typeof event.subagentId === "string") {
         // A card session owns its whole card; it spawns nothing. The director
@@ -1330,10 +1363,146 @@ export function createSessionPool(input = {}) {
   }
 
   /**
+   * A blank telemetry accumulator — one per `usage_session` (plan §3.2–§3.5).
+   *
+   * `activeMs`/`turns` are real counters from the moment they exist; `model`,
+   * the durations and the id stay `null` until the runtime reports them. The
+   * pool keeps the accumulator in the worker record, so a restart inside the
+   * same conversation continues instead of restarting.
+   */
+  function blankTelemetry() {
+    return {
+      usageSession: null,
+      startedAt: null,
+      activeMs: 0,
+      turns: 0,
+      lastTurnMs: null,
+      models: [],
+      roleSkill: null,
+      roleSkillSource: null,
+    };
+  }
+
+  /**
+   * Recover the snapshot from the board row — the upgrade path for a worker
+   * record written before the telemetry columns existed (plan §6.3).
+   *
+   * Only a **resumed** conversation asks: a fresh one must start its counters at
+   * zero, and inheriting an older conversation's numbers would be a lie. Best
+   * effort; the board being down answers `null`.
+   */
+  function adoptBoardTelemetry(entry) {
+    const owner = String(entry.worker?.agent ?? "").trim();
+    const card = entry.worker?.card ?? null;
+    if (owner === "" || card === null) return null;
+    const row = boardSession.read({ card, seg: boardSegmentOf(entry), owner });
+    const snapshot = row?.telemetry;
+    if (snapshot === null || typeof snapshot !== "object") return null;
+    const duration = snapshot.duration ?? {};
+    return {
+      usageSession: snapshot.usage_session ?? null,
+      startedAt: duration.started_at ?? null,
+      activeMs: Number.isInteger(duration.active_ms) ? duration.active_ms : 0,
+      turns: Number.isInteger(duration.turns) ? duration.turns : 0,
+      lastTurnMs: Number.isInteger(duration.last_turn_ms) ? duration.last_turn_ms : null,
+      models: Array.isArray(snapshot.models) ? [...snapshot.models] : [],
+      roleSkill: snapshot.role_skill ?? null,
+      roleSkillSource: snapshot.role_skill_source ?? null,
+    };
+  }
+
+  /**
+   * The entry's telemetry accumulator, created on first use.
+   *
+   * @param {object} entry
+   * @param {{adopt?: boolean}} [options] `adopt` lets a resumed conversation
+   *   recover an older record's snapshot from the board (one bounded read).
+   */
+  function sessionTelemetryOf(entry, options = {}) {
+    if (entry?.worker === undefined || entry.worker === null) return null;
+    const stored = entry.worker.telemetry;
+    if (stored !== null && typeof stored === "object") {
+      if (!Array.isArray(stored.models)) stored.models = [];
+      return stored;
+    }
+    const nativeId = nativeSessionIdOf(entry);
+    const recovered = options.adopt === true && nativeId !== null ? adoptBoardTelemetry(entry) : null;
+    const telemetry = recovered ?? blankTelemetry();
+    entry.worker.telemetry = telemetry;
+    return telemetry;
+  }
+
+  /**
+   * Switch the accumulator to the runtime's current conversation.
+   *
+   * A different native id is a **new conversation**: the counters restart, the
+   * start stamp is this dispatch, and only the lane-scoped role skill survives
+   * (plan §5.3). A still-unknown id (`null`, a fresh Claude before `init`) leaves
+   * the accumulator alone — the first `init` fills it in.
+   *
+   * @param {object} telemetry
+   * @param {string|null} nativeSessionId
+   */
+  function advanceUsageSession(telemetry, nativeSessionId) {
+    if (typeof nativeSessionId !== "string" || nativeSessionId === "") return telemetry;
+    if (telemetry.usageSession === null || telemetry.usageSession === undefined) {
+      telemetry.usageSession = nativeSessionId;
+      return telemetry;
+    }
+    if (telemetry.usageSession === nativeSessionId) return telemetry;
+    const reset = blankTelemetry();
+    reset.usageSession = nativeSessionId;
+    reset.startedAt = nowIso(now);
+    reset.roleSkill = telemetry.roleSkill;
+    reset.roleSkillSource = telemetry.roleSkillSource;
+    return reset;
+  }
+
+  /** The accumulator as the board write's telemetry object (unknowns omitted). */
+  function telemetryForBoard(telemetry) {
+    if (telemetry === null || telemetry === undefined) return undefined;
+    return {
+      usageSession: telemetry.usageSession ?? undefined,
+      models: Array.isArray(telemetry.models) && telemetry.models.length > 0 ? [...telemetry.models] : undefined,
+      roleSkill: telemetry.roleSkill ?? undefined,
+      roleSkillSource: telemetry.roleSkillSource ?? undefined,
+      startedAt: telemetry.startedAt ?? undefined,
+      activeMs: Number.isInteger(telemetry.activeMs) ? telemetry.activeMs : undefined,
+      lastTurnMs: Number.isInteger(telemetry.lastTurnMs) ? telemetry.lastTurnMs : undefined,
+      turns: Number.isInteger(telemetry.turns) ? telemetry.turns : undefined,
+    };
+  }
+
+  /**
+   * The snapshot to write at register: what is known before the turn, plus the
+   * role skill this dispatch opened with.
+   *
+   * @param {object} entry @param {object|null} job
+   */
+  function prepareBoardTelemetry(entry, job) {
+    let telemetry = sessionTelemetryOf(entry, { adopt: true });
+    if (telemetry === null) return null;
+    telemetry = advanceUsageSession(telemetry, nativeSessionIdOf(entry));
+    if (telemetry.startedAt === null || telemetry.startedAt === undefined) {
+      telemetry.startedAt = nowIso(now);
+    }
+    const name = job?.skill?.name;
+    if (typeof name === "string" && name !== "") {
+      telemetry.roleSkill = name;
+      telemetry.roleSkillSource = job.skill.source ?? null;
+    }
+    entry.worker.telemetry = telemetry;
+    return telemetry;
+  }
+
+  /**
    * Register the board-visible row for the turn that is about to run. Best
    * effort by construction: a missing agent or a down board only logs.
+   *
+   * @param {object} entry @param {object|null} row @param {object|null} job the
+   *   dispatch, whose `skill` names the role skill this turn loaded.
    */
-  function registerBoardSession(entry, row) {
+  function registerBoardSession(entry, row, job = null) {
     if (opts.dryRun === true) return;
     if (entry.boardSession?.status === "running") return;
     const owner = String(entry.worker?.agent ?? "").trim();
@@ -1347,6 +1516,7 @@ export function createSessionPool(input = {}) {
         ? Number(entry.worker?.reviewRound ?? row?.review_round ?? roundOf(row))
         : roundOf(row);
     const nativeSessionId = nativeSessionIdOf(entry);
+    const telemetry = prepareBoardTelemetry(entry, job);
     const registered = boardSession.register({
       card: row?.card ?? entry.worker?.card ?? null,
       seg,
@@ -1359,9 +1529,15 @@ export function createSessionPool(input = {}) {
       planMode: entry.worker?.planMode ?? "fresh",
       carry: entry.worker?.resumeState ?? null,
       meta: nativeSessionMeta(entry, nativeSessionId),
+      telemetry: telemetryForBoard(telemetry),
     });
     if (registered.ok === true) {
-      entry.boardSession = { seg, status: "running", nativeSessionId };
+      entry.boardSession = {
+        seg,
+        status: "running",
+        nativeSessionId,
+        models: telemetry?.models?.join("|") ?? "",
+      };
     }
   }
 
@@ -1377,7 +1553,22 @@ export function createSessionPool(input = {}) {
     if (opts.dryRun === true) return;
     if (entry.boardSession?.status !== "running") return;
     const nativeSessionId = nativeSessionIdOf(entry);
-    if (nativeSessionId === null || nativeSessionId === entry.boardSession.nativeSessionId) return;
+    if (nativeSessionId === null) return;
+    // The first `init` of a fresh conversation: the accumulator switches to the
+    // id the runtime just named, which restarts the counters if this is not the
+    // conversation the register wrote.
+    let telemetry = sessionTelemetryOf(entry);
+    if (telemetry === null) return;
+    const advanced = advanceUsageSession(telemetry, nativeSessionId);
+    if (advanced !== telemetry) {
+      telemetry = advanced;
+      entry.worker.telemetry = telemetry;
+      persistState();
+    }
+    const modelsKey = telemetry.models.join("|");
+    const firstId = nativeSessionId !== entry.boardSession.nativeSessionId;
+    const modelLearned = modelsKey !== (entry.boardSession.models ?? "");
+    if (!firstId && !modelLearned) return;
     const annotated = boardSession.annotate({
       card: entry.worker?.card ?? null,
       seg: entry.boardSession.seg,
@@ -1386,19 +1577,31 @@ export function createSessionPool(input = {}) {
       phase: entry.boardSession.seg,
       pid: entry.handle?.pid ?? null,
       meta: nativeSessionMeta(entry, nativeSessionId),
+      telemetry: telemetryForBoard(telemetry),
     });
-    if (annotated.ok === true) entry.boardSession.nativeSessionId = nativeSessionId;
+    if (annotated.ok === true) {
+      entry.boardSession.nativeSessionId = nativeSessionId;
+      entry.boardSession.models = modelsKey;
+    }
   }
 
-  /** Close the row once per turn; every terminal branch may call this. */
+  /**
+   * Close the row once per turn; every terminal branch may call this.
+   *
+   * The accumulated snapshot rides the close, so the final turn's duration and
+   * counters land in the one write that changes the status (plan §6.2). The
+   * board merges: a value this pool never observed keeps what it recorded.
+   */
   function closeBoardSession(entry, status = "closed") {
     if (entry?.boardSession?.status !== "running") return;
     entry.boardSession.status = "closing";
+    const telemetry = sessionTelemetryOf(entry);
     boardSession.close({
       card: entry.worker?.card ?? null,
       seg: entry.boardSession.seg,
       owner: entry.worker?.agent ?? null,
       failed: status === "failed",
+      telemetry: telemetryForBoard(telemetry),
     });
     entry.boardSession.status = "closed";
   }
@@ -2421,6 +2624,12 @@ export function createSessionPool(input = {}) {
           : {
               path: roleSkillPath,
               fingerprint,
+              // TP-0416 — the telemetry identity of the role skill: the skill's
+              // own name and **how its body entered the context** (plan §3.5).
+              // An inline host (`--append-system-prompt`, developerInstructions)
+              // injects it; an opener host expands `/<name>` as the first turn.
+              name: basename(files.skillDir),
+              source: skillMode === "opener" ? "opener" : "host-inject",
               opener:
                 skillMode === "opener"
                   ? {
@@ -2682,8 +2891,9 @@ export function createSessionPool(input = {}) {
             };
           }
           // The board row mirrors the turn: running while it is in flight and
-          // closed/failed on every terminal branch below.
-          registerBoardSession(entry, row);
+          // closed/failed on every terminal branch below. The job names the role
+          // skill this dispatch opened with.
+          registerBoardSession(entry, row, job);
           let opened = { ok: true, sent: false };
           if (!skipOpener) {
             opened = await ensureOpener(
@@ -2849,6 +3059,18 @@ export function createSessionPool(input = {}) {
         // the same shape as `skill_opener`: the age distribution is computed
         // from these lines, never from a timer.
         const durationMs = Math.max(0, now() - startedAt);
+        // TP-0416 — the same wall clock becomes the session's duration
+        // telemetry: the last turn's reading, the running total and the count
+        // (plan §3.2, §6.4). Recorded before settlement, so the close that
+        // follows carries it; if the row was already closed (an interrupt), the
+        // next register writes the accumulated counters.
+        const telemetry = sessionTelemetryOf(job.entry ?? null);
+        if (telemetry !== null) {
+          telemetry.lastTurnMs = durationMs;
+          telemetry.activeMs = (Number.isInteger(telemetry.activeMs) ? telemetry.activeMs : 0) + durationMs;
+          telemetry.turns = (Number.isInteger(telemetry.turns) ? telemetry.turns : 0) + 1;
+          persistState();
+        }
         const timing = {
           key: job.key,
           card: job.cards[0]?.card ?? null,
