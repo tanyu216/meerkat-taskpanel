@@ -36,10 +36,10 @@ The step states the integration branch and the protected release line, including
 `CHANGELOG.md` is written only on the release branch and never on `dev`; `base_ref`/`merge_ref`
 go through `taskctl project map set`; a repository with free zones gets
 `docs/agents/worktree-scope.json` before `docs/agents/branch-worktree-workflow.md`, which is
-written after every other primary-checkout write; only then is the guard offered and
-`worktree-init.mjs` run after a
-`--dry-run`. Codex `/hooks` trust stays open. If the guard arms mid-run, the remaining writes
-move to a session worktree.
+written after every other primary-checkout write; an earlier run's `docs/agents/worktrees.md` is
+moved to that name first, and both names present is a reported conflict; only then is the guard
+offered and `worktree-init.mjs` run after a `--dry-run`. Codex `/hooks` trust stays open. If the
+guard arms mid-run, the remaining writes move to a session worktree.
 
 ## 4. Existing tracker
 

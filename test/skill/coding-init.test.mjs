@@ -302,6 +302,21 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(reference, /Codex/, "the Codex trust step is named");
     assert.match(reference, /\/hooks/, "the trust happens in /hooks");
     assert.match(reference, /from `\.worktrees\/<slug>`/i, "a mid-run arming has a path");
+    assert.match(
+      reference,
+      /An earlier run's page name[\s\S]{0,600}`git mv`/i,
+      "an earlier run's page is moved with git mv",
+    );
+    assert.match(
+      reference,
+      /Both names[\s\S]{0,200}conflict/i,
+      "both page names are reported as a conflict, not merged",
+    );
+    assert.match(
+      reference,
+      /rewrite every reference to the former path[\s\S]{0,200}CONTRIBUTING\.md/i,
+      "the project's pointers to the former path are rewritten",
+    );
     const selfCheck = read("references/self-check.md");
     assert.match(
       selfCheck,
@@ -320,7 +335,17 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(reference, /free/, "the free paths are named");
     assert.match(reference, /before the rules page/i, "the scope file is written before the page");
     assert.match(selfCheck, /worktree-scope\.json/, "the self-check verifies the scope file");
+    assert.match(
+      selfCheck,
+      /`docs\/agents\/worktrees\.md`[\s\S]{0,200}conflict/i,
+      "the self-check closes the former page name",
+    );
     assert.match(skill, /worktree-scope\.json/, "the step writes the scope file");
+    assert.match(
+      skill,
+      /earlier run's `docs\/agents\/worktrees\.md`[\s\S]{0,160}conflict/i,
+      "step 9 names the page migration",
+    );
   });
 
   it("keeps the eval prompts parseable and trigger coding-init", () => {
