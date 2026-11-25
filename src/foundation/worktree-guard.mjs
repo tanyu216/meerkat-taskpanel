@@ -11,6 +11,9 @@
  *   * a project opts in by carrying `docs/agents/branch-worktree-workflow.md`
  *     (or the page's former name, so a project that has not renamed it keeps
  *     its guard);
+ *   * when the project carries `docs/agents/worktree-scope.json`, that file
+ *     decides instead: `enforce:false` disarms the project, and `free` names
+ *     the subtrees that stay writable (a mixed-process repository);
  *   * a linked worktree (`.worktrees/<slug>`) is already isolated — allow;
  *   * a write/edit in the protected primary checkout is denied with the exact
  *     recovery command;
@@ -33,6 +36,12 @@ export const WORKTREE_RULES_FILE = join("docs", "agents", "branch-worktree-workf
 
 /** The marker's former name; honoured so an unrenamed project keeps its guard. */
 export const LEGACY_WORKTREE_RULES_FILE = join("docs", "agents", "worktrees.md");
+
+/**
+ * The project's scope switch, when it carries one. It decides arming and the
+ * free subtrees; an absent file keeps the page-as-marker behaviour.
+ */
+export const WORKTREE_SCOPE_FILE = join("docs", "agents", "worktree-scope.json");
 
 /** Paths inside the primary checkout that a session may still write. */
 const EXEMPT_PREFIXES = [
@@ -94,13 +103,79 @@ function within(path, parent) {
   return child === root || child.startsWith(`${root}${sep}`);
 }
 
+/** A repo-relative directory prefix, or null when the entry is not one. */
+function freePath(value) {
+  if (typeof value !== "string") return null;
+  const raw = value.trim();
+  if (raw === "" || isAbsolute(raw)) return null;
+  const segments = raw.split("/").filter((segment) => segment !== "" && segment !== ".");
+  if (segments.length === 0 || segments.includes("..")) return null;
+  return segments.join("/");
+}
+
+/**
+ * The project's guard scope. `exists` and `readFile` are injected so the
+ * decision stays pure. An unreadable or invalid scope file fails open: the
+ * guard's only positive match is a policy it can read.
+ *
+ * @returns {{armed: boolean, source: "scope"|"page"|"none", free: string[],
+ *   problem: string|null}}
+ */
+export function guardScope({ root, exists, readFile = null }) {
+  const scopePath = join(root, WORKTREE_SCOPE_FILE);
+  const invalid = (problem) => ({ armed: false, source: "scope", free: [], problem });
+
+  if (exists(scopePath) !== true) {
+    const armed =
+      exists(join(root, WORKTREE_RULES_FILE)) === true ||
+      exists(join(root, LEGACY_WORKTREE_RULES_FILE)) === true;
+    return { armed, source: armed ? "page" : "none", free: [], problem: null };
+  }
+  if (typeof readFile !== "function") return invalid(`${WORKTREE_SCOPE_FILE} is unreadable`);
+
+  let text;
+  try {
+    text = readFile(scopePath);
+  } catch {
+    return invalid(`${WORKTREE_SCOPE_FILE} is unreadable`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(String(text));
+  } catch {
+    return invalid(`${WORKTREE_SCOPE_FILE} is not JSON`);
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return invalid(`${WORKTREE_SCOPE_FILE} must be an object`);
+  }
+  if (typeof parsed.enforce !== "boolean") {
+    return invalid(`${WORKTREE_SCOPE_FILE} needs "enforce": true|false`);
+  }
+  const entries = parsed.free === undefined ? [] : parsed.free;
+  if (!Array.isArray(entries)) {
+    return invalid(`${WORKTREE_SCOPE_FILE} "free" must be a list of relative paths`);
+  }
+  const free = [];
+  for (const entry of entries) {
+    const normalized = freePath(entry);
+    if (normalized === null) {
+      return invalid(`${WORKTREE_SCOPE_FILE} "free" names '${String(entry)}', not a repo-relative path`);
+    }
+    free.push(normalized);
+  }
+  return { armed: parsed.enforce, source: "scope", free, problem: null };
+}
+
 /** A path the guard lets through even inside the primary checkout. */
-function exempt(root, path) {
+function exempt(root, path, free = []) {
   const absolutePath = resolve(path);
   for (const name of EXEMPT_PATHS) {
     if (absolutePath === resolve(root, name)) return true;
   }
   for (const name of EXEMPT_PREFIXES) {
+    if (within(absolutePath, resolve(root, name))) return true;
+  }
+  for (const name of free) {
     if (within(absolutePath, resolve(root, name))) return true;
   }
   return false;
@@ -203,6 +278,7 @@ export function enterReason({ root }) {
  *   cwd: string,
  *   run: Function,
  *   exists: Function,
+ *   readFile?: Function,
  *   realpath: (path: string) => string,
  * }} input
  * @returns {{decision: "allow"|"deny", reason: string, target?: string}}
@@ -213,6 +289,7 @@ export function decideGuard({
   cwd,
   run,
   exists,
+  readFile = null,
   realpath = (path) => resolve(String(path)),
 }) {
   if (!GUARD_RUNTIMES.includes(runtime)) {
@@ -241,10 +318,10 @@ export function decideGuard({
     return allow("already in a linked worktree");
   }
 
-  const optedIn =
-    exists(join(root, WORKTREE_RULES_FILE)) === true ||
-    exists(join(root, LEGACY_WORKTREE_RULES_FILE)) === true;
-  if (!optedIn) {
+  const scope = guardScope({ root, exists, readFile });
+  if (!scope.armed) {
+    if (scope.problem !== null) return allow(scope.problem);
+    if (scope.source === "scope") return allow("the project's worktree scope disarms the guard");
     return allow("the project declares no worktree rules");
   }
 
@@ -259,7 +336,7 @@ export function decideGuard({
   if (action.kind === "edit") {
     for (const path of action.paths) {
       const target = physical(absolute(baseCwd, path), realpath);
-      if (within(target, root) && !exempt(root, target)) {
+      if (within(target, root) && !exempt(root, target, scope.free)) {
         return deny(denyReason({ root, target }), target);
       }
     }
@@ -269,15 +346,21 @@ export function decideGuard({
   if (WRITE_COMMAND.test(action.command)) {
     // A write-like command is denied when its cwd is inside the protected
     // checkout, unless every absolute path it names is exempt. A relative path
-    // can only resolve under cwd, so cwd decides.
-    const protectedCwd = within(baseCwd, root) && !exempt(root, baseCwd);
+    // can only resolve under cwd, so cwd decides. A free-zone cwd licenses
+    // relative writes only: an absolute path into the protected area is still
+    // denied.
+    const inCheckout = within(baseCwd, root);
+    const protectedCwd = inCheckout && !exempt(root, baseCwd, scope.free);
     const absolutePaths = [...action.command.matchAll(/(?:^|\s)(\/[^\s;&|]+)/g)].map((match) =>
       physical(match[1], realpath),
     );
     const outsideOnly =
       absolutePaths.length > 0 &&
-      absolutePaths.every((path) => !within(path, root) || exempt(root, path));
-    if (protectedCwd && !outsideOnly) {
+      absolutePaths.every((path) => !within(path, root) || exempt(root, path, scope.free));
+    const protectedAbsolute = absolutePaths.some(
+      (path) => within(path, root) && !exempt(root, path, scope.free),
+    );
+    if ((protectedCwd && !outsideOnly) || (inCheckout && !protectedCwd && protectedAbsolute)) {
       return deny(denyReason({ root, target: action.command }), action.command);
     }
   }

@@ -34,9 +34,10 @@ writer; the entry the `init` skill writes names every file.
 
 The step states the integration branch and the protected release line, including that
 `CHANGELOG.md` is written only on the release branch and never on `dev`; `base_ref`/`merge_ref`
-go through `taskctl project map set`; `docs/agents/branch-worktree-workflow.md` is written after
-every other primary-checkout write; only then is the guard offered and `worktree-init.mjs` run
-after a
+go through `taskctl project map set`; a repository with free zones gets
+`docs/agents/worktree-scope.json` before `docs/agents/branch-worktree-workflow.md`, which is
+written after every other primary-checkout write; only then is the guard offered and
+`worktree-init.mjs` run after a
 `--dry-run`. Codex `/hooks` trust stays open. If the guard arms mid-run, the remaining writes
 move to a session worktree.
 

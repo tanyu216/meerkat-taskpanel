@@ -60,6 +60,7 @@ what a change must comply with.
 | [0039](0039-a-turn-has-no-wall-clock-bound.md) | A card, review or director turn runs until its child exits; the pool's liveness is process level (pid, starting phase, heartbeat), the ping kills only a stuck start, and the doctor lists turns past an hour without stopping them | Proposed |
 | [0040](0040-role-skills-keep-the-contract-and-delegate-craft.md) | A role skill keeps its board and evidence contract, and delegates code, test, refactor, diagnosis, performance and security craft to a matching installed skill or its own judgement | Proposed |
 | [0041](0041-assignee-kind-is-a-snapshot.md) | `assignee_kind` / `reporter_kind` record the most specific kind known when the reference was written (platform, `human`, or `agent` = unknown); the CLI derives it from the local role catalog and nothing projects it from identity | Proposed |
+| [0042](0042-worktree-guard-scope-is-a-committed-project-file.md) | `docs/agents/worktree-scope.json` decides the worktree guard's scope: `enforce` arms or disarms the project, `free` names the repo-relative subtrees that stay writable; absent, the rules page remains the marker | Proposed |
 
 ## Writing one
 

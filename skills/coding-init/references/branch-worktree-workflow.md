@@ -1,14 +1,17 @@
 # Branch & worktree workflow
 
-Step 9. Three parts: the **branches** every change starts from and lands on, the project's
-**branch and worktree rules** page under `docs/agents/`, and the optional runtime guard that
-makes the rules hard to ignore. The page is the project's rule and the guard's opt-in marker;
-the guard is a best practice, not a mandatory install.
+Step 9. Four parts: the **branches** every change starts from and lands on, the project's
+**branch and worktree rules** page under `docs/agents/`, the optional **scope file** that marks
+free zones, and the optional runtime guard that makes the rules hard to ignore. The page is the
+project's rule, and without a scope file it is also the guard's opt-in marker; the guard is a
+best practice, not a mandatory install.
 
 **Install it last.** Every other primary-checkout write comes first — scaffold, documents, the
 `docs/agents/` rules, the instruction entry, security and CI files. Once the page exists and a
 guard is active, a primary-checkout write is denied; a guard already active from an earlier run
-arms as the page lands, so finish anything remaining from `.worktrees/<slug>`.
+arms as the page lands, so finish anything remaining from `.worktrees/<slug>`. A scope file is
+written **before the rules page**: a page that lands first can arm the guard before the scope
+exists, and then the scope write itself is denied.
 
 ## The branches
 
@@ -29,7 +32,8 @@ A project with no release line records that, and the changelog rule goes with it
 
 The page a human session and a card worker both read. It states the branch rules above and the
 worktree rules below, and never copies the ref values: the entry states the refs for
-orientation, and the project map holds the values.
+orientation, and the project map holds the values. A project with free zones also states their
+paths on the page.
 
 1. Parallel work never happens in the primary checkout; it happens under `.worktrees/`.
 2. Ownership partition: `lane/<ref>[-r<round>][-<slug>]` belongs to the loop. The slug is the
@@ -47,10 +51,43 @@ orientation, and the project map holds the values.
    with uncommitted changes is never removed.
 5. `.worktrees/` and `.claude/worktrees/` belong in `.gitignore` and `.dockerignore`; a
    session worktree is never registered in the loop's `workspaces.json`.
-6. **Off switch:** deleting this file removes the project from the guard's protected set;
-   existing worktrees are never deleted by that act.
+6. **Off switch:** `docs/agents/worktree-scope.json` with `{"enforce": false}` is the explicit
+   switch; without a scope file, deleting this page opts out. Existing worktrees are never
+   deleted by either act.
 
 Do not repeat the branch names in prose. The map is the value; this page is the rule.
+
+## The scope file: `docs/agents/worktree-scope.json`
+
+Optional and committed. It exists for a repository that runs **two process zones**: card work
+in one part, free work (research, experiments, a strategy track) in another. The page states
+the rules; this file states where the guard applies.
+
+```json
+{ "enforce": true, "free": ["strategies"] }
+```
+
+- `enforce` is a required boolean.
+- `free` is an optional list of repo-relative directory prefixes. A write under one is allowed;
+  a prefix matches whole path segments, so `strategies` does not cover `strategies-notes`. No
+  globs and no file-level entries.
+- **Absent** — the page's presence arms the guard, as before.
+- **`enforce: false`** — the guard is off for the whole project; the page no longer doubles as
+  the switch.
+- **`enforce: true`** — the guard is on outside the free prefixes, whether or not the page
+  exists.
+- An unreadable or invalid file fails **open**, and `taskctl worktree status` reports the
+  problem in its `guard` line.
+
+When the user says part of the repository stays outside the card workflow, write this file
+before the rules page and name the same free paths on the page. The file is not an exempt path:
+a guarded session cannot rewrite its own scope. When the page already exists and a guard is
+active, create or change the file from `.worktrees/<slug>` and land it.
+
+An existing project that renamed the page to keep the guard off moves back to this contract:
+refresh the installed CLI first (an older guard ignores the scope file and arms on the page),
+write `docs/agents/worktree-scope.json` and rename the page to `branch-worktree-workflow.md` in
+one session worktree, then land both together.
 
 ## The refs: `taskctl project map set`
 
@@ -93,27 +130,34 @@ adapters are thin translators:
 
 The policy is in the installed CLI, not copied into the hooks: a project opts in by carrying
 `docs/agents/branch-worktree-workflow.md`, and the page's former name
-`docs/agents/worktrees.md` still opts in so an unrenamed project keeps its guard; a linked
-worktree is allowed; a write to the protected primary checkout is denied with the recovery
-command.
+`docs/agents/worktrees.md` still opts in so an unrenamed project keeps its guard. When the
+project carries `docs/agents/worktree-scope.json`, that file decides instead — `enforce:false`
+disarms it and `free` names the subtrees the guard lets through. A linked worktree is allowed;
+a write to the protected primary checkout is denied with the recovery command.
 
 ### The questions
 
 Report the detected facts first: which kinds are installed, which have a CLI, and which hook
 files already exist. Then ask only the choices that remain:
 
-1. **Enable the guard for this project?** Recommended: yes, once the project has adopted
+1. **Does any part of this repository stay outside the card workflow?** Recommended: no — the
+   whole repository follows the workflow. If yes, take the paths and write
+   `docs/agents/worktree-scope.json` (`enforce: true`, `free: [...]`) before the page, and name
+   them on the page. Say that the guard then protects only the rest of the checkout; a
+   whole-repository project writes no scope file.
+2. **Enable the guard for this project?** Recommended: yes, once the project has adopted
    `docs/agents/branch-worktree-workflow.md`. Say what each option changes: **yes** writes the
    hook entries, and a write to the primary checkout is then refused with a recovery command;
-   **skip** leaves the rules as prose only.
-2. **Which kinds?** Offer the detected kinds that have a CLI, recommended: all of them. A kind
+   **skip** leaves the rules as prose only. A whole-project off later is
+   `{"enforce": false}` in the scope file, not a rename.
+3. **Which kinds?** Offer the detected kinds that have a CLI, recommended: all of them. A kind
    with no CLI is reported, not guessed. Say that this decides which agents the guard can stop.
-3. **Claude settings scope?** Recommended: the user-level file (the same one the Meerkat session
+4. **Claude settings scope?** Recommended: the user-level file (the same one the Meerkat session
    hook uses), which applies to every project. A project-level file is committable and
    team-shared, but still user-overridable.
-4. **Codex hook location?** Recommended: the user-level `hooks.json`, which loads everywhere.
+5. **Codex hook location?** Recommended: the user-level `hooks.json`, which loads everywhere.
    The project `.codex/hooks.json` loads only in a trusted workspace.
-5. **pi extension location?** Recommended: `~/.pi/agent/extensions/`, the default load path. If
+6. **pi extension location?** Recommended: `~/.pi/agent/extensions/`, the default load path. If
    the project installs the package with `pi install`, its own manifest already loads the
    extension; do not write a second copy.
 
@@ -133,7 +177,8 @@ It merges every hook (never replacing an unrelated one), is idempotent, and repo
 If the settings still carry an older hand-installed guard
 (`meerkat-taskpanel-worktree-guard.sh`), the writer reports it as a warning. Do not delete it
 silently: the new guard supersedes its dirty-file heuristic, and keeping both is allowed as a
-second layer. The project's own opt-in is still `docs/agents/branch-worktree-workflow.md`.
+second layer. The project's own opt-in is still `docs/agents/branch-worktree-workflow.md`; a
+scope file beside it decides the free subtrees.
 
 After the write:
 
@@ -150,7 +195,9 @@ After the write:
 
 ## The off switch
 
-Deleting the page is the opt-out (rule 6); the former name counts as an opt-in too, so remove
-both. Nothing is deleted on the page's behalf. Remove a leftover
-worktree with `taskctl worktree leave` / `sweep`. The hook entries may stay installed — they
-become no-ops for this project and still guard any other project that carries the marker.
+`{"enforce": false}` in the scope file is the explicit off switch. For a project without a
+scope file, deleting the page is the legacy opt-out (rule 6); the former name counts as an
+opt-in too, so remove both. Renaming the page is not a switch. Nothing is deleted on the page's
+behalf. Remove a leftover worktree with `taskctl worktree leave` / `sweep`. The hook entries may
+stay installed — they become no-ops for this project and still guard any other project that
+carries the marker.

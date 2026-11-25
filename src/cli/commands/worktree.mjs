@@ -16,7 +16,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { DomainError } from "../../foundation/errors.mjs";
@@ -33,7 +33,12 @@ import {
   sweepSessionWorktrees,
 } from "../../foundation/worktree.mjs";
 import { defaultProjectsJson, readProjectMapForEdit } from "../../foundation/project-dir.mjs";
-import { GUARD_RUNTIMES, decideGuard } from "../../foundation/worktree-guard.mjs";
+import {
+  GUARD_RUNTIMES,
+  WORKTREE_SCOPE_FILE,
+  decideGuard,
+  guardScope,
+} from "../../foundation/worktree-guard.mjs";
 import { table } from "../output/human.mjs";
 
 /** The process boundary; the foundation decision functions take it injected. */
@@ -45,6 +50,20 @@ function runGit(cmd, argv) {
   } catch {
     return null;
   }
+}
+
+/** The injected text reader for the guard's scope file. */
+function readText(path) {
+  return readFileSync(path, "utf8");
+}
+
+/** One human line for the guard's current scope. */
+function guardLine(scope) {
+  if (scope.problem !== null) return `guard: open (${scope.problem})`;
+  if (!scope.armed) return "guard: not armed";
+  const source = scope.source === "scope" ? WORKTREE_SCOPE_FILE : "rules page";
+  const free = scope.free.length > 0 ? `; free: ${scope.free.join(", ")}` : "";
+  return `guard: armed (${source}${free})`;
 }
 
 function usageError(message) {
@@ -145,7 +164,8 @@ function runStatus(ctx) {
     };
   });
 
-  const human = worktrees.length === 0
+  const scope = guardScope({ root, exists: existsSync, readFile: readText });
+  const listing = worktrees.length === 0
     ? `no session worktrees under ${joinDisplay(root)}`
     : table(
         ["slug", "branch", "dirty", "merged", "owner"],
@@ -158,8 +178,8 @@ function runStatus(ctx) {
         ]),
       );
   return {
-    data: { root, into: integration.ref, worktrees },
-    human,
+    data: { root, into: integration.ref, guard: scope, worktrees },
+    human: `${listing}\n${guardLine(scope)}`,
   };
 }
 
@@ -294,6 +314,7 @@ async function runGuard(ctx) {
     cwd,
     run: runGit,
     exists: existsSync,
+    readFile: readText,
     realpath: realpathSync,
   });
 
@@ -366,7 +387,7 @@ export const COMMANDS = [
   },
   {
     name: "status",
-    summary: "List session worktrees with dirty/merged state (local; never the board).",
+    summary: "List session worktrees with dirty/merged state and the worktree guard's scope (local; never the board).",
     usage: "worktree status [--project <id>] [--into <ref>]",
     positionals: [],
     local: true,
