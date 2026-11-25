@@ -8,7 +8,9 @@
  *
  * The policy is deliberately small and honest:
  *
- *   * a project opts in by carrying `docs/agents/worktrees.md`;
+ *   * a project opts in by carrying `docs/agents/branch-worktree-workflow.md`
+ *     (or the page's former name, so a project that has not renamed it keeps
+ *     its guard);
  *   * a linked worktree (`.worktrees/<slug>`) is already isolated — allow;
  *   * a write/edit in the protected primary checkout is denied with the exact
  *     recovery command;
@@ -27,7 +29,10 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 export const GUARD_RUNTIMES = Object.freeze(["claude", "codex", "pi"]);
 
 /** The project's opt-in marker. */
-export const WORKTREE_RULES_FILE = join("docs", "agents", "worktrees.md");
+export const WORKTREE_RULES_FILE = join("docs", "agents", "branch-worktree-workflow.md");
+
+/** The marker's former name; honoured so an unrenamed project keeps its guard. */
+export const LEGACY_WORKTREE_RULES_FILE = join("docs", "agents", "worktrees.md");
 
 /** Paths inside the primary checkout that a session may still write. */
 const EXEMPT_PREFIXES = [
@@ -41,8 +46,8 @@ const EXEMPT_PREFIXES = [
   join("web", "dist"),
 ];
 
-/** The one path a session may edit in place: the opt-out switch itself. */
-const EXEMPT_PATHS = [WORKTREE_RULES_FILE];
+/** The paths a session may edit in place: the opt-out switch itself. */
+const EXEMPT_PATHS = [WORKTREE_RULES_FILE, LEGACY_WORKTREE_RULES_FILE];
 
 /** A shell command that intends to write; best-effort, not a parser. */
 const WRITE_COMMAND =
@@ -236,7 +241,10 @@ export function decideGuard({
     return allow("already in a linked worktree");
   }
 
-  if (exists(join(root, WORKTREE_RULES_FILE)) !== true) {
+  const optedIn =
+    exists(join(root, WORKTREE_RULES_FILE)) === true ||
+    exists(join(root, LEGACY_WORKTREE_RULES_FILE)) === true;
+  if (!optedIn) {
     return allow("the project declares no worktree rules");
   }
 

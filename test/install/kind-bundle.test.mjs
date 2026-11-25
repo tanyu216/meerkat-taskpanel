@@ -679,6 +679,48 @@ describe("agent bundle: legacy board-skill directory", () => {
 });
 
 // ---------------------------------------------------------------------------
+// The coding-init reference's rename: `worktrees.md` -> `branch-worktree-workflow.md`
+// ---------------------------------------------------------------------------
+
+describe("agent bundle: renamed skill file", () => {
+  /** An already-installed coding-init skill carrying the retired reference name. */
+  function seedInstalledCodingInit(home) {
+    const skill = join(home, ".claude", "skills", "coding-init");
+    mkdirSync(join(skill, "references"), { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "Read `references/worktrees.md`.\n");
+    writeFileSync(join(skill, "references", "worktrees.md"), "page: `docs/agents/worktrees.md`\n");
+    return skill;
+  }
+
+  it("renames the reference in an existing skill copy and rewrites its own pointers", () => {
+    const home = makeTempDir();
+    const skill = seedInstalledCodingInit(home);
+
+    const result = runInstall(["--target", "claude"], agentEnv(home));
+    assert.equal(result.status, 0, result.stderr);
+
+    const moved = join(skill, "references", "branch-worktree-workflow.md");
+    assert.ok(existsSync(moved), "the reference moved to the name the source ships");
+    assert.equal(existsSync(join(skill, "references", "worktrees.md")), false);
+    assert.match(readFileSync(join(skill, "SKILL.md"), "utf8"), /references\/branch-worktree-workflow\.md/);
+    assert.match(readFileSync(moved, "utf8"), /docs\/agents\/branch-worktree-workflow\.md/);
+    assert.match(result.stdout, /migrated references\/worktrees\.md/);
+  });
+
+  it("--dry-run reports the rename and changes nothing", () => {
+    const home = makeTempDir();
+    const skill = seedInstalledCodingInit(home);
+
+    const result = runInstall(["--target", "claude", "--dry-run"], agentEnv(home));
+    assert.equal(result.status, 0, result.stderr);
+
+    assert.match(result.stdout, /would migrate references\/worktrees\.md/);
+    assert.ok(existsSync(join(skill, "references", "worktrees.md")), "the dry run writes nothing");
+    assert.match(readFileSync(join(skill, "SKILL.md"), "utf8"), /references\/worktrees\.md/);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The retired MEERKAT_TASKPANEL_PROJECTS_JSON key
 // ---------------------------------------------------------------------------
 

@@ -277,7 +277,7 @@ The two bundle agent kinds write more than the skill. **Claude** additionally wr
 and `~/.claude/bin/taskctl`. **Codex** writes `~/.codex/AGENTS.md` (a claim-first snippet),
 the scheduling units under `~/.codex/scheduling/`, and `~/.codex/bin/taskctl`.
 (Their shims are the same file described above — every agent kind gets one.) The bundle writes
-only Claude's `SessionStart` hook; coding-init's worktree step may merge
+only Claude's `SessionStart` hook; coding-init's branch & worktree step may merge
 `PreToolUse` guard entries (and a Codex `hooks.json` entry) afterward.
 
 The kind is not decoration. It is what the board reads to tell a person from an agent:
@@ -347,7 +347,7 @@ claimable.
 | director skill | `<primary-agent-dir>/skills/meerkat-director/` | the decision hub as a skill: its `SKILL.md` plus the decision policy and operator view. The execution body is `taskctl run` in the runtime tree, not a copy. Always **copied**, never symlinked; the runtime finds it wherever it is installed |
 | chat skill | `<primary-agent-dir>/skills/meerkat-chat/` | the human's console as a skill: its `SKILL.md` router plus the status, answer, accept, health and edit pages and the console and watch deep references. It carries no execution body; every write is the `meerkat` board skill's command. Always **copied**, never symlinked |
 | setup skill | `<primary-agent-dir>/skills/setup-meerkat/` | `/setup-meerkat`: detect, repair, and move a role between kinds. Always **copied**, never symlinked |
-| init skill | `<primary-agent-dir>/skills/coding-init/` | `/coding-init`: scaffold, project documents and `docs/agents/` rules, agent instructions, worktree rules and guard, security toolchain and CI gates. Always **copied**, never symlinked |
+| init skill | `<primary-agent-dir>/skills/coding-init/` | `/coding-init`: scaffold, project documents and `docs/agents/` rules, agent instructions, branch & worktree workflow and guard, security toolchain and CI gates. Always **copied**, never symlinked |
 | role skills | `<agent-dir>/skills/<role>/` for every discovered role (the standard five are jobs, linus, turing, reviewer, worker) | each role's workflow, `role.json` and references. The list is data (`scripts/install/lib/role-skills.mjs`), not a hard-coded set. Always **copied**; where a role is installed is the platform that runs it |
 | loop state | `<config root>/loop/` | the loop's runtime state — queue, ledger, locks, `sessions.state.json`, worker transcripts, `continue.state.json` (see [`scheduling.md §The loop's state directory`](../scheduling.md#the-loops-state-directory)) |
 | launchd | `<agent-dir>/scheduling/launchd/com.meerkat-taskpanel.{session,ping,continue,subscribe}.plist` | `KeepAlive` for the resident pool and the event subscriber; `StartInterval` 60 / 600 for the two clocks |
@@ -978,7 +978,7 @@ Step 1 writes, merge-style and idempotently: the skill, a claim-first snippet ap
 `~/.codex/AGENTS.md` (existing content is preserved), the `taskctl` shim at
 `~/.codex/bin/taskctl`, and the scheduling set (`~/.codex/scheduling/*`). The per-kind
 config is separate: `<program root>/.env.codex`. The bundle writes no Codex hooks (Codex 0.161+
-supports them; coding-init's worktree step may add a guard adapter), so scheduling
+supports them; coding-init's branch & worktree step may add a guard adapter), so scheduling
 is the auto-claim mechanism — load one of the units (see
 [Scheduling units](#scheduling-units-claude-codex-pi)). `--no-automation` (or its environment
 form `MEERKAT_TASKPANEL_NO_AUTOMATION=1`) skips the scheduling set.
@@ -1017,7 +1017,8 @@ the same directory at runtime through Pi's `resources_discover` event. Those are
 four resource fields Pi reads from a package's `pi` object (`extensions`, `skills`,
 `prompts`, `themes`), which is why the board needs no Pi bundle directory of its own. The
 same extension forwards `tool_call` to `taskctl worktree guard --runtime pi`; a project opts
-into the guard with `docs/agents/worktrees.md` (coding-init's worktree step).
+into the guard with `docs/agents/branch-worktree-workflow.md` (coding-init's branch & worktree
+step), and the page's former name `docs/agents/worktrees.md` still opts in.
 
 Pi has no timer of its own, so step 1 also drops the units under
 `~/.agents/scheduling/`; load one of them to run the supervisor (see
@@ -1116,7 +1117,7 @@ shim with a canned one — it records every argv — then drives the generated S
 hook, asserting the **actual invocation** (exit code + argv + output), not just "it ran".
 This is the step that covers the claim path in CI, where the real CLIs are absent. The full
 matrix and the per-agent-kind coverage boundary (the bundle writes no hook for Pi;
-coding-init's worktree step can install a `tool_call` extension) are in
+coding-init's branch & worktree step can install a `tool_call` extension) are in
 [`scheduling.md`](../scheduling.md#verifying-the-generated-hook).
 
 ## Isolated installs and testing

@@ -1,6 +1,6 @@
 ---
 name: coding-init
-description: Meerkat TaskPanel command — project initialization. Use after the architecture package is approved to scaffold a project and its Makefile build entry, initialize its documents, its docs/agents project rules (card scope and acceptance mode, tracker files, epic graphs, reviewer scenarios, the director's decision policy), its agent instructions, the worktree rules and guard, the security toolchain, and the CI gates, then record release/deploy and verify. Human-invoked, never a card role.
+description: Meerkat TaskPanel command — project initialization. Use after the architecture package is approved to scaffold a project and its Makefile build entry, initialize its documents, its docs/agents project rules (card scope and acceptance mode, tracker files, epic graphs, reviewer scenarios, the director's decision policy), its agent instructions, the branch & worktree workflow and guard, the security toolchain, and the CI gates, then record release/deploy and verify. Human-invoked, never a card role.
 disable-model-invocation: true
 ---
 
@@ -21,7 +21,7 @@ mechanics are the `meerkat` board skill's. Human-invoked (`/coding-init`): a car
 6. Install the security toolchain.
 7. Initialize the CI and local gates.
 8. Record release and deploy.
-9. Initialize the worktree rules and guard, then verify.
+9. Initialize the branch & worktree workflow and guard, then verify.
 
 A later run may be scoped to the steps the change touches —
 `/coding-init --only project-rules,agent-instructions` for a new review scenario. Every step is
@@ -94,12 +94,13 @@ remote push; it is not a lane step. Done when every gate names its command and f
 Follow `references/release-deploy.md`: both paths, or their `n/a`, carrying the healthcheck,
 rollback and post-deploy check a deploy requires.
 
-## 9. Initialize the worktree rules and guard, then verify
+## 9. Initialize the branch & worktree workflow and guard, then verify
 
-Follow `references/worktrees.md`, **after every other primary-checkout write**: declare the refs
-with `taskctl project map set <id> --base-ref <ref> --merge-ref <ref>`, write
-`docs/agents/worktrees.md`, then offer the guard and run `scripts/worktree-init.mjs` only after
-its `--dry-run` is shown and the kinds accepted. Writing the page arms an already-installed
+Follow `references/branch-worktree-workflow.md`, **after every other primary-checkout write**:
+state the integration branch and the protected release line, declare the refs with
+`taskctl project map set <id> --base-ref <ref> --merge-ref <ref>`, write
+`docs/agents/branch-worktree-workflow.md`, then offer the guard and run
+`scripts/worktree-init.mjs` only after its `--dry-run` is shown and the kinds accepted. Writing the page arms an already-installed
 guard; if a write is then denied, finish from `.worktrees/<slug>`. Codex hooks stay open until
 the user trusts them in `/hooks`. Then run `references/self-check.md` in full.
 
@@ -117,8 +118,8 @@ the user trusts them in `/hooks`. Then run `references/self-check.md` in full.
 skills/coding-init/
 ├── SKILL.md
 ├── references/{scaffold,project-documents,project-rules,decision-policy,matt-pocock,
-│               agent-instructions,security-tools,ci-gates,release-deploy,worktrees,
-│               self-check,evals}.md
+│               agent-instructions,security-tools,ci-gates,release-deploy,
+│               branch-worktree-workflow,self-check,evals}.md
 ├── evals/evals.json
 ├── scripts/agent-entry.mjs
 ├── scripts/security-tools.mjs

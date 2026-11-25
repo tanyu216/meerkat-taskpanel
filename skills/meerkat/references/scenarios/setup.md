@@ -27,7 +27,8 @@ Which directory does it work in? I will register it with
 ## Project-level rules
 
 Once the directory resolves, the relevant rule files are fixed paths under
-`<project-dir>/docs/agents/`: `create-card.md`, `decision-policy.md`, `worktrees.md`,
+`<project-dir>/docs/agents/`: `create-card.md`, `decision-policy.md`,
+`branch-worktree-workflow.md`,
 plus the tracker, domain and label files. Do not scan the directory, and a missing file
 means the skill's built-in default.
 
@@ -41,7 +42,8 @@ the resolved task UUID. A self-claimed card's `--seg manual` row and its close a
 
 ## Working outside a card
 
-A live session doing parallel work in a project follows `<project-dir>/docs/agents/worktrees.md`
+A live session doing parallel work in a project follows
+`<project-dir>/docs/agents/branch-worktree-workflow.md`
 when the project has one. `taskctl worktree create <slug>` makes the session tree,
 `status` / `leave` / `sweep` own its lifecycle, and `lane/` trees belong to the loop — a
 session never creates, reuses or removes one. The loop's landing and cleanup never touch a

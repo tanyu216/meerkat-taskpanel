@@ -31,7 +31,9 @@ function git({ linked = false } = {}) {
   };
 }
 
-const exists = (path) => path === `${ROOT}/docs/agents/worktrees.md`;
+const RULES = `${ROOT}/docs/agents/branch-worktree-workflow.md`;
+const LEGACY_RULES = `${ROOT}/docs/agents/worktrees.md`;
+const exists = (path) => path === RULES;
 
 /** A Claude payload for one edit. */
 const claudeEdit = (path) => ({
@@ -87,7 +89,8 @@ describe("decideGuard", () => {
     for (const path of [
       `${ROOT}/node_modules/x.js`,
       `${ROOT}/.meerkat/TP-1/card.md`,
-      `${ROOT}/docs/agents/worktrees.md`,
+      RULES,
+      LEGACY_RULES,
     ]) {
       const result = decideGuard({
         runtime: "claude",
@@ -109,6 +112,17 @@ describe("decideGuard", () => {
       exists: () => false,
     });
     assert.equal(result.decision, "allow");
+  });
+
+  it("still honours the page's former name so an existing project keeps its guard", () => {
+    const result = decideGuard({
+      runtime: "claude",
+      payload: claudeEdit(`${ROOT}/src/a.mjs`),
+      cwd: ROOT,
+      run: git(),
+      exists: (path) => path === LEGACY_RULES,
+    });
+    assert.equal(result.decision, "deny", "the legacy marker is still an opt-in");
   });
 
   it("denies a write-like shell command in the checkout", () => {
