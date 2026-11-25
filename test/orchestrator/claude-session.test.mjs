@@ -93,7 +93,8 @@ rl.on("line", (line) => {
     process.stdout.write(JSON.stringify({
       type: "result", subtype: "success", is_error: true, session_id: sid,
       result: "API Error: 402 Insufficient Balance",
-      // An error result may still carry (zeroed) counters; it is not a reading.
+      // An error result may still carry counters; the adapter publishes them and
+      // the pool's all-zero guard decides whether they are credible (TP-0480).
       modelUsage: {
         "deepseek-flash": { inputTokens: 9, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 },
       },
@@ -114,6 +115,20 @@ rl.on("line", (line) => {
   if (text.includes("ERR_NO_SUBTYPE")) {
     process.stdout.write(JSON.stringify({
       type: "result", is_error: true, session_id: sid, result: "",
+    }) + "\\n");
+    return;
+  }
+  if (text.includes("INTERRUPTED")) {
+    // Measured on 2026-11-25: the loop's claim-cycle exit SIGINTs a finishing
+    // turn, and the CLI still writes a terminal error result whose cumulative
+    // reading is real for the whole conversation.
+    process.stdout.write(JSON.stringify({
+      type: "result", subtype: "error_during_execution", is_error: true, session_id: sid,
+      result: "",
+      total_cost_usd: 0.1059,
+      modelUsage: {
+        "deepseek-flash": { inputTokens: 20605, outputTokens: 118, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 },
+      },
     }) + "\\n");
     return;
   }
@@ -483,6 +498,7 @@ describe("claude session telemetry — the model", () => {
     assert.ok(init, `no init event: ${JSON.stringify(events)}`);
     assert.equal(init.sessionId, "sid-fake-1");
     assert.equal(init.model, "deepseek-flash", "the LLM the runtime ran, not `claude`");
+    assert.equal(init.runtimeVersion, "2.1.292", "the build rides init, so the board can record it at once");
   });
 });
 
@@ -517,16 +533,31 @@ describe("claude session telemetry — cumulative tokens (TP-0417 · P2)", () =>
     assert.equal(usage[0].sessionId, "sid-fake-1");
   });
 
-  it("publishes no reading for an error result, even one carrying counters", async (t) => {
-    for (const prompt of ["ERR_SUCCESS_SUBTYPE", "ERR_NAMED_SUBTYPE", "ERR_NO_SUBTYPE"]) {
+  it("publishes the reading an error result carries — a failed turn is still a measurement", async (t) => {
+    const { events } = await run(t, "INTERRUPTED");
+    const usage = events.filter((event) => event.type === "usage");
+    assert.equal(usage.length, 1, `expected one usage reading, got ${JSON.stringify(events)}`);
+    assert.deepEqual(usage[0].tokens, { input: 20_605, output: 118, cacheRead: 0, cacheWrite: 0 });
+    assert.equal(usage[0].costUsd, 0.1059, "the cumulative SDK total the error result still carries");
+    assert.deepEqual(usage[0].models, ["deepseek-flash"]);
+    assert.equal(usage[0].runtimeVersion, "2.1.292", "the init build rides the reading");
+  });
+
+  it("publishes an error result's zeroed snapshot too — the pool's guard decides credibility", async (t) => {
+    for (const prompt of ["ERR_SUCCESS_SUBTYPE", "ERR_NAMED_SUBTYPE"]) {
       const { events, outcome } = await run(t, prompt);
       assert.equal(outcome.ok, false, `${prompt} still fails the turn`);
-      assert.equal(
-        events.some((event) => event.type === "usage"),
-        false,
-        `${prompt} published a usage reading: ${JSON.stringify(events)}`,
-      );
+      const usage = events.find((event) => event.type === "usage");
+      assert.ok(usage, `${prompt} carried modelUsage but published no reading`);
+      assert.deepEqual(usage.tokens, { input: 9, output: 0, cacheRead: 0, cacheWrite: 0 });
     }
+    // A result with no `modelUsage` at all is not a reading.
+    const { events } = await run(t, "ERR_NO_SUBTYPE");
+    assert.equal(
+      events.some((event) => event.type === "usage"),
+      false,
+      `a result with no modelUsage published a reading: ${JSON.stringify(events)}`,
+    );
   });
 
   it("publishes a zeroed success result as-is — refusing it needs the previous value, so the pool decides", async (t) => {
@@ -546,12 +577,20 @@ describe("claude session telemetry — cumulative tokens (TP-0417 · P2)", () =>
     assert.equal(usage.costUsd, 0.01);
   });
 
-  it("returns null for a non-result, a failed result or one with no modelUsage", () => {
+  it("rejects only structurally: a non-result, or a result with no usable modelUsage", () => {
     assert.equal(usageFromResult({ type: "assistant" }), null);
-    assert.equal(usageFromResult({ type: "result", is_error: true, modelUsage: { m: { inputTokens: 1 } } }), null);
-    assert.equal(usageFromResult({ type: "result", subtype: "error_during_execution", modelUsage: { m: { inputTokens: 1 } } }), null);
     assert.equal(usageFromResult({ type: "result", subtype: "success" }), null);
     assert.equal(usageFromResult({ type: "result", subtype: "success", modelUsage: [] }), null);
+    assert.equal(usageFromResult({ type: "result", modelUsage: "oops" }), null);
+    // `is_error` and a non-success subtype answer "did the turn succeed", not
+    // "is this a reading"; the pool's zero guard decides credibility.
+    const stopped = usageFromResult({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      modelUsage: { m: { inputTokens: 1 } },
+    });
+    assert.deepEqual(stopped.tokens, { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 });
   });
 
   it("falls back to the per-model cost sum, and reports an unknown cost as null", () => {
