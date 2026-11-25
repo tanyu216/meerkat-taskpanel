@@ -39,11 +39,12 @@ without evidence is not met.
   <reason>`; a review scenario exists only for a type the user selected with at least one check,
   carries `Applies to:`/`## Checks`/`## Blocks APPROVE`, and says it never weakens the built-in
   floors; no default policy table or manual is copied.
-- **C14. Worktrees.** `docs/agents/worktrees.md` points at the project map and does not copy the
-  refs; `base_ref`/`merge_ref` were written only through `taskctl project map set`, and the refs
-  the entry states equal the declared map values; the guard reports
-  `written`/`unchanged`/`skipped`/`conflict` per kind after a `--dry-run`; Codex `/hooks` trust is
-  named as still open.
+- **C14. Branch & worktree workflow.** `docs/agents/branch-worktree-workflow.md` points at the
+  project map and does not copy the refs; `base_ref`/`merge_ref` were written only through
+  `taskctl project map set`, and the refs the entry states equal the declared map values; the
+  entry states that `CHANGELOG.md` is written only on the release branch, never on the
+  integration branch; the guard reports `written`/`unchanged`/`skipped`/`conflict` per kind after
+  a `--dry-run`; Codex `/hooks` trust is named as still open.
 - **C15. Local layers.** `.githooks/` carries pre-commit (staged files only, never a rewrite),
   pre-push (`make check`, and `make release-check` for a tag ref) and pre-tag; `make
   install-hooks` wires them; each calls the same `make` target CI does, and the skip switch is

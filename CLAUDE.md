@@ -59,28 +59,17 @@ cost, never a silent drift.
 
 ## Branch & worktree workflow
 
-`dev` is the only development branch; branch parallel work off it. `main` is the release line and
-advances only by merging `dev`, after the user confirms. The project's worktree rules — ownership
-partition, the refs' source in the project map, and the guard — are `docs/agents/worktrees.md`.
+`dev` is the only development branch and both the ref a change starts from and the ref it lands
+on — `taskctl project map show TaskPanel --json` gives `base_ref` = `merge_ref` = `dev`. `main` is
+the protected release line, advanced only by merging `dev` after the user confirms.
+`CONTRIBUTING.md` owns the steps; `docs/agents/branch-worktree-workflow.md` owns the rules.
 
-- **Isolate a parallel task in a worktree**, never a second branch in the primary checkout:
-  `taskctl worktree create <slug> --base dev` is the managed path (it checks the root, the
-  ignore rule and the branch name); the low-level equivalent is
-  `git worktree add .worktrees/<slug> -b <branch> dev` (`.worktrees/` is gitignored and
-  dockerignored).
-- **Land only after confirmation**: commit every path you touched (`git commit -- <path>`), then
-  `git checkout dev && git merge --no-ff <branch>`, then `git worktree remove <path>` **before**
-  `git branch -d <branch>` (git refuses to delete a branch still checked out; use `-d`, never
-  `-D`), and re-run the affected checks on the merged tree.
-- **Never edit `CHANGELOG.md` here.**
-
-### CHANGELOG.md is written only on the release branch
-
-`CHANGELOG.md` is the release line's record. Write it only on `release/vX.Y.Z` (the PR
-`workflow_dispatch release-prep` opens to `main`), after the user confirms the release, from what
-the merge contains: `git log --no-merges --reverse <last-release-tag>..dev` (first release:
-`main..dev`). `[Unreleased]` stays empty between releases; a version section on `main` is frozen
-(typo fixes only). `npm run release:bump <version> --changelog` creates an empty scaffold.
+- **Isolate parallel work in a worktree**, never a second branch in the primary checkout:
+  `taskctl worktree create <slug> --base dev`.
+- **Land only after confirmation**: merge with `--no-ff`, remove the worktree, then
+  `git branch -d` — never `-D` — and re-run the affected checks.
+- **`CHANGELOG.md` is the release line's record**: written only on the release branch
+  (`release/vX.Y.Z`), never on `dev`.
 
 ## Non-obvious commands
 

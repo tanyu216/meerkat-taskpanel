@@ -182,7 +182,7 @@ gitDescribe("cli/worktree guard", () => {
   it("prints each runtime's deny shape and stays silent on allow", () => {
     const { dir } = makeRepo();
     mkdirSync(join(dir, "docs", "agents"), { recursive: true });
-    writeFileSync(join(dir, "docs", "agents", "worktrees.md"), "rules\n");
+    writeFileSync(join(dir, "docs", "agents", "branch-worktree-workflow.md"), "rules\n");
     const payload = JSON.stringify({
       tool_name: "Edit",
       tool_input: { file_path: join(dir, "README.md") },

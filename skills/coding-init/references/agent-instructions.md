@@ -46,10 +46,13 @@ change to the command, a gate or the layout.
    bound by them, and a violation is a recorded decision.
 5. **Working agreement** — decompose before executing; test-first; verify where the project
    designates; confirm with the human before landing, closing or deleting.
-6. **Change and integration policy** — isolation under `.worktrees/`, the protected release line,
-   the ref a change starts from and the ref acceptance lands into (the project map declares the
-   same values), what must be confirmed, the commit rule and the cleanup order; `CONTRIBUTING.md`
-   owns the detail and `docs/agents/worktrees.md` owns the project's worktree rules.
+6. **Change and integration policy** — isolation under `.worktrees/`, the protected release line
+   that advances only by merging the integration branch after confirmation, the ref a change
+   starts from and the ref acceptance lands into (the project map declares the same values), the
+   release-record rule (`CHANGELOG.md` is written only on the release branch, never on the
+   integration branch), what must be confirmed, the commit rule and the cleanup order;
+   `CONTRIBUTING.md` owns the detail and `docs/agents/branch-worktree-workflow.md` owns the
+   project's worktree rules.
 7. **Operational invariants** — one writer per surface, the identity and configuration roots, and
    generated artifacts stay generated; point at the standard.
 8. **Pointers** — the standard first, then `docs/architecture.md`, `GLOSSARY.md`,

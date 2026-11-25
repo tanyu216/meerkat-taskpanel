@@ -2,8 +2,8 @@
 /**
  * Initialize the worktree guard for the selected agent kinds.
  *
- * This is coding-init's worktree step, not an installer feature: the user
- * opt-in lives in `docs/agents/worktrees.md`, and the mechanism is the installed
+ * This is coding-init's branch & worktree step, not an installer feature: the user
+ * opt-in lives in `docs/agents/branch-worktree-workflow.md`, and the mechanism is the installed
  * `taskctl worktree` command. Here we only merge the thin hook adapters that
  * call it. Every write preserves unrelated content and is idempotent.
  *

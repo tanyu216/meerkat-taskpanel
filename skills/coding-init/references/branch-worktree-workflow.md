@@ -1,18 +1,35 @@
-# Worktree rules and the guard
+# Branch & worktree workflow
 
-Step 9. Two parts: the project's **worktree and branch rules** page under `docs/agents/`, and the
-optional runtime guard that makes the rules hard to ignore. The page is the project's rule and
-the guard's opt-in marker; the guard is a best practice, not a mandatory install.
+Step 9. Three parts: the **branches** every change starts from and lands on, the project's
+**branch and worktree rules** page under `docs/agents/`, and the optional runtime guard that
+makes the rules hard to ignore. The page is the project's rule and the guard's opt-in marker;
+the guard is a best practice, not a mandatory install.
 
 **Install it last.** Every other primary-checkout write comes first — scaffold, documents, the
 `docs/agents/` rules, the instruction entry, security and CI files. Once the page exists and a
 guard is active, a primary-checkout write is denied; a guard already active from an earlier run
 arms as the page lands, so finish anything remaining from `.worktrees/<slug>`.
 
-## The page: `docs/agents/worktrees.md`
+## The branches
 
-The page a human session and a card worker both read. It states the rules, never copies the ref
-values: the entry states the refs for orientation, and the project map holds the values.
+The entry states these for orientation; the project map holds the values and `CONTRIBUTING.md`
+owns the steps.
+
+- The integration branch is the only development branch, and both the ref a change starts from
+  and the ref it lands on.
+- The release line is protected: it advances only by merging the integration branch, and only
+  after a human confirms.
+- `CHANGELOG.md` is the release line's record: written only on the release branch
+  (`release/vX.Y.Z`, or the project's recorded name), never on the integration branch and never
+  on a feature branch. `[Unreleased]` stays empty between releases.
+
+A project with no release line records that, and the changelog rule goes with it.
+
+## The page: `docs/agents/branch-worktree-workflow.md`
+
+The page a human session and a card worker both read. It states the branch rules above and the
+worktree rules below, and never copies the ref values: the entry states the refs for
+orientation, and the project map holds the values.
 
 1. Parallel work never happens in the primary checkout; it happens under `.worktrees/`.
 2. Ownership partition: `lane/<ref>[-r<round>][-<slug>]` belongs to the loop. The slug is the
@@ -75,8 +92,10 @@ adapters are thin translators:
 | pi | `~/.pi/agent/extensions/meerkat-worktree-guard.ts` | `tool_call` → `taskctl worktree guard --runtime pi` |
 
 The policy is in the installed CLI, not copied into the hooks: a project opts in by carrying
-`docs/agents/worktrees.md`; a linked worktree is allowed; a write to the protected primary
-checkout is denied with the recovery command.
+`docs/agents/branch-worktree-workflow.md`, and the page's former name
+`docs/agents/worktrees.md` still opts in so an unrenamed project keeps its guard; a linked
+worktree is allowed; a write to the protected primary checkout is denied with the recovery
+command.
 
 ### The questions
 
@@ -84,9 +103,9 @@ Report the detected facts first: which kinds are installed, which have a CLI, an
 files already exist. Then ask only the choices that remain:
 
 1. **Enable the guard for this project?** Recommended: yes, once the project has adopted
-   `docs/agents/worktrees.md`. Say what each option changes: **yes** writes the hook entries,
-   and a write to the primary checkout is then refused with a recovery command; **skip** leaves
-   the rules as prose only.
+   `docs/agents/branch-worktree-workflow.md`. Say what each option changes: **yes** writes the
+   hook entries, and a write to the primary checkout is then refused with a recovery command;
+   **skip** leaves the rules as prose only.
 2. **Which kinds?** Offer the detected kinds that have a CLI, recommended: all of them. A kind
    with no CLI is reported, not guessed. Say that this decides which agents the guard can stop.
 3. **Claude settings scope?** Recommended: the user-level file (the same one the Meerkat session
@@ -114,7 +133,7 @@ It merges every hook (never replacing an unrelated one), is idempotent, and repo
 If the settings still carry an older hand-installed guard
 (`meerkat-taskpanel-worktree-guard.sh`), the writer reports it as a warning. Do not delete it
 silently: the new guard supersedes its dirty-file heuristic, and keeping both is allowed as a
-second layer. The project's own opt-in is still `docs/agents/worktrees.md`.
+second layer. The project's own opt-in is still `docs/agents/branch-worktree-workflow.md`.
 
 After the write:
 
@@ -131,6 +150,7 @@ After the write:
 
 ## The off switch
 
-Deleting the page is the opt-out (rule 6); nothing is deleted on its behalf. Remove a leftover
+Deleting the page is the opt-out (rule 6); the former name counts as an opt-in too, so remove
+both. Nothing is deleted on the page's behalf. Remove a leftover
 worktree with `taskctl worktree leave` / `sweep`. The hook entries may stay installed — they
 become no-ops for this project and still guard any other project that carries the marker.

@@ -1,4 +1,17 @@
-# Worktrees and branches in this project
+# Branch & worktree workflow
+
+The ref values live in the project map, not here; `CLAUDE.md` states them for orientation.
+
+## The branches
+
+- The integration branch is the only development branch, and both the ref a change starts from
+  and the ref it lands on.
+- The release line is protected: it advances only by merging the integration branch, and only
+  after the user confirms.
+- `CHANGELOG.md` is written only on the release branch (`release/vX.Y.Z`), never on the
+  integration branch and never on a feature branch; `[Unreleased]` stays empty between releases.
+
+## The worktree rules
 
 1. Parallel work never happens in the primary checkout; it happens under `.worktrees/`.
 2. Ownership partition: `lane/<ref>[-r<round>][-<slug>]` belongs to the loop. The slug is the

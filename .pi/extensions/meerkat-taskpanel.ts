@@ -22,7 +22,7 @@
  * `skills/` is the one tree.
  *
  * It also forwards `tool_call` to the installed worktree guard. A project opts in by
- * carrying `docs/agents/worktrees.md`; everywhere else the CLI's policy allows the call.
+ * carrying `docs/agents/branch-worktree-workflow.md`; everywhere else the CLI's policy allows the call.
  * The guard is a guardrail, not a sandbox — Pi has none of its own.
  */
 

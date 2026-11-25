@@ -17,8 +17,8 @@ Load only the reference a step needs; detection runs once, before Step 1. This s
 **command-only** (`disable-model-invocation: true`) because it installs software and writes
 files. Card operations are the `meerkat` board skill's contract. **Project initialization is
 `coding-init`'s**: the scaffold and its Makefile build entry, the project documents, the
-`docs/agents/` project rules, the agent-instruction baseline, the worktree rules and guard, and
-the security toolchain. This skill installs and configures, points at `coding-init` for those,
+`docs/agents/` project rules, the agent-instruction baseline, the branch & worktree workflow and
+guard, and the security toolchain. This skill installs and configures, points at `coding-init` for those,
 and ships no copy of a role's prose.
 
 In the commands below, `<skill-dir>` is the directory containing this `SKILL.md` and
@@ -256,7 +256,8 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
   ships **no copy of their content** — no role workflow, self-check or reviewer protocol.
 - **Project initialization is `coding-init`'s.** The scaffold and its Makefile build entry, the
   project documents, the `docs/agents/` project rules (including `review-scenarios/`), the agent
-  instructions, the worktree rules and guard, the CI gates and the security toolchain belong to
+  instructions, the branch & worktree workflow and guard, the CI gates and the security
+  toolchain belong to
   `coding-init`; point at it and run none of it here.
 - **Second run changes no managed content.** Role skills, env keys and the entry pointers this
   step owns report `unchanged` rather than being restated.

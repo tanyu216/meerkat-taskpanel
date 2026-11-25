@@ -46,7 +46,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
       "references/security-tools.md",
       "references/ci-gates.md",
       "references/release-deploy.md",
-      "references/worktrees.md",
+      "references/branch-worktree-workflow.md",
       "references/self-check.md",
     ]) {
       assert.ok(text.includes(rel), `SKILL.md routes to ${rel}`);
@@ -220,7 +220,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(instructions, /never write it into the entry/i, "an unresolved command is a blocked row, not entry content");
     assert.match(instructions, /Change and integration policy/i, "the worktree policy is carried, not pointed at");
     assert.match(instructions, /\.worktrees\//, "the entry isolates parallel work under .worktrees/");
-    assert.match(instructions, /worktrees\.md/, "the entry names the project worktree page");
+    assert.match(instructions, /branch-worktree-workflow\.md/, "the entry names the project rules page");
     assert.match(instructions, /project map declares\s+the\s+same values/i, "the map is the refs' authority");
     const release = read("references/release-deploy.md");
     assert.match(release, /healthcheck/i);
@@ -276,11 +276,23 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(reference, /always director/i, "a project can make an item always director");
   });
 
-  it("owns the worktree rules, the project map and the guard", () => {
+  it("owns the branch and worktree workflow, the project map and the guard", () => {
     const skill = read();
-    const reference = read("references/worktrees.md");
-    assert.match(skill, /docs\/agents\/worktrees\.md/);
+    const reference = read("references/branch-worktree-workflow.md");
+    assert.match(skill, /docs\/agents\/branch-worktree-workflow\.md/);
     assert.match(skill, /taskctl project map set/);
+    assert.match(skill, /branch (&|and) worktree workflow/i, "the step is named for branches as well as worktrees");
+    assert.match(reference, /release line/i, "the protected release line is stated");
+    assert.match(
+      reference,
+      /`CHANGELOG\.md`[\s\S]{0,160}release branch[\s\S]{0,160}never on (the )?(integration|`dev`)/i,
+      "the changelog is written on the release branch and never on the integration branch",
+    );
+    assert.match(
+      read("references/agent-instructions.md"),
+      /`CHANGELOG\.md`[\s\S]{0,160}release branch/i,
+      "the entry carries the changelog rule",
+    );
     assert.match(reference, /taskctl project map set/);
     assert.match(reference, /never hand-edit\s+`projects\.json`/, "the map is the only writer");
     assert.match(reference, /Install it last/i, "the guard is written last");
@@ -295,6 +307,11 @@ describe("coding-init: a command-only project-initialization skill", () => {
       selfCheck,
       /the refs\s+the entry states equal the declared map values/i,
       "the self-check closes the entry-vs-map ref drift",
+    );
+    assert.match(
+      selfCheck,
+      /`CHANGELOG\.md`[\s\S]{0,160}release branch/i,
+      "the self-check closes the changelog rule",
     );
     assert.match(reference, /Off switch/i);
     assert.match(reference, /never add this wiring to the installer|only initialization point/i);
@@ -321,6 +338,11 @@ describe("coding-init: a command-only project-initialization skill", () => {
     ]) {
       assert.ok(names.has(name), `eval ${name} must exist`);
     }
+    const worktreeEval = evals.evals.find((entry) => entry.name === "worktree-rules-and-guard");
+    assert.ok(
+      worktreeEval.assertions.some((line) => /`CHANGELOG\.md`[\s\S]*release branch/i.test(line)),
+      "the worktree eval covers the release-line changelog rule",
+    );
     const index = read("references/evals.md");
     assert.match(index, /## 1\. Project card scope/);
     assert.match(index, /## 6\. Project rules entry/);

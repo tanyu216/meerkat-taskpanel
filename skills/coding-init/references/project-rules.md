@@ -4,8 +4,8 @@ Step 4. A project that works as a card board reads its own rules from `docs/agen
 once there; they are project content, shared by every agent platform that works in this project.
 
 The **card rules** are on this page; the director's decision policy is `decision-policy.md`, and
-the worktree rules and guard are `worktrees.md`. Every document is optional and skippable: ask
-before writing, and never replace a user's rule wholesale.
+the branch and worktree workflow with its guard is `branch-worktree-workflow.md`. Every document
+is optional and skippable: ask before writing, and never replace a user's rule wholesale.
 
 Work in this order: **create-card and trackers → epic graph (on request) → review scenarios (on
 request)**. The instruction entry that points at `docs/agents/` is written by the next step,

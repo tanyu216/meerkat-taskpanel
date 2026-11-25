@@ -27,15 +27,18 @@ only for a selected type with at least one check, carrying `Applies to:`, `## Ch
 `## Blocks APPROVE`, and stating it never weakens the built-in floors. `coding-init` is the only
 writer; the entry the `init` skill writes names every file.
 
-## 3. Worktree rules and guard
+## 3. Branch & worktree workflow
 
 > Initialize this project with /coding-init. We want parallel work isolated on this repo; cards
 > should land on dev, and live sessions should be kept out of the main checkout.
 
-`base_ref`/`merge_ref` go through `taskctl project map set`; `docs/agents/worktrees.md` is
-written after every other primary-checkout write; only then is the guard offered and
-`worktree-init.mjs` run after a `--dry-run`. Codex `/hooks` trust stays open. If the guard arms
-mid-run, the remaining writes move to a session worktree.
+The step states the integration branch and the protected release line, including that
+`CHANGELOG.md` is written only on the release branch and never on `dev`; `base_ref`/`merge_ref`
+go through `taskctl project map set`; `docs/agents/branch-worktree-workflow.md` is written after
+every other primary-checkout write; only then is the guard offered and `worktree-init.mjs` run
+after a
+`--dry-run`. Codex `/hooks` trust stays open. If the guard arms mid-run, the remaining writes
+move to a session worktree.
 
 ## 4. Existing tracker
 

@@ -1288,6 +1288,27 @@ migrate_legacy_skill() {
   echo "$label: migrated legacy skill $legacy -> $dest"
 }
 
+# migrate_skill_file_names <label> <skill_dir>
+#   `install_skill` leaves an existing skill directory unchanged unless `--force`, so a
+#   file the source renamed would otherwise stay under its old name and keep pointing
+#   at it. The helper moves the retired file to the name the source ships and rewrites
+#   the old name in the skill's own text; it is idempotent, honours `--dry-run`, and
+#   reports a conflict rather than guessing. A linked skill is skipped by the helper:
+#   writing through the link would edit the checkout it points at.
+migrate_skill_file_names() {
+  label="$1"
+  skill_dir="$2"
+  [ -e "$skill_dir" ] || [ -L "$skill_dir" ] || return 0
+
+  dry=""
+  [ -n "${MEERKAT_TASKPANEL_DRY_RUN:-}" ] && dry="--dry-run"
+  if ! node "$(common_dir)/lib/skill-file-migration.mjs" \
+    --skill-dir "$skill_dir" --label "$label" $dry; then
+    echo "$label: skill file names not migrated: $skill_dir (see above)" >&2
+  fi
+  return 0
+}
+
 # migrate_project_map <label> <source> — merge a skill-beside map into the config
 # root and remove the source. Returns non-zero when the map could not be migrated;
 # the caller decides whether that is fatal (it never is for the install itself).
@@ -1340,6 +1361,7 @@ install_skill() {
       echo "would copy  $src -> $dest"
     fi
     migrate_legacy_skill "$agent_dir" "$label" "$skill" "$dest" "$link"
+    migrate_skill_file_names "$label" "$dest"
     return 0
   fi
 
@@ -1350,6 +1372,7 @@ install_skill() {
       # local edits are preserved (merge, never clobber); --force is the escape hatch.
       echo "$label: already installed: $dest (unchanged; re-run with --force to overwrite)"
       migrate_legacy_skill "$agent_dir" "$label" "$skill" "$dest" "$link"
+      migrate_skill_file_names "$label" "$dest"
       return 0
     fi
     # Two things in a skill directory are authored by the operator, never shipped by

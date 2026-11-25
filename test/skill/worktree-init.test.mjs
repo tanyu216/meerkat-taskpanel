@@ -4,7 +4,7 @@
  * The merge contract is the point: unrelated hooks survive, a second run is a
  * no-op, a dry run writes nothing, and a generated file is never clobbered
  * without `--force`. The script writes adapters only; the project's rules live
- * in `docs/agents/worktrees.md`.
+ * in `docs/agents/branch-worktree-workflow.md`.
  */
 
 import assert from "node:assert/strict";

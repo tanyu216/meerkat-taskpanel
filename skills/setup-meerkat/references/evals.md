@@ -5,7 +5,7 @@ project, `TASKD_NO_AUTOSTART=1`, and `--no-network` where the board is not under
 machine-readable twin is `evals/evals.json`; this page is the human-readable index.
 
 Project-level initialization — the scaffold and Makefile, the `docs/agents/` rules and the
-worktree guard — has its own eval set in the `coding-init` skill.
+branch & worktree workflow and guard — has its own eval set in the `coding-init` skill.
 
 ## 1. Remote board
 
