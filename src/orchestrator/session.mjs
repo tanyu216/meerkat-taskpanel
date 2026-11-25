@@ -1533,11 +1533,6 @@ export function createSessionPool(input = {}) {
    */
   function applyUsageEvent(telemetry, event) {
     const models = Array.isArray(event.models) ? event.models : [];
-    for (const value of models) {
-      if (typeof value !== "string" || value.trim() === "") continue;
-      const model = value.trim();
-      if (!telemetry.models.includes(model)) telemetry.models.push(model);
-    }
     const tokens = event.tokens !== null && typeof event.tokens === "object" ? event.tokens : {};
     const cumulative = event.cumulative === true;
     const pairs = [
@@ -1546,16 +1541,43 @@ export function createSessionPool(input = {}) {
       ["tokensCacheRead", "cacheRead"],
       ["tokensCacheWrite", "cacheWrite"],
     ];
-    for (const [field, key] of pairs) {
-      const value = Number.isInteger(tokens[key]) && tokens[key] >= 0 ? tokens[key] : null;
-      if (value === null) continue;
-      if (cumulative) telemetry[field] = value;
-      else telemetry[field] = (Number.isInteger(telemetry[field]) ? telemetry[field] : 0) + value;
-    }
+    const readings = pairs.map(([field, key]) => [
+      field,
+      Number.isInteger(tokens[key]) && tokens[key] >= 0 ? tokens[key] : null,
+    ]);
     const cost =
       typeof event.costUsd === "number" && Number.isFinite(event.costUsd) && event.costUsd >= 0
         ? event.costUsd
         : null;
+    // A cumulative reading whose every counter is zero is not a measurement — a
+    // crash or a pre-2.1.277 resume reports zeros — so it never overwrites a
+    // snapshot that has a positive counter (plan §3.3 R4, §6.3). A per-message
+    // zero IS a measurement and is recorded (Pi, plan §3.3).
+    if (
+      cumulative &&
+      readings.every(([, value]) => value === null || value === 0) &&
+      (cost === null || cost === 0) &&
+      pairs.some(([field]) => Number.isInteger(telemetry[field]) && telemetry[field] > 0)
+    ) {
+      return;
+    }
+    if (cumulative && models.length > 0) {
+      // The runtime's own set, ordered by output-token share: the primary is the
+      // model that produced the most output (plan §3.4).
+      const set = models.filter((name) => typeof name === "string" && name.trim() !== "").map((name) => name.trim());
+      if (set.length > 0) telemetry.models = [...new Set(set)];
+    } else {
+      for (const value of models) {
+        if (typeof value !== "string" || value.trim() === "") continue;
+        const model = value.trim();
+        if (!telemetry.models.includes(model)) telemetry.models.push(model);
+      }
+    }
+    for (const [field, value] of readings) {
+      if (value === null) continue;
+      if (cumulative) telemetry[field] = value;
+      else telemetry[field] = (Number.isInteger(telemetry[field]) ? telemetry[field] : 0) + value;
+    }
     if (cost !== null) {
       if (cumulative) telemetry.costUsd = cost;
       else telemetry.costUsd = (typeof telemetry.costUsd === "number" ? telemetry.costUsd : 0) + cost;

@@ -6417,6 +6417,45 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     await pool.stop();
   });
 
+  it("never lets an all-zero cumulative reading erase a positive snapshot", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const calls = recordCli(f);
+    let fake;
+    fake = fakePool({
+      behavior: async ({ handle }) => {
+        const usage = (tokens, costUsd) => ({
+          type: "usage",
+          sessionId: handle.sessionId,
+          tokens,
+          costUsd,
+          cumulative: true,
+          tokenSource: "runtime-report",
+        });
+        fake.onEvent?.(usage({ input: 500, output: 300, cacheRead: 100, cacheWrite: 0 }, 0.5));
+        // A crash / pre-2.1.277 resume reports zeros: not a measurement.
+        fake.onEvent?.(usage({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, 0));
+        await waitMs(20);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, `calls: ${JSON.stringify(calls())}`);
+    const value = (flag) => close[close.indexOf(flag) + 1];
+    assert.equal(value("--tokens-input"), "500", "the zeroed reading must not erase the good snapshot");
+    assert.equal(value("--tokens-output"), "300");
+    assert.equal(value("--cost-usd"), "0.5");
+    await pool.stop();
+  });
+
   it("accumulates per-message usage and cost (the Pi shape)", async (t) => {
     const f = fixture(t);
     installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
