@@ -59,6 +59,52 @@ rl.on("line", (line) => {
       send({ type: "message_end", message: { role: "system", content: "Available skills: pdf, meerkat." } });
     }
     if (text.includes("HANG")) return;
+    if (text.includes("USAGE")) {
+      // TP-0418 — two finalized assistant messages, each carrying its own
+      // per-message usage; the consumer accumulates them (plan §4.3).
+      send({ type: "message_end", message: {
+        role: "assistant", model: "gpt-5.1-codex", provider: "openai",
+        content: [{ type: "text", text: "one" }],
+        responseId: "resp-1",
+        usage: { input: 100, output: 40, cacheRead: 10, cacheWrite: 0, totalTokens: 150, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.02 } },
+      } });
+      send({ type: "message_end", message: {
+        role: "assistant", model: "gpt-5.1-codex", provider: "openai",
+        content: [{ type: "text", text: "two" }],
+        responseId: "resp-2",
+        usage: { input: 50, output: 35, cacheRead: 20, cacheWrite: 0, totalTokens: 105, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 } },
+      } });
+      send({ type: "turn_end" });
+      send({ type: "agent_end" });
+      send({ type: "agent_settled" });
+      return;
+    }
+    if (text.includes("DUP")) {
+      const message = {
+        role: "assistant", model: "gpt-5.1-codex", content: [{ type: "text", text: "once" }],
+        responseId: "resp-dup",
+        usage: { input: 7, output: 3, cacheRead: 0, cacheWrite: 0, totalTokens: 10, cost: { total: 0 } },
+      };
+      send({ type: "message_end", message });
+      send({ type: "message_end", message });
+      send({ type: "turn_end" });
+      send({ type: "agent_end" });
+      send({ type: "agent_settled" });
+      return;
+    }
+    if (text.includes("SKILLS")) {
+      // The system prompt's availability listing: names skills, carries no
+      // usage and is not a load (plan §3.5, §4.3).
+      send({ type: "message_end", message: {
+        role: "system",
+        content: [{ type: "text", text: "Available skills: linus, meerkat, pdf" }],
+      } });
+      send({ type: "message_end", message: { role: "assistant", model: "gpt-5.1-codex", content: [{ type: "text", text: "done" }] } });
+      send({ type: "turn_end" });
+      send({ type: "agent_end" });
+      send({ type: "agent_settled" });
+      return;
+    }
     send({ type: "message_end", message: { role: "assistant", model: "gpt-5.1-codex", content: [{ type: "text", text: "done" }] } });
     send({ type: "turn_end" });
     send({ type: "agent_end" });
@@ -286,12 +332,66 @@ describe("pi session telemetry — the model", () => {
     const f = fixture(t);
     const events = [];
     const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log, onEvent: (event) => events.push(event) });
+    t.after(() => pool.close());
     const handle = pool.openSession({ cwd: f.project, role: "worker" });
     const outcome = await handle.send("hello", { timeoutMs: 5000 });
     assert.equal(outcome.ok, true, outcome.error);
     const models = events.filter((event) => event.type === "model");
     assert.equal(models.length, 1, `expected one model event: ${JSON.stringify(events)}`);
     assert.equal(models[0].model, "gpt-5.1-codex");
+    await handle.close();
+  });
+});
+
+describe("pi session telemetry — the tokens (TP-0418)", () => {
+  it("reports each finalized message's usage once, uncumulative, with its model and cost", async (t) => {
+    const f = fixture(t);
+    const events = [];
+    const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log, onEvent: (event) => events.push(event) });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await handle.send("USAGE", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+
+    const usages = events.filter((event) => event.type === "usage");
+    assert.equal(usages.length, 2, `one event per finalized message: ${JSON.stringify(events)}`);
+    assert.deepEqual(usages.map((event) => event.cumulative), [false, false], "Pi reports per message");
+    assert.deepEqual(usages[0].tokens, { input: 100, output: 40, cacheRead: 10, cacheWrite: 0 });
+    assert.equal(usages[0].costUsd, 0.02);
+    assert.deepEqual(usages[1].tokens, { input: 50, output: 35, cacheRead: 20, cacheWrite: 0 });
+    assert.equal(usages[1].costUsd, 0.01);
+    assert.deepEqual(usages[1].models, ["gpt-5.1-codex"], "message.model is the LLM; the message also names its provider");
+    assert.equal(usages[1].tokenSource, "runtime-report");
+    assert.equal(usages[1].sessionId, "pi-sid-1");
+    await handle.close();
+  });
+
+  it("drops a repeated finalized message id", async (t) => {
+    const f = fixture(t);
+    const events = [];
+    const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log, onEvent: (event) => events.push(event) });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await handle.send("DUP", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    const usages = events.filter((event) => event.type === "usage");
+    assert.equal(usages.length, 1, `a repeated responseId counts once: ${JSON.stringify(events)}`);
+    assert.deepEqual(usages[0].tokens, { input: 7, output: 3, cacheRead: 0, cacheWrite: 0 });
+    assert.equal(usages[0].costUsd, 0, "a reported 0 is a real value, not unknown");
+    await handle.close();
+  });
+
+  it("ignores the system prompt's available-skill listing", async (t) => {
+    const f = fixture(t);
+    const events = [];
+    const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log, onEvent: (event) => events.push(event) });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await handle.send("SKILLS", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    assert.equal(events.filter((event) => event.type === "usage").length, 0, "a system message carries no usage");
+    assert.equal(events.filter((event) => event.type === "model").length, 1, "only the assistant message names the model");
+    assert.equal(outcome.result, "done", "the listing's prose never becomes assistant text");
     await handle.close();
   });
 });

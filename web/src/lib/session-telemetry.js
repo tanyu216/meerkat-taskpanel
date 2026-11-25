@@ -7,6 +7,9 @@
  *
  *   * compact numbers — `1.2k`, `187.8k`, `43.5M`, one decimal, and a positive
  *     value never rounds to `0` (plan §8.3);
+ *   * the tokens row — four counters split as in / out / cached plus the cost
+ *     estimate; an unknown is `null`, a reported `0` stays `0`, and no scalar
+ *     total is ever computed (so two runtimes' counters are never compared);
  *   * durations — `<1m`, `4m`, `2h 14m`, `3d 4h`, at most two units;
  *   * the model **set** — primary first, `+N` for the rest, the full list on
  *     `title` (never the harness: `owner_kind` is not the model);
@@ -241,14 +244,16 @@ function finishSkillView(entries) {
 }
 
 /**
- * The Tokens row (TP-0417 · P2, plan §8.1, §8.3).
+ * The Tokens row (TP-0417 · P2 / TP-0418 · P3, plan §8.1, §8.3).
  *
  * The four counters are **never** collapsed into a scalar total — cache reads
  * dominate a real session (43.5M beside 187k input) and a single number would
  * mislead. The row shows input · output · cache read (`cached`) · the cost
  * estimate; the exact four counters (cache write included) and the token
  * source ride the `title`. A counter the runtime never reported is `null` here
- * and renders `—`; a real `0` renders `0`.
+ * and renders `—`; a real `0` renders `0`. The row is a snapshot of one
+ * runtime's own counters, so a Codex cumulative total and a Pi sum are never
+ * presented as one comparable number.
  *
  * Returns `null` when every value is unknown, so the row falls back to the
  * single `—` every other row uses rather than four empty seats.
@@ -321,6 +326,9 @@ export function telemetryDurationView(telemetry, row = {}) {
 /**
  * Everything one session row's strip needs, or `null` when the row carries no
  * telemetry — the drawer then draws nothing at all (no empty skeleton).
+ *
+ * The strip is the prototype's four rows; a row whose view is `null` still has
+ * its seat (the drawer renders `—`), so the definition list is stable.
  *
  * @param {object} session a wire session row
  * @param {{now?: number}} [options]

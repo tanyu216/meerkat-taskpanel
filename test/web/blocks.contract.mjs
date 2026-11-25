@@ -2669,9 +2669,10 @@ const BLOCKS = [
       "[data-agent-platform]",
       "[data-agent-platform-value]",
       "[data-agent-session-id]",
-      // TP-0416 · P1 / TP-0417 · P2 — the telemetry strip the design round
-      // declared. P1 shipped Model / Time / Skills; P2 renders the Tokens row,
-      // so all four rows and their hooks are required now.
+      // TP-0416 · P1 / TP-0417 · P2 / TP-0418 · P3 — the telemetry strip the
+      // design round declared. P1 shipped Model / Time / Skills; P2 (Claude)
+      // and P3 (Codex/Pi) render the Tokens row, so all four rows and their
+      // hooks are required now.
       "[data-session-telemetry]",
       "[data-session-model]",
       "[data-session-tokens]",
@@ -2714,9 +2715,11 @@ const BLOCKS = [
           "chips show and the rest are `+N`). The sample covers running, closed, " +
           "partial (missing values render `—` with the reason on `title`) and " +
           "no-telemetry (the strip is absent, not an empty skeleton). TP-0416 · P1 " +
-          "shipped Model / Time / Skills; TP-0417 · P2 renders the Tokens row, so " +
-          "all four rows and their hooks are in this block's `required` (plan §8.4, " +
-          "§11 P0/P1/P2). `required` feeds `implementationSelectors()`, which " +
+          "shipped Model / Time / Skills; TP-0417 · P2 (Claude's cumulative " +
+          "result) and TP-0418 · P3 (Codex's cumulative total, Pi's summed " +
+          "per-message usage) render the Tokens row, so all four rows and their " +
+          "hooks are in this block's `required` (plan §8.4, §11 P0/P1/P2/P3). " +
+          "`required` feeds `implementationSelectors()`, which " +
           "`blocks.bundle.test.mjs` demands in the built bundle.",
       },
     ],

@@ -610,10 +610,12 @@ export function fixtureApi() {
   // trail (one running, one closed) and the report family (two rounds; the
   // latest closes both criteria). The server routes are scoped by the task's
   // internal id, exactly as `agent-sessions.mjs` / `reports.mjs` list them.
-  // TP-0416 — both trail rows carry a telemetry snapshot so the shipped strip
-  // has a real face: the running Pi row a role-skill-only snapshot, the closed
-  // Claude row a two-model, six-evidence-skill one (the role skill plus six
-  // entries → five chips and `+2`).
+  // TP-0416 · TP-0418 — both trail rows carry a telemetry snapshot so the
+  // shipped strip has a real face: the running Pi row a partial one (a role
+  // skill, the input counter only — Pi reports per message and the strip must
+  // not turn the unreported counters into 0), the closed Claude row a two-model,
+  // six-evidence-skill, fully counted one (the role skill plus six entries →
+  // five chips and `+2`).
   const sessions = {
     td_TD_1: [
       {
@@ -625,12 +627,14 @@ export function fixtureApi() {
           role_skill: "turing",
           role_skill_source: "host-inject",
           skills: [],
-          tokens: { input: null, output: null, cache_read: null, cache_write: null },
+          // The prototype's partial sample: input reported, the other counters
+          // and the cost unknown (`—`).
+          tokens: { input: 26_400, output: null, cache_read: null, cache_write: null },
           cost_usd: null,
           // The running row's start stamp was never reported: the strip renders
           // `since —` with the reason on `title`, never a `0`.
           duration: { started_at: null, active_ms: 12 * 60_000, last_turn_ms: 4 * 60_000, turns: 2 },
-          token_source: null,
+          token_source: "runtime-report",
           runtime_version: null,
         },
       },
@@ -2550,11 +2554,12 @@ export async function run() {
       `session goals read ${JSON.stringify(trailRead.goals)}`,
     );
 
-    /* TP-0416 — the shipped telemetry strip (B16). Each trail row carries a
-       `[data-session-telemetry]` definition list of Model / Time / Skills; the
-       fixture gives the running Pi row a single model and the role skill only,
-       and the closed Claude row a two-model set and six skills (five chips and
-       `+1`). A row with no telemetry would carry no strip at all. */
+    /* TP-0416 · TP-0418 — the shipped telemetry strip (B16). Each trail row
+       carries a `[data-session-telemetry]` definition list of Model / Tokens /
+       Time / Skills; the fixture gives the running Pi row a single model, the
+       input counter only and the role skill, and the closed Claude row a
+       two-model set, every token counter and six skills (five chips and `+1`).
+       A row with no telemetry would carry no strip at all. */
     const telemetryRead = await page.evaluate(() => {
       const rows = [...document.querySelectorAll("[data-detail-agent-session-body] [data-agent-session]")];
       return rows.map((row) => {
@@ -2566,7 +2571,7 @@ export async function run() {
           labels: strip ? [...strip.querySelectorAll("dt")].map((dt) => dt.textContent.trim()) : [],
           model: row.querySelector("[data-session-model]")?.textContent?.trim() ?? null,
           modelTitle: row.querySelector("[data-session-model]")?.getAttribute("title") ?? "",
-          tokens: row.querySelector("[data-session-tokens]")?.textContent?.trim() ?? null,
+          tokens: row.querySelector("[data-session-tokens]")?.textContent?.trim() ?? "",
           tokensTitle: row.querySelector("[data-session-tokens]")?.getAttribute("title") ?? "",
           duration: row.querySelector("[data-session-duration]")?.textContent?.trim() ?? "",
           skills: row.querySelector("[data-session-skills]")?.textContent?.trim() ?? "",
@@ -2595,9 +2600,9 @@ export async function run() {
       JSON.stringify(runningRow?.labels) === JSON.stringify(["Model", "Tokens", "Time", "Skills"]),
       `strip labels read ${JSON.stringify(runningRow?.labels)}, expected Model/Tokens/Time/Skills`,
     );
-    /* TP-0417 — the Tokens row: the counters split (never one scalar total)
-       with the cost estimate labelled `est.`; the exact four counters and the
-       token source ride the row's title. */
+    /* TP-0417 · P2 / TP-0418 · P3 — the Tokens row: the counters split (never
+       one scalar total) with the cost estimate labelled `est.`; the exact four
+       counters and the token source ride the row's title. */
     drawerTabsCheck(
       ["187.8k", "132.2k", "43.5M", "$1.23"].every((part) => (closedRow?.tokens ?? "").includes(part)),
       `the closed row's tokens read ${JSON.stringify(closedRow?.tokens)}, expected 187.8k in · 132.2k out · 43.5M cached · $1.23 est.`,
@@ -2627,6 +2632,28 @@ export async function run() {
       `the closed row's model title reads ${JSON.stringify(closedRow?.modelTitle)}, expected the full set`,
     );
     drawerTabsCheck(
+      (closedRow?.tokens ?? "").includes("187.8k") &&
+        closedRow.tokens.includes("132.2k") &&
+        closedRow.tokens.includes("43.5M") &&
+        closedRow.tokens.includes("$1.23") &&
+        closedRow.tokens.includes("est."),
+      `the closed row's tokens read ${JSON.stringify(closedRow?.tokens)}, expected the split counters and the cost estimate`,
+    );
+    drawerTabsCheck(
+      /cache write 0/.test(closedRow?.tokensTitle ?? "") && /runtime-report/.test(closedRow?.tokensTitle ?? ""),
+      `the closed row's tokens title reads ${JSON.stringify(closedRow?.tokensTitle)}, expected the raw counters and their provenance`,
+    );
+    drawerTabsCheck(
+      (runningRow?.tokens ?? "").includes("26.4k") &&
+        runningRow.tokens.includes("—") &&
+        !/(^|\s)0(\s|$)/.test(runningRow.tokens ?? ""),
+      `the running row's tokens read ${JSON.stringify(runningRow?.tokens)}, expected the reported input and em dashes (never 0) for the unreported counters`,
+    );
+    drawerTabsCheck(
+      /output not reported/.test(runningRow?.tokensTitle ?? ""),
+      `the running row's tokens title reads ${JSON.stringify(runningRow?.tokensTitle)}, expected the unknown counters named`,
+    );
+    drawerTabsCheck(
       closedRow?.duration?.includes("last turn") && closedRow.duration.includes("last active"),
       `the closed row's duration reads ${JSON.stringify(closedRow?.duration)}, expected active · last turn · last active`,
     );
@@ -2646,20 +2673,16 @@ export async function run() {
       closedRow?.missing.length === 0,
       `the fully reported closed row rendered an em dash: ${JSON.stringify(closedRow?.missing)}`,
     );
-    // The running row's start stamp was never reported: `—`, with the reason on
-    // `title` — never a `0`.
+    // The running row's start stamp and three token counters were never
+    // reported: each is `—`, with the reason on `title` — never a `0`.
     drawerTabsCheck(
-      runningRow?.durationMissing.length === 1 &&
+      runningRow?.missing.length === 4 &&
+        runningRow.missing.every((entry) => entry.text === "—" && entry.title.trim().length > 0) &&
+        runningRow.durationMissing.length === 1 &&
         runningRow.durationMissing[0].text === "—" &&
         runningRow.durationMissing[0].title.trim().length > 0 &&
         !/(^|\s)0(\s|$)/.test(runningRow.duration ?? ""),
-      `the running row's missing reading is ${JSON.stringify(runningRow?.durationMissing)} in ${JSON.stringify(runningRow?.duration)}, expected one em dash with a title`,
-    );
-    // The running Pi row has reported no tokens yet: one `—`, never four empty
-    // seats and never a `0`.
-    drawerTabsCheck(
-      runningRow?.tokens === "—" && runningRow.missing.length === 2,
-      `the running row's tokens read ${JSON.stringify(runningRow?.tokens)} with ${runningRow?.missing.length} dashes, expected one em dash beside the duration's`,
+      `the running row's missing readings are ${JSON.stringify(runningRow?.missing)} in ${JSON.stringify(runningRow?.duration)}, expected an em dash with a title for the unreported start and three token counters`,
     );
 
     /* The session id copies itself — or, with no clipboard permission in the

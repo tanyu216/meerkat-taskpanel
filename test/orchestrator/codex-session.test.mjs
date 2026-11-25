@@ -89,12 +89,42 @@ rl.on("line", (line) => {
       completed(item("cmd-3", "grep name .codex/skills/linus/SKILL.md", "completed", 0));
     }
     if (text.includes("HANG")) return;
+    // TP-0418 — two cumulative notifications for one turn: total already
+    // includes everything before it, so the consumer must keep the last, never
+    // sum the two (plan §4.2.1).
+    if (text.includes("USAGE")) {
+      send({ jsonrpc: "2.0", method: "thread/tokenUsage/updated", params: {
+        threadId: msg.params.threadId,
+        turnId,
+        tokenUsage: {
+          last: { inputTokens: 100, cachedInputTokens: 10, outputTokens: 40, reasoningOutputTokens: 5, cacheWriteInputTokens: 0, totalTokens: 150 },
+          total: { inputTokens: 100, cachedInputTokens: 10, outputTokens: 40, reasoningOutputTokens: 5, cacheWriteInputTokens: 0, totalTokens: 150 },
+          modelContextWindow: 272000,
+        },
+      } });
+      send({ jsonrpc: "2.0", method: "thread/tokenUsage/updated", params: {
+        threadId: msg.params.threadId,
+        turnId,
+        tokenUsage: {
+          last: { inputTokens: 50, cachedInputTokens: 10, outputTokens: 35, reasoningOutputTokens: 4, cacheWriteInputTokens: 0, totalTokens: 95 },
+          total: { inputTokens: 150, cachedInputTokens: 20, outputTokens: 75, reasoningOutputTokens: 9, cacheWriteInputTokens: 0, totalTokens: 245 },
+          modelContextWindow: 272000,
+        },
+      } });
+    }
     send({ jsonrpc: "2.0", method: "item/agentMessage/delta", params: {
       threadId: msg.params.threadId, turnId, itemId: "a-1", delta: "done",
     } });
     send({ jsonrpc: "2.0", method: "turn/completed", params: {
       threadId: msg.params.threadId,
-      turn: { id: turnId, status: "completed", items: [], error: null },
+      turn: {
+        id: turnId,
+        status: "completed",
+        items: [],
+        error: null,
+        // Optional per the protocol; the hello turn stays without it.
+        ...(text.includes("USAGE") ? { durationMs: 4200 } : {}),
+      },
     } });
     return;
   }
@@ -335,6 +365,48 @@ describe("codex session telemetry — the model", () => {
     assert.ok(init, `no init event: ${JSON.stringify(events)}`);
     assert.equal(init.model, "gpt-5.1-codex", "Thread.model is the one model fact the app-server reports");
     await session.close();
+  });
+});
+
+describe("codex session telemetry — the tokens (TP-0418)", () => {
+  it("reports each cumulative total as-is, never the sum of the notifications", async (t) => {
+    const f = fixture(t);
+    const events = [];
+    const pool = createCodexPool({ opts: {}, bin: f.bin, log: f.log, onEvent: (event) => events.push(event) });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.app, role: "worker" });
+    const outcome = await session.send("USAGE", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+
+    const usages = events.filter((event) => event.type === "usage");
+    assert.equal(usages.length, 2, `expected one event per notification: ${JSON.stringify(events)}`);
+    assert.deepEqual(usages[0].tokens, { input: 100, output: 40, cacheRead: 10, cacheWrite: 0 }, "the first total");
+    const final = usages.at(-1);
+    assert.equal(final.cumulative, true, "the notification is cumulative for the thread");
+    assert.equal(final.tokenSource, "runtime-report");
+    assert.deepEqual(final.models, ["gpt-5.1-codex"], "Thread.model rides the usage event");
+    assert.deepEqual(final.tokens, { input: 150, output: 75, cacheRead: 20, cacheWrite: 0 },
+      "the last total; summing 150+245 would double count");
+    assert.equal(final.costUsd, null, "Codex estimates no cost");
+    assert.equal(final.sessionId, "th-1");
+    await session.close();
+  });
+
+  it("carries the optional Turn.durationMs when the runtime sends it", async (t) => {
+    const f = fixture(t);
+    const pool = createCodexPool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.app, role: "worker" });
+    const outcome = await session.send("USAGE", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    assert.equal(outcome.runtimeDurationMs, 4200);
+    await session.close();
+
+    const plain = pool.openSession({ cwd: f.app, role: "worker" });
+    const without = await plain.send("hello", { timeoutMs: 5000 });
+    assert.equal(without.ok, true, without.error);
+    assert.equal(without.runtimeDurationMs, undefined, "a turn without durationMs carries none");
+    await plain.close();
   });
 });
 

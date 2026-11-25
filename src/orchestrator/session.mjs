@@ -1199,9 +1199,13 @@ export function createSessionPool(input = {}) {
           persistState();
         }
       }
-      // TP-0417 · P2 — the runtime's cumulative usage, at the turn boundary.
-      // The close that follows the turn carries the merged snapshot; nothing
-      // is streamed mid-turn (plan §6.1, decision D5).
+      // TP-0417 · P2 / TP-0418 · P3 — one normalized usage event per runtime
+      // report, at the turn boundary. The adapter says whether the reading is
+      // cumulative (Claude/Codex) or per message (Pi); the accumulator applies
+      // it, and the close that follows the turn carries the merged snapshot —
+      // nothing is streamed mid-turn (plan §6.1, decision D5). A changed native
+      // id restarts the counters **before** the values land, the same order the
+      // `init` branch uses.
       if (event.type === "usage") applyUsageEvent(eventSession, event);
       if (event.type === "subagent" && typeof event.subagentId === "string") {
         // A card session owns its whole card; it spawns nothing. The director
@@ -1404,8 +1408,9 @@ export function createSessionPool(input = {}) {
       models: [],
       roleSkill: null,
       roleSkillSource: null,
-      // TP-0417 · P2 — the conversation's cumulative token counters and the
-      // runtime's cost estimate. All `null` until a runtime reports them.
+      // Conversation-scoped, like the durations: a new native conversation
+      // restarts them (TP-0417 · P2, TP-0418 · P3, plan §3.3, §5.3). The four
+      // counters and the runtime's cost estimate stay `null` until one reports.
       tokensInput: null,
       tokensOutput: null,
       tokensCacheRead: null,
@@ -1552,9 +1557,10 @@ export function createSessionPool(input = {}) {
       models: Array.isArray(snapshot.models) ? [...snapshot.models] : [],
       roleSkill: snapshot.role_skill ?? null,
       roleSkillSource: snapshot.role_skill_source ?? null,
-      // TP-0417 — the token reading a restart inside the conversation must not
-      // lose: Claude/Codex heal from the runtime's next cumulative report, but
-      // the earlier totals are only here (plan §6.3).
+      // The token reading a restart inside the conversation must not lose:
+      // Claude/Codex heal from the runtime's next cumulative report, but the
+      // earlier totals are only here (TP-0417, plan §6.3); Pi has no cumulative
+      // value to heal from, so the board row is its only recovery (TP-0418).
       tokensInput: telemetryCount(tokens.input),
       tokensOutput: telemetryCount(tokens.output),
       tokensCacheRead: telemetryCount(tokens.cache_read),
@@ -1615,27 +1621,33 @@ export function createSessionPool(input = {}) {
   }
 
   /**
-   * TP-0417 · P2 — apply one cumulative `usage` event from the runtime.
+   * Fold one adapter `usage` event into the accumulator (TP-0417 · P2,
+   * TP-0418 · P3, plan §6.1).
    *
-   * The reading **replaces** the four counters and the cost: a runtime reports
-   * a running total for the conversation, and adding readings up would
-   * multiply it (plan §4.1). Every emitter today is cumulative; the first
-   * non-cumulative adapter (Pi, P3) extends this seam rather than inventing a
-   * second one.
+   * The adapter owns its runtime's parsing and says whether its numbers are
+   * **cumulative** (Claude's result, Codex's `thread/tokenUsage/updated`) or
+   * **per message** (Pi's `message_end`). A cumulative snapshot **replaces** a
+   * per-message reading **adds** — adding cumulative readings up would multiply
+   * the total (TP-0417 plan §4.1). An omitted counter never erases a known
+   * value, and a per-message `null` contributes nothing. An event that omits
+   * the flag is treated as cumulative: summing a running total would
+   * double-count, the worse failure.
    *
-   * A success result whose counters and cost are **all zero** is a crash or a
-   * pre-2.1.277 resume's zeroed snapshot, not a measurement: it never
-   * overwrites a snapshot that has a positive counter (plan §3.3 R5, §6.3), and
-   * a first all-zero reading stays `null` — an unknown is never recorded as a
-   * fake `0`. The board write that carries the snapshot is the close (or the
-   * next register), so a live row updates at the turn boundary only.
+   * A cumulative reading whose counters and cost are **all zero** is a crash or
+   * a pre-2.1.277 resume's zeroed snapshot, not a measurement: it never
+   * overwrites a positive snapshot, and a first all-zero reading stays `null` —
+   * an unknown is never recorded as a fake `0` (TP-0417 plan §3.3 R5, §6.3;
+   * TP-0418 plan §3.3). A per-message zero IS a measurement and is recorded.
+   * A changed native id restarts the counters **before** the values land. The
+   * board write that carries the snapshot is the close (or the next register),
+   * so a live row updates at the turn boundary only.
    *
    * @param {object} entry
    * @param {object} event the adapter's `usage` event
    * @returns {boolean} whether the accumulator changed
    */
   function applyUsageEvent(entry, event) {
-    if (event === null || typeof event !== "object" || event.cumulative === false) return false;
+    if (event === null || typeof event !== "object") return false;
     let telemetry = sessionTelemetryOf(entry);
     if (telemetry === null) return false;
     const advanced = advanceUsageSession(telemetry, event.sessionId);
@@ -1643,26 +1655,50 @@ export function createSessionPool(input = {}) {
       telemetry = advanced;
       entry.worker.telemetry = telemetry;
     }
-    const tokens = event.tokens ?? {};
-    const counters = [
-      telemetryCount(tokens.input),
-      telemetryCount(tokens.output),
-      telemetryCount(tokens.cacheRead),
-      telemetryCount(tokens.cacheWrite),
+    const tokens = event.tokens !== null && typeof event.tokens === "object" ? event.tokens : {};
+    const cumulative = event.cumulative !== false;
+    const readings = [
+      ["tokensInput", telemetryCount(tokens.input)],
+      ["tokensOutput", telemetryCount(tokens.output)],
+      ["tokensCacheRead", telemetryCount(tokens.cacheRead)],
+      ["tokensCacheWrite", telemetryCount(tokens.cacheWrite)],
     ];
-    // A malformed reading is not a measurement; keep the recorded snapshot.
-    if (counters.some((value) => value === null)) return false;
-    const costUsd = telemetryAmount(event.costUsd);
-    const hasSignal = counters.some((value) => value > 0) || (costUsd !== null && costUsd > 0);
-    if (!hasSignal) return false;
-
-    [telemetry.tokensInput, telemetry.tokensOutput, telemetry.tokensCacheRead, telemetry.tokensCacheWrite] = counters;
-    if (costUsd !== null) telemetry.costUsd = costUsd;
-    // The runtime's own set, ordered by output-token share: the primary is the
-    // model that produced the most output (plan §3.4).
-    if (Array.isArray(event.models) && event.models.length > 0) {
-      const models = event.models.filter((name) => typeof name === "string" && name !== "");
-      if (models.length > 0) telemetry.models = [...new Set(models)];
+    const cost = telemetryAmount(event.costUsd);
+    // Nothing was measured (every counter unknown, no cost): keep the snapshot.
+    if (readings.every(([, value]) => value === null) && cost === null) return false;
+    // A cumulative all-zero reading is a crash or a zeroed resume, not a
+    // measurement: it never erases a positive snapshot, and a first all-zero
+    // reading is never recorded as a fake 0.
+    if (
+      cumulative
+      && readings.every(([, value]) => value === null || value === 0)
+      && (cost === null || cost === 0)
+    ) {
+      return false;
+    }
+    const models = Array.isArray(event.models) ? event.models : [];
+    if (cumulative) {
+      // The runtime's own set, ordered by output-token share: the primary is
+      // the model that produced the most output (plan §3.4).
+      const set = models
+        .filter((name) => typeof name === "string" && name.trim() !== "")
+        .map((name) => name.trim());
+      if (set.length > 0) telemetry.models = [...new Set(set)];
+    } else {
+      for (const value of models) {
+        if (typeof value !== "string" || value.trim() === "") continue;
+        const model = value.trim();
+        if (!telemetry.models.includes(model)) telemetry.models.push(model);
+      }
+    }
+    for (const [field, value] of readings) {
+      if (value === null) continue;
+      if (cumulative) telemetry[field] = value;
+      else telemetry[field] = (Number.isInteger(telemetry[field]) ? telemetry[field] : 0) + value;
+    }
+    if (cost !== null) {
+      if (cumulative) telemetry.costUsd = cost;
+      else telemetry.costUsd = (typeof telemetry.costUsd === "number" ? telemetry.costUsd : 0) + cost;
     }
     if (typeof event.tokenSource === "string" && event.tokenSource !== "") {
       telemetry.tokenSource = event.tokenSource;
@@ -1677,6 +1713,7 @@ export function createSessionPool(input = {}) {
   /** The accumulator as the board write's telemetry object (unknowns omitted). */
   function telemetryForBoard(telemetry) {
     if (telemetry === null || telemetry === undefined) return undefined;
+    const count = (value) => (Number.isInteger(value) ? value : undefined);
     return {
       usageSession: telemetry.usageSession ?? undefined,
       models: Array.isArray(telemetry.models) && telemetry.models.length > 0 ? [...telemetry.models] : undefined,
@@ -1691,8 +1728,9 @@ export function createSessionPool(input = {}) {
       activeMs: Number.isInteger(telemetry.activeMs) ? telemetry.activeMs : undefined,
       lastTurnMs: Number.isInteger(telemetry.lastTurnMs) ? telemetry.lastTurnMs : undefined,
       turns: Number.isInteger(telemetry.turns) ? telemetry.turns : undefined,
-      // TP-0417 · P2 — the cumulative token reading and its provenance. An
-      // unknown is omitted, so the board's merge keeps what it recorded.
+      // TP-0417 · P2 / TP-0418 · P3 — the token reading and its provenance. An
+      // unknown is omitted, never a fake 0, so the board's merge keeps what it
+      // recorded; a reported 0 is a value (plan §3.3).
       tokensInput: telemetryCount(telemetry.tokensInput) ?? undefined,
       tokensOutput: telemetryCount(telemetry.tokensOutput) ?? undefined,
       tokensCacheRead: telemetryCount(telemetry.tokensCacheRead) ?? undefined,
@@ -3290,12 +3328,18 @@ export function createSessionPool(input = {}) {
       const startedAt = now();
       let outcome = "failed";
       let error = null;
+      // A runtime's own turn duration (Codex's `Turn.durationMs`): an optional
+      // cross-check on the log line, never the duration source (TP-0418, plan §4.2.3).
+      let runtimeDurationMs = null;
       try {
         const result = await sendCardTurn(job);
         const turn = result?.outcome;
         if (turn?.ok === true) outcome = "ok";
         else if (turn?.interrupted === true) outcome = "interrupted";
         if (turn?.ok !== true && typeof turn?.error === "string") error = turn.error;
+        if (Number.isInteger(turn?.runtimeDurationMs) && turn.runtimeDurationMs >= 0) {
+          runtimeDurationMs = turn.runtimeDurationMs;
+        }
         return result;
       } finally {
         pulse.stop();
@@ -3321,6 +3365,7 @@ export function createSessionPool(input = {}) {
           card: job.cards[0]?.card ?? null,
           duration_ms: durationMs,
           outcome,
+          ...(runtimeDurationMs === null ? {} : { runtime_duration_ms: runtimeDurationMs }),
           ...(error === null ? {} : { error }),
         };
         log(`session: ${job.key} card turn finished in ${durationMs}ms (${outcome})`, {

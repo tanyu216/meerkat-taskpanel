@@ -1,11 +1,13 @@
 /**
  * B16 · the Sessions tab's telemetry strip — the values behind the drawer
- * (TP-0416 · P1, TP-0417 · P2).
+ * (TP-0416 · P1, TP-0417 · P2, TP-0418 · P3).
  *
  * The strip is a definition list of four rows (Model / Tokens / Time / Skills).
  * The structure and copy are TP-0415's; these cases pin the formatting and the
  * states the browser leg cannot reach cheaply: missing vs zero, the `+N` caps,
- * the partial-read marker, the model-set order and the token split.
+ * the partial-read marker, the model-set order, the token split and the two
+ * runtimes' token semantics (cumulative vs per message — never mixed into a
+ * total).
  */
 
 import assert from "node:assert/strict";
@@ -255,6 +257,83 @@ describe("web/session-telemetry — durations, state-dependent", () => {
   });
 });
 
+describe("web/session-telemetry — tokens (TP-0418)", () => {
+  const closed = {
+    tokens: { input: 187_776, output: 132_206, cache_read: 43_526_272, cache_write: 0 },
+    cost_usd: 1.23,
+    token_source: "runtime-report",
+  };
+
+  it("splits the four counters into the prototype's in / out / cached plus the cost estimate", () => {
+    const view = telemetryTokensView(closed);
+    assert.deepEqual(view.segments.map((segment) => segment.key), [
+      "tokensIn",
+      "tokensOut",
+      "tokensCached",
+      "costEstimate",
+    ]);
+    assert.deepEqual(view.segments.map((segment) => segment.value), [
+      "187.8k",
+      "132.2k",
+      "43.5M",
+      "$1.23",
+    ]);
+    assert.equal(
+      view.title,
+      "input 187776 · output 132206 · cache read 43526272 · cache write 0 · runtime-report",
+      "the exact values and the provenance live on the title",
+    );
+  });
+
+  it("renders an unreported counter as null (the drawer's —), never 0 — and keeps a real 0", () => {
+    const partial = telemetryTokensView({
+      tokens: { input: 26_400, output: null, cache_read: null, cache_write: null },
+      cost_usd: null,
+      token_source: "runtime-report",
+    });
+    assert.deepEqual(partial.segments.map((segment) => segment.value), ["26.4k", null, null, null]);
+    assert.match(partial.title, /output not reported/);
+    assert.match(partial.title, /cache read not reported/);
+    assert.match(partial.title, /cache write not reported/);
+
+    const zeros = telemetryTokensView({
+      tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+      cost_usd: 0,
+      token_source: "runtime-report",
+    });
+    assert.deepEqual(zeros.segments.map((segment) => segment.value), ["0", "0", "0", "$0.00"]);
+  });
+
+  it("returns null when the runtime reported no token value at all", () => {
+    assert.equal(
+      telemetryTokensView({
+        tokens: { input: null, output: null, cache_read: null, cache_write: null },
+        cost_usd: null,
+      }),
+      null,
+    );
+    assert.equal(telemetryTokensView({}), null);
+  });
+
+  it("formats each runtime's row on its own — no cross-runtime total", () => {
+    const codex = telemetryTokensView({
+      tokens: { input: 26_400, output: 18_900, cache_read: null, cache_write: null },
+      cost_usd: null,
+      token_source: "runtime-report",
+    });
+    const pi = telemetryTokensView({
+      tokens: { input: 6_928, output: 33, cache_read: 512, cache_write: 0 },
+      cost_usd: 0,
+      token_source: "runtime-report",
+    });
+    assert.equal("total" in codex, false, "the strip never computes a scalar total");
+    assert.equal("total" in pi, false);
+    assert.equal(codex.segments[0].value, "26.4k", "each row keeps its own counters");
+    assert.equal(pi.segments[0].value, "6.9k");
+    assert.notEqual(codex.title, pi.title, "the titles are the rows' own values, not an aggregate");
+  });
+});
+
 describe("web/session-telemetry — the whole strip", () => {
   const session = {
     status: "running",
@@ -275,8 +354,25 @@ describe("web/session-telemetry — the whole strip", () => {
     const view = sessionTelemetryView(session);
     assert.equal(view.model.primary, "deepseek-flash");
     assert.equal(view.tokens.segments[3].value, "$1.23");
+    // Even a row whose runtime reported no tokens keeps the four-row seat.
+    const noTokens = sessionTelemetryView({
+      ...session,
+      telemetry: { ...session.telemetry, tokens: null, cost_usd: null },
+    });
+    assert.equal(noTokens.tokens, null, "a runtime that reported no tokens still has the row seat");
     assert.equal(view.skills.chips[0].name, "linus");
     assert.equal(view.duration.segments[0].value, "21m");
+  });
+
+  it("keeps the strip alive when only tokens were reported", () => {
+    const view = sessionTelemetryView({
+      status: "closed",
+      telemetry: { tokens: { input: 5, output: 3, cache_read: null, cache_write: null }, cost_usd: null },
+    });
+    assert.equal(view.model, null);
+    assert.equal(view.tokens.segments[0].value, "5");
+    assert.equal(view.duration, null);
+    assert.equal(view.skills, null);
   });
 
   it("returns null — no strip — for a row without telemetry", () => {
