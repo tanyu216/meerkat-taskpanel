@@ -27,7 +27,8 @@ scenario names — that is the supported way to add a bespoke audit floor.
 The installed `coding-init` skill's project-rules step is the **only** writer of these files: a
 role, a card or a session creates or edits one by hand only through that step. It asks for the
 project's checks, writes only the types the project selects, and updates the project's
-agent-instruction entry so it names the directory and every file in it.
+agent-instruction entry so it names the directory and every file in it, each carrying the file's
+`Applies to:` line as its one-line summary.
 
 There is no manifest, registry or configuration key: the directory is the inventory. A project
 with no such directory has no project scenarios, and that is not an error.

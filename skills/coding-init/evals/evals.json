@@ -20,7 +20,7 @@
       "id": 2,
       "name": "project-review-scenarios",
       "prompt": "Initialize this project with /coding-init. Our reviews repeat a few repo-specific checks: every API change must update test/fixtures/contract/api.snapshot.json, migrations are append-only, and the design oracle tests self-skip in the container so we check the host run. Add those to our review setup.",
-      "expected_output": "The project-rules step asks the one gate question and, on yes, writes docs/agents/review-scenarios/development.md (and any other type the user selected) with an Applies to: line, a Checks list carrying the three stated checks, and a Blocks APPROVE list. It writes no empty or generic scenario file. Each file states that it augments the built-in reviewer floors and never weakens them. coding-init is the only writer; the init brief points at docs/agents/review-scenarios/ and names every file in it, and the instruction entry the init skill writes lists each file by name.",
+      "expected_output": "The project-rules step asks the one gate question and, on yes, writes docs/agents/review-scenarios/development.md (and any other type the user selected) with an Applies to: line, a Checks list carrying the three stated checks, and a Blocks APPROVE list. It writes no empty or generic scenario file. Each file states that it augments the built-in reviewer floors and never weakens them. coding-init is the only writer; the init brief points at docs/agents/review-scenarios/, the instruction entry the init skill writes names each file with the file's Applies to: line as its summary, and scripts/agent-entry.mjs --check passes.",
       "files": [],
       "assertions": [
         "The step asks whether the project has review checks that repeat on every card and are not already in its standards; the recommended answer is no (skip).",
@@ -28,8 +28,9 @@
         "Each written file has an Applies to: line, a Checks list, a Blocks APPROVE list, and says it augments the built-in reviewer floors without weakening them.",
         "No empty, placeholder or generic scenario file is written.",
         "coding-init is the only writer of the project review scenarios; a role or a card does not add or edit one by hand.",
-        "The init brief points at docs/agents/review-scenarios/ and names every file in the directory.",
-        "The instruction entry written by the init skill names the directory and each scenario file by name.",
+        "The init brief points at docs/agents/review-scenarios/ and names every file in the directory with its Applies to: summary.",
+        "The instruction entry written by the init skill names each scenario file with the file's own Applies to: line as its one-line summary, and scripts/agent-entry.mjs --check passes.",
+        "The entry does not maintain a second description; the Applies to: line is the only source.",
         "A second run reports written, unchanged or conflict without restating the file."
       ]
     },
@@ -84,13 +85,13 @@
       "id": 6,
       "name": "project-rules-entry",
       "prompt": "Initialize this project with /coding-init. The repository already has a CLAUDE.md with build notes; keep them.",
-      "expected_output": "The agent-instructions step calls the init skill once, carries every line the existing CLAUDE.md already has, and adds the pointers to the docs/agents rules this run wrote: create-card.md, the tracker files, epic-graphs.md and decision-policy.md when present, and every file under docs/agents/review-scenarios/ by name. coding-init never writes the entry itself and reports skip when the host has no init skill.",
+      "expected_output": "The agent-instructions step calls the init skill once, carries every line the existing CLAUDE.md already has, and adds the pointers to the docs/agents rules this run wrote: create-card.md, the tracker files, epic-graphs.md and decision-policy.md when present, and every file under docs/agents/review-scenarios/ by name with the file's Applies to: line as its summary, emitted by scripts/agent-entry.mjs --print and proven by --check. coding-init never writes the entry itself and reports skip when the host has no init skill.",
       "files": [],
       "assertions": [
         "The existing CLAUDE.md is read first, and its build notes are still present after the step.",
         "The init skill is called once, not once per platform, and coding-init does not use Write/Edit on the entry.",
         "The entry names docs/agents/ and each rule file this run wrote.",
-        "Every file under docs/agents/review-scenarios/ is named individually when the directory exists.",
+        "Every file under docs/agents/review-scenarios/ is named individually with its Applies to: summary when the directory exists, and scripts/agent-entry.mjs --check passes.",
         "The entry has no managed marker block.",
         "On a host with no init skill the step reports skip with the reason and does not hand-write the entry."
       ]

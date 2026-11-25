@@ -1614,6 +1614,11 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       /names the directory and every file in it/i,
       "the instruction entry names every scenario file",
     );
+    assert.match(
+      index,
+      /Applies to:` line as its one-line summary/i,
+      "each entry line carries the file's Applies to line as its summary",
+    );
 
     // The plan-quality refinement is defined once; the scenarios that carry a plan apply it.
     assert.match(protocol, /Plan-quality refinement/);

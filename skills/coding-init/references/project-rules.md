@@ -9,7 +9,8 @@ before writing, and never replace a user's rule wholesale.
 
 Work in this order: **create-card and trackers → epic graph (on request) → review scenarios (on
 request)**. The instruction entry that points at them is written by the next step, after these
-files exist.
+files exist; for scenarios it takes each bullet from that file's `Applies to:` line
+(`scripts/agent-entry.mjs --print`) and verifies the result (`--check`).
 
 ## The documents
 
@@ -72,7 +73,8 @@ each selected type:
   the scenario type (`development.md`), or `<project>.md` for checks that apply to every card
   (`Applies to: every card reviewed in this repository`).
 - Take the `Applies to:` line from that built-in scenario's applicability; do not invent a
-  new taxonomy.
+  new taxonomy. Keep it one line: the reviewer selects on it, and the agent entry carries it
+  verbatim as the file's summary — do not maintain a second description.
 - Record a `## Checks` list, each item naming the evidence that proves it, and a
   `## Blocks APPROVE` list for the failures that are blocking rather than observations.
 - State that the file augments the reviewer's built-in floors and never weakens them.

@@ -61,5 +61,7 @@ deleted rather than stubbed.
 > notes; keep them.
 
 The agent-instructions step calls `init` once, carries every existing line, and adds the pointers
-to the `docs/agents/` rules written this run, naming each `review-scenarios/` file. `coding-init`
-never writes the entry itself; no `init` skill is `skip`, never a hand-written entry.
+to the `docs/agents/` rules written this run. For `review-scenarios/` it hands init the bullets
+from `scripts/agent-entry.mjs --print` — one line per file, the file's `Applies to:` line as its
+summary — and proves the result with `scripts/agent-entry.mjs --check`. `coding-init` never
+writes the entry itself; no `init` skill is `skip`, never a hand-written entry.
