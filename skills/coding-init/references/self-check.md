@@ -43,8 +43,10 @@ without evidence is not met.
   project map and does not copy the refs; `base_ref`/`merge_ref` were written only through
   `taskctl project map set`, and the refs the entry states equal the declared map values; the
   entry states that `CHANGELOG.md` is written only on the release branch, never on the
-  integration branch; when `docs/agents/worktree-scope.json` exists, `enforce` is a boolean and
-  every `free` path is a repo-relative directory the page names; the guard reports
+  integration branch; an earlier run's `docs/agents/worktrees.md` was moved to the new name, or
+  its coexistence with it was reported as a conflict; when `docs/agents/worktree-scope.json`
+  exists, `enforce` is a boolean and every `free` path is a repo-relative directory the page
+  names; the guard reports
   `written`/`unchanged`/`skipped`/`conflict` per kind after a `--dry-run`; Codex `/hooks` trust
   is named as still open.
 - **C15. Local layers.** `.githooks/` carries pre-commit (staged files only, never a rewrite),

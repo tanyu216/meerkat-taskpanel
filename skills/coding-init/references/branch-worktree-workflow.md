@@ -13,6 +13,22 @@ arms as the page lands, so finish anything remaining from `.worktrees/<slug>`. A
 written **before the rules page**: a page that lands first can arm the guard before the scope
 exists, and then the scope write itself is denied.
 
+## An earlier run's page name
+
+An earlier run wrote the page as `docs/agents/worktrees.md`. Before writing the page, check:
+
+- **Only the former name:** move it to `docs/agents/branch-worktree-workflow.md` with `git mv`
+  (the rename keeps its history), then rewrite every reference to the former path in the
+  project's text — the instruction entry, `CONTRIBUTING.md`, the READMEs and `docs/`. Report
+  each file changed.
+- **Both names:** report a **conflict** and change neither page; ask which one the project
+  keeps. Never merge the two or pick one silently.
+- **Only the new name:** nothing to migrate.
+
+The guard still reads both names, so an unrenamed project keeps its protection and the move is
+never urgent. When a guard is already active, the move and the pointer edits are primary-checkout
+writes: do them from `.worktrees/<slug>` and land them with the rest of step 9.
+
 ## The branches
 
 The entry states these for orientation; the project map holds the values and `CONTRIBUTING.md`
