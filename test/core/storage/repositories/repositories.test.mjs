@@ -1283,10 +1283,15 @@ describe("repositories/sessions — telemetry merge and reset (0013)", () => {
         startedAt: TS,
         activeMs: 60_000,
         turns: 1,
+        tokensInput: 100,
+        tokensOutput: 20,
+        costUsd: 0.5,
+        tokenSource: "runtime-report",
       });
       assert.deepEqual(first.models, ["deepseek-flash"]);
       assert.equal(first.model, "deepseek-flash");
       assert.equal(first.activeMs, 60_000);
+      assert.equal(first.tokensInput, 100);
 
       // Same conversation: the second write carries only what changed.
       const second = register(repos, task, { activeMs: 120_000, turns: 2 }, { ts: TS2 });
@@ -1296,6 +1301,10 @@ describe("repositories/sessions — telemetry merge and reset (0013)", () => {
       assert.equal(second.startedAt, TS, "an omitted started_at keeps the recorded one");
       assert.deepEqual(second.models, ["deepseek-flash"], "an omitted model set keeps the recorded one");
       assert.equal(second.roleSkill, "linus", "the lane's role skill survives");
+      assert.equal(second.tokensInput, 100, "an omitted counter keeps the cumulative reading");
+      assert.equal(second.tokensOutput, 20);
+      assert.equal(second.costUsd, 0.5);
+      assert.equal(second.tokenSource, "runtime-report");
     });
   });
 
@@ -1312,6 +1321,12 @@ describe("repositories/sessions — telemetry merge and reset (0013)", () => {
         lastTurnMs: 240_000,
         turns: 4,
         tokensInput: 12,
+        tokensOutput: 7,
+        tokensCacheRead: 900,
+        tokensCacheWrite: 3,
+        costUsd: 0.42,
+        tokenSource: "runtime-report",
+        runtimeVersion: "2.1.292",
       });
       const reset = register(repos, task, { usageSession: "native-2", startedAt: TS2 }, { ts: TS2 });
       assert.equal(reset.usageSession, "native-2");
@@ -1321,7 +1336,15 @@ describe("repositories/sessions — telemetry merge and reset (0013)", () => {
       assert.equal(reset.activeMs, null, "the old active total is not carried over");
       assert.equal(reset.lastTurnMs, null);
       assert.equal(reset.turns, null);
+      // TP-0417 — the whole token snapshot (all four counters, the estimate and
+      // its provenance) belongs to the old conversation.
       assert.equal(reset.tokensInput, null);
+      assert.equal(reset.tokensOutput, null);
+      assert.equal(reset.tokensCacheRead, null);
+      assert.equal(reset.tokensCacheWrite, null);
+      assert.equal(reset.costUsd, null);
+      assert.equal(reset.tokenSource, null);
+      assert.equal(reset.runtimeVersion, null);
       assert.equal(reset.roleSkill, "linus", "role_skill is lane-scoped and survives");
       assert.equal(reset.roleSkillSource, "opener");
     });

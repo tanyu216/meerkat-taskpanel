@@ -482,9 +482,9 @@ const sessionTrail = computed(() => {
       // A row for a known runtime with no recorded id still says why there is
       // no command; an unknown owner kind (a human row, `system`) says nothing.
       resumeMissing: canResume(row.owner_kind) && resume === "",
-      // TP-0416 — the strip's three rows (Model / Time / Skills), or `null`
-      // when the row carries no telemetry at all; the drawer then draws no
-      // skeleton.
+      // TP-0416/TP-0417 — the strip's four rows (Model / Tokens / Time /
+      // Skills), or `null` when the row carries no telemetry at all; the
+      // drawer then draws no skeleton.
       telemetry: sessionTelemetryView(row),
     };
   });
@@ -2799,11 +2799,13 @@ async function submitComment() {
                 <span class="text-xs text-(--brand-text-3)" data-i18n="session.id">{{ $t("session.id") }}</span>
                 <span class="td-copy" data-agent-session-id @click="copyText(row.sessionId)">{{ row.sessionId }}</span>
               </div>
-              <!-- TP-0416 · B16 — the telemetry strip. A three-row definition
-                   list after the session id; a row with no telemetry has no
-                   strip at all (no empty skeleton). A missing reading is `—`
-                   with the reason on `title`, never a `0`; the model is the
-                   runtime's LLM (a set, primary + `+N`), never the harness. -->
+              <!-- TP-0416 · B16 — the telemetry strip. A four-row definition
+                   list (Model / Tokens / Time / Skills) after the session id;
+                   a row with no telemetry has no strip at all (no empty
+                   skeleton). A missing reading is `—` with the reason on
+                   `title`, never a `0`; the model is the runtime's LLM (a set,
+                   primary + `+N`), never the harness. Tokens arrive with
+                   TP-0417 · P2. -->
               <dl v-if="row.telemetry" class="td-st" data-session-telemetry>
                 <div class="td-st-row">
                   <dt class="td-st-label" data-i18n="drawer.session.model">{{ $t("drawer.session.model") }}</dt>
@@ -2811,6 +2813,26 @@ async function submitComment() {
                     <template v-if="row.telemetry.model">
                       <span class="td-st-chip td-st-mono">{{ row.telemetry.model.primary }}</span>
                       <span v-if="row.telemetry.model.more > 0" class="td-st-more">{{ $t("drawer.session.modelsMore", row.telemetry.model.more) }}</span>
+                    </template>
+                    <span v-else class="td-st-missing" data-session-missing :title="$t('drawer.session.notReported')">—</span>
+                  </dd>
+                </div>
+                <!-- TP-0417 · P2 — the Tokens row. The four counters are
+                     never collapsed into a total: the row shows input · output
+                     · cache read · the cost estimate, and the exact four
+                     counters (cache write included) plus `token_source` ride
+                     the `title`. An unknown renders `—`, a real `0` renders
+                     `0`. -->
+                <div class="td-st-row">
+                  <dt class="td-st-label" data-i18n="drawer.session.tokens">{{ $t("drawer.session.tokens") }}</dt>
+                  <dd class="td-st-value td-st-mono" data-session-tokens :title="row.telemetry.tokens?.title ?? undefined">
+                    <template v-if="row.telemetry.tokens">
+                      <template v-for="(segment, index) in row.telemetry.tokens.segments" :key="segment.key">
+                        <span v-if="index > 0" class="td-st-sep">·</span>
+                        <span v-if="segment.value === null" class="td-st-missing" data-session-missing :title="$t('drawer.session.notReported')">—</span>
+                        <span v-else>{{ segment.value }}</span>
+                        <span class="td-st-source" :data-i18n="`drawer.session.${segment.key}`">{{ $t(`drawer.session.${segment.key}`) }}</span>
+                      </template>
                     </template>
                     <span v-else class="td-st-missing" data-session-missing :title="$t('drawer.session.notReported')">—</span>
                   </dd>

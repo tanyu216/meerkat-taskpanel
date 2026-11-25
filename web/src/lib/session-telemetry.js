@@ -10,6 +10,8 @@
  *   * durations — `<1m`, `4m`, `2h 14m`, `3d 4h`, at most two units;
  *   * the model **set** — primary first, `+N` for the rest, the full list on
  *     `title` (never the harness: `owner_kind` is not the model);
+ *   * the token counters split (input · output · cache read) plus the cost
+ *     estimate, never one scalar total; the exact four counters ride `title`;
  *   * skill chips — the role skill leads, then the evidence trail, five chips
  *     and `+N`; a failed call is not a load, a partial read still is;
  *   * the three duration readings, state-dependent.
@@ -239,6 +241,49 @@ function finishSkillView(entries) {
 }
 
 /**
+ * The Tokens row (TP-0417 · P2, plan §8.1, §8.3).
+ *
+ * The four counters are **never** collapsed into a scalar total — cache reads
+ * dominate a real session (43.5M beside 187k input) and a single number would
+ * mislead. The row shows input · output · cache read (`cached`) · the cost
+ * estimate; the exact four counters (cache write included) and the token
+ * source ride the `title`. A counter the runtime never reported is `null` here
+ * and renders `—`; a real `0` renders `0`.
+ *
+ * Returns `null` when every value is unknown, so the row falls back to the
+ * single `—` every other row uses rather than four empty seats.
+ *
+ * @param {object} telemetry the wire telemetry object
+ * @returns {{segments: Array<{key: string, value: string|null}>, title: string}|null}
+ */
+export function telemetryTokensView(telemetry) {
+  const tokens = telemetry?.tokens ?? {};
+  const input = formatCompactNumber(tokens.input);
+  const output = formatCompactNumber(tokens.output);
+  const cached = formatCompactNumber(tokens.cache_read);
+  const cost = formatCost(telemetry?.cost_usd);
+  const segments = [
+    { key: "tokensIn", value: input },
+    { key: "tokensOut", value: output },
+    { key: "tokensCached", value: cached },
+    { key: "costEstimate", value: cost },
+  ];
+  if (segments.every((segment) => segment.value === null)) return null;
+  const exact = (label, value) =>
+    `${label} ${typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : "not reported"}`;
+  const title = [
+    exact("input", tokens.input),
+    exact("output", tokens.output),
+    exact("cache read", tokens.cache_read),
+    exact("cache write", tokens.cache_write),
+    typeof telemetry?.token_source === "string" && telemetry.token_source !== ""
+      ? telemetry.token_source
+      : "not reported",
+  ].join(" · ");
+  return { segments, title };
+}
+
+/**
  * The duration row's segments, state-dependent (plan §8.1):
  *
  *   * running            — `active` · `since`;
@@ -279,18 +324,19 @@ export function telemetryDurationView(telemetry, row = {}) {
  *
  * @param {object} session a wire session row
  * @param {{now?: number}} [options]
- * @returns {{model: object|null, skills: object|null, duration: object|null}|null}
+ * @returns {{model: object|null, tokens: object|null, skills: object|null, duration: object|null}|null}
  */
 export function sessionTelemetryView(session, options = {}) {
   const telemetry = session?.telemetry;
   if (telemetry === null || typeof telemetry !== "object") return null;
   const model = telemetryModelView(telemetry);
+  const tokens = telemetryTokensView(telemetry);
   const skills = telemetrySkillView(telemetry);
   const duration = telemetryDurationView(telemetry, {
     status: session.status,
     ts: session.ts,
     now: options.now,
   });
-  if (model === null && skills === null && duration === null) return null;
-  return { model, skills, duration };
+  if (model === null && tokens === null && skills === null && duration === null) return null;
+  return { model, tokens, skills, duration };
 }
