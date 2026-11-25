@@ -206,8 +206,142 @@ describe("commands/tasks — create and update", () => {
 
       const activity = db.prepare("SELECT changes_json FROM task_activities WHERE event='task_created'").get();
       assert.deepEqual(JSON.parse(activity.changes_json).dictionaries, [
-        { dictionary: "assignee", id: entry.id, displayName: "Linus", action: "created" },
+        { dictionary: "assignee", id: entry.id, displayName: "Linus", action: "created", kind: "agent" },
       ]);
+    });
+  });
+
+  // TP-0441 — the dictionary audit carries the kind the reference was written
+  // under, so a reassignment's old snapshot stays readable in the older event
+  // (the activities table is append-only).
+  it("records the assigned kind in the dictionary audit, and keeps the old one on reassignment", async () => {
+    await board(({ db, commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Ship M1",
+        assignee: "Linus",
+        assigneeKind: "claude",
+        actor: AGENT,
+      });
+      assert.equal(task.assigneeKind, "claude");
+
+      const created = JSON.parse(
+        db.prepare("SELECT changes_json FROM task_activities WHERE event='task_created'").get().changes_json,
+      );
+      assert.equal(created.dictionaries[0].kind, "claude", "the created reference records the platform");
+
+      const updated = commands.updateTask({
+        id: task.id,
+        assignee: "Turing",
+        assigneeKind: "codex",
+        actor: AGENT,
+      });
+      assert.equal(updated.assigneeKind, "codex");
+      const reassigned = JSON.parse(
+        db
+          .prepare("SELECT changes_json FROM task_activities WHERE event='task_updated' ORDER BY id DESC")
+          .get().changes_json,
+      );
+      assert.equal(reassigned.dictionaries[0].kind, "codex", "the reassignment records its own kind");
+
+      // Both events survive: the append-only trail still says `claude` was the
+      // assignment's kind before the change.
+      const kinds = db
+        .prepare("SELECT changes_json FROM task_activities ORDER BY id")
+        .all()
+        .flatMap((row) => JSON.parse(row.changes_json).dictionaries ?? [])
+        .map((entry) => entry.kind);
+      assert.deepEqual(kinds, ["claude", "codex"]);
+    });
+  });
+
+  // TP-0441 review round 1 — an assignment made by *id* is a reference like any
+  // other: the stated kind travels with it instead of being dropped because no
+  // dictionary name was resolved, and with none stated the snapshot becomes the
+  // honest unknown rather than the previous holder's platform.
+  it("writes the kind on an id-path assignment, and overwrites the old snapshot", async () => {
+    await board(({ commands }) => {
+      const first = commands.createTask({
+        projectId: "proj",
+        title: "First",
+        assignee: "Linus",
+        assigneeKind: "claude",
+        actor: AGENT,
+      });
+      const turing = commands.createTask({
+        projectId: "proj",
+        title: "Second",
+        assignee: "Turing",
+        assigneeKind: "codex",
+        actor: AGENT,
+      });
+
+      const explicit = commands.updateTask({
+        id: first.id,
+        patch: { assigneeId: turing.assigneeId },
+        assigneeKind: "pi",
+        actor: AGENT,
+      });
+      assert.equal(explicit.assigneeId, turing.assigneeId);
+      assert.equal(explicit.assigneeKind, "pi", "a stated kind lands beside an id, not only beside a name");
+
+      const unknown = commands.updateTask({
+        id: first.id,
+        patch: { assigneeId: first.assigneeId },
+        actor: AGENT,
+      });
+      assert.equal(
+        unknown.assigneeKind,
+        "agent",
+        "an id-only reassignment records the honest unknown, not the replaced snapshot",
+      );
+
+      const created = commands.createTask({
+        projectId: "proj",
+        title: "By id",
+        assigneeId: turing.assigneeId,
+        allowDup: true,
+        actor: AGENT,
+      });
+      assert.equal(created.assigneeKind, "agent", "a create by id with no kind records the honest unknown");
+      const createdExplicit = commands.createTask({
+        projectId: "proj",
+        title: "By id, stated",
+        assigneeId: turing.assigneeId,
+        assigneeKind: "codex",
+        allowDup: true,
+        actor: AGENT,
+      });
+      assert.equal(createdExplicit.assigneeKind, "codex");
+
+      const reported = commands.updateTask({
+        id: first.id,
+        patch: { reporterId: turing.assigneeId },
+        actor: AGENT,
+      });
+      assert.equal(reported.reporterKind, "human", "an id-only reporter keeps the human default");
+      const reportedExplicit = commands.updateTask({
+        id: first.id,
+        patch: { reporterId: turing.assigneeId },
+        reporterKind: "codex",
+        actor: AGENT,
+      });
+      assert.equal(reportedExplicit.reporterKind, "codex");
+
+      const kindOnly = commands.updateTask({ id: first.id, reporterKind: "pi", actor: AGENT });
+      assert.equal(kindOnly.reporterKind, "pi", "a kind-only patch describes the reference already on the card");
+
+      assert.throws(
+        () =>
+          commands.updateTask({
+            id: first.id,
+            patch: { assigneeId: turing.assigneeId },
+            assigneeKind: "",
+            actor: AGENT,
+          }),
+        (error) => error.code === "VALIDATION_FAILED",
+        "a blank snapshot kind is refused on the id path too",
+      );
     });
   });
 

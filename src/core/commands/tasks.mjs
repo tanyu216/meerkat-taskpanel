@@ -779,7 +779,7 @@ function applyAcceptanceOverride(ctx, input) {
 
 /**
  * @param {object} ctx
- * @param {{id: string, ifVersion?: number, patch?: object, actor: object, assignee?: string, reporter?: string, forceCreate?: boolean, acceptanceMode?: string, reason?: string}} input
+ * @param {{id: string, ifVersion?: number, patch?: object, actor: object, assignee?: string, assigneeKind?: string, reporter?: string, reporterKind?: string, forceCreate?: boolean, acceptanceMode?: string, reason?: string}} input
  */
 export function updateTask(ctx, input) {
   const actor = actorOf(input.actor);
@@ -788,7 +788,28 @@ export function updateTask(ctx, input) {
     input.acceptanceMode !== undefined
       ? assertCardAcceptance(input.acceptanceMode, "acceptance_mode")
       : undefined;
-  const base = input.patch ?? {};
+  const base = { ...(input.patch ?? {}) };
+  // ADR 0041 — the kind travels beside its reference. An assignment made by
+  // *id* (the structural spelling, which bypasses the dictionary) is still an
+  // assignment: it overwrites the card's snapshot with the kind the caller
+  // stated, or with the lane's honest unknown when none was stated, instead of
+  // leaving the previous holder's platform behind. A kind stated on its own
+  // describes the reference already on the card; `normalizeTaskUpdate` accepts
+  // that kind-only patch. A name wins over an id, as it does at the wire.
+  if (input.assignee === undefined) {
+    if (base.assigneeId !== undefined) {
+      base.assigneeKind = input.assigneeKind ?? (base.assigneeId === null ? null : "agent");
+    } else if (input.assigneeKind !== undefined) {
+      base.assigneeKind = input.assigneeKind;
+    }
+  }
+  if (input.reporter === undefined) {
+    if (base.reporterId !== undefined) {
+      base.reporterKind = input.reporterKind ?? (base.reporterId === null ? null : "human");
+    } else if (input.reporterKind !== undefined) {
+      base.reporterKind = input.reporterKind;
+    }
+  }
   // An assignee change is a patch in its own right, so the payload may be empty
   // as long as *something* ends up changing (checked once the dictionary has
   // been consulted).
@@ -819,12 +840,25 @@ export function updateTask(ctx, input) {
 
       const dictionaryAudit = [];
       if (input.assignee !== undefined) {
-        const resolved = resolveAssignment({ repos: ctx.repos, now }, { kind: "assignee", name: input.assignee, forceCreate: input.forceCreate });
+        // ADR 0041 — a reassignment writes its own snapshot; the CLI derives a
+        // platform when the catalog knows one, a direct caller may state it, and
+        // `agent` is the honest answer when nobody did.
+        const resolved = resolveAssignment({ repos: ctx.repos, now }, {
+          kind: "assignee",
+          name: input.assignee,
+          actorKind: input.assigneeKind ?? "agent",
+          forceCreate: input.forceCreate,
+        });
         Object.assign(patch, resolved.patch);
         dictionaryAudit.push(...resolved.audit);
       }
       if (input.reporter !== undefined) {
-        const resolved = resolveAssignment({ repos: ctx.repos, now }, { kind: "reporter", name: input.reporter, actorKind: "human", forceCreate: input.forceCreate });
+        const resolved = resolveAssignment({ repos: ctx.repos, now }, {
+          kind: "reporter",
+          name: input.reporter,
+          actorKind: input.reporterKind ?? "human",
+          forceCreate: input.forceCreate,
+        });
         Object.assign(patch, resolved.patch);
         dictionaryAudit.push(...resolved.audit);
       }

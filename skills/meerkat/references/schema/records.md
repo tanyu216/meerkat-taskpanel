@@ -36,7 +36,7 @@ plain card does not grow a line.
 | `labels` | Free-form tags, shown in order. | Inline array. |
 | `project` | The board project. | Its id. |
 | `assignee` | Who is on the hook. | A dictionary name; empty ⇒ unassigned. |
-| `assignee_kind` | The kind a **new** name becomes. | `agent` · `human`; written only when it differs from the default (`agent`). |
+| `assignee_kind` | The **assignment snapshot**: the most specific kind known when this reference was written. | A platform (`claude`, `codex`, `pi`), `human`, or `agent` when no platform was recorded; written only when it differs from the default (`agent`). A reassignment overwrites it, and the kind it replaced stays in the `task_updated` audit. |
 | `created_by` | Who created the card. | A name. |
 | `created_by_kind` | What that provenance key is. | `human` · a platform (`claude`, `codex`, …) · `system`; written only when not the default. |
 | `created_at` | When the card was created. | ISO 8601, normalised to ms-Z. |

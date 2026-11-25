@@ -185,6 +185,10 @@ export function resolveAssignment(scope, input) {
         id: resolved.entry.id,
         displayName: resolved.entry.displayName,
         action: resolved.action,
+        // ADR 0041 — the kind the reference was written under. The audit row is
+        // the only place the previous snapshot stays readable after a
+        // reassignment overwrote the column (`changes_json` is a bag).
+        kind: resolved.actorKind,
       },
     ],
   };
