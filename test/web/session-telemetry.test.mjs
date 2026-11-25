@@ -1,12 +1,13 @@
 /**
  * B16 · the Sessions tab's telemetry strip — the values behind the drawer
- * (TP-0416 · P1, TP-0418 · P3).
+ * (TP-0416 · P1, TP-0417 · P2, TP-0418 · P3).
  *
  * The strip is a definition list of four rows (Model / Tokens / Time / Skills).
  * The structure and copy are TP-0415's; these cases pin the formatting and the
  * states the browser leg cannot reach cheaply: missing vs zero, the `+N` caps,
- * the partial-read marker, the model-set order and the two runtimes' token
- * semantics (cumulative vs per message — never mixed into a total).
+ * the partial-read marker, the model-set order, the token split and the two
+ * runtimes' token semantics (cumulative vs per message — never mixed into a
+ * total).
  */
 
 import assert from "node:assert/strict";
@@ -166,6 +167,64 @@ describe("web/session-telemetry — skills", () => {
   });
 });
 
+describe("web/session-telemetry — the token counters (TP-0417 · P2)", () => {
+  const reported = {
+    tokens: { input: 187_776, output: 132_206, cache_read: 43_526_272, cache_write: 0 },
+    cost_usd: 1.23,
+    token_source: "runtime-report",
+  };
+
+  it("splits the counters and labels the cost as an estimate", () => {
+    const view = telemetryTokensView(reported);
+    assert.deepEqual(view.segments, [
+      { key: "tokensIn", value: "187.8k" },
+      { key: "tokensOut", value: "132.2k" },
+      { key: "tokensCached", value: "43.5M" },
+      { key: "costEstimate", value: "$1.23" },
+    ]);
+  });
+
+  it("carries the four exact counters (cache write included) and the source on the title", () => {
+    assert.equal(
+      telemetryTokensView(reported).title,
+      "input 187776 · output 132206 · cache read 43526272 · cache write 0 · runtime-report",
+    );
+  });
+
+  it("renders a real zero as 0 and an unreported counter as null", () => {
+    const view = telemetryTokensView({
+      tokens: { input: 29_765, output: 26, cache_read: 0, cache_write: null },
+      cost_usd: 0.149475,
+    });
+    assert.deepEqual(view.segments, [
+      { key: "tokensIn", value: "29.8k" },
+      { key: "tokensOut", value: "26" },
+      { key: "tokensCached", value: "0" },
+      { key: "costEstimate", value: "$0.15" },
+    ]);
+    assert.match(view.title, /cache read 0 · cache write not reported/);
+  });
+
+  it("keeps each unknown counter null so the drawer renders an em dash", () => {
+    const view = telemetryTokensView({
+      tokens: { input: 26_400, output: null, cache_read: null, cache_write: null },
+      cost_usd: null,
+      token_source: "runtime-report",
+    });
+    assert.equal(view.segments[0].value, "26.4k");
+    assert.equal(view.segments[1].value, null);
+    assert.equal(view.segments[2].value, null);
+    assert.equal(view.segments[3].value, null);
+    assert.equal(view.title, "input 26400 · output not reported · cache read not reported · cache write not reported · runtime-report");
+  });
+
+  it("reports nothing when no counter and no cost was ever observed", () => {
+    assert.equal(telemetryTokensView({ tokens: { input: null, output: null, cache_read: null, cache_write: null } }), null);
+    assert.equal(telemetryTokensView({ tokens: {} , cost_usd: null }), null);
+    assert.equal(telemetryTokensView(null), null);
+  });
+});
+
 describe("web/session-telemetry — durations, state-dependent", () => {
   const telemetry = {
     duration: { started_at: "2026-11-24T18:49:49.294Z", active_ms: 1_260_000, last_turn_ms: 240_000, turns: 7 },
@@ -284,6 +343,9 @@ describe("web/session-telemetry — the whole strip", () => {
       role_skill: "linus",
       role_skill_source: "host-inject",
       skills: [],
+      tokens: { input: 187_776, output: 132_206, cache_read: 43_526_272, cache_write: 0 },
+      cost_usd: 1.23,
+      token_source: "runtime-report",
       duration: { started_at: "2026-11-24T18:49:49.294Z", active_ms: 1_260_000 },
     },
   };
@@ -291,7 +353,13 @@ describe("web/session-telemetry — the whole strip", () => {
   it("returns the four rows for a row with telemetry", () => {
     const view = sessionTelemetryView(session);
     assert.equal(view.model.primary, "deepseek-flash");
-    assert.equal(view.tokens, null, "a runtime that reported no tokens still has the row seat");
+    assert.equal(view.tokens.segments[3].value, "$1.23");
+    // Even a row whose runtime reported no tokens keeps the four-row seat.
+    const noTokens = sessionTelemetryView({
+      ...session,
+      telemetry: { ...session.telemetry, tokens: null, cost_usd: null },
+    });
+    assert.equal(noTokens.tokens, null, "a runtime that reported no tokens still has the row seat");
     assert.equal(view.skills.chips[0].name, "linus");
     assert.equal(view.duration.segments[0].value, "21m");
   });

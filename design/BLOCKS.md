@@ -1289,11 +1289,12 @@ counts as a read, and its `title` says so. The strip is read-only.
 Hooks declared by this round. TP-0416 · P1 moved the six the shipped strip
 rendered then into B16's `required`: `[data-session-telemetry]`,
 `[data-session-model]`, `[data-session-duration]`, `[data-session-skills]`,
-`[data-session-skill]`, `[data-skill-sources]`. TP-0418 · P3 rendered the Tokens
-row, so `[data-session-tokens]` joined them: the built bundle now carries all
-four rows and every declared seat is required. (Until P3 the hook stayed
-declared-only, because a required hook the built bundle does not carry would
-red the gate for a row that deliberately did not exist yet.)
+`[data-session-skill]`, `[data-skill-sources]`. TP-0417 · P2 and TP-0418 · P3
+together render the Tokens row, so `[data-session-tokens]` joined them: the
+built bundle now carries all four rows and every declared seat is required.
+(Until P2/P3 the hook stayed declared-only, because a required hook the built
+bundle does not carry would red the gate for a row that deliberately did not
+exist yet.)
 
 ## B17 · Error state
 

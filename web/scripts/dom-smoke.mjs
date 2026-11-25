@@ -2584,6 +2584,10 @@ export async function run() {
             text: el.textContent.trim(),
             title: el.getAttribute("title") ?? "",
           })),
+          durationMissing: [...row.querySelectorAll("[data-session-duration] [data-session-missing]")].map((el) => ({
+            text: el.textContent.trim(),
+            title: el.getAttribute("title") ?? "",
+          })),
         };
       });
     });
@@ -2595,6 +2599,21 @@ export async function run() {
     drawerTabsCheck(
       JSON.stringify(runningRow?.labels) === JSON.stringify(["Model", "Tokens", "Time", "Skills"]),
       `strip labels read ${JSON.stringify(runningRow?.labels)}, expected Model/Tokens/Time/Skills`,
+    );
+    /* TP-0417 · P2 / TP-0418 · P3 — the Tokens row: the counters split (never
+       one scalar total) with the cost estimate labelled `est.`; the exact four
+       counters and the token source ride the row's title. */
+    drawerTabsCheck(
+      ["187.8k", "132.2k", "43.5M", "$1.23"].every((part) => (closedRow?.tokens ?? "").includes(part)),
+      `the closed row's tokens read ${JSON.stringify(closedRow?.tokens)}, expected 187.8k in · 132.2k out · 43.5M cached · $1.23 est.`,
+    );
+    drawerTabsCheck(
+      (closedRow?.tokens ?? "").includes("est."),
+      `the closed row's cost carries no est. label: ${JSON.stringify(closedRow?.tokens)}`,
+    );
+    drawerTabsCheck(
+      /input 187776 · output 132206 · cache read 43526272 · cache write 0 · runtime-report/.test(closedRow?.tokensTitle ?? ""),
+      `the closed row's tokens title reads ${JSON.stringify(closedRow?.tokensTitle)}, expected the four exact counters and the source`,
     );
     drawerTabsCheck(
       runningRow?.model === "gpt-5.1-codex" && !runningRow.model.includes("+"),
@@ -2659,8 +2678,11 @@ export async function run() {
     drawerTabsCheck(
       runningRow?.missing.length === 4 &&
         runningRow.missing.every((entry) => entry.text === "—" && entry.title.trim().length > 0) &&
+        runningRow.durationMissing.length === 1 &&
+        runningRow.durationMissing[0].text === "—" &&
+        runningRow.durationMissing[0].title.trim().length > 0 &&
         !/(^|\s)0(\s|$)/.test(runningRow.duration ?? ""),
-      `the running row's missing readings are ${JSON.stringify(runningRow?.missing)} in ${JSON.stringify(runningRow?.duration)}, expected an em dash with a title for the unreported start and token counters`,
+      `the running row's missing readings are ${JSON.stringify(runningRow?.missing)} in ${JSON.stringify(runningRow?.duration)}, expected an em dash with a title for the unreported start and three token counters`,
     );
 
     /* The session id copies itself — or, with no clipboard permission in the

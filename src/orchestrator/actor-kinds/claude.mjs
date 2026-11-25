@@ -134,6 +134,82 @@ function resultError(event) {
   return named === "success" ? "is_error with subtype success" : "error";
 }
 
+/** A non-negative finite counter, rounded; anything else is `0` here. */
+function counter(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
+}
+
+/**
+ * The cumulative usage a `result` carries — the one reading this adapter
+ * publishes (TP-0417 · P2, plan §4.1, §6.1).
+ *
+ * `modelUsage` and `total_cost_usd` are **running totals for the whole
+ * conversation**, including subagents and compaction; `result.usage` is only
+ * that turn's main loop, and summing `assistant.message.usage` overcounts
+ * (measured 2.65× on input). So the pool reads this latest cumulative snapshot
+ * and replaces its counters — it never adds readings up.
+ *
+ * A failed result is not a reading: the CLI reports an API failure as
+ * `is_error: true` even under `subtype: "success"` (TP-0291), and an error or
+ * crash result may carry zeroed counters that must never erase a good snapshot.
+ * A success result **is** published even when every counter is zero; refusing a
+ * zeroed snapshot needs the previous value, so that decision belongs to the pool
+ * (`applyUsageEvent`), not to the adapter.
+ *
+ * @param {object} event a `result` line of the stream-json output
+ * @returns {{models: string[], tokens: {input: number, output: number, cacheRead: number, cacheWrite: number}, costUsd: number|null}|null}
+ */
+export function usageFromResult(event) {
+  if (event === null || typeof event !== "object" || event.type !== "result") return null;
+  if (event.is_error === true) return null;
+  const subtype = String(event.subtype ?? "");
+  if (subtype !== "" && subtype !== "success") return null;
+  const modelUsage = event.modelUsage;
+  if (modelUsage === null || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return null;
+  const entries = Object.entries(modelUsage).filter(
+    ([name, usage]) => name !== "" && usage !== null && typeof usage === "object" && !Array.isArray(usage),
+  );
+  if (entries.length === 0) return null;
+
+  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  let costSum = 0;
+  let costSeen = false;
+  for (const [, usage] of entries) {
+    tokens.input += counter(usage.inputTokens);
+    tokens.output += counter(usage.outputTokens);
+    tokens.cacheRead += counter(usage.cacheReadInputTokens);
+    tokens.cacheWrite += counter(usage.cacheCreationInputTokens);
+    if (typeof usage.costUSD === "number" && Number.isFinite(usage.costUSD) && usage.costUSD >= 0) {
+      costSum += usage.costUSD;
+      costSeen = true;
+    }
+  }
+  // The top-level figure is the SDK's own total; the per-model sum is the
+  // fallback for a runtime that omits it. `null` when neither exists — an
+  // unknown cost is not a free one.
+  const topCost = event.total_cost_usd;
+  const costUsd =
+    typeof topCost === "number" && Number.isFinite(topCost) && topCost >= 0
+      ? topCost
+      : costSeen
+        ? costSum
+        : null;
+
+  // A set, not a singleton: the primary is the model with the largest
+  // output-token share (plan §3.4).
+  const models = entries
+    .slice()
+    .sort(
+      (a, b) =>
+        counter(b[1].outputTokens) - counter(a[1].outputTokens) ||
+        counter(b[1].inputTokens) - counter(a[1].inputTokens) ||
+        a[0].localeCompare(b[0]),
+    )
+    .map(([name]) => name);
+
+  return { models, tokens, costUsd };
+}
+
 /** Poll a predicate without a dependency. */
 function waitFor(predicate, timeoutMs, stepMs = 50) {
   const deadline = Date.now() + timeoutMs;
@@ -161,6 +237,8 @@ class ClaudeSession {
     this.resumeId = input.sessionId ?? null;
     this.sawResult = false;
     this.resumeMismatch = false;
+    // The runtime build, learned from `init`; names the resume caveat's floor.
+    this.runtimeVersion = null;
     this.log = input.log;
     this.onEvent = input.onEvent ?? null;
     this.closed = false;
@@ -228,6 +306,12 @@ class ClaudeSession {
       if (this.resumeId !== null && this.sessionId !== this.resumeId) this.resumeMismatch = true;
     }
     if (event.type === "system" && event.subtype === "init") {
+      // TP-0417 — the runtime build that reports the numbers, kept for the
+      // resume caveat (totals are restored from the transcript only on
+      // 2.1.277+, plan §3.3/R5).
+      if (typeof event.claude_code_version === "string" && event.claude_code_version !== "") {
+        this.runtimeVersion = event.claude_code_version;
+      }
       // TP-0416 — the runtime's model rides `init`. It is the LLM the session
       // actually runs, which the harness kind (`claude`) is not: a gateway can
       // route it anywhere.
@@ -257,6 +341,22 @@ class ClaudeSession {
     }
     if (event.type === "result") {
       this.sawResult = true;
+      // TP-0417 · P2 — the conversation's cumulative usage, published before
+      // the turn settles so the close that follows carries it. An error result
+      // yields no reading at all.
+      const usage = usageFromResult(event);
+      if (usage !== null) {
+        this.onEvent?.({
+          type: "usage",
+          sessionId: this.sessionId,
+          models: usage.models,
+          tokens: usage.tokens,
+          costUsd: usage.costUsd,
+          cumulative: true,
+          tokenSource: "runtime-report",
+          ...(this.runtimeVersion === null ? {} : { runtimeVersion: this.runtimeVersion }),
+        });
+      }
       this.onEvent?.({ type: "result", sessionId: this.sessionId, result: event });
       this.finish({
         ok: event.is_error !== true,

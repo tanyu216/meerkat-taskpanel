@@ -13,6 +13,8 @@
  *   * durations — `<1m`, `4m`, `2h 14m`, `3d 4h`, at most two units;
  *   * the model **set** — primary first, `+N` for the rest, the full list on
  *     `title` (never the harness: `owner_kind` is not the model);
+ *   * the token counters split (input · output · cache read) plus the cost
+ *     estimate, never one scalar total; the exact four counters ride `title`;
  *   * skill chips — the role skill leads, then the evidence trail, five chips
  *     and `+N`; a failed call is not a load, a partial read still is;
  *   * the three duration readings, state-dependent.
@@ -110,60 +112,6 @@ function firstOf(...candidates) {
     if (typeof value === "string" && value !== "") return value;
   }
   return null;
-}
-
-/** A reported token counter: a non-negative integer, else null. */
-function countOf(value) {
-  return Number.isInteger(value) && value >= 0 ? value : null;
-}
-
-/** A reported amount (the cost estimate may be fractional), else null. */
-function amountOf(value) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-}
-
-/**
- * The tokens row: the four counters split and the cost estimate (TP-0418).
- *
- * The visible segments are the prototype's `in` / `out` / `cached` plus `est.`;
- * `cache_write` and the raw values, with the row's `token_source`, live on
- * `title`. A counter the runtime never reported is `null` (the drawer renders
- * `—`), never `0`; a reported `0` is a value. The row is a **snapshot of one
- * runtime's own counters** — no scalar total is computed, so a Codex cumulative
- * total and a Pi sum are never presented as one comparable number (plan §3.3).
- *
- * @param {object} telemetry the wire telemetry object
- * @returns {{segments: Array<{key: string, value: string|null}>, title: string}|null}
- */
-export function telemetryTokensView(telemetry) {
-  const tokens = telemetry?.tokens ?? {};
-  const input = countOf(tokens.input);
-  const output = countOf(tokens.output);
-  const cacheRead = countOf(tokens.cache_read);
-  const cacheWrite = countOf(tokens.cache_write);
-  const cost = amountOf(telemetry?.cost_usd);
-  const segments = [
-    { key: "tokensIn", value: formatCompactNumber(input) },
-    { key: "tokensOut", value: formatCompactNumber(output) },
-    { key: "tokensCached", value: formatCompactNumber(cacheRead) },
-    { key: "costEstimate", value: formatCost(cost) },
-  ];
-  if (segments.every((segment) => segment.value === null)) return null;
-  const source =
-    typeof telemetry?.token_source === "string" && telemetry.token_source !== ""
-      ? telemetry.token_source
-      : null;
-  const part = (name, value) => (value === null ? `${name} not reported` : `${name} ${value}`);
-  return {
-    segments,
-    title: [
-      part("input", input),
-      part("output", output),
-      part("cache read", cacheRead),
-      part("cache write", cacheWrite),
-      source ?? "token source not reported",
-    ].join(" · "),
-  };
 }
 
 /**
@@ -293,6 +241,51 @@ function finishSkillView(entries) {
     // from runtime events and is not exhaustive (plan §3.5, §8.1).
     titleKey: "drawer.session.skillsNotExhaustive",
   };
+}
+
+/**
+ * The Tokens row (TP-0417 · P2 / TP-0418 · P3, plan §8.1, §8.3).
+ *
+ * The four counters are **never** collapsed into a scalar total — cache reads
+ * dominate a real session (43.5M beside 187k input) and a single number would
+ * mislead. The row shows input · output · cache read (`cached`) · the cost
+ * estimate; the exact four counters (cache write included) and the token
+ * source ride the `title`. A counter the runtime never reported is `null` here
+ * and renders `—`; a real `0` renders `0`. The row is a snapshot of one
+ * runtime's own counters, so a Codex cumulative total and a Pi sum are never
+ * presented as one comparable number.
+ *
+ * Returns `null` when every value is unknown, so the row falls back to the
+ * single `—` every other row uses rather than four empty seats.
+ *
+ * @param {object} telemetry the wire telemetry object
+ * @returns {{segments: Array<{key: string, value: string|null}>, title: string}|null}
+ */
+export function telemetryTokensView(telemetry) {
+  const tokens = telemetry?.tokens ?? {};
+  const input = formatCompactNumber(tokens.input);
+  const output = formatCompactNumber(tokens.output);
+  const cached = formatCompactNumber(tokens.cache_read);
+  const cost = formatCost(telemetry?.cost_usd);
+  const segments = [
+    { key: "tokensIn", value: input },
+    { key: "tokensOut", value: output },
+    { key: "tokensCached", value: cached },
+    { key: "costEstimate", value: cost },
+  ];
+  if (segments.every((segment) => segment.value === null)) return null;
+  const exact = (label, value) =>
+    `${label} ${typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : "not reported"}`;
+  const title = [
+    exact("input", tokens.input),
+    exact("output", tokens.output),
+    exact("cache read", tokens.cache_read),
+    exact("cache write", tokens.cache_write),
+    typeof telemetry?.token_source === "string" && telemetry.token_source !== ""
+      ? telemetry.token_source
+      : "not reported",
+  ].join(" · ");
+  return { segments, title };
 }
 
 /**

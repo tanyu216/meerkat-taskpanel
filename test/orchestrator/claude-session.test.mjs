@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { createClaudePool, sessionArgs } from "../../src/orchestrator/actor-kinds/claude.mjs";
+import { createClaudePool, sessionArgs, usageFromResult } from "../../src/orchestrator/actor-kinds/claude.mjs";
 
 const FAKE = `#!/usr/bin/env node
 import { appendFileSync } from "node:fs";
@@ -29,7 +29,7 @@ appendFileSync(join(base, "argv.jsonl"), JSON.stringify(args) + "\\n");
 appendFileSync(join(base, "cwd"), process.cwd() + "\\n");
 appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, path: process.env.PATH }) + "\\n");
 
-process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "deepseek-flash" }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "deepseek-flash", claude_code_version: "2.1.292" }) + "\\n");
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const message = JSON.parse(line);
@@ -93,18 +93,62 @@ rl.on("line", (line) => {
     process.stdout.write(JSON.stringify({
       type: "result", subtype: "success", is_error: true, session_id: sid,
       result: "API Error: 402 Insufficient Balance",
+      // An error result may still carry (zeroed) counters; it is not a reading.
+      modelUsage: {
+        "deepseek-flash": { inputTokens: 9, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 },
+      },
+      total_cost_usd: 0,
     }) + "\\n");
     return;
   }
   if (text.includes("ERR_NAMED_SUBTYPE")) {
     process.stdout.write(JSON.stringify({
       type: "result", subtype: "error_during_execution", is_error: true, session_id: sid, result: "",
+      modelUsage: {
+        "deepseek-flash": { inputTokens: 9, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 },
+      },
+      total_cost_usd: 0,
     }) + "\\n");
     return;
   }
   if (text.includes("ERR_NO_SUBTYPE")) {
     process.stdout.write(JSON.stringify({
       type: "result", is_error: true, session_id: sid, result: "",
+    }) + "\\n");
+    return;
+  }
+  if (text.includes("USAGE_TWO_MODELS")) {
+    // Cumulative, two models: the primary is the largest output share, and the
+    // top-level total is the SDK's own figure (not the sum of anything we saw).
+    process.stdout.write(JSON.stringify({
+      type: "result", subtype: "success", is_error: false, session_id: sid, result: "done",
+      modelUsage: {
+        "gpt-4o-mini": { inputTokens: 100, outputTokens: 10, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.02 },
+        "deepseek-flash": { inputTokens: 29_765, outputTokens: 26, cacheReadInputTokens: 1_000, cacheCreationInputTokens: 500, costUSD: 0.13 },
+      },
+      total_cost_usd: 0.15,
+    }) + "\\n");
+    return;
+  }
+  if (text.includes("USAGE_ZERO")) {
+    // A resume whose transcript totals came back zeroed: a success result with
+    // no counter and no cost. The pool must not overwrite a known-good value.
+    process.stdout.write(JSON.stringify({
+      type: "result", subtype: "success", is_error: false, session_id: sid, result: "done",
+      modelUsage: {
+        "deepseek-flash": { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 },
+      },
+      total_cost_usd: 0,
+    }) + "\\n");
+    return;
+  }
+  if (text.includes("USAGE_RESUME")) {
+    process.stdout.write(JSON.stringify({
+      type: "result", subtype: "success", is_error: false, session_id: sid, result: "done",
+      modelUsage: {
+        "deepseek-flash": { inputTokens: 500, outputTokens: 100, cacheReadInputTokens: 50, cacheCreationInputTokens: 0, costUSD: 0.01 },
+      },
+      total_cost_usd: 0.01,
     }) + "\\n");
     return;
   }
@@ -439,6 +483,94 @@ describe("claude session telemetry — the model", () => {
     assert.ok(init, `no init event: ${JSON.stringify(events)}`);
     assert.equal(init.sessionId, "sid-fake-1");
     assert.equal(init.model, "deepseek-flash", "the LLM the runtime ran, not `claude`");
+  });
+});
+
+describe("claude session telemetry — cumulative tokens (TP-0417 · P2)", () => {
+  /** Run one prompt and return the events the adapter published. */
+  async function run(t, prompt, { sessionId = null } = {}) {
+    const f = fixture(t);
+    const events = [];
+    const pool = createClaudePool({
+      opts: {},
+      log: f.log,
+      bin: f.bin,
+      onEvent: (event) => events.push(event),
+    });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker", ...(sessionId === null ? {} : { sessionId }) });
+    const outcome = await handle.send(prompt, { timeoutMs: 5000 });
+    await handle.close();
+    return { events, outcome };
+  }
+
+  it("reads the result's cumulative modelUsage and total_cost_usd, never a sum of assistant usage", async (t) => {
+    const { events } = await run(t, "USAGE_TWO_MODELS");
+    const usage = events.filter((event) => event.type === "usage");
+    assert.equal(usage.length, 1, `expected one usage reading, got ${JSON.stringify(usage)}`);
+    assert.deepEqual(usage[0].tokens, { input: 29_865, output: 36, cacheRead: 1_000, cacheWrite: 500 });
+    assert.equal(usage[0].costUsd, 0.15, "the SDK's total_cost_usd, not a re-sum");
+    assert.deepEqual(usage[0].models, ["deepseek-flash", "gpt-4o-mini"], "ordered by output-token share");
+    assert.equal(usage[0].cumulative, true);
+    assert.equal(usage[0].tokenSource, "runtime-report");
+    assert.equal(usage[0].runtimeVersion, "2.1.292", "the init build rides the reading");
+    assert.equal(usage[0].sessionId, "sid-fake-1");
+  });
+
+  it("publishes no reading for an error result, even one carrying counters", async (t) => {
+    for (const prompt of ["ERR_SUCCESS_SUBTYPE", "ERR_NAMED_SUBTYPE", "ERR_NO_SUBTYPE"]) {
+      const { events, outcome } = await run(t, prompt);
+      assert.equal(outcome.ok, false, `${prompt} still fails the turn`);
+      assert.equal(
+        events.some((event) => event.type === "usage"),
+        false,
+        `${prompt} published a usage reading: ${JSON.stringify(events)}`,
+      );
+    }
+  });
+
+  it("publishes a zeroed success result as-is — refusing it needs the previous value, so the pool decides", async (t) => {
+    const { events } = await run(t, "USAGE_ZERO");
+    const usage = events.find((event) => event.type === "usage");
+    assert.ok(usage, "the adapter hands the reading over");
+    assert.deepEqual(usage.tokens, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    assert.equal(usage.costUsd, 0);
+  });
+
+  it("reports a resumed conversation's cumulative totals, never adding them to a previous turn", async (t) => {
+    const { events } = await run(t, "USAGE_RESUME", { sessionId: "sid-old" });
+    const usage = events.find((event) => event.type === "usage");
+    assert.ok(usage);
+    assert.equal(usage.sessionId, "sid-old");
+    assert.deepEqual(usage.tokens, { input: 500, output: 100, cacheRead: 50, cacheWrite: 0 });
+    assert.equal(usage.costUsd, 0.01);
+  });
+
+  it("returns null for a non-result, a failed result or one with no modelUsage", () => {
+    assert.equal(usageFromResult({ type: "assistant" }), null);
+    assert.equal(usageFromResult({ type: "result", is_error: true, modelUsage: { m: { inputTokens: 1 } } }), null);
+    assert.equal(usageFromResult({ type: "result", subtype: "error_during_execution", modelUsage: { m: { inputTokens: 1 } } }), null);
+    assert.equal(usageFromResult({ type: "result", subtype: "success" }), null);
+    assert.equal(usageFromResult({ type: "result", subtype: "success", modelUsage: [] }), null);
+  });
+
+  it("falls back to the per-model cost sum, and reports an unknown cost as null", () => {
+    const summed = usageFromResult({
+      type: "result",
+      subtype: "success",
+      modelUsage: {
+        a: { inputTokens: 1, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.2 },
+        b: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.3 },
+      },
+    });
+    assert.equal(summed.costUsd, 0.5);
+    assert.deepEqual(summed.models, ["b", "a"], "larger output share first");
+    const unknown = usageFromResult({
+      type: "result",
+      subtype: "success",
+      modelUsage: { a: { inputTokens: 1, outputTokens: 1 } },
+    });
+    assert.equal(unknown.costUsd, null, "an unknown cost is not a free one");
   });
 });
 
