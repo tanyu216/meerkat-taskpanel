@@ -108,6 +108,32 @@ export function turnStartParams(input) {
   return { threadId: input.threadId, input: [{ type: "text", text: String(input.prompt) }] };
 }
 
+/** A reported token counter, or null when the runtime did not report it. */
+function countOrNull(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/**
+ * One `TokenUsageBreakdown` → the four telemetry counters (plan §3.3, §4.2).
+ *
+ * `cachedInputTokens` is the runtime's cached-input counter (`cache_read`);
+ * `reasoningOutputTokens` is a breakdown of `outputTokens`, so it is not a fifth
+ * counter. A breakdown that reports no counter at all is not worth an event.
+ *
+ * @param {object|null|undefined} breakdown
+ * @returns {{input: number|null, output: number|null, cacheRead: number|null, cacheWrite: number|null}|null}
+ */
+function tokenBreakdown(breakdown) {
+  if (breakdown === null || typeof breakdown !== "object") return null;
+  const tokens = {
+    input: countOrNull(breakdown.inputTokens),
+    output: countOrNull(breakdown.outputTokens),
+    cacheRead: countOrNull(breakdown.cachedInputTokens),
+    cacheWrite: countOrNull(breakdown.cacheWriteInputTokens),
+  };
+  return Object.values(tokens).every((value) => value === null) ? null : tokens;
+}
+
 /** A pending request that must be answered rather than left hanging. */
 function serverReply(method, params) {
   if (/requestUserInput|toolRequestUserInput|mcpServer\/elicitation/i.test(method)) {
@@ -136,6 +162,9 @@ class CodexSession {
     this.resumeId = input.sessionId ?? null;
     this.resumeMismatch = false;
     this.threadId = null;
+    // The app-server's one model fact (plan §3.4); it rides the usage events so
+    // the pool can keep the model set beside the counters.
+    this.model = null;
     this.turnId = null;
     this.closed = false;
     this.current = null;
@@ -176,11 +205,12 @@ class CodexSession {
       }
       // `Thread.model` is the thread's configured model — not per-turn execution
       // telemetry, but the only model fact the app-server reports (plan §3.4).
+      this.model = typeof thread.model === "string" && thread.model !== "" ? thread.model : null;
       this.pool.onEvent?.({
         type: "init",
         sessionId: this.sessionId,
         cwd: this.cwd,
-        ...(typeof thread.model === "string" && thread.model !== "" ? { model: thread.model } : {}),
+        ...(this.model === null ? {} : { model: this.model }),
       });
       return { ok: true };
     } catch (err) {
@@ -205,6 +235,24 @@ class CodexSession {
       this.pool.log(`codex[${this.cwd}] error: ${String(params?.message ?? params?.error ?? "").slice(0, 300)}`);
       return;
     }
+    if (method === "thread/tokenUsage/updated" && params?.threadId === this.threadId) {
+      // `tokenUsage.total` is cumulative for the thread; report it verbatim as a
+      // cumulative snapshot so the pool replaces, never adds (plan §4.2.1). The
+      // `last` breakdown is that one notification's share and is never summed.
+      const tokens = tokenBreakdown(params?.tokenUsage?.total);
+      if (tokens !== null) {
+        this.pool.onEvent?.({
+          type: "usage",
+          sessionId: this.sessionId,
+          ...(this.model === null ? {} : { models: [this.model] }),
+          tokens,
+          costUsd: null,
+          cumulative: true,
+          tokenSource: "runtime-report",
+        });
+      }
+      return;
+    }
     if (method === "turn/started" && params?.threadId === this.threadId && typeof params.turn?.id === "string") {
       this.turnId = params.turn.id;
       return;
@@ -212,10 +260,14 @@ class CodexSession {
     if (method === "turn/completed" && params?.threadId === this.threadId) {
       const turn = params.turn ?? {};
       const failed = turn.status === "failed";
+      // Optional per the protocol: a cross-check for the loop's own wall clock,
+      // never its replacement (plan §4.2.3).
+      const runtimeDurationMs = countOrNull(turn.durationMs);
       this.finish({
         ok: !failed,
         result: this.text,
         error: failed ? String(turn.error?.message ?? turn.error ?? "turn failed") : null,
+        ...(runtimeDurationMs === null ? {} : { runtimeDurationMs }),
       });
     }
   }

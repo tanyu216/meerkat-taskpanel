@@ -7,6 +7,9 @@
  *
  *   * compact numbers — `1.2k`, `187.8k`, `43.5M`, one decimal, and a positive
  *     value never rounds to `0` (plan §8.3);
+ *   * the tokens row — four counters split as in / out / cached plus the cost
+ *     estimate; an unknown is `null`, a reported `0` stays `0`, and no scalar
+ *     total is ever computed (so two runtimes' counters are never compared);
  *   * durations — `<1m`, `4m`, `2h 14m`, `3d 4h`, at most two units;
  *   * the model **set** — primary first, `+N` for the rest, the full list on
  *     `title` (never the harness: `owner_kind` is not the model);
@@ -107,6 +110,60 @@ function firstOf(...candidates) {
     if (typeof value === "string" && value !== "") return value;
   }
   return null;
+}
+
+/** A reported token counter: a non-negative integer, else null. */
+function countOf(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/** A reported amount (the cost estimate may be fractional), else null. */
+function amountOf(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/**
+ * The tokens row: the four counters split and the cost estimate (TP-0418).
+ *
+ * The visible segments are the prototype's `in` / `out` / `cached` plus `est.`;
+ * `cache_write` and the raw values, with the row's `token_source`, live on
+ * `title`. A counter the runtime never reported is `null` (the drawer renders
+ * `—`), never `0`; a reported `0` is a value. The row is a **snapshot of one
+ * runtime's own counters** — no scalar total is computed, so a Codex cumulative
+ * total and a Pi sum are never presented as one comparable number (plan §3.3).
+ *
+ * @param {object} telemetry the wire telemetry object
+ * @returns {{segments: Array<{key: string, value: string|null}>, title: string}|null}
+ */
+export function telemetryTokensView(telemetry) {
+  const tokens = telemetry?.tokens ?? {};
+  const input = countOf(tokens.input);
+  const output = countOf(tokens.output);
+  const cacheRead = countOf(tokens.cache_read);
+  const cacheWrite = countOf(tokens.cache_write);
+  const cost = amountOf(telemetry?.cost_usd);
+  const segments = [
+    { key: "tokensIn", value: formatCompactNumber(input) },
+    { key: "tokensOut", value: formatCompactNumber(output) },
+    { key: "tokensCached", value: formatCompactNumber(cacheRead) },
+    { key: "costEstimate", value: formatCost(cost) },
+  ];
+  if (segments.every((segment) => segment.value === null)) return null;
+  const source =
+    typeof telemetry?.token_source === "string" && telemetry.token_source !== ""
+      ? telemetry.token_source
+      : null;
+  const part = (name, value) => (value === null ? `${name} not reported` : `${name} ${value}`);
+  return {
+    segments,
+    title: [
+      part("input", input),
+      part("output", output),
+      part("cache read", cacheRead),
+      part("cache write", cacheWrite),
+      source ?? "token source not reported",
+    ].join(" · "),
+  };
 }
 
 /**
@@ -275,20 +332,24 @@ export function telemetryDurationView(telemetry, row = {}) {
  * Everything one session row's strip needs, or `null` when the row carries no
  * telemetry — the drawer then draws nothing at all (no empty skeleton).
  *
+ * The strip is the prototype's four rows; a row whose view is `null` still has
+ * its seat (the drawer renders `—`), so the definition list is stable.
+ *
  * @param {object} session a wire session row
  * @param {{now?: number}} [options]
- * @returns {{model: object|null, skills: object|null, duration: object|null}|null}
+ * @returns {{model: object|null, tokens: object|null, skills: object|null, duration: object|null}|null}
  */
 export function sessionTelemetryView(session, options = {}) {
   const telemetry = session?.telemetry;
   if (telemetry === null || typeof telemetry !== "object") return null;
   const model = telemetryModelView(telemetry);
+  const tokens = telemetryTokensView(telemetry);
   const skills = telemetrySkillView(telemetry);
   const duration = telemetryDurationView(telemetry, {
     status: session.status,
     ts: session.ts,
     now: options.now,
   });
-  if (model === null && skills === null && duration === null) return null;
-  return { model, skills, duration };
+  if (model === null && tokens === null && skills === null && duration === null) return null;
+  return { model, tokens, skills, duration };
 }

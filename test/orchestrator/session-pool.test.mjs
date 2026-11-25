@@ -6374,6 +6374,136 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     await pool.stop();
   });
 
+  it("keeps a cumulative runtime total instead of summing its notifications (the Codex shape)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const calls = recordCli(f);
+    let fake;
+    fake = fakePool({
+      behavior: async ({ handle }) => {
+        const usage = (tokens, costUsd = null) => ({
+          type: "usage",
+          sessionId: handle.sessionId,
+          models: ["gpt-5.1-codex"],
+          tokens,
+          costUsd,
+          cumulative: true,
+          tokenSource: "runtime-report",
+        });
+        fake.onEvent?.(usage({ input: 100, output: 40, cacheRead: 10, cacheWrite: 0 }));
+        fake.onEvent?.(usage({ input: 150, output: 75, cacheRead: 20, cacheWrite: 0 }));
+        await waitMs(20);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, `the turn closes with the snapshot; calls: ${JSON.stringify(calls())}`);
+    const value = (flag) => close[close.indexOf(flag) + 1];
+    assert.equal(value("--tokens-input"), "150", "the latest cumulative total, not 100+150");
+    assert.equal(value("--tokens-output"), "75", "not 40+75");
+    assert.equal(value("--tokens-cache-read"), "20", "not 10+20");
+    assert.equal(value("--tokens-cache-write"), "0", "a reported zero is a real value");
+    assert.equal(value("--token-source"), "runtime-report");
+    assert.equal(value("--model"), "gpt-5.1-codex");
+    assert.equal(close.includes("--cost-usd"), false, "Codex estimates no cost");
+    await pool.stop();
+  });
+
+  it("accumulates per-message usage and cost (the Pi shape)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const calls = recordCli(f);
+    let fake;
+    fake = fakePool({
+      behavior: async ({ handle }) => {
+        const usage = (tokens, costUsd) => ({
+          type: "usage",
+          sessionId: handle.sessionId,
+          models: ["gpt-5.1-codex"],
+          tokens,
+          costUsd,
+          cumulative: false,
+          tokenSource: "runtime-report",
+        });
+        fake.onEvent?.(usage({ input: 100, output: 40, cacheRead: 10, cacheWrite: 0 }, 0.02));
+        fake.onEvent?.(usage({ input: 50, output: 35, cacheRead: 20, cacheWrite: 0 }, 0.01));
+        await waitMs(20);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, `the turn closes with the snapshot; calls: ${JSON.stringify(calls())}`);
+    const value = (flag) => close[close.indexOf(flag) + 1];
+    assert.equal(value("--tokens-input"), "150");
+    assert.equal(value("--tokens-output"), "75");
+    assert.equal(value("--tokens-cache-read"), "30");
+    assert.equal(value("--tokens-cache-write"), "0");
+    assert.equal(value("--cost-usd"), "0.03");
+    assert.equal(value("--token-source"), "runtime-report");
+    await pool.stop();
+  });
+
+  it("restarts the counters when the runtime's conversation changes", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const calls = recordCli(f);
+    let fake;
+    fake = fakePool({
+      behavior: async ({ handle }) => {
+        // The runtime announces the conversation it actually opened, then
+        // reports usage against it; the adapter and the handle move together.
+        handle.sessionId = "sid-old";
+        fake.onEvent?.({ type: "init", sessionId: "sid-old" });
+        fake.onEvent?.({
+          type: "usage", sessionId: "sid-old", models: ["gpt-5.1-codex"],
+          tokens: { input: 900, output: 700, cacheRead: 500, cacheWrite: 0 }, costUsd: null,
+          cumulative: false, tokenSource: "runtime-report",
+        });
+        handle.sessionId = "sid-new";
+        fake.onEvent?.({ type: "init", sessionId: "sid-new" });
+        fake.onEvent?.({
+          type: "usage", sessionId: "sid-new", models: ["gpt-5.1-codex"],
+          tokens: { input: 5, output: 3, cacheRead: 0, cacheWrite: 0 }, costUsd: null,
+          cumulative: false, tokenSource: "runtime-report",
+        });
+        await waitMs(20);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, `the turn closes with the snapshot; calls: ${JSON.stringify(calls())}`);
+    const value = (flag) => close[close.indexOf(flag) + 1];
+    assert.equal(value("--usage-session"), "sid-new");
+    assert.equal(value("--tokens-input"), "5", "a new conversation restarts the counters");
+    assert.equal(value("--tokens-output"), "3");
+    assert.equal(value("--tokens-cache-read"), "0");
+    await pool.stop();
+  });
+
   it("never fails a turn when the telemetry board write is refused", async (t) => {
     const f = fixture(t);
     installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });

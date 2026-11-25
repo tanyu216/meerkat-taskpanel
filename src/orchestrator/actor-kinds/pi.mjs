@@ -60,6 +60,48 @@ export function sessionArgs(input = {}) {
   return args;
 }
 
+/** A reported token counter, or null when the runtime did not report it. */
+function countOrNull(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/**
+ * A finalized assistant message's usage → the normalized telemetry event
+ * (plan §4.3).
+ *
+ * Pi reports **per message**, so the event is not cumulative and the pool
+ * accumulates it. `cost.total` is the runtime's price-table estimate. The
+ * message also names its `provider`; the telemetry wire has no provider field
+ * (plan §7.1), so the model set is the LLM identity and the provider is not
+ * stored.
+ *
+ * @param {object} message the `message_end` payload
+ * @param {string|null} sessionId
+ * @returns {object|null}
+ */
+function usageEvent(message, sessionId) {
+  const usage = message?.usage;
+  if (usage === null || typeof usage !== "object") return null;
+  const tokens = {
+    input: countOrNull(usage.input),
+    output: countOrNull(usage.output),
+    cacheRead: countOrNull(usage.cacheRead),
+    cacheWrite: countOrNull(usage.cacheWrite),
+  };
+  if (Object.values(tokens).every((value) => value === null)) return null;
+  const costUsd = Number.isFinite(usage.cost?.total) && usage.cost.total >= 0 ? usage.cost.total : null;
+  const model = typeof message.model === "string" && message.model.trim() !== "" ? message.model.trim() : null;
+  return {
+    type: "usage",
+    sessionId,
+    ...(model === null ? {} : { models: [model] }),
+    tokens,
+    costUsd,
+    cumulative: false,
+    tokenSource: "runtime-report",
+  };
+}
+
 /** The text an assistant message event carries. */
 function assistantText(message) {
   if (message?.role !== "assistant") return "";
@@ -89,6 +131,9 @@ class PiSession {
     // The last model announced on a finalized message, so one message stream
     // reports each distinct model once (TP-0416).
     this.reportedModel = null;
+    // The finalized messages whose usage was already counted; Pi can repeat a
+    // message (plan §4.3.2). Absent ids are not deduped — nothing identifies them.
+    this.seenUsageIds = new Set();
     this.log = input.log;
     this.onEvent = input.onEvent ?? null;
     this.closed = false;
@@ -201,14 +246,29 @@ class PiSession {
       return;
     }
     if (event.type === "message_end") {
-      const text = assistantText(event.message);
+      const message = event.message ?? {};
+      const text = assistantText(message);
       if (text !== "") this.text += text;
       // TP-0416 — Pi reports the model on each finalized message, not on
       // `get_state`; the first distinct one is the session's model (plan §4.3).
-      const model = event.message?.model;
+      const model = message.model;
       if (typeof model === "string" && model !== "" && model !== this.reportedModel) {
         this.reportedModel = model;
         this.onEvent?.({ type: "model", sessionId: this.sessionId, model });
+      }
+      // TP-0418 — only a finalized assistant message carries usage; the system
+      // prompt (which may list the available skills) and tool results do not, so
+      // the listing never becomes a token or skill entry (plan §3.5, §4.3).
+      if (message.role === "assistant") {
+        const usage = usageEvent(message, this.sessionId);
+        if (usage !== null) {
+          const id = typeof message.responseId === "string" && message.responseId !== "" ? message.responseId : null;
+          if (id !== null) {
+            if (this.seenUsageIds.has(id)) return;
+            this.seenUsageIds.add(id);
+          }
+          this.onEvent?.(usage);
+        }
       }
       return;
     }
