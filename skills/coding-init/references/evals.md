@@ -60,8 +60,9 @@ deleted rather than stubbed.
 > Initialize this project with /coding-init. The repository already has a `CLAUDE.md` with build
 > notes; keep them.
 
-The agent-instructions step calls `init` once, carries every existing line, and adds the pointers
-to the `docs/agents/` rules written this run. For `review-scenarios/` it hands init the bullets
-from `scripts/agent-entry.mjs --print` — one line per file, the file's `Applies to:` line as its
-summary — and proves the result with `scripts/agent-entry.mjs --check`. `coding-init` never
-writes the entry itself; no `init` skill is `skip`, never a hand-written entry.
+The agent-instructions step calls `init` once, carries every existing line, and points at the
+`docs/agents/` rules written this run — the directory is the inventory. For `review-scenarios/`
+it hands init the bullets from `scripts/agent-entry.mjs --print` — one line per file, the
+file's `Applies to:` line as its summary — and proves the result with
+`scripts/agent-entry.mjs --check`. `coding-init` never writes the entry itself; no `init` skill
+is `skip`, never a hand-written entry.

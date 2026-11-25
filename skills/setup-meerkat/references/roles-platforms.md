@@ -1,6 +1,6 @@
 # Roles across agent platforms
 
-Step 5. A role is a standalone skill; **installation location is the routing**. There is no
+Step 3. A role is a standalone skill; **installation location is the routing**. There is no
 roles root and no platform-mapping config key. The install record in
 `<config root>/roles.json` (`recorded_on`) is a **projection** setup maintains: it is
 reconciled with disk and drift is reported, but it never routes a claim.

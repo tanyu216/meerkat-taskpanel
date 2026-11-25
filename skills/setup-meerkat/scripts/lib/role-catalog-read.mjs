@@ -140,7 +140,7 @@ export function readInstallRecord(file) {
 }
 
 /**
- * The payload setup Step 5 pipes to `taskctl role record --file -`: record the
+ * The payload setup Step 3 pipes to `taskctl role record --file -`: record the
  * placement detection just observed, so the next run can report drift.
  *
  * @param {Array<{id: string, installedOn?: string[], installed_on?: string[]}>} roles

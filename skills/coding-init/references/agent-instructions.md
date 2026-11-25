@@ -8,22 +8,25 @@ convenience.
 Call the host's `init` step to write `CLAUDE.md` or `AGENTS.md` per that host's read order, or
 produce the same content directly and say so. Never hand-write the file yourself.
 
-**Each skill writes the entry content it owns.** This step adds the baseline and the pointers to
-the `docs/agents/` rules this run wrote: `create-card.md`, the tracker files, `epic-graphs.md`
-when present, `decision-policy.md` when present, and `review-scenarios/` — the directory and
-**every file in it by name, each with the file's own `Applies to:` line as its one-line
-summary**, so a reader routes to a scenario without opening the directory. Run
-`scripts/agent-entry.mjs --print` for the bullets and hand them to the init call;
-`scripts/agent-entry.mjs --check` proves the entry is in sync. When the project carries a card
-board, it also points card work at the `meerkat` board skill, and copies no card mechanics. The
-install skill (`setup-meerkat`) adds the board pointers it owns in its own run.
+**Each skill writes the entry content it owns.** This step adds the baseline and **one pointer
+to `docs/agents/`, naming no rule file beside it** — the directory is the inventory — plus the
+`review-scenarios/` directory and **every file in it by name, each with the file's own
+`Applies to:` line as its one-line summary**, so a reader routes to a scenario without opening
+the directory. The scenario list is the only file list the entry carries. Run `scripts/agent-entry.mjs --print` for the bullets and hand them to the init
+call; `scripts/agent-entry.mjs --check` proves the entry is in sync. When the project carries a
+card board, it also points card work at the `meerkat` board skill, and copies no card mechanics.
+The install skill (`setup-meerkat`) adds the board pointers it owns in its own run.
 
 Read the existing entry first and **carry every line it already has**: another skill's pointers
 are not this step's to remove. An entry whose content differs is a separate yes; on a host with
 no `init` skill report `skip` with the reason.
 
 An init step guesses commands and layout. Resolve every line against the real tree; a fabricated
-path or undefined command is the failure this step exists to catch. On an existing project, bind
+path or undefined command is the failure this step exists to catch. Resolve a build target at
+both levels — `make -n <target>` for the delegation, and the stack's own manifest
+(`package.json`, `Cargo.toml`, …) for the command it names: the script must exist there, and the
+files it runs must exist in the tree. Report a command that does not resolve as a blocked row
+for the scaffold step; never write it into the entry. On an existing project, bind
 the standard its own documents or recorded path already name; improve the baseline in place and
 regenerate only when the package asks. The standard is `docs/tech-spec.md`; point at it.
 
@@ -44,13 +47,15 @@ change to the command, a gate or the layout.
 5. **Working agreement** — decompose before executing; test-first; verify where the project
    designates; confirm with the human before landing, closing or deleting.
 6. **Change and integration policy** — isolation under `.worktrees/`, the protected release line,
-   the ref a change starts from and the ref acceptance lands into, what must be confirmed, the
-   commit rule and the cleanup order; `CONTRIBUTING.md` owns the detail and
-   `docs/agents/worktrees.md` owns the project's worktree rules.
+   the ref a change starts from and the ref acceptance lands into (the project map declares the
+   same values), what must be confirmed, the commit rule and the cleanup order; `CONTRIBUTING.md`
+   owns the detail and `docs/agents/worktrees.md` owns the project's worktree rules.
 7. **Operational invariants** — one writer per surface, the identity and configuration roots, and
    generated artifacts stay generated; point at the standard.
 8. **Pointers** — the standard first, then `docs/architecture.md`, `GLOSSARY.md`,
-   `CONTRIBUTING.md`, `docs/adr/`, the contract artifact and the configuration surface.
+   `CONTRIBUTING.md`, `docs/adr/`, the contract artifact and the configuration surface; the
+   `docs/agents/` directory (no file list), the `meerkat` board pointer when the project carries
+   a card board, and the review-scenario bullets from the paragraph above.
 
 ## Working rules
 
@@ -58,11 +63,18 @@ change to the command, a gate or the layout.
 - **Deletion test.** Without the line, would a fresh session make a mistake?
 - **One source of truth.** The file the host reads is the baseline; the other is a pointer.
 - **Update when a command, gate or layout changes.** A stale pointer is worse than none.
+- **Carry what binds every session.** The change and integration policy is a section of the
+  entry itself, not a pointer: a session that never loads a role skill still needs to know where
+  parallel work lives and how it lands. The directory pointer serves rules a consuming skill
+  pulls in on demand; the scenario list is the machine-checked exception.
+- **A directory pointer names no files.** Enumerating `docs/agents/` beside the pointer
+  recreates the inventory it exists to avoid, and the list drifts the first time a rule is
+  added. Name the directory and stop; only the review-scenario bullets list files.
 - **Leave out** architecture prose, design documents, ADR bodies, directory inventories and
   details that drift.
 
 ## Done when
 
-The baseline resolves every path and command, carries the eight sections above, names every
-`docs/agents/` rule this run wrote and every scenario file by name with its `Applies to:`
-summary, passes `scripts/agent-entry.mjs --check`, and keeps every line the entry already had.
+The baseline resolves every path and command, carries the eight sections above, points at
+`docs/agents/`, names every scenario file by name with its `Applies to:` summary, passes
+`scripts/agent-entry.mjs --check`, and keeps every line the entry already had.

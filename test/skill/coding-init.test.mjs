@@ -212,6 +212,16 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(instructions, /Applies to:/, "the baseline takes each file's Applies to line");
     assert.match(instructions, /agent-entry\.mjs --print/);
     assert.match(instructions, /agent-entry\.mjs --check/);
+    assert.match(instructions, /directory is the inventory/i, "the directory pointer replaces a rule inventory");
+    assert.match(instructions, /A directory pointer names no files/i, "the pointer names no rule file beside it");
+    assert.match(instructions, /docs\/agents\/` directory \(no file list\)/i, "the pointer sits in the Pointers section");
+    assert.match(instructions, /Resolve a build target at\s+both levels/i, "a target resolves at the make and manifest levels");
+    assert.match(instructions, /the script must exist there/i, "the delegated script name is checked");
+    assert.match(instructions, /never write it into the entry/i, "an unresolved command is a blocked row, not entry content");
+    assert.match(instructions, /Change and integration policy/i, "the worktree policy is carried, not pointed at");
+    assert.match(instructions, /\.worktrees\//, "the entry isolates parallel work under .worktrees/");
+    assert.match(instructions, /worktrees\.md/, "the entry names the project worktree page");
+    assert.match(instructions, /project map declares\s+the\s+same values/i, "the map is the refs' authority");
     const release = read("references/release-deploy.md");
     assert.match(release, /healthcheck/i);
     assert.match(release, /rollback/i);
@@ -280,6 +290,12 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(reference, /Codex/, "the Codex trust step is named");
     assert.match(reference, /\/hooks/, "the trust happens in /hooks");
     assert.match(reference, /from `\.worktrees\/<slug>`/i, "a mid-run arming has a path");
+    const selfCheck = read("references/self-check.md");
+    assert.match(
+      selfCheck,
+      /the refs\s+the entry states equal the declared map values/i,
+      "the self-check closes the entry-vs-map ref drift",
+    );
     assert.match(reference, /Off switch/i);
     assert.match(reference, /never add this wiring to the installer|only initialization point/i);
   });

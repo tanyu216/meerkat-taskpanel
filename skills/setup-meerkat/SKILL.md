@@ -19,10 +19,7 @@ files. Card operations are the `meerkat` board skill's contract. **Project initi
 `coding-init`'s**: the scaffold and its Makefile build entry, the project documents, the
 `docs/agents/` project rules, the agent-instruction baseline, the worktree rules and guard, and
 the security toolchain. This skill installs and configures, points at `coding-init` for those,
-and ships no copy of a role's prose. The project-rule pages it once carried (`board-project.md`,
-`worktree-guard.md`, `director-project.md`) moved to `coding-init`; this skill's scripts are
-`detect.mjs`, `scaffold-role.mjs`, `audit-config.mjs` and `configure-env.mjs` — there is no
-`route-role.mjs`.
+and ships no copy of a role's prose.
 
 In the commands below, `<skill-dir>` is the directory containing this `SKILL.md` and
 `<checkout>` is the detected source tree. Run the bundled scripts and `install.sh` by
@@ -91,7 +88,7 @@ leave the rest `skipped`. **The `docs/agents/` files and the entry's rules point
 is available through `/coding-init`.
 
 A later step may depend on an earlier one: a remote board removes the server half of Steps 1
-and 2; the approved role set decides Step 4's write locations. `--yes` accepts the
+and 2; the approved role set decides Step 3's write locations. `--yes` accepts the
 recommended **non-destructive** answers only. It never authorizes starting a daemon,
 replacing different content, removing a role the user did not name, or a remote server the user
 did not name.
@@ -137,7 +134,7 @@ project's agent-instruction entry once, asking only for the pointers this skill 
 goes through the `/meerkat` board skill, the project's board rules live in `docs/agents/`, and a
 task or plan that is **not** a card is still role work — load the matching role skill (`jobs`,
 `linus` or `turing`) before the first edit. Read the existing entry first and carry every line it already has;
-the `docs/agents/` rule pointers, the card scope and the review-scenario names belong to
+the `docs/agents/` rule pointer, the card scope and the review-scenario names belong to
 `coding-init`'s run and stay untouched. Never write an entry yourself; report `skip` with the
 reason when the host has no `init` skill. The entry is project content shared by every platform:
 call `init` once, never copy it per platform.

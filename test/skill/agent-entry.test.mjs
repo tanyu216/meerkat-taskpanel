@@ -173,6 +173,28 @@ describe("main", () => {
     assert.match(drift.stderr, /not named:/);
   });
 
+  it("checks every entry a host reads; a drifted AGENTS.md fails beside a synced CLAUDE.md", () => {
+    const { root } = project({ "meerkat.md": SCENARIO("every card reviewed in this repository.") }, [
+      "- `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.",
+    ].join("\n"));
+    writeFileSync(join(root, "AGENTS.md"), "- nothing\n");
+    const result = run(["--check", "--project", root]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /AGENTS\.md: not named:/);
+  });
+
+  it("reports ok across both entries when both are in sync", () => {
+    const entry = "- `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.\n";
+    const { root } = project(
+      { "meerkat.md": SCENARIO("every card reviewed in this repository.") },
+      entry,
+    );
+    writeFileSync(join(root, "AGENTS.md"), entry);
+    const result = run(["--check", "--project", root]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /across 2 entries/);
+  });
+
   it("--check is the default and exits 3 when scenarios exist with no entry", () => {
     const { root } = project({ "meerkat.md": SCENARIO("every card reviewed in this repository.") });
     const result = run(["--project", root]);

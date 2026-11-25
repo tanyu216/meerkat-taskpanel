@@ -563,28 +563,6 @@ function detectHuman(opts, home, kind, env, envFile, config) {
   return { configured: false, name: fallback, source: "fallback" };
 }
 
-function detectMatt(project, home) {
-  const skill = join(home, ".claude", "skills", "setup-matt-pocock-skills", "SKILL.md");
-  const candidates = [
-    join(project, "docs", "agents", "issue-tracker.md"),
-    join(project, "docs", "agents", "issue-tracer.md"),
-    join(project, "team", "issue-tracer.md"),
-    join(project, "team", "issue-tracker.md"),
-  ];
-  let tracker = null;
-  for (const path of candidates) {
-    const text = readText(path);
-    if (text === null) continue;
-    const mentions = /meerkat|taskctl|taskpanel/i.test(text);
-    tracker = { path, exists: true, mentionsTaskpanel: mentions, unrelated: !mentions };
-    break;
-  }
-  return {
-    skill: { installed: existsSync(skill), path: existsSync(skill) ? skill : null },
-    tracker: tracker ?? { path: null, exists: false, mentionsTaskpanel: false, unrelated: false },
-  };
-}
-
 function humanReport(report) {
   const lines = [];
   lines.push(`detect: ${report.actorKind} on ${report.home}`);
@@ -611,7 +589,6 @@ function humanReport(report) {
   );
   lines.push(`  roles:     ${roleLines.length > 0 ? roleLines.join("; ") : "none discovered"}`);
   lines.push(`  human:     ${report.human.name}${report.human.configured ? ` (${report.human.source})` : " (fallback; confirm)"}`);
-  lines.push(`  matt:      skill=${report.mattPocock.skill.installed} tracker=${report.mattPocock.tracker.exists ? report.mattPocock.tracker.path : "none"}`);
   if (report.platforms) {
     const summary = Object.values(report.platforms)
       .map((platform) => `${platform.kind}=${platform.available ? "ready" : "unavailable"}`)
@@ -791,7 +768,6 @@ async function main(argv) {
     })),
   ];
   const human = detectHuman(opts, opts.home, kind, env, envFile, config);
-  const mattPocock = detectMatt(opts.project, opts.home);
   // Per platform: what a role→platform decision needs before it is offered. `available` is
   // the hard gate (the director skill); `capabilities` is the heuristic table the
   // recommendation reads. `config` is this platform's current
@@ -896,8 +872,6 @@ async function main(argv) {
     actions.push("resolve-role-drift");
   }
   if (legacy.length > 0) actions.push("report-retired-role-trees");
-  if (mattPocock.skill.installed && !mattPocock.tracker.exists) actions.push("offer-matt-integration");
-  if (mattPocock.tracker.exists && mattPocock.tracker.unrelated) actions.push("ask-tracker-overwrite");
 
   const report = {
     version: 1,
@@ -947,7 +921,6 @@ async function main(argv) {
     supervisor,
     roles,
     legacy,
-    mattPocock,
     missing,
     actions,
     warnings,

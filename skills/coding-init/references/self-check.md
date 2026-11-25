@@ -23,9 +23,9 @@ without evidence is not met.
 - **C7. Documents.** README, GLOSSARY, CONTRIBUTING and CHANGELOG exist; the community set exists
   or records `n/a`; no fact is owned twice.
 - **C8. Agent instructions.** The host's `init` step wrote the baseline; every command and pointer
-  resolves; the entry names the `docs/agents/` rules this run wrote and every `review-scenarios/`
-  file by name with its `Applies to:` summary, and `scripts/agent-entry.mjs --check` passes;
-  every line the entry already carried is still there.
+  resolves; the entry points at `docs/agents/` and names every `review-scenarios/` file by name
+  with its `Applies to:` summary, and `scripts/agent-entry.mjs --check` passes; every line the
+  entry already carried is still there.
 - **C9. Security toolchain.** Four arms with tool, version floor, command, report path and waiver
   policy; `security-tools.mjs --check` passes, or the arm records `n/a — offline`.
 - **C10. CI.** The remote push runs install → lint/format/typecheck → full tests with coverage →
@@ -40,9 +40,10 @@ without evidence is not met.
   carries `Applies to:`/`## Checks`/`## Blocks APPROVE`, and says it never weakens the built-in
   floors; no default policy table or manual is copied.
 - **C14. Worktrees.** `docs/agents/worktrees.md` points at the project map and does not copy the
-  refs; `base_ref`/`merge_ref` were written only through `taskctl project map set`; the guard
-  reports `written`/`unchanged`/`skipped`/`conflict` per kind after a `--dry-run`; Codex `/hooks`
-  trust is named as still open.
+  refs; `base_ref`/`merge_ref` were written only through `taskctl project map set`, and the refs
+  the entry states equal the declared map values; the guard reports
+  `written`/`unchanged`/`skipped`/`conflict` per kind after a `--dry-run`; Codex `/hooks` trust is
+  named as still open.
 - **C15. Local layers.** `.githooks/` carries pre-commit (staged files only, never a rewrite),
   pre-push (`make check`, and `make release-check` for a tag ref) and pre-tag; `make
   install-hooks` wires them; each calls the same `make` target CI does, and the skip switch is

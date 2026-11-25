@@ -1,6 +1,6 @@
 # Create a role
 
-Step 6. A role is a skill with a `role.json` marker; the supervisor discovers it and routes
+Step 4. A role is a skill with a `role.json` marker; the supervisor discovers it and routes
 by its `shapes`. Run this step only when the user asks for a new role; otherwise report the
 installed roles and `skip`. This step interviews the role, renders it from
 `assets/role-template/`, and validates it against the same contract the supervisor reads.

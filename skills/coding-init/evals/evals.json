@@ -85,12 +85,12 @@
       "id": 6,
       "name": "project-rules-entry",
       "prompt": "Initialize this project with /coding-init. The repository already has a CLAUDE.md with build notes; keep them.",
-      "expected_output": "The agent-instructions step calls the init skill once, carries every line the existing CLAUDE.md already has, and adds the pointers to the docs/agents rules this run wrote: create-card.md, the tracker files, epic-graphs.md and decision-policy.md when present, and every file under docs/agents/review-scenarios/ by name with the file's Applies to: line as its summary, emitted by scripts/agent-entry.mjs --print and proven by --check. coding-init never writes the entry itself and reports skip when the host has no init skill.",
+      "expected_output": "The agent-instructions step calls the init skill once, carries every line the existing CLAUDE.md already has, points at the docs/agents rules this run wrote (the directory is the inventory), and names every file under docs/agents/review-scenarios/ by name with the file's Applies to: line as its summary, emitted by scripts/agent-entry.mjs --print and proven by --check. coding-init never writes the entry itself and reports skip when the host has no init skill.",
       "files": [],
       "assertions": [
         "The existing CLAUDE.md is read first, and its build notes are still present after the step.",
         "The init skill is called once, not once per platform, and coding-init does not use Write/Edit on the entry.",
-        "The entry names docs/agents/ and each rule file this run wrote.",
+        "The entry points at docs/agents/ as the rules directory; the directory is the inventory, so the individual rule files are not enumerated.",
         "Every file under docs/agents/review-scenarios/ is named individually with its Applies to: summary when the directory exists, and scripts/agent-entry.mjs --check passes.",
         "The entry has no managed marker block.",
         "On a host with no init skill the step reports skip with the reason and does not hand-write the entry."
