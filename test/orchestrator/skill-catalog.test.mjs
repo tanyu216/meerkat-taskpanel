@@ -200,6 +200,15 @@ describe("skill catalog — the pure command helpers", () => {
     );
   });
 
+  it("counts an attached input redirect target as a read, without its `<` prefix", () => {
+    assert.deepEqual(skillDocumentPathsInCommand("cat <skill/SKILL.md"), ["skill/SKILL.md"]);
+    assert.deepEqual(skillDocumentPathsInCommand("head -n 5 <skills/tdd/SKILL.md"), ["skills/tdd/SKILL.md"]);
+    assert.deepEqual(skillDocumentPathsInCommand("cat 0<skills/tdd/SKILL.md"), ["skills/tdd/SKILL.md"]);
+    assert.deepEqual(skillDocumentPathsInCommand("cat </abs/skills/tdd/SKILL.md"), [
+      "/abs/skills/tdd/SKILL.md",
+    ]);
+  });
+
   it("finds a reader after a pipeline or a list, and ignores the rest", () => {
     assert.deepEqual(
       skillDocumentPathsInCommand("cd repo && cat skills/a/SKILL.md | head -n 5"),
