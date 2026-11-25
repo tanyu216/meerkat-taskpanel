@@ -44,6 +44,20 @@ rl.on("line", (line) => {
     if (text.includes("SPAWN")) {
       send({ type: "tool_result", toolName: "subagent", result: { agentId: "pi-child-1" } });
     }
+    if (text.includes("SKILLS")) {
+      // A user /skill: command is a load; the system prompt availability
+      // listing is not. Tool calls correlate start to end by id.
+      send({ type: "message_end", message: { role: "user", content: "/skill:pdf extract report.pdf" } });
+      send({ type: "tool_execution_start", toolCallId: "r1", toolName: "read", args: { path: ".agents/skills/pdf/SKILL.md", limit: 10 } });
+      send({ type: "tool_execution_end", toolCallId: "r1", toolName: "read", args: { path: ".agents/skills/pdf/SKILL.md", limit: 10 }, isError: false });
+      send({ type: "tool_execution_start", toolCallId: "r2", toolName: "read", args: { path: ".agents/skills/failed/SKILL.md" } });
+      send({ type: "tool_execution_end", toolCallId: "r2", toolName: "read", args: { path: ".agents/skills/failed/SKILL.md" }, isError: true });
+      send({ type: "tool_execution_start", toolCallId: "b1", toolName: "bash", args: { command: "head -n 20 .agents/skills/meerkat/SKILL.md" } });
+      send({ type: "tool_execution_end", toolCallId: "b1", toolName: "bash", args: { command: "head -n 20 .agents/skills/meerkat/SKILL.md" }, isError: false });
+      send({ type: "tool_execution_start", toolCallId: "b2", toolName: "bash", args: { command: "grep name .agents/skills/grep/SKILL.md" } });
+      send({ type: "tool_execution_end", toolCallId: "b2", toolName: "bash", args: { command: "grep name .agents/skills/grep/SKILL.md" }, isError: false });
+      send({ type: "message_end", message: { role: "system", content: "Available skills: pdf, meerkat." } });
+    }
     if (text.includes("HANG")) return;
     send({ type: "message_end", message: { role: "assistant", model: "gpt-5.1-codex", content: [{ type: "text", text: "done" }] } });
     send({ type: "turn_end" });
@@ -279,5 +293,28 @@ describe("pi session telemetry — the model", () => {
     assert.equal(models.length, 1, `expected one model event: ${JSON.stringify(events)}`);
     assert.equal(models[0].model, "gpt-5.1-codex");
     await handle.close();
+  });
+});
+
+describe("pi session telemetry — the skill evidence (TP-0419)", () => {
+  it("counts the /skill: command and successful SKILL.md reads, never the availability listing", async (t) => {
+    const f = fixture(t);
+    const events = [];
+    const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log, onEvent: (event) => events.push(event) });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await handle.send("SKILLS", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    await handle.close();
+
+    const evidence = events
+      .filter((event) => event.type === "skill")
+      .map((event) => `${event.source}:${event.name ?? event.path}${event.partial === true ? "(partial)" : ""}`)
+      .sort();
+    assert.deepEqual(evidence, [
+      "file-read:.agents/skills/meerkat/SKILL.md",
+      "file-read:.agents/skills/pdf/SKILL.md(partial)",
+      "slash:pdf",
+    ]);
   });
 });
