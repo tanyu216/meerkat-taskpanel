@@ -61,7 +61,7 @@ import { DomainError } from "../../foundation/errors.mjs";
 import { attachmentToWire } from "../../foundation/wire.mjs";
 import { int, shape, str } from "../requests.mjs";
 import { errorResponse, readRawBody, sendJson } from "../router.mjs";
-import { resolveTask } from "../task-view.mjs";
+import { attachmentsWire, resolveTask } from "../task-view.mjs";
 
 // Declared request schemas, frozen by the contract snapshot (`routes[].request`);
 // the vocabulary lives in `src/server/requests.mjs`.
@@ -114,7 +114,7 @@ export function registerAttachmentRoutes(router, surface) {
 
   router.get("/api/v1/tasks/:ref/attachments", ({ params }) => {
     const task = resolveTask(repos, params.ref);
-    return { task_id: task.id, attachments: repos.attachments.listByTask(task.id).map(attachmentToWire) };
+    return { task_id: task.id, attachments: attachmentsWire(repos, task.id) };
   });
 
   router.delete("/api/v1/attachments/:id", ({ params, actor }) => {

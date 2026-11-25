@@ -1316,7 +1316,7 @@ export function buildQuestionPrompt(rows, input = {}) {
       lines.push(
         `${index + 1}) ${row.card}${title} — accepted producer, required handoff (round ${round}):`,
         `   The card is done and must not be reopened or moved. Read its current delivery:`,
-        `   taskctl issue get ${row.card} --json --include reports --include relations ${flags}`,
+        `   taskctl issue get ${row.card} --json ${flags}`,
         `   Read only the report whose round is ${round}; its \`## Handoff\`, its \`leftovers\` and`,
         "   that round's review observations are the close-out ledger. Give every ledger item",
         "   one disposition — reuse, create, decline or escalate — before the marker.",
@@ -1413,7 +1413,7 @@ export function buildQuestionPrompt(rows, input = {}) {
         "   yourself, and record the lens, candidate and adopted counts there. A kind without",
         "   subagents runs each lens in-turn.",
         `   The evolution card is \`todo\` at round ${round} with no increment planned. Read it:`,
-        `   taskctl issue get ${row.card} --json --include relations --include reports ${flags}`,
+        `   taskctl issue get ${row.card} --json ${flags}`,
         "   Read the `## Evolution` brief: goal, frozen criteria, slice_rounds, max_rounds. The",
         "   criteria are append-only: you may append 1..3 the goal implies (ADR 0037) and",
         "   propose anything else.",

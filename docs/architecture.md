@@ -126,6 +126,16 @@ resource model — and one CLI surface. It **consumes** nothing third-party at r
   `identifier=<ref>` (repeated) is one batched read of refs the caller already holds, and
   `counts=1` adds `{status: n}` over the whole scoped set (with `limit=0`, an aggregate-only
   read). `counts` is returned only when asked, so every existing response is unchanged.
+- A card has **two wire shapes** (TP-0475, ADR 0043). The collection (`GET /api/v1/tasks`,
+  `issue list`) is a *summary*: identity and `title`, routing and status, the actor/claim
+  fields, the derived readiness facts, `acceptance_count` and `evolution_cadence` — never
+  `description`, `acceptance[]` or `evolution`, and `meta` without its two acceptance seeds.
+  The item (`GET /api/v1/tasks/:ref`, `issue get`) carries the full card plus its direct
+  collections — `comments[]`, `reports[]`, `relations{}`, `sessions[]`, `attachments[]` — in
+  one read; the comment trail is capped by `comment_limit` (route default 50, `0` = no cap;
+  the drawer asks for the 200 its renderer shows without a load-more). `activities` stays its
+  own unbounded route. `taskToWire(task, { view })` in
+  `src/foundation/wire.mjs` is the one projection for both.
 - The canonical artifacts are **code-first**: `test/fixtures/contract/api.snapshot.json` and
   `cli.snapshot.json`, regenerated with `--update` and checked by the pre-push hook and CI. There
   is no OpenAPI document, by decision.

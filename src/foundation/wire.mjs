@@ -13,6 +13,7 @@
  * keeps the projection usable (and testable) without a board.
  */
 
+import { EVOLUTION_MAX_ROUNDS_DEFAULT, EVOLUTION_SLICE_ROUNDS_DEFAULT } from "./constants.mjs";
 import { projectPrefix } from "./ids.mjs";
 import { reviewIdentityOf } from "./review-identity.mjs";
 import { slaToWire } from "./sla-config.mjs";
@@ -101,20 +102,62 @@ const COPY_TASK_FIELDS = Object.freeze({
 });
 
 /**
+ * The two card views: a **collection** answers status and routing (`summary`),
+ * an **item** read answers the content too (`full`).
+ *
+ * One field list, with scope stated beside it — a second list per view is the
+ * drift the split exists to prevent. A summary drops the three content-bearing
+ * fields (`description`, `acceptance`, `evolution`) and the two meta seeds that
+ * copy the acceptance baseline; it gains the two facts a list reader still
+ * needs — how many acceptance items the baseline holds, and an evolution's
+ * cadence — without carrying the content itself.
+ */
+const SUMMARY_OMITS = Object.freeze(["description", "acceptance", "evolution"]);
+/** The meta keys a summary drops: the acceptance baseline's content seeds. */
+const SUMMARY_META_OMITS = Object.freeze(["acceptance", "acceptance_legacy"]);
+
+/** An integer, or the fallback — a brief is a writable bag, never trusted raw. */
+function integerOr(value, fallback) {
+  const parsed = typeof value === "number" ? value : Number.parseInt(String(value ?? "").trim(), 10);
+  return Number.isInteger(parsed) ? parsed : fallback;
+}
+
+/** The evolution cadence a summary carries instead of the full brief. */
+function evolutionCadenceOf(task) {
+  const brief = task.evolution ?? {};
+  return {
+    max_rounds: integerOr(brief.max_rounds, EVOLUTION_MAX_ROUNDS_DEFAULT),
+    slice_rounds: integerOr(brief.slice_rounds, EVOLUTION_SLICE_ROUNDS_DEFAULT),
+  };
+}
+
+/** The task's meta without the content seeds a summary omits. */
+function summaryMetaOf(meta) {
+  const source = meta ?? {};
+  if (typeof source !== "object" || Array.isArray(source)) return {};
+  return Object.fromEntries(
+    Object.entries(source).filter(([key]) => !SUMMARY_META_OMITS.includes(key)),
+  );
+}
+
+/**
  * A task, as the CLI/HTTP surface shows it.
  *
  * @param {object} task a core Task DTO
- * @param {{lookup?: (kind: string, id: string) => object|null, parentId?: string|null, acceptanceReady?: boolean, liveSession?: boolean}} [options]
+ * @param {{lookup?: (kind: string, id: string) => object|null, parentId?: string|null, acceptanceReady?: boolean, liveSession?: boolean, view?: "full"|"summary"}} [options]
+ *   `view` defaults to `full` (the item read). `summary` is the collection
+ *   shape: status and routing only, plus `acceptance_count` / `evolution_cadence`.
  */
 export function taskToWire(task, options = {}) {
   const lookup = options.lookup ?? NO_LOOKUP;
+  const view = options.view === "summary" ? "summary" : "full";
   /** @type {Record<string, unknown>} */
   const out = {};
   for (const [field, source] of Object.entries(COPY_TASK_FIELDS)) {
     out[field] = task[source] === undefined ? null : task[source];
   }
   out.labels = Array.isArray(task.labels) ? task.labels : [];
-  out.meta = task.meta ?? {};
+  out.meta = view === "summary" ? summaryMetaOf(task.meta) : (task.meta ?? {});
   const identity = reviewIdentityOf(task);
   // The readable word for what a card is *for*. ADR 0014 made `review` a stored
   // kind; ADR 0027 adds `evolution`. `role` stays the external discriminant, so
@@ -178,6 +221,14 @@ export function taskToWire(task, options = {}) {
   // the next action from this one field. Parsing is defensive: a card's `meta`
   // is a writable bag, and a junk value must never break a read.
   out.stall = stallOf(task);
+  if (view === "summary") {
+    // TP-0475 — the collection shape. The content fields go; the two derived
+    // facts a list reader still needs replace them, so a board never has to
+    // fetch the item it is only counting.
+    for (const field of SUMMARY_OMITS) delete out[field];
+    out.acceptance_count = Array.isArray(task.acceptance) ? task.acceptance.length : 0;
+    out.evolution_cadence = evolutionCadenceOf(task);
+  }
   return out;
 }
 

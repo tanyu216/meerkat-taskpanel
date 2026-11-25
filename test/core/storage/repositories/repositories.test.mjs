@@ -903,6 +903,24 @@ describe("repositories/comments", () => {
     });
   });
 
+  it("reads limit 0 as no cap, while an omitted limit keeps the 500-row default", async () => {
+    await board(({ db, repos }) => {
+      ensureActor(db, "linus");
+      const task = makeTask(repos);
+      for (let index = 1; index <= 501; index += 1) {
+        repos.comments.append(
+          normalizeCommentCreate(
+            { body: `c${index}`, kind: "note", author: { kind: "agent", id: "linus" } },
+            { now: TS, id: `c${String(index).padStart(3, "0")}`, taskId: task.id },
+          ),
+        );
+      }
+      assert.equal(repos.comments.list({ taskId: task.id }).length, 500, "an omitted limit keeps the default");
+      assert.equal(repos.comments.list({ taskId: task.id, limit: 0 }).length, 501, "0 is no cap");
+      assert.equal(repos.comments.list({ taskId: task.id, limit: 501 }).length, 501);
+    });
+  });
+
   it("finds the human decisions on a task (I5)", async () => {
     await board(({ db, repos }) => {
       ensureActor(db, "Terry");

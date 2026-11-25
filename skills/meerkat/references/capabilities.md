@@ -95,6 +95,12 @@ worker re-claims before writing.
 The patrol reads `identifier`, `status`, `heartbeat_at`, `claimed_by_actor`,
 `assignee`. Truncation is inferred when `tasks.length >= board-limit`.
 
+A row is the **summary** shape: status and routing plus `title`,
+`acceptance_count` and `evolution_cadence` — never `description`, `acceptance[]`
+or `evolution`. Read a row's content with `issue get`, which carries the full
+card and its comments, reports, relations, sessions and attachments in one
+request.
+
 The same read takes scope filters without a second request: `--parent <ref>`,
 `--kind`, `--label` (repeatable), `--target`, `--meta k=v` (repeatable) and
 `--assignee <name>`. They are applied in SQL before `--limit`, so a narrow read

@@ -152,7 +152,9 @@ export function isKnownEvent(event) {
  *
  * `activities` is on every row because the drawer's trail is a projection of the
  * same stream. `task` is never here: the card refresh (`refreshTask`) rereads the
- * row once and patches the board and the open drawer together.
+ * row once and patches the board and the open drawer together — through the
+ * summary collection read while the drawer is closed, and the item read (which
+ * carries the full task) when it is open.
  *
  * @param {{event?: string}} activity
  * @returns {string[]} a subset of `comments|relations|activities|sessions|reports|attachments`

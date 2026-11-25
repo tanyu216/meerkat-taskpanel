@@ -299,16 +299,30 @@ export function evolutionAcceptanceRowsOf(task, reports = {}) {
  */
 export function evolutionProgressOf(task, context = {}) {
   const evolution = evolutionOf(task);
+  // TP-0475 — a board card comes from the list, which carries the cadence as
+  // `evolution_cadence` and not the whole brief. The drawer's item read still
+  // carries `evolution`; read whichever the caller was handed.
+  const cadence = task?.evolution_cadence ?? {};
   const ledger = evolutionLedgerOf(task, {
     deliveryReport: context.report ?? null,
     reviewReport: context.reviewReport ?? null,
   });
+  // A summary card carries no brief and no baseline, so the ledger is empty;
+  // `acceptance_count` is the baseline's length — the same fallback the ledger
+  // takes when a brief has no criteria list — and keeps the round line's total.
+  const criteria = evolutionCriteriaOf(task);
+  const total =
+    criteria.length > 0
+      ? ledger.total
+      : Number.isInteger(task?.acceptance_count)
+        ? task.acceptance_count
+        : ledger.total;
   const children = Array.isArray(context.children) ? context.children : [];
   return {
     round: Math.max(0, Math.trunc(Number(task?.delivery_round) || 0)),
-    maxRounds: positiveInt(evolution.max_rounds, EVOLUTION_MAX_ROUNDS_DEFAULT),
-    sliceRounds: positiveInt(evolution.slice_rounds, EVOLUTION_SLICE_ROUNDS_DEFAULT),
-    total: ledger.total,
+    maxRounds: positiveInt(cadence.max_rounds ?? evolution.max_rounds, EVOLUTION_MAX_ROUNDS_DEFAULT),
+    sliceRounds: positiveInt(cadence.slice_rounds ?? evolution.slice_rounds, EVOLUTION_SLICE_ROUNDS_DEFAULT),
+    total,
     met: ledger.met,
     increment: children.length,
   };

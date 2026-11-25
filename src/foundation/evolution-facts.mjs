@@ -78,9 +78,18 @@ function isTerminal(status) {
 export function evolutionFactsOf(card, input = {}) {
   const meta = card?.meta ?? {};
   const brief = card?.evolution ?? {};
+  // TP-0475 — a list card carries the brief's cadence as `evolution_cadence`
+  // (the item read still carries the whole brief). Read whichever the caller
+  // was handed, so facts derived from a list read cannot silently fall back to
+  // the domain defaults and disagree with the drawer.
+  const cadence = card?.evolution_cadence ?? {};
   const round = intOrNull(card?.delivery_round) ?? 0;
-  const sliceRounds = intOrNull(brief.slice_rounds) ?? EVOLUTION_SLICE_ROUNDS_DEFAULT;
-  const maxRounds = intOrNull(brief.max_rounds) ?? EVOLUTION_MAX_ROUNDS_DEFAULT;
+  const sliceRounds =
+    intOrNull(cadence.slice_rounds) ??
+    intOrNull(brief.slice_rounds) ??
+    EVOLUTION_SLICE_ROUNDS_DEFAULT;
+  const maxRounds =
+    intOrNull(cadence.max_rounds) ?? intOrNull(brief.max_rounds) ?? EVOLUTION_MAX_ROUNDS_DEFAULT;
 
   const checkpointRaw = objectOf(meta.checkpoint);
   const checkpoint =

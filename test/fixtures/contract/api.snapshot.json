@@ -1120,7 +1120,16 @@
       "path": "/api/v1/tasks/:ref",
       "request": {
         "body": null,
-        "query": null
+        "query": {
+          "additionalProperties": true,
+          "properties": {
+            "comment_limit": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
       }
     },
     {
@@ -2389,6 +2398,59 @@
         "kind": "null"
       },
       "shape": "task.reporter"
+    },
+    {
+      "fields": {
+        "acceptance_count": "number",
+        "acceptance_mode": "string",
+        "acceptance_ready": "boolean",
+        "acceptance_revision": "number",
+        "agent_session": "string",
+        "archived_at": "string",
+        "assignee": "object",
+        "assignee_id": "string",
+        "assignee_kind": "null",
+        "awaiting_reason": "string",
+        "blocked_at": "string",
+        "blocked_reason": "string",
+        "claimed_at": "string",
+        "claimed_by": "string",
+        "claimed_by_actor": "object",
+        "claimed_kind": "null",
+        "created_at": "string",
+        "delivery_round": "number",
+        "evolution_cadence": "object",
+        "heartbeat_at": "string",
+        "id": "string",
+        "identifier": "string",
+        "kind": "string",
+        "labels": "array",
+        "live_session": "boolean",
+        "meta": "object",
+        "parent_id": "null",
+        "priority": "string",
+        "project_id": "string",
+        "report_latest_id": "string",
+        "report_waiver": "object",
+        "reporter": "object",
+        "reporter_id": "string",
+        "reporter_kind": "null",
+        "review_of": "null",
+        "review_of_id": "null",
+        "review_round": "null",
+        "role": "string",
+        "sort_order": "number",
+        "source_path": "string",
+        "stall": "object",
+        "status": "string",
+        "status_changed_at": "string",
+        "thread_id": "string",
+        "thread_source": "string",
+        "title": "string",
+        "updated_at": "string",
+        "version": "number"
+      },
+      "shape": "task_summary"
     },
     {
       "fields": {

@@ -1,43 +1,54 @@
 # The card wire object
 
-> The JSON read, `--include`, the task object and the data-reading table. The exported
+> The JSON read, the two card shapes, the task object and the data-reading table. The exported
 > markdown fields and record formats are `records.md`.
 
 ## Reading a card as JSON
 
-`taskctl issue get <ref> --json` answers `{ok:true,data:{…}}`. Without `--include` the payload
-is exactly the three members below. `token_source` rides on `data` for every board-backed
-command; it says where the token came from and is not part of the card.
+A **collection** answers status and routing; an **item** answers the content and its direct
+collections. The two shapes are deliberate: a board polls hundreds of cards and renders none of
+their descriptions, while a drawer opens one and wants everything in one request.
+
+`taskctl issue get <ref> --json` answers `{ok:true,data:{…}}` with the members below.
+`token_source` rides on `data` for every board-backed command; it says where the token came from
+and is not part of the card.
 
 <!-- wire-payload-fields:begin -->
 | Member | What it is |
 |---|---|
-| `task` | The card object — the 48 fields in the next table. |
+| `task` | The full card object — the 49 fields in the next table. |
 | `report_waivers[]` | Every waiver ever recorded, read from the audit trail: `round`, `reason`, `waived_at`, `actor_id`. |
 | `attachments[]` | `id`, `task_id`, `comment_id`, `filename`, `content_type`, `size`, `kind`, `created_at`. The bytes are not in the payload. |
+| `comments[]` | The comment trail, newest first; `--limit <n>` caps it (default 50, `0` = no cap; HTTP `comment_limit`). |
+| `reports[]` | Every delivery report, every round. |
+| `relations{}` | The edge graph: `relations`, `children`, `ancestors`, `descendants`, `blocked_by`, `blocks`, `parent_chain` — `relation list`'s payload minus `task_id`. |
+| `sessions[]` | The card's conversations. |
 <!-- wire-payload-fields:end -->
 
-`issue list` answers `data.tasks[]` — the same `task` object per card, plus `order_debug[]` with
-`--order-debug`. `issue candidates` answers a leaner tuple: `id`, `identifier`, `title`,
+Each collection is **equal to what its standalone command returns** — there is no second
+projection. `activities` deliberately stays its own route: the audit stream is unbounded and no
+item payload carries it.
+
+`issue list` answers `data.tasks[]` with the **summary** shape: the item's status and routing,
+never its content. `issue candidates` answers a leaner tuple still: `id`, `identifier`, `title`,
 `status`, `priority`, `project`, `created`, `sort`, `target`, `meta`, `reason`, `review_of`,
 `review_round` (`capabilities.md` §3).
 
-### `--include` adds the trail, the reports, the edges and the sessions
+### The summary shape (`issue list`)
 
-One read can carry what used to need three commands. Each section lands under its own name and
-is **equal to what the standalone command returns** — there is no second projection:
+A summary is the full object minus `description`, `acceptance` and `evolution`, with the two
+meta content seeds (`meta.acceptance`, `meta.acceptance_legacy`) removed and two derived facts
+added. Its 48 fields are the full list below without those three; the additions are:
 
-<!-- wire-include-fields:begin -->
-| `--include` section | Payload key | Equal to |
+<!-- wire-card-summary-fields:begin -->
+| Field | Type | Source |
 |---|---|---|
-| `comments` | `data.comments[]` | `comment list <ref> --json` → `data.comments` (newest first; `--limit <n>` caps it, default 50, `0` = no cap) |
-| `reports` | `data.reports[]` | `report list <ref> --json` → `data.reports` (every round) |
-| `relations` | `data.relations{relations,children,ancestors,blocked_by,blocks,parent_chain}` | `relation list <ref> --json` → `data`, minus `task_id` |
-| `sessions` | `data.sessions[]` | `session list <ref> --json` → `data.sessions` |
-<!-- wire-include-fields:end -->
+| `acceptance_count` | number | derived — the length of the frozen acceptance baseline, so a queue can say "3 items" without the content |
+| `evolution_cadence` | object | derived — `{max_rounds, slice_rounds}`, the evolution brief's cadence, defaults `12`/`12` off an evolution card |
+<!-- wire-card-summary-fields:end -->
 
-An unknown section, or `--limit` without the `comments` section, is a usage error (exit 2).
-Without `--include` the payload is byte-identical to what it always was.
+A summary is bounded: a card whose description is 64 KiB still answers under 4 KiB, because the
+description is not on the wire at all.
 
 ### The `task` object
 
@@ -100,8 +111,8 @@ Six things this table is easy to get wrong about:
 - **`id` is not the identifier.** `id` is a UUID; `identifier` is `PROJ-0007`. The export's
   `id` key is the identifier — the two shapes use the word differently.
 - **`parent_id` is a UUID, and parenthood lives in relations.** The export writes `parent` as
-  the parent's identifier. Read children, ancestors and blockers with `relation list`, or
-  `issue get --include relations`.
+  the parent's identifier. Read children, ancestors and blockers from `issue get`'s
+  `data.relations`, or with `relation list`.
 - **The actor fields come in pairs.** `assignee` / `reporter` / `claimed_by_actor` are refs
   (`{id, display_name, kind}`); `assignee_id` / `reporter_id` / `claimed_by` are ids.
 - **`acceptance[]` is the contract; `meta.acceptance` is only its seed.** A card whose snapshot
@@ -120,9 +131,10 @@ Six things this table is easy to get wrong about:
 | You need | Read |
 |---|---|
 | the acceptance criteria | `data.task.acceptance[]` — never `meta.acceptance` |
+| how many acceptance items a list row holds | `data.tasks[].acceptance_count` |
 | the description | `data.task.description` |
-| the blockers and children | `issue get --include relations` → `data.relations.blocked_by[]` / `.children[]`, or `relation list` |
-| the delivery evidence | `issue get --include reports` → `data.reports[]`, or `report list <ref>`; `issue get` alone has no reports |
-| the discussion and decisions | `issue get --include comments` → `data.comments[]`, or `comment list <ref>` |
-| who worked on it | `issue get --include sessions` → `data.sessions[]`, or `session list <ref>` |
+| the blockers and children | `issue get` → `data.relations.blocked_by[]` / `.children[]`, or `relation list` |
+| the delivery evidence | `issue get` → `data.reports[]`, or `report list <ref>` |
+| the discussion and decisions | `issue get` → `data.comments[]` (newest first, capped by `--limit`), or `comment list <ref>` |
+| who worked on it | `issue get` → `data.sessions[]`, or `session list <ref>` |
 | the `--if-version` a write needs | `data.task.version` |

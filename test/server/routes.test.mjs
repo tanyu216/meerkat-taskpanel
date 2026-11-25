@@ -2408,3 +2408,168 @@ describe("server — the configured human name reaches header-less writes", () =
     }
   });
 });
+
+describe("server/routes — the two card shapes (TP-0475)", () => {
+  let card;
+
+  before(async () => {
+    dataOf(await call("POST", "/api/v1/projects", { id: "shp", name: "Shapes" }));
+    card = dataOf(
+      await call("POST", "/api/v1/tasks", {
+        project_id: "shp",
+        title: "Two shapes",
+        description: "the item's content, never the collection's",
+        // The create path seeds the frozen baseline from `meta.acceptance`; the
+        // `acceptance_legacy` seed is the other content key a summary strips.
+        meta: {
+          acceptance: ["first item", "second item"],
+          acceptance_legacy: ["seed two"],
+          team: "panel",
+        },
+      }),
+    ).task;
+    for (const body of ["oldest", "middle", "newest"]) {
+      dataOf(await call("POST", `/api/v1/tasks/${card.identifier}/comments`, { body }));
+    }
+  });
+
+  it("answers the collection with status and routing only", async () => {
+    const list = dataOf(await call("GET", "/api/v1/tasks?project_id=shp"));
+    const row = list.tasks.find((task) => task.identifier === card.identifier);
+    assert.ok(row, "the card is on the collection page");
+    assert.equal(row.title, "Two shapes");
+    assert.equal(row.acceptance_count, 2);
+    assert.deepEqual(row.evolution_cadence, { max_rounds: 12, slice_rounds: 12 });
+    for (const field of ["description", "acceptance", "evolution"]) {
+      assert.equal(Object.hasOwn(row, field), false, `a summary must not carry ${field}`);
+    }
+    assert.equal(Object.hasOwn(row.meta, "acceptance"), false, "the meta seed is stripped");
+    assert.equal(Object.hasOwn(row.meta, "acceptance_legacy"), false);
+    assert.equal(row.meta.team, "panel", "the rest of the routing bag stays");
+    for (const field of ["comments", "reports", "relations", "sessions", "attachments"]) {
+      assert.equal(Object.hasOwn(row, field), false, `the collection must not carry ${field}`);
+    }
+  });
+
+  it("keeps a summary under 4 KiB even when the description is 64 KiB", async () => {
+    const big = dataOf(
+      await call("POST", "/api/v1/tasks", {
+        project_id: "shp",
+        title: "Big description",
+        description: "x".repeat(64 * 1024),
+      }),
+    ).task;
+    const list = dataOf(await call("GET", "/api/v1/tasks?project_id=shp"));
+    const row = list.tasks.find((task) => task.identifier === big.identifier);
+    assert.ok(row, "the card is on the collection page");
+    assert.ok(
+      JSON.stringify(row).length < 4 * 1024,
+      `a summary card must stay under 4 KiB: ${JSON.stringify(row).length} bytes`,
+    );
+  });
+
+  it("answers the item with the full card and its direct collections", async () => {
+    const item = dataOf(await call("GET", `/api/v1/tasks/${card.identifier}`));
+    assert.deepEqual(
+      Object.keys(item).sort(),
+      ["attachments", "comments", "relations", "report_waivers", "reports", "sessions", "task"],
+    );
+    assert.equal(item.task.description, "the item's content, never the collection's");
+    assert.deepEqual(item.task.acceptance, ["first item", "second item"]);
+    assert.deepEqual(item.task.evolution, {});
+    assert.equal(item.comments.length, 3);
+    assert.equal(Object.hasOwn(item, "activities"), false, "activities stays its own route");
+  });
+
+  it("caps the comment trail with comment_limit; 0 = no cap; default 50", async () => {
+    const one = dataOf(await call("GET", `/api/v1/tasks/${card.identifier}?comment_limit=1`));
+    assert.equal(one.comments.length, 1);
+    assert.equal(one.comments[0].body, "newest", "newest first");
+
+    const all = dataOf(await call("GET", `/api/v1/tasks/${card.identifier}?comment_limit=0`));
+    assert.equal(all.comments.length, 3);
+
+    const byDefault = dataOf(await call("GET", `/api/v1/tasks/${card.identifier}`));
+    assert.equal(byDefault.comments.length, 3);
+  });
+
+  it("caps the default trail at 50 on a card that has more than 50", async () => {
+    // A three-comment fixture would pass under an unlimited default; 60 makes
+    // the 50 falsifiable and proves the newest 50 are the ones kept.
+    const many = dataOf(
+      await call("POST", "/api/v1/tasks", { project_id: "shp", title: "Many comments" }),
+    ).task;
+    for (let index = 1; index <= 60; index += 1) {
+      dataOf(
+        await call("POST", `/api/v1/tasks/${many.identifier}/comments`, { body: `c${index}` }),
+      );
+    }
+    const byDefault = dataOf(await call("GET", `/api/v1/tasks/${many.identifier}`));
+    assert.equal(byDefault.comments.length, 50, "the route default is 50");
+    assert.equal(byDefault.comments[0].body, "c60", "newest first");
+    assert.equal(byDefault.comments.at(-1).body, "c11", "the newest 50, not the oldest 50");
+
+    const raised = dataOf(
+      await call("GET", `/api/v1/tasks/${many.identifier}?comment_limit=60`),
+    );
+    assert.equal(raised.comments.length, 60);
+
+    const all = dataOf(await call("GET", `/api/v1/tasks/${many.identifier}?comment_limit=0`));
+    assert.equal(all.comments.length, 60, "0 means no cap");
+  });
+
+  it("reads comment_limit=0 as the whole trail, past the 500-row storage default", async () => {
+    // The repository's omitted-limit default is 500; 0 must not inherit it.
+    const bulk = dataOf(
+      await call("POST", "/api/v1/tasks", { project_id: "shp", title: "Past 500" }),
+    ).task;
+    for (let index = 1; index <= 505; index += 1) {
+      dataOf(
+        await call("POST", `/api/v1/tasks/${bulk.identifier}/comments`, { body: `c${index}` }),
+      );
+    }
+    const all = dataOf(await call("GET", `/api/v1/tasks/${bulk.identifier}?comment_limit=0`));
+    assert.equal(all.comments.length, 505, "0 is no cap, not the 500-row default");
+    assert.equal(new Set(all.comments.map((comment) => comment.body)).size, 505);
+
+    const explicit = dataOf(
+      await call("GET", `/api/v1/tasks/${bulk.identifier}?comment_limit=505`),
+    );
+    assert.equal(explicit.comments.length, 505);
+
+    const byDefault = dataOf(await call("GET", `/api/v1/tasks/${bulk.identifier}`));
+    assert.equal(byDefault.comments.length, 50, "the default still returns the newest 50");
+
+    // The standalone read shares the repository, and therefore the spelling.
+    const standalone = dataOf(
+      await call("GET", `/api/v1/tasks/${bulk.identifier}/comments?limit=0`),
+    );
+    assert.equal(standalone.comments.length, 505);
+  });
+
+  it("refuses a negative or unparseable trail limit", async () => {
+    for (const path of [
+      `/api/v1/tasks/${card.identifier}?comment_limit=-1`,
+      `/api/v1/tasks/${card.identifier}?comment_limit=nope`,
+    ]) {
+      const refused = await call("GET", path);
+      assert.equal(refused.status, 400, path);
+      assert.equal(refused.body.error.code, "VALIDATION_FAILED", path);
+      assert.equal(refused.body.error.details.field, "comment_limit", path);
+    }
+    const standalone = await call(
+      "GET",
+      `/api/v1/tasks/${card.identifier}/comments?limit=-1`,
+    );
+    assert.equal(standalone.status, 400, "the standalone read refuses the same spelling");
+    assert.equal(standalone.body.error.code, "VALIDATION_FAILED");
+  });
+
+  it("serves the same relations object its own route does, minus task_id", async () => {
+    const item = dataOf(await call("GET", `/api/v1/tasks/${card.identifier}`));
+    const { task_id: _taskId, ...edges } = dataOf(
+      await call("GET", `/api/v1/tasks/${card.identifier}/relations`),
+    );
+    assert.deepEqual(item.relations, edges);
+  });
+});

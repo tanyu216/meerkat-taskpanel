@@ -39,6 +39,14 @@ export function createCommentsRepository(db) {
      * the question payload, "answered after") walks the trail oldest-first.
      * `after` is a `created_at` cursor and keeps filtering `created_at > ?` in
      * either direction — a `desc` read is not a "previous page" cursor.
+     *
+     * `limit: 0` is the **no-cap** spelling (the item read's `comment_limit=0`
+     * and `comment list --limit 0`): the `LIMIT` clause is omitted, so the read
+     * is genuinely unbounded rather than silently falling back to the 500-row
+     * default. An *omitted* limit keeps that default, which is what the internal
+     * predicates (an epic rollup, the delivery trail) rely on. The routes that
+     * accept a caller's limit refuse a negative one, so `LIMIT -1` is never a
+     * second spelling of "no cap".
      */
     list(filter = {}) {
       const clauses = [];
@@ -59,8 +67,11 @@ export function createCommentsRepository(db) {
       const direction = filter.order === "desc" ? "DESC" : "ASC";
       const sql = `SELECT ${SELECT_LIST} FROM comments
                    ${clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : ""}
-                   ORDER BY created_at ${direction}, id ${direction} LIMIT ?`;
-      return db.prepare(sql).all(...values, limit).map(commentFromRow);
+                   ORDER BY created_at ${direction}, id ${direction}${limit === 0 ? "" : " LIMIT ?"}`;
+      return db
+        .prepare(sql)
+        .all(...(limit === 0 ? values : [...values, limit]))
+        .map(commentFromRow);
     },
 
     /**

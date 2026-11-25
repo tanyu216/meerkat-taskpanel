@@ -633,7 +633,7 @@ function patrolReport(opts, nowMs) {
  * The newest report an evolution's independent review wrote, or `null`.
  *
  * The review list is the board's `--review-of` read; the report is the review
- * card's own `--include reports` read. Two calls, both read-only, both bounded
+ * card's own item read (`issue get`). Two calls, both read-only, both bounded
  * by the route (20 reviews) and by the report store. A failure is recorded in
  * the caller's `errors` and answered with `null` — an unreadable evaluation is
  * unknown, not "no unmet criteria".
@@ -661,9 +661,9 @@ function readNewestEvolutionReport({ opts, ref, errors }) {
   const newest = reviews[0];
   const reviewRef = String(newest.task.identifier ?? "");
   if (reviewRef === "") return null;
-  // `--limit` is deliberately absent: `issue get` accepts it only with
-  // `--include comments`, and the report list needs no cap.
-  const read = inspectRead(opts, ["issue", "get", reviewRef, "--json", "--include", "reports"]);
+  // TP-0475 — the item read carries the review card's reports and its (capped)
+  // comment trail; the report list needs no cap of its own.
+  const read = inspectRead(opts, ["issue", "get", reviewRef, "--json"]);
   if (!read.ok) {
     errors.push(`evolutions: ${ref}: review ${reviewRef} unreadable: ${read.error}`);
     return null;

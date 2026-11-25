@@ -203,8 +203,19 @@ describe("cli/issue — create, list, get", () => {
       const limited = dataOf(run(["issue", "list", "--limit", "1", "--json"]));
       assert.equal(limited.tasks.length, 1);
 
+      // TP-0475 — a collection row is the summary shape: status and routing,
+      // with the two derived facts, never the content.
+      const row = all.tasks[0];
+      assert.equal(row.title, "Ship M2");
+      assert.equal(Object.hasOwn(row, "acceptance_count"), true);
+      assert.equal(Object.hasOwn(row, "evolution_cadence"), true);
+      for (const field of ["description", "acceptance", "evolution"]) {
+        assert.equal(Object.hasOwn(row, field), false, `a summary must not carry ${field}`);
+      }
+      assert.equal(Object.hasOwn(row.meta, "acceptance"), false, "the meta seed is stripped");
+
       const human = run(["issue", "list"]);
-      assert.match(human.stdout, /DEMO-0001\s+todo\s+medium/);
+      assert.match(human.stdout, /DEMO-0001\s+Ship M2\s+todo\s+medium/);
     });
   });
 
@@ -311,10 +322,13 @@ describe("cli/issue — create, list, get", () => {
   // a truncated — but exit-0 — stdout. The loop's board read is exactly this
   // call, and a truncated board is a loop that sees nothing.
   it("gives the pipe the whole list when the payload outgrows the pipe buffer", async () => {
-    const filler = "lorem ipsum ".repeat(700);
+    // TP-0475 — a list row is the summary shape, so the filler has to live in a
+    // field the collection still carries: the title. The drain bug is about the
+    // CLI's stdout, not about which field made the payload big.
+    const filler = "lorem ipsum ".repeat(600);
     await board(async ({ run }) => {
       for (let index = 0; index < 12; index += 1) {
-        createIssue(run, ["--title", `bulk ${index}`, "--description", filler]);
+        createIssue(run, ["--title", `bulk ${index} ${filler}`]);
       }
       const listed = run(["issue", "list", "--limit", "500", "--json"]);
       assert.equal(listed.status, 0);
@@ -390,7 +404,26 @@ describe("cli/issue — create, list, get", () => {
   });
 });
 
-describe("cli/issue — `issue get --include`", () => {
+describe("cli/issue — `issue get` item read", () => {
+  /**
+   * Seed a trail straight over HTTP. 505 `taskctl comment add` processes would
+   * dominate the suite for the same rows; the CLI's own reads are what this
+   * case is about.
+   */
+  async function seedComments(url, token, ref, count) {
+    for (let index = 1; index <= count; index += 1) {
+      const response = await fetch(
+        `${url}/api/v1/tasks/${encodeURIComponent(ref)}/comments`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+          body: JSON.stringify({ body: `c${index}` }),
+        },
+      );
+      assert.equal(response.ok, true, `seed comment ${index}`);
+    }
+  }
+
   /** A card with comments, a report, a blocker edge and a session. */
   async function seeded(run) {
     const created = createIssue(run, ["--title", "Needs a progress answer"]);
@@ -406,42 +439,26 @@ describe("cli/issue — `issue get --include`", () => {
     return { ref, blocker: blocker.task.identifier };
   }
 
-  it("leaves the default payload alone and adds only the requested sections", async () => {
+  it("carries the card, its trail and every direct collection in one answer", async () => {
     await board(async ({ run }) => {
       const { ref } = await seeded(run);
-
-      const plain = dataOf(run(["issue", "get", ref, "--json"]));
-      assert.deepEqual(
-        Object.keys(plain).sort(),
-        ["attachments", "report_waivers", "task", "token_source"],
-        "without --include the payload is the one it always was",
-      );
-
-      const one = dataOf(run(["issue", "get", ref, "--json", "--include", "comments"]));
-      assert.deepEqual(Object.keys(one).sort(), [
-        "attachments", "comments", "report_waivers", "task", "token_source",
-      ]);
-      assert.equal(one.comments.length, 2);
-
-      const all = dataOf(run([
-        "issue", "get", ref, "--json",
-        "--include", "comments", "--include", "reports",
-        "--include", "relations", "--include", "sessions",
-      ]));
-      for (const key of ["comments", "reports", "relations", "sessions"]) {
-        assert.ok(Object.hasOwn(all, key), `--include all must carry ${key}`);
-      }
+      const got = dataOf(run(["issue", "get", ref, "--json"]));
+      assert.deepEqual(Object.keys(got).sort(), [
+        "attachments", "comments", "relations", "report_waivers", "reports",
+        "sessions", "task", "token_source",
+      ], "the item read carries the five collections; activities stays its own route");
+      assert.equal(got.comments.length, 2);
+      assert.equal(got.relations.blocked_by.length, 1);
+      assert.equal(got.reports.length >= 1, true, "the delivery report is on the item");
+      assert.equal(got.sessions.length, 1);
+      assert.equal(Object.hasOwn(got, "activities"), false);
     });
   });
 
   it("returns exactly what each standalone read returns", async () => {
     await board(async ({ run }) => {
       const { ref } = await seeded(run);
-      const got = dataOf(run([
-        "issue", "get", ref, "--json",
-        "--include", "comments", "--include", "reports",
-        "--include", "relations", "--include", "sessions",
-      ]));
+      const got = dataOf(run(["issue", "get", ref, "--json"]));
 
       assert.deepEqual(
         got.comments,
@@ -450,54 +467,65 @@ describe("cli/issue — `issue get --include`", () => {
       assert.deepEqual(got.reports, dataOf(run(["report", "list", ref, "--json"])).reports);
       assert.deepEqual(got.sessions, dataOf(run(["session", "list", ref, "--json"])).sessions);
 
-      // `relation list` is the same object minus the two keys the card read already
-      // answers: `task_id` (it is `data.task.id`) and the CLI's own `token_source`.
+      // `relation list` is the same object minus the two keys the card read
+      // already answers: `task_id` (it is `data.task.id`) and `token_source`.
       const { task_id: _taskId, token_source: _tokenSource, ...edges } =
         dataOf(run(["relation", "list", ref, "--json"]));
       assert.deepEqual(got.relations, edges);
-      assert.equal(got.relations.blocked_by.length, 1);
     });
   });
 
-  it("caps the comment trail with --limit, newest first", async () => {
+  it("caps the comment trail with --limit, newest first; 0 means no cap", async () => {
     await board(async ({ run }) => {
       const { ref } = await seeded(run);
-      const one = dataOf(run([
-        "issue", "get", ref, "--json", "--include", "comments", "--limit", "1",
-      ]));
+      const one = dataOf(run(["issue", "get", ref, "--json", "--limit", "1"]));
       assert.equal(one.comments.length, 1);
       assert.equal(one.comments[0].body, "second note");
 
-      const none = dataOf(run([
-        "issue", "get", ref, "--json", "--include", "comments", "--limit", "0",
-      ]));
+      const none = dataOf(run(["issue", "get", ref, "--json", "--limit", "0"]));
       assert.equal(none.comments.length, 2, "0 means no cap");
     });
   });
 
-  it("refuses an unknown section, and --limit without the comments section", async () => {
-    await board(async ({ run }) => {
-      createIssue(run);
+  it("reads --limit 0 as the whole trail, past the 500-row storage default", async () => {
+    await board(async ({ run, url, token }) => {
+      const created = createIssue(run, ["--title", "Trail past 500"]);
+      await seedComments(url, token, created.task.identifier, 505);
 
-      const bogus = run(["issue", "get", "DEMO-0001", "--json", "--include", "bogus"]);
-      assert.equal(bogus.status, 2);
-      const err = errorOf(bogus);
-      assert.equal(err.code, "CLI_USAGE");
-      assert.match(JSON.stringify(err.hint), /comments\|reports\|relations\|sessions/);
+      const all = dataOf(
+        run(["issue", "get", created.task.identifier, "--json", "--limit", "0"]),
+      );
+      assert.equal(all.comments.length, 505, "0 is no cap, not the 500-row default");
 
-      const lonely = run(["issue", "get", "DEMO-0001", "--json", "--limit", "5"]);
-      assert.equal(lonely.status, 2);
-      assert.equal(errorOf(lonely).code, "CLI_USAGE");
+      const byDefault = dataOf(run(["issue", "get", created.task.identifier, "--json"]));
+      assert.equal(byDefault.comments.length, 50, "the default is still the newest 50");
+
+      const explicit = dataOf(
+        run(["issue", "get", created.task.identifier, "--json", "--limit", "505"]),
+      );
+      assert.equal(explicit.comments.length, 505);
     });
   });
 
-  it("summarises the included sections in the human read", async () => {
+  it("refuses the removed --include flag as an unknown option (exit 2)", async () => {
+    await board(async ({ run }) => {
+      createIssue(run);
+      const bogus = run(["issue", "get", "DEMO-0001", "--json", "--include", "comments"]);
+      assert.equal(bogus.status, 2);
+      assert.equal(errorOf(bogus).code, "CLI_USAGE");
+      assert.match(JSON.stringify(errorOf(bogus)), /--include/);
+    });
+  });
+
+  it("summarises the collections in the human read", async () => {
     await board(async ({ run }) => {
       const { ref } = await seeded(run);
-      const human = run(["issue", "get", ref, "--include", "comments", "--include", "reports"]);
+      const human = run(["issue", "get", ref]);
       assert.equal(human.status, 0, human.stderr);
       assert.match(human.stdout, /2 comments/);
       assert.match(human.stdout, /1 report/);
+      assert.match(human.stdout, /1 blockers, 0 children/);
+      assert.match(human.stdout, /1 session/);
     });
   });
 });

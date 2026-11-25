@@ -578,7 +578,10 @@ describe("web/board — the live stream drives the revision", () => {
   it("a task-scoped event refreshes just that task and raises the revision", async () => {
     const { board, startEvents } = await freshBoard();
     seedTask(board);
-    const calls = installFetch({ "GET /api/v1/tasks/td_1": () => ok({ task: { id: "td_1", identifier: "TD-1", status: "todo", version: 9 } }) });
+    const calls = installFetch({
+      "GET /api/v1/tasks": () =>
+        ok({ tasks: [{ id: "td_1", identifier: "TD-1", status: "todo", version: 9 }] }),
+    });
 
     startEvents();
     FakeEventSource.instances.at(-1).emit(12, { event: "task_updated", task_id: "td_1" });
@@ -587,8 +590,11 @@ describe("web/board — the live stream drives the revision", () => {
 
     assert.equal(board.revision, 12);
     assert.equal(board.tasks[0].version, 9);
-    // Incremental: one task read, no full board reload.
-    assert.deepEqual(calls.map((c) => c.url), ["/api/v1/tasks/td_1"]);
+    // Incremental: one summary read, no full board reload and no item read —
+    // the row the board draws is the summary shape.
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /^\/api\/v1\/tasks\?identifier=TD-1(&|$)/);
+    assert.match(calls[0].url, /[?&]limit=1(&|$)/);
   });
 
   it("re-reads a card's original when its review card changes (TP-0242)", async () => {
@@ -602,8 +608,13 @@ describe("web/board — the live stream drives the revision", () => {
       { id: "td_r", identifier: "TD-R1", status: "in_review", version: 2, title: "review", labels: [], review_of_id: "td_1", parent_id: null, acceptance_mode: "off", acceptance_ready: false },
     ];
     const calls = installFetch({
-      "GET /api/v1/tasks/td_r": () => ok({ task: { id: "td_r", identifier: "TD-R1", status: "done", version: 3, review_of_id: "td_1", acceptance_ready: false } }),
-      "GET /api/v1/tasks/td_1": () => ok({ task: { id: "td_1", identifier: "TD-1", status: "in_review", version: 4, acceptance_ready: true } }),
+      "GET /api/v1/tasks": (call) => {
+        const identifier = new URL(call.url, "http://board").searchParams.get("identifier");
+        if (identifier === "TD-1") {
+          return ok({ tasks: [{ id: "td_1", identifier: "TD-1", status: "in_review", version: 4, acceptance_ready: true }] });
+        }
+        return ok({ tasks: [{ id: "td_r", identifier: "TD-R1", status: "done", version: 3, review_of_id: "td_1", acceptance_ready: false }] });
+      },
     });
 
     startEvents();
@@ -611,7 +622,8 @@ describe("web/board — the live stream drives the revision", () => {
     mock.timers.tick(100);
     await settle();
 
-    assert.deepEqual(calls.map((call) => call.url).sort(), ["/api/v1/tasks/td_1", "/api/v1/tasks/td_r"]);
+    assert.equal(calls.length, 2, "one summary row per affected card");
+    assert.ok(calls.every((call) => call.url.startsWith("/api/v1/tasks?identifier=")));
     assert.equal(board.tasks.find((task) => task.id === "td_1").acceptance_ready, true);
   });
 
@@ -622,8 +634,13 @@ describe("web/board — the live stream drives the revision", () => {
       { id: "td_c", identifier: "TD-C", status: "in_progress", version: 2, title: "child", labels: [], review_of_id: null, parent_id: "td_p", acceptance_ready: false },
     ];
     const calls = installFetch({
-      "GET /api/v1/tasks/td_c": () => ok({ task: { id: "td_c", identifier: "TD-C", status: "done", version: 3, parent_id: "td_p", acceptance_ready: false } }),
-      "GET /api/v1/tasks/td_p": () => ok({ task: { id: "td_p", identifier: "TD-P", status: "in_review", version: 4, acceptance_ready: true } }),
+      "GET /api/v1/tasks": (call) => {
+        const identifier = new URL(call.url, "http://board").searchParams.get("identifier");
+        if (identifier === "TD-P") {
+          return ok({ tasks: [{ id: "td_p", identifier: "TD-P", status: "in_review", version: 4, acceptance_ready: true }] });
+        }
+        return ok({ tasks: [{ id: "td_c", identifier: "TD-C", status: "done", version: 3, parent_id: "td_p", acceptance_ready: false }] });
+      },
     });
 
     startEvents();
@@ -631,7 +648,8 @@ describe("web/board — the live stream drives the revision", () => {
     mock.timers.tick(100);
     await settle();
 
-    assert.deepEqual(calls.map((call) => call.url).sort(), ["/api/v1/tasks/td_c", "/api/v1/tasks/td_p"]);
+    assert.equal(calls.length, 2, "one summary row per affected card");
+    assert.ok(calls.every((call) => call.url.startsWith("/api/v1/tasks?identifier=")));
     assert.equal(board.tasks.find((task) => task.id === "td_p").acceptance_ready, true);
   });
 
@@ -676,7 +694,10 @@ describe("web/board — the live stream drives the revision", () => {
   it("the revision is a max — a stale replay never lowers it", async () => {
     const { board, startEvents } = await freshBoard();
     seedTask(board);
-    installFetch({ "GET /api/v1/tasks/td_1": () => ok({ task: { id: "td_1", identifier: "TD-1", status: "todo", version: 4 } }) });
+    installFetch({
+      "GET /api/v1/tasks": () =>
+        ok({ tasks: [{ id: "td_1", identifier: "TD-1", status: "todo", version: 4 }] }),
+    });
     board.revision = 20;
 
     startEvents();
@@ -689,7 +710,10 @@ describe("web/board — the live stream drives the revision", () => {
   it("an incoming event does not clear an open conflict panel", async () => {
     const { board, startEvents } = await freshBoard();
     seedTask(board);
-    installFetch({ "GET /api/v1/tasks/td_1": () => ok({ task: { id: "td_1", identifier: "TD-1", status: "done", version: 9 } }) });
+    installFetch({
+      "GET /api/v1/tasks": () =>
+        ok({ tasks: [{ id: "td_1", identifier: "TD-1", status: "done", version: 9 }] }),
+    });
     board.conflict = { identifier: "TD-1", expectedVersion: 3, currentVersion: 5 };
 
     startEvents();
@@ -745,10 +769,9 @@ describe("web/board — the live stream drives the revision", () => {
   it("removes an archived card from the board", async () => {
     const { board, startEvents } = await freshBoard();
     seedTask(board);
-    installFetch({
-      "GET /api/v1/tasks/td_1": () =>
-        ok({ task: { id: "td_1", identifier: "TD-1", status: "done", version: 10, archived_at: "2026-10-19T00:00:00.000Z" } }),
-    });
+    // An archived card is absent from the collection; the empty summary read is
+    // the signal that it left the board.
+    installFetch({ "GET /api/v1/tasks": () => ok({ tasks: [] }) });
 
     startEvents();
     FakeEventSource.instances.at(-1).emit(16, { event: "task_archived", task_id: "td_1" });
@@ -804,9 +827,14 @@ describe("web/board — the live stream drives the revision", () => {
 
     assert.equal(board.detail.task.version, 2, "the drawer sees the refreshed row");
     assert.equal(
-      calls.filter((call) => call.url === "/api/v1/tasks/td_1").length,
+      calls.filter((call) => call.url.startsWith("/api/v1/tasks/td_1")).length,
       1,
-      "one task read for the event",
+      "one item read for the event",
+    );
+    // The drawer keeps its 200-row trail, and so does the event refresh.
+    assert.match(
+      calls.find((call) => call.url.startsWith("/api/v1/tasks/td_1")).url,
+      /[?&]comment_limit=200(&|$)/,
     );
     assert.equal(
       calls.some((call) => call.url === "/api/v1/tasks/TD-1"),
@@ -1361,20 +1389,38 @@ describe("web/board — opening the detail drawer", () => {
     assert.equal(board.detail, null, "…with no content yet — the view shows its skeleton");
     assert.equal(board.selectedRef, "TD-1");
 
-    release(ok({ task: wireTask("TD-1") }));
+    release(
+      ok({
+        task: wireTask("TD-1"),
+        comments: [{ id: "c1", body: "latest" }],
+        report_waivers: [],
+        relations: {},
+        reports: [],
+        sessions: [],
+        attachments: [],
+      }),
+    );
     await pending;
     assert.equal(board.detail.task.identifier, "TD-1");
-    // The drawer asks for the 50 newest, newest first — the server keeps ASC as
-    // its default for the SSE replay cursor.
+    assert.equal(board.detail.comments.length, 1, "the item read carries the trail");
+    // TP-0475 — the item read is one request. The drawer does not fan out to
+    // the five collection routes; only the unbounded audit stream is separate.
+    const itemCalls = calls.filter((call) => /\/tasks\/TD-1(\?|$)/.test(call.url));
+    assert.equal(itemCalls.length, 1, "one item read, no per-collection reads");
+    // The drawer renders its whole trail with no load-more, so it keeps the 200
+    // it always fetched rather than the item route's list-shaped default of 50.
+    assert.match(itemCalls[0].url, /[?&]comment_limit=200(&|$)/);
+    assert.equal(
+      calls.some((call) => /\/(comments|relations|sessions|reports|attachments)(\?|$)/.test(call.url)),
+      false,
+      "openDetail must not repeat the collections the item already carries",
+    );
+    // The audit trail stays its own read, and the drawer asks for the 50 newest
+    // — the server keeps ASC as its default for the SSE replay cursor.
     assert.match(
       calls.find((call) => call.url.includes("/activities")).url,
       /[?&]order=desc(&|$)/,
       "the drawer's activity read asks for descending order",
-    );
-    assert.match(
-      calls.find((call) => call.url.includes("/comments")).url,
-      /[?&]order=desc(&|$)/,
-      "the drawer's comment read asks for descending order too",
     );
   });
 

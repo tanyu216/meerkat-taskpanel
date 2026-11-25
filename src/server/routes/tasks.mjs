@@ -16,9 +16,9 @@
 import { PRIORITIES, TASK_KINDS, TASK_OPS } from "../../core/index.mjs";
 import { liveSessionTaskIds } from "../../core/commands/agent-sessions.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
-import { attachmentToWire, reportToWire, workflowToWire } from "../../foundation/wire.mjs";
-import { arr, bool, int, intOrUndefined, project, REQUEST, shape, str, truthy } from "../requests.mjs";
-import { lookupFor, resolveTask, taskPayload, taskWire } from "../task-view.mjs";
+import { reportToWire, workflowToWire } from "../../foundation/wire.mjs";
+import { arr, bool, int, intOrUndefined, project, REQUEST, shape, str, trailLimitOr, truthy } from "../requests.mjs";
+import { lookupFor, reportsWire, resolveTask, taskDetail, taskPayload, taskWire } from "../task-view.mjs";
 
 // Declared request schemas — what the contract snapshot freezes
 // (`routes[].request`); `src/server/requests.mjs` owns the vocabulary and the
@@ -111,6 +111,17 @@ const CANDIDATES_QUERY = shape(
   { assignee: str(), stale: str(), include_unassigned: str(), order_debug: str() },
   ["assignee"],
 );
+
+/**
+ * `GET /api/v1/tasks/:ref` — the item read's one knob.
+ *
+ * `comment_limit` bounds the item's comment trail only (`0` = no cap), like
+ * `GET …/comments`'s `limit`. The default matches the CLI's: a one-shot progress
+ * answer carries the newest 50 and can ask for more.
+ */
+const DETAIL_QUERY = shape({ comment_limit: str() });
+/** The item read's default trail length: the newest 50. */
+const COMMENT_LIMIT_DEFAULT = 50;
 
 // The six task bodies are **projected** from the command's own input declaration
 // (`src/core/commands/tasks-input.mjs`), so this route's shape, the CLI's flags
@@ -300,6 +311,9 @@ export function registerTaskRoutes(router, surface) {
         taskWire(repos, task, {
           parentId: parents.get(task.id) ?? null,
           liveSession: liveSessions.has(task.id),
+          // TP-0475 — a collection answers status and routing only. The content
+          // fields and their collections are the item read's.
+          view: "summary",
         }),
       ),
       // The scoped set's size and its non-terminal slice: a client that reads a
@@ -410,16 +424,15 @@ export function registerTaskRoutes(router, surface) {
     return { candidates, ...(orderDebug === null ? {} : { order_debug: orderDebug }) };
   }, { query: CANDIDATES_QUERY });
 
-  router.get("/api/v1/tasks/:ref", ({ params }) => {
+  router.get("/api/v1/tasks/:ref", ({ params, query }) => {
     const task = resolveTask(repos, params.ref);
-    // The detail read carries the attachment metadata. The board list does not
-    // (an unbounded array on every card), and neither do mutation responses —
-    // `taskPayload` stays lean; this route composes the extra collection.
-    return {
-      ...taskPayload(repos, task),
-      attachments: repos.attachments.listByTask(task.id).map(attachmentToWire),
-    };
-  });
+    // TP-0475 — the item read carries the card's five direct collections in one
+    // answer. The list stays status-only; mutation responses stay lean
+    // (`taskPayload`); `activities` keeps its own unbounded route.
+    return taskDetail(repos, task, {
+      commentLimit: trailLimitOr(query.get("comment_limit"), COMMENT_LIMIT_DEFAULT, "comment_limit"),
+    });
+  }, { query: DETAIL_QUERY });
 
   router.patch("/api/v1/tasks/:ref", ({ params, body, actor }) => {
     const current = resolveTask(repos, params.ref);
@@ -606,7 +619,6 @@ export function registerTaskRoutes(router, surface) {
 
   router.get("/api/v1/tasks/:ref/reports", ({ params }) => {
     const task = resolveTask(repos, params.ref);
-    const lookup = lookupFor(repos);
-    return { reports: commands.listReports({ taskId: task.id }).map((report) => reportToWire(report, { lookup })) };
+    return { reports: reportsWire(repos, task.id) };
   });
 }

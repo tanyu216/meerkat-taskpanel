@@ -914,9 +914,8 @@ function readDecisionPacket({ invoke, log, action, ref }) {
       if (bestRound === null) return task;
       return round > bestRound ? task : best;
     }, reviews[0]);
-    const readReview = invoke([
-      "issue", "get", String(newest.identifier), "--json", "--include", "reports",
-    ]);
+    // TP-0475 — the item read carries the review card's reports, no flag needed.
+    const readReview = invoke(["issue", "get", String(newest.identifier), "--json"]);
     if (!readReview.ok) return omit("review get", readReview.error);
     const reports = (Array.isArray(readReview.data?.reports) ? readReview.data.reports : []).filter(
       (report) => report !== null && typeof report === "object",

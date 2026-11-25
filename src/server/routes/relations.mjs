@@ -5,7 +5,7 @@
 
 import { relationToWire } from "../../foundation/wire.mjs";
 import { bool, REQUEST, shape, str } from "../requests.mjs";
-import { resolveTask } from "../task-view.mjs";
+import { relationsWire, resolveTask } from "../task-view.mjs";
 
 // Declared request schema, frozen by the contract snapshot (`routes[].request`);
 // the vocabulary lives in `src/server/requests.mjs`.
@@ -17,26 +17,10 @@ export function registerRelationRoutes(router, surface) {
 
   router.get("/api/v1/tasks/:ref/relations", ({ params }) => {
     const task = resolveTask(repos, params.ref);
-    const listing = commands.listRelations({ taskId: task.id });
-    return {
-      task_id: task.id,
-      relations: listing.relations.map(relationToWire),
-      children: listing.children.map(relationToWire),
-      ancestors: listing.ancestors.map(relationToWire),
-      // The epic drawer's recursive list. Card rows (`id` / `identifier` /
-      // `title` / `status` / `kind`), already the projection the client renders,
-      // so they cross the wire as they are — the drawer must not have to page the
-      // roster to learn an epic's grandchildren.
-      descendants: listing.descendants,
-      blocked_by: listing.blockedBy.map(relationToWire),
-      blocks: listing.blocks.map(relationToWire),
-      // Task **ids** on this card's parent chain, either direction — what the
-      // drawer's prerequisite picker leaves out of its candidates, so a card the
-      // `blocks` guard would refuse with `RELATION_CYCLE` is never offered
-      // (T-20261015-104813). Ids, not relation rows: the caller is filtering a
-      // roster by identity, not rendering an edge.
-      parent_chain: listing.parentChain,
-    };
+    // The edge graph's one projection (`server/task-view.mjs#relationsWire`);
+    // `task_id` rides beside it because `relation list` names the card, and the
+    // item read (which already carries `task.id`) drops it.
+    return { task_id: task.id, ...relationsWire(repos, task.id) };
   });
 
   router.post("/api/v1/tasks/:ref/relations", ({ params, body, actor }) => {

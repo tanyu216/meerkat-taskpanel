@@ -9,7 +9,8 @@ The workflow, in one paragraph: read the claimable set with
 `taskctl issue candidates --assignee <me> --json`, take exactly one card with
 `taskctl issue move <ref> in_progress`, keep it fresh with `taskctl issue heartbeat <ref>`, and
 read it with `taskctl issue get <ref> --json` — the frozen `acceptance[]` is the contract, and
-`--include comments --include reports` carries the trail and the deliveries. Record decisions
+the same read carries `comments[]`, `reports[]`, `relations{}`, `sessions[]` and
+`attachments[]`. Record decisions
 as comments (`taskctl comment add <ref> --kind decision|note|question --body …`); a question
 for the **director** is an agent `question` followed by a bounded hold,
 `taskctl issue wait <ref> --question <id>` (`answered` continues in the same turn; re-claim if

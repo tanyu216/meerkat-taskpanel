@@ -35,6 +35,7 @@
  * are still declared by hand — nothing else consumes them.
  */
 
+import { DomainError } from "../foundation/errors.mjs";
 import {
   COMMENT_KINDS,
   inputOf,
@@ -157,4 +158,33 @@ export function intOrUndefined(value) {
   if (value === null || value === undefined || value === "") return undefined;
   const parsed = Number.parseInt(String(value), 10);
   return Number.isInteger(parsed) ? parsed : undefined;
+}
+
+/**
+ * A trail bound: `?limit=50` / `?comment_limit=0` — a non-negative integer, or
+ * `fallback` when the value is absent.
+ *
+ * `0` is a real value: the documented **no-cap** spelling of a trail read (the
+ * comments repository omits its `LIMIT` for it). A negative or unparseable
+ * value is refused here rather than passed on, because `-1` would reach SQLite's
+ * `LIMIT` and silently mean "unbounded" — a second spelling of 0 that the docs
+ * never promised, and a `nope` would quietly become the default.
+ *
+ * @param {string|string[]|null|undefined} value
+ * @param {number} fallback the value an absent bound takes
+ * @param {string} field the query field, named in the refusal
+ * @returns {number}
+ */
+export function trailLimitOr(value, fallback, field) {
+  if (value === null || value === undefined || value === "") return fallback;
+  const text = Array.isArray(value) ? String(value.at(-1)) : String(value);
+  const parsed = /^\d+$/.test(text.trim()) ? Number.parseInt(text.trim(), 10) : NaN;
+  if (!Number.isSafeInteger(parsed)) {
+    throw new DomainError("VALIDATION_FAILED", {
+      message: `${field} must be a non-negative integer (0 = no cap), got ${JSON.stringify(value)}`,
+      details: { field, received: value, min: 0 },
+      hint: { fix: `${field}=<n> with n >= 0; 0 returns the whole trail` },
+    });
+  }
+  return parsed;
 }

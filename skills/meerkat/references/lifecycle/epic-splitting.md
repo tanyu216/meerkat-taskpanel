@@ -128,7 +128,7 @@ taskctl --as-human relation add <dependency-identifier> --type blocks --target <
 taskctl --as-human issue move <child-identifier> todo
 ```
 
-**Read back the whole graph.** `taskctl issue get <epic-identifier> --include relations --json`
+**Read back the whole graph.** `taskctl issue get <epic-identifier> --json`
 and `taskctl issue list --parent <epic-identifier> --json`. Check: the child count equals the
 stage count; every child's parent is the epic; `blocked_by` equals `depends_on`; role, mode and
 frozen acceptance match; the epic's `acceptance_mode` equals the graph's `Epic mode`. Report

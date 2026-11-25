@@ -263,7 +263,7 @@ describe("evolution replan: the director prompt", () => {
     );
     assert.match(prompt, /--agent Director --actor-kind claude/);
     assert.match(prompt, /evolution replan \(round 2\)/);
-    assert.match(prompt, /issue get E-1 .*--include relations --include reports/);
+    assert.match(prompt, /taskctl issue get E-1 --json/);
     assert.match(prompt, /taskctl issue list --parent E-1/);
     assert.match(prompt, /meta\.round_digest/);
     assert.match(prompt, /must-fix/);
@@ -320,7 +320,7 @@ describe("evolution replan: the director prompt", () => {
     );
     // The packet is a snapshot: the row's own reads stay the truth and the
     // fallback, so they are not replaced by it.
-    assert.match(prompt, /taskctl issue get E-1 .*--include relations --include reports/);
+    assert.match(prompt, /taskctl issue get E-1 --json/);
     assert.match(prompt, /taskctl issue list --parent E-1/);
     assert.match(prompt, /meta\.round_digest/);
   });

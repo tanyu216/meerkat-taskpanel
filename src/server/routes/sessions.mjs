@@ -9,7 +9,7 @@
 import { sessionToWire } from "../../foundation/wire.mjs";
 import { ROLE_SKILL_SOURCES, TOKEN_SOURCES } from "../../core/index.mjs";
 import { arr, int, intOrUndefined, obj, oneOf, REQUEST, shape, str } from "../requests.mjs";
-import { resolveTask } from "../task-view.mjs";
+import { resolveTask, sessionsWire } from "../task-view.mjs";
 
 // Declared request schemas, frozen by the contract snapshot (`routes[].request`)
 // — see `src/server/requests.mjs` for the vocabulary.
@@ -91,7 +91,7 @@ export function registerSessionRoutes(router, surface) {
 
   router.get("/api/v1/tasks/:ref/sessions", ({ params }) => {
     const task = resolveTask(repos, params.ref);
-    return { sessions: commands.listSessions({ taskId: task.id }).map(sessionToWire) };
+    return { sessions: sessionsWire(repos, task.id) };
   });
 
   router.post("/api/v1/tasks/:ref/sessions", ({ params, body, actor, session, seg }) => {

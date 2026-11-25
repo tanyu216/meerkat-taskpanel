@@ -160,7 +160,9 @@ export const api = {
   createProject: (body) => post("/projects", body),
 
   tasks: (query) => get("/tasks", query),
-  task: (ref) => get(`/tasks/${encodeURIComponent(ref)}`),
+  // The item read. `query` carries `comment_limit`: the drawer asks for its
+  // 200-row trail, the board-wide default stays 50.
+  task: (ref, query) => get(`/tasks/${encodeURIComponent(ref)}`, query),
   // 0007 — the create surface submits a description, not a card. The request is
   // read back by id when its terminal event arrives.
   createIntake: (body) => post("/intake", body),

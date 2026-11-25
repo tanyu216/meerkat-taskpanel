@@ -8,7 +8,7 @@
 
 | Command | Purpose |
 |---|---|
-| `comment list …` | Newest first (the CLI asks for `order=desc`, so `--limit` takes the newest N). |
+| `comment list …` | Newest first (the CLI asks for `order=desc`, so `--limit` takes the newest N; `--limit 0` = no cap, the whole trail). An absent `--limit` keeps the read's 500-row default; a negative `--limit` is refused. |
 | `comment add …` | Append. The body comes from `--body`, or from `--file` (`-` reads stdin); `--file` wins when both are given, and **neither is a usage error** (exit 2). `--kind` defaults to `note`. `--ref` is repeatable and stored as the comment's wire `refs` (plain strings; `kind:id` is the convention). A `question` + `awaiting` E2 is how an agent asks a human; **any human comment** on an `awaiting` card moves it back to `todo` in the same transaction, whatever its kind. |
 
 Append-only: there is no edit and no delete, by design. A `decision` / `change` comment is what

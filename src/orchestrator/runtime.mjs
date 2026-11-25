@@ -358,7 +358,7 @@ export function readCardForRedispatch(opts, ref, log = () => {}, run = runCli) {
  * The worker turn's second proof. A turn that exits 0 with the card still
  * `in_progress` delivered nothing — unless it asked and held with
  * `issue wait`, which leaves the card `in_progress` by design. One read
- * (`issue get --include comments`) carries both the card and its trail, and
+ * (`issue get`) carries both the card and its trail, and
  * the settle rule is the shared `questionOpen` predicate — the same one the
  * question lane, the CLI and the SLA patrol use.
  *
@@ -378,8 +378,6 @@ export function readOpenQuestionForCard(opts, ref, log = () => {}, run = runCli)
     "issue",
     "get",
     String(ref),
-    "--include",
-    "comments",
     "--json",
   ]);
   if (!read.ok) {
@@ -647,8 +645,6 @@ export function readRedispatchContext(opts, ref, log = () => {}, run = runCli) {
     "get",
     String(ref),
     "--json",
-    "--include",
-    "comments",
     "--limit",
     "50",
   ]);
@@ -708,8 +704,6 @@ export function readQuestionOutcome(opts, ref, questionId, log = () => {}, run =
     "get",
     String(ref),
     "--json",
-    "--include",
-    "comments",
     "--limit",
     "50",
   ]);
