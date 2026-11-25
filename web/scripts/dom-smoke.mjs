@@ -458,9 +458,10 @@ export function fixtureApi() {
   // the card's own history (design §2.2). Keyed by identifier; the visible card
   // history is what the waiting view renders, so the fixture must serve it.
   const comments = {
-    // TD-1 · the drawer's comment list (B09), served **oldest-first** on
-    // purpose: the route's `order` parameter is not honoured by this fixture, so
-    // the drawer's own newest-first ordering is what the interaction pass reads.
+    // TD-1 · the drawer's comment list (B09), stored **oldest-first**. The
+    // `/comments` route serves this array as-is (it does not honour `order`);
+    // the item read (TP-0485) sorts it newest-first and bounds it the way
+    // `taskDetail` does, and the drawer reads that read since TP-0475.
     // `author_kind` is a **platform** on this column (`claude`, `codex`, `pi`, or
     // the board's own `taskd`), never the literal `agent` — that value belongs to
     // an assignee who names no platform. A fixture that wrote `agent` here made
@@ -945,6 +946,83 @@ function parentChainOf(taskId, byTask) {
 }
 
 /**
+ * The edge graph of one card, as `GET /tasks/:ref/relations` serves it — minus
+ * `task_id`, which the item read already answers as `task.id`
+ * (`src/server/task-view.mjs#relationsWire`, and `routes/relations.mjs` spreads
+ * this body beside `task_id`).
+ *
+ * TP-0485 — the item read serves this same object, so the fixture computes it
+ * once: the drawer's `depends_on`, children and parent-chain rows come from the
+ * item read since TP-0475, and a second copy here would be the drift this card
+ * exists to remove.
+ *
+ * @param {{tasks: object[], relations: {[taskId: string]: object[]}}} data
+ * @param {object|undefined} task
+ */
+function relationsView(data, task) {
+  const id = task?.id ?? "";
+  const all = data.relations[id] ?? [];
+  return {
+    relations: all,
+    children: all.filter((row) => row.type === "parent" && row.source === id),
+    ancestors: all.filter((row) => row.type === "parent" && row.target === id),
+    blocked_by: all.filter((row) => row.type === "blocks" && row.target === id),
+    blocks: all.filter((row) => row.type === "blocks" && row.source === id),
+    // TP-0075 ② — the epic drawer's recursive list, as card rows. The fixture
+    // walks every bucket's `parent` edges (they are stored under the parent, not
+    // the child), so a grandchild two levels down is a row.
+    descendants: descendantIds(id, data.relations).map((descendantId) => {
+      const row = data.tasks.find((entry) => entry.id === descendantId);
+      return {
+        id: descendantId,
+        identifier: row?.identifier ?? descendantId,
+        title: row?.title ?? "",
+        status: row?.status ?? "",
+        kind: row?.kind ?? "task",
+      };
+    }),
+    // T-20261015-104813 — the ids on this card's parent chain, either direction.
+    // The drawer's prerequisite picker filters its roster by this set, so the
+    // fixture answers it the way the route does: the transitive walk over the
+    // `parent` edges this fixture already holds, not just the one hop.
+    parent_chain: parentChainOf(id, data.relations),
+  };
+}
+
+/** The item read's default trail length: the newest 50 (`routes/tasks.mjs`). */
+const ITEM_COMMENT_LIMIT_DEFAULT = 50;
+
+/**
+ * The card's five direct collections, as `taskDetail` (`src/server/task-view.mjs`)
+ * serves them on the item read (TP-0475) — TP-0485 adds them to this fixture's
+ * item route.
+ *
+ * Each collection is the same bucket its own sub-route above answers from, scoped
+ * to the card asked for: comments and reports/sessions/attachments are keyed the
+ * way the real routes scope them (comments by identifier, the rest by internal
+ * id). `commentLimit` follows the route's own rule: a positive bound cuts the
+ * newest rows, `0` (or no bound) is the whole trail.
+ *
+ * @param {object} data
+ * @param {object} task
+ * @param {number} commentLimit
+ */
+function itemCollections(data, task, commentLimit) {
+  // `taskDetail` asks the repository for `order: "desc"`, so the fixture's
+  // stored oldest-first arrays are read in the same order here.
+  const comments = [...(data.comments[task.identifier] ?? [])].sort((a, b) =>
+    a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0,
+  );
+  return {
+    attachments: data.attachments[task.id] ?? [],
+    comments: commentLimit > 0 ? comments.slice(0, commentLimit) : comments,
+    reports: data.reports[task.id] ?? [],
+    relations: relationsView(data, task),
+    sessions: data.sessions[task.id] ?? [],
+  };
+}
+
+/**
  * Boot the fixture API + static `web/dist` server.
  *
  * `port` defaults to 0 (an ephemeral port), and every caller today wants exactly
@@ -1273,44 +1351,15 @@ export function startServer() {
     if (relationsFor) {
       const ref = decodeURIComponent(relationsFor[1]);
       const task = data.tasks.find((entry) => entry.identifier === ref || entry.id === ref);
-      const all = data.relations[task?.id] ?? [];
       // The real route's keys, not just `relations`
       // (T-20261014-212017-4). The drawer's `depends_on` rows read
       // **`blocked_by`** — the edges pointing *at* this card, which is what the
       // card-schema `depends_on` means — so a fixture that answered only
       // `relations` would leave the control empty for the wrong reason. The
       // split is the route's own (`src/server/routes/relations.mjs` →
-      // `commands.listRelations`).
-      return ok({
-        task_id: task?.id ?? ref,
-        relations: all,
-        children: all.filter((row) => row.type === "parent" && row.source === task?.id),
-        ancestors: all.filter((row) => row.type === "parent" && row.target === task?.id),
-        blocked_by: all.filter((row) => row.type === "blocks" && row.target === task?.id),
-        blocks: all.filter((row) => row.type === "blocks" && row.source === task?.id),
-        // TP-0075 ② — the epic drawer's recursive list, as card rows. The
-        // fixture walks every bucket's `parent` edges (they are stored under the
-        // parent, not the child), so a grandchild two levels down is a row.
-        descendants: descendantIds(task?.id ?? ref, data.relations).map((id) => {
-          const row = data.tasks.find((entry) => entry.id === id);
-          return {
-            id,
-            identifier: row?.identifier ?? id,
-            title: row?.title ?? "",
-            status: row?.status ?? "",
-            kind: row?.kind ?? "task",
-          };
-        }),
-        // T-20261015-104813 — the ids on this card's parent chain, either
-        // direction. The drawer's prerequisite picker filters its roster by this
-        // set, so the fixture answers it the way the route does: the transitive
-        // walk over the `parent` edges this fixture already holds, not just the
-        // one hop. Absent, the picker would still work (it offers everything,
-        // which is what it did before this field existed) — but a fixture that
-        // silently omits a field the route sends is the drift this harness is
-        // here to catch.
-        parent_chain: parentChainOf(task?.id ?? ref, data.relations),
-      });
+      // `commands.listRelations`), and the body itself is `relationsView` since
+      // TP-0485 — the item read serves the same object, so it has one source.
+      return ok({ task_id: task?.id ?? ref, ...relationsView(data, task) });
     }
     // The preview reads the same bytes endpoint a download does. Served outside
     // the JSON envelope, exactly like the real route (bytes in, bytes out), with
@@ -1418,6 +1467,24 @@ export function startServer() {
         ok({ task });
       });
       return;
+    }
+    // TP-0485 — the item read (`GET /tasks/:ref`, TP-0475). Since the split the
+    // drawer's `openDetail` takes the card **and** its five direct collections
+    // from this one answer and reads nothing else, so this route must serve what
+    // `task-view.mjs#taskDetail` serves: the card, its report waivers, and
+    // comments/reports/relations/sessions/attachments scoped to the card. A
+    // fixture answering only `{ task, report_waivers }` left `detail.sessions`
+    // empty and hid the Sessions tab, which no click could then reach.
+    const itemFor = /^\/api\/v1\/tasks\/([^/]+)$/.exec(path);
+    if (req.method === "GET" && itemFor) {
+      const ref = decodeURIComponent(itemFor[1]);
+      const task = data.tasks.find((entry) => entry.identifier === ref || entry.id === ref) ?? data.tasks[0];
+      const requested = Number.parseInt(url.searchParams.get("comment_limit") ?? "", 10);
+      // A malformed or negative bound is refused by the real route; the fixture
+      // falls back to the route's default rather than 400, which no leg sends.
+      const commentLimit =
+        Number.isSafeInteger(requested) && requested >= 0 ? requested : ITEM_COMMENT_LIMIT_DEFAULT;
+      return ok({ task, report_waivers: [], ...itemCollections(data, task, commentLimit) });
     }
     if (path.startsWith("/api/v1/tasks/")) {
       const ref = decodeURIComponent(path.slice("/api/v1/tasks/".length).split("/")[0]);
@@ -2956,11 +3023,13 @@ export async function run() {
     await page.waitForTimeout(300);
 
     /* The drawer's two chronological lists read **newest-first** whichever
-       order the read answered. The fixture serves the comments and the activity
-       trail in ascending order (its `/comments` route ignores `order`), so an
-       unsorted drawer would put the oldest line on top — the reported defect.
-       The absolute stamp in each row's `title` is `YYYY-MM-DD HH:mm`, so a
-       lexicographic comparison is a chronological one. */
+       order the read answered. The activity trail still arrives ascending (its
+       `/activities` route ignores `order`), so an unsorted drawer puts the
+       oldest line on top — the reported defect. The comments now arrive
+       newest-first from the item read, which sorts them the way `taskDetail`
+       does; both assertions stay end-to-end order guards. The absolute stamp in
+       each row's `title` is `YYYY-MM-DD HH:mm`, so a lexicographic comparison is
+       a chronological one. */
     await page.click('[data-detail-tab="activity"]');
     await page.waitForTimeout(150);
     const chronoRead = await page.evaluate(() => {
