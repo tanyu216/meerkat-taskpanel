@@ -2669,13 +2669,12 @@ const BLOCKS = [
       "[data-agent-platform]",
       "[data-agent-platform-value]",
       "[data-agent-session-id]",
-      // TP-0416 · P1 — the telemetry strip the design round declared. The
-      // implementation ships Model / Time / Skills, so those six hooks are
-      // required now; `[data-session-tokens]` joins when P2 renders the Tokens
-      // row (a required hook the built bundle does not carry would red the
-      // gate for a row that deliberately does not exist yet).
+      // TP-0416 · P1 / TP-0417 · P2 — the telemetry strip the design round
+      // declared. P1 shipped Model / Time / Skills; P2 renders the Tokens row,
+      // so all four rows and their hooks are required now.
       "[data-session-telemetry]",
       "[data-session-model]",
+      "[data-session-tokens]",
       "[data-session-duration]",
       "[data-session-skills]",
       "[data-session-skill]",
@@ -2715,12 +2714,10 @@ const BLOCKS = [
           "chips show and the rest are `+N`). The sample covers running, closed, " +
           "partial (missing values render `—` with the reason on `title`) and " +
           "no-telemetry (the strip is absent, not an empty skeleton). TP-0416 · P1 " +
-          "ships the strip's Model / Time / Skills rows, so their six hooks are in " +
-          "this block's `required` (plan §8.4, §11 P0/P1). " +
-          "`[data-session-tokens]` stays declared here and in `design/BLOCKS.md` " +
-          "B16 but is **not** required until P2 renders the Tokens row: `required` " +
-          "feeds `implementationSelectors()`, which `blocks.bundle.test.mjs` demands " +
-          "in the built bundle.",
+          "shipped Model / Time / Skills; TP-0417 · P2 renders the Tokens row, so " +
+          "all four rows and their hooks are in this block's `required` (plan §8.4, " +
+          "§11 P0/P1/P2). `required` feeds `implementationSelectors()`, which " +
+          "`blocks.bundle.test.mjs` demands in the built bundle.",
       },
     ],
   },

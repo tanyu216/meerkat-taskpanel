@@ -6374,6 +6374,159 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     await pool.stop();
   });
 
+  it("carries the cumulative token reading and its provenance into the close (TP-0417)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const calls = recordCli(f);
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        handle.sessionId = "sid-tokens";
+        fake.onEvent?.({ type: "init", sessionId: "sid-tokens", model: "deepseek-flash" });
+        fake.onEvent?.({
+          type: "usage",
+          sessionId: "sid-tokens",
+          models: ["gpt-4o-mini", "deepseek-flash"],
+          tokens: { input: 187_776, output: 132_206, cacheRead: 43_526_272, cacheWrite: 0 },
+          costUsd: 1.23,
+          cumulative: true,
+          tokenSource: "runtime-report",
+          runtimeVersion: "2.1.292",
+        });
+        await waitMs(20);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, `the terminal branch closes with the snapshot; calls: ${JSON.stringify(calls())}`);
+    const value = (flag) => close[close.indexOf(flag) + 1];
+    assert.equal(value("--tokens-input"), "187776", "the cumulative input counter, never a sum");
+    assert.equal(value("--tokens-output"), "132206");
+    assert.equal(value("--tokens-cache-read"), "43526272");
+    assert.equal(value("--tokens-cache-write"), "0", "a real zero is a value");
+    assert.equal(value("--cost-usd"), "1.23");
+    assert.equal(value("--token-source"), "runtime-report");
+    assert.equal(value("--runtime-version"), "2.1.292");
+    assert.equal(value("--usage-session"), "sid-tokens");
+    const models = close.flatMap((arg, index) => (arg === "--model" ? [close[index + 1]] : []));
+    assert.deepEqual(models, ["gpt-4o-mini", "deepseek-flash"], "the runtime's output-share order");
+    await pool.stop();
+  });
+
+  it("never lets a zeroed reading overwrite the last good snapshot (TP-0417)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const calls = recordCli(f);
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        handle.sessionId = "sid-tokens";
+        fake.onEvent?.({
+          type: "usage", sessionId: "sid-tokens", models: ["deepseek-flash"],
+          tokens: { input: 500, output: 100, cacheRead: 50, cacheWrite: 0 },
+          costUsd: 0.5, cumulative: true, tokenSource: "runtime-report",
+        });
+        // The next turn resumes and the runtime reports zeroed totals.
+        fake.onEvent?.({
+          type: "usage", sessionId: "sid-tokens", models: ["deepseek-flash"],
+          tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          costUsd: 0, cumulative: true, tokenSource: "runtime-report",
+        });
+        await waitMs(20);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, `calls: ${JSON.stringify(calls())}`);
+    const value = (flag) => close[close.indexOf(flag) + 1];
+    assert.equal(value("--tokens-input"), "500", "the zeroed result must not erase the good snapshot");
+    assert.equal(value("--cost-usd"), "0.5");
+    await pool.stop();
+  });
+
+  it("records no counter at all when the first reading is zeroed (TP-0417)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const calls = recordCli(f);
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        handle.sessionId = "sid-zero";
+        fake.onEvent?.({
+          type: "usage", sessionId: "sid-zero", models: ["deepseek-flash"],
+          tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          costUsd: 0, cumulative: true, tokenSource: "runtime-report",
+        });
+        await waitMs(20);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, `calls: ${JSON.stringify(calls())}`);
+    assert.equal(close.includes("--tokens-input"), false, "an unknown stays unknown, never a fake 0");
+    assert.equal(close.includes("--cost-usd"), false);
+    await pool.stop();
+  });
+
+  it("resets the counters when the runtime switches conversation (TP-0417)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const calls = recordCli(f);
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        handle.sessionId = "sid-a";
+        fake.onEvent?.({ type: "init", sessionId: "sid-a", model: "deepseek-flash" });
+        fake.onEvent?.({
+          type: "usage", sessionId: "sid-a", models: ["deepseek-flash"],
+          tokens: { input: 10, output: 5, cacheRead: 1, cacheWrite: 0 },
+          costUsd: 0.1, cumulative: true, tokenSource: "runtime-report",
+        });
+        // A new native conversation inside the same lane: its counters start
+        // over, and the board's reset is what makes the old ones disappear.
+        handle.sessionId = "sid-b";
+        fake.onEvent?.({ type: "init", sessionId: "sid-b", model: "deepseek-flash" });
+        await waitMs(20);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, `calls: ${JSON.stringify(calls())}`);
+    const value = (flag) => close[close.indexOf(flag) + 1];
+    assert.equal(value("--usage-session"), "sid-b");
+    assert.equal(close.includes("--tokens-input"), false, "a new conversation starts without counters");
+    assert.equal(close.includes("--cost-usd"), false);
+    await pool.stop();
+  });
+
   it("never fails a turn when the telemetry board write is refused", async (t) => {
     const f = fixture(t);
     installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
