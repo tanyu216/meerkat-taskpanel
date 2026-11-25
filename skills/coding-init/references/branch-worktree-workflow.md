@@ -81,8 +81,10 @@ the rules; this file states where the guard applies.
 
 When the user says part of the repository stays outside the card workflow, write this file
 before the rules page and name the same free paths on the page. The file is not an exempt path:
-a guarded session cannot rewrite its own scope. When the page already exists and a guard is
-active, create or change the file from `.worktrees/<slug>` and land it.
+a guarded session cannot rewrite its own scope, and no free prefix covers it — a `free` entry
+that would reach it (for example `docs/agents`) still leaves the file itself refused. When the
+page already exists and a guard is active, create or change the file from `.worktrees/<slug>`
+and land it.
 
 An existing project that renamed the page to keep the guard off moves back to this contract:
 refresh the installed CLI first (an older guard ignores the scope file and arms on the page),

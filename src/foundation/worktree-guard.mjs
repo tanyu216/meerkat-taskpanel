@@ -17,6 +17,9 @@
  *   * a linked worktree (`.worktrees/<slug>`) is already isolated — allow;
  *   * a write/edit in the protected primary checkout is denied with the exact
  *     recovery command;
+ *   * the scope file is never a writable target — not by its own exemption and
+ *     not through any free prefix, which would let a guarded session disarm the
+ *     guard that protects the checkout;
  *   * shell text is inspected best-effort. This is a guardrail, not a sandbox:
  *     `bash -c`, scripts, `eval`, `xargs` and a solver's own Node process can
  *     bypass it. Codex's `workspace-write` sandbox and a container are the real
@@ -169,6 +172,10 @@ export function guardScope({ root, exists, readFile = null }) {
 /** A path the guard lets through even inside the primary checkout. */
 function exempt(root, path, free = []) {
   const absolutePath = resolve(path);
+  // The scope file is checked before every prefix: an exempt path or a free
+  // prefix that covered it would let a guarded session rewrite its own scope
+  // and disarm the guard. Rule pages stay in EXEMPT_PATHS; this file does not.
+  if (absolutePath === resolve(root, WORKTREE_SCOPE_FILE)) return false;
   for (const name of EXEMPT_PATHS) {
     if (absolutePath === resolve(root, name)) return true;
   }
@@ -354,6 +361,16 @@ export function decideGuard({
     const absolutePaths = [...action.command.matchAll(/(?:^|\s)(\/[^\s;&|]+)/g)].map((match) =>
       physical(match[1], realpath),
     );
+    // The scope-file rule the edit arm follows: an absolute path that resolves
+    // to it is denied from any cwd, and a free cwd does not license a relative
+    // write named after it. Best-effort, like the rest of the shell arm.
+    const scopeTarget = resolve(root, WORKTREE_SCOPE_FILE);
+    if (absolutePaths.some((path) => path === scopeTarget)) {
+      return deny(denyReason({ root, target: scopeTarget }), scopeTarget);
+    }
+    if (inCheckout && !protectedCwd && action.command.includes(basename(WORKTREE_SCOPE_FILE))) {
+      return deny(denyReason({ root, target: scopeTarget }), scopeTarget);
+    }
     const outsideOnly =
       absolutePaths.length > 0 &&
       absolutePaths.every((path) => !within(path, root) || exempt(root, path, scope.free));

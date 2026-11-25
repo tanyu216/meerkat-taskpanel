@@ -248,6 +248,39 @@ gitDescribe("cli/worktree guard", () => {
     assert.equal(disarmed.status, 0, disarmed.stderr);
     assert.equal(disarmed.stdout.trim(), "", "enforce:false disarms the project");
   });
+
+  it("applies the free zone to shell payloads: free cwd allows, an absolute protected path denies", () => {
+    const { dir } = makeRepo();
+    mkdirSync(join(dir, "docs", "agents"), { recursive: true });
+    mkdirSync(join(dir, "strategies"));
+    mkdirSync(join(dir, "quantstrat", "data"), { recursive: true });
+    writeFileSync(join(dir, "docs", "agents", "branch-worktree-workflow.md"), "rules\n");
+    writeFileSync(
+      join(dir, "docs", "agents", "worktree-scope.json"),
+      JSON.stringify({ enforce: true, free: ["strategies"] }),
+    );
+    const bash = (command, cwd) =>
+      runCli(["worktree", "guard", "--runtime", "claude"], {
+        cwd: dir,
+        noIdentity: true,
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd }),
+      });
+
+    const free = bash("echo x > a.py", join(dir, "strategies"));
+    assert.equal(free.status, 0, free.stderr);
+    assert.equal(free.stdout.trim(), "", "a write from a free cwd is allowed");
+
+    const blocked = bash(
+      `echo x > ${join(dir, "quantstrat", "data", "a.py")}`,
+      join(dir, "strategies"),
+    );
+    assert.equal(blocked.status, 0, blocked.stderr);
+    assert.equal(
+      JSON.parse(blocked.stdout).hookSpecificOutput.permissionDecision,
+      "deny",
+      "a free cwd does not license an absolute path into the protected area",
+    );
+  });
 });
 
 gitDescribe("cli/worktree status", () => {

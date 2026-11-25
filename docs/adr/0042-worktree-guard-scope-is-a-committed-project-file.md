@@ -28,8 +28,10 @@ decides the guard's scope:
   prefixes, whether or not the page exists.
 - An unreadable or invalid file fails **open** and the reason is reported; the only positive
   match is a policy the guard can read.
-- The file is **not** an exempt path: a guarded session cannot rewrite its own scope. Change it
-  from a session worktree or by hand, then land it.
+- The file is **not** an exempt path: a guarded session cannot rewrite its own scope, and no
+  `free` prefix covers it — a `free` entry that would reach it (for example `docs/agents`)
+  still leaves the file itself refused. Change it from a session worktree or by hand, then land
+  it.
 - `taskctl worktree status` reports `{ armed, source, free, problem }` in its JSON and one
   `guard:` line in the human view.
 - `coding-init` asks once whether part of the repository stays outside the card workflow; when

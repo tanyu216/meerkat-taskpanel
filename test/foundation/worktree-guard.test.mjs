@@ -297,6 +297,42 @@ describe("decideGuard with a scope file", () => {
     assert.equal(created.decision, "deny", "a page-armed project cannot create its own switch");
   });
 
+  it("never lets a free prefix license the scope file itself", () => {
+    const cases = [
+      { body: JSON.stringify({ enforce: true, free: ["docs/agents"] }), siblingFree: true },
+      { body: JSON.stringify({ enforce: true, free: ["docs"] }), siblingFree: true },
+      {
+        body: JSON.stringify({ enforce: true, free: ["docs/agents/worktree-scope.json"] }),
+        siblingFree: false,
+      },
+    ];
+    for (const { body, siblingFree } of cases) {
+      const project = scoped(body);
+      const decide = (payload, cwd = ROOT) =>
+        decideGuard({ runtime: "claude", payload, cwd, run: git(), ...project });
+
+      assert.equal(decide(claudeEdit(SCOPE)).decision, "deny", `edit: ${body}`);
+      assert.equal(
+        decide({ tool_name: "Bash", tool_input: { command: `echo x > ${SCOPE}` } }).decision,
+        "deny",
+        `absolute shell: ${body}`,
+      );
+      assert.equal(
+        decide(
+          { tool_name: "Bash", tool_input: { command: "echo x > worktree-scope.json" } },
+          `${ROOT}/docs/agents`,
+        ).decision,
+        "deny",
+        `relative shell from a free cwd: ${body}`,
+      );
+      assert.equal(
+        decide(claudeEdit(`${ROOT}/docs/agents/notes.md`)).decision,
+        siblingFree ? "allow" : "deny",
+        `sibling write: ${body}`,
+      );
+    }
+  });
+
   it("honours the free prefixes for shell cwd and absolute paths", () => {
     const project = scoped(JSON.stringify({ enforce: true, free: ["strategies"] }));
     const decide = (command, cwd = ROOT) =>
