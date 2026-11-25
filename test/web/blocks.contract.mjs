@@ -2707,8 +2707,9 @@ const BLOCKS = [
           "TP-0415 · P0 — the session telemetry strip. A session row may carry a " +
           "four-row definition list `[data-session-telemetry]` after `[data-agent-session-id]`: " +
           "`[data-session-model]` (the runtime-reported model, primary first, a set " +
-          "capped at `+N`), `[data-session-tokens]` (the four counters split, plus the " +
-          "cost estimate; no scalar total), `[data-session-duration]` (running: " +
+          "capped at `+N`), `[data-session-tokens]` (the counters split; no " +
+          "scalar total and no cost estimate — TP-0483 removed the display while the wire " +
+          "keeps `cost_usd`), `[data-session-duration]` (running: " +
           "active · since; closed/failed: active · last turn · last active) and " +
           "`[data-session-skills]` (one `[data-session-skill]` chip per skill, each " +
           "naming its evidence in `[data-skill-sources]`; the role skill leads, five " +
@@ -3613,14 +3614,14 @@ const CONSISTENCY_ITEMS = [
 export const STALE_PROSE_COUNTS = Object.freeze([
   Object.freeze({
     claim: "252 `data-i18n*` hooks",
-    measured: 894,
-    detail: "586 `data-i18n` + 195 `-arg` + 88 `-aria-label` + 18 `-title` + 7 `-placeholder`",
+    measured: 890,
+    detail: "583 `data-i18n` + 195 `-arg` + 88 `-aria-label` + 17 `-title` + 7 `-placeholder`",
     verdict: "stale",
   }),
   Object.freeze({
     claim: "198 catalogue keys",
-    measured: 340,
-    detail: "en = 340 and zh = 340, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
+    measured: 339,
+    detail: "en = 339 and zh = 339, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
     verdict: "stale",
   }),
   Object.freeze({

@@ -2819,10 +2819,11 @@ async function submitComment() {
                 </div>
                 <!-- TP-0417 · P2 / TP-0418 · P3 — the Tokens row. The four
                      counters are never collapsed into a total: the row shows
-                     input · output · cache read · the cost estimate, and the
-                     exact four counters (cache write included) plus
-                     `token_source` ride the `title`. An unknown renders `—`, a
-                     real `0` renders `0`. -->
+                     input · output · cache read, and the exact four counters
+                     (cache write included) plus `token_source` ride the
+                     `title`. TP-0483 removed the cost estimate from display
+                     while collection and the wire keep `cost_usd`. An unknown
+                     renders `—`, a real `0` renders `0`. -->
                 <div class="td-st-row">
                   <dt class="td-st-label" data-i18n="drawer.session.tokens">{{ $t("drawer.session.tokens") }}</dt>
                   <dd class="td-st-value td-st-mono" data-session-tokens :title="row.telemetry.tokens?.title ?? undefined">

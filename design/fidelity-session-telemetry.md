@@ -27,6 +27,10 @@
   `implementationSelectors()`，而镜像内 `web/dist` 是构建出来的、`blocks.bundle` 腿要求
   这些属性名出现在 bundle 里；P0 不交付产品代码，所以加进 `required` 会让容器门变红。
   hook 面记录在 `design/BLOCKS.md` B16 与 B16 的 manual rule，P1 实现条时迁入 `required`。
+- **⑦ 成本座位已移除（TP-0483，2026-11-26 人决定）。** Tokens 行只留 in / out / cached；
+  `$x.xx est.` 与 `drawer.session.costEstimate` 从原型、三份 catalogue 与实现中删除，
+  而采集、wire、CLI 与 DB 的 `cost_usd` 全部保留。本文件涉及成本的取值、键数与座位数
+  已按移除后重测，历史记录保留并标注。
 
 ## 1. 产品决策
 
@@ -38,7 +42,7 @@
 | 模型身份 | 模型是徽章/集合，harness 是平台徽章 | 把 `owner_kind` 当模型：网关可把 claude 会话路由到非 Anthropic 模型（plan §3.4） |
 | token 口径 | 四计数器分开，无总量标量 | 单一「total」：缓存读占真实样本 99%，总量会撒谎（plan §3.3） |
 | 时长口径 | running 只给 active · since；closed 给 active · last turn · last active | 把 span 叫「工作时长」：含空闲/等回复时间 |
-| 成本 | `$x.yy est.` | 不标 est.：客户端估价被当成账单 |
+| 成本 | 不显示（TP-0483，2026-11-26 移除） | 客户端估价会被读成账单，而本机模型不在 CLI 价表；采集、wire、CLI 与 DB 的 `cost_usd` 仍保留 |
 | 无遥测 | 整条缺席 | 空四行骨架：每张旧卡都挂一个「没有数据」的盒子 |
 
 ## 2. 原型契约
@@ -50,7 +54,7 @@
 | 会话行 | `[data-agent-session]` × 4（一条轨迹：running → closed → partial → no-telemetry） |
 | 遥测条 | `dl[data-session-telemetry]`，三行带遥测的会话各一条 |
 | Model 行 | `dt[data-i18n="drawer.session.model"]` + `dd[data-session-model]`；primary chip + `+1` |
-| Tokens 行 | `dt[data-i18n="drawer.session.tokens"]` + `dd[data-session-tokens]`，四计数器 + `est.` |
+| Tokens 行 | `dt[data-i18n="drawer.session.tokens"]` + `dd[data-session-tokens]`，三个可见计数器 in / out / cached（cache write 与来源只在 `title`），无成本座位 |
 | Time 行 | `dt[data-i18n="drawer.session.duration"]` + `dd[data-session-duration]` |
 | Skills 行 | `dt[data-i18n="drawer.session.skills"]` + `dd[data-session-skills]`，每技能一个 `[data-session-skill]`，证据在 `data-skill-sources` |
 
@@ -68,7 +72,7 @@
 
 ### 2.3 格式
 
-`1.2k` / `187.8k` / `43.5M`；成本 `$1.23 est.`；时长 `<1m`、`4m`、`2h 14m`、`3d 4h`；
+`1.2k` / `187.8k` / `43.5M`；不显示费用（TP-0483）；时长 `<1m`、`4m`、`2h 14m`、`3d 4h`；
 数值不按值着色；不计算总量标量（实现侧落在 `web/src/lib/session-telemetry.js`，本卡不写）。
 
 ## 3. 令牌与样式
@@ -85,11 +89,11 @@
 `drawer.session.durationLastActive`）：plan §8.1 的 closed 行需要「last active」标签，而
 §8.4 的清单没有对应键，按 §8.1 补一个（en `last active` / zh `最后活跃`）。
 
-- 原型 `MESSAGES`：en 340 / zh 340（逐键同序）。
-- 交付目录：en 321 / zh 321（340 − 19 个 prototype-only 键）。
-- `%s` 直方图：311 键无占位符、25 键一个、4 键两个；`drawer.session.modelsMore` = `+%s`。
-- `data-i18n*` 座位：894（`data-i18n` 586 · `-arg` 195 · `-aria-label` 88 · `-title` 18 ·
-  `-placeholder` 7）。
+- 原型 `MESSAGES`：en 339 / zh 339（逐键同序；TP-0483 移除 `drawer.session.costEstimate` 前为 340）。
+- 交付目录：en 320 / zh 320（339 − 19 个 prototype-only 键）。
+- `%s` 直方图：310 键无占位符、25 键一个、4 键两个；`drawer.session.modelsMore` = `+%s`。
+- `data-i18n*` 座位：890（`data-i18n` 583 · `-arg` 195 · `-aria-label` 88 · `-title` 17 ·
+  `-placeholder` 7；成本座位移除前为 894）。
 
 ## 5. 合同同步与已知边界
 
@@ -106,8 +110,8 @@
 
 | 检查 | 结果 |
 |---|---|
-| `node --test test/web/i18n.catalogue.test.mjs` | 15 tests / 0 fail；measured catalogue en 321 / zh 321 |
-| `node --test test/web/blocks.contract.test.mjs` | 44 tests / 0 fail；重测 894 座位 / 340 键 / README 340 |
+| `node --test test/web/i18n.catalogue.test.mjs` | 15 tests / 0 fail；measured catalogue en 320 / zh 320（TP-0483 复测；原 321） |
+| `node --test test/web/blocks.contract.test.mjs` | 44 tests / 0 fail；重测 890 座位 / 339 键 / README 339（TP-0483 复测；原 894 / 340 / 340） |
 | `node --test test/web/*.test.mjs`（除 `blocks.dom`） | 612 tests / 0 fail |
 | `node --test test/web/blocks.dom.test.mjs`（`web/dist` 已构建） | 3 legs / 0 fail；B16 腿 1.1 s |
 | `node --test "test/web/**/*.test.mjs"`（全量，含 3 legs） | 615 tests / 0 fail / 0 skip |
@@ -123,7 +127,8 @@ partial read 的 chip `title` 含 `partial`；no-telemetry 行无 `[data-session
 几何与主题探针（同一宿主、同一原型）：1512 光/en、1512 光/zh、760·500·360 光/en，以及
 1512·760·500·360 暗/zh，共 8 组读数——文档与三条遥测条均 0 横向溢出；暗色下标签色
 `rgb(124,134,140)`、值色 `rgb(155,167,174)` 由 token 解析得出，无字面色值。截图自检
-（EN/ZH 各一张）后修了一处：partial 行的未知成本由裸 `—` 改为 `— est.`，与 `$x.yy est.` 同形。
+（EN/ZH 各一张）后修了一处：partial 行的未知成本由裸 `—` 改为 `— est.`，与 `$x.yy est.` 同形
+（该成本座位已由 TP-0483 于 2026-11-26 整段移除）。
 
 ## 7. 局限与交接
 

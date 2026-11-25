@@ -16,7 +16,6 @@ import { describe, it } from "node:test";
 import {
   SKILL_CHIP_LIMIT,
   formatCompactNumber,
-  formatCost,
   formatDuration,
   formatSince,
   sessionTelemetryView,
@@ -60,12 +59,6 @@ describe("web/session-telemetry — durations", () => {
     assert.equal(formatDuration(null), null);
     assert.equal(formatDuration(-5), null);
     assert.equal(formatDuration("4m"), null);
-  });
-
-  it("formats the cost estimate with two decimals and no currency word", () => {
-    assert.equal(formatCost(1.23), "$1.23");
-    assert.equal(formatCost(0), "$0.00");
-    assert.equal(formatCost(null), null);
   });
 
   it("formats the `since` stamp, and refuses an unparseable one", () => {
@@ -174,14 +167,21 @@ describe("web/session-telemetry — the token counters (TP-0417 · P2)", () => {
     token_source: "runtime-report",
   };
 
-  it("splits the counters and labels the cost as an estimate", () => {
+  it("splits the counters and never renders the cost estimate (TP-0483)", () => {
     const view = telemetryTokensView(reported);
     assert.deepEqual(view.segments, [
       { key: "tokensIn", value: "187.8k" },
       { key: "tokensOut", value: "132.2k" },
       { key: "tokensCached", value: "43.5M" },
-      { key: "costEstimate", value: "$1.23" },
     ]);
+    // The wire still carries `cost_usd`; the row deliberately does not read it.
+    const shown = view.segments.map((segment) => segment.value).join(" ");
+    assert.doesNotMatch(shown, /\$|est\./, "a cost estimate reached the Tokens row");
+    assert.equal(
+      view.segments.some((segment) => segment.key === "costEstimate"),
+      false,
+      "the Tokens row has no cost seat",
+    );
   });
 
   it("carries the four exact counters (cache write included) and the source on the title", () => {
@@ -200,7 +200,6 @@ describe("web/session-telemetry — the token counters (TP-0417 · P2)", () => {
       { key: "tokensIn", value: "29.8k" },
       { key: "tokensOut", value: "26" },
       { key: "tokensCached", value: "0" },
-      { key: "costEstimate", value: "$0.15" },
     ]);
     assert.match(view.title, /cache read 0 · cache write not reported/);
   });
@@ -214,13 +213,15 @@ describe("web/session-telemetry — the token counters (TP-0417 · P2)", () => {
     assert.equal(view.segments[0].value, "26.4k");
     assert.equal(view.segments[1].value, null);
     assert.equal(view.segments[2].value, null);
-    assert.equal(view.segments[3].value, null);
+    assert.equal(view.segments.length, 3);
     assert.equal(view.title, "input 26400 · output not reported · cache read not reported · cache write not reported · runtime-report");
   });
 
-  it("reports nothing when no counter and no cost was ever observed", () => {
+  it("reports nothing when no counter was ever observed", () => {
     assert.equal(telemetryTokensView({ tokens: { input: null, output: null, cache_read: null, cache_write: null } }), null);
     assert.equal(telemetryTokensView({ tokens: {} , cost_usd: null }), null);
+    // A cost alone no longer draws a row: the row is the counters, nothing else.
+    assert.equal(telemetryTokensView({ tokens: {}, cost_usd: 1.23 }), null);
     assert.equal(telemetryTokensView(null), null);
   });
 });
@@ -264,19 +265,17 @@ describe("web/session-telemetry — tokens (TP-0418)", () => {
     token_source: "runtime-report",
   };
 
-  it("splits the four counters into the prototype's in / out / cached plus the cost estimate", () => {
+  it("splits the counters into the prototype's in / out / cached, with no cost estimate", () => {
     const view = telemetryTokensView(closed);
     assert.deepEqual(view.segments.map((segment) => segment.key), [
       "tokensIn",
       "tokensOut",
       "tokensCached",
-      "costEstimate",
     ]);
     assert.deepEqual(view.segments.map((segment) => segment.value), [
       "187.8k",
       "132.2k",
       "43.5M",
-      "$1.23",
     ]);
     assert.equal(
       view.title,
@@ -291,7 +290,7 @@ describe("web/session-telemetry — tokens (TP-0418)", () => {
       cost_usd: null,
       token_source: "runtime-report",
     });
-    assert.deepEqual(partial.segments.map((segment) => segment.value), ["26.4k", null, null, null]);
+    assert.deepEqual(partial.segments.map((segment) => segment.value), ["26.4k", null, null]);
     assert.match(partial.title, /output not reported/);
     assert.match(partial.title, /cache read not reported/);
     assert.match(partial.title, /cache write not reported/);
@@ -301,7 +300,7 @@ describe("web/session-telemetry — tokens (TP-0418)", () => {
       cost_usd: 0,
       token_source: "runtime-report",
     });
-    assert.deepEqual(zeros.segments.map((segment) => segment.value), ["0", "0", "0", "$0.00"]);
+    assert.deepEqual(zeros.segments.map((segment) => segment.value), ["0", "0", "0"]);
   });
 
   it("returns null when the runtime reported no token value at all", () => {
@@ -353,7 +352,8 @@ describe("web/session-telemetry — the whole strip", () => {
   it("returns the four rows for a row with telemetry", () => {
     const view = sessionTelemetryView(session);
     assert.equal(view.model.primary, "deepseek-flash");
-    assert.equal(view.tokens.segments[3].value, "$1.23");
+    assert.equal(view.tokens.segments.length, 3);
+    assert.equal(view.tokens.segments.some((segment) => segment.key === "costEstimate"), false);
     // Even a row whose runtime reported no tokens keeps the four-row seat.
     const noTokens = sessionTelemetryView({
       ...session,
