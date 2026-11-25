@@ -2832,7 +2832,7 @@ async function submitComment() {
                 </div>
                 <div class="td-st-row">
                   <dt class="td-st-label" data-i18n="drawer.session.skills">{{ $t("drawer.session.skills") }}</dt>
-                  <dd class="td-st-value" data-session-skills :title="row.telemetry.skills?.title ?? undefined">
+                  <dd class="td-st-value" data-session-skills :title="row.telemetry.skills ? $t(row.telemetry.skills.titleKey) : undefined">
                     <template v-if="row.telemetry.skills">
                       <span
                         v-for="chip in row.telemetry.skills.chips"

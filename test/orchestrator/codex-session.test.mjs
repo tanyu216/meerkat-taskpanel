@@ -32,6 +32,7 @@ appendFileSync(join(base, "pids"), process.pid + "\\n");
 appendFileSync(join(base, "argv.jsonl"), JSON.stringify(process.argv.slice(2)) + "\\n");
 
 let nextThread = 1;
+let threadCwd = process.cwd();
 const turns = new Map();
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 const rl = createInterface({ input: process.stdin });
@@ -44,6 +45,7 @@ rl.on("line", (line) => {
   if (msg.method === "initialized") return;
   if (msg.method === "thread/start" || msg.method === "thread/resume") {
     appendFileSync(join(base, "threads.jsonl"), JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+    if (typeof msg.params?.cwd === "string" && msg.params.cwd !== "") threadCwd = msg.params.cwd;
     const id = msg.params?.threadId ?? "th-" + nextThread++;
     send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id, sessionId: id, model: "gpt-5.1-codex", cwd: msg.params?.cwd ?? null } } });
     return;
@@ -63,6 +65,28 @@ rl.on("line", (line) => {
         threadId: msg.params.threadId,
         item: { type: "collabAgentToolCall", id: "c-1", receiverThreadIds: ["child-1", "child-2"] },
       } });
+    }
+    if (text.includes("SKILLS")) {
+      const item = (id, command, status, exitCode) => ({
+        type: "commandExecution",
+        id,
+        command,
+        cwd: threadCwd,
+        status,
+        exitCode,
+        commandActions: [],
+      });
+      const completed = (value) => send({ jsonrpc: "2.0", method: "item/completed", params: {
+        threadId: msg.params.threadId, turnId, completedAtMs: 1, item: value,
+      } });
+      // started is not authoritative: one completed cat is one load.
+      send({ jsonrpc: "2.0", method: "item/started", params: {
+        threadId: msg.params.threadId, item: item("cmd-1", "cat .codex/skills/linus/SKILL.md", "inProgress", null),
+      } });
+      completed(item("cmd-1", "cat .codex/skills/linus/SKILL.md", "completed", 0));
+      // A failed reader and a grep that only names the path read nothing.
+      completed(item("cmd-2", "cat .codex/skills/failed/SKILL.md", "failed", 1));
+      completed(item("cmd-3", "grep name .codex/skills/linus/SKILL.md", "completed", 0));
     }
     if (text.includes("HANG")) return;
     send({ jsonrpc: "2.0", method: "item/agentMessage/delta", params: {
@@ -311,5 +335,24 @@ describe("codex session telemetry — the model", () => {
     assert.ok(init, `no init event: ${JSON.stringify(events)}`);
     assert.equal(init.model, "gpt-5.1-codex", "Thread.model is the one model fact the app-server reports");
     await session.close();
+  });
+});
+
+describe("codex session telemetry — the skill evidence (TP-0419)", () => {
+  it("counts a successful command that reads SKILL.md, once, with catalog:false", async (t) => {
+    const f = fixture(t);
+    const events = [];
+    const pool = createCodexPool({ opts: {}, bin: f.bin, log: f.log, onEvent: (event) => events.push(event) });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.app, role: "worker" });
+    const outcome = await session.send("SKILLS", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    await session.close();
+
+    const evidence = events.filter((event) => event.type === "skill");
+    assert.equal(evidence.length, 1, `only the completed cat is a load: ${JSON.stringify(evidence)}`);
+    assert.equal(evidence[0].source, "file-read");
+    assert.equal(evidence[0].catalog, false, "Codex has no skill discovery root");
+    assert.equal(evidence[0].path, join(f.app, ".codex", "skills", "linus", "SKILL.md"));
   });
 });
