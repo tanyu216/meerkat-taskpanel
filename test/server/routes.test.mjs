@@ -2518,6 +2518,53 @@ describe("server/routes — the two card shapes (TP-0475)", () => {
     assert.equal(all.comments.length, 60, "0 means no cap");
   });
 
+  it("reads comment_limit=0 as the whole trail, past the 500-row storage default", async () => {
+    // The repository's omitted-limit default is 500; 0 must not inherit it.
+    const bulk = dataOf(
+      await call("POST", "/api/v1/tasks", { project_id: "shp", title: "Past 500" }),
+    ).task;
+    for (let index = 1; index <= 505; index += 1) {
+      dataOf(
+        await call("POST", `/api/v1/tasks/${bulk.identifier}/comments`, { body: `c${index}` }),
+      );
+    }
+    const all = dataOf(await call("GET", `/api/v1/tasks/${bulk.identifier}?comment_limit=0`));
+    assert.equal(all.comments.length, 505, "0 is no cap, not the 500-row default");
+    assert.equal(new Set(all.comments.map((comment) => comment.body)).size, 505);
+
+    const explicit = dataOf(
+      await call("GET", `/api/v1/tasks/${bulk.identifier}?comment_limit=505`),
+    );
+    assert.equal(explicit.comments.length, 505);
+
+    const byDefault = dataOf(await call("GET", `/api/v1/tasks/${bulk.identifier}`));
+    assert.equal(byDefault.comments.length, 50, "the default still returns the newest 50");
+
+    // The standalone read shares the repository, and therefore the spelling.
+    const standalone = dataOf(
+      await call("GET", `/api/v1/tasks/${bulk.identifier}/comments?limit=0`),
+    );
+    assert.equal(standalone.comments.length, 505);
+  });
+
+  it("refuses a negative or unparseable trail limit", async () => {
+    for (const path of [
+      `/api/v1/tasks/${card.identifier}?comment_limit=-1`,
+      `/api/v1/tasks/${card.identifier}?comment_limit=nope`,
+    ]) {
+      const refused = await call("GET", path);
+      assert.equal(refused.status, 400, path);
+      assert.equal(refused.body.error.code, "VALIDATION_FAILED", path);
+      assert.equal(refused.body.error.details.field, "comment_limit", path);
+    }
+    const standalone = await call(
+      "GET",
+      `/api/v1/tasks/${card.identifier}/comments?limit=-1`,
+    );
+    assert.equal(standalone.status, 400, "the standalone read refuses the same spelling");
+    assert.equal(standalone.body.error.code, "VALIDATION_FAILED");
+  });
+
   it("serves the same relations object its own route does, minus task_id", async () => {
     const item = dataOf(await call("GET", `/api/v1/tasks/${card.identifier}`));
     const { task_id: _taskId, ...edges } = dataOf(

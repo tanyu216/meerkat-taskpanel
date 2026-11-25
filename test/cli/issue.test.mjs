@@ -405,6 +405,25 @@ describe("cli/issue — create, list, get", () => {
 });
 
 describe("cli/issue — `issue get` item read", () => {
+  /**
+   * Seed a trail straight over HTTP. 505 `taskctl comment add` processes would
+   * dominate the suite for the same rows; the CLI's own reads are what this
+   * case is about.
+   */
+  async function seedComments(url, token, ref, count) {
+    for (let index = 1; index <= count; index += 1) {
+      const response = await fetch(
+        `${url}/api/v1/tasks/${encodeURIComponent(ref)}/comments`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+          body: JSON.stringify({ body: `c${index}` }),
+        },
+      );
+      assert.equal(response.ok, true, `seed comment ${index}`);
+    }
+  }
+
   /** A card with comments, a report, a blocker edge and a session. */
   async function seeded(run) {
     const created = createIssue(run, ["--title", "Needs a progress answer"]);
@@ -465,6 +484,26 @@ describe("cli/issue — `issue get` item read", () => {
 
       const none = dataOf(run(["issue", "get", ref, "--json", "--limit", "0"]));
       assert.equal(none.comments.length, 2, "0 means no cap");
+    });
+  });
+
+  it("reads --limit 0 as the whole trail, past the 500-row storage default", async () => {
+    await board(async ({ run, url, token }) => {
+      const created = createIssue(run, ["--title", "Trail past 500"]);
+      await seedComments(url, token, created.task.identifier, 505);
+
+      const all = dataOf(
+        run(["issue", "get", created.task.identifier, "--json", "--limit", "0"]),
+      );
+      assert.equal(all.comments.length, 505, "0 is no cap, not the 500-row default");
+
+      const byDefault = dataOf(run(["issue", "get", created.task.identifier, "--json"]));
+      assert.equal(byDefault.comments.length, 50, "the default is still the newest 50");
+
+      const explicit = dataOf(
+        run(["issue", "get", created.task.identifier, "--json", "--limit", "505"]),
+      );
+      assert.equal(explicit.comments.length, 505);
     });
   });
 

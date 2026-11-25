@@ -17,7 +17,7 @@ import { PRIORITIES, TASK_KINDS, TASK_OPS } from "../../core/index.mjs";
 import { liveSessionTaskIds } from "../../core/commands/agent-sessions.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { reportToWire, workflowToWire } from "../../foundation/wire.mjs";
-import { arr, bool, int, intOrUndefined, project, REQUEST, shape, str, truthy } from "../requests.mjs";
+import { arr, bool, int, intOrUndefined, project, REQUEST, shape, str, trailLimitOr, truthy } from "../requests.mjs";
 import { lookupFor, reportsWire, resolveTask, taskDetail, taskPayload, taskWire } from "../task-view.mjs";
 
 // Declared request schemas — what the contract snapshot freezes
@@ -120,6 +120,7 @@ const CANDIDATES_QUERY = shape(
  * answer carries the newest 50 and can ask for more.
  */
 const DETAIL_QUERY = shape({ comment_limit: str() });
+/** The item read's default trail length: the newest 50. */
 const COMMENT_LIMIT_DEFAULT = 50;
 
 // The six task bodies are **projected** from the command's own input declaration
@@ -428,9 +429,8 @@ export function registerTaskRoutes(router, surface) {
     // TP-0475 — the item read carries the card's five direct collections in one
     // answer. The list stays status-only; mutation responses stay lean
     // (`taskPayload`); `activities` keeps its own unbounded route.
-    const requested = intOrUndefined(query.get("comment_limit"));
     return taskDetail(repos, task, {
-      commentLimit: requested === undefined ? COMMENT_LIMIT_DEFAULT : requested,
+      commentLimit: trailLimitOr(query.get("comment_limit"), COMMENT_LIMIT_DEFAULT, "comment_limit"),
     });
   }, { query: DETAIL_QUERY });
 

@@ -171,8 +171,11 @@ export function taskDetail(repos, task, options = {}) {
   return {
     ...taskPayload(repos, task),
     attachments: attachmentsWire(repos, task.id),
+    // `commentLimit` is passed through as given: the repository reads `0` as
+    // the no-cap spelling, so "0 = no cap" is one behaviour, not a fallback to
+    // the 500-row default.
     comments: commentsWire(repos, task.id, {
-      ...(commentLimit === undefined || commentLimit === 0 ? {} : { limit: commentLimit }),
+      ...(commentLimit === undefined ? {} : { limit: commentLimit }),
       order: "desc",
     }),
     reports: reportsWire(repos, task.id),

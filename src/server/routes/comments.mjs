@@ -6,7 +6,7 @@
 
 import { DomainError } from "../../foundation/errors.mjs";
 import { commentToWire } from "../../foundation/wire.mjs";
-import { arr, intOrUndefined, REQUEST, shape, str } from "../requests.mjs";
+import { arr, REQUEST, shape, str, trailLimitOr } from "../requests.mjs";
 import { commentsWire, lookupFor, resolveTask } from "../task-view.mjs";
 
 // Declared request schemas, frozen by the contract snapshot (`routes[].request`)
@@ -47,10 +47,14 @@ export function registerCommentRoutes(router, surface) {
 
   router.get("/api/v1/tasks/:ref/comments", ({ params, query }) => {
     const task = resolveTask(repos, params.ref);
+    // `limit=0` is the no-cap spelling the item read and the CLI document; an
+    // absent limit keeps the repository's 500-row default, and a negative or
+    // unparseable one is refused here so `LIMIT -1` is never a second spelling.
+    const rawLimit = query.get("limit");
     return {
       comments: commentsWire(repos, task.id, {
         ...(query.get("kind") === null ? {} : { kind: query.get("kind") }),
-        ...(intOrUndefined(query.get("limit")) === undefined ? {} : { limit: intOrUndefined(query.get("limit")) }),
+        ...(rawLimit === null || rawLimit === "" ? {} : { limit: trailLimitOr(rawLimit, 0, "limit") }),
         ...(query.get("after") === null ? {} : { after: query.get("after") }),
         order: readOrder(query.get("order")),
       }),
