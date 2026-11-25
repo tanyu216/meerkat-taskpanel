@@ -193,6 +193,17 @@ function isAttachedOutputRedirect(word) {
   return /^(?:\d*|&)>>?[^>|]/.test(word);
 }
 
+/**
+ * The file an input redirection with an attached target reads (`<file`,
+ * `0<file`), or `null` when the word is not one. A heredoc (`<<`), a herestring
+ * (`<<<`), an fd duplication (`<&`) or a process substitution (`<(`) reads no
+ * file argument and answers `null`.
+ */
+function attachedInputRedirectTarget(word) {
+  const match = /^0?<([^<&(].*)$/.exec(word);
+  return match === null ? null : match[1];
+}
+
 /** `-i`, `-i.bak`, `-ni`, `--in-place`: sed writes the file, its body is not printed. */
 function isSedInPlaceFlag(word) {
   return /^--in-place/.test(word) || /^-[A-Za-z]*i/.test(word);
@@ -209,7 +220,8 @@ function isSedInPlaceFlag(word) {
  * A path written rather than read is not a load: an output redirection target
  * (`cat x > SKILL.md`, `>>`, `&>`, `2>`) and the file of a `sed` in-place edit
  * (`sed -i … SKILL.md`) never enter the context, so neither is counted. Input
- * redirection (`cat < SKILL.md`) still is.
+ * redirection still is — spaced (`cat < SKILL.md`) or attached without a space
+ * (`cat <SKILL.md`), whose `<` prefix is stripped before the path is counted.
  *
  * @param {unknown} command
  * @returns {string[]}
@@ -234,7 +246,8 @@ export function skillDocumentPathsInCommand(command) {
         index += 1;
         continue;
       }
-      if (isSkillDocumentPath(word)) found.push(word);
+      const target = attachedInputRedirectTarget(word) ?? word;
+      if (isSkillDocumentPath(target)) found.push(target);
     }
   }
   return [...new Set(found)];
