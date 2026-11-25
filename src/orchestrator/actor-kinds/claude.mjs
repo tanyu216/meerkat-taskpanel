@@ -157,7 +157,7 @@ function counter(value) {
  *
  *   {"type":"result","subtype":"error_during_execution","is_error":true,
  *    "total_cost_usd":0.1059,
- *    "modelUsage":{"deepseek-flash":{"inputTokens":20605,"outputTokens":118,
+ *    "modelUsage":{"deepseek-flash[1m]":{"inputTokens":20605,"outputTokens":118,
  *      "cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}
  *
  * whose cumulative counters are real for the whole conversation. Refusing it
