@@ -1,6 +1,6 @@
 # Project directory, session identity and the brief
 
-This page is complete for the local setup around a card; do not read the other scenario
+This page is complete for the local setup around a card; do not read other scenario
 pages. Claiming, moving, commenting and delivering need no project directory.
 
 ## The project directory
@@ -11,18 +11,21 @@ root (`<config root>/projects.json`), read with `taskctl project dir` and change
 [`../projects-json.md#managed-by-taskctl`](../projects-json.md#managed-by-taskctl),
 [`../projects-json.md#project--directory-what-is-checked`](../projects-json.md#project--directory-what-is-checked).
 
-A project with **no directory** is an entry naming none: `project dir` says so and succeeds —
-do not invent one. A project **absent** from the map has no registered directory; do not
-guess. When a step needs it, stop and ask:
+A project with **no directory** is a complete answer — do not invent one. A project **absent**
+from the map has none; do not guess. When a step needs it, stop and ask for the directory
+**and the branch**:
 
 ```text
 No local directory is registered for project <project>.
-Which directory does it work in? I will register it with
-`taskctl project map set <project> --local-path <dir>` — the board cannot supply one.
+Which directory does it work in — and which branch should cards start from and land back on?
+The checkout is on <branch> (the default). I will register both with
+`taskctl project map set <project> --local-path <dir> --base-ref <ref> --merge-ref <ref>`.
 ```
 
-[`../projects-json.md#no-directory-is-an-answer`](../projects-json.md#no-directory-is-an-answer),
-[`../projects-json.md#unregistered-no-fallback--ask`](../projects-json.md#unregistered-no-fallback--ask).
+Omitting both refs follows the checkout — deliberate, never the default. A detached HEAD has no
+default: list the local branches and ask. A `--no-dir` entry has no refs.
+
+Lookup failures: [`../projects-json.md`](../projects-json.md).
 
 ## Project-level rules
 
@@ -35,19 +38,17 @@ means the skill's built-in default.
 ## Session identity
 
 Stamp every write with `--actor-kind <kind> --session-id <id>`. Derive the id with
-`taskctl session id <ref> --seg <seg> --owner <name>`; offline,
-[`../../scripts/session-id.mjs`](../../scripts/session-id.mjs) computes the same value from
-the resolved task UUID. A self-claimed card's `--seg manual` row and its close are in
+`taskctl session id <ref> --seg <seg> --owner <name>`; offline, `scripts/session-id.mjs`
+computes it (see [`../cli/core.md`](../cli/core.md)). A self-claimed card's `--seg manual` row
+and its close are in
 [`execute.md`](execute.md#the-cards-session-row-manual-claim).
 
 ## Working outside a card
 
-A live session doing parallel work in a project follows
-`<project-dir>/docs/agents/branch-worktree-workflow.md`
-when the project has one. `taskctl worktree create <slug>` makes the session tree,
-`status` / `leave` / `sweep` own its lifecycle, and `lane/` trees belong to the loop — a
-session never creates, reuses or removes one. The loop's landing and cleanup never touch a
-session tree; merge it yourself, then `leave --remove` (clean and merged only).
+Parallel session work follows `<project-dir>/docs/agents/branch-worktree-workflow.md` when the
+project has one. `taskctl worktree create <slug>` makes the session tree; `status` / `leave` /
+`sweep` own its lifecycle, `lane/` trees belong to the loop, and landing never touches a session
+tree — merge it yourself, then `leave --remove` (clean and merged only).
 
 ## Keeping the brief fresh
 

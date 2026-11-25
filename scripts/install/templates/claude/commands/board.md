@@ -11,5 +11,8 @@ with `TASKCTL_AGENT` as fallback).
 
 The board owns no directory: `taskctl project dir <project>` prints the directory a project's
 workers run in, from the machine-local map at the config root. A project absent from that map
-has no directory — do not guess one: ask me which directory it works in, then register it with
-`taskctl project map set <project> --local-path <dir>`. Never edit `projects.json` by hand.
+has no directory — do not guess one: ask me which directory it works in **and which branch cards
+should start from and land back on** (default: the branch checked out there), then register both
+with `taskctl project map set <project> --local-path <dir> --base-ref <ref> --merge-ref <ref>`.
+Leaving the refs out means card lanes follow whatever the checkout holds — only if I choose that
+deliberately. Never edit `projects.json` by hand.

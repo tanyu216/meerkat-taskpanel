@@ -53,12 +53,12 @@ A single JSON object with a `projects` array:
 | `merge_ref` | string | **Optional, loop-only.** The branch acceptance lands onto: the default `integration` strategy merges in the loop's own `.worktrees/.integration` worktree and advances this branch (by ref when the project directory has another branch checked out). Under `--landing=checkout` it must be the checked-out branch. Default: whatever is checked out. Write it with `project map set <id> --merge-ref <ref>`; it must be a **local branch**. |
 | *anything else* | *any* | Copied through unchanged and never interpreted; read it with `project map show`. |
 
-`base_ref` and `merge_ref` are **project rules**, not host directory facts. `project map set`
-probes them in the registered directory before writing (`PROJECT_REF_UNRESOLVED` on a bad
-value) and refuses `--no-dir` while a rule is declared, so a rule can never be left pointing
-at nothing. A declared `merge_ref` that is not the checked-out branch is written unchanged:
-the default `integration` landing advances it by ref. Clear a rule with `--no-base-ref` /
-`--no-merge-ref`; never edit the file by hand.
+`base_ref` and `merge_ref` are **project rules**, not host directory facts: registering a
+directory chooses neither, and a `--local-path` write leaving both undeclared warns (unless the
+path is not a git work tree or is a `--run-dir`). `project map set` probes them in the directory
+(`PROJECT_REF_UNRESOLVED` on a bad value) and refuses `--no-dir` while a rule is declared. A
+declared `merge_ref` the checkout is not on is written unchanged: `integration` advances it by
+ref. Clear with `--no-base-ref` / `--no-merge-ref`.
 
 ```text
 dir = local_path ?? run_dir
