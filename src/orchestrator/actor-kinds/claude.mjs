@@ -141,7 +141,7 @@ function counter(value) {
 
 /**
  * The cumulative usage a `result` carries — the one reading this adapter
- * publishes (TP-0417 · P2, plan §4.1, §6.1).
+ * publishes (TP-0417 · P2, plan §4.1, §6.1; criterion revised by TP-0480).
  *
  * `modelUsage` and `total_cost_usd` are **running totals for the whole
  * conversation**, including subagents and compaction; `result.usage` is only
@@ -149,21 +149,32 @@ function counter(value) {
  * (measured 2.65× on input). So the pool reads this latest cumulative snapshot
  * and replaces its counters — it never adds readings up.
  *
- * A failed result is not a reading: the CLI reports an API failure as
- * `is_error: true` even under `subtype: "success"` (TP-0291), and an error or
- * crash result may carry zeroed counters that must never erase a good snapshot.
- * A success result **is** published even when every counter is zero; refusing a
- * zeroed snapshot needs the previous value, so that decision belongs to the pool
- * (`applyUsageEvent`), not to the adapter.
+ * **Every terminal `result` that structurally carries `modelUsage` is a
+ * reading.** `is_error` and a non-`success` `subtype` answer "did the turn
+ * succeed", not "is this number a measurement", and the two questions are not
+ * the same: the loop's claim-cycle exit SIGINTs a finishing turn, and the CLI
+ * still writes (measured on 2026-11-25)
+ *
+ *   {"type":"result","subtype":"error_during_execution","is_error":true,
+ *    "total_cost_usd":0.1059,
+ *    "modelUsage":{"deepseek-flash[1m]":{"inputTokens":20605,"outputTokens":118,
+ *      "cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}
+ *
+ * whose cumulative counters are real for the whole conversation. Refusing it
+ * lost the only reading the card would ever get, and the session was forgotten
+ * before anything could recover it (TP-0480). The old success-only rule also
+ * could not protect a good snapshot anyway: an error or zeroed resume carries
+ * all-zero counters, and whether that may erase the previous value needs the
+ * previous value — a decision only the pool holds (`applyUsageEvent`). So the
+ * adapter rejects **only structurally** (not a `result`, no usable
+ * `modelUsage`) and hands every reading over; the pool's all-zero cumulative
+ * guard decides credibility.
  *
  * @param {object} event a `result` line of the stream-json output
  * @returns {{models: string[], tokens: {input: number, output: number, cacheRead: number, cacheWrite: number}, costUsd: number|null}|null}
  */
 export function usageFromResult(event) {
   if (event === null || typeof event !== "object" || event.type !== "result") return null;
-  if (event.is_error === true) return null;
-  const subtype = String(event.subtype ?? "");
-  if (subtype !== "" && subtype !== "success") return null;
   const modelUsage = event.modelUsage;
   if (modelUsage === null || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return null;
   const entries = Object.entries(modelUsage).filter(
@@ -320,6 +331,9 @@ class ClaudeSession {
         sessionId: this.sessionId,
         cwd: this.cwd,
         ...(typeof event.model === "string" && event.model !== "" ? { model: event.model } : {}),
+        // TP-0480 — the build rides the init so the pool can record it on the
+        // board while the turn still runs, not only on a usage event.
+        ...(this.runtimeVersion === null ? {} : { runtimeVersion: this.runtimeVersion }),
       });
       return;
     }
@@ -342,8 +356,9 @@ class ClaudeSession {
     if (event.type === "result") {
       this.sawResult = true;
       // TP-0417 · P2 — the conversation's cumulative usage, published before
-      // the turn settles so the close that follows carries it. An error result
-      // yields no reading at all.
+      // the turn settles so the close that follows carries it. TP-0480 — a
+      // terminal error result is published too when it carries `modelUsage`:
+      // the counters are cumulative and real, and only the pool may judge them.
       const usage = usageFromResult(event);
       if (usage !== null) {
         this.onEvent?.({

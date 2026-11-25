@@ -1199,6 +1199,28 @@ export function createSessionPool(input = {}) {
           persistState();
         }
       }
+      // TP-0480 — the runtime build rides `init` too, so the row can be complete
+      // (model, conversation, build) while the turn still runs. The board write
+      // is best-effort by construction: a refusal or a down board only logs.
+      if (event.type === "init") {
+        const telemetry = sessionTelemetryOf(eventSession);
+        if (
+          telemetry !== null
+          && typeof event.runtimeVersion === "string"
+          && event.runtimeVersion !== ""
+          && telemetry.runtimeVersion !== event.runtimeVersion
+        ) {
+          telemetry.runtimeVersion = event.runtimeVersion;
+          persistState();
+        }
+        try {
+          annotateBoardSession(eventSession);
+        } catch (err) {
+          log(`session: ${eventSession.key} board annotation at init failed: ${err.message}`, {
+            level: "warn",
+          });
+        }
+      }
       // TP-0417 · P2 / TP-0418 · P3 — one normalized usage event per runtime
       // report, at the turn boundary. The adapter says whether the reading is
       // cumulative (Claude/Codex) or per message (Pi); the accumulator applies
@@ -1820,6 +1842,7 @@ export function createSessionPool(input = {}) {
         status: "running",
         nativeSessionId,
         models: telemetry?.models?.join("|") ?? "",
+        runtimeVersion: telemetry?.runtimeVersion ?? null,
       };
     }
   }
@@ -1829,8 +1852,11 @@ export function createSessionPool(input = {}) {
    *
    * Claude reports its id on `init`, after the row was registered; without
    * this second write the drawer would only ever see the board's derived key
-   * and could not offer a resume command. One write per conversation: a turn
-   * whose id is already recorded writes nothing.
+   * and could not offer a resume command. TP-0480 also runs it from the `init`
+   * handler: the model and the runtime build land while the turn still runs,
+   * and a changed native id carries the reset that clears the previous
+   * conversation's counters. One write per conversation or per newly learned
+   * field; a call with nothing new writes nothing.
    */
   function annotateBoardSession(entry) {
     if (opts.dryRun === true) return;
@@ -1849,9 +1875,11 @@ export function createSessionPool(input = {}) {
       persistState();
     }
     const modelsKey = telemetry.models.join("|");
+    const runtimeKey = telemetry.runtimeVersion ?? null;
     const firstId = nativeSessionId !== entry.boardSession.nativeSessionId;
     const modelLearned = modelsKey !== (entry.boardSession.models ?? "");
-    if (!firstId && !modelLearned) return;
+    const versionLearned = runtimeKey !== (entry.boardSession.runtimeVersion ?? null);
+    if (!firstId && !modelLearned && !versionLearned) return;
     const annotated = boardSession.annotate({
       card: entry.worker?.card ?? null,
       seg: entry.boardSession.seg,
@@ -1865,6 +1893,7 @@ export function createSessionPool(input = {}) {
     if (annotated.ok === true) {
       entry.boardSession.nativeSessionId = nativeSessionId;
       entry.boardSession.models = modelsKey;
+      entry.boardSession.runtimeVersion = runtimeKey;
     }
   }
 
@@ -3334,9 +3363,17 @@ export function createSessionPool(input = {}) {
       try {
         const result = await sendCardTurn(job);
         const turn = result?.outcome;
+        // TP-0480 — a turn the pool stopped because the card left its claim
+        // cycle is `interrupted`, not `failed`. The adapter's terminal error
+        // (SIGINT's `error_during_execution`) is the exit's artifact; the exit's
+        // own story is the claim-cycle exit, so neither the outcome nor the
+        // line carries it.
+        const interrupted = job.entry?.interrupted === true || isRowInterrupted(job.cards[0]);
         if (turn?.ok === true) outcome = "ok";
-        else if (turn?.interrupted === true) outcome = "interrupted";
-        if (turn?.ok !== true && typeof turn?.error === "string") error = turn.error;
+        else if (turn?.interrupted === true || interrupted) outcome = "interrupted";
+        if (turn?.ok !== true && interrupted !== true && typeof turn?.error === "string") {
+          error = turn.error;
+        }
         if (Number.isInteger(turn?.runtimeDurationMs) && turn.runtimeDurationMs >= 0) {
           runtimeDurationMs = turn.runtimeDurationMs;
         }
@@ -3369,7 +3406,8 @@ export function createSessionPool(input = {}) {
           ...(error === null ? {} : { error }),
         };
         log(`session: ${job.key} card turn finished in ${durationMs}ms (${outcome})`, {
-          level: outcome === "ok" ? "info" : "warn",
+          // A claim-cycle exit is expected, not a failure (TP-0480).
+          level: outcome === "ok" || outcome === "interrupted" ? "info" : "warn",
           event: "card_turn",
           ...timing,
         });

@@ -5184,6 +5184,79 @@ describe("a claim-cycle exit stops the turn (TP-0125)", () => {
     await pool.stop();
   });
 
+  it("keeps the interrupted turn's reading and names it interrupted, never failed", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    const logs = [];
+    let started;
+    const sendStarted = new Promise((resolve) => {
+      started = resolve;
+    });
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        // The runtime reports the conversation's real cumulative reading, then
+        // the card's claim-cycle exit stops the turn; the CLI still writes a
+        // terminal error result carrying that same reading.
+        fake.onEvent?.({
+          type: "usage",
+          sessionId: handle.sessionId,
+          models: ["deepseek-flash"],
+          tokens: { input: 20_605, output: 118, cacheRead: 0, cacheWrite: 0 },
+          costUsd: 0.1059,
+          cumulative: true,
+          tokenSource: "runtime-report",
+          runtimeVersion: "2.1.292",
+        });
+        started();
+        return await new Promise((release) => {
+          handle.release = () => release({ ok: false, error: "error_during_execution" });
+        });
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    const running = pool.tick();
+    await sendStarted;
+
+    assert.equal(interruptFor(f, "T-1").ok, true);
+    const drain = await pool.drainInterrupts();
+    await running;
+
+    assert.equal(drain.interrupted, 1);
+    assert.equal(rowOf(f, "T-1").status, "interrupted");
+    assert.equal(rowOf(f, "T-1").attempts, 0, "an interruption never spends an attempt");
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, `the interrupt's close carries the reading; calls: ${JSON.stringify(calls())}`);
+    const value = (flag) => close[close.indexOf(flag) + 1];
+    assert.equal(value("--tokens-input"), "20605");
+    assert.equal(value("--tokens-output"), "118");
+    assert.equal(value("--tokens-cache-read"), "0", "a real zero is a reading, not a blank");
+    assert.equal(value("--tokens-cache-write"), "0");
+    assert.equal(value("--cost-usd"), "0.1059");
+    assert.equal(value("--token-source"), "runtime-report");
+    assert.equal(value("--runtime-version"), "2.1.292");
+
+    const turn = logs.find((entry) => entry.meta?.event === "card_turn");
+    assert.ok(turn, `one card_turn line per turn: ${JSON.stringify(logs)}`);
+    assert.equal(turn.meta.outcome, "interrupted", "an exit is not a failed turn");
+    assert.equal(turn.meta.level, "info", "a claim-cycle exit is expected, not a warning");
+    assert.equal("error" in turn.meta, false, "the adapter's error text is not the exit's story");
+    assert.equal(turn.line.includes("error_during_execution"), false);
+
+    const ledgerStatuses = pool.ledger.subagents.map((entry) => entry.status);
+    assert.deepEqual(ledgerStatuses, ["interrupted"], "the ledger records the exit, not a failure");
+    await pool.stop();
+  });
+
   it("interrupts a pending handoff before it is ever sent", async (t) => {
     const f = fixture(t);
     const fake = fakePool();

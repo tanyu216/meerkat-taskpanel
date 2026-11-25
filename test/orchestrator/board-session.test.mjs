@@ -9,6 +9,8 @@
  */
 
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 
@@ -16,6 +18,8 @@ import {
   BOARD_SESSION_META_KIND,
   createBoardSession,
 } from "../../src/orchestrator/board-session.mjs";
+import { enqueueCard } from "../../src/orchestrator/queue.mjs";
+import { createSessionPool } from "../../src/orchestrator/session.mjs";
 
 /** A `runCli` stand-in that records calls and answers by argv. */
 function recorder(answer = () => ({ ok: true, data: {} })) {
@@ -314,5 +318,232 @@ describe("board session writer — telemetry (TP-0416)", () => {
     const down = recorder(() => ({ ok: false, code: "CLI_IO", error: "board is down" }));
     const offline = createBoardSession({ opts: { state }, run: down.run, log: () => {} });
     assert.equal(offline.read({ card: "TP-1", seg: "worker", owner: "Linus" }), null);
+  });
+});
+
+/**
+ * TP-0480 — the pool half of the same row: what the writer is asked to write,
+ * and when. The kind pool and `taskctl` are both injected, so nothing spawns.
+ */
+describe("board session row — written from the pool's runtime events (TP-0480)", () => {
+  function fixture(t) {
+    const dir = mkdtempSync(join(tmpdir(), "tp-board-session-pool-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const app = join(dir, "app");
+    mkdirSync(app, { recursive: true });
+    return { dir, app };
+  }
+
+  function optsFor(f) {
+    return {
+      state: join(f.dir, "state.json"),
+      log: join(f.dir, "log"),
+      repo: join(f.dir, "repo"),
+      home: f.dir,
+      actorKind: "claude",
+      agents: ["alice"],
+      continueInterval: 600,
+      maxConcurrency: 8,
+      projectConcurrency: 8,
+      sessionPoolMax: 8,
+      projectIdleMs: 30 * 60 * 1000,
+      sessionMaxAgeMs: 24 * 60 * 60 * 1000,
+      sessionPollMs: 50,
+      cli: join(f.dir, "cli.mjs"),
+      glue: join(f.dir, "glue.sh"),
+      projectsJson: join(f.dir, "projects.json"),
+      config: join(f.dir, "config.env"),
+      cpuSampler: { sample: () => 10 },
+    };
+  }
+
+  /** The minimal role skill the worker lane resolves. */
+  function installRole(dir) {
+    const skill = join(dir, ".claude", "skills", "linus");
+    mkdirSync(join(skill, "references"), { recursive: true });
+    writeFileSync(
+      join(skill, "role.json"),
+      JSON.stringify({
+        schema: "meerkat-role",
+        id: "linus",
+        agent: "Linus",
+        native_agent: "linus",
+        lanes: ["worker"],
+        title: "Linus",
+        summary: "Linus role.",
+        shapes: ["work"],
+        responsibilities: [],
+        boundaries: [],
+        self_check: "references/self-check.md",
+        reviewer_handoff: null,
+      }),
+      "utf8",
+    );
+    writeFileSync(join(skill, "SKILL.md"), "---\nname: linus\n---\n\n# Linus\n", "utf8");
+    writeFileSync(join(skill, "references", "self-check.md"), "# Linus self-check\n", "utf8");
+  }
+
+  /** A stub `taskctl` that records its argv and answers `{ok:true}`. */
+  function recordCli(f) {
+    const file = join(f.dir, "calls.jsonl");
+    writeFileSync(
+      join(f.dir, "cli.mjs"),
+      [
+        'import { appendFileSync } from "node:fs";',
+        `appendFileSync(${JSON.stringify(file)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+        'process.stdout.write(JSON.stringify({ ok: true, data: {} }));',
+      ].join("\n"),
+    );
+    return () =>
+      existsSync(file)
+        ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+        : [];
+  }
+
+  /**
+   * A kind pool whose session starts with no native id (as a fresh Claude
+   * conversation does) and whose turn waits for the test to release it.
+   */
+  function fakePool(behavior) {
+    const opened = [];
+    const pool = {
+      opened,
+      openSession({ cwd, sessionId, role }) {
+        const handle = {
+          cwd,
+          role,
+          sessionId: sessionId ?? null,
+          pid: process.pid,
+          closed: false,
+          async interrupt() {
+            this.release?.();
+          },
+          async send() {
+            return (await behavior({ handle: this })) ?? { ok: true, result: "ok" };
+          },
+          async close() {
+            this.closed = true;
+          },
+        };
+        opened.push(handle);
+        return handle;
+      },
+      async close() {
+        for (const handle of opened) handle.closed = true;
+      },
+    };
+    return pool;
+  }
+
+  const card = (f, ref) => ({
+    card: ref,
+    role: "worker",
+    agent: "Linus",
+    project: "P",
+    target_dir: f.app,
+    handoff: `work ${ref}`,
+  });
+
+  it("writes model, usage_session and runtime_version at init, before the turn ends", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir);
+    const calls = recordCli(f);
+    let releaseTurn;
+    const held = new Promise((resolveHold) => {
+      releaseTurn = resolveHold;
+    });
+    let reachedInit;
+    const atInit = new Promise((resolveInit) => {
+      reachedInit = resolveInit;
+    });
+    const fake = fakePool(async ({ handle }) => {
+      // A fresh Claude conversation: the id, model and build arrive on `init`,
+      // after the row was registered, and the turn keeps running after it.
+      handle.sessionId = "sid-early";
+      fake.onEvent?.({
+        type: "init",
+        sessionId: "sid-early",
+        model: "deepseek-flash",
+        runtimeVersion: "2.1.292",
+      });
+      reachedInit();
+      await held;
+      return { ok: true };
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1"));
+    const ticking = pool.tick();
+    await atInit;
+
+    const written = calls();
+    assert.equal(
+      written.some((argv) => argv.includes("close")),
+      false,
+      "the turn has not ended, so the row must already be complete",
+    );
+    const sets = written.filter((argv) => argv.includes("session") && argv.includes("set"));
+    const annotation = sets[sets.length - 1];
+    const value = (flag) => annotation[annotation.indexOf(flag) + 1];
+    assert.equal(value("--usage-session"), "sid-early");
+    assert.equal(value("--model"), "deepseek-flash");
+    assert.equal(value("--runtime-version"), "2.1.292");
+
+    releaseTurn();
+    await ticking;
+    await pool.stop();
+  });
+
+  it("starts a new native conversation without the previous conversation's counters", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir);
+    const calls = recordCli(f);
+    const fake = fakePool(async ({ handle }) => {
+      handle.sessionId = "sid-a";
+      fake.onEvent?.({ type: "init", sessionId: "sid-a", model: "deepseek-flash", runtimeVersion: "2.1.292" });
+      fake.onEvent?.({
+        type: "usage",
+        sessionId: "sid-a",
+        models: ["deepseek-flash"],
+        tokens: { input: 100, output: 50, cacheRead: 10, cacheWrite: 0 },
+        costUsd: 0.2,
+        cumulative: true,
+        tokenSource: "runtime-report",
+        runtimeVersion: "2.1.292",
+      });
+      // The runtime switches to a new conversation inside the same lane. Its
+      // counters start over; the board's change of `usage_session` is what
+      // makes the recorded conversation-scoped values disappear.
+      handle.sessionId = "sid-b";
+      fake.onEvent?.({ type: "init", sessionId: "sid-b", model: "deepseek-flash", runtimeVersion: "2.1.292" });
+      return { ok: true };
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1"));
+    await pool.tick();
+
+    const sets = calls().filter((argv) => argv.includes("session") && argv.includes("set"));
+    const switched = sets[sets.length - 1];
+    const value = (flag) => switched[switched.indexOf(flag) + 1];
+    assert.equal(value("--usage-session"), "sid-b", "the switch is on the board");
+    assert.equal(switched.includes("--tokens-input"), false, "the old conversation's counters are not rewritten");
+    assert.equal(switched.includes("--tokens-output"), false);
+    assert.equal(switched.includes("--cost-usd"), false);
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, `the turn closes its row; calls: ${JSON.stringify(calls())}`);
+    assert.equal(close[close.indexOf("--usage-session") + 1], "sid-b");
+    assert.equal(close.includes("--tokens-input"), false, "the new conversation did not inherit the old reading");
+    assert.equal(close.includes("--cost-usd"), false);
+
+    const [record] = Object.values(pool.status().projects);
+    assert.equal(record.telemetry.usageSession, "sid-b");
+    assert.equal(record.telemetry.tokensInput, null, "the accumulator restarted with the conversation");
+    await pool.stop();
   });
 });
