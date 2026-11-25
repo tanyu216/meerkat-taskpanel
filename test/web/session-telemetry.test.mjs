@@ -107,6 +107,11 @@ describe("web/session-telemetry — skills", () => {
     assert.equal(view.chips[0].sourceKey, "skillsInjected");
     assert.equal(view.chips[0].sources, "host-inject");
     assert.equal(view.more, 0);
+    assert.equal(
+      view.titleKey,
+      "drawer.session.skillsNotExhaustive",
+      "the tooltip caveat is localized from the catalogue",
+    );
   });
 
   it("marks the opener source and merges evidence into the role chip", () => {

@@ -17,6 +17,7 @@ import { dirname } from "node:path";
 
 import { readOnlyDeniedTools } from "../../foundation/role-tools.mjs";
 import { lineSplitter, writeJsonLine } from "../kind-session.mjs";
+import { isSkillDocumentPath, skillDocumentPathsInCommand } from "../skill-catalog.mjs";
 
 /**
  * The argv for one Claude resident session.
@@ -84,6 +85,37 @@ function assistantText(event) {
     .join("\n");
 }
 
+/** The subagent a stream event belongs to, or null for the main conversation. */
+function subagentIdOf(event) {
+  const id = event?.parent_tool_use_id;
+  return typeof id === "string" && id !== "" ? id : null;
+}
+
+/**
+ * The skill name a slash command expands to: `/meerkat`, `/plugin:meerkat`.
+ * Built-in commands (`/help`, `/clear`) are not filtered here — the pool holds
+ * the catalog and decides whether the name is a skill.
+ *
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function slashNameOf(raw) {
+  if (typeof raw !== "string") return "";
+  const token = raw.trim().replace(/^\/+/, "").split(/\s+/)[0] ?? "";
+  const name = token.includes(":") ? token.slice(token.lastIndexOf(":") + 1) : token;
+  return name.trim();
+}
+
+/**
+ * Every `<command-name>/name</command-name>` marker in a user text block.
+ * @param {string} text @param {(raw: string) => void} onCommand
+ */
+function slashFromText(text, onCommand) {
+  for (const match of text.matchAll(/<command-name>\s*([^<]*?)\s*<\/command-name>/g)) {
+    onCommand(match[1]);
+  }
+}
+
 /**
  * The error name for a `result` the CLI marked `is_error`.
  *
@@ -133,6 +165,10 @@ class ClaudeSession {
     this.onEvent = input.onEvent ?? null;
     this.closed = false;
     this.current = null;
+    // TP-0419 — assistant `tool_use` blocks awaiting their user `tool_result`.
+    // A failed call is not a load, so the evidence is emitted only when the
+    // correlated result is not an error, and never from prose or a tool list.
+    this.pendingTools = new Map();
     // The session's own kind environment: its shim directory leads PATH and
     // TASKCTL_ACTOR_KIND is pinned, so a codex worker spawned by a claude
     // supervisor still writes as codex.
@@ -204,6 +240,7 @@ class ClaudeSession {
       return;
     }
     if (event.type === "assistant") {
+      this.noteToolUses(event);
       this.onEvent?.({
         type: "assistant",
         sessionId: this.sessionId,
@@ -214,7 +251,8 @@ class ClaudeSession {
     if (event.type === "user") {
       // Tool results live in user messages; a card session spawns no agent (the
       // director lane's lens children are one-shot, ADR 0036), so there is no
-      // handle to collect.
+      // handle to collect. TP-0419 reads them for skill evidence instead.
+      this.noteUserEvidence(event);
       return;
     }
     if (event.type === "result") {
@@ -233,6 +271,109 @@ class ClaudeSession {
       eventType: event.type ?? "unknown",
       subtype: event.subtype ?? null,
     });
+  }
+
+  /**
+   * Record the skill evidence an assistant message declares (plan §3.5).
+   *
+   * Only structured `tool_use` blocks count: the `Skill` tool names a skill, a
+   * `Read` of a `SKILL.md` (offset/limit = partial) and a `Bash` reader
+   * (`cat`/`sed`/`head`) put a body into the context. A `Grep`/`Glob` that only
+   * names a path is not evidence, a prose mention is not read at all, and the
+   * `"name":"Skill"` string in the tool definition is never a `tool_use` block.
+   * The emitted events wait for their `tool_result`: a failed call is not a
+   * load, and the pool does not see one.
+   *
+   * @param {object} event
+   */
+  noteToolUses(event) {
+    const content = event?.message?.content;
+    if (!Array.isArray(content)) return;
+    const via = subagentIdOf(event) === null ? "main" : "subagent";
+    for (const block of content) {
+      if (block?.type !== "tool_use" || typeof block.id !== "string") continue;
+      if (block.name === "Skill") {
+        const name = typeof block.input?.skill === "string" ? block.input.skill.trim() : "";
+        if (name !== "") this.pendingTools.set(block.id, { kind: "skill-tool", name, via });
+        continue;
+      }
+      if (block.name === "Read") {
+        const path = block.input?.file_path;
+        if (!isSkillDocumentPath(path)) continue;
+        const partial = block.input?.offset !== undefined || block.input?.limit !== undefined;
+        this.pendingTools.set(block.id, { kind: "file-read", paths: [path], partial, via });
+        continue;
+      }
+      if (block.name === "Bash" && typeof block.input?.command === "string") {
+        const paths = skillDocumentPathsInCommand(block.input.command);
+        if (paths.length > 0) this.pendingTools.set(block.id, { kind: "file-read", paths, partial: false, via });
+      }
+    }
+  }
+
+  /**
+   * Correlate tool results and slash evidence from one user message.
+   *
+   * A `tool_result` is matched to its assistant `tool_use` by id; `is_error`
+   * true drops the observation. A slash command is evidence twice over — the
+   * synthetic result's `toolUseResult.commandName` and a `<command-name>` block
+   * — so one message emits one event per command. Built-in commands are filtered
+   * later against the catalog: no list of built-ins is guessed here.
+   *
+   * @param {object} event
+   */
+  noteUserEvidence(event) {
+    const seen = new Set();
+    const slash = (raw) => {
+      const name = slashNameOf(raw);
+      if (name === "" || seen.has(name)) return;
+      seen.add(name);
+      this.onEvent?.({ type: "skill", sessionId: this.sessionId, source: "slash", name, via: "main" });
+    };
+    const commandName = event?.toolUseResult?.commandName;
+    if (typeof commandName === "string") slash(commandName);
+
+    const content = event?.message?.content;
+    if (typeof content === "string") {
+      slashFromText(content, slash);
+      return;
+    }
+    if (!Array.isArray(content)) return;
+    for (const block of content) {
+      if (block?.type === "tool_result" && typeof block.tool_use_id === "string") {
+        const pending = this.pendingTools.get(block.tool_use_id);
+        if (pending === undefined) continue;
+        this.pendingTools.delete(block.tool_use_id);
+        if (block.is_error === true) continue;
+        this.emitEvidence(pending);
+      } else if (block?.type === "text" && typeof block.text === "string") {
+        slashFromText(block.text, slash);
+      }
+    }
+  }
+
+  /** @param {{kind: string, name?: string, paths?: string[], partial?: boolean, via: string}} pending */
+  emitEvidence(pending) {
+    if (pending.kind === "skill-tool") {
+      this.onEvent?.({
+        type: "skill",
+        sessionId: this.sessionId,
+        source: "skill-tool",
+        name: pending.name,
+        via: pending.via,
+      });
+      return;
+    }
+    for (const path of pending.paths ?? []) {
+      this.onEvent?.({
+        type: "skill",
+        sessionId: this.sessionId,
+        source: "file-read",
+        path,
+        ...(pending.partial === true ? { partial: true } : {}),
+        via: pending.via,
+      });
+    }
   }
 
   /** Resolve the in-flight turn exactly once. */
@@ -269,6 +410,9 @@ class ClaudeSession {
     const timeoutMs = Number(options.timeoutMs);
     const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
     this.sawResult = false;
+    // A tool_use from the previous turn whose result never arrived (an
+    // interrupted turn) must not be credited to this one.
+    this.pendingTools.clear();
     return new Promise((resolve) => {
       const timer = bounded
         ? setTimeout(() => {

@@ -19,6 +19,7 @@ import { dirname } from "node:path";
 
 import { readOnlyDeniedTools } from "../../foundation/role-tools.mjs";
 import { lineSplitter, writeJsonLine } from "../kind-session.mjs";
+import { isSkillDocumentPath, skillDocumentPathsInCommand } from "../skill-catalog.mjs";
 
 /**
  * The argv for one Pi resident session.
@@ -141,6 +142,9 @@ class PiSession {
     this.text = "";
     this.nextId = 1;
     this.pending = new Map();
+    // TP-0419 — one entry per `tool_execution_start`, resolved by its
+    // `tool_execution_end`: a failed tool call is not a skill load.
+    this.pendingTools = new Map();
     this.child = spawn(input.bin ?? "pi", sessionArgs(input), {
       cwd: this.cwd,
       env: { ...(input.env ?? process.env), TP_NODE: process.execPath },
@@ -245,10 +249,23 @@ class PiSession {
       }
       return;
     }
+    if (event.type === "tool_execution_start") {
+      const id = event.toolCallId;
+      if (typeof id === "string" && id !== "") {
+        this.pendingTools.set(id, { toolName: String(event.toolName ?? ""), args: event.args ?? {} });
+      }
+      return;
+    }
+    if (event.type === "tool_execution_end") {
+      this.noteToolEnd(event);
+      return;
+    }
     if (event.type === "message_end") {
       const message = event.message ?? {};
       const text = assistantText(message);
       if (text !== "") this.text += text;
+      // A user turn is where Pi's `/skill:name` command expands (plan §3.5).
+      if (event.message?.role === "user") this.noteUserMessage(event.message);
       // TP-0416 — Pi reports the model on each finalized message, not on
       // `get_state`; the first distinct one is the session's model (plan §4.3).
       const model = message.model;
@@ -284,6 +301,70 @@ class PiSession {
     });
   }
 
+  /**
+   * One finished tool execution as skill evidence (plan §3.5).
+   *
+   * Pi reports `tool_execution_end` with the tool's name, args and `isError`,
+   * so the correlation is structural: a failed `read`/`bash` is not a load. A
+   * `read` of a `SKILL.md` (an offset/limit is a partial read, still a load)
+   * and a `bash` `cat`/`sed`/`head` of one are the two file sources. A
+   * `grep`/`find` that only names the path never passes the reader test.
+   *
+   * @param {object} event
+   */
+  noteToolEnd(event) {
+    const id = event.toolCallId;
+    if (typeof id !== "string") return;
+    const pending = this.pendingTools.get(id);
+    if (pending === undefined) return;
+    this.pendingTools.delete(id);
+    if (event.isError === true) return;
+    const toolName = String(event.toolName ?? pending.toolName ?? "").toLowerCase();
+    const args = event.args ?? pending.args ?? {};
+    const via = "main";
+    if (toolName === "read") {
+      const path = args.path ?? args.file_path;
+      if (!isSkillDocumentPath(path)) return;
+      const partial = args.offset !== undefined || args.limit !== undefined;
+      this.onEvent?.({
+        type: "skill",
+        sessionId: this.sessionId,
+        source: "file-read",
+        path,
+        ...(partial === true ? { partial: true } : {}),
+        via,
+      });
+      return;
+    }
+    if (toolName === "bash" && typeof args.command === "string") {
+      for (const path of skillDocumentPathsInCommand(args.command)) {
+        this.onEvent?.({ type: "skill", sessionId: this.sessionId, source: "file-read", path, via });
+      }
+    }
+  }
+
+  /**
+   * A user turn that starts with Pi's `/skill:name` command.
+   *
+   * Pi advertises available skills in the system prompt; that listing is
+   * availability, not a load, and it never reaches this handler. Only an
+   * explicit user command is evidence.
+   *
+   * @param {object} message
+   */
+  noteUserMessage(message) {
+    const content = message?.content;
+    const text =
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("\n")
+          : "";
+    const match = /^\s*\/skill:([A-Za-z0-9._:-]+)/.exec(text);
+    if (match === null) return;
+    this.onEvent?.({ type: "skill", sessionId: this.sessionId, source: "slash", name: match[1], via: "main" });
+  }
+
   finish(outcome) {
     if (this.current === null) return;
     const current = this.current;
@@ -310,6 +391,8 @@ class PiSession {
     const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
     this.text = "";
     this.sawSettled = false;
+    // A tool call from an interrupted turn must not be credited to this one.
+    this.pendingTools.clear();
     return new Promise((resolve) => {
       const timer = bounded
         ? setTimeout(() => {

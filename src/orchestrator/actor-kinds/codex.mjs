@@ -17,9 +17,10 @@
 
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 
 import { lineSplitter, writeJsonLine } from "../kind-session.mjs";
+import { skillDocumentPathsInCommand } from "../skill-catalog.mjs";
 
 const CLIENT_INFO = Object.freeze({ name: "meerkat-taskpanel-loop", version: "1.0.0" });
 
@@ -225,6 +226,9 @@ class CodexSession {
       const item = params?.item ?? {};
       const text = typeof item.text === "string" ? item.text : "";
       if (text !== "") this.text = text;
+      // TP-0419 — only the completed item is authoritative, so a command is
+      // counted once; a failed command read nothing worth recording.
+      if (method === "item/completed") this.noteCommandItem(item);
       return;
     }
     if (method === "item/agentMessage/delta") {
@@ -268,6 +272,38 @@ class CodexSession {
         result: this.text,
         error: failed ? String(turn.error?.message ?? turn.error ?? "turn failed") : null,
         ...(runtimeDurationMs === null ? {} : { runtimeDurationMs }),
+      });
+    }
+  }
+
+  /**
+   * One completed command item as a skill file-read (plan §3.5, §6.5).
+   *
+   * Codex has no Agent-Skills discovery root and no Skill tool, so the only
+   * structural evidence beyond the loop's own `host-inject` is a command that
+   * actually read a `SKILL.md` body — `cat`/`sed`/`head`, never a `grep`, `ls`
+   * or glob that merely names the path. The evidence is marked
+   * `catalog: false` (there is no Codex catalog to resolve through) and keeps
+   * the raw path. A failed or declined command is not a load.
+   *
+   * @param {object} item a `ThreadItem`
+   */
+  noteCommandItem(item) {
+    if (item?.type !== "commandExecution") return;
+    const status = String(item.status ?? "");
+    if (status === "failed" || status === "declined" || status === "inProgress") return;
+    const exitCode = Number(item.exitCode);
+    if (Number.isFinite(exitCode) && exitCode !== 0) return;
+    if (typeof item.command !== "string") return;
+    const cwd = typeof item.cwd === "string" && item.cwd !== "" ? item.cwd : this.cwd;
+    for (const path of skillDocumentPathsInCommand(item.command)) {
+      this.pool.onEvent?.({
+        type: "skill",
+        sessionId: this.sessionId,
+        source: "file-read",
+        path: isAbsolute(path) ? path : resolve(cwd, path),
+        catalog: false,
+        via: "main",
       });
     }
   }
