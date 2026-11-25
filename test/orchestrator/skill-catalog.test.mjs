@@ -175,6 +175,31 @@ describe("skill catalog — the pure command helpers", () => {
     assert.deepEqual(skillDocumentPathsInCommand("echo SKILL.md"), []);
   });
 
+  it("ignores redirection write targets and sed in-place edits", () => {
+    assert.deepEqual(skillDocumentPathsInCommand("cat /etc/hosts > .claude/skills/foo/SKILL.md"), []);
+    assert.deepEqual(skillDocumentPathsInCommand("cat /etc/hosts >> .claude/skills/foo/SKILL.md"), []);
+    assert.deepEqual(skillDocumentPathsInCommand("cat /etc/hosts &> .claude/skills/foo/SKILL.md"), []);
+    assert.deepEqual(skillDocumentPathsInCommand("cat /etc/hosts 2> .claude/skills/foo/SKILL.md"), []);
+    assert.deepEqual(skillDocumentPathsInCommand("cat /etc/hosts >.claude/skills/foo/SKILL.md"), []);
+    assert.deepEqual(skillDocumentPathsInCommand("sed -i s/a/b/ skills/tdd/SKILL.md"), []);
+    assert.deepEqual(skillDocumentPathsInCommand("sed -i.bak 's/a/b/' skills/tdd/SKILL.md"), []);
+    assert.deepEqual(skillDocumentPathsInCommand("sed -ni 's/a/b/p' skills/tdd/SKILL.md"), []);
+  });
+
+  it("still counts a real read next to a redirection or in another segment", () => {
+    assert.deepEqual(skillDocumentPathsInCommand("cat skills/tdd/SKILL.md"), ["skills/tdd/SKILL.md"]);
+    assert.deepEqual(skillDocumentPathsInCommand("head -n 5 skills/tdd/SKILL.md"), ["skills/tdd/SKILL.md"]);
+    assert.deepEqual(skillDocumentPathsInCommand("cat < skills/tdd/SKILL.md"), ["skills/tdd/SKILL.md"]);
+    assert.deepEqual(
+      skillDocumentPathsInCommand("cat skills/tdd/SKILL.md > /tmp/out"),
+      ["skills/tdd/SKILL.md"],
+    );
+    assert.deepEqual(
+      skillDocumentPathsInCommand("cat /etc/hosts > skills/foo/SKILL.md && cat skills/tdd/SKILL.md"),
+      ["skills/tdd/SKILL.md"],
+    );
+  });
+
   it("finds a reader after a pipeline or a list, and ignores the rest", () => {
     assert.deepEqual(
       skillDocumentPathsInCommand("cd repo && cat skills/a/SKILL.md | head -n 5"),
