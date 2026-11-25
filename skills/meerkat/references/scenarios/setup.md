@@ -28,7 +28,7 @@ Which directory does it work in? I will register it with
 
 Once the directory resolves, the relevant rule files are fixed paths under
 `<project-dir>/docs/agents/`: `create-card.md`, `decision-policy.md`,
-`branch-worktree-workflow.md`,
+`branch-worktree-workflow.md`, `worktree-scope.json` when the project carries one,
 plus the tracker, domain and label files. Do not scan the directory, and a missing file
 means the skill's built-in default.
 

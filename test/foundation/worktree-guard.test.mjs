@@ -214,8 +214,179 @@ describe("decideGuard", () => {
       cwd: ROOT,
       run: () => null,
       exists,
+      readFile: () => "",
     });
     assert.equal(result.decision, "allow");
+  });
+});
+
+const SCOPE = `${ROOT}/docs/agents/worktree-scope.json`;
+
+/** A project carrying the rules page and a scope file with raw text `body`. */
+function scoped(body, { page = true, readFile = () => body } = {}) {
+  return {
+    exists: (path) => (page && path === RULES) || path === SCOPE,
+    readFile,
+  };
+}
+
+describe("decideGuard with a scope file", () => {
+  it("disarms the project when enforce is false, even with the rules page", () => {
+    const project = scoped(JSON.stringify({ enforce: false }));
+    const result = decideGuard({
+      runtime: "claude",
+      payload: claudeEdit(`${ROOT}/src/a.mjs`),
+      cwd: ROOT,
+      run: git(),
+      ...project,
+    });
+    assert.equal(result.decision, "allow");
+    assert.match(result.reason, /scope/);
+  });
+
+  it("arms from the scope file alone, without the rules page", () => {
+    const project = scoped(JSON.stringify({ enforce: true }), { page: false });
+    const result = decideGuard({
+      runtime: "claude",
+      payload: claudeEdit(`${ROOT}/src/a.mjs`),
+      cwd: ROOT,
+      run: git(),
+      ...project,
+    });
+    assert.equal(result.decision, "deny");
+  });
+
+  it("allows the free prefixes and denies the rest of the checkout", () => {
+    const project = scoped(JSON.stringify({ enforce: true, free: ["strategies"] }));
+    const decide = (path) =>
+      decideGuard({
+        runtime: "claude",
+        payload: claudeEdit(path),
+        cwd: ROOT,
+        run: git(),
+        ...project,
+      });
+
+    assert.equal(decide(`${ROOT}/strategies/x/src/signal.py`).decision, "allow");
+    assert.equal(decide(`${ROOT}/quantstrat/data/a.py`).decision, "deny");
+    assert.equal(
+      decide(`${ROOT}/strategies-notes/a.md`).decision,
+      "deny",
+      "a free prefix matches whole path segments only",
+    );
+  });
+
+  it("keeps the scope file itself unwritable for a guarded session", () => {
+    const project = scoped(JSON.stringify({ enforce: true, free: ["strategies"] }));
+    const result = decideGuard({
+      runtime: "claude",
+      payload: claudeEdit(SCOPE),
+      cwd: ROOT,
+      run: git(),
+      ...project,
+    });
+    assert.equal(result.decision, "deny");
+
+    const created = decideGuard({
+      runtime: "claude",
+      payload: claudeEdit(SCOPE),
+      cwd: ROOT,
+      run: git(),
+      exists,
+    });
+    assert.equal(created.decision, "deny", "a page-armed project cannot create its own switch");
+  });
+
+  it("never lets a free prefix license the scope file itself", () => {
+    const cases = [
+      { body: JSON.stringify({ enforce: true, free: ["docs/agents"] }), siblingFree: true },
+      { body: JSON.stringify({ enforce: true, free: ["docs"] }), siblingFree: true },
+      {
+        body: JSON.stringify({ enforce: true, free: ["docs/agents/worktree-scope.json"] }),
+        siblingFree: false,
+      },
+    ];
+    for (const { body, siblingFree } of cases) {
+      const project = scoped(body);
+      const decide = (payload, cwd = ROOT) =>
+        decideGuard({ runtime: "claude", payload, cwd, run: git(), ...project });
+
+      assert.equal(decide(claudeEdit(SCOPE)).decision, "deny", `edit: ${body}`);
+      assert.equal(
+        decide({ tool_name: "Bash", tool_input: { command: `echo x > ${SCOPE}` } }).decision,
+        "deny",
+        `absolute shell: ${body}`,
+      );
+      assert.equal(
+        decide(
+          { tool_name: "Bash", tool_input: { command: "echo x > worktree-scope.json" } },
+          `${ROOT}/docs/agents`,
+        ).decision,
+        "deny",
+        `relative shell from a free cwd: ${body}`,
+      );
+      assert.equal(
+        decide(claudeEdit(`${ROOT}/docs/agents/notes.md`)).decision,
+        siblingFree ? "allow" : "deny",
+        `sibling write: ${body}`,
+      );
+    }
+  });
+
+  it("honours the free prefixes for shell cwd and absolute paths", () => {
+    const project = scoped(JSON.stringify({ enforce: true, free: ["strategies"] }));
+    const decide = (command, cwd = ROOT) =>
+      decideGuard({
+        runtime: "claude",
+        payload: { tool_name: "Bash", tool_input: { command } },
+        cwd,
+        run: git(),
+        ...project,
+      });
+
+    assert.equal(decide("echo x > a.py", `${ROOT}/strategies`).decision, "allow");
+    assert.equal(decide(`cp /tmp/a ${ROOT}/strategies/a`).decision, "allow");
+    assert.equal(decide("echo x > a.py").decision, "deny");
+    assert.equal(
+      decide(`echo x > ${ROOT}/quantstrat/data/a.py`, `${ROOT}/strategies`).decision,
+      "deny",
+      "a free cwd does not license an absolute path into the protected area",
+    );
+  });
+
+  it("fails open on an unreadable, malformed or invalid scope file", () => {
+    const bodies = [
+      "{",
+      "[]",
+      "null",
+      JSON.stringify({ free: [] }),
+      JSON.stringify({ enforce: "yes" }),
+      JSON.stringify({ enforce: true, free: "strategies" }),
+      JSON.stringify({ enforce: true, free: [1] }),
+      JSON.stringify({ enforce: true, free: ["../outside"] }),
+      JSON.stringify({ enforce: true, free: ["/absolute"] }),
+    ];
+    for (const body of bodies) {
+      const result = decideGuard({
+        runtime: "claude",
+        payload: claudeEdit(`${ROOT}/src/a.mjs`),
+        cwd: ROOT,
+        run: git(),
+        ...scoped(body),
+      });
+      assert.equal(result.decision, "allow", body);
+      assert.match(result.reason, /worktree-scope\.json/, body);
+    }
+
+    const unreadable = decideGuard({
+      runtime: "claude",
+      payload: claudeEdit(`${ROOT}/src/a.mjs`),
+      cwd: ROOT,
+      run: git(),
+      ...scoped("{}", { readFile: () => { throw new Error("EACCES"); } }),
+    });
+    assert.equal(unreadable.decision, "allow");
+    assert.match(unreadable.reason, /unreadable/);
   });
 });
 

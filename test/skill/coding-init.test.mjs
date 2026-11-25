@@ -315,6 +315,12 @@ describe("coding-init: a command-only project-initialization skill", () => {
     );
     assert.match(reference, /Off switch/i);
     assert.match(reference, /never add this wiring to the installer|only initialization point/i);
+    assert.match(reference, /worktree-scope\.json/, "the scope file is named");
+    assert.match(reference, /"enforce"/, "the scope file's enforce switch is shown");
+    assert.match(reference, /free/, "the free paths are named");
+    assert.match(reference, /before the rules page/i, "the scope file is written before the page");
+    assert.match(selfCheck, /worktree-scope\.json/, "the self-check verifies the scope file");
+    assert.match(skill, /worktree-scope\.json/, "the step writes the scope file");
   });
 
   it("keeps the eval prompts parseable and trigger coding-init", () => {
@@ -342,6 +348,10 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.ok(
       worktreeEval.assertions.some((line) => /`CHANGELOG\.md`[\s\S]*release branch/i.test(line)),
       "the worktree eval covers the release-line changelog rule",
+    );
+    assert.ok(
+      worktreeEval.assertions.some((line) => /worktree-scope\.json/i.test(line)),
+      "the worktree eval covers the scope file",
     );
     const index = read("references/evals.md");
     assert.match(index, /## 1\. Project card scope/);

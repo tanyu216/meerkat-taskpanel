@@ -220,6 +220,117 @@ gitDescribe("cli/worktree guard", () => {
     assert.equal(read.status, 0, read.stderr);
     assert.equal(read.stdout.trim(), "");
   });
+
+  it("reads the scope file: free subtrees pass, the rest denies, enforce:false disarms", () => {
+    const { dir } = makeRepo();
+    mkdirSync(join(dir, "docs", "agents"), { recursive: true });
+    mkdirSync(join(dir, "strategies"));
+    writeFileSync(join(dir, "docs", "agents", "branch-worktree-workflow.md"), "rules\n");
+    const scope = join(dir, "docs", "agents", "worktree-scope.json");
+    const guard = (path) =>
+      runCli(["worktree", "guard", "--runtime", "claude"], {
+        cwd: dir,
+        noIdentity: true,
+        input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: path }, cwd: dir }),
+      });
+
+    writeFileSync(scope, JSON.stringify({ enforce: true, free: ["strategies"] }));
+    const free = guard(join(dir, "strategies", "a.py"));
+    assert.equal(free.status, 0, free.stderr);
+    assert.equal(free.stdout.trim(), "", "a free subtree is allowed");
+
+    const blocked = guard(join(dir, "README.md"));
+    assert.equal(blocked.status, 0, blocked.stderr);
+    assert.equal(JSON.parse(blocked.stdout).hookSpecificOutput.permissionDecision, "deny");
+
+    writeFileSync(scope, JSON.stringify({ enforce: false }));
+    const disarmed = guard(join(dir, "README.md"));
+    assert.equal(disarmed.status, 0, disarmed.stderr);
+    assert.equal(disarmed.stdout.trim(), "", "enforce:false disarms the project");
+  });
+
+  it("applies the free zone to shell payloads: free cwd allows, an absolute protected path denies", () => {
+    const { dir } = makeRepo();
+    mkdirSync(join(dir, "docs", "agents"), { recursive: true });
+    mkdirSync(join(dir, "strategies"));
+    mkdirSync(join(dir, "quantstrat", "data"), { recursive: true });
+    writeFileSync(join(dir, "docs", "agents", "branch-worktree-workflow.md"), "rules\n");
+    writeFileSync(
+      join(dir, "docs", "agents", "worktree-scope.json"),
+      JSON.stringify({ enforce: true, free: ["strategies"] }),
+    );
+    const bash = (command, cwd) =>
+      runCli(["worktree", "guard", "--runtime", "claude"], {
+        cwd: dir,
+        noIdentity: true,
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd }),
+      });
+
+    const free = bash("echo x > a.py", join(dir, "strategies"));
+    assert.equal(free.status, 0, free.stderr);
+    assert.equal(free.stdout.trim(), "", "a write from a free cwd is allowed");
+
+    const blocked = bash(
+      `echo x > ${join(dir, "quantstrat", "data", "a.py")}`,
+      join(dir, "strategies"),
+    );
+    assert.equal(blocked.status, 0, blocked.stderr);
+    assert.equal(
+      JSON.parse(blocked.stdout).hookSpecificOutput.permissionDecision,
+      "deny",
+      "a free cwd does not license an absolute path into the protected area",
+    );
+  });
+});
+
+gitDescribe("cli/worktree status", () => {
+  it("reports the guard scope in JSON and in the human output", () => {
+    const { dir } = makeRepo();
+    mkdirSync(join(dir, "docs", "agents"), { recursive: true });
+    writeFileSync(join(dir, "docs", "agents", "branch-worktree-workflow.md"), "rules\n");
+    writeFileSync(
+      join(dir, "docs", "agents", "worktree-scope.json"),
+      JSON.stringify({ enforce: true, free: ["strategies"] }),
+    );
+
+    const json = wt(dir, ["status", "--json"]);
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(dataOf(json).guard, {
+      armed: true,
+      source: "scope",
+      free: ["strategies"],
+      problem: null,
+    });
+
+    const human = wt(dir, ["status"]);
+    assert.equal(human.status, 0, human.stderr);
+    assert.match(human.stdout, /guard: armed \(docs\/agents\/worktree-scope\.json; free: strategies\)/);
+  });
+
+  it("reports a legacy page opt-in and a broken scope file", () => {
+    const { dir } = makeRepo();
+    mkdirSync(join(dir, "docs", "agents"), { recursive: true });
+    writeFileSync(join(dir, "docs", "agents", "branch-worktree-workflow.md"), "rules\n");
+
+    const legacy = wt(dir, ["status", "--json"]);
+    assert.equal(legacy.status, 0, legacy.stderr);
+    assert.deepEqual(dataOf(legacy).guard, {
+      armed: true,
+      source: "page",
+      free: [],
+      problem: null,
+    });
+    assert.match(wt(dir, ["status"]).stdout, /guard: armed \(rules page\)/);
+
+    writeFileSync(join(dir, "docs", "agents", "worktree-scope.json"), "{");
+    const broken = wt(dir, ["status", "--json"]);
+    assert.equal(broken.status, 0, broken.stderr);
+    const guard = dataOf(broken).guard;
+    assert.equal(guard.armed, false);
+    assert.equal(guard.source, "scope");
+    assert.match(guard.problem, /not JSON/);
+    assert.match(wt(dir, ["status"]).stdout, /guard: open \(/);
+  });
 });
 
 gitDescribe("cli/worktree sweep", () => {

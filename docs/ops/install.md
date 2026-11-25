@@ -1018,7 +1018,10 @@ four resource fields Pi reads from a package's `pi` object (`extensions`, `skill
 `prompts`, `themes`), which is why the board needs no Pi bundle directory of its own. The
 same extension forwards `tool_call` to `taskctl worktree guard --runtime pi`; a project opts
 into the guard with `docs/agents/branch-worktree-workflow.md` (coding-init's branch & worktree
-step), and the page's former name `docs/agents/worktrees.md` still opts in.
+step), and the page's former name `docs/agents/worktrees.md` still opts in. A
+`docs/agents/worktree-scope.json`, when present, decides instead: `enforce:false` disarms the
+project and `free` names the repo-relative subtrees that stay writable (a mixed-process
+repository).
 
 Pi has no timer of its own, so step 1 also drops the units under
 `~/.agents/scheduling/`; load one of them to run the supervisor (see

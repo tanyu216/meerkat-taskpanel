@@ -99,7 +99,8 @@ rollback and post-deploy check a deploy requires.
 Follow `references/branch-worktree-workflow.md`, **after every other primary-checkout write**:
 state the integration branch and the protected release line, declare the refs with
 `taskctl project map set <id> --base-ref <ref> --merge-ref <ref>`, write
-`docs/agents/branch-worktree-workflow.md`, then offer the guard and run
+`docs/agents/worktree-scope.json` first when part of the repository stays outside the card
+workflow, write `docs/agents/branch-worktree-workflow.md` last, then offer the guard and run
 `scripts/worktree-init.mjs` only after its `--dry-run` is shown and the kinds accepted. Writing the page arms an already-installed
 guard; if a write is then denied, finish from `.worktrees/<slug>`. Codex hooks stay open until
 the user trusts them in `/hooks`. Then run `references/self-check.md` in full.
