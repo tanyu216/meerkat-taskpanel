@@ -53,7 +53,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | `issue create` | See [cli/issue.md](cli/issue.md). |
 | `issue list [--project] [--status <s>]… [--assignee <name>\|--assignee-id <id>] [--parent <ref>] [--kind <kind>] [--label <label>]… [--target <value>] [--meta <key>=<value>]… [--review-of <ref>] [--identifier <ref>]… [--active] [--counts] [--limit] [--include-archived] [--order-debug]` | See [cli/issue.md](cli/issue.md). |
 | `issue candidates --assignee <name> [--stale] [--include-unassigned] [--order-debug]` | See [cli/issue.md](cli/issue.md). Each row carries `assignee`/`assignee_id`/`assignee_kind`. |
-| `issue get <id\|identifier> [--include comments\|reports\|relations\|sessions]… [--limit <n>]` | See [cli/issue.md](cli/issue.md). |
+| `issue get <id\|identifier> [--limit <n>]` | See [cli/issue.md](cli/issue.md). Carries the full card plus its comments, reports, relations, sessions and attachments in one read. |
 | `issue update <ref> [--title] [--description] [--priority] [--kind] [--label]… [--meta k=v]… [--goal <text>] [--criterion <text>]… [--criterion-command <text>=<cmd>]… [--evolution-slice-rounds <n>] [--evolution-max-rounds <n>] [--evolution-freeze] [--acceptance <text>]… [--drop-acceptance <text>]… [--acceptance-revision <n>] [--acceptance-mode off\|auto\|human [--reason "<why>"]]` | See [cli/issue.md](cli/issue.md). |
 | `issue move <ref> <status> [--allow-steal --reason "<why>"] [--no-report --reason "<why>"] [--awaiting-reason E1..E5] [--question "<text>"] [--blocked-reason <word>]` | See [cli/issue.md](cli/issue.md). |
 | `issue reopen <ref> --reason "<why>"` | See [cli/issue.md](cli/issue.md). |

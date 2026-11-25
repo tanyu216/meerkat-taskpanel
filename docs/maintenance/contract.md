@@ -46,6 +46,13 @@ reads as `null` and never fails a card read. `reason` is the closed vocabulary i
 `foundation/stall-watch.mjs`; `null` means the card is making progress. Additive: it moved the
 `wire` section only, so the snapshot's `schema_version` is unchanged.
 
+The two card shapes (TP-0475, ADR 0043) change the surface in three places. `wire` gains
+`task_summary` — the collection shape, frozen beside `task`, with `acceptance_count` and
+`evolution_cadence` and without `description` / `acceptance` / `evolution`; `task` stays the
+item shape. `GET /api/v1/tasks/:ref` declares a new `comment_limit` query field. The CLI
+snapshot loses `issue get --include` (an unknown flag is now exit 2). No `schema_version` bump:
+the snapshot's schema did not change, only its contents.
+
 The list read (TP-0094) adds three server-side filters to `GET /api/v1/tasks` — `priority`
 (the domain's four values), `q` (free text over identifier / title / labels) and
 `assignee_kind` (`human|agent`, the board's two-valued category) — and its response carries

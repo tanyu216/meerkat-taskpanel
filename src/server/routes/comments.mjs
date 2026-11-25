@@ -7,7 +7,7 @@
 import { DomainError } from "../../foundation/errors.mjs";
 import { commentToWire } from "../../foundation/wire.mjs";
 import { arr, intOrUndefined, REQUEST, shape, str } from "../requests.mjs";
-import { lookupFor, resolveTask } from "../task-view.mjs";
+import { commentsWire, lookupFor, resolveTask } from "../task-view.mjs";
 
 // Declared request schemas, frozen by the contract snapshot (`routes[].request`)
 // — see `src/server/requests.mjs` for the vocabulary and the "declared, not
@@ -47,17 +47,13 @@ export function registerCommentRoutes(router, surface) {
 
   router.get("/api/v1/tasks/:ref/comments", ({ params, query }) => {
     const task = resolveTask(repos, params.ref);
-    const lookup = lookupFor(repos);
     return {
-      comments: commands
-        .listComments({
-          taskId: task.id,
-          ...(query.get("kind") === null ? {} : { kind: query.get("kind") }),
-          ...(intOrUndefined(query.get("limit")) === undefined ? {} : { limit: intOrUndefined(query.get("limit")) }),
-          ...(query.get("after") === null ? {} : { after: query.get("after") }),
-          order: readOrder(query.get("order")),
-        })
-        .map((comment) => commentToWire(comment, { lookup })),
+      comments: commentsWire(repos, task.id, {
+        ...(query.get("kind") === null ? {} : { kind: query.get("kind") }),
+        ...(intOrUndefined(query.get("limit")) === undefined ? {} : { limit: intOrUndefined(query.get("limit")) }),
+        ...(query.get("after") === null ? {} : { after: query.get("after") }),
+        order: readOrder(query.get("order")),
+      }),
     };
   }, { query: LIST_QUERY });
 

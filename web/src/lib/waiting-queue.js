@@ -298,8 +298,15 @@ function deliveryRoundOf(task) {
   return Number.isInteger(task?.delivery_round) && task.delivery_round > 0 ? task.delivery_round : 1;
 }
 
-/** How many frozen acceptance items the card carries. */
+/**
+ * How many frozen acceptance items the card carries.
+ *
+ * TP-0475 — the list wire no longer ships the baseline itself; it carries the
+ * count (`acceptance_count`). The drawer, which reads the item, still has the
+ * array.
+ */
 function acceptanceCountOf(task) {
+  if (Number.isInteger(task?.acceptance_count)) return task.acceptance_count;
   return Array.isArray(task?.acceptance) ? task.acceptance.length : 0;
 }
 
@@ -325,8 +332,8 @@ export function acceptanceRow(task) {
     actionKey: actionKeyOf("acceptance"),
     openKey: openKeyOf("acceptance"),
     // The ask: the delivery round and how many acceptance items it carries.
-    // Both are already on the list wire (`delivery_round`, `acceptance`); no
-    // report read is added for the conclusion.
+    // Both are already on the list wire (`delivery_round`, `acceptance_count`);
+    // no report read is added for the conclusion.
     preview: "",
     previewKey: "waiting.preview.acceptance",
     previewRound: deliveryRoundOf(task),

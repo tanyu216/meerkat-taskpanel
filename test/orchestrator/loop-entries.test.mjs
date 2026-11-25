@@ -2186,7 +2186,7 @@ describe("readOpenQuestionForCard", () => {
       };
     });
     assert.deepEqual(result, { ok: true, open: true, error: null });
-    assert.deepEqual(calls, [["issue", "get", "T-1", "--include", "comments", "--json"]]);
+    assert.deepEqual(calls, [["issue", "get", "T-1", "--json"]]);
   });
 
   it("reads a released card as no open question", () => {

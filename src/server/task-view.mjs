@@ -15,9 +15,20 @@
  * Pure composition — no writes, no clock.
  */
 
-import { taskToWire, waiversFromActivities } from "../foundation/wire.mjs";
+import {
+  attachmentToWire,
+  commentToWire,
+  relationToWire,
+  reportToWire,
+  sessionToWire,
+  taskToWire,
+  waiversFromActivities,
+} from "../foundation/wire.mjs";
 import { acceptanceReady } from "../core/commands/acceptance.mjs";
-import { liveSessionTaskIds } from "../core/commands/agent-sessions.mjs";
+import { listSessions, liveSessionTaskIds } from "../core/commands/agent-sessions.mjs";
+import { listComments } from "../core/commands/comments.mjs";
+import { listRelations } from "../core/commands/relations.mjs";
+import { listReports } from "../core/commands/reports.mjs";
 
 /**
  * `PROJ-0007` or a UUID — whichever the caller has.
@@ -57,10 +68,10 @@ export function parentIdOf(repos, taskId) {
  *
  * @param {object} repos
  * @param {object} task
- * @param {{parentId?: string|null, liveSession?: boolean}} [options]
+ * @param {{parentId?: string|null, liveSession?: boolean, view?: "full"|"summary"}} [options]
  *   `parentId` is the batched edge read when the caller has one; `liveSession`
  *   is the batched live set's answer, so a list costs one query instead of one
- *   per card.
+ *   per card; `view` selects the collection (`summary`) or item (`full`) shape.
  */
 export function taskWire(repos, task, options = {}) {
   const parentId = options.parentId === undefined ? parentIdOf(repos, task.id) : options.parentId;
@@ -73,6 +84,7 @@ export function taskWire(repos, task, options = {}) {
     parentId,
     acceptanceReady: acceptanceReady({ repos }, task),
     liveSession,
+    view: options.view,
   });
 }
 
@@ -89,5 +101,82 @@ export function taskPayload(repos, task) {
   return {
     task: wire,
     report_waivers: waiversFromActivities(repos.activities.list({ taskId: task.id, limit: 1000 })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The card's direct collections
+// ---------------------------------------------------------------------------
+//
+// TP-0475 — an item read carries the card's five direct collections. Each one
+// is projected here, once, and both its own route and the item payload call
+// the helper: a second copy would be the drift the split exists to prevent, and
+// a caller reading `data.comments` must get exactly what `comment list` returns.
+
+/** The comment trail, as `GET /tasks/:ref/comments` serves it. */
+export function commentsWire(repos, taskId, filter = {}) {
+  const lookup = lookupFor(repos);
+  return listComments({ repos }, { taskId, ...filter }).map((comment) =>
+    commentToWire(comment, { lookup }),
+  );
+}
+
+/** Every round's report, as `GET /tasks/:ref/reports` serves it. */
+export function reportsWire(repos, taskId) {
+  const lookup = lookupFor(repos);
+  return listReports({ repos }, { taskId }).map((report) => reportToWire(report, { lookup }));
+}
+
+/**
+ * The edge graph, as `GET /tasks/:ref/relations` serves it — minus `task_id`,
+ * which the item payload already answers as `task.id`.
+ */
+export function relationsWire(repos, taskId) {
+  const listing = listRelations({ repos }, { taskId });
+  return {
+    relations: listing.relations.map(relationToWire),
+    children: listing.children.map(relationToWire),
+    ancestors: listing.ancestors.map(relationToWire),
+    descendants: listing.descendants,
+    blocked_by: listing.blockedBy.map(relationToWire),
+    blocks: listing.blocks.map(relationToWire),
+    parent_chain: listing.parentChain,
+  };
+}
+
+/** The card's conversations, as `GET /tasks/:ref/sessions` serves them. */
+export function sessionsWire(repos, taskId) {
+  return listSessions({ repos }, { taskId }).map(sessionToWire);
+}
+
+/** The attachment metadata rows, as `GET /tasks/:ref/attachments` serves them. */
+export function attachmentsWire(repos, taskId) {
+  return repos.attachments.listByTask(taskId).map(attachmentToWire);
+}
+
+/**
+ * The item read: the full card plus its direct collections.
+ *
+ * `commentLimit` bounds only the comment trail (`0` = unbounded); the other
+ * collections are naturally bounded by the card's own history. `activities`
+ * stays its own route — the audit stream is unbounded and no item payload
+ * carries it.
+ *
+ * @param {object} repos
+ * @param {object} task
+ * @param {{commentLimit?: number}} [options]
+ */
+export function taskDetail(repos, task, options = {}) {
+  const commentLimit = options.commentLimit;
+  return {
+    ...taskPayload(repos, task),
+    attachments: attachmentsWire(repos, task.id),
+    comments: commentsWire(repos, task.id, {
+      ...(commentLimit === undefined || commentLimit === 0 ? {} : { limit: commentLimit }),
+      order: "desc",
+    }),
+    reports: reportsWire(repos, task.id),
+    relations: relationsWire(repos, task.id),
+    sessions: sessionsWire(repos, task.id),
   };
 }

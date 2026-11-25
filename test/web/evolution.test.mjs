@@ -468,6 +468,24 @@ describe("lib/evolution — progress", () => {
     assert.equal(progress.total, 3);
   });
 
+  it("reads a summary card's cadence and baseline count without the brief", () => {
+    // TP-0475 — the board list carries `evolution_cadence` and
+    // `acceptance_count` instead of `evolution` / `acceptance`.
+    const progress = evolutionProgressOf({
+      id: "td_evo",
+      identifier: "TD-20",
+      kind: "evolution",
+      status: "in_progress",
+      delivery_round: 2,
+      acceptance_count: 3,
+      evolution_cadence: { max_rounds: 24, slice_rounds: 6 },
+    });
+    assert.equal(progress.maxRounds, 24);
+    assert.equal(progress.sliceRounds, 6);
+    assert.equal(progress.total, 3);
+    assert.equal(progress.round, 2);
+  });
+
   it("falls back to the domain defaults when the brief omits its bounds", () => {
     const task = evolutionTask({ evolution: { goal: "x", criteria: ["a"] }, acceptance: ["a"] });
     const progress = evolutionProgressOf(task);

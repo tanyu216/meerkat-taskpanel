@@ -1475,24 +1475,15 @@ export async function openDetail(identifier, { tab, focus } = {}) {
    */
   const current = () => board.selectedRef === identifier && detailToken === token;
   try {
-    const [taskData, relations, activities, sessions, reports] = await Promise.all([
+    // TP-0475 — one item read carries the card, its report waivers and its five
+    // direct collections (`comments`, `reports`, `relations`, `sessions`,
+    // `attachments`). Only the audit trail stays a separate read: it is an
+    // unbounded stream and no item payload carries it.
+    const [taskData, activities] = await Promise.all([
       api.task(identifier),
-      api.taskRelations(identifier).catch(() => ({ relations: [] })),
       // Newest first: `limit` with ASC returned the OLDEST 50 rows.
       api.taskActivities(identifier, { limit: 50, order: "desc" }).catch(() => ({ activities: [] })),
-      api.taskSessions(identifier).catch(() => ({ sessions: [] })),
-      api.taskReports(identifier).catch(() => ({ reports: [] })),
     ]);
-    if (!current()) return;
-    // Newest first, like the activity trail; the waiting-payload read below
-    // stays ascending because `payloadCommentOf` scans the trail from its tail.
-    const comments = await api.taskComments(identifier, { limit: 200, order: "desc" }).catch(() => ({ comments: [] }));
-    if (!current()) return;
-    // T-20261014-212017-4 / G2 — the attachment rows come from the `attachments`
-    // **table**, not from `task.meta`. A board that predates the write surface
-    // (or a card with none) answers `[]`, which is the drawer's empty state —
-    // never an error, because "this card has no files" is not a failure.
-    const attachments = await api.taskAttachments(identifier).catch(() => ({ attachments: [] }));
     if (!current()) return;
     // TP-0352 — the evolution ledger's verdict authority is this round's review
     // report, which rides the review card, not this one. Read after the card
@@ -1503,13 +1494,16 @@ export async function openDetail(identifier, { tab, focus } = {}) {
     board.detail = {
       task: taskData.task,
       reportWaivers: taskData.report_waivers ?? [],
-      relations,
+      relations: taskData.relations ?? {},
       activities: activities.activities ?? [],
-      sessions: sessions.sessions ?? [],
-      reports: reports.reports ?? [],
+      sessions: taskData.sessions ?? [],
+      reports: taskData.reports ?? [],
       reviewReport,
-      comments: comments.comments ?? [],
-      attachments: attachments.attachments ?? [],
+      comments: taskData.comments ?? [],
+      // T-20261014-212017-4 / G2 — the attachment rows come from the
+      // `attachments` **table**, not from `task.meta`. A card with none answers
+      // `[]`, the drawer's empty state — never an error.
+      attachments: taskData.attachments ?? [],
     };
   } catch (err) {
     if (!current()) return;

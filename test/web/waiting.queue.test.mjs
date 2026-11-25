@@ -227,7 +227,8 @@ describe("TP-0019 · a row states the action and the ask", () => {
       title: "Delivered 1",
       status: "in_review",
       delivery_round: 2,
-      acceptance: ["one", "two", "three"],
+      // TP-0475 — a list row carries the count, not the baseline itself.
+      acceptance_count: 3,
       parent_id: null,
       review_of_id: null,
       review_round: null,

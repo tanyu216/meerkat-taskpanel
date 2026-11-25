@@ -173,7 +173,8 @@ describe("chat skill: the four things a human asks for", () => {
 
   it("reads a card with its trail before summarising progress", () => {
     const status = page("status.md");
-    assert.match(status, /issue get <ref> --json --include comments --include reports/);
+    assert.match(status, /issue get <ref> --json/);
+    assert.match(status, /comments, reports, relations and sessions/);
     assert.match(status, /acceptance\[/);
     assert.match(status, /report/i);
     assert.match(status, /assignee/);

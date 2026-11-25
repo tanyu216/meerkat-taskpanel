@@ -29,7 +29,7 @@ The matrix and the gate have one home — [`../../meerkat/references/lifecycle/a
 ## The evidence to read first
 
 ```bash
-taskctl issue get <ref> --json --include comments --include reports
+taskctl issue get <ref> --json
 ```
 
 Read:

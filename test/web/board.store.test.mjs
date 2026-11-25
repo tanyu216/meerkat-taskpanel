@@ -1361,20 +1361,35 @@ describe("web/board — opening the detail drawer", () => {
     assert.equal(board.detail, null, "…with no content yet — the view shows its skeleton");
     assert.equal(board.selectedRef, "TD-1");
 
-    release(ok({ task: wireTask("TD-1") }));
+    release(
+      ok({
+        task: wireTask("TD-1"),
+        comments: [{ id: "c1", body: "latest" }],
+        report_waivers: [],
+        relations: {},
+        reports: [],
+        sessions: [],
+        attachments: [],
+      }),
+    );
     await pending;
     assert.equal(board.detail.task.identifier, "TD-1");
-    // The drawer asks for the 50 newest, newest first — the server keeps ASC as
-    // its default for the SSE replay cursor.
+    assert.equal(board.detail.comments.length, 1, "the item read carries the trail");
+    // TP-0475 — the item read is one request. The drawer does not fan out to
+    // the five collection routes; only the unbounded audit stream is separate.
+    const itemCalls = calls.filter((call) => /\/tasks\/TD-1(\?|$)/.test(call.url));
+    assert.equal(itemCalls.length, 1, "one item read, no per-collection reads");
+    assert.equal(
+      calls.some((call) => /\/(comments|relations|sessions|reports|attachments)(\?|$)/.test(call.url)),
+      false,
+      "openDetail must not repeat the collections the item already carries",
+    );
+    // The audit trail stays its own read, and the drawer asks for the 50 newest
+    // — the server keeps ASC as its default for the SSE replay cursor.
     assert.match(
       calls.find((call) => call.url.includes("/activities")).url,
       /[?&]order=desc(&|$)/,
       "the drawer's activity read asks for descending order",
-    );
-    assert.match(
-      calls.find((call) => call.url.includes("/comments")).url,
-      /[?&]order=desc(&|$)/,
-      "the drawer's comment read asks for descending order too",
     );
   });
 

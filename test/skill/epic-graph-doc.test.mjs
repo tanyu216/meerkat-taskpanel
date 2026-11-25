@@ -156,7 +156,7 @@ describe("epic graph recipe", () => {
 
   it("reads the whole graph back and refuses to patch a mismatch by adding cards", () => {
     assert.match(EPIC, /Read back the whole graph/);
-    assert.match(EPIC, /taskctl issue get <epic-identifier> --include relations --json/);
+    assert.match(EPIC, /taskctl issue get <epic-identifier> --json/);
     assert.match(EPIC, /child count equals the\s+stage count/);
     assert.match(EPIC, /epic's `acceptance_mode` equals the graph's\s+`Epic mode`/);
     assert.match(EPIC, /never "create one\s+more" to patch it/);

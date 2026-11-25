@@ -8,7 +8,7 @@ scenario pages. The baseline's universal rules are
 ## The one read
 
 ```bash
-taskctl issue get <ref> --include comments
+taskctl issue get <ref>
 ```
 
 `issue get` — there is no `issue show`. Read `data.task.acceptance[]` (the contract), the

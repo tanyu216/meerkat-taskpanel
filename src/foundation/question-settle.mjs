@@ -15,8 +15,8 @@
  * orchestrator may import only `foundation` (test/orchestrator/imports.test.mjs);
  * the CLI and core may import it too. One implementation, three readers.
  *
- * Wire comments are **newest first** (`comment list`, `issue get --include
- * comments`); the task is the wire shape (`status`, `status_changed_at`), and
+ * Wire comments are **newest first** (`comment list`, `issue get`'s
+ * `data.comments`); the task is the wire shape (`status`, `status_changed_at`), and
  * the camelCase domain shape is accepted for the pure tests.
  *
  * Node builtins only.

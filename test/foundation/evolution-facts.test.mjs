@@ -56,6 +56,16 @@ describe("evolutionFactsOf", () => {
     assert.equal(facts.history, null, "no history read means unknown, not zero");
   });
 
+  it("reads the cadence a list card carries instead of the brief", () => {
+    // TP-0475 — `issue list` answers `evolution_cadence`, not the whole brief.
+    const facts = evolutionFactsOf(
+      card({ evolution: undefined, evolution_cadence: { slice_rounds: 6, max_rounds: 20 } }),
+    );
+    assert.equal(facts.slice_rounds, 6);
+    assert.equal(facts.max_rounds, 20);
+    assert.equal(facts.remaining, 15);
+  });
+
   it("falls back to the code defaults for a legacy brief", () => {
     const facts = evolutionFactsOf(card({ evolution: {}, meta: {} }));
     assert.equal(facts.slice_rounds, 12);

@@ -5,8 +5,8 @@
  * receives; together they document both the wire object and the markdown export.
  * This test pins the missing half:
  *
- *   1. the **wire object** — every key `taskToWire` puts on `data.task`, and the
- *      payload around it, including the sections `--include` adds;
+ *   1. the **wire object** — every key `taskToWire` puts on `data.task`, the
+ *      collection (summary) shape, and the item payload's direct collections;
  *   2. the **prose facts** that were wrong before: the comment-kind set, the
  *      blocked-reason literals (and their refusal), `assignee_kind`'s export
  *      rule, and the frozen acceptance baseline.
@@ -24,12 +24,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
-import { GET_INCLUDE_SECTIONS } from "../../src/cli/commands/issue.mjs";
 import { BLOCKED_REASONS, COMMENT_KINDS } from "../../src/core/domain/enums.mjs";
 import { normalizeBlockedReason } from "../../src/core/domain/blocked-reason.mjs";
 import { renderCard } from "../../src/core/storage/md/export.mjs";
 import { taskToWire } from "../../src/foundation/wire.mjs";
-import { taskPayload } from "../../src/server/task-view.mjs";
+import { taskDetail } from "../../src/server/task-view.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const WIRE = readFileSync(join(ROOT, "skills/meerkat/references/schema/wire.md"), "utf8");
@@ -101,30 +100,46 @@ describe("wire.md — the wire object", () => {
     assert.ok(documented.length > 30, "a table this short would satisfy nothing");
   });
 
-  it("documents the payload around the task, plus what --include adds", () => {
+  it("documents the summary shape's additions and omissions", () => {
+    const full = new Set(Object.keys(taskToWire({})));
+    const summary = Object.keys(taskToWire({}, { view: "summary" })).sort();
+    const additions = summary.filter((field) => !full.has(field)).sort();
+    // The page lists only what the summary *adds*; its fields are the full
+    // table minus the content fields, so the table and the code stay one list.
+    assert.deepEqual(tableKeys("wire-card-summary-fields", WIRE).sort(), additions);
+    for (const omitted of ["description", "acceptance", "evolution"]) {
+      assert.equal(summary.includes(omitted), false, `a summary must not carry ${omitted}`);
+    }
+  });
+
+  it("documents the item payload and its direct collections", () => {
     const payload = Object.keys(
-      taskPayload(
+      taskDetail(
         {
-          tasks: { get: () => null },
-          relations: { getParent: () => null },
+          tasks: { get: () => null, requireAnyRef: () => ({ id: "t1" }) },
+          relations: {
+            getParent: () => null,
+            listByTask: () => [],
+            listChildren: () => [],
+            listAncestors: () => [],
+            listDescendants: () => [],
+            listBlockerOf: () => [],
+            listBlockedBy: () => [],
+            listParentEdges: () => [],
+          },
           dictionary: { getById: () => null },
           activities: { list: () => [] },
+          comments: { list: () => [] },
+          reports: { listByTask: () => [] },
           // TP-0260 — the projection reads the card's session rows for the
           // derived `live_session`; an empty read is "not proven live".
-          sessions: { listRunningByTasks: () => [] },
+          sessions: { listByTask: () => [], listRunningByTasks: () => [] },
+          attachments: { listByTask: () => [] },
         },
         { id: "t1" },
       ),
     );
-    // `attachments` is composed by the route, not by `taskPayload` — one
-    // constant, with the route named here so a future move is noticed.
-    assert.deepEqual([...payload, "attachments"].sort(), tableKeys("wire-payload-fields", WIRE).sort());
-
-    assert.deepEqual(
-      [...GET_INCLUDE_SECTIONS].sort(),
-      tableKeys("wire-include-fields", WIRE).sort(),
-      "the --include sections and the page must be one list",
-    );
+    assert.deepEqual(payload.sort(), tableKeys("wire-payload-fields", WIRE).sort());
   });
 });
 

@@ -171,8 +171,8 @@ this envelope.
 | `project map remove` | `file`, `project`, `removed` |
 | `project readme` | `readme` |
 | `issue create` / `update` / `meta` / `heartbeat` / `assign` / `archive` | `task`, `report_waivers[]` |
-| `issue get` | `task`, `report_waivers[]`, `attachments[]`; `--include` adds `comments[]`, `reports[]`, `relations{…}`, `sessions[]` |
-| `issue list` | `tasks[]`; `--order-debug` adds `order_debug[]` |
+| `issue get` | `task`, `report_waivers[]`, `attachments[]`, `comments[]`, `reports[]`, `relations{…}`, `sessions[]` (one read) |
+| `issue list` | `tasks[]` (the summary shape; `--order-debug` adds `order_debug[]`) |
 | `issue candidates` | `candidates[]`; `--order-debug` adds `order_debug[]` |
 | `issue move` / `reopen` | `task`, `report_waivers[]`, `status` |
 | `issue claim` | `task`, `report_waivers[]`, `status`, `reused`, `stole` |

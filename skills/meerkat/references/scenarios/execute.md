@@ -93,7 +93,7 @@ and [`../schema/records.md#field-reference`](../schema/records.md#field-referenc
 | the comment and decision trail | `comment list <ref> --json` | `data.comments[]` |
 | the delivery reports and their evidence | `report list <ref> --json` | `data.reports[]` |
 | waivers and attachments | `issue get <ref> --json` | `data.report_waivers[]`, `data.attachments[]` |
-| the whole picture in one read | `issue get <ref> --json --include comments --include reports --include relations --include sessions` | `data.{task,comments,reports,relations,sessions}` |
+| the whole picture in one read | `issue get <ref> --json` | `data.{task,comments,reports,relations,sessions,attachments}` |
 | cards in a slice | `issue list … --json` | `data.tasks[]` |
 | the project ↔ directory map | `project dir <p> --json` | `data.dir` |
 

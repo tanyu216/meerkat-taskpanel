@@ -9,7 +9,7 @@ One read usually answers several questions. Never ask the human for a fact the b
 
 | They ask | Read | Then say |
 |---|---|---|
-| progress / status of a card | `taskctl issue get <ref> --json --include comments --include reports --include relations --include sessions` | `status` · assignee · last activity · what is left · the next act |
+| progress / status of a card | `taskctl issue get <ref> --json` (carries comments, reports, relations and sessions) | `status` · assignee · last activity · what is left · the next act |
 | what is open | `taskctl issue list --status todo --status in_progress --status awaiting --status blocked --status in_review --json` | group by status, name the human-owned ones first |
 | who is on it / since when | the same `issue get` | `assignee`, `claimed_by_actor`, `heartbeat_at`, `status_changed_at`, `delivery_round` |
 | why is it blocked | the same `issue get` + `relation list <ref> --json` | `blocked_reason`, the open `blocked_by` predecessors |

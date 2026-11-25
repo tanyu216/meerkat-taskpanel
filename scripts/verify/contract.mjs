@@ -433,6 +433,10 @@ function fieldTypes(value) {
  */
 export function collectWire() {
   const task = taskToWire(PROBE_TASK, { lookup: PROBE_ACTOR_LOOKUP });
+  // TP-0475 — the collection shape, frozen beside the item shape: a client of
+  // `GET /api/v1/tasks` binds to this one, and it must stay what the route
+  // serves without the content fields.
+  const taskSummary = taskToWire(PROBE_TASK, { lookup: PROBE_ACTOR_LOOKUP, view: "summary" });
   const comment = commentToWire(PROBE_COMMENT, { lookup: PROBE_ACTOR_LOOKUP });
   const report = reportToWire(PROBE_REPORT, { lookup: PROBE_ACTOR_LOOKUP });
   const workflow = workflowToWire({
@@ -510,6 +514,7 @@ export function collectWire() {
     sla_alert: slaAlertToWire(PROBE_SLA_ALERT),
     sla_config: slaConfigToWire(DEFAULT_SLA_CONFIG),
     task,
+    task_summary: taskSummary,
     workflow_plan: workflow,
   };
 
