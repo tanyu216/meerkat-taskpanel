@@ -910,7 +910,31 @@ export async function refreshTask(taskId) {
   const seq = (taskRefreshSeq.get(taskId) ?? 0) + 1;
   taskRefreshSeq.set(taskId, seq);
   try {
-    const data = await api.task(taskId);
+    const drawerOnCard = board.detail?.task?.id === taskId;
+    const row = drawerOnCard ? undefined : board.tasks.find((item) => item.id === taskId);
+    // TP-0475 — the board row is the summary shape, so a closed drawer's event
+    // is closed with the collection's batched identifier read: one small row,
+    // never the card's five collections. The item read is for the drawer (which
+    // needs the full task) and for a card the board has not loaded (a new card,
+    // whose identifier is not known yet, so it cannot be batched).
+    if (!drawerOnCard && row?.identifier) {
+      const data = await api.tasks({
+        identifier: [row.identifier],
+        project_id: board.currentProjectId,
+        limit: 1,
+      });
+      if (taskRefreshSeq.get(taskId) !== seq) return;
+      const task = Array.isArray(data?.tasks) ? data.tasks[0] : undefined;
+      // An archived card is hidden from the collection; its event is the signal
+      // that it left the board.
+      if (task === undefined) board.tasks = board.tasks.filter((item) => item.id !== taskId);
+      else replaceTask(task);
+      return;
+    }
+    const data = await api.task(
+      taskId,
+      drawerOnCard ? { comment_limit: DETAIL_COMMENT_LIMIT } : undefined,
+    );
     // Two events can overlap; a slower earlier response must not regress a card
     // a newer one already replaced.
     if (taskRefreshSeq.get(taskId) !== seq) return;
@@ -1445,6 +1469,16 @@ async function readReviewReport(task) {
 }
 
 /**
+ * The drawer's comment trail cap.
+ *
+ * The item read's default is 50 (a list-shaped one-shot answer); the drawer
+ * renders its whole trail with no load-more, so it asks for the 200 it always
+ * fetched. The same cap is used by the event refresh, so the first render and a
+ * later refresh cannot disagree about how much trail the card has.
+ */
+const DETAIL_COMMENT_LIMIT = 200;
+
+/**
  * Open the drawer on a card.
  *
  * `options.tab` / `options.focus` are the **one-shot** landing intent (see
@@ -1480,7 +1514,9 @@ export async function openDetail(identifier, { tab, focus } = {}) {
     // `attachments`). Only the audit trail stays a separate read: it is an
     // unbounded stream and no item payload carries it.
     const [taskData, activities] = await Promise.all([
-      api.task(identifier),
+      // The drawer reads its 200-row trail; the item route's default is the
+      // list-shaped 50.
+      api.task(identifier, { comment_limit: DETAIL_COMMENT_LIMIT }),
       // Newest first: `limit` with ASC returned the OLDEST 50 rows.
       api.taskActivities(identifier, { limit: 50, order: "desc" }).catch(() => ({ activities: [] })),
     ]);
@@ -1586,7 +1622,7 @@ async function refreshDetail(wanted, taskId) {
     );
   };
 
-  read("comments", () => api.taskComments(identifier, { limit: 200, order: "desc" }), (data) => {
+  read("comments", () => api.taskComments(identifier, { limit: DETAIL_COMMENT_LIMIT, order: "desc" }), (data) => {
     patch.comments = data.comments ?? [];
   });
   read("relations", () => api.taskRelations(identifier), (data) => {

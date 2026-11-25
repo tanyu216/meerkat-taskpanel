@@ -2493,6 +2493,31 @@ describe("server/routes — the two card shapes (TP-0475)", () => {
     assert.equal(byDefault.comments.length, 3);
   });
 
+  it("caps the default trail at 50 on a card that has more than 50", async () => {
+    // A three-comment fixture would pass under an unlimited default; 60 makes
+    // the 50 falsifiable and proves the newest 50 are the ones kept.
+    const many = dataOf(
+      await call("POST", "/api/v1/tasks", { project_id: "shp", title: "Many comments" }),
+    ).task;
+    for (let index = 1; index <= 60; index += 1) {
+      dataOf(
+        await call("POST", `/api/v1/tasks/${many.identifier}/comments`, { body: `c${index}` }),
+      );
+    }
+    const byDefault = dataOf(await call("GET", `/api/v1/tasks/${many.identifier}`));
+    assert.equal(byDefault.comments.length, 50, "the route default is 50");
+    assert.equal(byDefault.comments[0].body, "c60", "newest first");
+    assert.equal(byDefault.comments.at(-1).body, "c11", "the newest 50, not the oldest 50");
+
+    const raised = dataOf(
+      await call("GET", `/api/v1/tasks/${many.identifier}?comment_limit=60`),
+    );
+    assert.equal(raised.comments.length, 60);
+
+    const all = dataOf(await call("GET", `/api/v1/tasks/${many.identifier}?comment_limit=0`));
+    assert.equal(all.comments.length, 60, "0 means no cap");
+  });
+
   it("serves the same relations object its own route does, minus task_id", async () => {
     const item = dataOf(await call("GET", `/api/v1/tasks/${card.identifier}`));
     const { task_id: _taskId, ...edges } = dataOf(

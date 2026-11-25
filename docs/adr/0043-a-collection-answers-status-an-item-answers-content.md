@@ -48,6 +48,9 @@
   - A consumer that derived an evolution's cadence from a list card reads
     `evolution_cadence` (`foundation/evolution-facts.mjs`, web `evolutionProgressOf`).
   - The item read is heavier per request (the five collections) but replaces up to six
-    requests; the comment trail is capped by default, and `activities` remains separate.
+    requests; the comment trail is capped by default (the drawer asks for its 200 rows,
+    `0` = no cap), and `activities` remains separate. The board's own event refresh reads
+    the summary collection row while no drawer is open, so a live event on a board card does
+    not pay for the collections.
   - No migration, no `schema_version` bump: the snapshot's schema is unchanged, only its
     contents move (`comment_limit` on the item route, the `task_summary` wire shape).
