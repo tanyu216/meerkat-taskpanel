@@ -31,21 +31,10 @@ cost, never a silent drift.
 
 ## How to work here
 
-- Work the card by the role skill it names: read that role's `SKILL.md` and follow it, the
-  installed copy is authoritative. Card operations go through `/meerkat`, and this project's
-  board rules live in `docs/agents/` (`create-card.md`, `worktrees.md`, `issue-tracker.md`,
-  `triage-labels.md`, `domain.md`, `decision-policy.md`, `review-scenarios/`).
-- Project initialization is the command-only `/coding-init` skill: scaffold and the Makefile
-  build entry, documents, the `docs/agents/` project rules, agent instructions, the worktree
-  rules and guard, CI full-suite and security configuration, the security toolchain and
-  release/deploy. Linus designs the architecture and hands off to it. A lane role runs only the
-  checks its change needs; the full suite and the security scans run in CI on a remote push.
-  `/setup-meerkat` installs and configures the board and manages roles; it writes no project
-  rules.
+- Work the card by the role skill it names, the installed `SKILL.md` authoritative; card
+  operations go through the `meerkat` board skill. Project rules live in `docs/agents/`.
 - Reviewer scenarios live in `docs/agents/review-scenarios/`; the reviewer reads every file
-  there at the delivered sha. Add or change one through the installed `coding-init` skill's
-  project-rules step, never by a role or a card by hand; the entry names every file with the
-  file's `Applies to:` line as its summary, checked by `agent-entry.mjs --check`:
+  there at the delivered sha and applies those whose `Applies to:` line matches the card:
   - `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.
   - `docs/agents/review-scenarios/evolution.md` — a `kind: evolution` card's synthesis review for one `delivery_round`.
 - Card scope is the work a role owns. Outside the roles is outside the board: a question, a
@@ -71,13 +60,14 @@ cost, never a silent drift.
 ## Branch & worktree workflow
 
 `dev` is the only development branch; branch parallel work off it. `main` is the release line and
-advances only by merging `dev`, after the user confirms.
+advances only by merging `dev`, after the user confirms. The project's worktree rules — ownership
+partition, the refs' source in the project map, and the guard — are `docs/agents/worktrees.md`.
 
 - **Isolate a parallel task in a worktree**, never a second branch in the primary checkout:
   `taskctl worktree create <slug> --base dev` is the managed path (it checks the root, the
   ignore rule and the branch name); the low-level equivalent is
   `git worktree add .worktrees/<slug> -b <branch> dev` (`.worktrees/` is gitignored and
-  dockerignored). Follow the `using-git-worktrees` skill's Step 0 first.
+  dockerignored).
 - **Land only after confirmation**: commit every path you touched (`git commit -- <path>`), then
   `git checkout dev && git merge --no-ff <branch>`, then `git worktree remove <path>` **before**
   `git branch -d <branch>` (git refuses to delete a branch still checked out; use `-d`, never

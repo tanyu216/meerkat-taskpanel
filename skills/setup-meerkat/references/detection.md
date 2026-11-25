@@ -110,7 +110,6 @@ the per-kind config `TASKCTL_HUMAN` / `MEERKAT_TASKPANEL_HUMAN_NAME`, the render
   "supervisor": {"installed": true, "body": "…", "units": [], "running": false, "poolPid": null, "reason": "…"},
   "roles": {"source": "skills", "installedOn": {"claude": ["Jobs"]}, "list": [{"id": "jobs", "agent": "Jobs", "installedOn": ["claude"], "recordedOn": ["claude"], "drift": {"state": "in-sync", "missing": [], "unrecorded": []}, "effective": "claude", "fallback": null}]},
   "legacy": [],
-  "mattPocock": {"skill": {}, "tracker": {"path": null, "exists": false, "mentionsTaskpanel": false, "unrelated": false}},
   "missing": [],
   "actions": [],
   "warnings": []
@@ -133,8 +132,8 @@ directory. `--no-network` leaves `server.probed` false and does not mark the ser
 `--fail-on-missing` exits 1 when `missing` is non-empty.
 
 **Fast-path signal:** `missing` empty, `actions` empty, and `human.configured` true mean the
-machine is already set up. The project documents and the instruction entry are checked
-read-only by the skill, not by detection; a missing or different document still runs its step.
+machine is already set up. The instruction entry is checked read-only by the skill, not by
+detection; a missing or different entry still runs its sub-step.
 
 ## Platforms and the role split
 

@@ -96,7 +96,7 @@ exit code.
 After installing the bundle, Step 1 calls the `init` skill once with only its own brief:
 `/meerkat` is the card entry, the board rules live in `docs/agents/`, and a task or plan that
 is not a card still loads the matching role skill before the first edit. It reads the existing
-entry first and carries every line it already has; the `docs/agents/` rule pointers, the card
+entry first and carries every line it already has; the `docs/agents/` rule pointer, the card
 scope and the scenario names belong to `coding-init`'s run. The `init` skill writes the entry;
 setup does not edit it, and the file has no marker block. This leg is **blocked**, not passed,
 when the host has no `init` skill.

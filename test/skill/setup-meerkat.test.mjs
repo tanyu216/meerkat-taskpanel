@@ -163,7 +163,7 @@ describe("skill frontmatter and the four-step shape", () => {
     assert.match(skill, /no `init` skill|has no `init` skill/i, "the missing-init path is named");
     assert.match(skill, /report `skip`|reports? `skip`/i, "the missing-init outcome is skip");
     assert.match(skill, /carry every line it already has/i, "an existing entry is carried forward");
-    assert.match(skill, /belong to\s+`coding-init`/i, "the rule pointers are coding-init's");
+    assert.match(skill, /belong to\s+`coding-init`/i, "the rule pointer is coding-init's");
   });
 
   it("keeps the setup prose free of host instruction filenames", () => {
@@ -429,13 +429,11 @@ describe("detect.mjs — read-only discovery", () => {
     assert.deepEqual(tree(retired), before, "detection never reads or deletes a retired tree");
   });
 
-  it("reads the fixed human name and the tracker state", (t) => {
+  it("reads the fixed human name", (t) => {
     const home = temp(t);
     const project = temp(t);
     mkdirSync(join(home, ".claude"), { recursive: true });
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ env: { TASKCTL_HUMAN: "Terry" } }));
-    mkdirSync(join(project, "docs", "agents"), { recursive: true });
-    writeFileSync(join(project, "docs", "agents", "issue-tracker.md"), "# GitHub tracker\n");
     const result = runJson(
       t,
       DETECT,
@@ -446,8 +444,6 @@ describe("detect.mjs — read-only discovery", () => {
     assert.equal(result.body.human.configured, true);
     assert.equal(result.body.human.name, "Terry");
     assert.equal(result.body.human.source, "settings");
-    assert.equal(result.body.mattPocock.tracker.exists, true);
-    assert.equal(result.body.mattPocock.tracker.unrelated, true);
   });
 
   it("does not inherit the caller's TASKCTL_HUMAN", (t) => {
@@ -569,22 +565,6 @@ describe("detect.mjs — read-only discovery", () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.body.server.class, "remote");
     assert.match(result.body.warnings.join("\n"), /unspecified address/);
-  });
-
-  it("recognises a tracker that already mentions taskpanel", (t) => {
-    const home = temp(t);
-    const project = temp(t);
-    mkdirSync(join(project, "docs", "agents"), { recursive: true });
-    writeFileSync(join(project, "docs", "agents", "issue-tracker.md"), "# taskctl cards\n");
-    const result = runJson(
-      t,
-      DETECT,
-      ["--home", home, "--project", project, "--no-network"],
-      { cwd: project, env: { HOME: home, PATH: temp(t) } },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.body.mattPocock.tracker.mentionsTaskpanel, true);
-    assert.equal(result.body.mattPocock.tracker.unrelated, false);
   });
 
 });

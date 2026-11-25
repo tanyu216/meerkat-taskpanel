@@ -36,7 +36,7 @@
       "id": 3,
       "name": "move-role-between-platforms",
       "prompt": "Turing should run on codex, not on Claude. Move it.",
-      "expected_output": "Step 5 reports Turing's installedOn/recordedOn/drift; the move uses `taskctl role migrate turing --from claude --to codex`, the Claude copy and its generated native definition are removed only after an explicit yes, the record's recorded_on becomes codex, and detection then reports codex as the effective platform.",
+      "expected_output": "Step 3 reports Turing's installedOn/recordedOn/drift; the move uses `taskctl role migrate turing --from claude --to codex`, the Claude copy and its generated native definition are removed only after an explicit yes, the record's recorded_on becomes codex, and detection then reports codex as the effective platform.",
       "files": [],
       "assertions": [
         "Detection reports every role with installedOn, recordedOn and drift before any write.",
@@ -131,7 +131,7 @@
       "id": 9,
       "name": "init-writes-requirements",
       "prompt": "Set up meerkat here and initialize this project's agent-instruction entry. Use a temporary HOME; do not touch the real one.",
-      "expected_output": "After installing the bundle, the entry sub-step calls the init skill once with only its own brief: /meerkat is the card entry, board rules live in docs/agents/, and a task or plan that is not a card still loads the matching role skill (jobs, linus or turing) before the first edit. It reads the existing entry first and carries every line it already has; the docs/agents rule pointers, the card scope and the scenario names belong to coding-init's run. The init skill writes the project's CLAUDE.md or AGENTS.md; setup does not edit that file itself, and the file has no marker block.",
+      "expected_output": "After installing the bundle, the entry sub-step calls the init skill once with only its own brief: /meerkat is the card entry, board rules live in docs/agents/, and a task or plan that is not a card still loads the matching role skill (jobs, linus or turing) before the first edit. It reads the existing entry first and carries every line it already has; the docs/agents rule pointer, the card scope and the scenario names belong to coding-init's run. The init skill writes the project's CLAUDE.md or AGENTS.md; setup does not edit that file itself, and the file has no marker block.",
       "files": [],
       "assertions": [
         "The init skill is called and the call succeeds; it is not replaced by setup writing the entry itself.",
@@ -141,7 +141,7 @@
         "The file contains no <!-- meerkat:task-entry --> marker block.",
         "Setup does not use Write/Edit on that instruction file; the init skill is the writer.",
         "The init skill is called once, not once per agent kind.",
-        "The entry is left without the docs/agents rule pointers, the card scope or the scenario names, which coding-init's run owns."
+        "The entry is left without the docs/agents rule pointer, the card scope or the scenario names, which coding-init's run owns."
       ]
     },
     {

@@ -12,7 +12,7 @@ arms as the page lands, so finish anything remaining from `.worktrees/<slug>`.
 ## The page: `docs/agents/worktrees.md`
 
 The page a human session and a card worker both read. It states the rules, never copies the ref
-values:
+values: the entry states the refs for orientation, and the project map holds the values.
 
 1. Parallel work never happens in the primary checkout; it happens under `.worktrees/`.
 2. Ownership partition: `lane/<ref>[-r<round>][-<slug>]` belongs to the loop. The slug is the

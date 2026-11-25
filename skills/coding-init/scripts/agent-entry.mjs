@@ -10,10 +10,11 @@
  * has exactly one source: the file's own `Applies to:` line. The script never writes the
  * entry — the host's init step is its only writer.
  *
- * `--print` emits the bullets to hand to that init call. `--check` (the default) reads the
- * entry and fails when a scenario file is unnamed, its summary differs from the file's
- * `Applies to:` line, or the entry names a file that no longer exists. A project with no
- * scenario directory has no project scenarios, and that is not an error.
+ * `--print` emits the bullets to hand to that init call. `--check` (the default) reads each
+ * entry — `CLAUDE.md` and `AGENTS.md` when both exist — and fails when a scenario file is
+ * unnamed, its summary differs from the file's `Applies to:` line, or the entry names a file
+ * that no longer exists. A project with no scenario directory has no project scenarios, and
+ * that is not an error.
  *
  * Exit: 0 in sync (or nothing to check), 1 drift, an unreadable file or a malformed
  * scenario, 2 usage, 3 scenarios exist and neither CLAUDE.md nor AGENTS.md does.
@@ -36,7 +37,7 @@ const USAGE = `usage: agent-entry.mjs [--check | --print] [--project <dir>] [--d
   --print      print the bullets to hand to the host's init step; writes nothing
   --project    project root (default: the working directory)
   --dir        scenario directory (default: <project>/${SCENARIO_DIR})
-  --entry      instruction entry (default: <project>/CLAUDE.md, then AGENTS.md)
+  --entry      one instruction entry (default: every existing <project>/CLAUDE.md and AGENTS.md)
   --help       this text`;
 
 /** The first `**Applies to:**` line's text, or "" when the file has none. */
@@ -121,7 +122,9 @@ export function checkEntry(entryText, files, root, dir = join(root, SCENARIO_DIR
     }
     const summary = squeeze(file.summary);
     if (!named.some((line) => line.includes(summary))) {
-      problems.push(`summary differs: ${rel}`);
+      problems.push(
+        `summary differs: ${rel} (the line naming it must carry the file's Applies to: line verbatim)`,
+      );
     }
   }
   const prefix = displayPath(root, dir).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -158,12 +161,9 @@ function parse(argv) {
   return opts;
 }
 
-function defaultEntry(project) {
-  for (const name of ENTRY_CANDIDATES) {
-    const path = join(project, name);
-    if (existsSync(path)) return path;
-  }
-  return null;
+/** Every entry the hosts read: CLAUDE.md for Claude, AGENTS.md for the others. */
+function defaultEntries(project) {
+  return ENTRY_CANDIDATES.map((name) => join(project, name)).filter((path) => existsSync(path));
 }
 
 export function main(argv) {
@@ -191,8 +191,8 @@ export function main(argv) {
     return EXIT.OK;
   }
 
-  const entryPath = opts.entry ?? defaultEntry(opts.project);
-  if (entryPath === null) {
+  const entryPaths = opts.entry === null ? defaultEntries(opts.project) : [opts.entry];
+  if (entryPaths.length === 0) {
     if (scan.files.length === 0) {
       console.log("agent-entry: ok (no project scenarios)");
       return EXIT.OK;
@@ -203,21 +203,30 @@ export function main(argv) {
     return EXIT.NO_ENTRY;
   }
 
-  let entryText;
-  try {
-    entryText = readFileSync(entryPath, "utf8");
-  } catch (err) {
-    console.error(`agent-entry: ${entryPath}: ${err instanceof Error ? err.message : String(err)}`);
-    return EXIT.DRIFT;
+  const problems = [];
+  for (const entryPath of entryPaths) {
+    const label = displayPath(opts.project, entryPath);
+    let entryText;
+    try {
+      entryText = readFileSync(entryPath, "utf8");
+    } catch (err) {
+      problems.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+    for (const problem of checkEntry(entryText, scan.files, opts.project, opts.dir).problems) {
+      problems.push(`${label}: ${problem}`);
+    }
   }
-
-  const { problems } = checkEntry(entryText, scan.files, opts.project, opts.dir);
   if (problems.length > 0) {
     for (const problem of problems) console.error(`agent-entry: ${problem}`);
     return EXIT.DRIFT;
   }
   if (scan.files.length === 0) console.log("agent-entry: ok (no project scenarios)");
-  else console.log(`agent-entry: ok (${scan.files.length} scenario(s) in sync)`);
+  else if (entryPaths.length === 1) console.log(`agent-entry: ok (${scan.files.length} scenario(s) in sync)`);
+  else
+    console.log(
+      `agent-entry: ok (${scan.files.length} scenario(s) in sync across ${entryPaths.length} entries)`,
+    );
   return EXIT.OK;
 }
 

@@ -8,8 +8,8 @@ the worktree rules and guard are `worktrees.md`. Every document is optional and 
 before writing, and never replace a user's rule wholesale.
 
 Work in this order: **create-card and trackers → epic graph (on request) → review scenarios (on
-request)**. The instruction entry that points at them is written by the next step, after these
-files exist; for scenarios it takes each bullet from that file's `Applies to:` line
+request)**. The instruction entry that points at `docs/agents/` is written by the next step,
+after these files exist; for scenarios it takes each bullet from that file's `Applies to:` line
 (`scripts/agent-entry.mjs --print`) and verifies the result (`--check`).
 
 ## The documents
