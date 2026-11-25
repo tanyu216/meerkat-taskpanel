@@ -6527,6 +6527,112 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     await pool.stop();
   });
 
+  it("aggregates structured skill evidence by name and never credits a failed or path-only call", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const meerkatDir = join(f.dir, ".claude", "skills", "meerkat");
+    mkdirSync(meerkatDir, { recursive: true });
+    writeFileSync(join(meerkatDir, "SKILL.md"), "---\nname: meerkat\n---\n\n# Meerkat\n", "utf8");
+    const outsideDir = join(f.dir, "outside", "custom");
+    mkdirSync(outsideDir, { recursive: true });
+    writeFileSync(join(outsideDir, "SKILL.md"), "# Custom\n", "utf8");
+    const calls = recordCli(f);
+    let fake;
+    fake = fakePool({
+      behavior: async ({ handle }) => {
+        const emit = (event) => fake.onEvent?.({ sessionId: handle.sessionId, ...event });
+        emit({ type: "skill", source: "skill-tool", name: "meerkat", via: "main" });
+        emit({ type: "skill", source: "skill-tool", name: "meerkat", via: "main" });
+        emit({ type: "skill", source: "slash", name: "meerkat", via: "main" });
+        // A built-in command shares the marker but is not a skill.
+        emit({ type: "skill", source: "slash", name: "help", via: "main" });
+        emit({ type: "skill", source: "file-read", path: join(meerkatDir, "SKILL.md"), partial: true, via: "main" });
+        emit({ type: "skill", source: "file-read", path: join(outsideDir, "SKILL.md"), catalog: false, via: "main" });
+        emit({ type: "skill", source: "file-read", path: join(outsideDir, "SKILL.md"), catalog: false, via: "main" });
+        emit({ type: "skill", source: "skill-tool", name: "superpowers", via: "subagent" });
+        emit({ type: "skill", source: "skill-tool", name: "ghost", failed: true });
+        await waitMs(30);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, "the close carries the aggregated evidence");
+    const skills = JSON.parse(close[close.indexOf("--skills") + 1]);
+    const byName = new Map(skills.map((skill) => [skill.name, skill]));
+
+    assert.equal(byName.has("help"), false, "a built-in command is not a skill load");
+    assert.equal(byName.has("ghost"), false, "a failed call is not a skill load");
+
+    const role = byName.get("linus");
+    assert.deepEqual(role.sources, ["host-inject"], "the loop's own load is authoritative evidence");
+    assert.equal(role.invocations, 0);
+    assert.match(role.last_at, /^\d{4}-\d{2}-\d{2}T/, "the observation is stamped");
+
+    const meerkat = byName.get("meerkat");
+    assert.deepEqual([...meerkat.sources].sort(), ["file-read", "skill-tool", "slash"], "one entry, every source");
+    assert.equal(meerkat.invocations, 3, "two Skill calls and one slash");
+    assert.equal(meerkat.reads, 1);
+    assert.equal(meerkat.partial_reads, 1, "a partial read is still a read");
+    assert.deepEqual(meerkat.via, ["main"]);
+    assert.equal(meerkat.catalog, true);
+
+    const outside = byName.get(join(outsideDir, "SKILL.md"));
+    assert.ok(outside, "a path outside the catalog keeps its raw path");
+    assert.equal(outside.catalog, false);
+    assert.equal(outside.reads, 2);
+
+    const subagent = byName.get("superpowers");
+    assert.deepEqual(subagent.via, ["subagent"]);
+
+    const [record] = Object.values(pool.status().projects);
+    assert.equal(record.telemetry.skills.length, skills.length, "the accumulator is the published snapshot");
+    await pool.stop();
+  });
+
+  it("records a Codex lane's host-inject and its raw SKILL.md read in one trail", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"], kind: "codex" });
+    const calls = recordCli(f);
+    const rawPath = join(f.app, ".codex", "skills", "linus", "SKILL.md");
+    let fake;
+    fake = fakePool({
+      behavior: async ({ handle }) => {
+        // Codex has no discovery root, so the adapter sends the raw path with
+        // catalog:false; the loop's own load is the host-inject entry.
+        fake.onEvent?.({ type: "skill", sessionId: handle.sessionId, source: "file-read", path: rawPath, catalog: false, via: "main" });
+        await waitMs(20);
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f, { actorKind: "codex" }), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    await pool.tick();
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, "the close carries the evidence");
+    const skills = JSON.parse(close[close.indexOf("--skills") + 1]);
+    const role = skills.find((skill) => skill.name === "linus");
+    assert.ok(role, `the role skill is in the trail: ${JSON.stringify(skills)}`);
+    assert.deepEqual(role.sources, ["host-inject"], "an inline Codex host injects the role skill");
+    const read = skills.find((skill) => skill.name === rawPath);
+    assert.ok(read, "the codex read keeps its raw path");
+    assert.equal(read.catalog, false);
+    assert.equal(read.reads, 1);
+    await pool.stop();
+  });
+
   it("never fails a turn when the telemetry board write is refused", async (t) => {
     const f = fixture(t);
     installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });

@@ -18,7 +18,7 @@
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { cardDirRel, cardFileRel } from "../foundation/card-brief.mjs";
 import { BOARD_ACTOR_ID, DIRECTOR_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
@@ -52,6 +52,11 @@ import {
 } from "./interrupts.mjs";
 import { createKindPool } from "./kind-session.mjs";
 import { agentPaths } from "./options.mjs";
+import {
+  buildSkillCatalog,
+  catalogHasSkill,
+  resolveSkillPath,
+} from "./skill-catalog.mjs";
 import { drainInFlight, readCardForRedispatch, readCheckpointOutcome, readIntakeOutcome, readOpenQuestionForCard, readQuestionOutcome, readRedispatchContext, readReplanOutcome, readRouteOutcome, readTriageOutcome, runCli, runCliAsync, settleIntakeExhausted } from "./runtime.mjs";
 import {
   NATIVE_SESSION_META_CWD,
@@ -1206,6 +1211,11 @@ export function createSessionPool(input = {}) {
           `session: ${eventSession.key} reported a subagent ${event.subagentId} — no card session spawns one`,
         );
       }
+      // TP-0419 — one structured skill load from the runtime (a Skill
+      // invocation, a slash command, or a read of a `SKILL.md` body). The pool
+      // resolves a path through the catalog and aggregates by name; nothing is
+      // inferred from prose, and a failed call never reaches here.
+      if (event.type === "skill") recordSkillEvidence(eventSession, event);
     }
     if (event.type === "assistant" && typeof event.text === "string" && event.text !== "") {
       log(`session: ${eventSession?.key ?? event.sessionId ?? "?"} assistant: ${event.text.slice(0, 200)}`);
@@ -1403,7 +1413,117 @@ export function createSessionPool(input = {}) {
       costUsd: null,
       tokenSource: null,
       runtimeVersion: null,
+      // TP-0419 — the aggregated skill evidence for this conversation. It is
+      // reset with the counters (plan §5.3); the lane-scoped role skill is
+      // re-observed at the next register.
+      skills: [],
     };
+  }
+
+  /**
+   * The bounded evidence array, one entry per skill name (plan §3.5).
+   *
+   * Every source that actually put the skill's instructions into the context is
+   * unioned; a `skill-tool`/`slash` observation is an invocation, a `file-read`
+   * is a read (a partial read increments both `reads` and `partial_reads`).
+   * `via` records whether the main conversation or a subagent produced it.
+   * A failed call never reaches this function.
+   */
+  const SKILL_SOURCES = Object.freeze(["host-inject", "opener", "slash", "skill-tool", "file-read"]);
+  const SKILL_EVIDENCE_LIMIT = 100;
+  let skillEvidenceWarned = false;
+
+  /** The skill catalog for this lane, rebuilt at each dispatch. */
+  function skillCatalogOf(entry) {
+    if (entry?.skillCatalog !== undefined) return entry.skillCatalog;
+    const catalog = buildSkillCatalog({
+      home: kindHome,
+      cwd: entry?.cwd ?? null,
+      actorKind: entry?.actorKind ?? opts.actorKind,
+      log,
+    });
+    if (entry !== null && entry !== undefined) entry.skillCatalog = catalog;
+    return catalog;
+  }
+
+  /**
+   * Add one structured observation to the conversation's skill evidence.
+   *
+   * @param {object} entry @param {{source: string, name?: string, path?: string,
+   *   partial?: boolean, catalog?: boolean, via?: string}} observation
+   * @returns {boolean} true when the observation was recorded
+   */
+  function recordSkillEvidence(entry, observation) {
+    if (observation === null || typeof observation !== "object") return false;
+    // A failed call is not a load (plan §3.5); the adapters already drop one,
+    // and this second guard keeps a future adapter from crediting it.
+    if (observation.failed === true) return false;
+    const source = observation.source;
+    if (!SKILL_SOURCES.includes(source)) return false;
+    const telemetry = sessionTelemetryOf(entry);
+    if (telemetry === null) return false;
+    const catalog = skillCatalogOf(entry);
+
+    let name;
+    let catalogHit;
+    if (source === "file-read") {
+      if (typeof observation.path !== "string" || observation.path.trim() === "") return false;
+      if (observation.catalog === false) {
+        // Codex has no discovery root: the raw path is the honest name.
+        name = isAbsolute(observation.path) ? resolve(observation.path) : resolve(entry.cwd ?? process.cwd(), observation.path);
+        catalogHit = false;
+      } else {
+        const resolved = resolveSkillPath(catalog, observation.path, entry.cwd);
+        if (resolved.name === "") return false;
+        name = resolved.name;
+        catalogHit = resolved.catalog;
+      }
+    } else {
+      name = typeof observation.name === "string" ? observation.name.trim() : "";
+      if (name === "") return false;
+      catalogHit = catalogHasSkill(catalog, name);
+      // A built-in CLI command expands through the same marker as a skill; only
+      // a name the catalog knows is a load (plan §3.5).
+      if (source === "slash" && !catalogHit) return false;
+    }
+
+    if (!Array.isArray(telemetry.skills)) telemetry.skills = [];
+    let skill = telemetry.skills.find((candidate) => candidate.name === name);
+    if (skill === undefined) {
+      if (telemetry.skills.length >= SKILL_EVIDENCE_LIMIT) {
+        if (!skillEvidenceWarned) {
+          skillEvidenceWarned = true;
+          log(`session: skill evidence capped at ${SKILL_EVIDENCE_LIMIT} names — later loads are not recorded`, {
+            level: "debug",
+            event: "skill_evidence_capped",
+          });
+        }
+        return false;
+      }
+      skill = {
+        name,
+        sources: [],
+        invocations: 0,
+        reads: 0,
+        partial_reads: 0,
+        last_at: null,
+        via: [],
+        catalog: true,
+      };
+      telemetry.skills.push(skill);
+    }
+    if (!skill.sources.includes(source)) skill.sources.push(source);
+    if (source === "skill-tool" || source === "slash") {
+      skill.invocations += 1;
+    } else if (source === "file-read") {
+      skill.reads += 1;
+      if (observation.partial === true) skill.partial_reads += 1;
+    }
+    const via = observation.via === "subagent" ? "subagent" : "main";
+    if (!skill.via.includes(via)) skill.via.push(via);
+    skill.last_at = nowIso(now);
+    if (catalogHit === false) skill.catalog = false;
+    return true;
   }
 
   /**
@@ -1442,6 +1562,7 @@ export function createSessionPool(input = {}) {
       costUsd: telemetryAmount(snapshot.cost_usd),
       tokenSource: snapshot.token_source ?? null,
       runtimeVersion: snapshot.runtime_version ?? null,
+      skills: Array.isArray(snapshot.skills) ? snapshot.skills.map((skill) => ({ ...skill })) : [],
     };
   }
 
@@ -1457,6 +1578,7 @@ export function createSessionPool(input = {}) {
     const stored = entry.worker.telemetry;
     if (stored !== null && typeof stored === "object") {
       if (!Array.isArray(stored.models)) stored.models = [];
+      if (!Array.isArray(stored.skills)) stored.skills = [];
       return stored;
     }
     const nativeId = nativeSessionIdOf(entry);
@@ -1560,6 +1682,11 @@ export function createSessionPool(input = {}) {
       models: Array.isArray(telemetry.models) && telemetry.models.length > 0 ? [...telemetry.models] : undefined,
       roleSkill: telemetry.roleSkill ?? undefined,
       roleSkillSource: telemetry.roleSkillSource ?? undefined,
+      // One aggregated entry per name; an empty list is omitted, so a close
+      // never blanks evidence it did not observe (the repository merges).
+      skills: Array.isArray(telemetry.skills) && telemetry.skills.length > 0
+        ? telemetry.skills.map((skill) => ({ ...skill }))
+        : undefined,
       startedAt: telemetry.startedAt ?? undefined,
       activeMs: Number.isInteger(telemetry.activeMs) ? telemetry.activeMs : undefined,
       lastTurnMs: Number.isInteger(telemetry.lastTurnMs) ? telemetry.lastTurnMs : undefined,
@@ -1589,12 +1716,27 @@ export function createSessionPool(input = {}) {
     if (telemetry.startedAt === null || telemetry.startedAt === undefined) {
       telemetry.startedAt = nowIso(now);
     }
+    // TP-0419 — one bounded catalog scan per dispatch: the runtime's discovery
+    // roots are what a tool path is resolved against later in the turn.
+    entry.skillCatalog = buildSkillCatalog({
+      home: kindHome,
+      cwd: entry.cwd,
+      actorKind: entry.actorKind ?? opts.actorKind,
+      log,
+    });
+    entry.worker.telemetry = telemetry;
     const name = job?.skill?.name;
     if (typeof name === "string" && name !== "") {
       telemetry.roleSkill = name;
       telemetry.roleSkillSource = job.skill.source ?? null;
+      // The loop's own load is authoritative evidence: the adapter appended the
+      // body to the system prompt (`host-inject`) or sent a `/<name>` opener.
+      recordSkillEvidence(entry, {
+        source: typeof telemetry.roleSkillSource === "string" ? telemetry.roleSkillSource : "host-inject",
+        name,
+        via: "main",
+      });
     }
-    entry.worker.telemetry = telemetry;
     return telemetry;
   }
 

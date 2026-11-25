@@ -46,6 +46,48 @@ rl.on("line", (line) => {
       message: { content: [{ type: "tool_result", content: "agentId: a-fake-1" }] },
     }) + "\\n");
   }
+  if (text.includes("SKILLS")) {
+    const emit = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+    const assistant = (blocks, extra = {}) =>
+      emit({ type: "assistant", session_id: sid, ...extra, message: { content: blocks } });
+    const user = (blocks, extra = {}) =>
+      emit({ type: "user", session_id: sid, ...extra, message: { content: blocks } });
+    // Prose names a skill and the tool list carries the string: neither is a call.
+    assistant([{ type: "text", text: "I will load \\"meerkat\\"; the tool list says \\"name\\":\\"Skill\\"." }]);
+    assistant([
+      { type: "tool_use", id: "t1", name: "Skill", input: { skill: "meerkat" } },
+      { type: "tool_use", id: "t2", name: "Read", input: { file_path: "/skills/pdf/SKILL.md", limit: 20 } },
+      { type: "tool_use", id: "t3", name: "Read", input: { file_path: "/skills/failed/SKILL.md" } },
+      { type: "tool_use", id: "t4", name: "Bash", input: { command: "cat /skills/tdd/SKILL.md" } },
+      { type: "tool_use", id: "t5", name: "Grep", input: { pattern: "x", path: "/skills/grep/SKILL.md" } },
+      { type: "tool_use", id: "t6", name: "Skill", input: { skill: "ghost" } },
+      { type: "tool_use", id: "t7", name: "Read", input: { file_path: "/skills/full/SKILL.md" } },
+      { type: "tool_use", id: "t8", name: "Glob", input: { pattern: "**/SKILL.md" } },
+    ]);
+    user([
+      { type: "tool_result", tool_use_id: "t1", is_error: false },
+      { type: "tool_result", tool_use_id: "t2", is_error: false },
+      { type: "tool_result", tool_use_id: "t3", is_error: true },
+      { type: "tool_result", tool_use_id: "t4", is_error: false },
+      { type: "tool_result", tool_use_id: "t5", is_error: false },
+      { type: "tool_result", tool_use_id: "t6", is_error: true },
+      { type: "tool_result", tool_use_id: "t7", is_error: false },
+      { type: "tool_result", tool_use_id: "t8", is_error: false },
+    ]);
+    // One command, two markers: one slash event.
+    user([{ type: "text", text: "<command-name>/meerkat</command-name>" }], {
+      toolUseResult: { commandName: "/meerkat" },
+    });
+    // A built-in command is emitted; the pool's catalog decides it is no skill.
+    user([{ type: "text", text: "<command-name>/help</command-name>" }]);
+    // A subagent's Skill call is evidence of its own.
+    assistant([{ type: "tool_use", id: "s1", name: "Skill", input: { skill: "superpowers" } }], {
+      parent_tool_use_id: "sub-1",
+    });
+    user([{ type: "tool_result", tool_use_id: "s1", is_error: false }], {
+      parent_tool_use_id: "sub-1",
+    });
+  }
   if (text.includes("HANG")) return;
   if (text.includes("ERR_SUCCESS_SUBTYPE")) {
     process.stdout.write(JSON.stringify({
@@ -529,5 +571,37 @@ describe("claude session telemetry — cumulative tokens (TP-0417 · P2)", () =>
       modelUsage: { a: { inputTokens: 1, outputTokens: 1 } },
     });
     assert.equal(unknown.costUsd, null, "an unknown cost is not a free one");
+  });
+});
+
+describe("claude session telemetry — the skill evidence (TP-0419)", () => {
+  it("emits only correlated, structured loads and drops failures and path-only mentions", async (t) => {
+    const f = fixture(t);
+    const events = [];
+    const pool = createClaudePool({
+      opts: {},
+      log: f.log,
+      bin: f.bin,
+      onEvent: (event) => events.push(event),
+    });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await handle.send("SKILLS", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    await handle.close();
+
+    const evidence = events
+      .filter((event) => event.type === "skill")
+      .map((event) => `${event.source}:${event.name ?? event.path}${event.partial === true ? "(partial)" : ""}${event.via === "subagent" ? "@subagent" : ""}`)
+      .sort();
+    assert.deepEqual(evidence, [
+      "file-read:/skills/full/SKILL.md",
+      "file-read:/skills/pdf/SKILL.md(partial)",
+      "file-read:/skills/tdd/SKILL.md",
+      "skill-tool:meerkat",
+      "skill-tool:superpowers@subagent",
+      "slash:help",
+      "slash:meerkat",
+    ]);
   });
 });

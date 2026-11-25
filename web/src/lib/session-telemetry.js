@@ -234,7 +234,9 @@ function finishSkillView(entries) {
   return {
     chips: shown,
     more: chips.length - shown.length,
-    title: "Observed from runtime events — not exhaustive.",
+    // The caveat is a catalogue string, not a literal: the list is observed
+    // from runtime events and is not exhaustive (plan §3.5, §8.1).
+    titleKey: "drawer.session.skillsNotExhaustive",
   };
 }
 
