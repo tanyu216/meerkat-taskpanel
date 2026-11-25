@@ -628,7 +628,8 @@ export function fixtureApi() {
           role_skill_source: "host-inject",
           skills: [],
           // The prototype's partial sample: input reported, the other counters
-          // and the cost unknown (`—`).
+          // unknown (`—`). `cost_usd` stays on the wire (TP-0483 removed only
+          // the display) and the row must not render it.
           tokens: { input: 26_400, output: null, cache_read: null, cache_write: null },
           cost_usd: null,
           // The running row's start stamp was never reported: the strip renders
@@ -2600,16 +2601,17 @@ export async function run() {
       JSON.stringify(runningRow?.labels) === JSON.stringify(["Model", "Tokens", "Time", "Skills"]),
       `strip labels read ${JSON.stringify(runningRow?.labels)}, expected Model/Tokens/Time/Skills`,
     );
-    /* TP-0417 · P2 / TP-0418 · P3 — the Tokens row: the counters split (never
-       one scalar total) with the cost estimate labelled `est.`; the exact four
-       counters and the token source ride the row's title. */
+    /* TP-0417 · P2 / TP-0418 · P3 / TP-0483 — the Tokens row: the counters
+       split (never one scalar total), and no cost estimate; the exact four
+       counters and the token source ride the row's title. The fixture still
+       feeds `cost_usd: 1.23`, so the assertion proves the row ignores it. */
     drawerTabsCheck(
-      ["187.8k", "132.2k", "43.5M", "$1.23"].every((part) => (closedRow?.tokens ?? "").includes(part)),
-      `the closed row's tokens read ${JSON.stringify(closedRow?.tokens)}, expected 187.8k in · 132.2k out · 43.5M cached · $1.23 est.`,
+      ["187.8k", "132.2k", "43.5M"].every((part) => (closedRow?.tokens ?? "").includes(part)),
+      `the closed row's tokens read ${JSON.stringify(closedRow?.tokens)}, expected 187.8k in · 132.2k out · 43.5M cached`,
     );
     drawerTabsCheck(
-      (closedRow?.tokens ?? "").includes("est."),
-      `the closed row's cost carries no est. label: ${JSON.stringify(closedRow?.tokens)}`,
+      !/\$|est\./.test(closedRow?.tokens ?? ""),
+      `the closed row's tokens still show a cost estimate: ${JSON.stringify(closedRow?.tokens)}`,
     );
     drawerTabsCheck(
       /input 187776 · output 132206 · cache read 43526272 · cache write 0 · runtime-report/.test(closedRow?.tokensTitle ?? ""),
@@ -2635,9 +2637,9 @@ export async function run() {
       (closedRow?.tokens ?? "").includes("187.8k") &&
         closedRow.tokens.includes("132.2k") &&
         closedRow.tokens.includes("43.5M") &&
-        closedRow.tokens.includes("$1.23") &&
-        closedRow.tokens.includes("est."),
-      `the closed row's tokens read ${JSON.stringify(closedRow?.tokens)}, expected the split counters and the cost estimate`,
+        !closedRow.tokens.includes("$") &&
+        !closedRow.tokens.includes("est."),
+      `the closed row's tokens read ${JSON.stringify(closedRow?.tokens)}, expected the three split counters and no cost estimate`,
     );
     drawerTabsCheck(
       /cache write 0/.test(closedRow?.tokensTitle ?? "") && /runtime-report/.test(closedRow?.tokensTitle ?? ""),
@@ -2673,16 +2675,17 @@ export async function run() {
       closedRow?.missing.length === 0,
       `the fully reported closed row rendered an em dash: ${JSON.stringify(closedRow?.missing)}`,
     );
-    // The running row's start stamp and three token counters were never
-    // reported: each is `—`, with the reason on `title` — never a `0`.
+    // The running row's start stamp and two unreported token counters (output,
+    // cache read — TP-0483 removed the cost seat) were never reported: each is
+    // `—`, with the reason on `title` — never a `0`.
     drawerTabsCheck(
-      runningRow?.missing.length === 4 &&
+      runningRow?.missing.length === 3 &&
         runningRow.missing.every((entry) => entry.text === "—" && entry.title.trim().length > 0) &&
         runningRow.durationMissing.length === 1 &&
         runningRow.durationMissing[0].text === "—" &&
         runningRow.durationMissing[0].title.trim().length > 0 &&
         !/(^|\s)0(\s|$)/.test(runningRow.duration ?? ""),
-      `the running row's missing readings are ${JSON.stringify(runningRow?.missing)} in ${JSON.stringify(runningRow?.duration)}, expected an em dash with a title for the unreported start and three token counters`,
+      `the running row's missing readings are ${JSON.stringify(runningRow?.missing)} in ${JSON.stringify(runningRow?.duration)}, expected an em dash with a title for the unreported start and the two unreported token counters`,
     );
 
     /* The session id copies itself — or, with no clipboard permission in the

@@ -1274,7 +1274,7 @@ whole strip — there is no empty four-row skeleton.
 | Row | Label key | Value seat | Content |
 |---|---|---|---|
 | Model | `drawer.session.model` | `[data-session-model]` | the runtime-reported model, primary first; a set shows the primary plus `+N` with the full list on `title`; never the harness (`owner_kind`) |
-| Tokens | `drawer.session.tokens` | `[data-session-tokens]` | the four counters split (`drawer.session.tokensIn` / `.tokensOut` / `.tokensCached`) plus `drawer.session.costEstimate`; no scalar total |
+| Tokens | `drawer.session.tokens` | `[data-session-tokens]` | the counters split (`drawer.session.tokensIn` / `.tokensOut` / `.tokensCached`); no scalar total, and no cost estimate (TP-0483 — collection and the wire keep `cost_usd`, the row does not show it) |
 | Time | `drawer.session.duration` | `[data-session-duration]` | running: `active` · `since`; closed/failed: `active` · `last turn` · `last active` |
 | Skills | `drawer.session.skills` | `[data-session-skills]` | one `[data-session-skill]` chip per skill, each naming its evidence in `[data-skill-sources]`; the role skill leads (`injected` / `opener`), every other chip carries its strongest source and its count; five chips show, the rest are `+N` |
 

@@ -7,14 +7,14 @@
  *
  *   * compact numbers — `1.2k`, `187.8k`, `43.5M`, one decimal, and a positive
  *     value never rounds to `0` (plan §8.3);
- *   * the tokens row — four counters split as in / out / cached plus the cost
- *     estimate; an unknown is `null`, a reported `0` stays `0`, and no scalar
- *     total is ever computed (so two runtimes' counters are never compared);
+ *   * the tokens row — four counters split as in / out / cached; an unknown is
+ *     `null`, a reported `0` stays `0`, and no scalar total is ever computed
+ *     (so two runtimes' counters are never compared);
  *   * durations — `<1m`, `4m`, `2h 14m`, `3d 4h`, at most two units;
  *   * the model **set** — primary first, `+N` for the rest, the full list on
  *     `title` (never the harness: `owner_kind` is not the model);
- *   * the token counters split (input · output · cache read) plus the cost
- *     estimate, never one scalar total; the exact four counters ride `title`;
+ *   * the token counters split (input · output · cache read), never one scalar
+ *     total; the exact four counters ride `title`;
  *   * skill chips — the role skill leads, then the evidence trail, five chips
  *     and `+N`; a failed call is not a load, a partial read still is;
  *   * the three duration readings, state-dependent.
@@ -76,18 +76,6 @@ export function formatDuration(ms) {
   const days = Math.floor(hours / 24);
   const restHours = hours % 24;
   return restHours === 0 ? `${days}d` : `${days}d ${restHours}h`;
-}
-
-/**
- * A cost estimate — always two decimals, never a currency symbol (the label
- * carries `est.`, and the locale is the catalogue's).
- *
- * @param {unknown} value
- * @returns {string|null}
- */
-export function formatCost(value) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
-  return `$${value.toFixed(2)}`;
 }
 
 /**
@@ -248,15 +236,17 @@ function finishSkillView(entries) {
  *
  * The four counters are **never** collapsed into a scalar total — cache reads
  * dominate a real session (43.5M beside 187k input) and a single number would
- * mislead. The row shows input · output · cache read (`cached`) · the cost
- * estimate; the exact four counters (cache write included) and the token
- * source ride the `title`. A counter the runtime never reported is `null` here
- * and renders `—`; a real `0` renders `0`. The row is a snapshot of one
- * runtime's own counters, so a Codex cumulative total and a Pi sum are never
- * presented as one comparable number.
+ * mislead. The row shows input · output · cache read (`cached`); the exact four
+ * counters (cache write included) and the token source ride the `title`. The
+ * wire's `cost_usd` is deliberately **not** shown: it is the runtime's own
+ * guess at a bill, and TP-0483 removed it as a display (collection, wire, the
+ * DB column and `--cost-usd` stay). A counter the runtime never reported is
+ * `null` here and renders `—`; a real `0` renders `0`. The row is a snapshot of
+ * one runtime's own counters, so a Codex cumulative total and a Pi sum are
+ * never presented as one comparable number.
  *
  * Returns `null` when every value is unknown, so the row falls back to the
- * single `—` every other row uses rather than four empty seats.
+ * single `—` every other row uses rather than three empty seats.
  *
  * @param {object} telemetry the wire telemetry object
  * @returns {{segments: Array<{key: string, value: string|null}>, title: string}|null}
@@ -266,12 +256,10 @@ export function telemetryTokensView(telemetry) {
   const input = formatCompactNumber(tokens.input);
   const output = formatCompactNumber(tokens.output);
   const cached = formatCompactNumber(tokens.cache_read);
-  const cost = formatCost(telemetry?.cost_usd);
   const segments = [
     { key: "tokensIn", value: input },
     { key: "tokensOut", value: output },
     { key: "tokensCached", value: cached },
-    { key: "costEstimate", value: cost },
   ];
   if (segments.every((segment) => segment.value === null)) return null;
   const exact = (label, value) =>
