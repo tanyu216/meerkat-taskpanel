@@ -181,9 +181,10 @@ function isPathLike(value) {
 }
 
 /**
- * The string literals one file carries, after the syntactic exemptions. Comments, regex
- * bodies, module specifiers and object property keys are skipped; a template's static
- * chunks are kept, so a pure `` `blocked` `` is a literal and an interpolated one is not.
+ * The string literals one file carries, after the syntactic exemptions. A leading shebang
+ * line, comments, regex bodies, module specifiers and object property keys are skipped; a
+ * template's static chunks are kept, so a pure `` `blocked` `` is a literal and an
+ * interpolated one is not.
  *
  * @param {string} file repository-relative path (it selects the copy-file rule)
  * @param {string} text the file's contents
@@ -195,7 +196,13 @@ export function literalsIn(file, text) {
   const literals = [];
   // `mode` is the lexer's state; the stack tracks `${ … }` inside template literals.
   let mode = "code";
+  // A shebang is not JS. Its slashes would otherwise open a regex that eats the file's first
+  // comment or quote, so the scan starts after that line.
   let i = 0;
+  if (body.startsWith("#!")) {
+    const newline = body.indexOf("\n");
+    i = newline === -1 ? n : newline + 1;
+  }
   let quoteStart = -1;
   let chunkStart = -1;
   let inClass = false;

@@ -125,6 +125,20 @@ describe("business-strings — what counts as a literal", () => {
     assert.deepEqual(literalsIn(file, text), ["done"]);
   });
 
+  it("skips a shebang line, so a block comment after it is still a comment", () => {
+    // The shebang's `/` used to open a regex, which swallowed the `/**` opener and left the
+    // comment body to be scanned as code — its backticked error code counted as a literal.
+    const text = [
+      "#!/usr/bin/env node",
+      "/**",
+      " * `CLI_USAGE` is prose here, not a second source.",
+      " */",
+      'const a = "done";',
+      "",
+    ].join("\n");
+    assert.deepEqual(literalsIn("src/cli/index.mjs", text), ["done"]);
+  });
+
   it("ignores a module specifier — a path is a location, not a business value", () => {
     assert.deepEqual(literalsIn(file, `import { STATUS } from "./status.mjs";\nimport "blocked";\n`), []);
   });
