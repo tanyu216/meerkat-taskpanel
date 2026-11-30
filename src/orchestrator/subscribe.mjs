@@ -184,6 +184,25 @@ export function isOwnWrite(activity, context) {
 }
 
 /**
+ * Does this frame's project belong to this host?
+ *
+ * The frame's `changes.project_id` is compared against the host's
+ * `projects.json` entries — the same ownership rule the poll uses. A frame
+ * without the field (an older board, an imported row) or a caller with no
+ * predicate fails open, because a silent loop is worse than a rescan the poll
+ * discards.
+ *
+ * @param {object} changes
+ * @param {{isLocalProject?: ((project: string) => boolean}} context
+ * @returns {boolean}
+ */
+function isForLocalProject(changes, context) {
+  const project = typeof changes?.project_id === "string" ? changes.project_id.trim() : "";
+  if (project === "" || typeof context?.isLocalProject !== "function") return true;
+  return context.isLocalProject(project) !== false;
+}
+
+/**
  * `"dispatch"` asks for a continue turn; `"ignore"` does nothing.
  *
  * A name neither list knows is a newer board, not an error: it is ignored. A
@@ -215,21 +234,21 @@ export function classify(activity, context) {
   if (event === ACTIVITY_EVENT.TASK_MOVED && changes.from === STATUS_IN_PROGRESS && changes.to === STATUS_TODO) {
     return "dispatch";
   }
+  // An intake request is a handoff, like a worker's question, not an echo: a
+  // person in the composer and a worker's `taskctl intake create` both write it,
+  // and the actor suppression must not hide the latter from the supervisor that
+  // is supposed to answer it. The project filter is the whole decision — it is
+  // the routing rule: the host that carries the project opens the decision
+  // lane, and every other host leaves the request to it.
+  if (event === ACTIVITY_EVENT.INTAKE_REQUESTED) {
+    return isForLocalProject(changes, context) ? "dispatch" : "ignore";
+  }
   if (isOwnWrite(activity, context)) return "ignore";
-  // `task_created` is the one frame that names a project (the writer puts
-  // `project_id` on its `changes`), so it is the one event filtered by what this
-  // host carries. A frame without the field is an older board or a board that
-  // never wrote it: fail open, because a silent loop is worse than a rescan the
-  // poll discards.
+  // A new card names its project on `changes`, so the same ownership rule
+  // narrows its wake. A frame without the field fails open (see
+  // `isForLocalProject`).
   if (event === ACTIVITY_EVENT.TASK_CREATED) {
-    const project = typeof changes.project_id === "string" ? changes.project_id.trim() : "";
-    if (
-      project !== "" &&
-      typeof context?.isLocalProject === "function" &&
-      context.isLocalProject(project) === false
-    ) {
-      return "ignore";
-    }
+    if (!isForLocalProject(changes, context)) return "ignore";
   }
   if (event === ACTIVITY_EVENT.TASK_UPDATED) {
     const fields = Array.isArray(activity?.changes?.fields) ? activity.changes.fields : [];

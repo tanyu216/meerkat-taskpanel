@@ -328,7 +328,10 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   adapters have no per-role tool surface, and the pool logs a one-time warning.
 - **Director session** — keyed `(primary, director:<dir>)`, opened only when a decision row —
   question, intake, triage, route, replan, checkpoint or escalation — is queued. It signs every
-  board write as `Director`.
+  board write as `Director`. An **intake row** is queued only on the host whose `projects.json`
+  resolves the request's project (the wake is filtered by `project_id`, like `task_created`); a
+  request that no supervisor routes in `INTAKE_ROUTE_TIMEOUT_MS` is settled `failed` with the
+  reason, because it has no card to defer.
 - **Resume and replay** — a same-round re-dispatch that stays **inside the claim** opens the
   stored session id in the same actor kind and sends a resume prompt. A **claim-cycle exit**
   (release, cancel, answer to `awaiting`, terminal move) is not a resume: it interrupts the

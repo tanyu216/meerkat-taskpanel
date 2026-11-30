@@ -323,13 +323,18 @@ the failure codes and the operating rules as its **deployed contract**
   names no directory (a complete answer for an operations project); `PROJECT_DIR_UNMAPPED` for
   no entry at all — the "stop and ask the user" answer. A wake (`project dir --require-dir`)
   refuses both of the last two, because a worker must start somewhere.
-- **An entry also answers "is this card my work?"** The loop on this host wakes for a
-  `task_created` and recognises a poll candidate only when the card's project has an entry here.
-  That is entry **existence**, not directory health: an operations project (`dir: null`) is local,
-  and a registered project whose directory has gone bad is still local — its broken path is the
-  admission deferral and the doctor's report, never a silent skip. With no readable map the
-  filter is off and the loop behaves as before (fail open), because a loop that silently stopped
-  would be worse than one rescan.
+- **An entry also answers "is this my work?"** The loop on this host wakes for a `task_created`
+  and recognises a poll candidate only when the card's project has an entry here, and it wakes
+  for an `intake_requested` only when the request's project is an entry here — that is the
+  routing rule for a create whose project has no local directory. That is entry **existence**,
+  not directory health: an operations project (`dir: null`) is local, and a registered project
+  whose directory has gone bad is still local — its broken path is the admission deferral and the
+  doctor's report, never a silent skip. An intake request no supervisor can route is the exception
+  that needs a terminal state (there is no card to defer): after `INTAKE_ROUTE_TIMEOUT_MS` the
+  next supervisor that reads it records the refusal, with the resolve code and never a host path,
+  rather than leaving it pending forever. With no readable map the filter is off and the loop
+  behaves as before (fail open), because a loop that silently stopped would be worse than one
+  rescan.
 - **No reverse lookup.** `run_dir` can be a generic inbox, so a directory does not resolve to a
   project; that question is for the user.
 - **Only `taskctl project map` writes the map.** Writes are atomic (temp file + rename), preserve

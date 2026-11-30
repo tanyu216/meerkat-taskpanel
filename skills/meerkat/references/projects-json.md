@@ -121,14 +121,18 @@ An entry's **existence** — not its directory's health — is what makes a proj
 work*. On a shared board, the loop on this machine:
 
 - wakes for a `task_created` only when the card's `project_id` has an entry here;
+- wakes for an `intake_requested` only when the request's `project_id` has an entry here — that
+  is how a create for a project with no local directory reaches the supervisor that carries it;
 - drops a poll candidate whose `project` has no entry, so it is never claimed, never enters the
   deferral ledger, never gets a `Board` comment and is never moved to `blocked` by this host.
 
 `--no-dir` projects are local; so is an entry whose directory has since gone missing — its broken
 path is the admission deferral and the `taskctl doctor` report, not a reason to hide the card. A
 missing or unreadable map turns the filter **off** (fail open), so a fresh install and a damaged
-file keep today's behaviour rather than silently stopping the loop. The map is read per event and
-per poll, so `project map set|remove` applies without restarting the loop.
+file keep today's behaviour rather than silently stopping the loop. An intake request has no card
+to defer, so one that no supervisor can route is settled `failed` with its reason after the
+routing window instead of staying `pending` forever. The map is read per event and per poll, so
+`project map set|remove` applies without restarting the loop.
 
 ## Unregistered: no fallback — ask
 

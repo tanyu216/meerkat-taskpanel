@@ -64,6 +64,7 @@ import {
   readRouteOutcome,
   recordContinuePid,
   settleIntakeExhausted,
+  settleIntakeUnroutable,
   killWedgedPool,
   probeBoardHealth,
   releaseContinueLock,
@@ -1971,10 +1972,16 @@ describe("runIntakeTick", () => {
     requested_by: "Terry",
     created_at: "2026-11-11T00:00:00Z",
   };
+  // One minute after the request: inside the routing window, so a request this
+  // host cannot route is still waiting for another supervisor.
+  const insideWindow = () => Date.parse("2026-11-11T00:01:00Z");
+  // Past the 30-minute window.
+  const pastWindow = () => Date.parse("2026-11-11T00:31:00Z");
 
   function deps(overrides = {}) {
     const rows = [];
     const adopted = [];
+    const failures = [];
     return {
       requests: [request],
       resolveDir: () => ({ ok: true, dir: "/work/app" }),
@@ -1984,10 +1991,13 @@ describe("runIntakeTick", () => {
       },
       dispatches: () => 0,
       adopt: (row) => adopted.push(row),
+      failUnroutable: (row, reason) => failures.push({ row, reason }),
+      now: insideWindow,
       agent: "alice",
       log: () => {},
       rows,
       adopted,
+      failures,
       ...overrides,
     };
   }
@@ -2018,12 +2028,83 @@ describe("runIntakeTick", () => {
     assert.deepEqual(d.adopted, [{ request_id: "r-1" }]);
   });
 
-  it("skips an unmapped project without settling", () => {
+  it("skips an unmapped project while the routing window is still open", () => {
+    // Another supervisor may carry the project: this host must not settle a
+    // request it will not handle.
     const d = deps({ resolveDir: () => ({ ok: false, code: "PROJECT_DIR_UNMAPPED" }) });
     const result = runIntakeTick(d);
     assert.equal(result.skipped, 1);
+    assert.equal(result.failed, 0);
     assert.deepEqual(d.rows, []);
     assert.deepEqual(d.adopted, []);
+    assert.deepEqual(d.failures, []);
+  });
+
+  it("settles a request this host cannot route once the routing window has passed", () => {
+    // The request is the human's; with no card to find it later, a permanent
+    // `pending` is invisible. The terminal failure carries the reason.
+    const d = deps({
+      resolveDir: () => ({
+        ok: false,
+        code: "PROJECT_DIR_UNMAPPED",
+        message: "no entry for project P",
+      }),
+      now: pastWindow,
+    });
+    const result = runIntakeTick(d);
+    assert.equal(result.failed, 1);
+    assert.equal(result.enqueued, 0);
+    assert.equal(d.failures.length, 1);
+    assert.deepEqual(d.failures[0].row, { request_id: "r-1" });
+    assert.match(d.failures[0].reason, /project P/);
+    assert.match(d.failures[0].reason, /PROJECT_DIR_UNMAPPED/);
+    assert.match(d.failures[0].reason, /30 minutes/);
+  });
+
+  it("settles a local project whose registered directory is unusable", () => {
+    const d = deps({
+      resolveDir: () => ({
+        ok: false,
+        code: "PROJECT_DIR_MISSING",
+        message: "`local_path` for project P does not exist: '/work/p'",
+      }),
+      now: pastWindow,
+    });
+    const result = runIntakeTick(d);
+    assert.equal(result.failed, 1);
+    assert.match(d.failures[0].reason, /PROJECT_DIR_MISSING/);
+    // The project map is host-local; its path never reaches the board's row.
+    assert.doesNotMatch(d.failures[0].reason, /\/work\/p/);
+  });
+
+  it("does not settle on an unreadable map, which fails open", () => {
+    // A damaged map is the operator's report, not grounds for refusing a
+    // request the host may route again once the file is restored.
+    const d = deps({
+      resolveDir: () => ({ ok: false, code: "PROJECT_MAP_UNREADABLE", message: "cannot read" }),
+      now: pastWindow,
+    });
+    const result = runIntakeTick(d);
+    assert.equal(result.skipped, 1);
+    assert.equal(result.failed, 0);
+    assert.deepEqual(d.failures, []);
+  });
+
+  it("enqueues an aged request when the directory resolves", () => {
+    const d = deps({ now: pastWindow });
+    assert.equal(runIntakeTick(d).enqueued, 1);
+    assert.deepEqual(d.failures, []);
+  });
+
+  it("does not settle a request whose age cannot be read", () => {
+    const d = deps({
+      requests: [{ ...request, created_at: null }],
+      resolveDir: () => ({ ok: false, code: "PROJECT_DIR_UNMAPPED" }),
+      now: pastWindow,
+    });
+    const result = runIntakeTick(d);
+    assert.equal(result.skipped, 1);
+    assert.deepEqual(d.failures, []);
   });
 
   it("treats a coalesced row as skipped", () => {
@@ -2143,6 +2224,43 @@ describe("settleIntakeExhausted", () => {
     assert.equal(calls.at(-1).agent, "Board");
     assert.equal(calls.at(-1).args[0], "intake");
     assert.equal(calls.at(-1).args[1], "fail");
+  });
+});
+
+describe("settleIntakeUnroutable", () => {
+  const opts = { agents: ["alice"] };
+  const row = { request_id: "r-1" };
+
+  it("records the terminal failure with the reason, writing as Board", () => {
+    const calls = [];
+    const run = (o, agent, args) => {
+      calls.push({ agent, args });
+      return { ok: true, data: { request: { status: "failed" } } };
+    };
+    const result = settleIntakeUnroutable(opts, row, "no directory", () => {}, run);
+    assert.deepEqual(result, { ok: true, outcome: "failed", error: null });
+    assert.equal(calls.at(-1).agent, "Board");
+    assert.deepEqual(calls.at(-1).args, ["intake", "fail", "r-1", "--reason", "no directory"]);
+  });
+
+  it("logs a refused write instead of throwing", () => {
+    // Another host (or the director) settled the request first; the CAS refusal
+    // is not something to retry.
+    const lines = [];
+    const result = settleIntakeUnroutable(
+      opts,
+      row,
+      "no directory",
+      (line) => lines.push(line),
+      () => ({ ok: false, error: "INVALID_TRANSITION" }),
+    );
+    assert.deepEqual(result, { ok: false, error: "INVALID_TRANSITION" });
+    assert.match(lines[0], /INVALID_TRANSITION/);
+  });
+
+  it("refuses a row with no request id", () => {
+    const run = () => ({ ok: true, data: {} });
+    assert.equal(settleIntakeUnroutable(opts, {}, "x", () => {}, run).ok, false);
   });
 });
 

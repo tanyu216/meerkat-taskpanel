@@ -92,6 +92,39 @@ describe("board skill: creating a card", () => {
     assert.match(create, /没有 bug|持续优化|发布生产/, "the example is shown in the language people use");
   });
 
+  it("sends a create for a project this machine does not carry through intake", () => {
+    // The remote-project branch: a local `issue create` would put a card on the
+    // board that no supervisor here can work, so the create is submitted as an
+    // intake request and the board routes it by project id to the supervisor
+    // that carries the project.
+    const heading = "## When the target project is not local";
+    const body = section(create, heading.slice(3));
+    assert.ok(
+      create.indexOf(heading) < create.indexOf("## Resolve the kind"),
+      "the remote/target check is made before the local create's decisions",
+    );
+    for (const phrase of [
+      "taskctl project dir <id> --json",
+      "PROJECT_DIR_UNMAPPED",
+      "`dir: null`",
+      "does not exist",
+      "taskctl intake create",
+      "POST /api/v1/intake",
+      "project_id",
+      "idem",
+      "intake_requested",
+      "projects.json",
+      "supervisor",
+      "issue create",
+      "failed",
+      "taskctl intake get",
+    ]) {
+      assert.ok(body.includes(phrase), `the branch names ${phrase}`);
+    }
+    assert.match(body, /do\s+not\s+call\s+`issue create`/i);
+    assert.match(body, /consumed/, "the success terminal state is named");
+  });
+
   it("tests the goal against the criteria once, at the freeze", () => {
     // The criterion list is the only definition of "done" an evolution has. A list
     // that leaves a goal-implied property unmeasured makes the card reach `done`

@@ -763,6 +763,20 @@ export const ATTACHMENT_MAX_BYTES = 64 * 1024 * 1024;
 export const INTAKE_TEXT_MAX = 20_000;
 
 /**
+ * How long an intake request may stay `pending` while the supervisor reading it
+ * cannot route it (30 minutes — three 10-minute continue ticks).
+ *
+ * A request is routed by its `project_id` to the host whose `projects.json`
+ * carries the project; a host with no useful entry for it is not the owner.
+ * After this window any supervisor that still reads the request settles it
+ * `failed` with the reason, so a request no supervisor can route (or a project
+ * whose registered directory is unusable) never stays pending forever. The
+ * window gives the owning host — and a peer that settles it first on a shared
+ * board — several ticks before a non-owner writes the terminal state.
+ */
+export const INTAKE_ROUTE_TIMEOUT_MS = 30 * 60 * 1000;
+
+/**
  * The `content_type` values an attachment row may declare (T-20261014-212017-4).
  *
  * Before this list existed `content_type` was whatever the caller sent and it was

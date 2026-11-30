@@ -43,6 +43,7 @@ import {
   SYSTEM_KIND,
   URL_ENV,
 } from "../foundation/constants.mjs";
+import { INTAKE_STATUS } from "../foundation/board-vocabulary.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
@@ -805,7 +806,7 @@ export function settleIntakeExhausted(opts, row, log = () => {}, run = runCli) {
       return { ok: false, error: done.error };
     }
     log(`intake ${requestId}: recovered ${refs.length} card(s) the lane did not record`);
-    return { ok: true, outcome: "consumed", refs, error: null };
+    return { ok: true, outcome: INTAKE_STATUS.CONSUMED, refs, error: null };
   }
   const failed = run(opts, BOARD_ACTOR_ID, [
     "intake",
@@ -818,7 +819,42 @@ export function settleIntakeExhausted(opts, row, log = () => {}, run = runCli) {
     log(`intake ${requestId}: failure write failed: ${failed.error}`);
     return { ok: false, error: failed.error };
   }
-  return { ok: true, outcome: "failed", refs: [], error: null };
+  return { ok: true, outcome: INTAKE_STATUS.FAILED, refs: [], error: null };
+}
+
+/**
+ * End an intake request this host cannot route, recording why.
+ *
+ * The request is routed by its `project_id` to the host that carries the
+ * project, and only that host opens a director lane for it. When no supervisor
+ * routes it inside `INTAKE_ROUTE_TIMEOUT_MS`, the request would otherwise sit
+ * `pending` with no card for a human to find; this writes the terminal failure
+ * and its reason (`last_error`) so the outcome is readable with
+ * `taskctl intake get`. The write is the board's own housekeeping identity
+ * (ADR 0018), and `failIntake`'s compare-and-set makes a peer that settled the
+ * request first a refusal to log, not an error to retry.
+ *
+ * @param {object} opts
+ * @param {{request_id?: string}} row
+ * @param {string} reason
+ * @param {(line: string) => void} [log]
+ * @param {Function} [run]
+ * @returns {{ok: boolean, outcome?: "failed", error: string|null}}
+ */
+export function settleIntakeUnroutable(opts, row, reason, log = () => {}, run = runCli) {
+  const requestId = runtimeText(row?.request_id);
+  if (requestId === null) return { ok: false, error: "intake row has no request_id" };
+  const failed = run(
+    opts,
+    BOARD_ACTOR_ID,
+    ["intake", "fail", requestId, "--reason", String(reason)],
+    { actorKind: SYSTEM_KIND },
+  );
+  if (!failed.ok) {
+    log(`intake ${requestId}: unroutable failure write refused: ${failed.error}`);
+    return { ok: false, error: failed.error };
+  }
+  return { ok: true, outcome: INTAKE_STATUS.FAILED, error: null };
 }
 
 /**

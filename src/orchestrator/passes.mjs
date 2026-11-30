@@ -119,6 +119,7 @@ import {
   runCli,
   saveRegistry,
   settleIntakeExhausted,
+  settleIntakeUnroutable,
 } from "./runtime.mjs";
 import { poolStatus } from "./session.mjs";
 
@@ -1015,11 +1016,18 @@ export async function runPollOnce(opts, env = process.env) {
         enqueue: (row) => enqueueCard(stateDir, row),
         dispatches: (dispatchKey) => questionDispatches(stateDir, dispatchKey),
         adopt: (row) => settleIntakeExhausted(opts, row, log),
+        failUnroutable: (row, reason) => settleIntakeUnroutable(opts, row, reason, log),
         agent: opts.agents[0] ?? null,
         log,
       });
       if (result.enqueued > 0) {
         log(`intake: ${result.enqueued} pending request(s) enqueued for the director`);
+      }
+      if (result.failed > 0) {
+        log(
+          `intake: ${result.failed} request(s) no supervisor could route — settled failed`,
+          { level: "warn" },
+        );
       }
     }
   }

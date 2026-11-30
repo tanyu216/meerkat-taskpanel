@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  INTAKE_ROUTE_TIMEOUT_MS,
   STATUS_AWAITING,
   STATUS_BACKLOG,
   STATUS_BLOCKED,
@@ -22,6 +23,7 @@ import {
 } from "../foundation/constants.mjs";
 
 import { ERROR_CODE } from "../foundation/errors.mjs";
+import { PROJECT_DIR_CODES } from "../foundation/project-dir.mjs";
 import {
   buildHandoff,
   buildResidentEnvelope,
@@ -459,6 +461,20 @@ export function runQuestionTick(deps) {
 }
 
 /**
+ * The resolve failure codes that mean no lane can start on this host: the map
+ * was readable, and it either names no usable directory for the project or no
+ * entry at all. The map's own read codes are not here — a damaged map fails
+ * open, so a request it cannot resolve is left for a host that can.
+ */
+const UNROUTABLE_DIR_CODES = new Set([
+  PROJECT_DIR_CODES.REQUIRED,
+  PROJECT_DIR_CODES.NOT_ABSOLUTE,
+  PROJECT_DIR_CODES.MISSING,
+  PROJECT_DIR_CODES.NOT_A_DIRECTORY,
+  PROJECT_DIR_CODES.UNMAPPED,
+]);
+
+/**
  * Enqueue one decision row per pending intake request.
  *
  * Poll calls this before its concurrency budget, like the question lane: a
@@ -466,6 +482,19 @@ export function runQuestionTick(deps) {
  * spent its turns is **settled**, not skipped — the tick's `adopt` dep runs the
  * recovery/refusal and records the terminal state, because an intake request has
  * no card for the human to find later.
+ *
+ * **Routing.** A request reaches the decision lane only on a host that can
+ * resolve its project to a directory; that is the "corresponding supervisor"
+ * rule the map already states (an entry is this host's work). A host that
+ * cannot resolve it leaves the request for a peer — except after
+ * `routeTimeoutMs`, when the request is settled `failed` through the
+ * `failUnroutable` dep with the resolve code as the reason — the code, never the
+ * resolver's message, because that message names a host-local path the board's
+ * request row must not carry. Without that bound a request no supervisor can
+ * route (or one whose registered directory is unusable) would stay `pending`
+ * forever, and an intake request has no card for a human to discover it from. A
+ * map that cannot be read is the one exception: it fails open, as the wake and
+ * poll filters do.
  *
  * The row carries the description (`request_text`), the human who asked
  * (`requested_by`) and no card ref: the decision lane creates cards, and idempotency
@@ -477,6 +506,9 @@ export function runQuestionTick(deps) {
  *   enqueue: (row: object) => {ok: boolean, coalesced?: boolean, error?: string},
  *   dispatches?: (dispatchKey: string) => number,
  *   adopt?: ((row: {request_id: string}) => void)|null,
+ *   failUnroutable?: ((row: {request_id: string}, reason: string) => void)|null,
+ *   now?: () => number,
+ *   routeTimeoutMs?: number,
  *   agent?: string|null,
  *   maxAttempts?: number,
  *   log?: (line: string) => void,
@@ -489,12 +521,16 @@ export function runIntakeTick(deps) {
     enqueue,
     dispatches = () => 0,
     adopt = null,
+    failUnroutable = null,
+    now = Date.now,
+    routeTimeoutMs = INTAKE_ROUTE_TIMEOUT_MS,
     agent = null,
     maxAttempts = 2,
     log = () => {},
   } = deps;
   let enqueued = 0;
   let skipped = 0;
+  let failed = 0;
   for (const request of requests) {
     const rowId = `intake:${request.id}`;
     if (dispatches(rowId) >= maxAttempts) {
@@ -505,7 +541,26 @@ export function runIntakeTick(deps) {
     }
     const resolved = resolveDir(request.project);
     if (resolved?.ok !== true) {
-      log(`intake ${request.id}: ${resolved?.code ?? "no project directory"}`);
+      const code = resolved?.code ?? PROJECT_DIR_CODES.UNMAPPED;
+      const created = Date.parse(String(request.created_at ?? ""));
+      const age = Number.isFinite(created) ? now() - created : null;
+      if (
+        failUnroutable !== null &&
+        UNROUTABLE_DIR_CODES.has(code) &&
+        age !== null &&
+        age >= routeTimeoutMs
+      ) {
+        // The code only: the resolver's message names a host-local path, and
+        // the project map never leaves the host (projects-json.md).
+        const reason =
+          `no supervisor could route project ${request.project} within ` +
+          `${Math.round(routeTimeoutMs / 60_000)} minutes (${code})`;
+        log(`intake ${request.id}: unroutable after the routing window — settling failed`);
+        failUnroutable({ request_id: request.id }, reason);
+        failed += 1;
+        continue;
+      }
+      log(`intake ${request.id}: ${code}`);
       skipped += 1;
       continue;
     }
@@ -532,7 +587,7 @@ export function runIntakeTick(deps) {
     if (queued.coalesced === true) skipped += 1;
     else enqueued += 1;
   }
-  return { ok: true, enqueued, skipped };
+  return { ok: true, enqueued, skipped, failed };
 }
 
 /**

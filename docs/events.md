@@ -419,16 +419,22 @@ queue, the worker-session state and the ledger are the dispatch authorities.
 `IGNORED_EVENTS`: the decision lane or `Board` wrote them, and the request they name is no
 longer pending.
 
-One rule narrows `task_created` to this host's work. Its `changes.project_id` (the writer's
-project id) is compared against the entries in the host's `projects.json`; a project with no entry
-is another machine's and does not wake the loop. The predicate is *only* consulted for
-`task_created`: no other frame names a project, and asking the board per event is the cost this
-avoids. It **fails open** — a frame with no `project_id` (a board that predates the field, or an
-imported row) dispatches, and a map that cannot be read turns the filter off with one warning —
-because silently stopping every wake would be worse than one rescan the poll discards. A project
-that *is* registered stays local even when its directory is broken; that is admission's and the
-doctor's report, not grounds for hiding the card. The map is re-read per event, so
-`taskctl project map set` applies without restarting the subscriber.
+One rule narrows the two project-scoped frames — `task_created` and `intake_requested` — to this
+host's work. Their `changes.project_id` (the writer's project id) is compared against the entries
+in the host's `projects.json`; a project with no entry is another machine's and does not wake the
+loop. For an intake request the rule is the routing: the supervisor that carries the project
+opens the decision lane, every other host leaves the request to it (and the intake lane settles a
+request no supervisor routed once the routing window passes — `INTAKE_ROUTE_TIMEOUT_MS`). An
+intake request is a handoff, so the actor-suppression rule does not silence one this host's own
+worker submitted with `taskctl intake create` — the way a worker's question reaches the director. The
+predicate is consulted only for these two frames, which are the only ones naming a project;
+asking the board per event is the cost this avoids. It **fails open** — a frame with no
+`project_id` (a board that predates the field, or an imported row) dispatches, and a map that
+cannot be read turns the filter off with one warning — because silently stopping every wake would
+be worse than one rescan the poll discards. A project that *is* registered stays local even when
+its directory is broken; that is admission's and the doctor's report, not grounds for hiding the
+card. The map is re-read per event, so `taskctl project map set` applies without restarting the
+subscriber.
 
 Two narrow field rules sit before the actor suppression (`CONDITIONAL_EVENTS` names
 `task_updated` and `comment_added`):
