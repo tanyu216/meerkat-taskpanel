@@ -69,7 +69,9 @@ paths on the page.
    `lane/…` branch together); a dirty or unmerged lane is kept and reported with its card and
    owner; a card gone from the board leaves an orphan lane, removed only after a one-hour grace
    once it is clean and merged. A `prunable` registration, a directory with a dangling `.git`
-   link, or a lane branch without its tree is repaired on the next patrol.
+   link, or a lane branch without its tree is repaired on the next patrol under the same
+   card-state rule: the directory and branch go only for a terminal card (branch proven merged)
+   or a confirmed-gone card past the grace; a live or unknown card's broken lane is kept.
    `taskctl worktree sweep --dry-run` reports what the loop would remove and what it keeps; a
    session's own sweep never removes a lane.
 5. `.worktrees/` and `.claude/worktrees/` belong in `.gitignore` and `.dockerignore`; a

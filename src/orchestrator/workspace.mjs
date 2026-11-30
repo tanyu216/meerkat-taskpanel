@@ -1994,12 +1994,37 @@ export function sweepLaneArtifacts({
     }
     return identifier !== null && identifier !== undefined && absentRefs.has(identifier) ? "absent" : "unknown";
   };
-  const ageOf = (path) => {
+  /**
+   * The lane's age: its record's creation when one exists, else the directory's
+   * mtime. `null` when neither can say — an unknown age is never old enough.
+   */
+  const laneAge = (record, path) => {
+    const created = Date.parse(String(record?.created_at ?? ""));
+    if (Number.isFinite(created)) return Math.max(0, nowMs - created);
     try {
       return Math.max(0, nowMs - stat(path).mtimeMs);
     } catch {
       return null;
     }
+  };
+  /**
+   * Whether a half-cleaned lane — a prunable registration or a directory whose
+   * `.git` link is gone — may be removed. A terminal card's lane is residue once
+   * its branch is proven merged; a card the board confirmed gone keeps the
+   * orphan grace; a live card's lane is working state and an unknown card's is
+   * kept in the conservative direction — the same rule the usable branch above
+   * applies. `ageMs` is `null` when nothing can say how old the lane is.
+   */
+  const residueVerdict = (state, ageMs) => {
+    if (state === "terminal") return { ok: true };
+    if (state === "absent") {
+      if (ageMs === null) return { ok: false, reason: "cannot read its age" };
+      if (ageMs < orphanGraceMs) {
+        return { ok: false, reason: `orphan younger than ${Math.round(orphanGraceMs / 60_000)}m` };
+      }
+      return { ok: true };
+    }
+    return { ok: false, reason: state === "live" ? "a live card's lane" : "the card is unknown" };
   };
   /**
    * A directory that is only the loop's process directory, named like a card
@@ -2087,7 +2112,7 @@ export function sweepLaneArtifacts({
           continue;
         }
         if (state === "absent") {
-          const ageMs = ageOf(tree.path);
+          const ageMs = laneAge(record, tree.path);
           if (ageMs === null || ageMs < orphanGraceMs) {
             keep({ path: tree.path, branch: tree.branch, identifier, reason: `orphan younger than ${Math.round(orphanGraceMs / 60_000)}m` });
             continue;
@@ -2136,6 +2161,17 @@ export function sweepLaneArtifacts({
         registeredPaths.delete(canonicalPath(tree.path));
         seenPaths.add(canonicalPath(tree.path));
       }
+      // The broken registration is repaired above either way, but the tree and
+      // its branch are residue only when the card lets them go: a terminal card,
+      // or a card confirmed gone and past the orphan grace. A live card's lane
+      // is working state and an unknown card's is kept, exactly as the usable
+      // branch above; the merge alone proves nothing about the card.
+      const verdict = residueVerdict(state, laneAge(record, tree.path));
+      if (!verdict.ok) {
+        keep({ path: tree.path, branch: tree.branch, identifier, reason: verdict.reason });
+        log(`lane closeout: kept ${label} — ${verdict.reason}`);
+        continue;
+      }
       const target = targetFor(dir, projectEntry);
       if (target.ok !== true) {
         keep({ path: tree.path, branch: tree.branch, identifier, reason: target.message });
@@ -2150,7 +2186,12 @@ export function sweepLaneArtifacts({
         }
       }
       if (present) rm(tree.path, { recursive: true, force: true });
-      if (branchExists(dir, tree.branch)) deleteBranch(dir, tree.branch);
+      if (branchExists(dir, tree.branch) && !deleteBranch(dir, tree.branch)) {
+        // Git refused; the branch is reported instead of silently surviving, and
+        // the branch pass retries it on a later patrol.
+        keep({ path: null, branch: tree.branch, identifier, reason: "could not delete the merged branch" });
+        log(`lane closeout: could not delete the merged lane branch ${tree.branch} — left for a later patrol`);
+      }
       dropRecordFor(record);
       repaired.push({
         path: tree.path,
@@ -2174,6 +2215,11 @@ export function sweepLaneArtifacts({
     } catch {
       names = [];
     }
+    // Lane directories this pass found on disk. A branch whose directory is
+    // still there belongs to the readdir pass's decision — that pass may be
+    // keeping a live, unknown or young orphan lane, and the branch must not be
+    // deleted behind its back.
+    const laneDirs = new Set();
     for (const name of names) {
       if (name.startsWith(".")) continue;
       const path = join(laneRoot, name);
@@ -2186,6 +2232,7 @@ export function sweepLaneArtifacts({
         directory = false;
       }
       if (!directory) continue;
+      laneDirs.add(name);
       const branch = `lane/${name}`;
       const record = recordForPath(path) ?? records.find((entry) => entry.branch === branch) ?? null;
       const hasBranch = branchExists(dir, branch);
@@ -2205,14 +2252,28 @@ export function sweepLaneArtifacts({
       }
       const provableCard = identifier !== null && (state === "terminal" || state === "absent");
       const shell = !hasBranch && record === null && !provableCard && isLaneShell(name, path);
-      if (!hasBranch && record === null && !provableCard && !shell) {
+      if (shell) {
+        // A shell carries no work at all — only the loop's process directory —
+        // so its own age is the whole test.
+        const ageMs = laneAge(record, path);
+        if (ageMs === null) {
+          keep({ path, branch: null, identifier, reason: "cannot read its age" });
+          continue;
+        }
+        if (ageMs < orphanGraceMs) {
+          keep({ path, branch: null, identifier, reason: `orphan younger than ${Math.round(orphanGraceMs / 60_000)}m` });
+          continue;
+        }
+      } else if (!hasBranch && record === null && !provableCard) {
         keep({ path, branch: null, identifier, reason: "not a recognisable lane" });
         continue;
-      }
-      if (!hasBranch && (state === "absent" || shell)) {
-        const ageMs = ageOf(path);
-        if (ageMs === null || ageMs < orphanGraceMs) {
-          keep({ path, branch: null, identifier, reason: `orphan younger than ${Math.round(orphanGraceMs / 60_000)}m` });
+      } else {
+        // Same card-state rule as the registered half-cleaned lanes: a live or
+        // unknown card's directory is working state, an orphan keeps its grace.
+        const verdict = residueVerdict(state, laneAge(record, path));
+        if (!verdict.ok) {
+          keep({ path, branch: hasBranch ? branch : null, identifier, reason: verdict.reason });
+          log(`lane closeout: kept ${label} — ${verdict.reason}`);
           continue;
         }
       }
@@ -2231,7 +2292,10 @@ export function sweepLaneArtifacts({
         }
       }
       rm(path, { recursive: true, force: true });
-      if (hasBranch) deleteBranch(dir, branch);
+      if (hasBranch && !deleteBranch(dir, branch)) {
+        keep({ path: null, branch, identifier, reason: "could not delete the merged branch" });
+        log(`lane closeout: could not delete the merged lane branch ${branch} — left for a later patrol`);
+      }
       dropRecordFor(record);
       repaired.push({
         path,
@@ -2253,6 +2317,7 @@ export function sweepLaneArtifacts({
       .filter((line) => line !== "");
     for (const branch of branches) {
       if (checkedOut.has(branch)) continue;
+      if (laneDirs.has(branch.slice("lane/".length))) continue;
       if (records.some((record) => record.branch === branch)) continue;
       const identifier = identifierForName(branch.slice("lane/".length), identifiers);
       const task = identifier ? (byIdentifier.get(identifier) ?? null) : null;
@@ -2268,7 +2333,11 @@ export function sweepLaneArtifacts({
         log(`lane closeout: kept branch ${branch} (card ${identifier}) — ${onTarget.reason}`);
         continue;
       }
-      deleteBranch(dir, branch);
+      if (!deleteBranch(dir, branch)) {
+        keep({ path: null, branch, identifier, reason: "could not delete the merged branch" });
+        log(`lane closeout: could not delete the merged lane branch ${branch} — left for a later patrol`);
+        continue;
+      }
       removed.push({ path: null, branch, identifier, reason: `merged lane branch without a worktree` });
       log(`lane closeout: removed the leftover lane branch ${branch} (merged into ${target.ref})`);
     }

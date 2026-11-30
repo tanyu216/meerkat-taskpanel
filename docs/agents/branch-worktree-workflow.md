@@ -38,7 +38,9 @@ The ref values live in the project map, not here; `CLAUDE.md` states them for or
    owner. A card that is gone from the board leaves an orphan lane, removed only after a one-hour
    grace and only while it is clean and merged. A half-cleaned state — a `prunable` registration,
    a directory whose `.git` link is dangling, or a lane branch without its worktree — is repaired
-   on the next patrol. `taskctl worktree sweep --dry-run` reports what the loop would remove and
+   on the next patrol, under the same card-state rule: its directory and branch are removed only
+   when the card is terminal (branch proven merged) or confirmed gone past the grace; a live
+   card's or an unknown card's broken lane is kept and reported. `taskctl worktree sweep --dry-run` reports what the loop would remove and
    what it keeps; a session's own sweep never removes a lane.
 5. `.worktrees/` and `.claude/worktrees/` belong in `.gitignore` and `.dockerignore`; a session
    worktree is never registered in the loop's `workspaces.json`.

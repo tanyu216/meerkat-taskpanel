@@ -417,7 +417,10 @@ and owner. A lane whose card is gone from the board is an orphan: it is removed 
 one-hour grace, and only while clean and merged. The same pass reconciles the half-cleaned
 states git still carries — a `prunable` registration, a directory whose `.git` link is
 dangling, a lane branch without its worktree — and drops a record that no longer names
-anything. `taskctl worktree sweep --dry-run` gives a session the lane report
+anything. Reconciling one is not licence to delete it: the directory and its branch go only
+for a terminal card whose branch is proven merged, or for a card confirmed gone past the
+grace; a live card's or an unknown card's broken lane is kept and reported, exactly like a
+usable one. `taskctl worktree sweep --dry-run` gives a session the lane report
 (`would_remove` / `kept` with a reason); a session's own sweep never removes a lane.
 
 ### Session worktrees: the human half
