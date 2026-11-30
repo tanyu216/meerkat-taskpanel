@@ -241,6 +241,33 @@ describe("loop/subscribe — event rules", () => {
     );
   });
 
+  it("wakes for a worker's own intake request — a handoff, not an echo", () => {
+    // The `meerkat create` skill submits a remote-project create as the worker
+    // agent. Own-write suppression must not hide it from the supervisor that is
+    // supposed to answer it; the project filter still routes it.
+    const request = (project) =>
+      activity("intake_requested", {
+        changes: { intake_id: "r-1", project_id: project },
+        actor_kind: "claude",
+        actor_id: "linus",
+      });
+    const local = { agents: ["linus"], isLocalProject: (project) => project === "LOCAL" };
+    assert.equal(classify(request("LOCAL"), local), "dispatch");
+    assert.equal(classify(request("REMOTE"), local), "ignore", "another host answers it");
+    // The human composer's write still dispatches.
+    assert.equal(
+      classify(
+        activity("intake_requested", {
+          changes: { intake_id: "r-1", project_id: "LOCAL" },
+          actor_kind: "human",
+          actor_id: "terry",
+        }),
+        local,
+      ),
+      "dispatch",
+    );
+  });
+
   it("suppresses the board's own housekeeping and this loop's agents", () => {
     const ctx = { agents: ["linus"] };
     assert.equal(classify(activity("task_created", { actor_kind: "system", actor_id: "Board" }), ctx), "ignore");
@@ -705,9 +732,11 @@ describe("loop/subscribe — the process loop", () => {
             onEvent({
               id: 1,
               data: {
+                // The worker itself submitted it (`taskctl intake create`):
+                // the wake must survive own-write suppression.
                 event: "intake_requested",
-                actor_kind: "human",
-                actor_id: "terry",
+                actor_kind: "claude",
+                actor_id: "linus",
                 changes: { intake_id: "r-1", project_id: project },
               },
             });

@@ -424,7 +424,9 @@ host's work. Their `changes.project_id` (the writer's project id) is compared ag
 in the host's `projects.json`; a project with no entry is another machine's and does not wake the
 loop. For an intake request the rule is the routing: the supervisor that carries the project
 opens the decision lane, every other host leaves the request to it (and the intake lane settles a
-request no supervisor routed once the routing window passes — `INTAKE_ROUTE_TIMEOUT_MS`). The
+request no supervisor routed once the routing window passes — `INTAKE_ROUTE_TIMEOUT_MS`). An
+intake request is a handoff, so the actor-suppression rule does not silence one this host's own
+worker submitted with `taskctl intake create` — the way a worker's question reaches the director. The
 predicate is consulted only for these two frames, which are the only ones naming a project;
 asking the board per event is the cost this avoids. It **fails open** — a frame with no
 `project_id` (a board that predates the field, or an imported row) dispatches, and a map that
