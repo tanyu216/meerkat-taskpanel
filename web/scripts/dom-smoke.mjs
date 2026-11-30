@@ -617,10 +617,15 @@ export function fixtureApi() {
   // not turn the unreported counters into 0), the closed Claude row a two-model,
   // six-evidence-skill, fully counted one (the role skill plus six entries →
   // five chips and `+2`).
+  // TP-0500 — the running row also carries the loop's workspace `meta` (its
+  // directory and lane branch), so the drawer's workspace block has a real
+  // face; the closed row carries no `meta`, so its block is absent (no
+  // placeholder).
   const sessions = {
     td_TD_1: [
       {
         id: "sess-2", task_id: "td_TD_1", seg: "3", owner: "turing", owner_kind: "pi", session_id: "sess_pi_01HQ8ZM4K2", phase: "implement", pid: 4242, status: "running", goal: "implement the session goal field", ts: minutes(4),
+        meta: { cwd: "/repo/.worktrees/TD-1-session-goal", branch: "lane/TD-1-session-goal" },
         telemetry: {
           usage_session: "pi-native-1",
           model: "gpt-5.1-codex",
@@ -2753,6 +2758,37 @@ export async function run() {
         runningRow.durationMissing[0].title.trim().length > 0 &&
         !/(^|\s)0(\s|$)/.test(runningRow.duration ?? ""),
       `the running row's missing readings are ${JSON.stringify(runningRow?.missing)} in ${JSON.stringify(runningRow?.duration)}, expected an em dash with a title for the unreported start and the two unreported token counters`,
+    );
+
+    /* TP-0500 — the workspace block. The running row records `meta.cwd` and
+       `meta.branch`, so it renders a two-row list (Directory / Branch) before
+       the telemetry strip; the closed row records neither, so it renders no
+       block at all — no `—`, no empty list. Both values are the loop's own
+       observations; the browser never runs git. */
+    const workspaceRead = await page.evaluate(() =>
+      [...document.querySelectorAll("[data-detail-agent-session-body] [data-agent-session]")].map((row) => ({
+        status: row.querySelector("[data-session-status]")?.getAttribute("data-session-status") ?? "",
+        hasBlock: row.querySelector("[data-session-workspace]") !== null,
+        labels: [...row.querySelectorAll("[data-session-workspace] dt")].map((dt) => dt.textContent.trim()),
+        dir: row.querySelector("[data-session-workspace-dir]")?.textContent?.trim() ?? null,
+        branch: row.querySelector("[data-session-workspace-branch]")?.textContent?.trim() ?? null,
+        monospaced:
+          row.querySelector("[data-session-workspace-branch]") !== null &&
+          getComputedStyle(row.querySelector("[data-session-workspace-branch]")).fontFamily.includes("mono"),
+      })),
+    );
+    const [workspaceRow, bareRow] = workspaceRead;
+    drawerTabsCheck(
+      workspaceRow?.hasBlock === true &&
+        JSON.stringify(workspaceRow.labels) === JSON.stringify(["Directory", "Branch"]) &&
+        workspaceRow.dir === "/repo/.worktrees/TD-1-session-goal" &&
+        workspaceRow.branch === "lane/TD-1-session-goal",
+      `the running row's workspace reads ${JSON.stringify(workspaceRow)}, expected Directory/Branch from meta`,
+    );
+    drawerTabsCheck(workspaceRow?.monospaced === true, "the workspace branch is not rendered in a monospaced face");
+    drawerTabsCheck(
+      bareRow?.status === "closed" && bareRow.hasBlock === false,
+      `the closed row without meta rendered a workspace block: ${JSON.stringify(bareRow)}`,
     );
 
     /* The session id copies itself — or, with no clipboard permission in the

@@ -53,6 +53,7 @@ import { activityLine, relativeTime } from "../../lib/activity.js";
 import { absoluteStamp, newestFirst } from "../../lib/time.js";
 import { attachmentRows } from "../../lib/attachments.js";
 import { canResume, resumeCommand } from "../../lib/session-resume.js";
+import { sessionWorkspace } from "../../lib/session-workspace.js";
 import { sessionTelemetryView } from "../../lib/session-telemetry.js";
 import { errorTextKey } from "../../i18n/messages.mjs";
 import {
@@ -482,6 +483,9 @@ const sessionTrail = computed(() => {
       // A row for a known runtime with no recorded id still says why there is
       // no command; an unknown owner kind (a human row, `system`) says nothing.
       resumeMissing: canResume(row.owner_kind) && resume === "",
+      // TP-0500 — the workspace the loop recorded for this conversation (its
+      // directory and lane branch), or `null` when the row carries neither.
+      workspace: sessionWorkspace(row),
       // TP-0416 · TP-0417 · TP-0418 — the strip's four rows (Model / Tokens /
       // Time / Skills), or `null` when the row carries no telemetry at all; the
       // drawer then draws no skeleton.
@@ -2799,6 +2803,25 @@ async function submitComment() {
                 <span class="text-xs text-(--brand-text-3)" data-i18n="session.id">{{ $t("session.id") }}</span>
                 <span class="td-copy" data-agent-session-id @click="copyText(row.sessionId)">{{ row.sessionId }}</span>
               </div>
+              <!-- TP-0500 — the workspace the loop recorded for this row: the
+                   directory and the lane branch it is checked out on, both from
+                   `meta` (the browser never runs git). Each line renders only
+                   when its value was recorded, and the block disappears
+                   entirely when neither was — no `—`, no empty placeholder. -->
+              <dl v-if="row.workspace" class="td-st td-st-workspace" data-session-workspace>
+                <div v-if="row.workspace.cwd" class="td-st-row">
+                  <dt class="td-st-label" data-i18n="drawer.session.workspace.dir">{{ $t("drawer.session.workspace.dir") }}</dt>
+                  <dd class="td-st-value">
+                    <span class="td-copy td-st-mono" data-session-workspace-dir @click="copyText(row.workspace.cwd)">{{ row.workspace.cwd }}</span>
+                  </dd>
+                </div>
+                <div v-if="row.workspace.branch" class="td-st-row">
+                  <dt class="td-st-label" data-i18n="drawer.session.workspace.branch">{{ $t("drawer.session.workspace.branch") }}</dt>
+                  <dd class="td-st-value">
+                    <span class="td-copy td-st-mono" data-session-workspace-branch @click="copyText(row.workspace.branch)">{{ row.workspace.branch }}</span>
+                  </dd>
+                </div>
+              </dl>
               <!-- TP-0416 · TP-0417 · TP-0418 · B16 — the telemetry strip. A
                    four-row definition list (Model / Tokens / Time / Skills)
                    after the session id; a row with no telemetry has no strip at

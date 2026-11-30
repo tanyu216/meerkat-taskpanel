@@ -347,7 +347,10 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   failure branch. The row carries the runtime's own conversation id as
   `meta.native_session_id` (and its directory as `meta.cwd`), so the drawer can offer the
   exact `claude --resume` / `codex resume` / `pi --session-id` command; the board's
-  `session_id` is a derived key over `(task, owner, seg)` and resumes nothing. A fresh
+  `session_id` is a derived key over `(task, owner, seg)` and resumes nothing. A workspace
+  row also carries the lane branch it was created on as `meta.branch` (from the loop's
+  workspace registry), which the drawer's Sessions tab shows beside the directory — both
+  written at registration, so the browser never runs git. A fresh
   Claude conversation only names its id on the first turn's `init`, so that one key is a
   second, one-shot write after the turn; a resumed handle already carries it at
   registration. A crash leaves a `running` row; the next start reconciles it away unless
