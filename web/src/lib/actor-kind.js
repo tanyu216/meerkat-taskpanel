@@ -25,6 +25,8 @@
  * into their unit tests.
  */
 
+import { HUMAN_KIND } from "./board-enums.js";
+
 /**
  * The platforms the design gives a badge and a colour to (`DOMAINS.PLATFORM`).
  * A kind is an *open* string on the wire — a kind may call itself anything — so
@@ -69,12 +71,12 @@ const DESIGN_PLATFORM_SET = new Set(DESIGN_PLATFORMS);
  */
 export function isAgentKind(kind) {
   const text = typeof kind === "string" ? kind.trim() : "";
-  return text !== "" && text !== "human";
+  return text !== "" && text !== HUMAN_KIND;
 }
 
 /** The kind as `data-assignee-kind`'s two-valued domain. */
 export function kindLabel(kind) {
-  return isAgentKind(kind) ? "agent" : "human";
+  return isAgentKind(kind) ? "agent" : HUMAN_KIND;
 }
 
 /**
@@ -104,7 +106,7 @@ export function isSystemKind(kind) {
  */
 export function authorLabel(kind) {
   if (isSystemKind(kind)) return "system";
-  return isAgentKind(kind) ? "agent" : "human";
+  return isAgentKind(kind) ? "agent" : HUMAN_KIND;
 }
 
 /**

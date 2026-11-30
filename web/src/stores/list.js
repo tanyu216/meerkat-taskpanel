@@ -27,6 +27,7 @@
 
 import { computed, reactive } from "vue";
 
+import { HUMAN_KIND, STATUS } from "../lib/board-enums.js";
 import { mergeById } from "../lib/board-merge.js";
 import { api } from "../services/api.js";
 import {
@@ -84,7 +85,7 @@ export const more = computed(() => list.offset < list.total);
 function serverStatuses() {
   const statuses = statusFilterValues();
   if (statuses.length === 0) return [];
-  return statuses.includes("in_progress") && !statuses.includes(AWAITING)
+  return statuses.includes(STATUS.IN_PROGRESS) && !statuses.includes(AWAITING)
     ? [...statuses, AWAITING]
     : statuses;
 }
@@ -120,7 +121,7 @@ export function queryFor() {
 
   const assignee = assigneeFilterValue();
   if (assignee === "me") query.assignee = ME;
-  else if (assignee === "human" || assignee === "agent") query.assignee_kind = assignee;
+  else if (assignee === HUMAN_KIND || assignee === "agent") query.assignee_kind = assignee;
   else if (assignee !== "all") query.assignee = assignee;
 
   return query;

@@ -35,6 +35,7 @@
 
 import { kindLabel } from "./actor-kind.js";
 import { actorMatches } from "./assignee-filter.js";
+import { ACTIVITY_EVENT, STATUS } from "./board-enums.js";
 import { TIME_RUNGS_THREE, timeLadder } from "./time.js";
 
 const MINUTE = 60_000;
@@ -109,25 +110,25 @@ export const ADMITTED_EVENTS = Object.freeze({
  * exhaustive.
  */
 export const FEED_EXCLUDED_EVENTS = Object.freeze([
-  "project_created",
-  "project_updated",
-  "task_heartbeat",
-  "task_resumed",
-  "acceptance_changed",
-  "acceptance_pruned",
-  "acceptance_override",
-  "label_gc",
-  "session_registered",
-  "session_closed",
-  "progress",
-  "attachment_updated",
-  "import_completed",
+  ACTIVITY_EVENT.PROJECT_CREATED,
+  ACTIVITY_EVENT.PROJECT_UPDATED,
+  ACTIVITY_EVENT.TASK_HEARTBEAT,
+  ACTIVITY_EVENT.TASK_RESUMED,
+  ACTIVITY_EVENT.ACCEPTANCE_CHANGED,
+  ACTIVITY_EVENT.ACCEPTANCE_PRUNED,
+  ACTIVITY_EVENT.ACCEPTANCE_OVERRIDE,
+  ACTIVITY_EVENT.LABEL_GC,
+  ACTIVITY_EVENT.SESSION_REGISTERED,
+  ACTIVITY_EVENT.SESSION_CLOSED,
+  ACTIVITY_EVENT.PROGRESS,
+  ACTIVITY_EVENT.ATTACHMENT_UPDATED,
+  ACTIVITY_EVENT.IMPORT_COMPLETED,
   // 0007 — an intake request has no task, and the feed is a task's account. The
   // composer reports its own outcome through a toast; the request read is the
   // human's record.
-  "intake_requested",
-  "intake_consumed",
-  "intake_failed",
+  ACTIVITY_EVENT.INTAKE_REQUESTED,
+  ACTIVITY_EVENT.INTAKE_CONSUMED,
+  ACTIVITY_EVENT.INTAKE_FAILED,
 ]);
 
 /**
@@ -230,7 +231,7 @@ export function kindOfTaskUpdated(changes) {
  */
 export function kindOf(activity) {
   const event = activity?.event ?? "";
-  if (event === "task_updated") return kindOfTaskUpdated(activity?.changes);
+  if (event === ACTIVITY_EVENT.TASK_UPDATED) return kindOfTaskUpdated(activity?.changes);
   return ADMITTED_EVENTS[event] ?? null;
 }
 
@@ -320,7 +321,7 @@ export function landingFor(item) {
  * `test/web/activity.feed.test.mjs`.
  */
 export function resolveDetailTab(intentTab, status) {
-  return intentTab || (status === "awaiting" ? "activity" : "details");
+  return intentTab || (status === STATUS.AWAITING ? "activity" : "details");
 }
 
 /** task id → `{identifier, title}`, the lookup every row is resolved through. */

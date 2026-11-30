@@ -83,7 +83,7 @@ TS-12) derived from it. A call site references the named member, never the word.
 | queue / ledger statuses, queue kinds, control modes, pool / supervisor verdicts | `src/foundation/loop-state.mjs` | the loop's own row vocabularies (not board card values) | — |
 | error codes | `src/foundation/errors.mjs` (`ERROR_CODES`) | the wire code; its message is prose | `ERROR_CODE` bucket |
 | configuration keys, CLI and skill names | `src/foundation/constants.mjs` | the config inventory and executable names | — |
-| the browser copy | `web/src/lib/board-enums.js` (TS-12's named mirror) | statuses, awaiting categories, acceptance modes, priorities | held in lockstep by `test/web/enums.drift.test.mjs` |
+| the browser copy | `web/src/lib/board-enums.js` (TS-12's named mirror) | every closed vocabulary the browser reads: statuses, priorities, acceptance modes, card/comment kinds, blocked reasons, session statuses, relation types, acceptance/intake statuses, activity events, the reserved actor kind, the error codes it compares, the evolution evaluation word, the awaiting categories | held in lockstep by `test/web/enums.drift.test.mjs` |
 
 The gate's owner model follows the table: a value's source module is exempt for that value,
 and a value that only a foundation vocabulary declares (a queue/ledger internal, the role-lane
@@ -161,12 +161,18 @@ the same reason: a template renders copy, and a CSS selector cannot reference a 
 
 TS-12 records one copy of the closed vocabularies on the browser side:
 **`web/src/lib/board-enums.js`**. `web/` cannot import `src/`, so this file re-declares the
-domain enumerations, and `test/web/enums.drift.test.mjs` holds the two sides in lockstep.
+domain enumerations, and `test/web/enums.drift.test.mjs` holds the two sides in lockstep. Since
+TP-0524 the copy covers **every closed vocabulary the browser reads**, not only statuses,
+priorities and acceptance modes: card and comment kinds, blocked reasons, session statuses,
+relation types, acceptance and intake statuses, activity events, the reserved actor kind
+(`HUMAN_KIND`), the error codes the browser compares and the evolution evaluation word.
 
 It is a single named entry in the checker (`NAMED_MIRRORS`), scoped to the values that the
-mirrored modules own — not a blanket file exemption. Any other copy of a domain value in
-`web/src/` is a duplicate. A second mirror, or widening this one beyond the sites it mirrors, is
-a design decision (TS-12), not an edit to the checker.
+mirrored modules own — not a blanket file exemption. `mirrors` names those modules: the domain
+enumerations, the foundation vocabularies whose wire literals the enumerations derive from, the
+error table and the evolution definition. Any other copy of a domain value in `web/src/` is a
+duplicate. A second mirror, or widening this one beyond the sites it mirrors, is a design
+decision (TS-12), not an edit to the checker.
 
 ## When constantising is over-abstraction
 

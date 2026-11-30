@@ -35,6 +35,7 @@ import {
   projectLoading,
   resetFilters,
 } from "../../stores/board.js";
+import { STATUS } from "../../lib/board-enums.js";
 import { askConfirm } from "../../stores/confirm.js";
 import { closeMoveMenu, moveMenu, openCreateTask, view } from "../../stores/ui.js";
 import Column from "./Column.vue";
@@ -89,7 +90,7 @@ function onDragEnd() {
  * a refusal, so the confirmation never wraps it in a swallow.
  */
 function requestMove(task, status) {
-  if (status !== "canceled") {
+  if (status !== STATUS.CANCELED) {
     moveTask(task, status).catch(() => {});
     return;
   }
@@ -97,7 +98,7 @@ function requestMove(task, status) {
     titleKey: "confirm.cancelCard.title",
     bodyKey: "confirm.cancelCard.body",
     actionKey: "confirm.cancelCard.action",
-    run: () => moveTask(task, "canceled").catch(() => {}),
+    run: () => moveTask(task, STATUS.CANCELED).catch(() => {}),
   });
 }
 

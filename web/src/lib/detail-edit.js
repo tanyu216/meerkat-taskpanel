@@ -13,11 +13,13 @@
  * guard, so the two cannot disagree.
  */
 
+import { STATUS } from "./board-enums.js";
+
 /**
  * The two stages in which the assignee may still be changed. `awaiting` is an
  * attention overlay on an in-flight card, not a stage, so it is not here.
  */
-export const ASSIGNEE_EDITABLE_STATUSES = Object.freeze(["backlog", "todo"]);
+export const ASSIGNEE_EDITABLE_STATUSES = Object.freeze([STATUS.BACKLOG, STATUS.TODO]);
 
 /**
  * May the drawer edit this card's assignee? An absent or unknown status reads

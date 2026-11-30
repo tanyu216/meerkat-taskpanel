@@ -15,6 +15,7 @@
  */
 import { computed } from "vue";
 
+import { TASK_KIND } from "../../lib/board-enums.js";
 import { subtaskProgressOf } from "../../lib/card-progress.js";
 import { epicProgressOf } from "../../lib/epic.js";
 import { cardKind, evolutionProgressOf } from "../../lib/evolution.js";
@@ -58,8 +59,8 @@ const awaiting = computed(() => isAwaiting(props.task));
  * reads the same `lib/evolution.js` projection the drawer uses.
  */
 const kind = computed(() => cardKind(props.task));
-const isEvolutionCard = computed(() => kind.value === "evolution");
-const isEpicCard = computed(() => kind.value === "epic");
+const isEvolutionCard = computed(() => kind.value === TASK_KIND.EVOLUTION);
+const isEpicCard = computed(() => kind.value === TASK_KIND.EPIC);
 /**
  * The card's **direct** children in the loaded reading. Every kind is read the
  * same way: an evolution counts its current increment from here, and any other

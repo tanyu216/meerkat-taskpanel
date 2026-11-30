@@ -17,16 +17,42 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { CARD_ACCEPTANCE_MODES } from "../../src/core/domain/acceptance-mode.mjs";
+import { EVOLUTION_EVALUATION_REVIEW } from "../../src/core/domain/evolution.mjs";
 import { AWAITING_REASONS, PRIORITIES, STATUSES, STATUS } from "../../src/core/domain/enums.mjs";
 import { TERMINAL_STATUSES as DOMAIN_TERMINAL_STATUSES } from "../../src/core/domain/status.mjs";
+import * as boardVocabulary from "../../src/foundation/board-vocabulary.mjs";
+import { HUMAN_KIND } from "../../src/foundation/constants.mjs";
+import { ERROR_CODE } from "../../src/foundation/errors.mjs";
 import {
+  ACCEPTANCE_MODE,
   ACCEPTANCE_MODES,
+  ACCEPTANCE_STATUS,
+  ACCEPTANCE_STATUSES,
+  ACTIVITY_EVENT,
+  ACTIVITY_EVENTS,
   AWAITING,
   AWAITING_CATEGORIES,
+  BLOCKED_REASON,
+  BLOCKED_REASONS,
   COLUMN_STATUSES,
+  COMMENT_KIND,
+  COMMENT_KINDS,
+  ERROR_CODE as WEB_ERROR_CODE,
+  EVOLUTION_EVALUATION_REVIEW as WEB_EVOLUTION_EVALUATION_REVIEW,
+  HUMAN_KIND as WEB_HUMAN_KIND,
+  INTAKE_STATUS,
+  INTAKE_STATUSES,
   NON_TERMINAL_STATUSES,
   PRIORITIES as WEB_PRIORITIES,
+  PRIORITY,
+  RELATION_TYPE,
+  RELATION_TYPES,
+  SESSION_STATUS,
+  SESSION_STATUSES,
+  STATUS as WEB_STATUS,
   STATUSES as WEB_STATUSES,
+  TASK_KIND,
+  TASK_KINDS,
   TERMINAL_STATUSES as WEB_TERMINAL_STATUSES,
 } from "../../web/src/lib/board-enums.js";
 
@@ -70,5 +96,63 @@ describe("web/enums.drift — the browser's copies of the board's closed sets", 
       new Set(PRIORITIES),
       "the browser's priorities drifted from src/core/domain/enums.mjs",
     );
+  });
+
+  // ---- TP-0524 — the widened mirror: every closed vocabulary the browser reads ---------------
+
+  it("names the same card statuses as the domain's STATUS object", () => {
+    assert.deepEqual({ ...WEB_STATUS }, { ...STATUS });
+  });
+
+  it("names the same priorities and acceptance modes as the foundation's objects", () => {
+    assert.deepEqual({ ...PRIORITY }, { ...boardVocabulary.PRIORITY });
+    assert.deepEqual({ ...ACCEPTANCE_MODE }, { ...boardVocabulary.ACCEPTANCE_MODE });
+  });
+
+  for (const [label, webValue, domainValue] of [
+    ["task kinds", TASK_KIND, boardVocabulary.TASK_KIND],
+    ["comment kinds", COMMENT_KIND, boardVocabulary.COMMENT_KIND],
+    ["blocked reasons", BLOCKED_REASON, boardVocabulary.BLOCKED_REASON],
+    ["session statuses", SESSION_STATUS, boardVocabulary.SESSION_STATUS],
+    ["relation types", RELATION_TYPE, boardVocabulary.RELATION_TYPE],
+    ["acceptance statuses", ACCEPTANCE_STATUS, boardVocabulary.ACCEPTANCE_STATUS],
+    ["intake statuses", INTAKE_STATUS, boardVocabulary.INTAKE_STATUS],
+    ["activity events", ACTIVITY_EVENT, boardVocabulary.ACTIVITY_EVENT],
+  ]) {
+    it(`mirrors the ${label}, name for name`, () => {
+      assert.deepEqual({ ...webValue }, { ...domainValue });
+    });
+  }
+
+  it("derives each mirrored array from its object, in the same order", () => {
+    for (const [values, object] of [
+      [TASK_KINDS, TASK_KIND],
+      [COMMENT_KINDS, COMMENT_KIND],
+      [BLOCKED_REASONS, BLOCKED_REASON],
+      [SESSION_STATUSES, SESSION_STATUS],
+      [RELATION_TYPES, RELATION_TYPE],
+      [ACCEPTANCE_STATUSES, ACCEPTANCE_STATUS],
+      [INTAKE_STATUSES, INTAKE_STATUS],
+      [ACTIVITY_EVENTS, ACTIVITY_EVENT],
+    ]) {
+      assert.deepEqual([...values], Object.values(object));
+    }
+  });
+
+  it("reserves the same actor kind word", () => {
+    assert.equal(WEB_HUMAN_KIND, HUMAN_KIND);
+  });
+
+  it("mirrors only real error codes, under the domain's own names", () => {
+    const web = Object.entries(WEB_ERROR_CODE);
+    assert.ok(web.length > 0, "the browser's error-code mirror is empty");
+    for (const [name, value] of web) {
+      assert.equal(value, name, `the mirror entry ${name} must hold its own code`);
+      assert.equal(ERROR_CODE[name], value, `ERROR_CODES has no code ${name}`);
+    }
+  });
+
+  it("names the evolution evaluation word the domain stores", () => {
+    assert.equal(WEB_EVOLUTION_EVALUATION_REVIEW, EVOLUTION_EVALUATION_REVIEW);
   });
 });

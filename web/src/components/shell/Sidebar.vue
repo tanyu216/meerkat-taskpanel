@@ -28,6 +28,7 @@ import {
   waitingCount,
   writeAssigneeFilter,
 } from "../../stores/board.js";
+import { STATUS } from "../../lib/board-enums.js";
 import { unreadCount as activityUnreadCount } from "../../stores/activity.js";
 import { navigate } from "../../stores/route.js";
 import { view } from "../../stores/ui.js";
@@ -86,7 +87,7 @@ const projects = computed(() =>
 const agents = computed(() => {
   const busy = new Set(
     board.tasks
-      .filter((task) => task.status === "in_progress" || task.status === "in_review")
+      .filter((task) => task.status === STATUS.IN_PROGRESS || task.status === STATUS.IN_REVIEW)
       .map((task) => task.assignee?.display_name)
       .filter(Boolean),
   );

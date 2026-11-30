@@ -25,11 +25,18 @@ import { api, ApiError } from "../services/api.js";
 import { actorMatches } from "../lib/assignee-filter.js";
 import { authorLabel, cardBadgeOf, isAgentKind, kindLabel, platformForActor, platformOfKind } from "../lib/actor-kind.js";
 import {
+  ACTIVITY_EVENT,
   AWAITING,
   COLUMN_STATUSES,
+  COMMENT_KIND,
+  HUMAN_KIND,
+  INTAKE_STATUS,
   NON_TERMINAL_STATUSES,
   PRIORITIES,
+  RELATION_TYPE,
+  STATUS,
   STATUSES,
+  TASK_KIND,
   TERMINAL_STATUSES,
 } from "../lib/board-enums.js";
 import { mergeById } from "../lib/board-merge.js";
@@ -94,7 +101,7 @@ export const STATUS_FILTER_KEYS = COLUMN_STATUSES;
  * Anything else the control holds is a *given name*, written on demand: see
  * `writeAssigneeFilter()` and `namedAssignee()` below.
  */
-export const ASSIGNEE_STATIC_VALUES = Object.freeze(["all", "me", "human", "agent"]);
+export const ASSIGNEE_STATIC_VALUES = Object.freeze(["all", "me", HUMAN_KIND, "agent"]);
 
 /**
  * The card's **stage** — the status that names its column and its `data-status`.
@@ -106,7 +113,7 @@ export const ASSIGNEE_STATIC_VALUES = Object.freeze(["all", "me", "human", "agen
  * @param {{status?: string}|null|undefined} task
  */
 export function stageOf(task) {
-  return task?.status === AWAITING ? "in_progress" : (task?.status ?? null);
+  return task?.status === AWAITING ? STATUS.IN_PROGRESS : (task?.status ?? null);
 }
 
 /** Is this card waiting on a human? @param {{status?: string}} [task] */
@@ -143,17 +150,17 @@ export function isAwaiting(task) {
  * the three needs a prompt beyond the shared cancel confirmation.
  */
 export const UI_TRANSITIONS = Object.freeze({
-  backlog: Object.freeze(["todo", "canceled"]),
-  todo: Object.freeze(["backlog", "canceled"]),
+  backlog: Object.freeze([STATUS.TODO, STATUS.CANCELED]),
+  todo: Object.freeze([STATUS.BACKLOG, STATUS.CANCELED]),
   // TP-0125 — `in_review`/`done` are absent on purpose: only `taskctl` delivers.
-  in_progress: Object.freeze(["canceled", "todo", "backlog"]),
+  in_progress: Object.freeze([STATUS.CANCELED, STATUS.TODO, STATUS.BACKLOG]),
   awaiting: Object.freeze([]),
-  in_review: Object.freeze(["done", "in_progress", "canceled"]),
+  in_review: Object.freeze([STATUS.DONE, STATUS.IN_PROGRESS, STATUS.CANCELED]),
   // TP-0127 — a blocked card gets the three person-facing exits: back to the
   // queue, release without blocking, abandon. `in_progress`/`in_review` stay
   // CLI/loop moves (the unblock and the review-time repair), exactly as the
   // work-cycle targets are withheld from a `todo` card.
-  blocked: Object.freeze(["todo", "backlog", "canceled"]),
+  blocked: Object.freeze([STATUS.TODO, STATUS.BACKLOG, STATUS.CANCELED]),
   done: Object.freeze([]),
   canceled: Object.freeze([]),
 });
@@ -357,7 +364,13 @@ export function writePriorityFilter(value) {
  * real row. `review` is an ordinary fifth row since TP-0261 removed ADR 0014's
  * separate review switch — the resting `all` includes review cards.
  */
-export const KIND_FILTER_VALUES = Object.freeze(["all", "epic", "evolution", "task", "review"]);
+export const KIND_FILTER_VALUES = Object.freeze([
+  "all",
+  TASK_KIND.EPIC,
+  TASK_KIND.EVOLUTION,
+  TASK_KIND.TASK,
+  TASK_KIND.REVIEW,
+]);
 
 /** The Kind control's current value, with anything unknown read as `all`. */
 export function kindFilterValue() {
@@ -1027,7 +1040,7 @@ export async function moveTask(task, to) {
   try {
     const data = await api.moveTask(task.identifier, { to, if_version: baseVersion });
     replaceTask(data.task);
-    const dangerous = to === "blocked" || to === "canceled";
+    const dangerous = to === STATUS.BLOCKED || to === STATUS.CANCELED;
     pushToast(`${t("toast.moved")} · ${task.identifier} → ${t(`status.${to}`)}`, dangerous ? "danger" : "success");
   } catch (err) {
     patchTaskLocal(task.id, { status: from }); // roll back, visibly
@@ -1117,9 +1130,9 @@ export async function createIntake(payload) {
 async function announceIntake(id) {
   try {
     const { request } = await api.intake(id);
-    if (request?.status === "consumed") {
+    if (request?.status === INTAKE_STATUS.CONSUMED) {
       pushToast(`${t("toast.intakeConsumed")} ${(request.created_refs ?? []).join(", ")}`.trim(), "success");
-    } else if (request?.status === "failed") {
+    } else if (request?.status === INTAKE_STATUS.FAILED) {
       pushToast(`${t("toast.intakeFailed")} ${request.last_error ?? ""}`.trim(), "danger");
     }
   } catch {
@@ -1129,7 +1142,7 @@ async function announceIntake(id) {
 
 export async function addComment(ref, body) {
   try {
-    const data = await api.addComment(ref, { body, kind: "discuss" });
+    const data = await api.addComment(ref, { body, kind: COMMENT_KIND.DISCUSS });
     if (board.detail && board.detail.task?.identifier === ref) {
       // Newest first — the same order the drawer's read asks for (`order=desc`)
       // and the order the activity trail already uses. The author is the wire's
@@ -1328,7 +1341,7 @@ export async function addDepends(identifier) {
   if (!task) return;
   const target = board.tasks.find((item) => item.identifier === identifier);
   const ref = target?.id ?? identifier;
-  await api.addRelation(ref, { type: "blocks", target: task.id });
+  await api.addRelation(ref, { type: RELATION_TYPE.BLOCKS, target: task.id });
   await reloadDetailRelations();
 }
 
@@ -1423,13 +1436,13 @@ async function reloadDetailAttachments() {
  * default the combobox gives an unknown handle (B22) — no platform is invented.
  */
 function personKind(field, name) {
-  if (field === "reporter") return "human";
+  if (field === "reporter") return HUMAN_KIND;
   // The roster's kind **verbatim**, which is what the server will record too: since
   // 0023 the registry read reports the kind the person's references last recorded
   // — a platform, or the generic `agent` for one that has not named a platform.
   // Copying it is the point; narrowing it to a platform here would make the
   // optimistic record disagree with the answer that replaces it.
-  return board.assignees.find((entry) => entry.display_name === name)?.kind ?? "human";
+  return board.assignees.find((entry) => entry.display_name === name)?.kind ?? HUMAN_KIND;
 }
 
 /* ------------------------------------------------------------------ detail */
@@ -1679,7 +1692,7 @@ function handleActivity(activity, revision) {
   // 0007 — the request this page submitted just reached a terminal state. The
   // event names it; the request itself is re-read (signals, not payloads).
   if (
-    (event === "intake_consumed" || event === "intake_failed") &&
+    (event === ACTIVITY_EVENT.INTAKE_CONSUMED || event === ACTIVITY_EVENT.INTAKE_FAILED) &&
     typeof activity?.changes?.intake_id === "string" &&
     activity.changes.intake_id === awaitedIntakeId
   ) {
@@ -1707,7 +1720,7 @@ function handleActivity(activity, revision) {
     // A relation names both ends; refreshing only the target would leave the
     // source card's drawer stale.
     const endpoints = new Set([target]);
-    if (event === "relation_added" || event === "relation_removed") {
+    if (event === ACTIVITY_EVENT.RELATION_ADDED || event === ACTIVITY_EVENT.RELATION_REMOVED) {
       for (const key of ["source", "target"]) {
         const id = activity?.changes?.[key];
         if (typeof id === "string" && id !== "") endpoints.add(id);

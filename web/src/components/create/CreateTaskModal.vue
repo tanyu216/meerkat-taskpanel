@@ -22,6 +22,7 @@
  */
 import { computed, reactive, ref, watch } from "vue";
 
+import { PRIORITY } from "../../lib/board-enums.js";
 import { board, createIntake } from "../../stores/board.js";
 import { createTaskOpen, pushToast } from "../../stores/ui.js";
 import { errorTextKey } from "../../i18n/messages.mjs";
@@ -43,7 +44,7 @@ const canSubmit = computed(
 
 const examples = computed(() => [
   { key: "simple", text: t("createTask.example.simple") },
-  { key: "medium", text: t("createTask.example.medium") },
+  { key: PRIORITY.MEDIUM, text: t("createTask.example.medium") },
   { key: "complex", text: t("createTask.example.complex") },
 ]);
 

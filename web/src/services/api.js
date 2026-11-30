@@ -19,6 +19,8 @@
  * is no API-base switch to get wrong.
  */
 
+import { ERROR_CODE } from "../lib/board-enums.js";
+
 const BASE = "/api/v1";
 
 /**
@@ -43,7 +45,7 @@ export class ApiError extends Error {
 
   /** A 409 version conflict (the only one the board treats specially). */
   get isVersionConflict() {
-    return this.code === "VERSION_CONFLICT";
+    return this.code === ERROR_CODE.VERSION_CONFLICT;
   }
 }
 

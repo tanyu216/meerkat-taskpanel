@@ -15,6 +15,8 @@
  * as progress. Only `done` counts in the numerator.
  */
 
+import { STATUS } from "./board-enums.js";
+
 /**
  * @param {object[]|null|undefined} children the card's direct children
  * @returns {{done: number, total: number}}
@@ -22,7 +24,7 @@
 export function subtaskProgressOf(children) {
   const rows = Array.isArray(children) ? children : [];
   return {
-    done: rows.filter((row) => row?.status === "done").length,
+    done: rows.filter((row) => row?.status === STATUS.DONE).length,
     total: rows.length,
   };
 }

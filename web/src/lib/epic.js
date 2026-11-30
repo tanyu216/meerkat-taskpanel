@@ -21,6 +21,8 @@
  * Pure: no Vue, no DOM, no clock.
  */
 
+import { STATUS } from "./board-enums.js";
+
 /**
  * The epic's subtask progress: how many direct children it has and how many are
  * finished.
@@ -46,7 +48,7 @@ export function epicProgressOf(task, tasks) {
     if (other.id === id) continue;
     if (other.parent_id !== id) continue;
     total += 1;
-    if (other.status === "done" || other.status === "canceled") done += 1;
+    if (other.status === STATUS.DONE || other.status === STATUS.CANCELED) done += 1;
   }
   return { total, done };
 }

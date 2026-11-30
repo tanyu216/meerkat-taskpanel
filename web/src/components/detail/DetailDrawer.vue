@@ -44,6 +44,7 @@ import {
   uploadAttachment,
 } from "../../stores/board.js";
 import { acceptanceRowsFor, deliverySummaryOf } from "../../lib/acceptance.js";
+import { ACCEPTANCE_MODE, COMMENT_KIND, ERROR_CODE, PRIORITY, SESSION_STATUS, STATUS, TASK_KIND } from "../../lib/board-enums.js";
 import { askConfirm } from "../../stores/confirm.js";
 import { reviewRoundsFor, reviewTargetOf } from "../../lib/review.js";
 import { isAcceptanceWaiting } from "../../lib/waiting-queue.js";
@@ -152,7 +153,7 @@ const loadingDetail = computed(() => open.value && task.value === null);
 
 const identifier = computed(() => task.value?.identifier ?? "");
 const title = computed(() => task.value?.title ?? "");
-const status = computed(() => task.value?.status ?? "backlog");
+const status = computed(() => task.value?.status ?? STATUS.BACKLOG);
 const priority = computed(() => priorityOf(task.value));
 const assigneeName = computed(() => task.value?.assignee?.display_name ?? "");
 const reporterName = computed(() => task.value?.reporter?.display_name ?? "");
@@ -237,7 +238,7 @@ const previewRow = computed(() => attachments.value.find((row) => row.id === ope
  * menu row) and the five priorities ascending.
  */
 const STATUS_MENU = COLUMN_STATUSES;
-const PRIORITY_MENU = ["none", "low", "medium", "high", "urgent"];
+const PRIORITY_MENU = ["none", PRIORITY.LOW, PRIORITY.MEDIUM, PRIORITY.HIGH, PRIORITY.URGENT];
 
 /**
  * `done`/`canceled` are terminal (E-2): the drawer opens read-only, every
@@ -246,7 +247,7 @@ const PRIORITY_MENU = ["none", "low", "medium", "high", "urgent"];
  * and is deliberately not part of the generic move menu (which cannot ask for
  * one).
  */
-const readonly = computed(() => status.value === "done" || status.value === "canceled");
+const readonly = computed(() => status.value === STATUS.DONE || status.value === STATUS.CANCELED);
 
 /**
  * TP-0075 round 2 — the assignee settles when work starts. The window itself
@@ -311,7 +312,7 @@ const activityRows = computed(() =>
 const commentRows = computed(() =>
   newestFirst(comments.value).map((row) => {
     const name = row.author?.display_name ?? row.author_id ?? "—";
-    const decision = row.kind === "decision";
+    const decision = row.kind === COMMENT_KIND.DECISION;
     return {
       id: row.id,
       name,
@@ -459,8 +460,8 @@ watch(hasSessions, (present) => {
 const sessionTrail = computed(() => {
   const rows = [...sessions.value];
   rows.sort((a, b) => {
-    const ar = a.status === "running" ? 0 : 1;
-    const br = b.status === "running" ? 0 : 1;
+    const ar = a.status === SESSION_STATUS.RUNNING ? 0 : 1;
+    const br = b.status === SESSION_STATUS.RUNNING ? 0 : 1;
     if (ar !== br) return ar - br;
     return String(b.ts ?? "").localeCompare(String(a.ts ?? ""));
   });
@@ -477,7 +478,7 @@ const sessionTrail = computed(() => {
       seg: row.seg ?? null,
       phase: row.phase ?? null,
       goal: row.goal ?? "",
-      running: row.status === "running",
+      running: row.status === SESSION_STATUS.RUNNING,
       stamp: relativeTime(row.ts),
       resume,
       // A row for a known runtime with no recorded id still says why there is
@@ -547,7 +548,7 @@ const acceptanceRows = computed(() =>
  * contract can count its hooks while the drawer is closed, like every other
  * block of this window; only the data-bearing rows are conditional.
  */
-const isEvolution = computed(() => kindValue.value === "evolution");
+const isEvolution = computed(() => kindValue.value === TASK_KIND.EVOLUTION);
 /**
  * A container is never claimable, so the Assignee row is not a property the
  * drawer can state: both its label and its value leave together (B09). `epic`
@@ -672,8 +673,8 @@ const acceptanceWaiting = computed(() => (task.value ? isAcceptanceWaiting(task.
 /** A `human` card in review whose round is not finished yet — the drawer says why. */
 const acceptanceNotReady = computed(
   () =>
-    task.value?.acceptance_mode === "human" &&
-    task.value?.status === "in_review" &&
+    task.value?.acceptance_mode === ACCEPTANCE_MODE.HUMAN &&
+    task.value?.status === STATUS.IN_REVIEW &&
     task.value?.acceptance_ready !== true,
 );
 /** The send-back note is required: the worker has to know what to fix. */
@@ -710,7 +711,7 @@ const rosterLookup = (id) => board.tasks.find((item) => item.id === id);
 
 /** The head badge's word: the stored kind, an absent/unknown one reading as `task`. */
 const kindValue = computed(() => detailKind(task.value?.kind));
-const isEpic = computed(() => kindValue.value === "epic");
+const isEpic = computed(() => kindValue.value === TASK_KIND.EPIC);
 const relationEdges = computed(() => detail.value?.relations?.relations ?? []);
 const parentRow = computed(() => parentRowOf(relationEdges.value, task.value?.id, rosterLookup));
 /**
@@ -1053,12 +1054,12 @@ async function chooseStatus(to) {
   // TP-0125 — cancelling is destructive and carries the claim-cycle exit, so it
   // asks once. The write is still `runCommit`, which owns the error panel and
   // the toast; the dialog rethrows, it never swallows.
-  if (to === "canceled") {
+  if (to === STATUS.CANCELED) {
     askConfirm({
       titleKey: "confirm.cancelCard.title",
       bodyKey: "confirm.cancelCard.body",
       actionKey: "confirm.cancelCard.action",
-      run: () => runCommit(() => saveDetailField("status", "canceled")),
+      run: () => runCommit(() => saveDetailField("status", STATUS.CANCELED)),
     });
     return;
   }
@@ -1082,7 +1083,7 @@ async function choosePriority(to) {
  */
 async function acceptCard() {
   if (!acceptanceWaiting.value) return;
-  await runCommit(() => saveDetailField("status", "done"));
+  await runCommit(() => saveDetailField("status", STATUS.DONE));
 }
 
 function openSendBack() {
@@ -1127,7 +1128,7 @@ async function confirmSendBack() {
         return;
       }
     }
-    const landed = await runCommit(() => saveDetailField("status", "in_progress"));
+    const landed = await runCommit(() => saveDetailField("status", STATUS.IN_PROGRESS));
     if (landed) cancelSendBack();
   } finally {
     sendBackBusy.value = false;
@@ -1240,7 +1241,7 @@ async function onFiles(event) {
 /** One attachment's stored bytes. Shared by the download and the preview. */
 async function fetchAttachmentBlob(row) {
   const response = await fetch(api.attachmentContentUrl(row.id));
-  if (!response.ok) throw new ApiError({ code: "NOT_FOUND", http: response.status });
+  if (!response.ok) throw new ApiError({ code: ERROR_CODE.NOT_FOUND, http: response.status });
   return response.blob();
 }
 

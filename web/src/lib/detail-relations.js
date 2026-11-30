@@ -17,6 +17,8 @@
  * answered and never re-walks a graph the client cannot see.
  */
 
+import { RELATION_TYPE, TASK_KIND } from "./board-enums.js";
+
 /**
  * The card's kind as the badge's vocabulary: the stored `kind` itself — `task`,
  * `epic`, `review` (ADR 0014 made a review card its own kind, not a `task`
@@ -27,7 +29,7 @@
  * @returns {"epic"|"task"|"review"|"evolution"}
  */
 export function detailKind(kind) {
-  return kind === "epic" || kind === "review" || kind === "evolution" ? kind : "task";
+  return kind === TASK_KIND.EPIC || kind === TASK_KIND.REVIEW || kind === TASK_KIND.EVOLUTION ? kind : TASK_KIND.TASK;
 }
 
 /** One card as the relation rows render it, with the raw id as the identifier fallback. */
@@ -82,7 +84,7 @@ export function descendantRows(rows, lookup) {
  */
 export function parentRowOf(relations, taskId, lookup) {
   const edge = (Array.isArray(relations) ? relations : []).find(
-    (row) => row?.type === "parent" && row.target === taskId && row.source,
+    (row) => row?.type === RELATION_TYPE.PARENT && row.target === taskId && row.source,
   );
   return edge ? cardRow(edge.source, lookup) : null;
 }
@@ -98,7 +100,7 @@ export function parentRowOf(relations, taskId, lookup) {
  */
 export function relatedRowsOf(relations, taskId, lookup) {
   return (Array.isArray(relations) ? relations : [])
-    .filter((row) => row?.type === "related")
+    .filter((row) => row?.type === RELATION_TYPE.RELATED)
     .map((row) => ({
       key: row.id,
       ...cardRow(row.source === taskId ? row.target : row.source, lookup),
@@ -123,7 +125,7 @@ export function relatedRowsOf(relations, taskId, lookup) {
  */
 export function blocksRowsOf(rows, taskId, lookup) {
   return (Array.isArray(rows) ? rows : [])
-    .filter((row) => row?.type === "blocks" && row.source === taskId && row.target)
+    .filter((row) => row?.type === RELATION_TYPE.BLOCKS && row.source === taskId && row.target)
     .map((row) => {
       const card = typeof lookup === "function" ? lookup(row.target) : null;
       return {

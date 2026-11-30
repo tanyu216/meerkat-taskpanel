@@ -26,6 +26,7 @@
  */
 
 import { relativeTime } from "./activity.js";
+import { SESSION_STATUS } from "./board-enums.js";
 
 /** The strip shows at most five skill chips; the rest are `+N` (plan §8.1). */
 export const SKILL_CHIP_LIMIT = 5;
@@ -296,7 +297,7 @@ export function telemetryDurationView(telemetry, row = {}) {
   const lastActive = row.ts ? relativeTime(row.ts, row.now) : null;
   if (active === null && lastTurn === null && since === null) return null;
   const segments = [{ key: "durationActive", value: active }];
-  if (row.status === "running") {
+  if (row.status === SESSION_STATUS.RUNNING) {
     segments.push({ key: "durationSince", value: since });
   } else {
     segments.push({ key: "durationLastTurn", value: lastTurn });
