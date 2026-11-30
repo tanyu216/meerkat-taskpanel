@@ -74,6 +74,7 @@ import { dirname, join, resolve } from "node:path";
 import { MEERKAT_PROCESS_DIR, taskDirName } from "../foundation/card-brief.mjs";
 import { probeGitRef, probeLocalBranch, readCurrentBranch } from "../foundation/git-ref.mjs";
 import { QUEUE_FILES } from "../foundation/loop-state.mjs";
+import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
 import { isLoopBranch, isMerged, isUnder, parseWorktreeList } from "../foundation/worktree.mjs";
 import { readJsonFile, writeJsonFile } from "./queue.mjs";
 
@@ -2047,11 +2048,24 @@ export function sweepLaneArtifacts({
   const nowMs = Number(now());
 
   const recordForPath = (path) => records.find((record) => samePath(record.path, path)) ?? null;
+  /**
+   * The four ways the close-out sees a lane's card. `absent` is a board that
+   * answered and did not return the card; the lane is an orphan with a grace.
+   * `unknown` is a read that failed or was cut short — kept, never removed.
+   */
+  const CARD_STATE = Object.freeze({
+    TERMINAL: "terminal",
+    LIVE: "live",
+    ABSENT: "absent",
+    UNKNOWN: "unknown",
+  });
   const cardState = (task, identifier) => {
     if (task !== null && task !== undefined) {
-      return task.status === "done" || task.status === "canceled" ? "terminal" : "live";
+      return TERMINAL_STATUSES.includes(task.status) ? CARD_STATE.TERMINAL : CARD_STATE.LIVE;
     }
-    return identifier !== null && identifier !== undefined && absentRefs.has(identifier) ? "absent" : "unknown";
+    return identifier !== null && identifier !== undefined && absentRefs.has(identifier)
+      ? CARD_STATE.ABSENT
+      : CARD_STATE.UNKNOWN;
   };
   /**
    * The lane's age: its record's creation when one exists, else the directory's
@@ -2075,15 +2089,18 @@ export function sweepLaneArtifacts({
    * applies. `ageMs` is `null` when nothing can say how old the lane is.
    */
   const residueVerdict = (state, ageMs) => {
-    if (state === "terminal") return { ok: true };
-    if (state === "absent") {
+    if (state === CARD_STATE.TERMINAL) return { ok: true };
+    if (state === CARD_STATE.ABSENT) {
       if (ageMs === null) return { ok: false, reason: "cannot read its age" };
       if (ageMs < orphanGraceMs) {
         return { ok: false, reason: `orphan younger than ${Math.round(orphanGraceMs / 60_000)}m` };
       }
       return { ok: true };
     }
-    return { ok: false, reason: state === "live" ? "a live card's lane" : "the card is unknown" };
+    return {
+      ok: false,
+      reason: state === CARD_STATE.LIVE ? "a live card's lane" : "the card is unknown",
+    };
   };
   /**
    * A directory that is only the loop's process directory, named like a card
@@ -2166,11 +2183,11 @@ export function sweepLaneArtifacts({
         // The record phase owns a usable registered lane; a live or unknown
         // card's unrecorded lane is working state, not residue.
         if (record !== null) continue;
-        if (state === "live" || state === "unknown") {
-          keep({ path: tree.path, branch: tree.branch, identifier, reason: state === "live" ? "a live card's lane" : "the card is unknown" });
+        if (state === CARD_STATE.LIVE || state === CARD_STATE.UNKNOWN) {
+          keep({ path: tree.path, branch: tree.branch, identifier, reason: state === CARD_STATE.LIVE ? "a live card's lane" : "the card is unknown" });
           continue;
         }
-        if (state === "absent") {
+        if (state === CARD_STATE.ABSENT) {
           const ageMs = laneAge(record, tree.path);
           if (ageMs === null || ageMs < orphanGraceMs) {
             keep({ path: tree.path, branch: tree.branch, identifier, reason: `orphan younger than ${Math.round(orphanGraceMs / 60_000)}m` });
@@ -2309,7 +2326,8 @@ export function sweepLaneArtifacts({
         keep({ path, branch: hasBranch ? branch : null, identifier, reason: "a worktree outside the lane namespace" });
         continue;
       }
-      const provableCard = identifier !== null && (state === "terminal" || state === "absent");
+      const provableCard =
+        identifier !== null && (state === CARD_STATE.TERMINAL || state === CARD_STATE.ABSENT);
       const shell = !hasBranch && record === null && !provableCard && isLaneShell(name, path);
       if (shell) {
         // A shell carries no work at all — only the loop's process directory —
@@ -2381,7 +2399,7 @@ export function sweepLaneArtifacts({
       const identifier = identifierForName(branch.slice("lane/".length), identifiers);
       const task = identifier ? (byIdentifier.get(identifier) ?? null) : null;
       const state = cardState(task, identifier);
-      if (state !== "terminal" && state !== "absent") continue;
+      if (state !== CARD_STATE.TERMINAL && state !== CARD_STATE.ABSENT) continue;
       const target = targetFor(dir, projectEntry);
       if (target.ok !== true) continue;
       const onTarget = branchOnIntegration({ projectDir: dir, branch, into: target.ref, run });
