@@ -29,6 +29,7 @@ import {
   ROLLUP_NO_EVIDENCE_NOTE,
 } from "../../foundation/constants.mjs";
 import { ACCEPTANCE_STATUSES } from "./enums.mjs";
+import { STATUS } from "./enums.mjs";
 
 /** Statuses that make a delivery incomplete. */
 export const BLOCKING_ACCEPTANCE_STATUSES = Object.freeze(["partial", "not_met"]);
@@ -491,7 +492,7 @@ export function rollupGapOf(input = {}) {
   for (const child of children) {
     const item = byRef.get(child.identifier);
     if (item === undefined) continue;
-    if (child.status === "done") {
+    if (child.status === STATUS.DONE) {
       done += 1;
       if (item.status !== "met") {
         statusMismatches.push({
@@ -504,7 +505,7 @@ export function rollupGapOf(input = {}) {
         const reason = citationGapOf(item.note, anchors.length, { allowNoEvidence: true });
         if (reason !== null) uncitedChildren.push({ ref: child.identifier, reason });
       }
-    } else if (child.status === "canceled") {
+    } else if (child.status === STATUS.CANCELED) {
       const noted = typeof item.note === "string" && item.note.trim() !== "";
       if (item.status !== "not_applicable" || !noted) {
         statusMismatches.push({

@@ -74,7 +74,19 @@ import { isEntryPoint } from "../../src/foundation/entry-guard.mjs";
 import * as enums from "../../src/core/domain/enums.mjs";
 import { CARD_ACCEPTANCE_MODES } from "../../src/core/domain/acceptance-mode.mjs";
 import { ERROR_CODES } from "../../src/foundation/errors.mjs";
-import { ALL_CONFIG_KEYS, CLI_NAME, SKILL_NAME } from "../../src/foundation/constants.mjs";
+import {
+  ALL_CONFIG_KEYS,
+  CLI_NAME,
+  SKILL_NAME,
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+} from "../../src/foundation/constants.mjs";
 
 /** Repository root, resolved from this file (`scripts/verify/`). */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -122,9 +134,11 @@ let candidates = null;
  *
  * Derived from the modules themselves: the domain enumerations' string-valued arrays and
  * objects, the acceptance vocabulary, the error-code *keys* (the wire code, not its prose
- * message) and the configuration inventory plus the CLI names. A bare string export is
- * skipped on purpose — `enums.mjs` re-exports `HUMAN_KIND` from `constants.mjs`, and the
- * re-export is not a second declaration.
+ * message) and the configuration inventory plus the CLI names. The card statuses have two
+ * owners by design: the `STATUS_*` wire literals in `constants.mjs` (TS-11) and the
+ * `STATUSES`/`STATUS` enumeration composed from them in `enums.mjs` (TS-12). A bare string
+ * export is skipped on purpose — `enums.mjs` re-exports `HUMAN_KIND` from `constants.mjs`,
+ * and the re-export is not a second declaration.
  *
  * @returns {Map<string, Set<string>>}
  */
@@ -149,6 +163,20 @@ export function candidateValues() {
   for (const value of CARD_ACCEPTANCE_MODES) add(value, ACCEPTANCE_SOURCE);
   for (const code of Object.keys(ERROR_CODES)) add(code, ERRORS_SOURCE);
   for (const value of [CLI_NAME, SKILL_NAME, ...ALL_CONFIG_KEYS]) add(value, CONSTANTS_SOURCE);
+  // TP-0491 — the card statuses' wire values are declared in constants.mjs
+  // (TS-11) and composed into `enums.mjs` (TS-12), so both modules own them.
+  for (const value of [
+    STATUS_BACKLOG,
+    STATUS_TODO,
+    STATUS_IN_PROGRESS,
+    STATUS_IN_REVIEW,
+    STATUS_BLOCKED,
+    STATUS_DONE,
+    STATUS_CANCELED,
+    STATUS_AWAITING,
+  ]) {
+    add(value, CONSTANTS_SOURCE);
+  }
 
   candidates = found;
   return found;

@@ -16,6 +16,8 @@
  * Pure: no Node builtins, no I/O.
  */
 
+import { TERMINAL_STATUSES } from "./constants.mjs";
+
 /** The hidden directory under the project's working directory. */
 export const MEERKAT_PROCESS_DIR = ".meerkat";
 
@@ -25,12 +27,13 @@ export const CARD_BRIEF_FILE = "card.md";
 /**
  * Statuses at which a card brief stops changing.
  *
- * A **mirror** of `src/core/domain/status.mjs#TERMINAL_STATUSES`, because
- * `foundation` may not import `src/core` and the brief watch (CLI + hub) lives
- * below the core. `test/foundation/card-brief.test.mjs` asserts the two sets
- * stay equal, so a new terminal status cannot silently leave a watch alive.
+ * The same `TERMINAL_STATUSES` set `foundation/constants.mjs` declares, so the
+ * brief watch (CLI + hub) cannot spell a second copy of `done`/`canceled`.
+ * `src/core/domain/status.mjs#TERMINAL_STATUSES` derives its set from the same
+ * named values, and `test/foundation/card-brief.test.mjs` asserts the two stay
+ * equal, so a new terminal status cannot silently leave a watch alive.
  */
-export const TERMINAL_CARD_STATUSES = Object.freeze(["done", "canceled"]);
+export const TERMINAL_CARD_STATUSES = TERMINAL_STATUSES;
 
 /**
  * An identifier as one safe path segment.

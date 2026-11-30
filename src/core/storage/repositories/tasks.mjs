@@ -22,6 +22,7 @@ import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { HEARTBEAT_FRESH_MS, TASK_LIST_DEFAULT_LIMIT } from "../../../foundation/constants.mjs";
 import { holderLabel, isUnownedContainer } from "../../domain/claim.mjs";
 import { TERMINAL_STATUSES, holdsClaim } from "../../domain/status.mjs";
+import { STATUS } from "../../domain/enums.mjs";
 import { TASK_COLUMNS, taskFromRow, taskToRow } from "../../domain/task.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
 import { transaction } from "../unit-of-work.mjs";
@@ -736,12 +737,12 @@ export function createTasksRepository(db) {
           // M1 — the reason column follows the status: set on entry, cleared on
           // every exit (including a move that never touches `awaiting`).
           sets.push("awaiting_reason = ?");
-          values.push(to === "awaiting" ? (awaitingReason ?? null) : null);
+          values.push(to === STATUS.AWAITING ? (awaitingReason ?? null) : null);
           // 0016 — the block's class, written the same way and for the same
           // reason: an unset reason is NULL (never ""), and every exit clears it.
           sets.push("blocked_reason = ?");
-          values.push(to === "blocked" ? (blockedReason ?? null) : null);
-          if (to === "blocked") {
+          values.push(to === STATUS.BLOCKED ? (blockedReason ?? null) : null);
+          if (to === STATUS.BLOCKED) {
             sets.push("blocked_at = ?");
             values.push(now);
           }
@@ -888,7 +889,7 @@ export function createTasksRepository(db) {
             throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${id}`, details: { taskId: id } });
           }
           const details = { taskId: id, status: current.status, claimedBy: current.claimedBy, actor };
-          if (current.status !== "in_progress") {
+          if (current.status !== STATUS.IN_PROGRESS) {
             throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
               message: `task ${current.identifier} is ${current.status}, not in_progress — nothing to pulse`,
               details,

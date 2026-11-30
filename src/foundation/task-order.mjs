@@ -31,6 +31,12 @@
  */
 
 import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
   TASK_ORDER_CAPS,
   TASK_ORDER_SEVERITY_ENABLED,
   TASK_ORDER_SLA_HOURS,
@@ -178,10 +184,10 @@ function statusRankOf(status) {
 export function tierOf(card) {
   const status = card.status;
   const blockersOpen = Number(card.blockersOpen ?? 0);
-  if (status === "in_progress") return TIER.MOVABLE;
-  if (status === "todo") return blockersOpen > 0 ? TIER.STALLED : TIER.MOVABLE;
-  if (status === "blocked") return TIER.STALLED;
-  if (status === "in_review" || status === "awaiting") return TIER.WITH_OTHERS;
+  if (status === STATUS_IN_PROGRESS) return TIER.MOVABLE;
+  if (status === STATUS_TODO) return blockersOpen > 0 ? TIER.STALLED : TIER.MOVABLE;
+  if (status === STATUS_BLOCKED) return TIER.STALLED;
+  if (status === STATUS_IN_REVIEW || status === STATUS_AWAITING) return TIER.WITH_OTHERS;
   return TIER.UNLAYERED;
 }
 
@@ -209,7 +215,7 @@ export function tierOf(card) {
 function slaOf(card, slaHours, now) {
   const threshold = slaHours?.[card.status];
   if (!Number.isFinite(threshold) || threshold <= 0) return { hours: 0, threshold: null, value: 0 };
-  const startedAt = card.status === "blocked" ? card.blockedAt : card.statusChangedAt || card.createdAt;
+  const startedAt = card.status === STATUS_BLOCKED ? card.blockedAt : card.statusChangedAt || card.createdAt;
   const hours = hoursBetween(startedAt, now);
   return { hours, threshold, value: ratio(hours, threshold) };
 }

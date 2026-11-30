@@ -368,68 +368,18 @@
     },
     {
       "value": "awaiting",
-      "file": "src/cli/commands/issue.mjs",
-      "count": 2
-    },
-    {
-      "value": "awaiting",
-      "file": "src/core/storage/repositories/tasks.mjs",
-      "count": 1
-    },
-    {
-      "value": "awaiting",
-      "file": "src/foundation/question-settle.mjs",
-      "count": 1
-    },
-    {
-      "value": "awaiting",
-      "file": "src/foundation/sla-patrol.mjs",
-      "count": 6
-    },
-    {
-      "value": "awaiting",
-      "file": "src/foundation/stall-watch.mjs",
-      "count": 2
-    },
-    {
-      "value": "awaiting",
-      "file": "src/foundation/task-order.mjs",
-      "count": 1
-    },
-    {
-      "value": "awaiting",
       "file": "src/orchestrator/console.mjs",
-      "count": 4
+      "count": 2
     },
     {
       "value": "awaiting",
       "file": "src/orchestrator/doctor.mjs",
-      "count": 2
-    },
-    {
-      "value": "awaiting",
-      "file": "src/orchestrator/interrupts.mjs",
       "count": 1
     },
     {
       "value": "awaiting",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
-    },
-    {
-      "value": "backlog",
-      "file": "src/foundation/evolution-facts.mjs",
-      "count": 1
-    },
-    {
-      "value": "backlog",
-      "file": "src/foundation/stall-watch.mjs",
-      "count": 1
-    },
-    {
-      "value": "backlog",
-      "file": "src/orchestrator/console.mjs",
-      "count": 2
     },
     {
       "value": "backlog",
@@ -448,62 +398,17 @@
     },
     {
       "value": "blocked",
-      "file": "src/core/domain/task.mjs",
-      "count": 1
-    },
-    {
-      "value": "blocked",
-      "file": "src/core/domain/workflow.mjs",
-      "count": 1
-    },
-    {
-      "value": "blocked",
-      "file": "src/core/storage/repositories/tasks.mjs",
-      "count": 2
-    },
-    {
-      "value": "blocked",
-      "file": "src/foundation/evolution-facts.mjs",
-      "count": 1
-    },
-    {
-      "value": "blocked",
       "file": "src/foundation/sla-patrol.mjs",
-      "count": 4
-    },
-    {
-      "value": "blocked",
-      "file": "src/foundation/stall-watch.mjs",
-      "count": 2
-    },
-    {
-      "value": "blocked",
-      "file": "src/foundation/task-order.mjs",
-      "count": 2
+      "count": 1
     },
     {
       "value": "blocked",
       "file": "src/orchestrator/console.mjs",
-      "count": 4
+      "count": 1
     },
     {
       "value": "blocked",
       "file": "src/orchestrator/doctor.mjs",
-      "count": 3
-    },
-    {
-      "value": "blocked",
-      "file": "src/orchestrator/holds.mjs",
-      "count": 1
-    },
-    {
-      "value": "blocked",
-      "file": "src/orchestrator/interrupts.mjs",
-      "count": 1
-    },
-    {
-      "value": "blocked",
-      "file": "src/orchestrator/runners.mjs",
       "count": 1
     },
     {
@@ -549,51 +454,6 @@
     {
       "value": "blocks",
       "file": "web/src/stores/board.js",
-      "count": 1
-    },
-    {
-      "value": "canceled",
-      "file": "src/cli/commands/report.mjs",
-      "count": 1
-    },
-    {
-      "value": "canceled",
-      "file": "src/core/domain/acceptance.mjs",
-      "count": 1
-    },
-    {
-      "value": "canceled",
-      "file": "src/core/domain/workflow.mjs",
-      "count": 3
-    },
-    {
-      "value": "canceled",
-      "file": "src/foundation/card-brief.mjs",
-      "count": 1
-    },
-    {
-      "value": "canceled",
-      "file": "src/foundation/evolution-facts.mjs",
-      "count": 3
-    },
-    {
-      "value": "canceled",
-      "file": "src/foundation/sla-patrol.mjs",
-      "count": 2
-    },
-    {
-      "value": "canceled",
-      "file": "src/orchestrator/board.mjs",
-      "count": 1
-    },
-    {
-      "value": "canceled",
-      "file": "src/orchestrator/runners.mjs",
-      "count": 6
-    },
-    {
-      "value": "canceled",
-      "file": "src/orchestrator/workspace.mjs",
       "count": 1
     },
     {
@@ -908,16 +768,6 @@
     },
     {
       "value": "done",
-      "file": "src/cli/commands/issue.mjs",
-      "count": 2
-    },
-    {
-      "value": "done",
-      "file": "src/cli/commands/report.mjs",
-      "count": 2
-    },
-    {
-      "value": "done",
       "file": "src/cli/hub/server.mjs",
       "count": 1
     },
@@ -928,58 +778,18 @@
     },
     {
       "value": "done",
-      "file": "src/core/commands/acceptance.mjs",
-      "count": 1
-    },
-    {
-      "value": "done",
-      "file": "src/core/domain/acceptance.mjs",
-      "count": 1
-    },
-    {
-      "value": "done",
-      "file": "src/core/domain/workflow.mjs",
-      "count": 4
-    },
-    {
-      "value": "done",
-      "file": "src/core/storage/repositories/relations.mjs",
-      "count": 2
-    },
-    {
-      "value": "done",
-      "file": "src/foundation/card-brief.mjs",
-      "count": 1
-    },
-    {
-      "value": "done",
       "file": "src/foundation/cycle-status.mjs",
       "count": 1
     },
     {
       "value": "done",
-      "file": "src/foundation/evolution-facts.mjs",
-      "count": 3
-    },
-    {
-      "value": "done",
-      "file": "src/foundation/sla-patrol.mjs",
-      "count": 3
-    },
-    {
-      "value": "done",
       "file": "src/orchestrator/board.mjs",
-      "count": 2
-    },
-    {
-      "value": "done",
-      "file": "src/orchestrator/dispatch-explain.mjs",
-      "count": 2
+      "count": 1
     },
     {
       "value": "done",
       "file": "src/orchestrator/doctor.mjs",
-      "count": 4
+      "count": 1
     },
     {
       "value": "done",
@@ -988,23 +798,8 @@
     },
     {
       "value": "done",
-      "file": "src/orchestrator/runners.mjs",
-      "count": 6
-    },
-    {
-      "value": "done",
-      "file": "src/orchestrator/runtime.mjs",
-      "count": 1
-    },
-    {
-      "value": "done",
       "file": "src/orchestrator/session.mjs",
       "count": 4
-    },
-    {
-      "value": "done",
-      "file": "src/orchestrator/workspace.mjs",
-      "count": 2
     },
     {
       "value": "done",
@@ -1453,58 +1248,8 @@
     },
     {
       "value": "in_progress",
-      "file": "src/cli/commands/issue.mjs",
-      "count": 2
-    },
-    {
-      "value": "in_progress",
-      "file": "src/core/commands/tasks.mjs",
-      "count": 2
-    },
-    {
-      "value": "in_progress",
-      "file": "src/core/commands/workflow.mjs",
-      "count": 1
-    },
-    {
-      "value": "in_progress",
-      "file": "src/core/domain/claim.mjs",
-      "count": 1
-    },
-    {
-      "value": "in_progress",
-      "file": "src/core/domain/workflow.mjs",
-      "count": 5
-    },
-    {
-      "value": "in_progress",
-      "file": "src/core/storage/repositories/tasks.mjs",
-      "count": 1
-    },
-    {
-      "value": "in_progress",
-      "file": "src/foundation/question-settle.mjs",
-      "count": 2
-    },
-    {
-      "value": "in_progress",
-      "file": "src/foundation/scheduling.mjs",
-      "count": 1
-    },
-    {
-      "value": "in_progress",
       "file": "src/foundation/sla-patrol.mjs",
-      "count": 9
-    },
-    {
-      "value": "in_progress",
-      "file": "src/foundation/stall-watch.mjs",
-      "count": 2
-    },
-    {
-      "value": "in_progress",
-      "file": "src/foundation/task-order.mjs",
-      "count": 1
+      "count": 4
     },
     {
       "value": "in_progress",
@@ -1514,26 +1259,6 @@
     {
       "value": "in_progress",
       "file": "src/orchestrator/console.mjs",
-      "count": 3
-    },
-    {
-      "value": "in_progress",
-      "file": "src/orchestrator/interrupts.mjs",
-      "count": 1
-    },
-    {
-      "value": "in_progress",
-      "file": "src/orchestrator/runners.mjs",
-      "count": 7
-    },
-    {
-      "value": "in_progress",
-      "file": "src/orchestrator/session.mjs",
-      "count": 7
-    },
-    {
-      "value": "in_progress",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 1
     },
     {
@@ -1558,68 +1283,13 @@
     },
     {
       "value": "in_review",
-      "file": "src/core/commands/acceptance.mjs",
-      "count": 1
-    },
-    {
-      "value": "in_review",
-      "file": "src/core/commands/reports.mjs",
-      "count": 1
-    },
-    {
-      "value": "in_review",
-      "file": "src/core/commands/tasks.mjs",
-      "count": 3
-    },
-    {
-      "value": "in_review",
-      "file": "src/core/commands/workflow.mjs",
-      "count": 2
-    },
-    {
-      "value": "in_review",
-      "file": "src/core/domain/delivery-gate.mjs",
-      "count": 2
-    },
-    {
-      "value": "in_review",
-      "file": "src/core/domain/workflow.mjs",
-      "count": 9
-    },
-    {
-      "value": "in_review",
-      "file": "src/foundation/sla-patrol.mjs",
-      "count": 1
-    },
-    {
-      "value": "in_review",
-      "file": "src/foundation/stall-watch.mjs",
-      "count": 4
-    },
-    {
-      "value": "in_review",
-      "file": "src/foundation/task-order.mjs",
-      "count": 1
-    },
-    {
-      "value": "in_review",
       "file": "src/orchestrator/console.mjs",
-      "count": 3
+      "count": 1
     },
     {
       "value": "in_review",
       "file": "src/orchestrator/doctor.mjs",
-      "count": 5
-    },
-    {
-      "value": "in_review",
-      "file": "src/orchestrator/interrupts.mjs",
-      "count": 1
-    },
-    {
-      "value": "in_review",
-      "file": "src/orchestrator/runners.mjs",
-      "count": 5
+      "count": 2
     },
     {
       "value": "in_review",
@@ -2804,81 +2474,6 @@
     {
       "value": "taskctl",
       "file": "src/server/main.mjs",
-      "count": 1
-    },
-    {
-      "value": "todo",
-      "file": "src/cli/commands/issue.mjs",
-      "count": 2
-    },
-    {
-      "value": "todo",
-      "file": "src/core/commands/tasks.mjs",
-      "count": 1
-    },
-    {
-      "value": "todo",
-      "file": "src/core/domain/task.mjs",
-      "count": 1
-    },
-    {
-      "value": "todo",
-      "file": "src/core/domain/workflow.mjs",
-      "count": 5
-    },
-    {
-      "value": "todo",
-      "file": "src/foundation/stall-watch.mjs",
-      "count": 2
-    },
-    {
-      "value": "todo",
-      "file": "src/foundation/task-order.mjs",
-      "count": 1
-    },
-    {
-      "value": "todo",
-      "file": "src/orchestrator/board.mjs",
-      "count": 1
-    },
-    {
-      "value": "todo",
-      "file": "src/orchestrator/console.mjs",
-      "count": 2
-    },
-    {
-      "value": "todo",
-      "file": "src/orchestrator/dispatch-explain.mjs",
-      "count": 2
-    },
-    {
-      "value": "todo",
-      "file": "src/orchestrator/doctor.mjs",
-      "count": 1
-    },
-    {
-      "value": "todo",
-      "file": "src/orchestrator/holds.mjs",
-      "count": 1
-    },
-    {
-      "value": "todo",
-      "file": "src/orchestrator/runners.mjs",
-      "count": 7
-    },
-    {
-      "value": "todo",
-      "file": "src/orchestrator/runtime.mjs",
-      "count": 1
-    },
-    {
-      "value": "todo",
-      "file": "src/orchestrator/session.mjs",
-      "count": 4
-    },
-    {
-      "value": "todo",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 1
     },
     {

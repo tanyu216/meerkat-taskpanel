@@ -32,7 +32,17 @@
 import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { ROUTE_UNASSIGNED_MS } from "../foundation/constants.mjs";
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+  ROUTE_UNASSIGNED_MS,
+} from "../foundation/constants.mjs";
 import {
   cycleVerdict,
   groupQueueRowsByCard,
@@ -868,7 +878,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     for (const task of tasks) {
       const identity = reviewIdentityOf(task, { byId });
       if (!identity.isReview) continue;
-      if (String(task?.status ?? "") !== "in_review") continue;
+      if (String(task?.status ?? "") !== STATUS_IN_REVIEW) continue;
       if (task?.report_latest_id === null || task?.report_latest_id === undefined) continue;
       const ref = String(task?.identifier ?? "");
       if (ref === "") continue;
@@ -941,7 +951,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     queue.total = cards.length;
     queue.pending = cards.filter((card) => card?.status === "pending").length;
     queue.processing = cards.filter((card) => card?.status === "processing").length;
-    queue.done = cards.filter((card) => card?.status === "done").length;
+    queue.done = cards.filter((card) => card?.status === STATUS_DONE).length;
     queue.failed = cards.filter((card) => card?.status === "failed").length;
     queue.dispatched = cards.filter((card) => card?.status === "dispatched").length;
     queue.interrupted = cards.filter((card) => card?.status === "interrupted").length;
@@ -1040,7 +1050,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       .sort(byAgeDesc);
 
     waiting.in_review = tasks
-      .filter((task) => task?.status === "in_review")
+      .filter((task) => task?.status === STATUS_IN_REVIEW)
       .map((task) => {
         const since = task.status_changed_at ?? task.created_at ?? null;
         const at = since === null || since === undefined ? Number.NaN : Date.parse(since);
@@ -1210,7 +1220,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   const blockedCards =
     board.error === null
       ? tasks
-          .filter((task) => String(task?.status ?? "") === "blocked")
+          .filter((task) => String(task?.status ?? "") === STATUS_BLOCKED)
           .map((task) => ({
             ref: task.identifier ?? null,
             title: task.title ?? null,
@@ -1240,7 +1250,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     board.error === null
       ? tasks
           .filter((task) => {
-            if (String(task?.status ?? "") !== "blocked") return false;
+            if (String(task?.status ?? "") !== STATUS_BLOCKED) return false;
             const code = task?.meta?.loop_hold_code;
             return typeof code === "string" && code !== "";
           })
@@ -1266,7 +1276,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   const awaitingCards =
     board.error === null
       ? tasks
-          .filter((task) => String(task?.status ?? "") === "awaiting")
+          .filter((task) => String(task?.status ?? "") === STATUS_AWAITING)
           .map((task) => {
             const since = task.status_changed_at ?? task.created_at ?? null;
             const at = Date.parse(String(since ?? ""));
@@ -1337,7 +1347,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     board.error === null
       ? handoffTasks
           .filter((task) => {
-            if (String(task?.status ?? "") !== "done") return false;
+            if (String(task?.status ?? "") !== STATUS_DONE) return false;
             if (isContainer(task)) return false;
             if (reviewIdentityOf(task).isReview) return false;
             const meta = task?.meta ?? {};
@@ -1369,7 +1379,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       ? tasks
           .filter(
             (task) =>
-              String(task?.status ?? "") === "todo" &&
+              String(task?.status ?? "") === STATUS_TODO &&
               !isContainer(task) &&
               (() => {
                 const assignee = task?.assignee ?? {};
@@ -1471,7 +1481,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   if (board.error === null) {
     blockedAcceptance.cards = tasks
       .filter((task) => {
-        if (task?.status !== "in_review") return false;
+        if (task?.status !== STATUS_IN_REVIEW) return false;
         const acceptedBy = task?.meta?.accepted_by;
         const acceptedRound = task?.meta?.accepted_round;
         if (typeof acceptedBy !== "string" || acceptedBy === "") return false;
@@ -1516,7 +1526,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     // runs for those named-but-unregistered cards.
     const byProject = new Map();
     for (const task of namedTasks) {
-      if (task?.status !== "done" || reviewIdentityOf(task).isReview) continue;
+      if (task?.status !== STATUS_DONE || reviewIdentityOf(task).isReview) continue;
       const project = String(task?.project_id ?? task?.project ?? "").trim();
       if (project === "") continue;
       if (!byProject.has(project)) byProject.set(project, []);

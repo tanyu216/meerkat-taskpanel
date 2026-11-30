@@ -32,6 +32,17 @@ import {
   transitionReasonCode,
 } from "../../../src/core/domain/status.mjs";
 import { DomainError } from "../../../src/foundation/errors.mjs";
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+  TERMINAL_STATUSES as FOUNDATION_TERMINAL_STATUSES,
+} from "../../../src/foundation/constants.mjs";
 
 /** F1 ruling, option A — transcribed from the card, not from the module. */
 const EXPECTED_ALLOWED = {
@@ -117,6 +128,35 @@ describe("domain/status — the whitelist table", () => {
       assert.deepEqual([...allowedTargets(status)], EXPECTED_ALLOWED[status]);
     }
     assert.deepEqual([...allowedTargets("nonsense")], []);
+  });
+});
+
+describe("domain/status — the wire values have one home (TS-11/TS-12)", () => {
+  it("composes STATUS and STATUSES from the foundation constants", () => {
+    // TP-0491 — the literals live in `foundation/constants.mjs`; the closed
+    // enumeration is still defined here, and its order and keys do not move.
+    assert.equal(STATUS.BACKLOG, STATUS_BACKLOG);
+    assert.equal(STATUS.TODO, STATUS_TODO);
+    assert.equal(STATUS.IN_PROGRESS, STATUS_IN_PROGRESS);
+    assert.equal(STATUS.IN_REVIEW, STATUS_IN_REVIEW);
+    assert.equal(STATUS.BLOCKED, STATUS_BLOCKED);
+    assert.equal(STATUS.DONE, STATUS_DONE);
+    assert.equal(STATUS.CANCELED, STATUS_CANCELED);
+    assert.equal(STATUS.AWAITING, STATUS_AWAITING);
+    assert.deepEqual([...STATUSES], [
+      STATUS_BACKLOG,
+      STATUS_TODO,
+      STATUS_IN_PROGRESS,
+      STATUS_IN_REVIEW,
+      STATUS_BLOCKED,
+      STATUS_DONE,
+      STATUS_CANCELED,
+      STATUS_AWAITING,
+    ]);
+  });
+
+  it("shares the foundation terminal set instead of re-spelling it", () => {
+    assert.deepEqual([...TERMINAL_STATUSES], [...FOUNDATION_TERMINAL_STATUSES]);
   });
 });
 

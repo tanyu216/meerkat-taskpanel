@@ -8,7 +8,17 @@
 
 import { dirname } from "node:path";
 
-import { BOARD_ACTOR_ID, ROUTE_UNASSIGNED_MS, SYSTEM_KIND } from "../foundation/constants.mjs";
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+  BOARD_ACTOR_ID, ROUTE_UNASSIGNED_MS, SYSTEM_KIND,
+} from "../foundation/constants.mjs";
 import { buildDecisionPacket } from "../foundation/decision-packet.mjs";
 import { evolutionFactsOf } from "../foundation/evolution-facts.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
@@ -185,7 +195,7 @@ export function readOpenQuestions(opts, log, run = runCli) {
     "issue",
     "list",
     "--status",
-    "in_progress",
+    STATUS_IN_PROGRESS,
     "--limit",
     String(opts.boardLimit),
   ]);
@@ -246,7 +256,7 @@ export function readUnownedTodos(opts, log, run = runCli, now = Date.now) {
     "issue",
     "list",
     "--status",
-    "todo",
+    STATUS_TODO,
     "--limit",
     String(opts.boardLimit),
   ]);
@@ -347,7 +357,7 @@ export function readHandoffCards(opts, log, options = {}, run = runCli) {
     "issue",
     "list",
     "--status",
-    "done",
+    STATUS_DONE,
     "--meta",
     "stage_handoff=required",
     ...(options.includeArchived === true ? ["--include-archived"] : []),
@@ -791,7 +801,7 @@ function strandedTodoAlerts(opts, config, invoke, log) {
   const agents = Array.isArray(opts.agents) ? opts.agents : [];
   const agent = agents[0];
   if (typeof agent !== "string" || agent === "") return [];
-  const todoRead = invoke(["issue", "list", "--status", "todo", "--limit", String(opts.boardLimit)]);
+  const todoRead = invoke(["issue", "list", "--status", STATUS_TODO, "--limit", String(opts.boardLimit)]);
   if (!todoRead.ok) {
     log(`workflow: stranded-todo read failed (${todoRead.error ?? "unknown"})`);
     return [];
@@ -1169,7 +1179,7 @@ export async function runWorkflowPass(opts, config, log) {
       const children = Array.isArray(listed.data?.tasks) ? listed.data.tasks : [];
       const terminal = new Set(
         children
-          .filter((child) => child?.status === "done" || child?.status === "canceled")
+          .filter((child) => child?.status === STATUS_DONE || child?.status === STATUS_CANCELED)
           .map((child) => String(child.id ?? ""))
           .filter((id) => id !== ""),
       );

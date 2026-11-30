@@ -25,16 +25,14 @@ import {
   EVOLUTION_HOLD_CODES,
   EVOLUTION_MAX_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_DEFAULT,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  TERMINAL_STATUSES,
 } from "./constants.mjs";
 
 export { EVOLUTION_HOLD_CODES };
-
-/**
- * The two terminal statuses, spelled here so this module does not import
- * `sla-patrol.mjs` — the patrol imports these facts for its evidence, and a
- * cycle between the two would make load order load-bearing.
- */
-const TERMINAL_STATUSES = Object.freeze(["done", "canceled"]);
 
 /** Historical children one `doctor` read asks for; a count, never a budget. */
 export const EVOLUTION_HISTORY_LIMIT = 500;
@@ -180,8 +178,8 @@ export function evolutionFactsOf(card, input = {}) {
   const attachedIds = new Set(children.map((child) => child?.id).filter((id) => id !== undefined));
   const increment = {
     attached: children.length,
-    done: children.filter((child) => child?.status === "done").length,
-    canceled: children.filter((child) => child?.status === "canceled").length,
+    done: children.filter((child) => child?.status === STATUS_DONE).length,
+    canceled: children.filter((child) => child?.status === STATUS_CANCELED).length,
     terminal: children.filter((child) => isTerminal(child?.status)).length,
     open: children.filter((child) => !isTerminal(child?.status)).length,
   };
@@ -196,8 +194,8 @@ export function evolutionFactsOf(card, input = {}) {
     );
     history = {
       total: rows.length,
-      done: rows.filter((row) => row?.status === "done").length,
-      canceled: rows.filter((row) => row?.status === "canceled").length,
+      done: rows.filter((row) => row?.status === STATUS_DONE).length,
+      canceled: rows.filter((row) => row?.status === STATUS_CANCELED).length,
       open: rows.filter((row) => !isTerminal(row?.status)).length,
     };
     // A detached child that is still live has escaped the container's
@@ -226,7 +224,7 @@ export function evolutionFactsOf(card, input = {}) {
   const changedAt = Date.parse(String(card?.status_changed_at ?? ""));
   const released =
     evolutionHold &&
-    card?.status !== "blocked" &&
+    card?.status !== STATUS_BLOCKED &&
     Number.isFinite(heldAt) &&
     Number.isFinite(changedAt) &&
     changedAt > heldAt;
@@ -250,7 +248,7 @@ export function evolutionFactsOf(card, input = {}) {
     increment,
     history,
     orphans,
-    draft: card?.status === "backlog",
+    draft: card?.status === STATUS_BACKLOG,
     held,
     released,
     stopped,

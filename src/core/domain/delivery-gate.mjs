@@ -133,10 +133,10 @@ export function waiverCovers(waiver, round) {
  * @throws {DomainError} VALIDATION_FAILED
  */
 export function assertWaiverRequest(input) {
-  if (input.to !== undefined && input.to !== "in_review") {
+  if (input.to !== undefined && input.to !== STATUS.IN_REVIEW) {
     throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `--no-report is only meaningful when moving to in_review (got ${JSON.stringify(input.to)})`,
-      details: { field: "to", received: input.to, allowed: ["in_review"] },
+      details: { field: "to", received: input.to, allowed: [STATUS.IN_REVIEW] },
       hint: { fix: "drop --no-report for any other transition" },
     });
   }

@@ -71,6 +71,17 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+} from "../foundation/constants.mjs";
+
 import { MEERKAT_PROCESS_DIR, taskDirName } from "../foundation/card-brief.mjs";
 import { probeGitRef, probeLocalBranch, readCurrentBranch } from "../foundation/git-ref.mjs";
 import { QUEUE_FILES } from "../foundation/loop-state.mjs";
@@ -1810,7 +1821,7 @@ export function sweepWorkspaces({
   const nowMs = Number(now());
   for (const record of registry.workspaces) {
     const task = byIdentifier.get(record.identifier);
-    const terminal = task !== undefined && (task.status === "done" || task.status === "canceled");
+    const terminal = task !== undefined && (task.status === STATUS_DONE || task.status === STATUS_CANCELED);
     if (!terminal) {
       // A non-terminal record used to be kept unconditionally, which is how a
       // deleted branch survived in the registry and became a rework's base. A
@@ -1886,7 +1897,7 @@ export function sweepWorkspaces({
     // A `done` card means landed: a human close (and a crash between the merge
     // and the cleanup) is caught here. Merging an already-merged branch is a
     // no-op ("Already up to date"). A conflict keeps the tree for a human.
-    if (task.status === "done") {
+    if (task.status === STATUS_DONE) {
       if (record.project && entry === null) {
         // Landing needs the project's own rules. Without a registered entry the
         // checked-out branch is only a guess, and a guess here merges work into

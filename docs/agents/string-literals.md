@@ -8,11 +8,15 @@ enumeration — but until this page and its checker existed, both depended on a 
 
 ## The rule
 
-1. **A business value is declared in the module that owns its enumeration.** Statuses, kinds,
-   comment kinds, activity events and the rest live in `src/core/domain/enums.mjs`; the card's
-   acceptance vocabulary in `src/core/domain/acceptance-mode.mjs`; the error codes in
+1. **A business value is declared in the module that owns its enumeration.** Kinds, comment
+   kinds, activity events and the rest live in `src/core/domain/enums.mjs`; the card's acceptance
+   vocabulary in `src/core/domain/acceptance-mode.mjs`; the error codes in
    `src/foundation/errors.mjs`; the configuration inventory and the CLI names in
-   `src/foundation/constants.mjs`. Those modules are the sources; a second module that needs one
+   `src/foundation/constants.mjs`. The statuses are split by TS-11 and TS-12: their **wire
+   values** are the `STATUS_*` literals in `src/foundation/constants.mjs`, and
+   `src/core/domain/enums.mjs` composes the closed `STATUSES`/`STATUS` from them — the
+   enumeration stays the domain's definition, the literals have one home reachable from
+   `foundation` and `orchestrator`. Those modules are the sources; a second module that needs one
    of their values **references it through the source** (the named enum member —
    `STATUS.BLOCKED`, `TASK_KIND.EPIC` — or the owning constant) instead of spelling the string
    again.

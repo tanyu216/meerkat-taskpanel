@@ -8,7 +8,17 @@
  * turn whose attempt budget is exhausted), so the write lives here once.
  */
 
-import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+  BOARD_ACTOR_ID, SYSTEM_KIND,
+} from "../foundation/constants.mjs";
 
 import { runCli } from "./runtime.mjs";
 
@@ -52,7 +62,7 @@ export function holdCard(opts, log, ref, options = {}) {
       "issue",
       "move",
       card,
-      "blocked",
+      STATUS_BLOCKED,
       "--blocked-reason",
       blockedReason,
       "--reason",
@@ -92,7 +102,7 @@ export function releaseCard(opts, log, ref, options = {}) {
   const moved = runCli(
     opts,
     BOARD_ACTOR_ID,
-    ["issue", "move", card, "todo", "--reason", reason],
+    ["issue", "move", card, STATUS_TODO, "--reason", reason],
     { actorKind: SYSTEM_KIND },
   );
   if (moved.ok !== true) {

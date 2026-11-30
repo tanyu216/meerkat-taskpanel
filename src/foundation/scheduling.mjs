@@ -33,6 +33,7 @@ import {
   EVOLUTION_MAX_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_MAX,
+  STATUS_IN_PROGRESS,
 } from "./constants.mjs";
 import { renderDecisionPacket } from "./decision-packet.mjs";
 import { parseEnvBool, parseEnvText } from "./env-file.mjs";
@@ -673,7 +674,7 @@ export function planPatrol(input = {}) {
   const now = input.now;
   const alerts = [];
   for (const task of tasks) {
-    if (task?.status !== "in_progress") continue;
+    if (task?.status !== STATUS_IN_PROGRESS) continue;
     // A container's `in_progress` is the board's design (never claimed, never
     // pulsed), so there is no worker whose heartbeat could be late.
     if (isContainer(task)) continue;

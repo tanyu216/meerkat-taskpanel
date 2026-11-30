@@ -37,6 +37,17 @@
 
 import { dirname } from "node:path";
 
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+} from "../foundation/constants.mjs";
+
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import {
@@ -166,7 +177,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     return Number.isFinite(at) ? Math.max(0, now - at) : null;
   };
 
-  const awaiting = await tasksWithStatus(opts, agent, "awaiting");
+  const awaiting = await tasksWithStatus(opts, agent, STATUS_AWAITING);
   if (awaiting.error !== null) errors.push(`awaiting: ${awaiting.error}`);
   for (const task of awaiting.tasks) {
     const { comments, error } = await commentsFor(opts, agent, task.identifier);
@@ -179,7 +190,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     questions.push({
       ref: task.identifier,
       title: task.title ?? null,
-      status: "awaiting",
+      status: STATUS_AWAITING,
       awaiting_reason: task.awaiting_reason ?? null,
       question: question?.body ?? null,
       asked_at: question?.created_at ?? null,
@@ -189,7 +200,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     });
   }
 
-  const inProgress = await tasksWithStatus(opts, agent, "in_progress");
+  const inProgress = await tasksWithStatus(opts, agent, STATUS_IN_PROGRESS);
   if (inProgress.error !== null) errors.push(`in_progress: ${inProgress.error}`);
   for (const task of inProgress.tasks) {
     const { comments, error } = await commentsFor(opts, agent, task.identifier);
@@ -202,7 +213,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     questions.push({
       ref: task.identifier,
       title: task.title ?? null,
-      status: "in_progress",
+      status: STATUS_IN_PROGRESS,
       question: question.body ?? null,
       asked_at: question.created_at ?? null,
       age_ms: ageMs(question.created_at),
@@ -214,7 +225,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
   // The loop parks a card it cannot decide (`blocked` + `blocked_reason=decision`)
   // and posts its question there. A board comment does not resume a blocked
   // card, so an answered hold is shown only through the human's own move.
-  const blocked = await tasksWithStatus(opts, agent, "blocked");
+  const blocked = await tasksWithStatus(opts, agent, STATUS_BLOCKED);
   if (blocked.error !== null) errors.push(`blocked: ${blocked.error}`);
   for (const task of blocked.tasks) {
     // An external block is operator work: no agent and no board decision can
@@ -224,7 +235,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       questions.push({
         ref: task.identifier,
         title: task.title ?? null,
-        status: "blocked",
+        status: STATUS_BLOCKED,
         blocked_reason: "external",
         question: null,
         asked_at: since,
@@ -249,7 +260,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     questions.push({
       ref: task.identifier,
       title: task.title ?? null,
-      status: "blocked",
+      status: STATUS_BLOCKED,
       blocked_reason: "decision",
       question: question.body ?? null,
       asked_at: question.created_at ?? null,
@@ -260,7 +271,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     });
   }
 
-  const inReview = await tasksWithStatus(opts, agent, "in_review");
+  const inReview = await tasksWithStatus(opts, agent, STATUS_IN_REVIEW);
   if (inReview.error !== null) errors.push(`in_review: ${inReview.error}`);
   // A landing hold is operator work on the project's own checkout: no agent and
   // no board decision can move it. The card stays `in_review` — the delivery is
@@ -287,7 +298,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       questions.push({
         ref: entry.identifier,
         title: task?.title ?? null,
-        status: task?.status ?? "in_review",
+        status: task?.status ?? STATUS_IN_REVIEW,
         blocked_reason: "external",
         code: entry.code ?? null,
         project_dir: entry.project_dir ?? null,
@@ -322,7 +333,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
   // decision — the loop deliberately does not interrupt a person for `stop`,
   // so the console is where it becomes visible. A held evolution is a blocked
   // card above; its question carries the facts instead.
-  const backlog = await tasksWithStatus(opts, agent, "backlog");
+  const backlog = await tasksWithStatus(opts, agent, STATUS_BACKLOG);
   if (backlog.error !== null) errors.push(`backlog: ${backlog.error}`);
   for (const task of backlog.tasks) {
     if (task?.kind !== "evolution") continue;
@@ -333,7 +344,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     questions.push({
       ref: task.identifier,
       title: task.title ?? null,
-      status: "backlog",
+      status: STATUS_BACKLOG,
       question: `freeze the goal and criteria before the evolution can start${intake}`,
       asked_at: task.created_at ?? null,
       age_ms: ageMs(task.created_at),
@@ -343,7 +354,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     });
   }
 
-  const todo = await tasksWithStatus(opts, agent, "todo");
+  const todo = await tasksWithStatus(opts, agent, STATUS_TODO);
   if (todo.error !== null) errors.push(`todo: ${todo.error}`);
   for (const task of todo.tasks) {
     if (task?.kind !== "evolution") continue;
@@ -352,7 +363,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     questions.push({
       ref: task.identifier,
       title: task.title ?? null,
-      status: "todo",
+      status: STATUS_TODO,
       question: `the director stopped at checkpoint round ${facts.checkpoint.round}`,
       asked_at: null,
       age_ms: null,

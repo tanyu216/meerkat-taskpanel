@@ -1615,7 +1615,7 @@ export function heartbeat(ctx, input) {
         throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${input.id}`, details: { taskId: input.id } });
       }
       // Decide first so a corrupt row is reported rather than half-repaired.
-      if (existing.status === "in_progress" && (existing.claimedBy === null || existing.claimedBy === "")) {
+      if (existing.status === STATUS.IN_PROGRESS && (existing.claimedBy === null || existing.claimedBy === "")) {
         // An epic's unowned `in_progress` is the container auto-start, by
         // design (`rollup.mjs#startContainer`). There is still nothing to
         // pulse — an epic is never anybody's work card — but it is not I2
@@ -1833,7 +1833,7 @@ export function moveStatus(ctx, input) {
       // CLI (`issue move`) and HTTP surfaces mean the same thing. Every
       // other entry into `in_progress` — a rework from `in_review`/`blocked` —
       // keeps the existing claim untouched.
-      if (input.to === "in_progress" && current.status === "todo") {
+      if (input.to === STATUS.IN_PROGRESS && current.status === STATUS.TODO) {
         return performClaim(ctx, {
           current,
           actor,
@@ -1848,7 +1848,7 @@ export function moveStatus(ctx, input) {
         waiverReason === null ? null : { round: current.deliveryRound, reason: waiverReason, at: now };
 
       if (waiver === null) {
-        if (input.to === "in_review") {
+        if (input.to === STATUS.IN_REVIEW) {
           assertDeliveryGate({
             task: current,
             reports: ctx.repos.reports.listGateReports(current.id),
@@ -1863,7 +1863,7 @@ export function moveStatus(ctx, input) {
             assertDeliveryCommitAnchor(current, currentReport);
           }
         }
-      } else if (input.to === "in_review") {
+      } else if (input.to === STATUS.IN_REVIEW) {
         // The same decision, made once, so the service and the trigger cannot
         // disagree about whether this waiver is good enough.
         assertDeliveryGate({
@@ -2536,7 +2536,7 @@ export function canMove(ctx, input) {
     // write itself still refuses those.
     assertChildrenTerminal(ctx, task, input.to);
     if (input.to === STATUS.DONE) assertAcceptanceCoverage(ctx, task);
-    if (input.to === "in_review") {
+    if (input.to === STATUS.IN_REVIEW) {
       const report = ctx.repos.reports.latestForRound(task.id, task.deliveryRound);
       if (report !== null && report !== undefined) assertDeliveryCommitAnchor(task, report);
     }

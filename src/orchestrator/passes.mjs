@@ -17,7 +17,17 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+  BOARD_ACTOR_ID, SYSTEM_KIND,
+} from "../foundation/constants.mjs";
 import {
   localProjectIdentities,
   readProjectMapForEdit,
@@ -1165,7 +1175,7 @@ export async function runPollOnce(opts, env = process.env) {
         if (runningCards.has(ref)) return false;
         if (deferralGate(deferralCards[ref], deferralNow, candidate.version).blocked) return false;
         if (questionsKnown) return !openQuestionRefs.has(ref);
-        return String(candidate.status ?? "") !== "in_progress";
+        return String(candidate.status ?? "") !== STATUS_IN_PROGRESS;
       });
       if (!dedicatedReviewer) return found;
       return found.filter((candidate) => typeof candidate.review_of === "string" && candidate.review_of !== "");
@@ -1215,7 +1225,7 @@ export async function runPollOnce(opts, env = process.env) {
       const moved = runCli(
         opts,
         agent,
-        ["issue", "move", identifier, "todo", "--reason", "dispatch failed; the card returned to the queue"],
+        ["issue", "move", identifier, STATUS_TODO, "--reason", "dispatch failed; the card returned to the queue"],
         { actorKind: opts.actorKind },
       );
       return moved.ok ? { ok: true } : { ok: false, error: moved.error };

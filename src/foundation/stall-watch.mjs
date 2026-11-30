@@ -35,7 +35,15 @@
  * projects it back out through {@link stallOf}.
  */
 
-import { TERMINAL_STATUSES } from "./sla-patrol.mjs";
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+  TERMINAL_STATUSES,
+} from "./constants.mjs";
 import { isContainer } from "./task-kind.mjs";
 
 /**
@@ -58,11 +66,11 @@ export const REVIEW_UNAPPLIED_MS = 15 * 60_000;
 
 /** The statuses a non-terminal card can be in when the watchdog judges it. */
 export const STALL_JUDGED_STATUSES = Object.freeze([
-  "todo",
-  "in_progress",
-  "in_review",
-  "blocked",
-  "awaiting",
+  STATUS_TODO,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_BLOCKED,
+  STATUS_AWAITING,
 ]);
 
 /**
@@ -151,16 +159,16 @@ const BLOCKED_NEXT_ACTION = Object.freeze({
 
 /** The fallback's own advice, by the card's status — never a generic "restart". */
 function unknownNextAction(status) {
-  if (status === "todo") {
+  if (status === STATUS_TODO) {
     return (
       "nothing has dispatched this card; check its assignee and the project map with " +
       "`taskctl doctor`, then let the poll pick it up"
     );
   }
-  if (status === "in_progress") {
+  if (status === STATUS_IN_PROGRESS) {
     return "no work is running it; check `taskctl doctor`, then release it back to todo or restart its turn";
   }
-  if (status === "in_review") {
+  if (status === STATUS_IN_REVIEW) {
     return "the delivery has not been accepted; check `taskctl doctor` and the loop log";
   }
   return "check `taskctl doctor` for this card";
@@ -225,7 +233,7 @@ export function planStalls(input = {}) {
     if (identifier === "") continue;
     const status = String(task?.status ?? "");
     if (TERMINAL_STATUSES.includes(status)) continue;
-    if (status === "backlog" || !STALL_JUDGED_STATUSES.includes(status)) continue;
+    if (status === STATUS_BACKLOG || !STALL_JUDGED_STATUSES.includes(status)) continue;
     // A container aggregates cards and is never claimed or pulsed; its status
     // is the board's designed container state, not a worker that stopped, so it
     // has no place in any reason below — including the held-evolution wait,
@@ -266,7 +274,7 @@ export function planStalls(input = {}) {
     }
 
     const isReview = isReviewTask(task);
-    if (isReview && status === "in_review" && task?.report_latest_id !== null && task?.report_latest_id !== undefined) {
+    if (isReview && status === STATUS_IN_REVIEW && task?.report_latest_id !== null && task?.report_latest_id !== undefined) {
       if (statusAge !== null && statusAge >= reviewUnappliedMs) {
         records.push({
           identifier,
@@ -292,7 +300,7 @@ export function planStalls(input = {}) {
     // The known holds are judged by the same no-progress bound: a card parked
     // on a person ten seconds ago is not yet news.
     if (ageMs !== null && ageMs >= noProgressMs) {
-      if (status === "awaiting") {
+      if (status === STATUS_AWAITING) {
         records.push({
           identifier,
           status,
@@ -305,7 +313,7 @@ export function planStalls(input = {}) {
         });
         continue;
       }
-      if (status === "blocked") {
+      if (status === STATUS_BLOCKED) {
         const reason = blockedStallReason(task);
         records.push({
           identifier,
@@ -324,7 +332,7 @@ export function planStalls(input = {}) {
       // stall would duplicate the row and tell the reader to restart work that
       // is finished.
       const humanAcceptanceWait =
-        status === "in_review" &&
+        status === STATUS_IN_REVIEW &&
         !isReview &&
         task?.acceptance_mode === "human" &&
         task?.acceptance_ready === true;

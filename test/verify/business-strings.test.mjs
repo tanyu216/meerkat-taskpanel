@@ -78,6 +78,25 @@ describe("business-strings — the candidate values are derived", () => {
     }
   });
 
+  it("names constants.mjs as the home of the status wire values", () => {
+    // TP-0491 — the eight status literals are spelled once, in the constants
+    // module (TS-11); `enums.mjs` composes the closed enumeration from them
+    // (TS-12). Both modules own the value, so neither literal counts as a copy.
+    const values = candidateValues();
+    for (const value of [
+      "backlog",
+      "todo",
+      "in_progress",
+      "in_review",
+      "blocked",
+      "done",
+      "canceled",
+      "awaiting",
+    ]) {
+      assert.ok(values.get(value)?.has("src/foundation/constants.mjs"), `${value} must be owned by constants.mjs`);
+    }
+  });
+
   it("takes the error codes — the keys, not the messages", () => {
     const values = candidateValues();
     assert.ok(values.has("VALIDATION_FAILED"));

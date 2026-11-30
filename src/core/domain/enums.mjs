@@ -12,6 +12,16 @@
 // the surviving CHECK is the card's three-word vocabulary below.
 // `acceptance-mode.mjs` is pure and imports nothing from here.
 import { CARD_ACCEPTANCE_MODES } from "./acceptance-mode.mjs";
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+} from "../../foundation/constants.mjs";
 
 /**
  * Canonical task statuses (F2 — the card's seven stage statuses, plus M1's
@@ -26,26 +36,31 @@ import { CARD_ACCEPTANCE_MODES } from "./acceptance-mode.mjs";
  * payload read the word "awaiting".
  */
 export const STATUSES = Object.freeze([
-  "backlog",
-  "todo",
-  "in_progress",
-  "in_review",
-  "blocked",
-  "done",
-  "canceled",
-  "awaiting",
+  STATUS_BACKLOG,
+  STATUS_TODO,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_BLOCKED,
+  STATUS_DONE,
+  STATUS_CANCELED,
+  STATUS_AWAITING,
 ]);
 
-/** Named access to the canonical statuses. */
+/**
+ * Named access to the canonical statuses.
+ *
+ * The wire literals are the `STATUS_*` constants in `foundation/constants.mjs`
+ * (TS-11); this object is the enumeration's named access (TS-12).
+ */
 export const STATUS = Object.freeze({
-  BACKLOG: "backlog",
-  TODO: "todo",
-  IN_PROGRESS: "in_progress",
-  IN_REVIEW: "in_review",
-  BLOCKED: "blocked",
-  DONE: "done",
-  CANCELED: "canceled",
-  AWAITING: "awaiting",
+  BACKLOG: STATUS_BACKLOG,
+  TODO: STATUS_TODO,
+  IN_PROGRESS: STATUS_IN_PROGRESS,
+  IN_REVIEW: STATUS_IN_REVIEW,
+  BLOCKED: STATUS_BLOCKED,
+  DONE: STATUS_DONE,
+  CANCELED: STATUS_CANCELED,
+  AWAITING: STATUS_AWAITING,
 });
 
 /**
