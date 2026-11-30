@@ -2388,6 +2388,21 @@ button.td-prop-value:hover {
   color: var(--brand-border-strong);
 }
 
+/* TP-0500 — the session's workspace block (directory + lane branch), the same
+   label/value list as the telemetry strip. Its values are paths, not readings:
+   the label column holds the word "Directory", and a value wraps inside the
+   drawer instead of running past its edge (a path that scrolls out cannot be
+   read or checked against the lane). */
+.td-st-workspace .td-st-row {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+.td-st-workspace .td-st-value > .td-copy {
+  display: inline;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* TP-0075 ②③ · the relations area: four stacked groups, one card row each.
    Parent / Children / Depends on read identifier-then-title on one 28px line
    (the title gives, the identifier never does); Related keeps the drawer's
