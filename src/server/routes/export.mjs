@@ -11,7 +11,7 @@
  */
 
 import { renderCard } from "../../core/index.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { resolveTask } from "../task-view.mjs";
 import { bool, shape, str } from "../requests.mjs";
 
@@ -27,7 +27,7 @@ export function registerExportRoutes(router, surface) {
     const projectId = body.project_id ?? null;
     const ref = body.ref ?? null;
     if (ref !== null && projectId !== null) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: "ref and project_id are mutually exclusive",
         details: { fields: ["ref", "project_id"] },
       });

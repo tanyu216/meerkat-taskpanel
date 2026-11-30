@@ -25,7 +25,7 @@
  */
 
 import { HUMAN_KIND } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
 
 /** The three values a card stores. */
@@ -63,7 +63,7 @@ export function normalizeCardAcceptance(value) {
 export function assertCardAcceptance(value, field = "acceptance_mode") {
   const mode = normalizeCardAcceptance(value);
   if (mode === null) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message:
         `acceptance mode must be one of ${CARD_ACCEPTANCE_MODES.join(" | ")} ` +
         `(got ${JSON.stringify(value)})`,
@@ -107,7 +107,7 @@ export function resolveCardAcceptance(input = {}) {
   const requestedGiven = input.requested !== undefined && input.requested !== null;
   const requested = normalizeCardAcceptance(input.requested);
   if (requestedGiven && requested === null) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message:
         `a card's acceptance mode must be one of ${CARD_ACCEPTANCE_MODES.join(" | ")} ` +
         `(got ${JSON.stringify(input.requested)})`,
@@ -121,7 +121,7 @@ export function resolveCardAcceptance(input = {}) {
 
   if (input.reviewCard === true) {
     if (requested !== null && requested !== "off") {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: "a review card is always acceptance off; it cannot require its own review",
         details: {
           field: "acceptance_mode",
@@ -277,7 +277,7 @@ export function assertAcceptanceAuthority(actor, options = {}) {
           ? "a card is never accepted by the agent that reviewed it"
           : "this card needs an independent review; it is closed after APPROVE"
         : "an actor kind is required to accept a card";
-  throw new DomainError("ACCEPTANCE_FORBIDDEN", {
+  throw new DomainError(ERROR_CODE.ACCEPTANCE_FORBIDDEN, {
     message,
     details: {
       actorKind: kind === "" ? null : kind,

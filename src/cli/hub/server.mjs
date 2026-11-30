@@ -25,7 +25,7 @@ import { createServer } from "node:net";
 import { isAbsolute } from "node:path";
 
 import { TERMINAL_CARD_STATUSES } from "../../foundation/card-brief.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { errorPayload } from "../../foundation/transport/errors.mjs";
 import {
   CARD_WATCH_TTL_MS,
@@ -309,7 +309,7 @@ export function createHubServer(input) {
   async function exportCard(ref) {
     const { cards } = await client.post("/api/v1/export", { ref });
     if (!Array.isArray(cards) || cards.length !== 1) {
-      throw new DomainError("CLI_IO", {
+      throw new DomainError(ERROR_CODE.CLI_IO, {
         message: `events hub: expected exactly one card for ${ref}, got ${cards?.length ?? 0}`,
         details: { ref, cards: cards?.length ?? 0 },
       });
@@ -321,7 +321,7 @@ export function createHubServer(input) {
       typeof card?.markdown !== "string" ||
       card.markdown === ""
     ) {
-      throw new DomainError("CLI_IO", {
+      throw new DomainError(ERROR_CODE.CLI_IO, {
         message: `events watch: the board's export for ${ref} carried no task_id/identifier/markdown`,
         details: { ref },
       });
@@ -433,7 +433,7 @@ export function createHubServer(input) {
       const card = await exportCard(ref);
       const path = paths?.get(ref) ?? out ?? watchPath(dir, card.identifier);
       if (inRequest.has(path)) {
-        throw new DomainError("CLI_USAGE", {
+        throw new DomainError(ERROR_CODE.CLI_USAGE, {
           message: `export watch: ${ref} and ${inRequest.get(path)} name the same card (${card.identifier})`,
           details: { ref, identifier: card.identifier, dir, out },
         });
@@ -472,7 +472,7 @@ export function createHubServer(input) {
           covered.push(cardSummary(existingCard));
           continue;
         }
-        throw new DomainError("CLI_IO", {
+        throw new DomainError(ERROR_CODE.CLI_IO, {
           message: `export watch: ${card.identifier} is already watched in ${out ?? dir}`,
           details: { identifier: card.identifier, dir, out, registration_id: previous },
           hint: { fix: "stop the existing watcher first, or watch it from that registration" },
@@ -586,23 +586,23 @@ export function createHubServer(input) {
     const requested = new Map();
     for (const entry of Array.isArray(record.cards) ? record.cards : []) {
       if (!isNonEmptyString(entry?.ref) || !isNonEmptyString(entry?.out)) {
-        throw new DomainError("CLI_USAGE", {
+        throw new DomainError(ERROR_CODE.CLI_USAGE, {
           message: "export watch: every cards[] entry needs a ref and an absolute out path",
         });
       }
       const ref = String(entry.ref).trim();
       const path = String(entry.out).trim();
       if (!isAbsolute(path)) {
-        throw new DomainError("CLI_USAGE", { message: `export watch: ${path} is not an absolute path` });
+        throw new DomainError(ERROR_CODE.CLI_USAGE, { message: `export watch: ${path} is not an absolute path` });
       }
       if (statSync(path, { throwIfNoEntry: false })?.isDirectory() === true) {
-        throw new DomainError("CLI_USAGE", {
+        throw new DomainError(ERROR_CODE.CLI_USAGE, {
           message: `export watch: ${path} is a directory`,
           hint: { fix: "name the file to keep fresh" },
         });
       }
       if (requested.has(ref) || [...requested.values()].includes(path)) {
-        throw new DomainError("CLI_USAGE", { message: `export watch: ${ref} or ${path} is named twice` });
+        throw new DomainError(ERROR_CODE.CLI_USAGE, { message: `export watch: ${ref} or ${path} is named twice` });
       }
       requested.set(ref, path);
     }
@@ -612,16 +612,16 @@ export function createHubServer(input) {
       : Array.isArray(record.refs)
         ? [...new Set(record.refs.filter((ref) => isNonEmptyString(ref)).map((ref) => String(ref).trim()))]
         : [];
-    if (refs.length === 0) throw new DomainError("CLI_USAGE", { message: "export watch: at least one card ref is required" });
+    if (refs.length === 0) throw new DomainError(ERROR_CODE.CLI_USAGE, { message: "export watch: at least one card ref is required" });
     const out = isNonEmptyString(record.out) ? record.out : null;
     const dir = isNonEmptyString(record.dir) ? record.dir : null;
     if (requested.size > 0 && (out !== null || dir !== null)) {
-      throw new DomainError("CLI_USAGE", {
+      throw new DomainError(ERROR_CODE.CLI_USAGE, {
         message: "export watch: cards[] cannot be combined with out or dir",
       });
     }
     if (requested.size === 0 && out === null && dir === null) {
-      throw new DomainError("CLI_USAGE", {
+      throw new DomainError(ERROR_CODE.CLI_USAGE, {
         message: "export watch: --dir, --out or cards[] is required",
         hint: { fix: "name a project directory (--dir), an exact file (--out), or per-card paths" },
       });
@@ -629,22 +629,22 @@ export function createHubServer(input) {
     if (requested.size === 0) {
       if (out !== null) {
         if (refs.length !== 1) {
-          throw new DomainError("CLI_USAGE", {
+          throw new DomainError(ERROR_CODE.CLI_USAGE, {
             message: "export watch: --out takes exactly one card ref",
             hint: { fix: "pass one ref, or use --dir for several cards" },
           });
         }
         if (!isAbsolute(out)) {
-          throw new DomainError("CLI_USAGE", { message: `export watch: --out ${out} is not an absolute path` });
+          throw new DomainError(ERROR_CODE.CLI_USAGE, { message: `export watch: --out ${out} is not an absolute path` });
         }
         if (statSync(out, { throwIfNoEntry: false })?.isDirectory() === true) {
-          throw new DomainError("CLI_USAGE", {
+          throw new DomainError(ERROR_CODE.CLI_USAGE, {
             message: `export watch: --out ${out} is a directory`,
             hint: { fix: "name the file to keep fresh" },
           });
         }
       } else if (!isAbsolute(dir) || statSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) {
-        throw new DomainError("CLI_USAGE", {
+        throw new DomainError(ERROR_CODE.CLI_USAGE, {
           message: `export watch: --dir ${dir} is not an existing absolute directory`,
           hint: { fix: "create the project working directory first" },
         });
@@ -884,7 +884,7 @@ export function createHubServer(input) {
       handleStop(session, record);
       return;
     }
-    send(session, { op: "error", ok: false, error: { code: "CLI_USAGE", message: "unknown hub operation" } });
+    send(session, { op: "error", ok: false, error: { code: ERROR_CODE.CLI_USAGE, message: "unknown hub operation" } });
   }
 
   /* --------------------------------------------------------------- lifecycle */
@@ -897,7 +897,7 @@ export function createHubServer(input) {
   function isPermanentResumeFailure(err) {
     return (
       err instanceof DomainError &&
-      (err.code === "NOT_FOUND" || err.code === "CLI_USAGE" || err.code === "VALIDATION_FAILED")
+      (err.code === ERROR_CODE.NOT_FOUND || err.code === ERROR_CODE.CLI_USAGE || err.code === ERROR_CODE.VALIDATION_FAILED)
     );
   }
 
@@ -970,7 +970,7 @@ export function createHubServer(input) {
     if (!claimed.ok) {
       const lock = readJsonFile(paths.owner);
       if (lock !== null && pidMatches(lock.pid, lock.pidStart)) {
-        throw new DomainError("CLI_IO", {
+        throw new DomainError(ERROR_CODE.CLI_IO, {
           message: "events hub: another hub owns this board",
           details: { pid: lock.pid, owner: paths.owner },
           hint: { fix: "use the running hub, or stop that process first" },
@@ -978,7 +978,7 @@ export function createHubServer(input) {
       }
       removeFile(paths.owner);
       if (!acquireLock(paths.owner).ok) {
-        throw new DomainError("CLI_IO", { message: "events hub: could not claim the hub owner lock" });
+        throw new DomainError(ERROR_CODE.CLI_IO, { message: "events hub: could not claim the hub owner lock" });
       }
     }
     ownsOwner = true;

@@ -24,6 +24,7 @@ import {
 import { dirname, join } from "node:path";
 
 import { resolveConfigDir } from "./agent-paths.mjs";
+import { ERROR_CODE } from "./errors.mjs";
 import {
   ROLE_CATALOG_FILENAME,
   ROLE_CATALOG_MAX_BYTES,
@@ -176,7 +177,7 @@ export function writeRoleCatalog(file, catalog, options = {}) {
     }
     return {
       ok: false,
-      code: "CLI_IO",
+      code: ERROR_CODE.CLI_IO,
       message:
         `cannot write the role catalog at ${file} (${err?.code ?? err?.message ?? "unknown error"}). ` +
         "Point MEERKAT_TASKPANEL_CONFIG_DIR at a writable directory, or fix the file's permissions.",

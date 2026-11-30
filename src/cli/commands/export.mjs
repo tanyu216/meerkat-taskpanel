@@ -32,7 +32,7 @@ import {
   MD_GROWTH_FACTOR,
   SSE_SUBSCRIBE_IDLE_MS,
 } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { errorPayload, usageError } from "../../foundation/transport/errors.mjs";
 import { activityFrames, streamFailure } from "../activity-stream.mjs";
 import { hubAnswer, hubError, hubRecords } from "../hub/client.mjs";
@@ -74,7 +74,7 @@ export const cardPath = (outDir, identifier) => join(outDir, `${identifier}.md`)
 export function planTargets(cards, { fileMode, out }) {
   if (!fileMode) return cards.map((card) => ({ card, path: cardPath(out, card.identifier) }));
   if (cards.length !== 1) {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `export md: a single-file target needs exactly one card, got ${cards.length}`,
       details: { cards: cards.length },
     });
@@ -99,7 +99,7 @@ export function assertGrowthGuard(path, content) {
   const previous = readFileSync(path, "utf8");
   if (previous.length === 0) return;
   if (content.length <= previous.length * MD_GROWTH_FACTOR) return;
-  throw new DomainError("MD_GROWTH_GUARD", {
+  throw new DomainError(ERROR_CODE.MD_GROWTH_GUARD, {
     message: `${basename(path)}: rewriting this card would grow it ${(content.length / previous.length).toFixed(1)}× (limit ${MD_GROWTH_FACTOR}×)`,
     details: { path, before: previous.length, after: content.length },
     hint: {
@@ -151,7 +151,7 @@ function watchOwner(ctx) {
 
 function requireBoard(ctx, command) {
   if (ctx.board === null || typeof ctx.board?.url !== "string") {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `${command}: the board coordinates are not resolved`,
     });
   }
@@ -257,7 +257,7 @@ async function watchDetach(ctx, refs, target, ttlMs) {
     if (record?.op === "error" && record.ok === false) throw hubError(record.error);
   }
   if (answer === null) {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: "export watch: the local hub closed before registering the watcher",
     });
   }
@@ -324,7 +324,7 @@ async function watchViaHub(ctx, refs, target, ttlMs) {
     return { streamed: true, exit: CLI_EXIT.ERROR };
   }
   if (!opened) {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: "export watch: the local hub closed before opening the stream",
     });
   }
@@ -619,7 +619,7 @@ export const COMMANDS = [
       for (const ref of uniqueRefs) {
         const { cards } = await ctx.client.post("/api/v1/export", { ref });
         if (!Array.isArray(cards) || cards.length !== 1) {
-          throw new DomainError("CLI_IO", {
+          throw new DomainError(ERROR_CODE.CLI_IO, {
             message: `export watch: expected exactly one card for ${ref}, got ${cards?.length ?? 0}`,
             details: { ref, cards: cards?.length ?? 0 },
           });
@@ -631,7 +631,7 @@ export const COMMANDS = [
           typeof card?.task_id !== "string" ||
           card.task_id === ""
         ) {
-          throw new DomainError("CLI_IO", {
+          throw new DomainError(ERROR_CODE.CLI_IO, {
             message: `export watch: the board's export for ${ref} carried no task_id/identifier`,
             details: { ref },
           });
@@ -718,7 +718,7 @@ export const COMMANDS = [
               typeof card.identifier !== "string" ||
               card.identifier === ""
             ) {
-              throw new DomainError("CLI_IO", {
+              throw new DomainError(ERROR_CODE.CLI_IO, {
                 message: `export watch: refresh for ${identifier} returned no usable card`,
                 details: { task_id: taskId },
               });

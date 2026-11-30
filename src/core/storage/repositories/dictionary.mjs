@@ -13,7 +13,7 @@
  * (§4.4). Nothing else here is exported upward.
  */
 
-import { DomainError } from "../../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { newId } from "../../../foundation/ids.mjs";
 import { dictionaryEntryFromRow } from "../../domain/dictionary.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
@@ -88,7 +88,7 @@ const AGGREGATED_KIND = `(
 export function dictionaryTable(kind) {
   const table = DICTIONARY_TABLES[/** @type {string} */ (kind)];
   if (table === undefined) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `unknown dictionary kind ${JSON.stringify(kind)}`,
       details: { field: "kind", received: kind, allowed: ["assignee", "reporter", "actor"] },
     });

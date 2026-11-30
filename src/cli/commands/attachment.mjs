@@ -23,7 +23,7 @@ import { basename, dirname, resolve } from "node:path";
 
 import { assertAttachmentSize, contentTypeForFilename, normalizeAttachmentContentType } from "../../foundation/attachments.mjs";
 import { ATTACHMENT_MAX_BYTES } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { usageError } from "../../foundation/transport/errors.mjs";
 import { table } from "../output/human.mjs";
 
@@ -57,7 +57,7 @@ export const COMMANDS = [
       try {
         bytes = readFileSync(path);
       } catch (err) {
-        throw new DomainError("CLI_IO", {
+        throw new DomainError(ERROR_CODE.CLI_IO, {
           message: `cannot read ${path}: ${err?.code ?? err?.message ?? String(err)}`,
           details: { file: path },
           hint: { fix: "check the path and that the file is readable" },
@@ -139,7 +139,7 @@ export const COMMANDS = [
       try {
         writeFileSync(out, bytes);
       } catch (err) {
-        throw new DomainError("CLI_IO", {
+        throw new DomainError(ERROR_CODE.CLI_IO, {
           message: `cannot write ${out}: ${err?.code ?? err?.message ?? String(err)}`,
           details: { file: out },
           hint: { fix: "check the path and that the directory is writable" },

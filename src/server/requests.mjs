@@ -35,7 +35,7 @@
  * are still declared by hand — nothing else consumes them.
  */
 
-import { DomainError } from "../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import {
   COMMENT_KINDS,
   inputOf,
@@ -180,7 +180,7 @@ export function trailLimitOr(value, fallback, field) {
   const text = Array.isArray(value) ? String(value.at(-1)) : String(value);
   const parsed = /^\d+$/.test(text.trim()) ? Number.parseInt(text.trim(), 10) : NaN;
   if (!Number.isSafeInteger(parsed)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `${field} must be a non-negative integer (0 = no cap), got ${JSON.stringify(value)}`,
       details: { field, received: value, min: 0 },
       hint: { fix: `${field}=<n> with n >= 0; 0 returns the whole trail` },

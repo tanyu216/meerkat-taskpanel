@@ -28,6 +28,7 @@ import {
 import {
   DB_RAISE_CODES,
   DomainError,
+  ERROR_CODE,
   ERROR_CODES,
   JS_ONLY_CODES,
   SQL_CONSTRAINT_CODES,
@@ -58,6 +59,11 @@ describe("shared/errors", () => {
     const declared = Object.keys(ERROR_CODES).sort();
     assert.deepEqual([...buckets].sort(), declared, "buckets must cover exactly the code set");
     assert.equal(new Set(buckets).size, buckets.length, "no code may live in two buckets");
+  });
+
+  it("ERROR_CODE names every code, and only those codes", () => {
+    assert.deepEqual(Object.keys(ERROR_CODE).sort(), Object.keys(ERROR_CODES).sort());
+    for (const [code, value] of Object.entries(ERROR_CODE)) assert.equal(value, code);
   });
 
   it("the delivery gate code carries a repair hint naming the deliver command", () => {

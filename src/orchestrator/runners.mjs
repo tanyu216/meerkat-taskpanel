@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { ERROR_CODE } from "../foundation/errors.mjs";
 import {
   buildHandoff,
   buildResidentEnvelope,
@@ -1380,7 +1381,7 @@ export async function runWorkflowTick(deps) {
       // re-planning produces the same action, because the delivery report binds
       // its round. It is routed back as a new round (see the function above).
       if (
-        err.code === "ACCEPTANCE_INCOMPLETE" &&
+        err.code === ERROR_CODE.ACCEPTANCE_INCOMPLETE &&
         (action.type === "approve" || action.type === "auto_accept")
       ) {
         const key = `acceptance_blocked|${action.type}|${ref}|r${action.round}`;
@@ -1561,11 +1562,11 @@ export async function runWorkflowTick(deps) {
  * as failed actions.
  */
 const EXPECTED_ACCEPTANCE_SKIP_CODES = new Set([
-  "ACCEPTANCE_INCOMPLETE",
-  "ACCEPTANCE_UNVERIFIED",
-  "ROLLUP_REQUIRED",
-  "ROLLUP_STALE",
-  "REVIEW_PENDING",
+  ERROR_CODE.ACCEPTANCE_INCOMPLETE,
+  ERROR_CODE.ACCEPTANCE_UNVERIFIED,
+  ERROR_CODE.ROLLUP_REQUIRED,
+  ERROR_CODE.ROLLUP_STALE,
+  ERROR_CODE.REVIEW_PENDING,
 ]);
 
 /**

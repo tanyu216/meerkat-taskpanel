@@ -72,7 +72,7 @@
  *     container open (`identifier` + `status`), never a bare "not closeable".
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { EVOLUTION_HOLD_CODES, ROLLUP_NO_EVIDENCE_NOTE } from "../../foundation/constants.mjs";
 import { evolutionRollupGapOf, rollupEvidenceOf, rollupGapOf } from "../domain/acceptance.mjs";
 import { normalizeCommentCreate } from "../domain/comment.mjs";
@@ -867,7 +867,7 @@ export function assertRollupCoverage(ctx, epic, items, evidence = []) {
     if (criteriaGap.duplicates.length > 0)
       parts.push(`${criteriaGap.duplicates.length} duplicate criterion line(s)`);
   }
-  throw new DomainError("ROLLUP_STALE", {
+  throw new DomainError(ERROR_CODE.ROLLUP_STALE, {
     message:
       `${epic.identifier}: the rollup for delivery round ${epic.deliveryRound} does not match ` +
       `its ${criteriaGap === null ? "children" : "children and frozen criteria"} ` +
@@ -933,7 +933,7 @@ function evolutionCriteriaGapOf(container, items) {
 export function assertEpicRollupReady(ctx, epic) {
   const rollup = currentRollup(ctx, epic);
   if (rollup === null) {
-    throw new DomainError("ROLLUP_REQUIRED", {
+    throw new DomainError(ERROR_CODE.ROLLUP_REQUIRED, {
       message:
         `${epic.identifier}: no rollup report for delivery round ${epic.deliveryRound}`,
       details: { taskId: epic.id, identifier: epic.identifier, round: epic.deliveryRound },

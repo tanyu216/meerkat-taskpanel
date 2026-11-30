@@ -41,7 +41,7 @@
  * Pure: no `node:` specifiers.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { AWAITING_REASONS, STATUS } from "./enums.mjs";
 
 export { AWAITING_REASONS };
@@ -63,7 +63,7 @@ export function isAwaitingReason(value) {
  */
 export function assertAwaitingReason(value) {
   if (typeof value === "string" && isAwaitingReason(value)) return value;
-  throw new DomainError("VALIDATION_FAILED", {
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message: `awaiting needs a reason code (one of ${AWAITING_REASONS.join(", ")}), got ${JSON.stringify(value)}`,
     details: { field: "awaiting_reason", received: value, allowed: AWAITING_REASONS },
     hint: { fix: `pick one of ${AWAITING_REASONS.join("|")} — the reason stays an attribute, the question is the comment` },

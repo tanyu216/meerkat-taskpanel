@@ -37,7 +37,7 @@ import { dirname, join } from "node:path";
 
 import { SECRET_FILE_MODE, VERSION, WRITER_LOCK_FILENAME } from "../../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { redactText } from "../../foundation/redact.mjs";
 import { ensureDir } from "./paths.mjs";
 
@@ -95,7 +95,7 @@ export function acquireWriterLock(dataDir, options = {}) {
 
     const holder = readLock(path);
     if (holder !== null && pidMatches(holder.pid, holder.pidStart)) {
-      throw new DomainError("BOARD_ALREADY_RUNNING", {
+      throw new DomainError(ERROR_CODE.BOARD_ALREADY_RUNNING, {
         message: `another taskd (pid ${holder.pid}) already owns ${dataDir}`,
         details: { dataDir, pid: holder.pid, path, startedAt: holder.startedAt ?? null },
         hint: {
@@ -113,7 +113,7 @@ export function acquireWriterLock(dataDir, options = {}) {
     rmSync(path, { force: true });
   }
 
-  throw new DomainError("BOARD_ALREADY_RUNNING", {
+  throw new DomainError(ERROR_CODE.BOARD_ALREADY_RUNNING, {
     message: `could not take the write lock for ${dataDir}: another process keeps winning the race`,
     details: { dataDir, path, pid },
     hint: { fix: `check for another taskd, then remove ${path} if none is running` },
@@ -132,7 +132,7 @@ function createLockFile(path, input) {
     fd = openSync(path, "wx", SECRET_FILE_MODE);
   } catch (err) {
     if (err?.code === "EEXIST") return false;
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `could not create the write lock: ${redactText(err.message)}`,
       details: { path },
       hint: { fix: "check the data directory is writable" },

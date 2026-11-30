@@ -14,7 +14,7 @@
  * removal, and getting it wrong would silently under-count and mis-archive.
  */
 
-import { DomainError } from "../../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { newId } from "../../../foundation/ids.mjs";
 import { LABEL_COLUMNS, labelFromRow, normalizeLabelName } from "../../domain/labels.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
@@ -162,7 +162,7 @@ export function createLabelsRepository(db) {
         .prepare("UPDATE labels SET use_count = use_count + 1, last_seen_at = ? WHERE id = ?")
         .run(now, id);
       if (Number(info.changes) === 0) {
-        throw new DomainError("NOT_FOUND", { message: `no label ${id}`, details: { labelId: id } });
+        throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no label ${id}`, details: { labelId: id } });
       }
       return labelFromRow(selectById.get(id));
     },
@@ -177,7 +177,7 @@ export function createLabelsRepository(db) {
         .prepare("UPDATE labels SET use_count = MAX(use_count - 1, 0) WHERE id = ?")
         .run(id);
       if (Number(info.changes) === 0) {
-        throw new DomainError("NOT_FOUND", { message: `no label ${id}`, details: { labelId: id } });
+        throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no label ${id}`, details: { labelId: id } });
       }
       return labelFromRow(selectById.get(id));
     },

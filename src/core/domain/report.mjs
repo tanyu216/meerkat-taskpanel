@@ -21,7 +21,7 @@ import {
   REPORT_MAX_ITEMS,
   ROLLUP_NO_EVIDENCE_NOTE,
 } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { evidenceCitationIndicesOf, hasNoEvidenceNote } from "./acceptance.mjs";
 import { ACCEPTANCE_STATUSES, EVIDENCE_KINDS, isActorKind } from "./enums.mjs";
 
@@ -458,7 +458,7 @@ export function normalizeReportCreate(input, context) {
 
   if (input !== null && typeof input === "object" && input.round !== undefined && input.round !== null) {
     if (input.round !== taskRound) {
-      throw new DomainError("REPORT_ROUND_MISMATCH", {
+      throw new DomainError(ERROR_CODE.REPORT_ROUND_MISMATCH, {
         message: `report round ${input.round} does not match the task's current delivery round ${taskRound}`,
         details: { field: "round", received: input.round, taskRound },
       });
@@ -468,7 +468,7 @@ export function normalizeReportCreate(input, context) {
   const result = validateReport(input, { taskRound, maxBytes, maxItems });
   if (!result.ok) {
     const noteIssue = result.issues.some((issue) => issue.code === "not_applicable_note");
-    throw new DomainError(noteIssue ? "REPORT_NOT_APPLICABLE_NOTE" : "REPORT_INVALID", {
+    throw new DomainError(noteIssue ? ERROR_CODE.REPORT_NOT_APPLICABLE_NOTE : ERROR_CODE.REPORT_INVALID, {
       message: `report rejected: ${result.issues.map((i) => `${i.path}: ${i.message}`).join("; ")}`,
       details: { issues: result.issues, taskRound },
       hint: { fix: "every acceptance item needs a status, and at least one evidence anchor is required" },
@@ -488,13 +488,13 @@ export function normalizeReportCreate(input, context) {
   // Truncation may not empty the evidence list: an evidence-free report must
   // never reach the gate, not even by accident of size.
   if (evidenceFromJson(evidenceJson).items.length === 0) {
-    throw new DomainError("REPORT_TOO_LARGE", {
+    throw new DomainError(ERROR_CODE.REPORT_TOO_LARGE, {
       message: `evidence cannot fit in ${maxBytes} bytes; trim the anchors and retry`,
       details: { maxBytes, anchors: result.report.evidence.length },
     });
   }
   if (utf8Bytes(acceptanceJson) + utf8Bytes(evidenceJson) > maxBytes) {
-    throw new DomainError("REPORT_TOO_LARGE", {
+    throw new DomainError(ERROR_CODE.REPORT_TOO_LARGE, {
       message: `report payload exceeds ${maxBytes} bytes even after truncation`,
       details: { maxBytes, acceptanceBytes: utf8Bytes(acceptanceJson) },
     });
@@ -533,7 +533,7 @@ export function normalizeImportedReport(input, context) {
 
   if (input !== null && typeof input === "object" && input.round !== undefined && input.round !== null) {
     if (input.round !== taskRound) {
-      throw new DomainError("REPORT_ROUND_MISMATCH", {
+      throw new DomainError(ERROR_CODE.REPORT_ROUND_MISMATCH, {
         message: `report round ${input.round} does not match the task's current delivery round ${taskRound}`,
         details: { field: "round", received: input.round, taskRound },
       });
@@ -543,7 +543,7 @@ export function normalizeImportedReport(input, context) {
   const result = validateReport(input, { taskRound, maxBytes, maxItems, allowEmpty: true });
   if (!result.ok) {
     const noteIssue = result.issues.some((issue) => issue.code === "not_applicable_note");
-    throw new DomainError(noteIssue ? "REPORT_NOT_APPLICABLE_NOTE" : "REPORT_INVALID", {
+    throw new DomainError(noteIssue ? ERROR_CODE.REPORT_NOT_APPLICABLE_NOTE : ERROR_CODE.REPORT_INVALID, {
       message: `imported report rejected: ${result.issues.map((i) => `${i.path}: ${i.message}`).join("; ")}`,
       details: { issues: result.issues, taskRound },
     });
@@ -552,7 +552,7 @@ export function normalizeImportedReport(input, context) {
   const acceptanceJson = JSON.stringify(result.report.acceptance);
   const evidenceJson = JSON.stringify(result.report.evidence);
   if (utf8Bytes(acceptanceJson) + utf8Bytes(evidenceJson) > maxBytes) {
-    throw new DomainError("REPORT_TOO_LARGE", {
+    throw new DomainError(ERROR_CODE.REPORT_TOO_LARGE, {
       message: `report payload exceeds ${maxBytes} bytes`,
       details: { maxBytes, acceptanceBytes: utf8Bytes(acceptanceJson) },
     });

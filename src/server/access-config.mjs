@@ -36,7 +36,7 @@ import { basename, dirname, join } from "node:path";
 
 import { mergeEnvText, parseEnvBool } from "../foundation/env-file.mjs";
 import { ALLOW_CIDRS_ENV, SECRET_DIR_MODE, SECRET_FILE_MODE } from "../foundation/constants.mjs";
-import { DomainError } from "../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { redactText } from "../foundation/redact.mjs";
 import { parseAllowList, parseCidr } from "./cidr.mjs";
 
@@ -55,7 +55,7 @@ const MAX_CIDR_LENGTH = 64;
 function parseBoolean(value, key) {
   const parsed = parseEnvBool(value);
   if (parsed === null) {
-    throw new DomainError("ACCESS_CONFIG_INVALID", {
+    throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
       message: `${key} must be true or false, not ${JSON.stringify(value)}`,
     });
   }
@@ -96,13 +96,13 @@ function readVar(vars, key) {
  */
 export function validateCidrs(value) {
   if (!Array.isArray(value)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "allow_list.cidrs must be an array of CIDR strings",
       details: { field: "allow_list.cidrs" },
     });
   }
   if (value.length > MAX_ALLOW_CIDRS) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `an allow-list may hold at most ${MAX_ALLOW_CIDRS} ranges`,
       details: { field: "allow_list.cidrs", limit: MAX_ALLOW_CIDRS },
     });
@@ -111,20 +111,20 @@ export function validateCidrs(value) {
   const seen = new Set();
   for (const entry of value) {
     if (typeof entry !== "string") {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: "every allow-list entry must be a string",
         details: { field: "allow_list.cidrs" },
       });
     }
     const text = entry.trim();
     if (text === "") {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: "an allow-list entry is empty",
         details: { field: "allow_list.cidrs" },
       });
     }
     if (text.length > MAX_CIDR_LENGTH || parseCidr(text) === null) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `${JSON.stringify(text)} is not a valid CIDR range`,
         details: { field: "allow_list.cidrs", entry: text },
       });
@@ -175,7 +175,7 @@ export function readAccessConfig(input = {}) {
   const cidrs = [];
   for (const entry of entries) {
     if (entry.length > MAX_CIDR_LENGTH || parseCidr(entry) === null) {
-      throw new DomainError("ACCESS_CONFIG_INVALID", {
+      throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
         message: `${JSON.stringify(entry)} in ${envFile ?? "the configuration file"} is not a valid CIDR range`,
         details: { file: envFile, entry },
       });
@@ -188,7 +188,7 @@ export function readAccessConfig(input = {}) {
   const enabled = rawEnabled !== undefined ? parseBoolean(rawEnabled, ALLOW_LIST_ENABLED_ENV) : entries.length > 0;
 
   if (cidrs.length > MAX_ALLOW_CIDRS) {
-    throw new DomainError("ACCESS_CONFIG_INVALID", {
+    throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
       message: `${envFile ?? "the configuration file"} holds more than ${MAX_ALLOW_CIDRS} ranges`,
       details: { file: envFile },
     });
@@ -223,13 +223,13 @@ export function allowListFrom(config) {
 export function writeAccessConfig(input) {
   const { envFile, enabled, cidrs } = input;
   if (typeof envFile !== "string" || envFile === "") {
-    throw new DomainError("ACCESS_CONFIG_INVALID", {
+    throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
       message: "no config file is configured for this board",
       details: { field: "envFile" },
     });
   }
   if (typeof enabled !== "boolean") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "allow_list.enabled must be a boolean",
       details: { field: "allow_list.enabled" },
     });
@@ -262,13 +262,13 @@ export function writeAccessConfig(input) {
  */
 export function writeEnvKeys(envFile, patch) {
   if (typeof envFile !== "string" || envFile === "") {
-    throw new DomainError("ACCESS_CONFIG_INVALID", {
+    throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
       message: "no config file is configured for this board",
       details: { field: "envFile" },
     });
   }
   if (patch === null || typeof patch !== "object") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "config file patch must be an object of KEY=VALUE strings",
       details: { field: "patch" },
     });
@@ -276,7 +276,7 @@ export function writeEnvKeys(envFile, patch) {
   try {
     mkdirSync(dirname(envFile), { recursive: true, mode: SECRET_DIR_MODE });
   } catch (err) {
-    throw new DomainError("ACCESS_CONFIG_INVALID", {
+    throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
       message: `cannot create ${dirname(envFile)}: ${redactText(err.message)}`,
       details: { file: envFile },
       cause: err,
@@ -288,7 +288,7 @@ export function writeEnvKeys(envFile, patch) {
     existing = readFileSync(envFile, "utf8");
   } catch (err) {
     if (err.code !== "ENOENT") {
-      throw new DomainError("ACCESS_CONFIG_INVALID", {
+      throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
         message: `cannot read the configuration: ${redactText(err.message)}`,
         details: { file: envFile },
         cause: err,
@@ -328,7 +328,7 @@ function writeAtomic(file, text) {
     } catch {
       /* nothing to clean up */
     }
-    throw new DomainError("ACCESS_CONFIG_INVALID", {
+    throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
       message: `could not write the configuration: ${redactText(err.message)}`,
       details: { file },
       cause: err,

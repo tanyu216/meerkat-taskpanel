@@ -8,7 +8,7 @@
  * Pure: no `node:` specifiers.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { PRIORITIES, PRIORITY } from "./enums.mjs";
 
 /** Importance rank — higher is more urgent. */
@@ -39,7 +39,7 @@ export function parsePriority(value, options = {}) {
   const { fallback = DEFAULT_PRIORITY } = options;
   if (value === null || value === undefined) return fallback;
   if (typeof value !== "string") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `priority must be a string, got ${typeof value}`,
       details: { field: "priority", received: typeof value, allowed: PRIORITIES },
     });
@@ -47,7 +47,7 @@ export function parsePriority(value, options = {}) {
   const normalized = value.trim().toLowerCase();
   if (normalized === "") return fallback;
   if (!isPriority(normalized)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `unknown priority ${JSON.stringify(value)}`,
       details: { field: "priority", received: value, allowed: PRIORITIES },
     });

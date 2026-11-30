@@ -38,7 +38,7 @@ import {
   SSE_STREAM_MAX_BUFFERED_FRAMES,
   SSE_STREAM_SLOW_MS,
 } from "../foundation/constants.mjs";
-import { DomainError } from "../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { activityToWire } from "../foundation/wire.mjs";
 
 /** Activity events that are pure noise on the wire (§4.3). */
@@ -439,7 +439,7 @@ export function revisionFromRequest(url, req) {
   if (!/^\d+$/.test(raw)) {
     // A `DomainError` rather than a bare one: the details reach the client
     // verbatim, which is the whole point of naming the offending field.
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `after must be a non-negative integer revision, got ${JSON.stringify(raw)}`,
       details: { field: "after", received: raw },
       hint: { fix: "reconnect with ?after=<revision> from a previous event's id" },

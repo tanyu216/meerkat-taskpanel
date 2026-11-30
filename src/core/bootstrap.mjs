@@ -16,7 +16,7 @@
  */
 
 import { readConfigFileVars } from "../foundation/env-config.mjs";
-import { DomainError } from "../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { readSlaConfig } from "../foundation/sla-config.mjs";
 import { createCommands, createContext } from "./commands/index.mjs";
 import { closeDatabase, openDatabase, sqliteVersion } from "./storage/driver.mjs";
@@ -218,7 +218,7 @@ function staleRepositoriesTrap(schema) {
     {
       get(_target, property) {
         if (property === "then") return undefined; // not a thenable
-        throw new DomainError("SCHEMA_MISMATCH", {
+        throw new DomainError(ERROR_CODE.SCHEMA_MISMATCH, {
           message: `the database schema is stale (missing ${schema.missing.join(", ") || "—"}), so repositories are unavailable`,
           details: { missing: schema.missing, unknownApplied: schema.unknownApplied },
           hint: { fix: "open the board read-write so the migrations run, then try again" },

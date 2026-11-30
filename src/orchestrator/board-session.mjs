@@ -19,6 +19,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
+import { ERROR_CODE } from "../foundation/errors.mjs";
 
 import { isProcessAlive, runCli } from "./runtime.mjs";
 
@@ -269,7 +270,7 @@ export function createBoardSession(input = {}) {
     // The final snapshot merges with the close: the board keeps any value the
     // pool did not observe (0013, plan §6.2).
     args.push(...telemetryArgs(input.telemetry));
-    return call(args, { ignore: ["NOT_FOUND"] });
+    return call(args, { ignore: [ERROR_CODE.NOT_FOUND] });
   }
 
   /**

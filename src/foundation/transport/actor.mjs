@@ -42,7 +42,7 @@
  */
 
 import { HUMAN_KIND } from "../constants.mjs";
-import { DomainError } from "../errors.mjs";
+import { DomainError, ERROR_CODE } from "../errors.mjs";
 
 /**
  * Env fallbacks. `kind` says who is writing; `agent` and `human` name the two
@@ -68,7 +68,7 @@ export function resolveActor(input = {}) {
   const declared = flags.actorKind ?? env[ACTOR_ENV_KEYS.kind] ?? null;
 
   if (declared === HUMAN_KIND) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `--actor-kind ${HUMAN_KIND} is reserved — a caller may not claim to be the human`,
       details: { field: "actorKind", received: declared, reserved: HUMAN_KIND },
       hint: {
@@ -80,7 +80,7 @@ export function resolveActor(input = {}) {
   // Flags only, deliberately: an ambient `$TASKCTL_SESSION_ID` in a shell must not
   // turn an unrelated command into a usage error.
   if (flags.sessionId !== undefined && declared === null && flags.asHuman !== true) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "a session id without a kind cannot be attributed — the board has no word for an agent of unknown platform",
       details: { field: "sessionId", received: flags.sessionId, missing: "actorKind" },
       hint: { fix: "pass --actor-kind <platform> alongside --session-id" },

@@ -18,7 +18,7 @@
  */
 
 import { rotateToken } from "../../core/index.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { validateCidrs, writeAccessConfig } from "../access-config.mjs";
 import { arr, bool, shape, str } from "../requests.mjs";
 
@@ -58,7 +58,7 @@ export function registerAccessRoutes(router, surface) {
     ({ body }) => {
       const current = surface.access.get();
       if (current.source === "env") {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: "the allow-list is managed by the process environment; change the service configuration instead",
           details: { reason: "env_managed" },
         });
@@ -66,13 +66,13 @@ export function registerAccessRoutes(router, surface) {
 
       const input = body.allow_list;
       if (input === null || typeof input !== "object" || Array.isArray(input)) {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: "allow_list must be an object",
           details: { field: "allow_list" },
         });
       }
       if (typeof input.enabled !== "boolean") {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: "allow_list.enabled must be a boolean",
           details: { field: "allow_list.enabled" },
         });

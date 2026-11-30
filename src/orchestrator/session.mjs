@@ -23,6 +23,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { cardDirRel, cardFileRel } from "../foundation/card-brief.mjs";
 import { BOARD_ACTOR_ID, DIRECTOR_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
+import { ERROR_CODE } from "../foundation/errors.mjs";
 import { createCpuSampler } from "../foundation/host-cpu.mjs";
 import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
 import {
@@ -3145,7 +3146,7 @@ export function createSessionPool(input = {}) {
             // double-run the interrupt exists to prevent).
             const status = result.details?.status;
             const leftClaimCycle = typeof status === "string" && !holdsClaim(status);
-            if (!leftClaimCycle && result.code !== "EXECUTION_ACTIVE") return;
+            if (!leftClaimCycle && result.code !== ERROR_CODE.EXECUTION_ACTIVE) return;
             const key = typeof row.worker_key === "string" ? row.worker_key : job?.key ?? null;
             const entry = key === null ? undefined : sessions.get(key);
             if (entry === undefined) return;

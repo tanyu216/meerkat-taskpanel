@@ -19,7 +19,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import {
   WORKTREE_CODES,
   createSessionWorktree,
@@ -67,7 +67,7 @@ function guardLine(scope) {
 }
 
 function usageError(message) {
-  return new DomainError("CLI_USAGE", {
+  return new DomainError(ERROR_CODE.CLI_USAGE, {
     message,
     hint: { fix: "run `taskctl worktree --help`" },
   });
@@ -110,7 +110,7 @@ function projectEntryFor(ctx) {
     (candidate) => candidate !== null && typeof candidate === "object" && candidate.project === id,
   );
   if (entry === undefined) {
-    throw new DomainError("PROJECT_DIR_UNMAPPED", {
+    throw new DomainError(ERROR_CODE.PROJECT_DIR_UNMAPPED, {
       message: `no project map entry for '${id}' in ${file}`,
       details: { project: id, file },
       hint: { fix: `register it with \`taskctl project map set ${id} --local-path <dir>\`` },

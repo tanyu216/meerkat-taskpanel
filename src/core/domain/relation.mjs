@@ -16,7 +16,7 @@
  */
 
 import { RELATION_ANCESTOR_CAP, RELATION_CHAIN_MAX, RELATION_FANIN_MAX } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
 import { isContainerKind, RELATION_TYPES, RELATION_TYPE, TASK_KIND } from "./enums.mjs";
 
@@ -28,11 +28,11 @@ import { isContainerKind, RELATION_TYPES, RELATION_TYPE, TASK_KIND } from "./enu
  */
 export function normalizeRelation(edge) {
   if (edge === null || typeof edge !== "object") {
-    throw new DomainError("VALIDATION_FAILED", { message: "relation must be an object" });
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, { message: "relation must be an object" });
   }
   const { type, source, target } = edge;
   if (!RELATION_TYPES.includes(type)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `unknown relation type ${JSON.stringify(type)}`,
       details: { field: "type", received: type, allowed: RELATION_TYPES },
     });
@@ -41,7 +41,7 @@ export function normalizeRelation(edge) {
   assertTaskRef(target, "target");
 
   if (source === target) {
-    throw new DomainError("SELF_REFERENCE", {
+    throw new DomainError(ERROR_CODE.SELF_REFERENCE, {
       message: "a task cannot be related to itself",
       details: { taskId: source, type },
     });
@@ -54,7 +54,7 @@ export function normalizeRelation(edge) {
 
 function assertTaskRef(value, field) {
   if (typeof value !== "string" || value.trim() === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `${field} must be a task id`,
       details: { field, received: value },
     });
@@ -79,10 +79,10 @@ function assertTaskRef(value, field) {
  */
 export function assertParentIsContainer(parentTask, childTask) {
   if (parentTask === null || parentTask === undefined) {
-    throw new DomainError("NOT_FOUND", { message: "parent task does not exist", details: { field: "source" } });
+    throw new DomainError(ERROR_CODE.NOT_FOUND, { message: "parent task does not exist", details: { field: "source" } });
   }
   if (!isContainerKind(parentTask.kind)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `task ${parentTask.identifier ?? parentTask.id} is a ${parentTask.kind}; only a container (epic or evolution) can be a parent`,
       details: { field: "kind", taskId: parentTask.id, kind: parentTask.kind },
     });
@@ -93,7 +93,7 @@ export function assertParentIsContainer(parentTask, childTask) {
       ? [TASK_KIND.TASK, TASK_KIND.EPIC, TASK_KIND.EVOLUTION]
       : [TASK_KIND.TASK];
   if (!allowed.includes(childTask.kind)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `a ${parentTask.kind} cannot parent a ${childTask.kind} card`,
       details: {
         field: "kind",
@@ -128,7 +128,7 @@ export function assertEpicDowngradeAllowed(current, nextKind, children) {
   if (current.kind !== TASK_KIND.EPIC) return; // task → anything: no parent edge to orphan
   if (nextKind === TASK_KIND.EPIC) return; // epic → epic: a no-op, not a downgrade
   if (children.length > 0) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `task ${current.identifier ?? current.id} still has ${children.length} child card(s); an epic with children cannot be downgraded to ${nextKind}`,
       details: { field: "kind", taskId: current.id, kind: nextKind, children: children.length },
     });
@@ -150,7 +150,7 @@ export function assertContainerChildPromotionAllowed(current, nextKind, parentTa
   if (current.kind !== TASK_KIND.TASK) return;
   if (nextKind !== TASK_KIND.EPIC) return;
   if (parentTask?.kind !== TASK_KIND.EVOLUTION) return;
-  throw new DomainError("VALIDATION_FAILED", {
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message:
       `task ${current.identifier ?? current.id} is a child of evolution ` +
       `${parentTask.identifier ?? parentTask.id}; a task under an evolution cannot become an epic`,
@@ -265,7 +265,7 @@ export function assertParentEdgeHasNoReviewCard({ source, target }) {
   for (const [task, field] of [[source, "source"], [target, "target"]]) {
     const identity = reviewIdentityOf(task);
     if (!identity.isReview) continue;
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `a review card cannot be a parent or a child (${task.identifier ?? task.id})`,
       details: {
         field,
@@ -286,7 +286,7 @@ export function assertParentEdgeAllowed(edge, context) {
   if (parent !== undefined) assertParentIsContainer(parent, child);
 
   if (wouldCreateCycle(edges, edge.source, edge.target)) {
-    throw new DomainError("RELATION_CYCLE", {
+    throw new DomainError(ERROR_CODE.RELATION_CYCLE, {
       message: `that parent would create a cycle (${edge.source} is already a descendant of ${edge.target})`,
       details: { source: edge.source, target: edge.target },
     });
@@ -295,7 +295,7 @@ export function assertParentEdgeAllowed(edge, context) {
   const ancestors = ancestorsOf(edges, edge.source);
   const chainLength = ancestors.length + 2; // the parent, the child, and everything above the parent
   if (chainLength > RELATION_CHAIN_MAX) {
-    throw new DomainError("CHAIN_TOO_LONG", {
+    throw new DomainError(ERROR_CODE.CHAIN_TOO_LONG, {
       message: `that parent would make the chain ${chainLength} deep (maximum ${RELATION_CHAIN_MAX})`,
       details: { source: edge.source, target: edge.target, chainLength, max: RELATION_CHAIN_MAX },
     });
@@ -303,7 +303,7 @@ export function assertParentEdgeAllowed(edge, context) {
 
   const children = edges.filter((other) => other.source === edge.source).length;
   if (children >= RELATION_FANIN_MAX) {
-    throw new DomainError("FANIN_TOO_HIGH", {
+    throw new DomainError(ERROR_CODE.FANIN_TOO_HIGH, {
       message: `parent already has ${children} children (maximum ${RELATION_FANIN_MAX})`,
       details: { source: edge.source, children, max: RELATION_FANIN_MAX },
     });
@@ -312,13 +312,13 @@ export function assertParentEdgeAllowed(edge, context) {
   const sourceProject = projectOf(edge.source);
   const targetProject = projectOf(edge.target);
   if (sourceProject === undefined || targetProject === undefined) {
-    throw new DomainError("NOT_FOUND", {
+    throw new DomainError(ERROR_CODE.NOT_FOUND, {
       message: "both ends of a relation must exist",
       details: { source: edge.source, target: edge.target },
     });
   }
   if (sourceProject !== targetProject) {
-    throw new DomainError("CROSS_PROJECT_RELATION", {
+    throw new DomainError(ERROR_CODE.CROSS_PROJECT_RELATION, {
       message: "relations must not cross projects",
       details: { source: edge.source, target: edge.target, sourceProject, targetProject },
     });
@@ -332,7 +332,7 @@ export function assertParentEdgeAllowed(edge, context) {
   // the two layers agree on which of two applicable reasons a row reports.
   const pair = blockedPairOnChain(edges, context.blockEdges ?? [], edge.source, edge.target);
   if (pair !== null) {
-    throw new DomainError("RELATION_CYCLE", {
+    throw new DomainError(ERROR_CODE.RELATION_CYCLE, {
       message: `an ancestor and a descendant cannot depend on each other: ${pair.source} depends on, or is depended on by, ${pair.target}, and this parent would put them on one chain`,
       details: {
         source: edge.source,
@@ -514,14 +514,14 @@ export function blockedPairOnChain(parentEdges, blockEdges, parent, child) {
  */
 export function assertBlockEdgeAllowed(edge, context) {
   if (wouldCreateBlockCycle(context.edges, edge.source, edge.target)) {
-    throw new DomainError("RELATION_CYCLE", {
+    throw new DomainError(ERROR_CODE.RELATION_CYCLE, {
       message: `that would make ${edge.source} depend on itself (it is already blocked by ${edge.target})`,
       details: { source: edge.source, target: edge.target, type: "blocks" },
     });
   }
 
   if (isOnSameParentChain(context.parentEdges ?? [], edge.source, edge.target)) {
-    throw new DomainError("RELATION_CYCLE", {
+    throw new DomainError(ERROR_CODE.RELATION_CYCLE, {
       message: `an ancestor and a descendant cannot depend on each other: ${edge.source} and ${edge.target} are on one parent chain`,
       details: { source: edge.source, target: edge.target, type: "blocks", chain: "ancestor" },
     });

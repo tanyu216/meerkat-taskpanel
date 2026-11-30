@@ -31,7 +31,7 @@
  * for any caller that builds a `DomainError` of its own.
  */
 
-import { DB_RAISE_CODES, DomainError, isDomainError } from "../../foundation/errors.mjs";
+import { DB_RAISE_CODES, DomainError, ERROR_CODE, isDomainError } from "../../foundation/errors.mjs";
 import { redactText } from "../../foundation/redact.mjs";
 
 /** SQLite extended result codes we care about. */
@@ -83,42 +83,42 @@ export const RAISED_CODES = new Set(DB_RAISE_CODES);
  * removes a whole class of silent mis-mapping.
  */
 export const UNIQUE_KEY_CODES = Object.freeze([
-  { columns: ["task_relations.target_task_id"], code: "SINGLE_PARENT_VIOLATION" },
+  { columns: ["task_relations.target_task_id"], code: ERROR_CODE.SINGLE_PARENT_VIOLATION },
   {
     columns: [
       "task_relations.relation_type",
       "task_relations.source_task_id",
       "task_relations.target_task_id",
     ],
-    code: "RELATION_DUPLICATE",
+    code: ERROR_CODE.RELATION_DUPLICATE,
   },
-  { columns: ["tasks.project_id", "tasks.identifier"], code: "IDENTIFIER_CONFLICT" },
-  { columns: ["tasks.project_id", "tasks.source_path"], code: "ID_CONFLICT" },
+  { columns: ["tasks.project_id", "tasks.identifier"], code: ERROR_CODE.IDENTIFIER_CONFLICT },
+  { columns: ["tasks.project_id", "tasks.source_path"], code: ERROR_CODE.ID_CONFLICT },
   // The partial idempotency index (`ux_tasks_idem_active`, 0009): a loss here
   // means another create committed the same key first, not that the input was
   // malformed — see `commands/tasks.mjs#createTask`, which converges onto the
   // existing row instead of surfacing this code.
-  { columns: ["tasks.idem"], code: "IDEM_EXISTS" },
+  { columns: ["tasks.idem"], code: ERROR_CODE.IDEM_EXISTS },
   // 0007's partial index `ux_intake_idem`: a second submit of the same client
   // key resolves to the request that already landed.
-  { columns: ["intake_requests.project_id", "intake_requests.idem"], code: "IDEM_EXISTS" },
-  { columns: ["comments.task_id", "comments.source_seq"], code: "COMMENT_DUPLICATE" },
+  { columns: ["intake_requests.project_id", "intake_requests.idem"], code: ERROR_CODE.IDEM_EXISTS },
+  { columns: ["comments.task_id", "comments.source_seq"], code: ERROR_CODE.COMMENT_DUPLICATE },
   {
     columns: ["agent_sessions.task_id", "agent_sessions.seg", "agent_sessions.owner"],
-    code: "SESSION_DUPLICATE",
+    code: ERROR_CODE.SESSION_DUPLICATE,
   },
-  { columns: ["task_reports.task_id", "task_reports.round"], code: "REPORT_ROUND_MISMATCH" },
+  { columns: ["task_reports.task_id", "task_reports.round"], code: ERROR_CODE.REPORT_ROUND_MISMATCH },
   // 0019: one actor table, keyed by `UNIQUE(normalized_name)` — the old two-column
   // keys (`normalized_name, kind`) are gone with the tables.
-  { columns: ["actors.normalized_name"], code: "DICTIONARY_CONFLICT" },
-  { columns: ["labels.project_id", "labels.norm"], code: "LABEL_CONFLICT" },
-  { columns: ["projects.id"], code: "ID_CONFLICT" },
-  { columns: ["tasks.id"], code: "ID_CONFLICT" },
-  { columns: ["comments.id"], code: "ID_CONFLICT" },
-  { columns: ["actors.id"], code: "ID_CONFLICT" },
-  { columns: ["labels.id"], code: "ID_CONFLICT" },
-  { columns: ["agent_sessions.id"], code: "ID_CONFLICT" },
-  { columns: ["attachments.id"], code: "ID_CONFLICT" },
+  { columns: ["actors.normalized_name"], code: ERROR_CODE.DICTIONARY_CONFLICT },
+  { columns: ["labels.project_id", "labels.norm"], code: ERROR_CODE.LABEL_CONFLICT },
+  { columns: ["projects.id"], code: ERROR_CODE.ID_CONFLICT },
+  { columns: ["tasks.id"], code: ERROR_CODE.ID_CONFLICT },
+  { columns: ["comments.id"], code: ERROR_CODE.ID_CONFLICT },
+  { columns: ["actors.id"], code: ERROR_CODE.ID_CONFLICT },
+  { columns: ["labels.id"], code: ERROR_CODE.ID_CONFLICT },
+  { columns: ["agent_sessions.id"], code: ERROR_CODE.ID_CONFLICT },
+  { columns: ["attachments.id"], code: ERROR_CODE.ID_CONFLICT },
 ]);
 
 /** @param {string[]} columns */
@@ -133,15 +133,15 @@ export const UNIQUE_COLUMNS_TO_CODE = Object.freeze(
 
 /** `CHECK constraint failed: <text>` → reason code, by substring. */
 export const CHECK_TEXT_TO_CODE = Object.freeze([
-  { match: "source_task_id <> target_task_id", code: "SELF_REFERENCE" },
-  { match: "relation_type <> 'related'", code: "RELATION_DIRECTION_INVALID" },
+  { match: "source_task_id <> target_task_id", code: ERROR_CODE.SELF_REFERENCE },
+  { match: "relation_type <> 'related'", code: ERROR_CODE.RELATION_DIRECTION_INVALID },
   // T-20261014-152924 — the `tasks` row's own "a backlog card is never claimed"
   // CHECK. The service now releases the claim as part of the move that leaves
   // the work cycle (`domain/status.mjs#CLAIM_HOLDING_STATUSES`), so this entry is
   // **defensive**: it maps a state that only a foreign writer can produce (a
   // hand-written row, a historical import) to a code that names itself, instead of
   // falling through to a generic `VALIDATION_FAILED`.
-  { match: "claimed_by IS NULL OR status <> 'backlog'", code: "CLAIM_ON_BACKLOG" },
+  { match: "claimed_by IS NULL OR status <> 'backlog'", code: ERROR_CODE.CLAIM_ON_BACKLOG },
 ]);
 
 /** @param {unknown} err */
@@ -201,7 +201,7 @@ export function notNullColumnsFrom(message) {
 export function mapSqliteError(err, context = {}) {
   if (isDomainError(err)) return /** @type {DomainError} */ (err);
   if (!isSqliteError(err)) {
-    return new DomainError("VALIDATION_FAILED", {
+    return new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: redactText(err instanceof Error ? err.message : String(err)),
       details: { ...context },
       cause: err,
@@ -217,7 +217,7 @@ export function mapSqliteError(err, context = {}) {
     // nothing, so the write may be repeated. Callers retry within a bounded
     // budget (`unit-of-work.mjs`); past it, this is what they report — a 503
     // with a `Retry-After`, never the 500 a `VALIDATION_FAILED` used to be.
-    return new DomainError("DB_BUSY", {
+    return new DomainError(ERROR_CODE.DB_BUSY, {
       message: "the database is locked by another writer; the write was not applied",
       details,
       cause: err,
@@ -230,7 +230,7 @@ export function mapSqliteError(err, context = {}) {
     // told the caller its input was wrong when the board was the one that could
     // not work. Contention (`DB_BUSY`, checked above) is the *retryable* sibling;
     // this one is also a 503, but it needs the operator, not a retry clock.
-    return new DomainError("DB_UNAVAILABLE", {
+    return new DomainError(ERROR_CODE.DB_UNAVAILABLE, {
       message: "the database is unavailable; the write was not applied",
       details,
       cause: err,
@@ -244,7 +244,7 @@ export function mapSqliteError(err, context = {}) {
     }
     // An unmapped RAISE is still engine-side text: the code answers the caller,
     // the raw string is kept in `details` for the log surface (③).
-    return new DomainError("VALIDATION_FAILED", {
+    return new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       details: { ...details, unmappedRaise: message },
       cause: err,
     });
@@ -256,7 +256,7 @@ export function mapSqliteError(err, context = {}) {
     if (code !== undefined) {
       return new DomainError(code, { details: { ...details, columns }, cause: err });
     }
-    return new DomainError("VALIDATION_FAILED", {
+    return new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       details: { ...details, columns, unmappedUnique: true },
       cause: err,
     });
@@ -268,14 +268,14 @@ export function mapSqliteError(err, context = {}) {
     if (hit !== undefined) {
       return new DomainError(hit.code, { details: { ...details, check }, cause: err });
     }
-    return new DomainError("VALIDATION_FAILED", {
+    return new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       details: { ...details, check },
       cause: err,
     });
   }
 
   if (errcode === SQLITE_ERRCODE.FOREIGNKEY) {
-    return new DomainError("NOT_FOUND", {
+    return new DomainError(ERROR_CODE.NOT_FOUND, {
       message: "referenced row does not exist",
       details,
       cause: err,
@@ -283,7 +283,7 @@ export function mapSqliteError(err, context = {}) {
   }
 
   if (errcode === SQLITE_ERRCODE.NOTNULL) {
-    return new DomainError("VALIDATION_FAILED", {
+    return new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       details: { ...details, columns: notNullColumnsFrom(message) },
       cause: err,
     });
@@ -294,7 +294,7 @@ export function mapSqliteError(err, context = {}) {
   // log surface) if they need the engine's own words. `safeMessage` at
   // construction would swap a matching string anyway; not passing one makes the
   // intent explicit rather than relying on the guard.
-  return new DomainError("VALIDATION_FAILED", { details, cause: err });
+  return new DomainError(ERROR_CODE.VALIDATION_FAILED, { details, cause: err });
 }
 
 /**

@@ -10,7 +10,7 @@
  */
 
 import { ARCHIVE_AFTER_DAYS, HEARTBEAT_FRESH_MS, IDENTIFIER_PATTERN, LABEL_MAX_LEN } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { identifierPrefix } from "../../foundation/ids.mjs";
 import { AWAITING_REASONS, STATUS, STATUSES, TASK_KINDS, UPDATABLE_KINDS, isActorKind } from "./enums.mjs";
 import { acceptanceFromJson } from "./acceptance.mjs";
@@ -119,7 +119,7 @@ export function isIsoMillis(value) {
  */
 export function assertIsoMillis(value, field) {
   if (!isIsoMillis(value)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `${field} must be an ISO-8601 UTC timestamp with millisecond precision (2026-10-08T00:00:00.000Z)`,
       details: { field, received: value },
     });
@@ -131,21 +131,21 @@ export function assertIsoMillis(value, field) {
 export function toIsoMillis(value, field = "timestamp") {
   if (value instanceof Date) {
     if (Number.isNaN(value.getTime())) {
-      throw new DomainError("VALIDATION_FAILED", { message: `${field} is an invalid Date`, details: { field } });
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, { message: `${field} is an invalid Date`, details: { field } });
     }
     return value.toISOString();
   }
   if (typeof value === "string") {
     const parsed = new Date(value);
     if (Number.isNaN(parsed.getTime())) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `${field} is not a parseable timestamp`,
         details: { field, received: value },
       });
     }
     return parsed.toISOString();
   }
-  throw new DomainError("VALIDATION_FAILED", {
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message: `${field} must be a Date or an ISO-8601 string`,
     details: { field, received: typeof value },
   });
@@ -154,7 +154,7 @@ export function toIsoMillis(value, field = "timestamp") {
 /** @param {unknown} value @param {string} field */
 export function assertNonEmptyString(value, field) {
   if (typeof value !== "string" || value.trim() === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `${field} must be a non-empty string`,
       details: { field, received: value },
     });
@@ -193,7 +193,7 @@ export function identifierFor(projectId, serial) {
  */
 export function identifierForPrefix(prefix, serial, origin = prefix) {
   if (prefix === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `project id ${JSON.stringify(origin)} has no usable identifier prefix`,
       details: { field: "projectId", received: origin },
     });
@@ -213,7 +213,7 @@ export function normalizeLabels(value) {
     }
   }
   if (!Array.isArray(parsed)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "labels must be an array of strings",
       details: { field: "labels", received: typeof value },
     });
@@ -223,7 +223,7 @@ export function normalizeLabels(value) {
     const text = String(label).trim();
     if (text === "") continue;
     if (text.length > LABEL_MAX_LEN) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `labels must be ${LABEL_MAX_LEN} characters or fewer`,
         details: { field: "labels", received: text },
       });
@@ -231,7 +231,7 @@ export function normalizeLabels(value) {
     if (!out.includes(text)) out.push(text);
   }
   if (out.length > 32) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "a task may carry at most 32 labels",
       details: { field: "labels", count: out.length },
     });
@@ -259,7 +259,7 @@ export function normalizeLabels(value) {
 function snapshotKind(value, fallback, field) {
   if (value === undefined || value === null) return fallback;
   if (!isActorKind(value)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `${field} must be a non-empty string`,
       details: { field, received: value },
     });
@@ -276,7 +276,7 @@ function snapshotKind(value, fallback, field) {
  */
 export function normalizeTaskCreate(input, context) {
   if (input === null || typeof input !== "object") {
-    throw new DomainError("VALIDATION_FAILED", { message: "task payload must be an object" });
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, { message: "task payload must be an object" });
   }
   const { now, id, identifier } = context;
   assertIsoMillis(now, "now");
@@ -285,7 +285,7 @@ export function normalizeTaskCreate(input, context) {
   assertNonEmptyString(projectId, "projectId");
   assertNonEmptyString(id, "id");
   if (!isValidIdentifier(identifier)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `identifier ${JSON.stringify(identifier)} is not usable as a task identifier`,
       details: { field: "identifier", received: identifier },
     });
@@ -293,7 +293,7 @@ export function normalizeTaskCreate(input, context) {
 
   const status = input.status ?? "todo";
   if (!STATUSES.includes(status)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `unknown status ${JSON.stringify(status)}`,
       details: { field: "status", received: status, allowed: STATUSES },
     });
@@ -304,7 +304,7 @@ export function normalizeTaskCreate(input, context) {
   // in that status would produce exactly the payload-less black box §2.1 calls a
   // defect. Refused here rather than left as a second door into the state.
   if (status === STATUS.AWAITING) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "a task cannot be created awaiting — move it there from in_progress",
       details: { field: "status", received: status, entry: `${STATUS.IN_PROGRESS} → ${STATUS.AWAITING}` },
       hint: { fix: `create it in progress, then: taskctl issue move <ref> ${STATUS.AWAITING} --reason ${AWAITING_REASONS[0]}` },
@@ -313,7 +313,7 @@ export function normalizeTaskCreate(input, context) {
 
   const kind = input.kind ?? "task";
   if (!TASK_KINDS.includes(kind)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `unknown kind ${JSON.stringify(kind)}`,
       details: { field: "kind", received: kind, allowed: TASK_KINDS },
     });
@@ -425,12 +425,12 @@ export const UPDATABLE_TASK_FIELDS = Object.freeze([
  */
 export function normalizeTaskUpdate(input, context) {
   if (input === null || typeof input !== "object") {
-    throw new DomainError("VALIDATION_FAILED", { message: "task patch must be an object" });
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, { message: "task patch must be an object" });
   }
   assertIsoMillis(context.now, "now");
 
   if (input.status !== undefined) {
-    throw new DomainError("INVALID_TRANSITION", {
+    throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
       message: "status is not a patchable field — use moveStatus/deliver",
       details: { field: "status", hint: "taskctl issue move <identifier> --to <status>" },
     });
@@ -439,7 +439,7 @@ export function normalizeTaskUpdate(input, context) {
   const patch = {};
   for (const field of Object.keys(input)) {
     if (!UPDATABLE_TASK_FIELDS.includes(field)) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `unknown task field ${JSON.stringify(field)}`,
         details: { field, allowed: UPDATABLE_TASK_FIELDS },
       });
@@ -452,7 +452,7 @@ export function normalizeTaskUpdate(input, context) {
     // ADR 0027 — the patch vocabulary is narrower than the create vocabulary:
     // `review` (marker-derived) and `evolution` (create-only) never move here.
     if (!UPDATABLE_KINDS.includes(input.kind)) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `unknown kind ${JSON.stringify(input.kind)}`,
         details: { field: "kind", received: input.kind, allowed: UPDATABLE_KINDS },
         hint: {
@@ -472,7 +472,7 @@ export function normalizeTaskUpdate(input, context) {
   // `meta.acceptance`) is what surfaced it.
   if (input.meta !== undefined) {
     if (input.meta === null || typeof input.meta !== "object" || Array.isArray(input.meta)) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: "meta must be an object",
         details: { field: "meta", received: Array.isArray(input.meta) ? "array" : typeof input.meta },
       });
@@ -481,7 +481,7 @@ export function normalizeTaskUpdate(input, context) {
   }
   if (input.evolution !== undefined) {
     if (input.evolution === null || typeof input.evolution !== "object" || Array.isArray(input.evolution)) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: "evolution must be an object",
         details: {
           field: "evolution",
@@ -515,7 +515,7 @@ export function normalizeTaskUpdate(input, context) {
     if (input[field] !== undefined) patch[field] = input[field];
   }
   if (Object.keys(patch).length === 0) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "task patch is empty",
       details: { allowed: UPDATABLE_TASK_FIELDS },
     });
@@ -612,7 +612,7 @@ export function taskToRow(task, fields = Object.keys(CAMEL).map((c) => CAMEL[c])
   for (const field of fields) {
     const column = inverse.get(field);
     if (column === undefined) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `taskToRow: unknown field ${JSON.stringify(field)}`,
         details: { field },
       });
@@ -641,13 +641,13 @@ export function taskToRow(task, fields = Object.keys(CAMEL).map((c) => CAMEL[c])
 export function isArchivable(task, options) {
   const { now, days = ARCHIVE_AFTER_DAYS } = options;
   if (!isTerminalStatus(task.status)) {
-    throw new DomainError("ARCHIVE_NOT_TERMINAL", {
+    throw new DomainError(ERROR_CODE.ARCHIVE_NOT_TERMINAL, {
       message: `only done/canceled tasks can be archived, this one is ${task.status}`,
       details: { taskId: task.id, status: task.status },
     });
   }
   if (task.archivedAt !== null) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "task is already archived",
       details: { taskId: task.id, archivedAt: task.archivedAt },
     });

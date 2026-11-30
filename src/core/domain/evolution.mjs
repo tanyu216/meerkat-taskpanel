@@ -37,7 +37,7 @@ import {
   EVOLUTION_SLICE_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_MAX,
 } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { acceptanceKey, mergeReportItems, normalizeAcceptanceText } from "./acceptance.mjs";
 
 /** The most criteria one evolution may freeze. */
@@ -76,7 +76,7 @@ export const EVOLUTION_EVALUATION_COMMAND_PREFIX = "command:";
 
 /** @param {unknown} value */
 function validationFailed(message, details) {
-  return new DomainError("VALIDATION_FAILED", { message, details });
+  return new DomainError(ERROR_CODE.VALIDATION_FAILED, { message, details });
 }
 
 /**
