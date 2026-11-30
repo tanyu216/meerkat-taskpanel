@@ -2268,6 +2268,77 @@ describe("taskctl doctor — worker sessions", () => {
     assert.ok(report.attention_reasons.includes("workers: 1"));
     assert.ok(report.attention_reasons.includes("worker_worktrees: 1"));
   });
+
+  /**
+   * A closed record keeps its worktree path forever (the records are retained
+   * for resume), so every cleaned-up lane would otherwise count as a finding.
+   * Only a record with no `closedAt` can still want its tree.
+   */
+  it("counts only the unclosed record whose worktree is gone", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir);
+    seedState(dir);
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      projects: {
+        "worker:T-901:r1": {
+          kind: "worker-session",
+          card: "T-901",
+          round: 1,
+          worktree: join(dir, "gone-closed"),
+          status: "idle",
+          closedAt: at(30 * MIN),
+        },
+        "worker:T-902:r1": {
+          kind: "worker-session",
+          card: "T-902",
+          round: 1,
+          worktree: join(dir, "gone-open"),
+          status: "running",
+          closedAt: null,
+        },
+      },
+    });
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+    assert.deepEqual(
+      report.workers.missing_worktree.map((record) => record.card),
+      ["T-902"],
+    );
+    assert.ok(report.attention_reasons.includes("worker_worktrees: 1"));
+  });
+
+  it("stays quiet when every missing worktree belongs to a closed record", () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir);
+    seedState(dir);
+    writeJson(join(dir, "sessions.state.json"), {
+      version: 3,
+      projects: {
+        "worker:T-903:r1": {
+          kind: "worker-session",
+          card: "T-903",
+          round: 1,
+          worktree: join(dir, "gone-closed"),
+          status: "idle",
+          closedAt: at(45 * MIN),
+        },
+        "worker:T-904:r2": {
+          kind: "worker-session",
+          card: "T-904",
+          round: 2,
+          worktree: join(dir, "gone-closed-2"),
+          status: "idle",
+          closedAt: at(10 * MIN),
+        },
+      },
+    });
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+    assert.deepEqual(report.workers.missing_worktree, []);
+    assert.equal(
+      report.attention_reasons.some((reason) => reason.startsWith("worker_worktrees:")),
+      false,
+    );
+  });
 });
 
 describe("taskctl doctor — the human queue and the loop's dead ends", () => {
