@@ -19,7 +19,7 @@
 
 import { fileURLToPath } from "node:url";
 
-import { CLI_EXIT, EVENT_STREAM_LINE, SSE_SUBSCRIBE_IDLE_MS } from "../../foundation/constants.mjs";
+import { CLI_EXIT, EVENT_STREAM_LINE, HUMAN_KIND, SSE_SUBSCRIBE_IDLE_MS } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { errorPayload } from "../../foundation/transport/errors.mjs";
 import { activityFrames, streamFailure } from "../activity-stream.mjs";
@@ -354,7 +354,7 @@ export const COMMANDS = [
         });
       }
 
-      const human = ctx.identity.actor.kind === "human";
+      const human = ctx.identity.actor.kind === HUMAN_KIND;
       const { pointer } = await ensureHub({
         url: ctx.board.url,
         token: ctx.board.token,

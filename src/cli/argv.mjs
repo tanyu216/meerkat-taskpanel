@@ -15,6 +15,7 @@
  * alone (§F-C2).
  */
 
+import { CLI_NAME } from "../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 
 /**
@@ -197,7 +198,7 @@ export function bindFlags(tokenized, specs, where, helpTarget, options = {}) {
   /** @type {Record<string, unknown>} */
   const bound = {};
   const known = new Map(specs.map((spec) => [spec.flag, spec]));
-  const helpCommand = helpTarget === "" ? "taskctl" : `taskctl ${helpTarget}`;
+  const helpCommand = helpTarget === "" ? CLI_NAME : `${CLI_NAME} ${helpTarget}`;
 
   for (const [name, values] of tokenized) {
     const spec = known.get(name);
@@ -265,7 +266,7 @@ export function parseArgv(argv, registry) {
   const { positionals, indices, flags } = tokenize(argv);
   // First pass: the globals only, and *leniently* — a command flag is not an
   // error until we know which command it belongs to.
-  const globals = bindFlags(flags, GLOBAL_FLAGS, "taskctl", "", { lenient: true });
+  const globals = bindFlags(flags, GLOBAL_FLAGS, CLI_NAME, "", { lenient: true });
   const wantsVersion = globals.version === true;
   const [groupName, commandName, ...rest] = positionals;
 

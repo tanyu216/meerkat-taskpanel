@@ -7,6 +7,7 @@
  * its id without anybody having to remember it.
  */
 
+import { SESSION_STATUS } from "../../foundation/board-vocabulary.mjs";
 import { sessionId as deriveSessionId } from "../../foundation/ids.mjs";
 import { usageError } from "../../foundation/transport/errors.mjs";
 import { table } from "../output/human.mjs";
@@ -208,7 +209,7 @@ export const COMMANDS = [
           fix: "the row id already names one session",
         });
       }
-      const status = ctx.flags.failed === true ? "failed" : "closed";
+      const status = ctx.flags.failed === true ? SESSION_STATUS.FAILED : SESSION_STATUS.CLOSED;
       const telemetry = telemetryBody(ctx.flags);
       const base = `/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}/sessions`;
       const { session } = hasId

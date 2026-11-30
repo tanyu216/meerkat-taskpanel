@@ -57,6 +57,7 @@ import {
   TASKD_MAX_RSS_BYTES,
   VERSION,
 } from "../foundation/constants.mjs";
+import { SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { withLogContext } from "../foundation/log.mjs";
 import { slaConfigToWire } from "../foundation/wire.mjs";
@@ -1132,7 +1133,7 @@ export function startSessionReaper(input) {
           event: "session_reaped",
           scanned: result.scanned,
           reaped: result.reaped.length,
-          status: "failed",
+          status: SESSION_STATUS.FAILED,
         });
       }
     } catch (err) {

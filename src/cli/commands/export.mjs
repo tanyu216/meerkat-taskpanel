@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { TERMINAL_CARD_STATUSES } from "../../foundation/card-brief.mjs";
 import {
   CLI_EXIT,
+  HUMAN_KIND,
   MD_GROWTH_FACTOR,
   SSE_SUBSCRIBE_IDLE_MS,
 } from "../../foundation/constants.mjs";
@@ -161,7 +162,7 @@ function requireBoard(ctx, command) {
 /** Find or start the hub for this board. */
 async function ensureWatchHub(ctx) {
   const board = requireBoard(ctx, "export watch");
-  const human = ctx.identity.actor.kind === "human";
+  const human = ctx.identity.actor.kind === HUMAN_KIND;
   return ensureHub({
     url: board.url,
     token: board.token,

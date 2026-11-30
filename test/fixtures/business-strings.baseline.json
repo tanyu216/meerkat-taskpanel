@@ -2,11 +2,6 @@
   "generated": "2026-11-30",
   "counts": [
     {
-      "value": "TASKD_ALLOW_CIDRS",
-      "file": "src/server/auth.mjs",
-      "count": 1
-    },
-    {
       "value": "assignee",
       "file": "src/cli/commands/issue.mjs",
       "count": 13
@@ -68,11 +63,6 @@
     },
     {
       "value": "auto",
-      "file": "src/cli/commands/issue.mjs",
-      "count": 1
-    },
-    {
-      "value": "auto",
       "file": "src/orchestrator/options.mjs",
       "count": 3
     },
@@ -127,24 +117,9 @@
       "count": 3
     },
     {
-      "value": "blocks",
-      "file": "src/cli/commands/relation.mjs",
-      "count": 1
-    },
-    {
-      "value": "change",
-      "file": "src/cli/commands/comment.mjs",
-      "count": 1
-    },
-    {
       "value": "change",
       "file": "src/orchestrator/runners.mjs",
       "count": 7
-    },
-    {
-      "value": "closed",
-      "file": "src/cli/commands/session.mjs",
-      "count": 1
     },
     {
       "value": "closed",
@@ -179,7 +154,7 @@
     {
       "value": "command",
       "file": "src/cli/commands/report.mjs",
-      "count": 3
+      "count": 1
     },
     {
       "value": "command",
@@ -189,31 +164,16 @@
     {
       "value": "commit",
       "file": "src/cli/commands/report.mjs",
-      "count": 4
-    },
-    {
-      "value": "confirm",
-      "file": "src/cli/commands/comment.mjs",
-      "count": 1
-    },
-    {
-      "value": "confirm_request",
-      "file": "src/cli/commands/comment.mjs",
-      "count": 1
+      "count": 2
     },
     {
       "value": "coverage",
       "file": "src/cli/commands/report.mjs",
-      "count": 3
+      "count": 2
     },
     {
       "value": "coverage",
       "file": "src/foundation/worktree-guard.mjs",
-      "count": 1
-    },
-    {
-      "value": "decision",
-      "file": "src/cli/commands/comment.mjs",
       "count": 1
     },
     {
@@ -230,16 +190,6 @@
       "value": "decision",
       "file": "src/orchestrator/session.mjs",
       "count": 2
-    },
-    {
-      "value": "defect",
-      "file": "src/cli/commands/comment.mjs",
-      "count": 1
-    },
-    {
-      "value": "discuss",
-      "file": "src/cli/commands/comment.mjs",
-      "count": 1
     },
     {
       "value": "done",
@@ -270,21 +220,6 @@
       "value": "done",
       "file": "src/orchestrator/session.mjs",
       "count": 4
-    },
-    {
-      "value": "epic",
-      "file": "src/cli/commands/report.mjs",
-      "count": 2
-    },
-    {
-      "value": "evolution",
-      "file": "src/cli/commands/issue.mjs",
-      "count": 2
-    },
-    {
-      "value": "evolution",
-      "file": "src/cli/commands/report.mjs",
-      "count": 2
     },
     {
       "value": "evolution",
@@ -334,7 +269,7 @@
     {
       "value": "failed",
       "file": "src/cli/commands/session.mjs",
-      "count": 3
+      "count": 2
     },
     {
       "value": "failed",
@@ -352,34 +287,9 @@
       "count": 17
     },
     {
-      "value": "failed",
-      "file": "src/server/index.mjs",
-      "count": 1
-    },
-    {
       "value": "high",
       "file": "src/foundation/sla-patrol.mjs",
       "count": 10
-    },
-    {
-      "value": "human",
-      "file": "src/cli/commands/events.mjs",
-      "count": 1
-    },
-    {
-      "value": "human",
-      "file": "src/cli/commands/export.mjs",
-      "count": 1
-    },
-    {
-      "value": "human",
-      "file": "src/cli/commands/issue.mjs",
-      "count": 3
-    },
-    {
-      "value": "human",
-      "file": "src/cli/index.mjs",
-      "count": 1
     },
     {
       "value": "human",
@@ -394,11 +304,6 @@
     {
       "value": "human",
       "file": "src/orchestrator/runners.mjs",
-      "count": 1
-    },
-    {
-      "value": "human",
-      "file": "src/server/routes/tasks.mjs",
       "count": 1
     },
     {
@@ -434,21 +339,6 @@
     {
       "value": "medium",
       "file": "web/src/components/create/CreateTaskModal.vue",
-      "count": 1
-    },
-    {
-      "value": "not_applicable",
-      "file": "src/cli/commands/report.mjs",
-      "count": 1
-    },
-    {
-      "value": "not_met",
-      "file": "src/cli/commands/report.mjs",
-      "count": 6
-    },
-    {
-      "value": "note",
-      "file": "src/cli/commands/comment.mjs",
       "count": 1
     },
     {
@@ -539,7 +429,7 @@
     {
       "value": "path",
       "file": "src/cli/commands/report.mjs",
-      "count": 6
+      "count": 1
     },
     {
       "value": "path",
@@ -583,13 +473,8 @@
     },
     {
       "value": "question",
-      "file": "src/cli/commands/comment.mjs",
-      "count": 1
-    },
-    {
-      "value": "question",
       "file": "src/cli/commands/issue.mjs",
-      "count": 3
+      "count": 2
     },
     {
       "value": "question",
@@ -754,26 +639,6 @@
     {
       "value": "task",
       "file": "web/src/stores/activity.js",
-      "count": 1
-    },
-    {
-      "value": "taskctl",
-      "file": "src/cli/argv.mjs",
-      "count": 2
-    },
-    {
-      "value": "taskctl",
-      "file": "src/cli/index.mjs",
-      "count": 3
-    },
-    {
-      "value": "unknown",
-      "file": "src/cli/commands/issue.mjs",
-      "count": 2
-    },
-    {
-      "value": "unknown",
-      "file": "src/cli/commands/report.mjs",
       "count": 1
     },
     {
