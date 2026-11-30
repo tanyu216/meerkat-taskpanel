@@ -13,6 +13,7 @@
  * keeps the projection usable (and testable) without a board.
  */
 
+import { ACTIVITY_EVENT } from "./board-vocabulary.mjs";
 import { EVOLUTION_MAX_ROUNDS_DEFAULT, EVOLUTION_SLICE_ROUNDS_DEFAULT } from "./constants.mjs";
 import { projectPrefix } from "./ids.mjs";
 import { reviewIdentityOf } from "./review-identity.mjs";
@@ -250,7 +251,7 @@ export function waiverOf(task) {
  */
 export function waiversFromActivities(activities) {
   return (Array.isArray(activities) ? activities : [])
-    .filter((activity) => activity?.event === "report_waived")
+    .filter((activity) => activity?.event === ACTIVITY_EVENT.REPORT_WAIVED)
     .map((activity) => ({
       round: Number(activity.changes?.round ?? 0),
       reason: String(activity.changes?.reason ?? ""),

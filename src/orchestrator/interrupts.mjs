@@ -42,6 +42,7 @@ import {
   STATUS_TODO,
 } from "../foundation/constants.mjs";
 
+import { ACTIVITY_EVENT } from "../foundation/board-vocabulary.mjs";
 import { STATE_FILES } from "../foundation/loop-state.mjs";
 
 /** The statuses in which a card keeps its execution claim (see `status.mjs`). */
@@ -327,7 +328,7 @@ export function pruneInterruptRequests(stateDir, options = {}) {
 /** Is this activity the moment a card left its claim cycle? */
 export function isInterruptActivity(activity) {
   const event = String(activity?.event ?? "");
-  if (event !== "task_moved" && event !== "task_resumed") return false;
+  if (event !== ACTIVITY_EVENT.TASK_MOVED && event !== ACTIVITY_EVENT.TASK_RESUMED) return false;
   const changes = activity?.changes;
   if (changes === null || typeof changes !== "object") return false;
   return leavesClaimCycle(changes.from, changes.to);

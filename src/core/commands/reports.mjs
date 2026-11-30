@@ -10,6 +10,7 @@
  */
 
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
+import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
 import { assertWaiverRequest } from "../domain/delivery-gate.mjs";
 import { isContainerKind, STATUS } from "../domain/enums.mjs";
 import { evidenceFromJson, normalizeReportCreate } from "../domain/report.mjs";
@@ -102,7 +103,7 @@ export function writeReport(ctx, input) {
         taskId: task.id,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "report_written",
+        event: ACTIVITY_EVENT.REPORT_WRITTEN,
         changes: { round: report.round, reportId: report.id, deliveryRound: updated.deliveryRound },
         createdAt: now,
       });
@@ -113,7 +114,7 @@ export function writeReport(ctx, input) {
 
   if (typeof ctx.logger === "function") {
     ctx.logger({
-      event: "report_written",
+      event: ACTIVITY_EVENT.REPORT_WRITTEN,
       identifier,
       round: result.report.round,
       report_id: result.report.id,
@@ -213,7 +214,7 @@ export function deliver(ctx, input) {
           taskId: task.id,
           actorKind: actor.kind,
           actorId: actor.id,
-          event: "report_waived",
+          event: ACTIVITY_EVENT.REPORT_WAIVED,
           changes: {
             from: task.status,
             to: moved.status,
@@ -284,7 +285,7 @@ export function deliver(ctx, input) {
         taskId: task.id,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "task_delivered",
+        event: ACTIVITY_EVENT.TASK_DELIVERED,
         changes: {
           from: task.status,
           to: moved.status,
@@ -312,7 +313,7 @@ export function deliver(ctx, input) {
 
   if (typeof ctx.logger === "function" && observed !== null) {
     ctx.logger({
-      event: "task_delivered",
+      event: ACTIVITY_EVENT.TASK_DELIVERED,
       identifier: observed.identifier,
       from: observed.from,
       to: observed.to,

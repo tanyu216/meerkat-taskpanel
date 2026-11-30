@@ -21,6 +21,7 @@
  *     history of the refusal stays readable.
  */
 
+import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
 import { INTAKE_TEXT_MAX } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { normalizeIdem } from "../domain/idem.mjs";
@@ -129,7 +130,7 @@ export function createIntake(ctx, input) {
           taskId: null,
           actorKind: actor.kind,
           actorId: actor.id,
-          event: "intake_requested",
+          event: ACTIVITY_EVENT.INTAKE_REQUESTED,
           changes: { intake_id: request.id, project_id: request.projectId },
           createdAt: now,
         });
@@ -220,7 +221,7 @@ export function completeIntake(ctx, input) {
         taskId: null,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "intake_consumed",
+        event: ACTIVITY_EVENT.INTAKE_CONSUMED,
         changes: { intake_id: row.id, refs },
         createdAt: now,
       });
@@ -267,7 +268,7 @@ export function failIntake(ctx, input) {
         taskId: null,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "intake_failed",
+        event: ACTIVITY_EVENT.INTAKE_FAILED,
         changes: { intake_id: row.id, reason },
         createdAt: now,
       });

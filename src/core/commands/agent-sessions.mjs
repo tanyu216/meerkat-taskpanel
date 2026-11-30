@@ -5,6 +5,7 @@
 
 import { normalizeSessionTelemetry } from "../domain/session-telemetry.mjs";
 import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
+import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { requireSessionMeta } from "../storage/repositories/agent-sessions.mjs";
 import { isProcessAlive } from "../storage/writer-lock.mjs";
@@ -113,7 +114,7 @@ export function registerSession(ctx, input) {
         taskId: task.id,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "session_registered",
+        event: ACTIVITY_EVENT.SESSION_REGISTERED,
         changes: { sessionId: session.id, seg: session.seg, ownerKind: session.ownerKind, phase: session.phase },
         createdAt: now,
       });
@@ -154,7 +155,7 @@ export function closeSession(ctx, input) {
         taskId: session.taskId,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "session_closed",
+        event: ACTIVITY_EVENT.SESSION_CLOSED,
         changes: { sessionId: session.id, status: session.status },
         createdAt: now,
       });
