@@ -101,29 +101,36 @@ describe("loop/subscribe — event rules", () => {
     );
   });
 
-  it("wakes only for a task_created in a project this host carries", () => {
-    const created = (project) =>
-      activity("task_created", {
+  it("wakes only for a project-scoped event in a project this host carries", () => {
+    const created = (event) => (project) =>
+      activity(event, {
         changes: project === undefined ? {} : { project_id: project },
         actor_kind: "human",
         actor_id: "terry",
       });
     const local = { agents: [], isLocalProject: (project) => project === "LOCAL" };
 
-    assert.equal(classify(created("LOCAL"), local), "dispatch");
-    assert.equal(classify(created("REMOTE"), local), "ignore");
-    // Fail open: no project identity on the frame is an older board, and the
-    // loop must keep working against it.
-    assert.equal(classify(created(undefined), local), "dispatch");
-    assert.equal(classify(created(""), local), "dispatch");
-    assert.equal(classify(created(7), local), "dispatch");
-    // An older caller that passes no predicate keeps today's behaviour.
-    assert.equal(classify(created("REMOTE"), { agents: [] }), "dispatch");
+    // A new card and a human's intake request both name their project
+    // (`task_created` / `intake_requested` changes). An intake request must
+    // reach the supervisor that carries the project and no other — that is the
+    // routing rule, not just a saved rescan.
+    for (const event of ["task_created", "intake_requested"]) {
+      const frame = created(event);
+      assert.equal(classify(frame("LOCAL"), local), "dispatch", event);
+      assert.equal(classify(frame("REMOTE"), local), "ignore", event);
+      // Fail open: no project identity on the frame is an older board, and the
+      // loop must keep working against it.
+      assert.equal(classify(frame(undefined), local), "dispatch", event);
+      assert.equal(classify(frame(""), local), "dispatch", event);
+      assert.equal(classify(frame(7), local), "dispatch", event);
+      // An older caller that passes no predicate keeps today's behaviour.
+      assert.equal(classify(frame("REMOTE"), { agents: [] }), "dispatch", event);
+    }
   });
 
-  it("does not filter events other than task_created", () => {
-    // Only `task_created` carries a project id; a moved card still wakes even
-    // when its project would not.
+  it("does not filter events that name no project", () => {
+    // A moved card names no project; the host that would not carry it still
+    // wakes, exactly as before.
     const moved = activity("task_moved", {
       changes: { from: "in_progress", to: "todo" },
       actor_kind: "human",
@@ -678,6 +685,44 @@ describe("loop/subscribe — the process loop", () => {
       },
     );
     assert.equal(runs, 1);
+  });
+
+  it("routes an intake_requested to the supervisor that carries its project", async () => {
+    const run = async (project) => {
+      const controller = new AbortController();
+      let runs = 0;
+      await runSubscribe(
+        { agents: ["linus"], eventDebounceMs: 0, eventDebounceMaxMs: 0, eventContinueMinMs: 0, sseIdleMs: 1_000, projectsJson: "/cfg/projects.json" },
+        {},
+        {
+          controller,
+          dispatchEnabled: true,
+          loopConfig: { continueEnabled: true, eventContinueEnabled: true },
+          log: () => {},
+          localProjectIdentities: () => ({ ok: true, projects: new Set(["LOCAL"]), file: "/cfg/projects.json" }),
+          streamEvents: async ({ onOpen, onEvent }) => {
+            onOpen();
+            onEvent({
+              id: 1,
+              data: {
+                event: "intake_requested",
+                actor_kind: "human",
+                actor_id: "terry",
+                changes: { intake_id: "r-1", project_id: project },
+              },
+            });
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            controller.abort();
+            return { reason: "aborted" };
+          },
+          runContinue: async () => { runs += 1; },
+          sleep: async () => {},
+        },
+      );
+      return runs;
+    };
+    assert.equal(await run("REMOTE"), 0, "another machine's request does not wake this loop");
+    assert.equal(await run("LOCAL"), 1, "the project's own supervisor wakes");
   });
 
   it("fails open on an unreadable map, warning once and still waking", async () => {

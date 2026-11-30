@@ -295,8 +295,11 @@ export function readUnownedTodos(opts, log, run = runCli, now = Date.now) {
 
 /**
  * The intake lane's input: every request still waiting for a decision, oldest
- * first. The read is bounded by `--board-limit`; a request whose project has no
- * local directory is skipped by the caller, not here.
+ * first. The read is bounded by `--board-limit`. The caller routes each row on
+ * the host that carries its project; a row no host routes is settled `failed`
+ * after the routing window (`runIntakeTick`), so this read is not scoped to the
+ * local map — a request for another machine's project has to stay visible to
+ * the supervisor here until it is routed or refused.
  *
  * @param {object} opts
  * @param {(message: string) => void} log

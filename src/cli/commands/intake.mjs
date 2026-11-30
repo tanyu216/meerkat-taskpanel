@@ -4,7 +4,10 @@
  * A human's free-text work description is submitted here (the web uses the same
  * route); the supervisor reads the pending queue through `list`, and the
  * decision lane answers with `complete` (the cards it filed) or `fail` (why it
- * could not). The CLI is an HTTP client — it never opens SQLite.
+ * could not). This is also the create path for a card whose project has no
+ * local directory: the board's `intake_requested` event routes the request by
+ * `project_id` to the supervisor that carries the project. The CLI is an HTTP
+ * client — it never opens SQLite.
  *
  * `complete`/`fail` converge on a request that is already in that terminal
  * state: a retried answer returns the row that landed. A contradiction between
@@ -33,7 +36,7 @@ function requestLine(request) {
 export const COMMANDS = [
   {
     name: "create",
-    summary: "Submit a free-text work description for the decision lane.",
+    summary: "Submit a free-text work description; the supervisor that carries the project files the cards.",
     usage: "intake create --project <id> --text <text> [--idem <key>]",
     positionals: [],
     flags: [

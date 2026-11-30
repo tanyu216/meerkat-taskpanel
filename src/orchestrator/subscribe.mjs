@@ -216,12 +216,15 @@ export function classify(activity, context) {
     return "dispatch";
   }
   if (isOwnWrite(activity, context)) return "ignore";
-  // `task_created` is the one frame that names a project (the writer puts
-  // `project_id` on its `changes`), so it is the one event filtered by what this
-  // host carries. A frame without the field is an older board or a board that
-  // never wrote it: fail open, because a silent loop is worse than a rescan the
-  // poll discards.
-  if (event === ACTIVITY_EVENT.TASK_CREATED) {
+  // Two frames name their project on `changes`: a new card (`task_created`) and
+  // a human's free-text request (`intake_requested`). Both are filtered by what
+  // this host carries — the same `projects.json` ownership rule the poll uses.
+  // For an intake request that is the routing rule, not an optimisation: the
+  // supervisor that carries the project opens the decision lane, and a host
+  // that does not must not act on it. A frame without the field is an older
+  // board or a board that never wrote it: fail open, because a silent loop is
+  // worse than a rescan the poll discards.
+  if (event === ACTIVITY_EVENT.TASK_CREATED || event === ACTIVITY_EVENT.INTAKE_REQUESTED) {
     const project = typeof changes.project_id === "string" ? changes.project_id.trim() : "";
     if (
       project !== "" &&

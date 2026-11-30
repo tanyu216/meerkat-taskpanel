@@ -106,7 +106,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 
 | Command | Purpose |
 |---|---|
-| `intake create --project <id> --text <text> [--idem <key>]` | Submit a free-text work description; the decision lane files the cards. `--idem` makes a retried submit return the first request. |
+| `intake create --project <id> --text <text> [--idem <key>]` | Submit a free-text work description; the board routes it by `project_id` to the supervisor that carries the project, and that supervisor's decision lane files the cards. `--idem` makes a retried submit return the first request. |
 | `intake list [--status pending\|consumed\|failed] [--project <id>] [--limit <n>]` | Read requests oldest first; the supervisor's pending scan. |
 | `intake get <id>` | Read one request. |
 | `intake complete <id> --created <ref> [--created <ref>]…` | Record the cards a request produced (comma-separated lists are accepted). |
