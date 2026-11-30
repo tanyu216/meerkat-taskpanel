@@ -35,13 +35,15 @@ import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, ren
 import { basename, dirname, join } from "node:path";
 
 import { mergeEnvText, parseEnvBool } from "../foundation/env-file.mjs";
-import { ALLOW_CIDRS_ENV, SECRET_DIR_MODE, SECRET_FILE_MODE } from "../foundation/constants.mjs";
+import {
+  ALLOW_CIDRS_ENV,
+  ALLOW_LIST_ENABLED_ENV,
+  SECRET_DIR_MODE,
+  SECRET_FILE_MODE,
+} from "../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { redactText } from "../foundation/redact.mjs";
 import { parseAllowList, parseCidr } from "./cidr.mjs";
-
-/** The env-file key for the allow-list master switch. */
-export const ALLOW_LIST_ENABLED_ENV = "TASKD_ALLOW_LIST_ENABLED";
 
 /** The two ranges the panel seeds when no policy has been saved. */
 export const DEFAULT_ALLOW_CIDRS = Object.freeze(["192.168.0.0/16", "10.0.0.0/8"]);

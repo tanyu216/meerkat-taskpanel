@@ -17,6 +17,7 @@
 
 import { join, resolve } from "node:path";
 
+import { CONFIG_DIR_ENV } from "./constants.mjs";
 import { STATE_FILES } from "./loop-state.mjs";
 import { repoRoot } from "./runtime-locator.mjs";
 
@@ -63,9 +64,6 @@ export function nativeAgentPath(home, kind, nativeAgent) {
   return join(home, table.dir, `${name}.${table.ext}`);
 }
 
-/** The directory holding the machine-local config; overrides the program root. */
-export const KIND_CONFIG_DIR_ENV = "MEERKAT_TASKPANEL_CONFIG_DIR";
-
 /** Per-kind config files are `<program root>/.env.<actor-kind>`. */
 const KIND_CONFIG_FILE_PREFIX = ".env.";
 
@@ -85,7 +83,7 @@ const KIND_TOKEN = /^[A-Za-z0-9_-]+$/;
 export function resolveConfigDir(options = {}) {
   const env = options.env ?? process.env;
   const cwd = options.cwd ?? process.cwd();
-  const override = env[KIND_CONFIG_DIR_ENV];
+  const override = env[CONFIG_DIR_ENV];
   if (typeof override === "string" && override.trim() !== "") {
     return resolve(cwd, override.trim());
   }

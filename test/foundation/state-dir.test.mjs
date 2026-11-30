@@ -15,11 +15,11 @@ import {
   agentPaths,
   legacyLoopStateDir,
 } from "../../src/foundation/agent-paths.mjs";
+import { STATE_DIR_ENV } from "../../src/foundation/constants.mjs";
 import { loopStateDir, QUEUE_FILES, STATE_FILES } from "../../src/foundation/loop-state.mjs";
 import {
   hasLoopState,
   resolveLoopState,
-  STATE_DIR_ENV,
 } from "../../src/foundation/state-dir.mjs";
 
 const CONFIG_ROOT = "/srv/board";
