@@ -410,6 +410,16 @@ Each card in a git project runs in its own worktree, created from the project's 
 workspace registry (`workspaces.json`) is the durable record; a rework reuses the same
 worktree and branch so uncommitted work, the plan and the evidence survive.
 
+The patrol is the close-out. Once acceptance has landed the lane, a clean, merged lane is
+removed within a tick — directory, `.git/worktrees/<slug>` entry and branch together — and
+its registry record goes with it. A dirty or unmerged lane is kept and reported with its card
+and owner. A lane whose card is gone from the board is an orphan: it is removed only after a
+one-hour grace, and only while clean and merged. The same pass reconciles the half-cleaned
+states git still carries — a `prunable` registration, a directory whose `.git` link is
+dangling, a lane branch without its worktree — and drops a record that no longer names
+anything. `taskctl worktree sweep --dry-run` gives a session the lane report
+(`would_remove` / `kept` with a reason); a session's own sweep never removes a lane.
+
 ### Session worktrees: the human half
 
 A human working in a session worktree is not a card session. The supervisor never opens,

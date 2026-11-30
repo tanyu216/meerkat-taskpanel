@@ -62,9 +62,11 @@ import {
   lstatSync,
   mkdirSync,
   readlinkSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   unlinkSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -72,7 +74,7 @@ import { dirname, join, resolve } from "node:path";
 import { MEERKAT_PROCESS_DIR, taskDirName } from "../foundation/card-brief.mjs";
 import { probeGitRef, probeLocalBranch, readCurrentBranch } from "../foundation/git-ref.mjs";
 import { QUEUE_FILES } from "../foundation/loop-state.mjs";
-import { parseWorktreeList } from "../foundation/worktree.mjs";
+import { isLoopBranch, isMerged, isUnder, parseWorktreeList } from "../foundation/worktree.mjs";
 import { readJsonFile, writeJsonFile } from "./queue.mjs";
 
 /** Workspace failures are orchestrator-local; they never cross the board API. */
@@ -636,10 +638,17 @@ function removalReason({ path, removed, run }) {
  * *other* dirt is left in place and its branch is kept — the owner may still
  * need the changes, and a removal that cannot run is never forced.
  *
- * @param {{workspace: object, run?: Function, removeDir?: Function}} input
+ * `into` is the integration ref the caller already verified the branch is on.
+ * `git branch -d` judges "merged" against the checkout's HEAD, which under the
+ * integration strategy need not be the branch's landing target; when `-d`
+ * refuses and `into` proves the branch is an ancestor, `-D` completes the
+ * removal instead of leaving a merged branch behind. Without `into` the safer
+ * `-d` answer stands.
+ *
+ * @param {{workspace: object, run?: Function, removeDir?: Function, into?: string|null}} input
  * @returns {{ok: boolean, worktreeRemoved: boolean, branchRemoved: boolean, cleared: string[], reason: string|null}}
  */
-export function removeWorkspace({ workspace, run = runGit, removeDir = removeDirSync }) {
+export function removeWorkspace({ workspace, run = runGit, removeDir = removeDirSync, into = null }) {
   const projectDir = String(workspace.project_dir ?? "");
   const path = String(workspace.path ?? "");
   const branch = String(workspace.branch ?? "");
@@ -664,7 +673,16 @@ export function removeWorkspace({ workspace, run = runGit, removeDir = removeDir
     };
   }
 
-  const deleted = run("git", ["-C", projectDir, "branch", "-d", branch]);
+  let deleted = run("git", ["-C", projectDir, "branch", "-d", branch]);
+  if ((deleted === null || deleted.status !== 0) && into !== null && branch !== "") {
+    // `-d` compares against HEAD, not the branch's landing target. Only the
+    // caller's explicit ancestor proof unlocks `-D`; an unmerged branch keeps
+    // the refusal and stays for its owner.
+    const ancestor = isMerged({ root: projectDir, branch, into, run });
+    if (ancestor.ok === true && ancestor.merged === true) {
+      deleted = run("git", ["-C", projectDir, "branch", "-D", branch]);
+    }
+  }
   if (deleted === null || deleted.status !== 0) {
     return {
       ok: false,
@@ -1619,6 +1637,60 @@ export function reusableReworkWorkspace({
 }
 
 /**
+ * How long a lane whose card is gone from the board is kept before its clean,
+ * merged tree is removed. A bounded wait covers the moment a card is archived
+ * while its lane is still being read, and makes the orphan cleanup a fact of
+ * the clock rather than of somebody remembering it.
+ */
+export const ORPHAN_LANE_GRACE_MS = 60 * 60 * 1000;
+
+/** The lane branch's landing target, or a coded refusal. */
+function landingTargetFor({ projectDir, entry, run }) {
+  return resolveLandingTarget({ projectDir, entry, run });
+}
+
+/** Is `branch` already on `into`? A coded answer; "cannot tell" is never merged. */
+function branchOnIntegration({ projectDir, branch, into, run }) {
+  const merged = isMerged({ root: projectDir, branch, into, run });
+  if (merged.ok !== true) {
+    return { ok: false, reason: merged.message ?? "cannot compare the lane branch with the integration branch" };
+  }
+  if (merged.merged !== true) return { ok: false, reason: `not merged into ${into}` };
+  return { ok: true, into };
+}
+
+/** How long ago the record's lane appeared, or `null` when nothing can say. */
+function recordAgeMs(record, { stat, nowMs }) {
+  const created = Date.parse(String(record?.created_at ?? ""));
+  if (Number.isFinite(created)) return Math.max(0, nowMs - created);
+  try {
+    return Math.max(0, nowMs - stat(String(record?.path ?? "")).mtimeMs);
+  } catch {
+    return null;
+  }
+}
+
+/** The card's owner as a display name, or `null`. */
+function cardOwner(task) {
+  if (task === null || task === undefined) return null;
+  const assignee = task.assignee;
+  if (typeof assignee === "string" && assignee.trim() !== "") return assignee.trim();
+  const named = assignee?.display_name ?? task.claimed_by_actor?.display_name;
+  return typeof named === "string" && named.trim() !== "" ? named.trim() : null;
+}
+
+/** `TP-0001-fix-the-rail` → the longest identifier it starts with at a boundary. */
+function identifierForName(name, identifiers) {
+  const value = String(name ?? "");
+  let best = null;
+  for (const identifier of identifiers) {
+    if (value !== identifier && !value.startsWith(`${identifier}-`)) continue;
+    if (best === null || identifier.length > best.length) best = identifier;
+  }
+  return best;
+}
+
+/**
  * Remove the workspaces of terminal cards. Called from the patrol pass, which
  * already reads the board; never from a turn's completion (the reviewer may
  * still need the tree).
@@ -1627,6 +1699,16 @@ export function reusableReworkWorkspace({
  * lands under the same `merge_ref` check as the acceptance pass; without it the
  * sweep would merge into whatever happens to be checked out. `strategy` is the
  * loop's landing strategy, so a human close lands exactly like an acceptance.
+ *
+ * `absentRefs` names the cards the patrol asked the board about and did not
+ * find. Such a lane is an orphan: once it is older than `orphanGraceMs` and is
+ * clean and already merged, it is removed without landing (there is no card to
+ * accept). A dirty or unmerged orphan is kept and reported. A card that is
+ * merely *unknown* — the read failed, capped, or the caller passed no set — is
+ * still treated as live and kept, the conservative direction.
+ *
+ * A terminal lane is removed only after its branch is proven on the landing
+ * target; a `canceled` card's unmerged work stays where its owner left it.
  *
  * @param {{
  *   stateDir: string,
@@ -1639,6 +1721,9 @@ export function reusableReworkWorkspace({
  *   mkdir?: Function,
  *   rename?: Function,
  *   now?: Function,
+ *   stat?: Function,
+ *   orphanGraceMs?: number,
+ *   absentRefs?: Set<string>,
  *   log?: (line: string) => void,
  * }} input
  */
@@ -1653,12 +1738,16 @@ export function sweepWorkspaces({
   mkdir = mkdirSync,
   rename = renameSync,
   now = Date.now,
+  stat = statSync,
+  orphanGraceMs = ORPHAN_LANE_GRACE_MS,
+  absentRefs = new Set(),
   log = () => {},
 }) {
   const registry = readWorkspaceRegistry(stateDir);
   const byIdentifier = new Map((tasks ?? []).map((task) => [task.identifier, task]));
   const kept = [];
   const removed = [];
+  const nowMs = Number(now());
   for (const record of registry.workspaces) {
     const task = byIdentifier.get(record.identifier);
     const terminal = task !== undefined && (task.status === "done" || task.status === "canceled");
@@ -1670,15 +1759,58 @@ export function sweepWorkspaces({
         kept.push(record);
         continue;
       }
-      if (isStaleWorkspaceRecord(record, { exists, run })) {
-        removed.push(record);
-        log(
-          `workspace: dropping ${record.identifier} r${record.round} record — ` +
-            `${record.path} and ${record.branch} are both gone`,
-        );
+      const orphan = task === undefined && absentRefs.has(record.identifier);
+      if (!orphan) {
+        if (isStaleWorkspaceRecord(record, { exists, run })) {
+          removed.push(record);
+          log(
+            `workspace: dropping ${record.identifier} r${record.round} record — ` +
+              `${record.path} and ${record.branch} are both gone`,
+          );
+          continue;
+        }
+        kept.push(record);
         continue;
       }
-      kept.push(record);
+      const ageMs = recordAgeMs(record, { stat, nowMs });
+      if (ageMs === null) {
+        kept.push({ ...record, reason: "cannot read its age" });
+        log(`workspace: orphan lane ${record.identifier} kept (cannot read its age)`);
+        continue;
+      }
+      if (ageMs < orphanGraceMs) {
+        kept.push({ ...record, reason: `orphan younger than ${Math.round(orphanGraceMs / 60_000)}m` });
+        continue;
+      }
+      const entry = record.project ? entryFor(record.project) : null;
+      const target = landingTargetFor({ projectDir: record.project_dir, entry, run });
+      if (target.ok !== true) {
+        kept.push({ ...record, reason: target.message });
+        log(`workspace: orphan lane ${record.identifier} kept (${target.message})`);
+        continue;
+      }
+      const onTarget = branchOnIntegration({
+        projectDir: record.project_dir,
+        branch: record.branch,
+        into: target.ref,
+        run,
+      });
+      if (onTarget.ok !== true) {
+        kept.push({ ...record, reason: onTarget.reason });
+        log(`workspace: orphan lane ${record.identifier} kept (${onTarget.reason})`);
+        continue;
+      }
+      const gone = removeWorkspace({ workspace: record, run, into: target.ref });
+      if (gone.ok || gone.worktreeRemoved) {
+        removed.push(record);
+        log(
+          `workspace: removed orphan lane ${record.path} (${record.branch}) — ` +
+            `no card on the board and merged into ${target.ref}`,
+        );
+      } else {
+        kept.push({ ...record, reason: gone.reason });
+        log(`workspace: orphan lane ${record.path} was not removed (${gone.reason}); left for its owner`);
+      }
       continue;
     }
     if (isBusy(record.path)) {
@@ -1690,11 +1822,11 @@ export function sweepWorkspaces({
       removed.push(record);
       continue;
     }
+    const entry = record.project ? entryFor(record.project) : null;
     // A `done` card means landed: a human close (and a crash between the merge
     // and the cleanup) is caught here. Merging an already-merged branch is a
     // no-op ("Already up to date"). A conflict keeps the tree for a human.
     if (task.status === "done") {
-      const entry = record.project ? entryFor(record.project) : null;
       if (record.project && entry === null) {
         // Landing needs the project's own rules. Without a registered entry the
         // checked-out branch is only a guess, and a guess here merges work into
@@ -1726,7 +1858,28 @@ export function sweepWorkspaces({
         continue;
       }
     }
-    const result = removeWorkspace({ workspace: record, run });
+    const target = landingTargetFor({ projectDir: record.project_dir, entry, run });
+    if (target.ok !== true) {
+      kept.push({ ...record, reason: target.message });
+      log(`workspace: ${record.identifier} lane kept (${target.message})`);
+      continue;
+    }
+    const onTarget = branchOnIntegration({
+      projectDir: record.project_dir,
+      branch: record.branch,
+      into: target.ref,
+      run,
+    });
+    if (onTarget.ok !== true) {
+      // An unmerged lane is never removed: its work exists only on the branch.
+      kept.push({ ...record, reason: onTarget.reason });
+      log(
+        `workspace: ${record.path} kept — ${onTarget.reason}` +
+          (task?.identifier ? ` (card ${task.identifier}${cardOwner(task) ? `, owner ${cardOwner(task)}` : ""})` : ""),
+      );
+      continue;
+    }
+    const result = removeWorkspace({ workspace: record, run, into: target.ref });
     for (const relative of result.cleared) {
       log(`workspace: ${record.path}: cleared the build-artifact link ${relative}`);
     }
@@ -1736,12 +1889,391 @@ export function sweepWorkspaces({
         log(`workspace: ${record.branch} is unmerged; the lane branch was left in place`);
       }
     } else {
-      kept.push(record);
-      log(`workspace: ${record.path} was not removed (${result.reason}); left for its owner`);
+      kept.push({ ...record, reason: result.reason });
+      const owner = cardOwner(task);
+      log(
+        `workspace: ${record.path} was not removed (${result.reason}); left for ` +
+          `card ${task.identifier}${owner ? ` (owner ${owner})` : ""}`,
+      );
     }
   }
   if (removed.length > 0) {
-    writeJsonFile(registryPath(stateDir), { version: 1, workspaces: kept });
+    writeJsonFile(registryPath(stateDir), {
+      version: 1,
+      workspaces: kept.map((entry) => {
+        const record = { ...entry };
+        delete record.reason;
+        return record;
+      }),
+    });
   }
   return { removed, kept };
+}
+
+/**
+ * Reconcile the lane artifacts git still carries against the board and the
+ * registry: a clean, merged lane whose card is terminal or gone is removed; a
+ * stale registration is pruned; a dangling directory is removed; a dirty,
+ * unmerged, live or unreadable lane is kept and reported with its card and
+ * owner.
+ *
+ * This is the reality side of the close-out. `sweepWorkspaces` judges the
+ * registry's records (and lands a terminal card); this pass exists for what no
+ * record names any more — the half-states git keeps describing after a crash:
+ *
+ *   * a **prunable** registration (`git worktree list` carries a `prunable`
+ *     line): the admin entry outlived its directory, or the directory lost its
+ *     `.git` link. The registration is pruned; a directory that survives is
+ *     then a dangling lane and follows the same rule as one found by scanning;
+ *   * a **dangling** directory (`.git` points at a missing admin): git can no
+ *     longer read it, so its committed work is the branch. A merged branch
+ *     makes the directory disposable; an unmerged one keeps both and is
+ *     reported;
+ *   * an **unrecorded** lane worktree or lane branch: the card's state decides;
+ *     a confirmed absent card is an orphan, removed only after the grace and
+ *     only when merged and clean.
+ *
+ * Only a `lane/` branch, a registry record, or a directory name matching a card
+ * identifier makes a directory a lane; anything else is left for its human
+ * owner. A busy path (a queued card's tree) is never touched.
+ *
+ * @param {{
+ *   stateDir: string,
+ *   tasks?: object[],
+ *   absentRefs?: Set<string>,
+ *   projects?: Array<{dir: string, project?: string|null, entry?: object|null}>,
+ *   isBusy?: (path: string) => boolean,
+ *   entryFor?: (project: string) => object|null,
+ *   run?: Function,
+ *   exists?: Function,
+ *   stat?: Function,
+ *   readdir?: Function,
+ *   rm?: Function,
+ *   now?: Function,
+ *   orphanGraceMs?: number,
+ *   log?: (line: string) => void,
+ * }} input
+ * @returns {{removed: object[], repaired: object[], pruned: object[], kept: object[]}}
+ */
+export function sweepLaneArtifacts({
+  stateDir,
+  tasks = [],
+  absentRefs = new Set(),
+  projects = [],
+  isBusy = () => false,
+  entryFor = () => null,
+  run = runGit,
+  exists = existsSync,
+  stat = statSync,
+  readdir = readdirSync,
+  rm = rmSync,
+  now = Date.now,
+  orphanGraceMs = ORPHAN_LANE_GRACE_MS,
+  log = () => {},
+}) {
+  const records = readWorkspaceRegistry(stateDir).workspaces;
+  const byIdentifier = new Map((tasks ?? []).map((task) => [task.identifier, task]));
+  const identifiers = new Set();
+  for (const task of tasks ?? []) if (typeof task?.identifier === "string") identifiers.add(task.identifier);
+  for (const record of records) if (typeof record?.identifier === "string") identifiers.add(record.identifier);
+  // A card the board confirmed gone names no task, but its identifier is still
+  // the one a lane directory or branch carries.
+  for (const identifier of absentRefs) if (typeof identifier === "string") identifiers.add(identifier);
+
+  const removed = [];
+  const repaired = [];
+  const pruned = [];
+  const kept = [];
+  const dropped = new Set();
+  const nowMs = Number(now());
+
+  const recordForPath = (path) => records.find((record) => samePath(record.path, path)) ?? null;
+  const cardState = (task, identifier) => {
+    if (task !== null && task !== undefined) {
+      return task.status === "done" || task.status === "canceled" ? "terminal" : "live";
+    }
+    return identifier !== null && identifier !== undefined && absentRefs.has(identifier) ? "absent" : "unknown";
+  };
+  const ageOf = (path) => {
+    try {
+      return Math.max(0, nowMs - stat(path).mtimeMs);
+    } catch {
+      return null;
+    }
+  };
+  /**
+   * A directory that is only the loop's process directory, named like a card
+   * id: the shell a removed lane leaves when its branch and admin are already
+   * gone. A human session tree holds source files, and the repository rule
+   * forbids naming one after a card id, so this narrow shape is the loop's.
+   */
+  const isLaneShell = (name, path) => {
+    if (!/^[A-Za-z0-9]+-[0-9]+(?:$|[-._])/.test(name)) return false;
+    try {
+      const entries = readdir(path);
+      return entries.every((entry) => entry === MEERKAT_PROCESS_DIR);
+    } catch {
+      return false;
+    }
+  };
+  const describe = (path, branch, identifier, task) => {
+    const owner = cardOwner(task);
+    const card = identifier ? ` card ${identifier}${owner ? `, owner ${owner}` : ""}` : "";
+    return `${path ?? "(no worktree)"} (${branch ?? "(no branch)"})${card}`;
+  };
+  const keep = (payload) => {
+    kept.push(payload);
+    return payload;
+  };
+  const targetFor = (dir, entry) => landingTargetFor({ projectDir: dir, entry, run });
+  const branchExists = (dir, branch) => {
+    const probe = probeLocalBranch({ projectDir: dir, ref: branch, run });
+    return probe.ok === true && probe.exists === true;
+  };
+  const deleteBranch = (dir, branch) => {
+    const deleted = run("git", ["-C", dir, "branch", "-D", branch]);
+    return deleted !== null && deleted.status === 0;
+  };
+  const dropRecordFor = (record) => {
+    if (record !== null && typeof record.identifier === "string") dropped.add(record.identifier);
+  };
+
+  for (const project of projects ?? []) {
+    const dir = String(project?.dir ?? "");
+    if (dir === "") continue;
+    const projectEntry =
+      project?.entry ?? (typeof project?.project === "string" ? entryFor(project.project) : null);
+    // An operations project may name a launch pad rather than a checkout; it
+    // has no lanes and is not an error.
+    if (!isInsideGitWorkTree(dir, { run })) continue;
+    const listed = run("git", ["-C", dir, "worktree", "list", "--porcelain"]);
+    if (listed === null || listed.status !== 0) {
+      log(`lane closeout: cannot list the worktrees of ${dir}; left alone`);
+      continue;
+    }
+    const laneRoot = join(dir, ".worktrees");
+    // git prints resolved paths (`/var` → `/private/var` on macOS) and the
+    // project directory may be named lexically; compare canonical forms.
+    const laneRootCanonical = canonicalPath(laneRoot);
+    const worktrees = parseWorktreeList(String(listed.stdout ?? "")).filter(
+      (entry) => isUnder(canonicalPath(entry.path), laneRootCanonical) && isLoopBranch(entry.branch),
+    );
+    const registeredPaths = new Set(worktrees.map((entry) => canonicalPath(entry.path)));
+    // Registrations this pass already judged by its own route (a pruned stale
+    // entry falls out of `registeredPaths` and must not be judged twice).
+    const seenPaths = new Set();
+
+    for (const tree of worktrees) {
+      if (isBusy(tree.path)) continue;
+      if (typeof tree.locked === "string") {
+        keep({ path: tree.path, branch: tree.branch, identifier: null, reason: `locked (${tree.locked})` });
+        continue;
+      }
+      const record = recordForPath(tree.path);
+      const identifier = record?.identifier ?? identifierForName(String(tree.branch).slice("lane/".length), identifiers);
+      const task = identifier ? (byIdentifier.get(identifier) ?? null) : null;
+      const state = cardState(task, identifier);
+      const prunable = typeof tree.prunable === "string";
+      const present = exists(tree.path);
+      const usable = present && !prunable && isInsideGitWorkTree(tree.path, { run });
+      const label = describe(tree.path, tree.branch, identifier, task);
+
+      if (usable) {
+        // The record phase owns a usable registered lane; a live or unknown
+        // card's unrecorded lane is working state, not residue.
+        if (record !== null) continue;
+        if (state === "live" || state === "unknown") {
+          keep({ path: tree.path, branch: tree.branch, identifier, reason: state === "live" ? "a live card's lane" : "the card is unknown" });
+          continue;
+        }
+        if (state === "absent") {
+          const ageMs = ageOf(tree.path);
+          if (ageMs === null || ageMs < orphanGraceMs) {
+            keep({ path: tree.path, branch: tree.branch, identifier, reason: `orphan younger than ${Math.round(orphanGraceMs / 60_000)}m` });
+            continue;
+          }
+        }
+        const target = targetFor(dir, projectEntry);
+        if (target.ok !== true) {
+          keep({ path: tree.path, branch: tree.branch, identifier, reason: target.message });
+          log(`lane closeout: kept ${label} — ${target.message}`);
+          continue;
+        }
+        const onTarget = branchOnIntegration({ projectDir: dir, branch: tree.branch, into: target.ref, run });
+        if (onTarget.ok !== true) {
+          keep({ path: tree.path, branch: tree.branch, identifier, reason: onTarget.reason });
+          log(`lane closeout: kept ${label} — ${onTarget.reason}`);
+          continue;
+        }
+        const gone = removeWorkspace({
+          workspace: {
+            identifier,
+            round: record?.round ?? 1,
+            path: tree.path,
+            branch: tree.branch,
+            project_dir: dir,
+          },
+          run,
+          into: target.ref,
+        });
+        if (gone.ok || gone.worktreeRemoved) {
+          removed.push({ path: tree.path, branch: tree.branch, identifier, reason: `clean and merged into ${target.ref}` });
+          log(`lane closeout: removed ${label} — clean and merged into ${target.ref}`);
+        } else {
+          keep({ path: tree.path, branch: tree.branch, identifier, reason: gone.reason });
+          log(`lane closeout: kept ${label} — ${gone.reason}`);
+        }
+        continue;
+      }
+
+      // Half-cleaned: a prunable registration and/or a dangling directory. Its
+      // committed work is the branch; only a proven merge makes it disposable.
+      // The stale registration itself is unusable either way, so it is pruned
+      // first; the directory and branch follow only after the merge is proven.
+      if (prunable) {
+        const prunedAdmin = run("git", ["-C", dir, "worktree", "prune"]);
+        if (prunedAdmin !== null && prunedAdmin.status === 0) pruned.push({ path: tree.path, branch: tree.branch });
+        registeredPaths.delete(canonicalPath(tree.path));
+        seenPaths.add(canonicalPath(tree.path));
+      }
+      const target = targetFor(dir, projectEntry);
+      if (target.ok !== true) {
+        keep({ path: tree.path, branch: tree.branch, identifier, reason: target.message });
+        continue;
+      }
+      if (branchExists(dir, tree.branch)) {
+        const onTarget = branchOnIntegration({ projectDir: dir, branch: tree.branch, into: target.ref, run });
+        if (onTarget.ok !== true) {
+          keep({ path: tree.path, branch: tree.branch, identifier, reason: onTarget.reason });
+          log(`lane closeout: kept ${label} — ${onTarget.reason}`);
+          continue;
+        }
+      }
+      if (present) rm(tree.path, { recursive: true, force: true });
+      if (branchExists(dir, tree.branch)) deleteBranch(dir, tree.branch);
+      dropRecordFor(record);
+      repaired.push({
+        path: tree.path,
+        branch: tree.branch,
+        identifier,
+        reason: prunable
+          ? present
+            ? "pruned a stale registration and removed its dangling directory"
+            : "pruned a stale registration"
+          : "removed a dangling lane directory",
+      });
+      log(`lane closeout: repaired ${label} — ${repaired.at(-1).reason}`);
+    }
+
+    // Directories git no longer lists at all. Only a lane marker (a `lane/`
+    // branch, a registry record, or a card-identifier name) makes one a lane;
+    // a human session tree is left alone.
+    let names = [];
+    try {
+      names = readdir(laneRoot);
+    } catch {
+      names = [];
+    }
+    for (const name of names) {
+      if (name.startsWith(".")) continue;
+      const path = join(laneRoot, name);
+      if (registeredPaths.has(canonicalPath(path)) || seenPaths.has(canonicalPath(path))) continue;
+      if (isBusy(path)) continue;
+      let directory = false;
+      try {
+        directory = stat(path).isDirectory();
+      } catch {
+        directory = false;
+      }
+      if (!directory) continue;
+      const branch = `lane/${name}`;
+      const record = recordForPath(path) ?? records.find((entry) => entry.branch === branch) ?? null;
+      const hasBranch = branchExists(dir, branch);
+      const identifier = record?.identifier ?? identifierForName(name, identifiers);
+      const task = identifier ? (byIdentifier.get(identifier) ?? null) : null;
+      const state = cardState(task, identifier);
+      const label = describe(path, hasBranch ? branch : null, identifier, task);
+      // A worktree root carries its own `.git` link; a plain subdirectory of
+      // the checkout has none, and `rev-parse --is-inside-work-tree` would
+      // answer `true` for it by walking up to the project.
+      const usable = exists(join(path, ".git")) && isInsideGitWorkTree(path, { run });
+      if (usable) {
+        // A healthy checkout outside the `lane/` namespace is a session tree;
+        // it belongs to its human.
+        keep({ path, branch: hasBranch ? branch : null, identifier, reason: "a worktree outside the lane namespace" });
+        continue;
+      }
+      const provableCard = identifier !== null && (state === "terminal" || state === "absent");
+      const shell = !hasBranch && record === null && !provableCard && isLaneShell(name, path);
+      if (!hasBranch && record === null && !provableCard && !shell) {
+        keep({ path, branch: null, identifier, reason: "not a recognisable lane" });
+        continue;
+      }
+      if (!hasBranch && (state === "absent" || shell)) {
+        const ageMs = ageOf(path);
+        if (ageMs === null || ageMs < orphanGraceMs) {
+          keep({ path, branch: null, identifier, reason: `orphan younger than ${Math.round(orphanGraceMs / 60_000)}m` });
+          continue;
+        }
+      }
+      const target = targetFor(dir, projectEntry);
+      if (target.ok !== true) {
+        keep({ path, branch: hasBranch ? branch : null, identifier, reason: target.message });
+        log(`lane closeout: kept ${label} — ${target.message}`);
+        continue;
+      }
+      if (hasBranch) {
+        const onTarget = branchOnIntegration({ projectDir: dir, branch, into: target.ref, run });
+        if (onTarget.ok !== true) {
+          keep({ path, branch, identifier, reason: onTarget.reason });
+          log(`lane closeout: kept ${label} — ${onTarget.reason}`);
+          continue;
+        }
+      }
+      rm(path, { recursive: true, force: true });
+      if (hasBranch) deleteBranch(dir, branch);
+      dropRecordFor(record);
+      repaired.push({
+        path,
+        branch: hasBranch ? branch : null,
+        identifier,
+        reason: hasBranch ? "removed a dangling lane directory" : "removed a leftover lane directory",
+      });
+      log(`lane closeout: repaired ${label} — ${repaired.at(-1).reason}`);
+    }
+
+    // Lane branches that outlived their worktree. A terminal or gone card's
+    // merged branch is residue; an unmerged one is kept for its owner.
+    const refs = run("git", ["-C", dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/lane/"]);
+    if (refs === null || refs.status !== 0) continue;
+    const checkedOut = new Set(worktrees.map((tree) => tree.branch).filter(Boolean));
+    const branches = String(refs.stdout ?? "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    for (const branch of branches) {
+      if (checkedOut.has(branch)) continue;
+      if (records.some((record) => record.branch === branch)) continue;
+      const identifier = identifierForName(branch.slice("lane/".length), identifiers);
+      const task = identifier ? (byIdentifier.get(identifier) ?? null) : null;
+      const state = cardState(task, identifier);
+      if (state !== "terminal" && state !== "absent") continue;
+      const target = targetFor(dir, projectEntry);
+      if (target.ok !== true) continue;
+      const onTarget = branchOnIntegration({ projectDir: dir, branch, into: target.ref, run });
+      if (onTarget.ok !== true) {
+        // An unmerged branch is the only copy of that work; it stays and is
+        // reported with the card it belonged to.
+        keep({ path: null, branch, identifier, reason: onTarget.reason });
+        log(`lane closeout: kept branch ${branch} (card ${identifier}) — ${onTarget.reason}`);
+        continue;
+      }
+      deleteBranch(dir, branch);
+      removed.push({ path: null, branch, identifier, reason: `merged lane branch without a worktree` });
+      log(`lane closeout: removed the leftover lane branch ${branch} (merged into ${target.ref})`);
+    }
+  }
+
+  for (const identifier of dropped) removeWorkspaceRecord(stateDir, { identifier });
+  return { removed, repaired, pruned, kept };
 }

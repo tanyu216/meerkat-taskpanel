@@ -31,8 +31,15 @@ The ref values live in the project map, not here; `CLAUDE.md` states them for or
    (the loop rejected the delivery the round before) reuses the rejected round's
    `lane/<ref>` worktree, branch and uncommitted work instead of creating
    `lane/<ref>-r<round>`; do not create or move that tree by hand.
-4. Landing order: merge first, then `git worktree remove`, then `git branch -d`. A worktree with
-   uncommitted changes is never removed.
+4. Landing order: merge first, then `git worktree remove`, then the lane branch. A worktree with
+   uncommitted changes is never removed. After the merge the loop's patrol closes the lane out:
+   a clean, merged lane is removed within a tick, directory, `.git/worktrees/<slug>` entry and
+   `lane/…` branch together. A dirty or unmerged lane is kept and reported with its card and
+   owner. A card that is gone from the board leaves an orphan lane, removed only after a one-hour
+   grace and only while it is clean and merged. A half-cleaned state — a `prunable` registration,
+   a directory whose `.git` link is dangling, or a lane branch without its worktree — is repaired
+   on the next patrol. `taskctl worktree sweep --dry-run` reports what the loop would remove and
+   what it keeps; a session's own sweep never removes a lane.
 5. `.worktrees/` and `.claude/worktrees/` belong in `.gitignore` and `.dockerignore`; a session
    worktree is never registered in the loop's `workspaces.json`.
 6. **Off switch:** deleting this file removes the project from the guard's protected set;
