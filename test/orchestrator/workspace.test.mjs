@@ -15,6 +15,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -195,7 +196,7 @@ describe("orchestrator/workspace — create and remove", () => {
       previousBranch: "lane/TP-0001",
       run,
       mkdir: () => {},
-      exists: () => true,
+      exists: (candidate) => candidate === "/p/.git",
     });
     assert.equal(result.ok, true);
     const { created_at, ...workspace } = result.workspace;
@@ -331,6 +332,85 @@ describe("orchestrator/workspace — create and remove", () => {
     );
   });
 
+  it("re-attaches a lane branch left behind by a killed add, instead of failing on already exists", () => {
+    // The default runner's 10 s timeout can kill `worktree add -b` after git
+    // created the branch but before any worktree was registered (TP-0493). No
+    // record is written, so every later pass retried `-b` and hit "already
+    // exists" forever. The branch is the card's own slot: re-attach it.
+    const { run, calls } = recorder([
+      ["rev-parse --abbrev-ref HEAD", OK("dev\n")],
+      ["rev-parse --verify --quiet", OK("abc123\n")],
+      [
+        "worktree add",
+        (_cmd, argv) =>
+          argv.includes("-b")
+            ? FAIL("fatal: a branch named 'lane/TP-0001' already exists")
+            : OK(""),
+      ],
+    ]);
+    const result = ws.createWorkspace({
+      projectDir: "/p",
+      entry: entryNone,
+      project: "TP",
+      identifier: "TP-0001",
+      round: 1,
+      previousBranch: null,
+      run,
+      mkdir: () => {},
+      exists: (candidate) => candidate === "/p/.git",
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.workspace.reused_branch, true);
+    assert.equal(result.workspace.base_ref, "lane/TP-0001");
+    const adds = calls.filter((call) => call.argv.join(" ").includes("worktree add"));
+    assert.equal(adds.length, 2, "the refused -b attempt, then the re-attach");
+    assert.equal(adds[0].argv.includes("-b"), true);
+    assert.deepEqual(adds[1].argv, [
+      "-C",
+      "/p",
+      "worktree",
+      "add",
+      "/p/.worktrees/TP-0001",
+      "lane/TP-0001",
+    ]);
+    assert.ok(
+      calls.some((call) => call.argv.join(" ").includes("worktree prune")),
+      "a registration left by a removed directory is pruned before the re-attach",
+    );
+  });
+
+  it("still fails when the existing lane branch is checked out in another worktree", () => {
+    const { run, calls } = recorder([
+      ["rev-parse --abbrev-ref HEAD", OK("dev\n")],
+      ["rev-parse --verify --quiet", OK("abc123\n")],
+      [
+        "worktree add",
+        (_cmd, argv) =>
+          argv.includes("-b")
+            ? FAIL("fatal: a branch named 'lane/TP-0001' already exists")
+            : FAIL("fatal: 'lane/TP-0001' is already checked out at '/elsewhere'"),
+      ],
+    ]);
+    const result = ws.createWorkspace({
+      projectDir: "/p",
+      entry: entryNone,
+      identifier: "TP-0001",
+      round: 1,
+      previousBranch: null,
+      run,
+      mkdir: () => {},
+      exists: (candidate) => candidate === "/p/.git",
+    });
+    assert.equal(result.ok, false, "no shared-tree fallback");
+    assert.equal(result.code, "WORKSPACE_CREATE_FAILED");
+    assert.match(result.message, /already checked out/);
+    assert.equal(
+      calls.some((call) => call.argv.join(" ").includes("worktree add /p/.worktrees/TP-0001")),
+      true,
+      "the attach was attempted before the coded failure",
+    );
+  });
+
   it("moves an orphan non-checkout directory aside before creating the worktree", () => {
     const path = "/p/.worktrees/TP-0001-r2";
     const moves = [];
@@ -356,6 +436,108 @@ describe("orchestrator/workspace — create and remove", () => {
     assert.deepEqual(moves, [{ from: path, to: `${path}.orphan-1700000000000` }]);
   });
 
+  it("moves a dangling lane directory aside, then re-attaches its surviving branch", () => {
+    // The second half-state a kill can leave (TP-0493): `.worktrees/<name>` and
+    // its `.git` file remain after `.git/worktrees/<id>` is gone. `.git` merely
+    // existing is not a worktree: git neither resolves nor lists it, and every
+    // `worktree add` refuses the path as "already exists" forever. The slot is
+    // the loop's own, so the unusable directory is moved aside (all or nothing)
+    // and the branch is re-attached.
+    const path = "/p/.worktrees/TP-0001";
+    const moves = [];
+    let present = true;
+    const { run, calls } = recorder([
+      ["rev-parse --abbrev-ref HEAD", OK("dev\n")],
+      ["rev-parse --verify --quiet", OK("abc123\n")],
+      ["--git-common-dir", FAIL("fatal: not a git repository: /p/.git/worktrees/TP-0001", 128)],
+      [
+        "worktree add",
+        (_cmd, argv) => {
+          // git refuses an existing path before it looks at the branch.
+          if (present) return FAIL(`fatal: '${path}' already exists`);
+          return argv.includes("-b")
+            ? FAIL("fatal: a branch named 'lane/TP-0001' already exists")
+            : OK("");
+        },
+      ],
+    ]);
+    const result = ws.createWorkspace({
+      projectDir: "/p",
+      entry: entryNone,
+      project: "TP",
+      identifier: "TP-0001",
+      round: 1,
+      previousBranch: null,
+      run,
+      mkdir: () => {},
+      exists: (candidate) => candidate === "/p/.git" || candidate === path || candidate === `${path}/.git`,
+      rename: (from, to) => {
+        moves.push({ from, to });
+        present = false;
+      },
+      now: () => 1700000000000,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.workspace.reused_branch, true);
+    assert.equal(result.workspace.base_ref, "lane/TP-0001");
+    assert.deepEqual(moves, [{ from: path, to: `${path}.orphan-1700000000000` }]);
+    assert.ok(
+      calls.some(
+        (call) =>
+          call.argv[1] === path &&
+          call.argv.includes("rev-parse") &&
+          call.argv.includes("--git-common-dir"),
+      ),
+      "the dangling directory was probed as a worktree before the move",
+    );
+    const adds = calls.filter((call) => call.argv.join(" ").includes("worktree add"));
+    assert.equal(adds.length, 2, "the refused -b attempt, then the re-attach");
+    assert.equal(adds.at(-1).argv.includes("-b"), false, "the re-attach reuses the branch");
+  });
+
+  it("moves aside a lane directory git does not register, even when it resolves as a work tree", () => {
+    // `.git` can resolve to this project while git does not list the path (a
+    // worktree registration that lost its `gitdir` file). `worktree add` still
+    // refuses an existing path, so "not registered" is unusable too.
+    const path = "/p/.worktrees/TP-0001";
+    const moves = [];
+    let present = true;
+    const { run } = recorder([
+      ["rev-parse --abbrev-ref HEAD", OK("dev\n")],
+      ["rev-parse --verify --quiet", OK("abc123\n")],
+      ["--git-common-dir", OK("/p/.git\n")],
+      ["worktree list --porcelain", OK("worktree /p\nHEAD abc\nbranch refs/heads/dev\n")],
+      [
+        "worktree add",
+        (_cmd, argv) => {
+          if (present) return FAIL(`fatal: '${path}' already exists`);
+          return argv.includes("-b")
+            ? FAIL("fatal: a branch named 'lane/TP-0001' already exists")
+            : OK("");
+        },
+      ],
+    ]);
+    const result = ws.createWorkspace({
+      projectDir: "/p",
+      entry: entryNone,
+      project: "TP",
+      identifier: "TP-0001",
+      round: 1,
+      previousBranch: null,
+      run,
+      mkdir: () => {},
+      exists: (candidate) => candidate === "/p/.git" || candidate === path || candidate === `${path}/.git`,
+      rename: (from, to) => {
+        moves.push({ from, to });
+        present = false;
+      },
+      now: () => 1700000000000,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.workspace.reused_branch, true);
+    assert.deepEqual(moves, [{ from: path, to: `${path}.orphan-1700000000000` }]);
+  });
+
   it("defers when git refuses the worktree, and never falls back to the shared tree", () => {
     const result = ws.createWorkspace({
       projectDir: "/p",
@@ -363,9 +545,16 @@ describe("orchestrator/workspace — create and remove", () => {
       identifier: "TP-0001",
       round: 1,
       previousBranch: null,
-      run: (cmd, argv) => (argv.includes("worktree") ? FAIL("fatal: already exists") : OK("dev\n")),
+      // The branch is absent, so there is nothing to re-attach: the refused
+      // create is reported as-is.
+      run: (cmd, argv) =>
+        argv.includes("--verify")
+          ? FAIL("", 1)
+          : argv.includes("worktree")
+            ? FAIL("fatal: already exists")
+            : OK("dev\n"),
       mkdir: () => {},
-      exists: () => true,
+      exists: (candidate) => candidate === "/p/.git",
     });
     assert.equal(result.ok, false);
     assert.equal(result.code, "WORKSPACE_CREATE_FAILED");
@@ -1762,6 +1951,124 @@ describe("orchestrator/workspace — real git", () => {
       const removed = ws.removeWorkspace({ workspace: created.workspace });
       assert.equal(removed.ok, true, removed.reason);
       assert.equal(existsSync(created.workspace.path), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("re-attaches the lane branch a killed create left behind, with real git", { skip: !gitAvailable }, () => {
+    const root = mkdtempSync(join(tmpdir(), "meerkat-workspace-orphan-"));
+    const project = join(root, "project");
+    try {
+      execFileSync("git", ["init", "-q", "-b", "dev", project]);
+      execFileSync("git", ["-C", project, "config", "user.email", "test@example.com"]);
+      execFileSync("git", ["-C", project, "config", "user.name", "Test"]);
+      writeFileSync(join(project, "a.txt"), "a\n");
+      execFileSync("git", ["-C", project, "add", "a.txt"]);
+      execFileSync("git", ["-C", project, "commit", "-q", "-m", "base"]);
+      // The half-state a killed `worktree add -b` leaves (TP-0493): the branch
+      // exists, no worktree is registered and no workspace record was written.
+      execFileSync("git", ["-C", project, "branch", "lane/TP-0001", "dev"]);
+
+      const created = ws.createWorkspace({
+        projectDir: project,
+        entry: null,
+        identifier: "TP-0001",
+        round: 1,
+        previousBranch: null,
+      });
+      assert.equal(created.ok, true, created.message);
+      assert.equal(created.workspace.reused_branch, true);
+      assert.ok(existsSync(join(created.workspace.path, "a.txt")), "it is a checkout of the branch");
+      assert.equal(
+        execFileSync("git", ["-C", created.workspace.path, "rev-parse", "--abbrev-ref", "HEAD"], {
+          encoding: "utf8",
+        }).trim(),
+        "lane/TP-0001",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("recovers a dangling lane directory and re-attaches its surviving branch, with real git", { skip: !gitAvailable }, () => {
+    const root = mkdtempSync(join(tmpdir(), "meerkat-workspace-dangling-"));
+    const project = join(root, "project");
+    const lanePath = join(project, ".worktrees", "TP-0001");
+    try {
+      execFileSync("git", ["init", "-q", "-b", "dev", project]);
+      execFileSync("git", ["-C", project, "config", "user.email", "test@example.com"]);
+      execFileSync("git", ["-C", project, "config", "user.name", "Test"]);
+      writeFileSync(join(project, "a.txt"), "a\n");
+      execFileSync("git", ["-C", project, "add", "a.txt"]);
+      execFileSync("git", ["-C", project, "commit", "-q", "-m", "base"]);
+      execFileSync("git", ["-C", project, "branch", "lane/TP-0001", "dev"]);
+      // The half-state a killed `worktree add` leaves when its registration is
+      // removed (TP-0493): the directory and its `.git` file survive, but
+      // `.git/worktrees/TP-0001` is gone, so git does not list or resolve it.
+      mkdirSync(lanePath, { recursive: true });
+      writeFileSync(join(lanePath, ".git"), "gitdir: " + join(project, ".git", "worktrees", "TP-0001") + "\n");
+
+      const created = ws.createWorkspace({
+        projectDir: project,
+        entry: null,
+        identifier: "TP-0001",
+        round: 1,
+        previousBranch: null,
+      });
+      assert.equal(created.ok, true, created.message);
+      assert.equal(created.workspace.reused_branch, true);
+      assert.ok(existsSync(join(created.workspace.path, "a.txt")), "it is a checkout of the branch");
+      assert.equal(
+        execFileSync("git", ["-C", created.workspace.path, "rev-parse", "--abbrev-ref", "HEAD"], {
+          encoding: "utf8",
+        }).trim(),
+        "lane/TP-0001",
+      );
+      const orphans = readdirSync(join(project, ".worktrees")).filter((name) =>
+        name.startsWith("TP-0001.orphan-"),
+      );
+      assert.equal(orphans.length, 1, "the dangling directory was moved aside, not deleted");
+      assert.ok(existsSync(join(project, ".worktrees", orphans[0], ".git")), "its bytes survived");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a lane branch another real worktree holds", { skip: !gitAvailable }, () => {
+    const root = mkdtempSync(join(tmpdir(), "meerkat-workspace-busy-"));
+    const project = join(root, "project");
+    try {
+      execFileSync("git", ["init", "-q", "-b", "dev", project]);
+      execFileSync("git", ["-C", project, "config", "user.email", "test@example.com"]);
+      execFileSync("git", ["-C", project, "config", "user.name", "Test"]);
+      writeFileSync(join(project, "a.txt"), "a\n");
+      execFileSync("git", ["-C", project, "add", "a.txt"]);
+      execFileSync("git", ["-C", project, "commit", "-q", "-m", "base"]);
+      // The branch is live work in a human's tree: the loop must not take it.
+      execFileSync("git", [
+        "-C",
+        project,
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "lane/TP-0001",
+        join(root, "elsewhere"),
+        "dev",
+      ]);
+
+      const created = ws.createWorkspace({
+        projectDir: project,
+        entry: null,
+        identifier: "TP-0001",
+        round: 1,
+        previousBranch: null,
+      });
+      assert.equal(created.ok, false, "no shared-tree fallback");
+      assert.equal(created.code, "WORKSPACE_CREATE_FAILED");
+      assert.match(created.message, /is already used by worktree/);
+      assert.equal(existsSync(ws.workspacePath(project, "TP-0001", 1)), false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
