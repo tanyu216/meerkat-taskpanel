@@ -958,7 +958,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     queue.total = cards.length;
     queue.pending = cards.filter((card) => card?.status === "pending").length;
     queue.processing = cards.filter((card) => card?.status === "processing").length;
-    queue.done = cards.filter((card) => card?.status === STATUS_DONE).length;
+    queue.done = cards.filter((card) => card?.status === QUEUE_STATUS.DONE).length;
     queue.failed = cards.filter((card) => card?.status === QUEUE_STATUS.FAILED).length;
     queue.dispatched = cards.filter((card) => card?.status === "dispatched").length;
     queue.interrupted = cards.filter((card) => card?.status === "interrupted").length;
@@ -1342,7 +1342,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       .filter(
         (row) =>
           row?.triage === true &&
-          String(row?.status ?? "") !== "done" &&
+          String(row?.status ?? "") !== QUEUE_STATUS.DONE &&
           String(row?.status ?? "") !== QUEUE_STATUS.FAILED,
       )
       .map((row) => String(row?.card ?? "")),
