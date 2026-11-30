@@ -881,6 +881,15 @@ export const TASK_LIST_DEFAULT_LIMIT = 200;
 export const TASK_ORDER_CAPABILITY = "weights-v1";
 
 /**
+ * The placeholder a reader prints where a value is missing — "no detail available".
+ *
+ * **Not** `BLOCKED_REASON.UNKNOWN`: that is a writer classifying a real block, while this
+ * is display text for an absent field (`pool.reason ?? UNKNOWN_VALUE`). The two spell the
+ * same word and mean different things, so they are two constants.
+ */
+export const UNKNOWN_VALUE = "unknown";
+
+/**
  * The one reserved actor kind — the only value any decision turns on.
  *
  * An actor's kind is otherwise an opaque string: `human`, or the platform an

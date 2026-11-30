@@ -24,25 +24,29 @@
  * Pure: no `node:` specifiers, no clock.
  */
 
+import {
+  ACCEPTANCE_MODE,
+  CARD_ACCEPTANCE_MODES,
+} from "../../foundation/board-vocabulary.mjs";
 import { HUMAN_KIND } from "../../foundation/constants.mjs";
 import { DomainError } from "../../foundation/errors.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
 
-/** The three values a card stores. */
-export const CARD_ACCEPTANCE_MODES = Object.freeze(["off", "auto", "human"]);
+/** The three values a card stores. The wire literal lives in `foundation/board-vocabulary.mjs`. */
+export { ACCEPTANCE_MODE, CARD_ACCEPTANCE_MODES };
 
 /**
  * What an unresolved card falls back to. **Every card — task or epic — is
  * reviewed**: review is the default, `human` is an explicit request and `off`
  * an explicit opt-out.
  */
-export const FALLBACK_CARD_ACCEPTANCE = "auto";
+export const FALLBACK_CARD_ACCEPTANCE = ACCEPTANCE_MODE.AUTO;
 
 /**
  * The card column's own default (`auto`), used when a DTO predates the column or
  * a raw write omits it.
  */
-export const DEFAULT_CARD_ACCEPTANCE = "auto";
+export const DEFAULT_CARD_ACCEPTANCE = ACCEPTANCE_MODE.AUTO;
 
 /**
  * @param {unknown} value
@@ -120,19 +124,19 @@ export function resolveCardAcceptance(input = {}) {
   }
 
   if (input.reviewCard === true) {
-    if (requested !== null && requested !== "off") {
+    if (requested !== null && requested !== ACCEPTANCE_MODE.OFF) {
       throw new DomainError("VALIDATION_FAILED", {
         message: "a review card is always acceptance off; it cannot require its own review",
         details: {
           field: "acceptance_mode",
           received: requested,
           reviewCard: true,
-          allowed: ["off"],
+          allowed: [ACCEPTANCE_MODE.OFF],
         },
         hint: { fix: "create the review card without --acceptance-mode, or pass off" },
       });
     }
-    return { mode: "off", source: "review_card" };
+    return { mode: ACCEPTANCE_MODE.OFF, source: "review_card" };
   }
 
   if (requested !== null) return { mode: requested, source: "requested" };
@@ -167,13 +171,13 @@ export function acceptanceAllows(actorKind, mode, options = {}) {
     return who === HUMAN_KIND || !wroteTheVerdict;
   }
   switch (cardAcceptanceOf(mode)) {
-    case "off":
+    case ACCEPTANCE_MODE.OFF:
       // Trust mode: the deliverer itself may close the card.
       return true;
-    case "auto":
+    case ACCEPTANCE_MODE.AUTO:
       // An independent APPROVE is the authority; the verdict's author is not.
       return who === HUMAN_KIND || !wroteTheVerdict;
-    case "human":
+    case ACCEPTANCE_MODE.HUMAN:
       return who === HUMAN_KIND;
     default:
       return false;
@@ -233,11 +237,11 @@ export function acceptanceAuthorityFor(task) {
 function allowedFor(mode, reviewCard) {
   if (reviewCard) return [HUMAN_KIND];
   switch (cardAcceptanceOf(mode)) {
-    case "off":
+    case ACCEPTANCE_MODE.OFF:
       return "any non-blank actor kind";
-    case "auto":
+    case ACCEPTANCE_MODE.AUTO:
       return [HUMAN_KIND];
-    case "human":
+    case ACCEPTANCE_MODE.HUMAN:
       return [HUMAN_KIND];
     default:
       return [];
@@ -270,9 +274,9 @@ export function assertAcceptanceAuthority(actor, options = {}) {
     ? wroteTheVerdict
       ? "a review card is closed after its verdict, never by the actor who wrote the verdict"
       : "a review card needs an actor to close it"
-    : mode === "human"
+    : mode === ACCEPTANCE_MODE.HUMAN
       ? "this card is human-accepted: only a human may move it to done"
-      : mode === "auto"
+      : mode === ACCEPTANCE_MODE.AUTO
         ? wroteTheVerdict
           ? "a card is never accepted by the agent that reviewed it"
           : "this card needs an independent review; it is closed after APPROVE"
@@ -289,7 +293,7 @@ export function assertAcceptanceAuthority(actor, options = {}) {
     },
     hint: {
       fix:
-        mode === "human"
+        mode === ACCEPTANCE_MODE.HUMAN
           ? "a human can run this with --as-human; an agent must leave the card in in_review"
           : reviewCard
             ? "let the reviewer deliver a verdict; another actor (or a human) closes the review card"

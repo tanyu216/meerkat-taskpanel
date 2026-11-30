@@ -45,8 +45,11 @@ import {
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
 import {
+  LEDGER_STATUS,
   LONG_TURN_VISIBLE_MS,
   QUEUE_FILES,
+  QUEUE_KIND,
+  QUEUE_STATUS,
   STALE_CLAIM_FALLBACK_MS,
   statePathsForDir,
 } from "../foundation/loop-state.mjs";
@@ -153,7 +156,11 @@ export const RUNTIME_TRACKED_MAX_PATHS = 50;
 export { REVIEW_UNAPPLIED_MS };
 
 /** Ledger statuses that mean the subagent did not finish its work. */
-const LEDGER_FAILURE_STATUSES = new Set(["failed", "interrupted", "stale"]);
+const LEDGER_FAILURE_STATUSES = new Set([
+  LEDGER_STATUS.FAILED,
+  LEDGER_STATUS.INTERRUPTED,
+  LEDGER_STATUS.STALE,
+]);
 
 /** The peer-marker rule: a marker older than this many cadences means "stalled". */
 const PEER_LIVENESS_K = 3;
@@ -429,7 +436,7 @@ function boardLoopFindings(tasks, byId, nowMs) {
 function queueLoopFindings(rows, boardByRef) {
   const groups = new Map();
   for (const row of rows) {
-    if (String(row?.queue_kind ?? "handoff") === "question") continue;
+    if (String(row?.queue_kind ?? QUEUE_KIND.HANDOFF) === QUEUE_KIND.QUESTION) continue;
     const ref = refOf(row);
     if (ref === null || knownTerminal(ref, boardByRef)) continue;
     if (!groups.has(ref)) groups.set(ref, []);
@@ -437,7 +444,7 @@ function queueLoopFindings(rows, boardByRef) {
   }
   const findings = [];
   for (const [ref, group] of groups) {
-    const failedRows = group.filter((row) => String(row?.status ?? "") === "failed");
+    const failedRows = group.filter((row) => String(row?.status ?? "") === QUEUE_STATUS.FAILED);
     if (group.length < LOOP_DISPATCH_ROWS_MIN && failedRows.length < LOOP_DISPATCH_FAILED_MIN) {
       continue;
     }
@@ -942,7 +949,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     queue.pending = cards.filter((card) => card?.status === "pending").length;
     queue.processing = cards.filter((card) => card?.status === "processing").length;
     queue.done = cards.filter((card) => card?.status === "done").length;
-    queue.failed = cards.filter((card) => card?.status === "failed").length;
+    queue.failed = cards.filter((card) => card?.status === QUEUE_STATUS.FAILED).length;
     queue.dispatched = cards.filter((card) => card?.status === "dispatched").length;
     queue.interrupted = cards.filter((card) => card?.status === "interrupted").length;
     queue.depth = queue.pending + queue.processing;
@@ -968,7 +975,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       ref: row?.card ?? null,
       worker_key: typeof row?.worker_key === "string" ? row.worker_key : null,
       role: row?.role ?? null,
-      queue_kind: row?.queue_kind ?? "handoff",
+      queue_kind: row?.queue_kind ?? QUEUE_KIND.HANDOFF,
       turn_started_at: row?.claimedAt ?? null,
       age_ms: ageMs,
     });
@@ -1121,7 +1128,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   const undispatched = { cards: [], total: 0 };
   if (board.error === null && queue.error === null) {
     const handoffRows = queueRows.filter(
-      (row) => String(row?.queue_kind ?? "handoff") !== "question",
+      (row) => String(row?.queue_kind ?? QUEUE_KIND.HANDOFF) !== QUEUE_KIND.QUESTION,
     );
     const liveCards = new Set(
       handoffRows
@@ -1284,8 +1291,8 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   const questionLane = (() => {
     const byCard = new Map();
     for (const row of queueRows) {
-      if (String(row?.queue_kind ?? "") !== "question") continue;
-      if (String(row?.status ?? "") !== "failed") continue;
+      if (String(row?.queue_kind ?? "") !== QUEUE_KIND.QUESTION) continue;
+      if (String(row?.status ?? "") !== QUEUE_STATUS.FAILED) continue;
       // An intake row has no card ref; its request id is the readable handle.
       const ref = String(row?.card ?? row?.request_id ?? "");
       if (ref === "") continue;
@@ -1326,7 +1333,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
         (row) =>
           row?.triage === true &&
           String(row?.status ?? "") !== "done" &&
-          String(row?.status ?? "") !== "failed",
+          String(row?.status ?? "") !== QUEUE_STATUS.FAILED,
       )
       .map((row) => String(row?.card ?? "")),
   );
