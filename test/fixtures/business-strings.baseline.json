@@ -1193,11 +1193,6 @@
     },
     {
       "value": "acceptance_changed",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "acceptance_changed",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -1213,11 +1208,6 @@
     },
     {
       "value": "acceptance_override",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "acceptance_override",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -1229,11 +1219,6 @@
     {
       "value": "acceptance_pruned",
       "file": "src/core/commands/tasks.mjs",
-      "count": 1
-    },
-    {
-      "value": "acceptance_pruned",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 1
     },
     {
@@ -1343,11 +1328,6 @@
     },
     {
       "value": "attachment_added",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "attachment_added",
       "file": "web/src/lib/events.js",
       "count": 2
     },
@@ -1358,22 +1338,12 @@
     },
     {
       "value": "attachment_removed",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "attachment_removed",
       "file": "web/src/lib/events.js",
       "count": 2
     },
     {
       "value": "attachment_updated",
       "file": "src/core/commands/attachments.mjs",
-      "count": 1
-    },
-    {
-      "value": "attachment_updated",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 1
     },
     {
@@ -1723,16 +1693,6 @@
     },
     {
       "value": "change",
-      "file": "src/orchestrator/board.mjs",
-      "count": 1
-    },
-    {
-      "value": "change",
-      "file": "src/orchestrator/passes.mjs",
-      "count": 1
-    },
-    {
-      "value": "change",
       "file": "src/orchestrator/runners.mjs",
       "count": 7
     },
@@ -1820,11 +1780,6 @@
       "value": "comment_added",
       "file": "src/core/commands/rollup.mjs",
       "count": 1
-    },
-    {
-      "value": "comment_added",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 2
     },
     {
       "value": "comment_added",
@@ -2138,11 +2093,6 @@
     },
     {
       "value": "epic",
-      "file": "src/foundation/task-kind.mjs",
-      "count": 1
-    },
-    {
-      "value": "epic",
       "file": "src/foundation/wire.mjs",
       "count": 1
     },
@@ -2174,11 +2124,6 @@
     {
       "value": "epic_auto_start",
       "file": "src/core/commands/rollup.mjs",
-      "count": 1
-    },
-    {
-      "value": "epic_auto_start",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 1
     },
     {
@@ -2229,11 +2174,6 @@
     {
       "value": "evolution",
       "file": "src/foundation/sla-patrol.mjs",
-      "count": 1
-    },
-    {
-      "value": "evolution",
-      "file": "src/foundation/task-kind.mjs",
       "count": 1
     },
     {
@@ -2293,18 +2233,8 @@
     },
     {
       "value": "external",
-      "file": "src/orchestrator/passes.mjs",
-      "count": 4
-    },
-    {
-      "value": "external",
       "file": "src/orchestrator/session.mjs",
       "count": 2
-    },
-    {
-      "value": "external",
-      "file": "src/orchestrator/status.mjs",
-      "count": 3
     },
     {
       "value": "failed",
@@ -2340,11 +2270,6 @@
       "value": "failed",
       "file": "src/orchestrator/actor-kinds/codex.mjs",
       "count": 2
-    },
-    {
-      "value": "failed",
-      "file": "src/orchestrator/doctor.mjs",
-      "count": 5
     },
     {
       "value": "failed",
@@ -2534,11 +2459,6 @@
     {
       "value": "human",
       "file": "web/src/stores/list.js",
-      "count": 1
-    },
-    {
-      "value": "import_completed",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 1
     },
     {
@@ -2763,11 +2683,6 @@
     },
     {
       "value": "intake_consumed",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "intake_consumed",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -2788,11 +2703,6 @@
     },
     {
       "value": "intake_failed",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "intake_failed",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -2809,11 +2719,6 @@
     {
       "value": "intake_requested",
       "file": "src/core/commands/intake.mjs",
-      "count": 1
-    },
-    {
-      "value": "intake_requested",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 1
     },
     {
@@ -2829,11 +2734,6 @@
     {
       "value": "label_gc",
       "file": "src/core/commands/labels.mjs",
-      "count": 1
-    },
-    {
-      "value": "label_gc",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 1
     },
     {
@@ -2988,17 +2888,7 @@
     },
     {
       "value": "note",
-      "file": "src/orchestrator/board.mjs",
-      "count": 1
-    },
-    {
-      "value": "note",
       "file": "src/orchestrator/holds.mjs",
-      "count": 1
-    },
-    {
-      "value": "note",
-      "file": "src/orchestrator/passes.mjs",
       "count": 1
     },
     {
@@ -3070,11 +2960,6 @@
       "value": "off",
       "file": "src/foundation/scheduling.mjs",
       "count": 2
-    },
-    {
-      "value": "off",
-      "file": "src/orchestrator/board.mjs",
-      "count": 3
     },
     {
       "value": "off",
@@ -3163,11 +3048,6 @@
     },
     {
       "value": "partial",
-      "file": "src/orchestrator/status.mjs",
-      "count": 1
-    },
-    {
-      "value": "partial",
       "file": "web/src/lib/evolution.js",
       "count": 1
     },
@@ -3208,22 +3088,12 @@
     },
     {
       "value": "pending",
-      "file": "src/orchestrator/board.mjs",
-      "count": 2
-    },
-    {
-      "value": "pending",
       "file": "src/orchestrator/console.mjs",
       "count": 1
     },
     {
       "value": "pending",
       "file": "src/orchestrator/doctor.mjs",
-      "count": 2
-    },
-    {
-      "value": "pending",
-      "file": "src/orchestrator/passes.mjs",
       "count": 2
     },
     {
@@ -3253,11 +3123,6 @@
     },
     {
       "value": "progress",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "progress",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -3278,11 +3143,6 @@
     },
     {
       "value": "project_created",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "project_created",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -3295,11 +3155,6 @@
       "value": "project_updated",
       "file": "src/core/commands/projects.mjs",
       "count": 2
-    },
-    {
-      "value": "project_updated",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
     },
     {
       "value": "project_updated",
@@ -3343,23 +3198,13 @@
     },
     {
       "value": "question",
-      "file": "src/orchestrator/board.mjs",
-      "count": 1
-    },
-    {
-      "value": "question",
       "file": "src/orchestrator/doctor.mjs",
-      "count": 4
+      "count": 1
     },
     {
       "value": "question",
       "file": "src/orchestrator/holds.mjs",
       "count": 1
-    },
-    {
-      "value": "question",
-      "file": "src/orchestrator/passes.mjs",
-      "count": 3
     },
     {
       "value": "question",
@@ -3398,11 +3243,6 @@
     },
     {
       "value": "relation_added",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "relation_added",
       "file": "web/src/lib/events.js",
       "count": 2
     },
@@ -3414,11 +3254,6 @@
     {
       "value": "relation_removed",
       "file": "src/core/commands/relations.mjs",
-      "count": 1
-    },
-    {
-      "value": "relation_removed",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 1
     },
     {
@@ -3448,11 +3283,6 @@
     },
     {
       "value": "report_waived",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "report_waived",
       "file": "web/src/lib/events.js",
       "count": 3
     },
@@ -3460,11 +3290,6 @@
       "value": "report_written",
       "file": "src/core/commands/reports.mjs",
       "count": 2
-    },
-    {
-      "value": "report_written",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
     },
     {
       "value": "report_written",
@@ -3518,11 +3343,6 @@
     },
     {
       "value": "resource",
-      "file": "src/orchestrator/passes.mjs",
-      "count": 3
-    },
-    {
-      "value": "resource",
       "file": "src/orchestrator/runners.mjs",
       "count": 1
     },
@@ -3549,11 +3369,6 @@
     {
       "value": "review",
       "file": "src/foundation/wire.mjs",
-      "count": 2
-    },
-    {
-      "value": "review",
-      "file": "src/orchestrator/board.mjs",
       "count": 2
     },
     {
@@ -3598,11 +3413,6 @@
     },
     {
       "value": "running",
-      "file": "src/foundation/loop-state.mjs",
-      "count": 3
-    },
-    {
-      "value": "running",
       "file": "src/foundation/scheduling.mjs",
       "count": 1
     },
@@ -3620,11 +3430,6 @@
       "value": "running",
       "file": "src/orchestrator/session.mjs",
       "count": 9
-    },
-    {
-      "value": "running",
-      "file": "src/orchestrator/status.mjs",
-      "count": 2
     },
     {
       "value": "running",
@@ -3653,11 +3458,6 @@
     },
     {
       "value": "session_closed",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "session_closed",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -3669,11 +3469,6 @@
     {
       "value": "session_registered",
       "file": "src/core/commands/agent-sessions.mjs",
-      "count": 1
-    },
-    {
-      "value": "session_registered",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 1
     },
     {
@@ -3718,11 +3513,6 @@
     },
     {
       "value": "task",
-      "file": "src/orchestrator/board.mjs",
-      "count": 2
-    },
-    {
-      "value": "task",
       "file": "web/src/components/board/ActivityView.vue",
       "count": 6
     },
@@ -3763,11 +3553,6 @@
     },
     {
       "value": "task_archived",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "task_archived",
       "file": "web/src/lib/events.js",
       "count": 2
     },
@@ -3778,22 +3563,12 @@
     },
     {
       "value": "task_claimed",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "task_claimed",
       "file": "web/src/lib/events.js",
       "count": 2
     },
     {
       "value": "task_created",
       "file": "src/core/commands/tasks.mjs",
-      "count": 2
-    },
-    {
-      "value": "task_created",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 2
     },
     {
@@ -3813,11 +3588,6 @@
     },
     {
       "value": "task_delivered",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "task_delivered",
       "file": "web/src/lib/events.js",
       "count": 3
     },
@@ -3829,11 +3599,6 @@
     {
       "value": "task_heartbeat",
       "file": "src/foundation/constants.mjs",
-      "count": 1
-    },
-    {
-      "value": "task_heartbeat",
-      "file": "src/orchestrator/subscribe.mjs",
       "count": 1
     },
     {
@@ -3858,11 +3623,6 @@
     },
     {
       "value": "task_moved",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 2
-    },
-    {
-      "value": "task_moved",
       "file": "web/src/lib/activity.js",
       "count": 1
     },
@@ -3875,11 +3635,6 @@
       "value": "task_reopened",
       "file": "src/core/commands/tasks.mjs",
       "count": 2
-    },
-    {
-      "value": "task_reopened",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
     },
     {
       "value": "task_reopened",
@@ -3903,11 +3658,6 @@
     },
     {
       "value": "task_resumed",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "task_resumed",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -3925,11 +3675,6 @@
       "value": "task_updated",
       "file": "src/core/commands/tasks.mjs",
       "count": 1
-    },
-    {
-      "value": "task_updated",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 2
     },
     {
       "value": "task_updated",
@@ -4105,11 +3850,6 @@
       "value": "unknown",
       "file": "src/orchestrator/doctor.mjs",
       "count": 5
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/passes.mjs",
-      "count": 1
     },
     {
       "value": "unknown",
