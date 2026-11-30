@@ -177,6 +177,50 @@ export const LOG_LEVEL_DEFAULT = "info";
 export const LOG_MAX_BYTES_DEFAULT = 10 * 1024 * 1024;
 export const LOG_KEEP_DEFAULT = 5;
 
+// ---------------------------------------------------------------------------
+// Configuration key names
+// ---------------------------------------------------------------------------
+//
+// One spelling per key. Several keys land in more than one inventory array
+// below (`TASKCTL_AGENT` in the shared, per-kind and spawn-omit sets; the
+// state/config locators in the loop and locator sets), and the modules that
+// read a key import it from here rather than restating it. Declared together
+// **before** the arrays because an ESM constant cannot be read before its
+// declaration — the reason the SLA keys have always sat above `CLIENT_CONFIG_KEYS`.
+
+/**
+ * Comma/space separated **CIDR allow-list** for non-loopback callers.
+ *
+ * Unset (the default) means "allow every address" — the board is local-first and
+ * welcomes the LAN. Setting it *tightens* the board: once the variable is
+ * present, only addresses inside one of its prefixes are served, and everything
+ * else is answered `403`. Loopback is always allowed, so an over-tight list
+ * cannot lock the owner out of their own machine.
+ */
+export const ALLOW_CIDRS_ENV = "TASKD_ALLOW_CIDRS";
+/** The allow-list's master switch (`src/server/access-config.mjs`). */
+export const ALLOW_LIST_ENABLED_ENV = "TASKD_ALLOW_LIST_ENABLED";
+
+/** Set to `off` to stop `taskd` from running the label GC at all. */
+export const LABEL_GC_ENV = "TASKD_LABEL_GC";
+/** Env override for the label TTL, in days. */
+export const LABEL_TTL_DAYS_ENV = "TASKD_LABEL_TTL_DAYS";
+
+/** The agent identity a shim exports for its own writes (`--agent`'s fallback). */
+export const AGENT_ENV = "TASKCTL_AGENT";
+/** The human identity `--as-human` writes under. */
+export const HUMAN_ENV = "TASKCTL_HUMAN";
+/** The per-kind config's project directory fact. */
+export const REPO_ENV = "MEERKAT_TASKPANEL_REPO";
+
+/** Identity injected by the agent shim on every call. */
+export const ACTOR_KIND_ENV = "TASKCTL_ACTOR_KIND";
+export const SESSION_ID_ENV = "TASKCTL_SESSION_ID";
+/** The machine-local config root override (`foundation/agent-paths.mjs`). */
+export const CONFIG_DIR_ENV = "MEERKAT_TASKPANEL_CONFIG_DIR";
+/** The loop's state directory override (`foundation/state-dir.mjs`). */
+export const STATE_DIR_ENV = "MEERKAT_TASKPANEL_STATE_DIR";
+
 /**
  * Keys `.env` may carry. Anything else in our namespaces is a typo; keys
  * outside them (Vite's `VITE_*`, `NODE_ENV`, …) are ignored and never merged.
@@ -191,15 +235,15 @@ export const CLIENT_CONFIG_KEYS = Object.freeze([
   RUNTIME_POINTER_ENV,
   HOST_ENV,
   PORT_ENV,
-  "TASKD_ALLOW_CIDRS",
-  "TASKD_ALLOW_LIST_ENABLED",
-  "TASKD_LABEL_GC",
-  "TASKD_LABEL_TTL_DAYS",
+  ALLOW_CIDRS_ENV,
+  ALLOW_LIST_ENABLED_ENV,
+  LABEL_GC_ENV,
+  LABEL_TTL_DAYS_ENV,
   LOG_LEVEL_ENV,
   LOG_MAX_BYTES_ENV,
   LOG_KEEP_ENV,
-  "TASKCTL_AGENT",
-  "TASKCTL_HUMAN",
+  AGENT_ENV,
+  HUMAN_ENV,
   ...SLA_ENV_KEY_LIST,
 ]);
 
@@ -215,9 +259,9 @@ export const CONFIG_NAMESPACES = Object.freeze(["TASKD_", "TASKCTL_", "MEERKAT_T
  * per-kind deployment fact even though no non-loop command consumes it today.
  */
 export const PER_KIND_CONFIG_KEYS = Object.freeze([
-  "TASKCTL_AGENT",
-  "TASKCTL_HUMAN",
-  "MEERKAT_TASKPANEL_REPO",
+  AGENT_ENV,
+  HUMAN_ENV,
+  REPO_ENV,
 ]);
 
 /**
@@ -245,7 +289,7 @@ export const LOOP_CONFIG_KEYS = Object.freeze([
   "MEERKAT_TASKPANEL_PROJECT_IDLE_MS",
   "MEERKAT_TASKPANEL_RECOVER_STALE",
   "MEERKAT_TASKPANEL_RECOVER_WEDGED",
-  "MEERKAT_TASKPANEL_REPO",
+  REPO_ENV,
   "MEERKAT_TASKPANEL_REVIEW_AGING_MINUTES",
   "MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS",
   "MEERKAT_TASKPANEL_ROLES_DIR",
@@ -254,7 +298,7 @@ export const LOOP_CONFIG_KEYS = Object.freeze([
   "MEERKAT_TASKPANEL_SESSION_POOL_MAX",
   "MEERKAT_TASKPANEL_SLA_LEADER",
   "MEERKAT_TASKPANEL_SLA_PEER",
-  "MEERKAT_TASKPANEL_STATE_DIR",
+  STATE_DIR_ENV,
   "MEERKAT_TASKPANEL_SUBAGENT_BACKGROUND",
   "MEERKAT_TASKPANEL_WORKFLOW",
   "MEERKAT_TASKPANEL_WORKFLOW_MAX_ACTIONS",
@@ -265,15 +309,15 @@ export const LOOP_CONFIG_KEYS = Object.freeze([
  * Locators: a path to a *file*, not a value in one, so they cannot be written
  * inside the file they locate. Read from the process environment only.
  */
-export const LOCATOR_CONFIG_KEYS = Object.freeze([ENV_FILE_ENV, "MEERKAT_TASKPANEL_CONFIG_DIR"]);
+export const LOCATOR_CONFIG_KEYS = Object.freeze([ENV_FILE_ENV, CONFIG_DIR_ENV]);
 
 /**
  * Identity injected by the agent shim on every call — never written by hand, and
  * stripped from a spawned `taskd`'s environment.
  */
 export const SHIM_CONFIG_KEYS = Object.freeze([
-  "TASKCTL_ACTOR_KIND",
-  "TASKCTL_SESSION_ID",
+  ACTOR_KIND_ENV,
+  SESSION_ID_ENV,
   "TASKCTL_AGENT_PLATFORM",
 ]);
 
@@ -307,9 +351,9 @@ export const SPAWN_ENV_OMIT = Object.freeze([
   TOKEN_FILE_ENV,
   URL_ENV,
   NO_AUTOSTART_ENV,
-  "TASKCTL_AGENT",
+  AGENT_ENV,
   ...SHIM_CONFIG_KEYS,
-  "TASKCTL_HUMAN",
+  HUMAN_ENV,
 ]);
 
 /** `<repo>/.data` — gitignored; overridden by `TASKD_DATA_DIR`. */
@@ -485,13 +529,13 @@ export const LABEL_PALETTE = Object.freeze([
   "#ad7f58", // brown
 ]);
 
-/** Default TTL: an unused label is collectable after this many days (30). */
+/**
+ * Default TTL: an unused label is collectable after this many days (30).
+ * The override key is `LABEL_TTL_DAYS_ENV`, declared with the inventory above.
+ */
 export const LABEL_TTL_DAYS_DEFAULT = 30;
-/** Env override for the TTL, in days. */
-export const LABEL_TTL_DAYS_ENV = "TASKD_LABEL_TTL_DAYS";
-/** Set to `off` to stop `taskd` from running the label GC at all. */
-export const LABEL_GC_ENV = "TASKD_LABEL_GC";
-/** `taskd`'s label-GC period (F1-C): once at startup, then every 24h. */
+/** `taskd`'s label-GC period (F1-C): once at startup, then every 24h.
+ * `LABEL_GC_ENV=off` (declared above) disables both the sweep and the timer. */
 export const LABEL_GC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** Maximum length of a label (display) name. */
 export const LABEL_MAX_LEN = 64;
@@ -581,21 +625,6 @@ export const SESSION_ID_NAMESPACE = "4f3d9c2a-1b77-5e0c-9a4d-8f6e2b1c0d5a";
 export const IDENTIFIER_PAD = 4;
 /** Permissive identifier shape: legacy imported ids must keep working (F2). */
 export const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-// ---------------------------------------------------------------------------
-// Access control (ARCHITECTURE §7, M6a)
-// ---------------------------------------------------------------------------
-
-/**
- * Comma/space separated **CIDR allow-list** for non-loopback callers.
- *
- * Unset (the default) means "allow every address" — the board is local-first and
- * welcomes the LAN. Setting it *tightens* the board: once the variable is
- * present, only addresses inside one of its prefixes are served, and everything
- * else is answered `403`. Loopback is always allowed, so an over-tight list
- * cannot lock the owner out of their own machine.
- */
-export const ALLOW_CIDRS_ENV = "TASKD_ALLOW_CIDRS";
 
 // ---------------------------------------------------------------------------
 // SSE event stream (ARCHITECTURE §4.3 / §5.4, M6a)

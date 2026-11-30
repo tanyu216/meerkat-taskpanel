@@ -11,13 +11,13 @@ import test, { describe, it } from "node:test";
 
 import {
   AGENT_DIRS,
-  KIND_CONFIG_DIR_ENV,
   agentPaths,
   legacyLoopStateDir,
   loopLogPath,
   resolveConfigDir,
   resolveKindConfigPath,
 } from "../../src/foundation/agent-paths.mjs";
+import { CONFIG_DIR_ENV } from "../../src/foundation/constants.mjs";
 
 describe("agent-paths — the installed agent's directories", () => {
   it("names the three agent directories", () => {
@@ -79,7 +79,7 @@ describe("resolveConfigDir — one machine-local config directory", () => {
     assert.equal(
       resolveConfigDir({
         root: "/opt/tree",
-        env: { [KIND_CONFIG_DIR_ENV]: "/srv/tp-config" },
+        env: { [CONFIG_DIR_ENV]: "/srv/tp-config" },
       }),
       "/srv/tp-config",
     );
@@ -87,14 +87,14 @@ describe("resolveConfigDir — one machine-local config directory", () => {
 
   it("resolves a relative override against cwd", () => {
     assert.equal(
-      resolveConfigDir({ root: "/opt/tree", env: { [KIND_CONFIG_DIR_ENV]: "config" }, cwd: "/work" }),
+      resolveConfigDir({ root: "/opt/tree", env: { [CONFIG_DIR_ENV]: "config" }, cwd: "/work" }),
       "/work/config",
     );
   });
 
   it("falls back to the program root for a blank override", () => {
     assert.equal(
-      resolveConfigDir({ root: "/opt/tree", env: { [KIND_CONFIG_DIR_ENV]: "   " } }),
+      resolveConfigDir({ root: "/opt/tree", env: { [CONFIG_DIR_ENV]: "   " } }),
       "/opt/tree",
     );
   });
@@ -115,7 +115,7 @@ describe("resolveKindConfigPath — one config per actor kind at the config root
       resolveKindConfigPath({
         actorKind: "codex",
         root: "/opt/tree",
-        env: { [KIND_CONFIG_DIR_ENV]: "/srv/tp-config" },
+        env: { [CONFIG_DIR_ENV]: "/srv/tp-config" },
       }),
       join("/srv/tp-config", ".env.codex"),
     );
@@ -126,7 +126,7 @@ describe("resolveKindConfigPath — one config per actor kind at the config root
       resolveKindConfigPath({
         actorKind: "pi",
         root: "/opt/tree",
-        env: { [KIND_CONFIG_DIR_ENV]: "config" },
+        env: { [CONFIG_DIR_ENV]: "config" },
         cwd: "/work",
       }),
       join("/work", "config", ".env.pi"),

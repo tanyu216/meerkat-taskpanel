@@ -22,10 +22,8 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { legacyLoopStateDir, resolveConfigDir } from "./agent-paths.mjs";
+import { STATE_DIR_ENV } from "./constants.mjs";
 import { loopStateDir, QUEUE_FILES, STATE_FILES } from "./loop-state.mjs";
-
-/** The one key that names the state directory. */
-export const STATE_DIR_ENV = "MEERKAT_TASKPANEL_STATE_DIR";
 
 /**
  * Files whose presence means a directory holds loop state.

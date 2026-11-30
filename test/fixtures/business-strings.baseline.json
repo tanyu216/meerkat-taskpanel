@@ -7,16 +7,6 @@
       "count": 10
     },
     {
-      "value": "MEERKAT_TASKPANEL_CONFIG_DIR",
-      "file": "src/foundation/agent-paths.mjs",
-      "count": 1
-    },
-    {
-      "value": "MEERKAT_TASKPANEL_STATE_DIR",
-      "file": "src/foundation/state-dir.mjs",
-      "count": 1
-    },
-    {
       "value": "TASKCTL_ACTOR_KIND",
       "file": "src/foundation/env-config.mjs",
       "count": 1
@@ -59,11 +49,6 @@
     {
       "value": "TASKD_ALLOW_LIST_ENABLED",
       "file": "src/foundation/env-config.mjs",
-      "count": 1
-    },
-    {
-      "value": "TASKD_ALLOW_LIST_ENABLED",
-      "file": "src/server/access-config.mjs",
       "count": 1
     },
     {

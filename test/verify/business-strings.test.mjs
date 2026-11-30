@@ -473,6 +473,43 @@ describe("business-strings — the rule document", () => {
   });
 });
 
+describe("business-strings — the per-pair register (TP-0531)", () => {
+  const rowsOf = () => {
+    const text = readFileSync(join(ROOT, "docs", "agents", "string-literals.md"), "utf8");
+    const section = /<!-- register:start -->([\s\S]*?)<!-- register:end -->/.exec(text);
+    assert.ok(section !== null, "the rule doc carries the register between its markers");
+    const lines = section[1].split("\n").filter((line) => line.startsWith("| `"));
+    const rows = lines
+      .map((line) => /^\| `([^`]+)` \| `([^`]+)` \| ([^|]*) \| ([^|]*) \|$/.exec(line))
+      .filter((match) => match !== null)
+      .map((match) => ({ value: match[1], file: match[2], meaning: match[3].trim(), decision: match[4].trim() }));
+    assert.equal(rows.length, lines.length, "every register row is a four-cell (value, file, meaning, decision) row");
+    return rows;
+  };
+
+  it("gives every committed baseline pair a per-(value, file) decision", () => {
+    const baseline = JSON.parse(readFileSync(join(ROOT, BASELINE_FILE), "utf8"));
+    const registered = new Set(rowsOf().map((row) => `${row.value}\0${row.file}`));
+    const missing = baseline.counts
+      .filter((row) => !registered.has(`${row.value}\0${row.file}`))
+      .map((row) => `"${row.value}" @ ${row.file}`);
+    assert.deepEqual(missing, [], "every baseline pair is bound or exempt — 'next round' is not a disposition");
+  });
+
+  it("states a meaning and one of the three decisions on every row", () => {
+    const rows = rowsOf();
+    assert.ok(rows.length >= 303, `the register covers the baseline (${rows.length} row(s))`);
+    for (const row of rows) {
+      assert.notEqual(row.meaning, "", `a row without a meaning: ${row.value} @ ${row.file}`);
+      assert.match(
+        row.decision,
+        /^(?:bind `[^`]+`(?: .*)?|exempt — .+|bound in this card: .+)$/,
+        `a row without a decision: ${row.value} @ ${row.file}`,
+      );
+    }
+  });
+});
+
 describe("business-strings — the real tree", () => {
   it("is at or below its committed baseline, and prints the per-value totals", () => {
     const result = analyze(ROOT);
