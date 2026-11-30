@@ -16,7 +16,7 @@ import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, statS
 import { basename, dirname, join } from "node:path";
 
 import { SECRET_DIR_MODE, SECRET_FILE_MODE, TOKEN_BYTES, TOKEN_PREFIX } from "../../../foundation/constants.mjs";
-import { DomainError } from "../../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { redactText } from "../../../foundation/redact.mjs";
 import { ensureDir, tokenPath } from "../paths.mjs";
 
@@ -52,7 +52,7 @@ export function readToken(dataDir) {
     raw = readFileSync(file, "utf8");
   } catch (err) {
     if (err.code === "ENOENT") return null;
-    throw new DomainError("TOKEN_FILE_CORRUPT", {
+    throw new DomainError(ERROR_CODE.TOKEN_FILE_CORRUPT, {
       message: `cannot read the token file: ${redactText(err.message)}`,
       details: { file },
       cause: err,
@@ -60,7 +60,7 @@ export function readToken(dataDir) {
   }
   const token = raw.trim();
   if (!isToken(token)) {
-    throw new DomainError("TOKEN_FILE_CORRUPT", {
+    throw new DomainError(ERROR_CODE.TOKEN_FILE_CORRUPT, {
       message: `the token file does not contain a ${TOKEN_PREFIX}… token`,
       details: { file, bytes: raw.length },
       hint: { fix: `delete ${file} and start the board again to generate a new token` },
@@ -141,7 +141,7 @@ function writeAtomic(file, text) {
     } catch {
       /* nothing to clean up */
     }
-    throw new DomainError("TOKEN_FILE_CORRUPT", {
+    throw new DomainError(ERROR_CODE.TOKEN_FILE_CORRUPT, {
       message: `could not write the token file: ${redactText(err.message)}`,
       details: { file },
       cause: err,

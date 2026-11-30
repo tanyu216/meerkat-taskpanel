@@ -21,7 +21,7 @@
 
 import { homedir } from "node:os";
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import {
   applyRoleRecord,
   buildRoleCatalog,
@@ -47,12 +47,12 @@ const LOOP_KINDS = Object.freeze(["claude", "codex", "pi"]);
 
 /** @param {string} message @param {string} [fix] */
 function usageError(message, fix = "run `taskctl role --help`") {
-  return new DomainError("CLI_USAGE", { message, hint: { fix } });
+  return new DomainError(ERROR_CODE.CLI_USAGE, { message, hint: { fix } });
 }
 
 /** @param {string} message */
 function ioError(message) {
-  return new DomainError("CLI_IO", {
+  return new DomainError(ERROR_CODE.CLI_IO, {
     message,
     hint: { fix: "check the path, or pipe a catalog with `--file -`" },
   });
@@ -219,7 +219,7 @@ async function runRoleSync(ctx) {
 
   const written = writeRoleCatalog(file, catalog);
   if (!written.ok) {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: written.message,
       hint: { fix: "point MEERKAT_TASKPANEL_CONFIG_DIR at a writable directory, or fix the file's permissions" },
     });
@@ -326,7 +326,7 @@ async function runRoleRecord(ctx) {
 
   const written = writeRoleCatalog(file, result.catalog);
   if (!written.ok) {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: written.message,
       hint: { fix: "point MEERKAT_TASKPANEL_CONFIG_DIR at a writable directory, or fix the file's permissions" },
     });
@@ -363,8 +363,8 @@ async function runRoleMigrate(ctx) {
       ? "pass --force to replace the differing target copy, or inspect it first"
       : "run `taskctl role list` to see the installed roles and kinds";
     const code = /unknown|--from|no kind carries|not installed on/.test(report.error)
-      ? "CLI_USAGE"
-      : "CLI_IO";
+      ? ERROR_CODE.CLI_USAGE
+      : ERROR_CODE.CLI_IO;
     throw new DomainError(code, { message: report.error, hint: { fix } });
   }
 

@@ -3,7 +3,7 @@
  * which is what makes the human decision trail trustworthy (I4/I5).
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { resumeDecision } from "../domain/awaiting.mjs";
 import { normalizeCommentCreate } from "../domain/comment.mjs";
 import { STATUS } from "../domain/enums.mjs";
@@ -24,7 +24,7 @@ export function addComment(ctx, input) {
     () => {
       const task = ctx.repos.tasks.get(input.taskId);
       if (task === null) {
-        throw new DomainError("NOT_FOUND", { message: `no task ${input.taskId}`, details: { taskId: input.taskId } });
+        throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${input.taskId}`, details: { taskId: input.taskId } });
       }
 
       // `comments.author_id` is an actor **id** since 0020 (not the `--agent`

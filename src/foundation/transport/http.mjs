@@ -20,7 +20,7 @@
  * domain raised — one error mapping, not two.
  */
 
-import { DomainError, ERROR_CODES } from "../errors.mjs";
+import { DomainError, ERROR_CODE, ERROR_CODES } from "../errors.mjs";
 import { redactText } from "../redact.mjs";
 
 /** How long a single request may take before it is reported as a timeout. */
@@ -44,7 +44,7 @@ export function domainErrorFromPayload(payload) {
   // than flattening it to VALIDATION_FAILED — the code is the contract.
   const err = new Error(redactText(message));
   err.name = "DomainError";
-  err.code = code ?? "CLI_IO";
+  err.code = code ?? ERROR_CODE.CLI_IO;
   err.http = Number.isInteger(payload?.http) ? payload.http : 500;
   err.details = payload?.details ?? {};
   err.hint = payload?.hint ?? null;
@@ -121,7 +121,7 @@ export async function requestJson(options) {
   } = options;
 
   if (rawBody !== null && body !== undefined) {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: "a request cannot carry a JSON body and raw bytes at once",
       details: { path: redactText(path) },
     });
@@ -147,14 +147,14 @@ export async function requestJson(options) {
     });
   } catch (err) {
     if (err?.name === "TimeoutError" || err?.name === "AbortError") {
-      throw new DomainError("CLI_IO", {
+      throw new DomainError(ERROR_CODE.CLI_IO, {
         message: `the board at ${redactText(url)} did not answer within ${timeoutMs}ms`,
         details: { url: redactText(url), method, path: redactText(path), timeoutMs },
         hint: { fix: "check the board is healthy (`taskctl token rotate` prints where it lives), or pass --url" },
         cause: err,
       });
     }
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `cannot reach the board at ${redactText(url)}: ${redactText(err?.message ?? String(err))}`,
       details: { url: redactText(url), method, path: redactText(path) },
       hint: { fix: `start one with \`node src/server/main.mjs\`, or pass --url <url>` },
@@ -167,7 +167,7 @@ export async function requestJson(options) {
   try {
     envelope = text === "" ? null : JSON.parse(text);
   } catch {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `the board answered with something that is not JSON (HTTP ${response.status})`,
       details: { url: redactText(url), status: response.status, body: redactText(text.slice(0, 200)) },
     });
@@ -175,13 +175,13 @@ export async function requestJson(options) {
 
   if (envelope !== null && envelope.ok === false) throw domainErrorFromPayload(envelope.error);
   if (!response.ok) {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `the board answered HTTP ${response.status} without an error payload`,
       details: { url: redactText(url), status: response.status },
     });
   }
   if (envelope === null || envelope.ok !== true) {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: "the board answered with an envelope this client does not understand",
       details: { url: redactText(url), keys: envelope === null ? [] : Object.keys(envelope) },
     });
@@ -228,14 +228,14 @@ export async function requestBytes(options) {
     });
   } catch (err) {
     if (err?.name === "TimeoutError" || err?.name === "AbortError") {
-      throw new DomainError("CLI_IO", {
+      throw new DomainError(ERROR_CODE.CLI_IO, {
         message: `the board at ${redactText(url)} did not answer within ${timeoutMs}ms`,
         details: { url: redactText(url), method, path: redactText(path), timeoutMs },
         hint: { fix: "check the board is healthy (`taskctl token rotate` prints where it lives), or pass --url" },
         cause: err,
       });
     }
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `cannot reach the board at ${redactText(url)}: ${redactText(err?.message ?? String(err))}`,
       details: { url: redactText(url), method, path: redactText(path) },
       hint: { fix: "start one with `node src/server/main.mjs`, or pass --url <url>" },
@@ -257,7 +257,7 @@ export async function requestBytes(options) {
       // Not the JSON envelope — report the status and a redacted slice.
     }
     if (envelope !== null && envelope.ok === false) throw domainErrorFromPayload(envelope.error);
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `the board answered HTTP ${response.status} for a download`,
       details: {
         url: redactText(url),
@@ -276,7 +276,7 @@ export async function requestBytes(options) {
 
 /** A caller abort, distinguishable from an idle timeout and a board error. */
 function streamAbortedError() {
-  return new DomainError("CLI_IO", {
+  return new DomainError(ERROR_CODE.CLI_IO, {
     message: "the event stream was aborted by the caller",
     details: { reason: "aborted" },
   });
@@ -284,7 +284,7 @@ function streamAbortedError() {
 
 /** An idle timeout: no bytes for longer than the caller allowed. */
 function streamIdleError(idleMs) {
-  return new DomainError("CLI_IO", {
+  return new DomainError(ERROR_CODE.CLI_IO, {
     message: `the event stream was silent for ${idleMs}ms`,
     details: { reason: "idle", idle_ms: idleMs },
   });
@@ -352,14 +352,14 @@ export async function requestStream(options) {
     signal?.removeEventListener("abort", onAbort);
     if (abortedByCaller) throw streamAbortedError();
     if (controller.signal.aborted) {
-      throw new DomainError("CLI_IO", {
+      throw new DomainError(ERROR_CODE.CLI_IO, {
         message: `the board at ${redactText(url)} did not answer within ${responseTimeoutMs}ms`,
         details: { url: redactText(url), path: redactText(path), reason: "timeout" },
         hint: { fix: "check the board is healthy, or pass --url" },
         cause: err,
       });
     }
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `cannot reach the board at ${redactText(url)}: ${redactText(err?.message ?? String(err))}`,
       details: { url: redactText(url), path: redactText(path), reason: "unreachable" },
       hint: { fix: "start one with `node src/server/main.mjs`, or pass --url <url>" },
@@ -383,7 +383,7 @@ export async function requestStream(options) {
       // Not the JSON envelope — report the status and a redacted slice.
     }
     if (envelope !== null && envelope.ok === false) throw domainErrorFromPayload(envelope.error);
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `the board answered HTTP ${response.status} for the event stream`,
       details: {
         url: redactText(url),
@@ -398,7 +398,7 @@ export async function requestStream(options) {
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("text/event-stream")) {
     signal?.removeEventListener("abort", onAbort);
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `the board answered ${contentType || "an unknown content type"} for the event stream`,
       details: { url: redactText(url), path: redactText(path), reason: "content-type" },
     });
@@ -430,7 +430,7 @@ export async function requestStream(options) {
     } catch (err) {
       if (abortedByCaller) throw streamAbortedError();
       if (idleFired) throw streamIdleError(idleMs);
-      throw new DomainError("CLI_IO", {
+      throw new DomainError(ERROR_CODE.CLI_IO, {
         message: `the event stream failed: ${redactText(err?.message ?? String(err))}`,
         details: { url: redactText(url), path: redactText(path), reason: "stream" },
         cause: err,

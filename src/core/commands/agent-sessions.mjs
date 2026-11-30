@@ -5,7 +5,7 @@
 
 import { normalizeSessionTelemetry } from "../domain/session-telemetry.mjs";
 import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { requireSessionMeta } from "../storage/repositories/agent-sessions.mjs";
 import { isProcessAlive } from "../storage/writer-lock.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
@@ -221,7 +221,7 @@ export function listSessions(ctx, input = {}) {
     (input.ownerKind === undefined || input.ownerKind === "") &&
     (input.status === undefined || input.status === "")
   ) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "a board-wide session read needs --owner, --owner-kind or --status",
       details: { fields: ["owner", "ownerKind", "status"] },
       hint: { fix: "pass --owner <name> (or --status running) to bound the read" },

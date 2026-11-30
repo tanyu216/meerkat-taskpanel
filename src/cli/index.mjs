@@ -7,7 +7,7 @@
  *   0. **preflight** — refuse a runtime older than Node 22 (see
  *      `foundation/node-version.mjs`), so a too-old Node fails here, loudly, rather
  *      than deep inside a command when `node:sqlite` is finally imported;
- *   1. **parse** — `argv.mjs`, which refuses anything malformed as `CLI_USAGE`;
+ *   1. **parse** — `argv.mjs`, which refuses anything malformed as CLI_USAGE;
  *   2. **answer `--help` / `--version`** — before any board is contacted, so
  *      help works on a machine with no board and no data directory;
  *   2b. **answer a local command** (`status`) — it reads the runtime pointer, so
@@ -26,7 +26,7 @@ import { readFileSync } from "node:fs";
 
 import { CLI_EXIT, CONTRACT_SCHEMA_VERSION, LOG_LEVEL_ENV, VERSION } from "../foundation/constants.mjs";
 import { loadEnvFile } from "../foundation/env-config.mjs";
-import { DomainError } from "../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { resolveKindConfigPath } from "../foundation/agent-paths.mjs";
 import { createLogger, parseLogLevel } from "../foundation/log.mjs";
 import { repoRoot } from "../foundation/runtime-locator.mjs";
@@ -257,7 +257,7 @@ export async function run(argv, io) {
       env[ACTOR_ENV_KEYS.kind] ??
       (parsed.flags.asHuman === true ? "human" : null);
     if (declaredKind === null || String(declaredKind).trim() === "") {
-      throw new DomainError("CLI_USAGE", {
+      throw new DomainError(ERROR_CODE.CLI_USAGE, {
         message:
           "--actor-kind is required (claude|codex|openclaw|pi); " +
           "pass it, export TASKCTL_ACTOR_KIND, or use --as-human",

@@ -14,7 +14,7 @@
  * project with `?project=<id>` (TP-0257) — the join the stream also uses.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { activityToWire } from "../../foundation/wire.mjs";
 import { shape, str } from "../requests.mjs";
 import { resolveTask } from "../task-view.mjs";
@@ -52,7 +52,7 @@ function readOrder(value) {
   if (value === undefined || value === null || value === "") return "asc";
   const word = String(value).trim().toLowerCase();
   if (word === "asc" || word === "desc") return word;
-  throw new DomainError("VALIDATION_FAILED", {
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message: `unknown order ${JSON.stringify(value)}`,
     details: { field: "order", received: value, allowed: ["asc", "desc"] },
   });
@@ -73,7 +73,7 @@ function readBoundedInt(raw, { field, min, max }) {
   const text = String(raw).trim();
   const value = /^\d+$/.test(text) ? Number.parseInt(text, 10) : NaN;
   if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `${field} must be an integer between ${min} and ${max}, got ${JSON.stringify(raw)}`,
       details: { field, received: raw, min, max },
     });

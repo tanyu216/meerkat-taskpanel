@@ -17,7 +17,7 @@
  *     validator, and handing it here changes no request's fate.
  */
 
-import { toErrorPayload } from "../foundation/errors.mjs";
+import { ERROR_CODE, toErrorPayload } from "../foundation/errors.mjs";
 
 /** Bodies are bounded so a runaway client cannot exhaust the service. */
 export const MAX_BODY_BYTES = 1024 * 1024;
@@ -174,13 +174,13 @@ export function readRawBody(req, options = {}) {
 
 /** A `VALIDATION_FAILED` carrying the status the router should answer with. */
 function badBody(message) {
-  return withStatus(Object.assign(new Error(message), { code: "VALIDATION_FAILED", details: {} }), 400);
+  return withStatus(Object.assign(new Error(message), { code: ERROR_CODE.VALIDATION_FAILED, details: {} }), 400);
 }
 
 function tooLarge(maxBytes) {
   return withStatus(
     Object.assign(new Error(`request body exceeds ${maxBytes} bytes`), {
-      code: "VALIDATION_FAILED",
+      code: ERROR_CODE.VALIDATION_FAILED,
       details: { maxBytes },
     }),
     413,
@@ -219,7 +219,7 @@ export function errorResponse(err) {
 
 /** The headers a given error payload implies (empty for every ordinary failure). */
 function retryHeaders(payload) {
-  if (payload.code !== "DB_BUSY") return {};
+  if (payload.code !== ERROR_CODE.DB_BUSY) return {};
   const seconds = Number(payload.hint?.retryAfterSeconds);
   return { "retry-after": String(Number.isFinite(seconds) && seconds > 0 ? seconds : 1) };
 }

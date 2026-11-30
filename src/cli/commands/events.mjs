@@ -20,7 +20,7 @@
 import { fileURLToPath } from "node:url";
 
 import { CLI_EXIT, EVENT_STREAM_LINE, SSE_SUBSCRIBE_IDLE_MS } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { errorPayload } from "../../foundation/transport/errors.mjs";
 import { activityFrames, streamFailure } from "../activity-stream.mjs";
 import { hubError, hubRecords } from "../hub/client.mjs";
@@ -32,7 +32,7 @@ const CLI_ENTRY = fileURLToPath(new URL("../index.mjs", import.meta.url));
 
 /** @param {string} message */
 function usageError(message) {
-  return new DomainError("CLI_USAGE", { message });
+  return new DomainError(ERROR_CODE.CLI_USAGE, { message });
 }
 
 /** `--after` and `--idle` are counts; a float or a negative is a usage mistake. */
@@ -137,7 +137,7 @@ function matchesAnyEvent(filters, data) {
 export async function runHub(ctx, options = {}) {
   const { log = (line) => process.stderr.write(`${line}\n`) } = options;
   if (ctx.board === null || typeof ctx.board?.url !== "string") {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: "events hub: the board coordinates are not resolved",
     });
   }
@@ -171,14 +171,14 @@ export async function runHub(ctx, options = {}) {
  */
 async function stopHubCommand(ctx) {
   if (ctx.board === null || typeof ctx.board?.url !== "string") {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: "events hub: the board coordinates are not resolved",
     });
   }
   const paths = hubPaths(ctx.board.url, ctx.board.token, ctx.env);
   const outcome = await stopHub(readJsonFile(paths.pointer), paths);
   if (outcome.reason === "owner-mismatch" || outcome.reason === "owner-missing") {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: outcome.reason === "owner-missing"
         ? `events hub: pid ${outcome.pid} is named by the pointer, but no owner lock proves it is the hub`
         : `events hub: pid ${outcome.pid} looks like the hub but the owner lock does not match`,
@@ -349,7 +349,7 @@ export const COMMANDS = [
       const holdMs = nonNegativeInteger(ctx.flags, "hold", "hold") ?? 0;
       const eventFilters = parseEventFilters(ctx.flags.events);
       if (ctx.board === null || typeof ctx.board?.url !== "string") {
-        throw new DomainError("CLI_IO", {
+        throw new DomainError(ERROR_CODE.CLI_IO, {
           message: "events follow: the board coordinates are not resolved",
         });
       }
@@ -375,7 +375,7 @@ export const COMMANDS = [
       const armHold = () => {
         if (controller === null) return;
         holdTimer = setTimeout(() => {
-          controller.abort(new DomainError("CLI_IO", {
+          controller.abort(new DomainError(ERROR_CODE.CLI_IO, {
             message: `events follow: no matching event within ${holdMs}ms`,
             details: { reason: "hold", idle_ms: holdMs },
           }));
@@ -444,7 +444,7 @@ export const COMMANDS = [
       }
 
       if (!opened) {
-        throw new DomainError("CLI_IO", {
+        throw new DomainError(ERROR_CODE.CLI_IO, {
           message: "events follow: the local hub closed before opening the stream",
         });
       }

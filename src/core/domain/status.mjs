@@ -57,7 +57,7 @@
  * Pure: no `node:` specifiers.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
 import { normalizeCardAcceptance } from "./acceptance-mode.mjs";
 import { isContainerKind, STATUS, STATUSES, TASK_KIND } from "./enums.mjs";
@@ -348,9 +348,9 @@ export function transitionReasonCode(from, to, kind = null, acceptanceMode = nul
   // The terminal trigger refuses a review card's reopen with
   // `INVALID_TRANSITION`, not `TERMINAL_STATE`: the card is terminal, but the
   // reason it cannot come back is that it is a review artefact.
-  if (reviewCard && isTerminalStatus(from) && to === REOPEN_TARGET) return "INVALID_TRANSITION";
-  if (isTerminalStatus(from)) return "TERMINAL_STATE";
-  return "INVALID_TRANSITION";
+  if (reviewCard && isTerminalStatus(from) && to === REOPEN_TARGET) return ERROR_CODE.INVALID_TRANSITION;
+  if (isTerminalStatus(from)) return ERROR_CODE.TERMINAL_STATE;
+  return ERROR_CODE.INVALID_TRANSITION;
 }
 
 /**
@@ -369,7 +369,7 @@ export function transitionReasonCode(from, to, kind = null, acceptanceMode = nul
  */
 export function assertTransition(from, to, kind = null, acceptanceMode = null, reviewCard = false) {
   if (!isKnownStatus(from) || !isKnownStatus(to)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `unknown status value(s): from=${JSON.stringify(from)} to=${JSON.stringify(to)}`,
       details: { from, to, allowed: STATUSES },
     });
@@ -383,7 +383,7 @@ export function assertTransition(from, to, kind = null, acceptanceMode = null, r
         allowed: [...allowedTargets(from, kind, acceptanceMode, reviewCard)],
       },
       message:
-        reason === "TERMINAL_STATE"
+        reason === ERROR_CODE.TERMINAL_STATE
           ? `task is ${from} (terminal); it may only be reopened to ${REOPEN_TARGET}`
           : `transition ${from} → ${to} is not allowed`,
     });

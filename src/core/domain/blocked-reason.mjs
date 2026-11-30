@@ -38,7 +38,7 @@
  * Pure: no `node:` specifiers.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { BLOCKED_REASONS } from "./enums.mjs";
 
 /** @param {unknown} value */
@@ -58,7 +58,7 @@ export function isBlockedReason(value) {
 export function normalizeBlockedReason(value, field = "blocked_reason") {
   if (value === null || value === undefined) return null;
   if (typeof value !== "string") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `${field} must be a string, got ${typeof value}`,
       details: { field, received: typeof value, allowed: BLOCKED_REASONS },
     });
@@ -66,7 +66,7 @@ export function normalizeBlockedReason(value, field = "blocked_reason") {
   const text = value.trim();
   if (text === "") return null;
   if (!isBlockedReason(text)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `unknown ${field} ${JSON.stringify(value)}`,
       details: { field, received: value, allowed: BLOCKED_REASONS },
       hint: {

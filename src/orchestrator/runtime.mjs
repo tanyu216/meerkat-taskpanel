@@ -36,6 +36,7 @@ import {
   URL_ENV,
 } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
+import { ERROR_CODE } from "../foundation/errors.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
 import { STOP_DRAIN_MS, wedgeKillAction } from "../foundation/loop-state.mjs";
 import { probeHealth } from "../foundation/transport/autostart.mjs";
@@ -925,7 +926,7 @@ export function streamCli(opts, agent, args, hooks = {}) {
       if (pending.length > maxLineBytes) {
         terminal = {
           reason: "error",
-          error: { code: "CLI_IO", message: `a stream line exceeded ${maxLineBytes} bytes` },
+          error: { code: ERROR_CODE.CLI_IO, message: `a stream line exceeded ${maxLineBytes} bytes` },
         };
         pending = "";
         child.kill("SIGTERM");

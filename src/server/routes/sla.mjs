@@ -13,7 +13,7 @@
  * and is omitted from that response.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { slaAlertToWire, slaConfigToWire } from "../../foundation/wire.mjs";
 import { intOrUndefined, shape, str } from "../requests.mjs";
 
@@ -50,7 +50,7 @@ function periodOf(raw) {
   if (raw === null || raw.trim() === "") return undefined;
   const parsed = Number.parseInt(raw, 10);
   if (!Number.isInteger(parsed) || String(parsed) !== raw.trim() || parsed < MIN_PERIOD_SECONDS || parsed > MAX_PERIOD_SECONDS) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `period must be an integer between ${MIN_PERIOD_SECONDS} and ${MAX_PERIOD_SECONDS} (got ${JSON.stringify(raw)})`,
       details: { field: "period", received: raw },
       hint: { fix: "pass --period <seconds>, or omit it to use the board's configured period" },

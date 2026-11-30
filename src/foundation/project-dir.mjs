@@ -54,6 +54,7 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 
 import { resolveConfigDir } from "./agent-paths.mjs";
+import { ERROR_CODE } from "./errors.mjs";
 
 /** The map's file name under the config root. */
 export const PROJECT_MAP_FILENAME = "projects.json";
@@ -66,21 +67,21 @@ export const PROJECT_DIR_CODES = Object.freeze({
    * An entry that simply *omits* both keys is not this: that is the documented
    * "this project has no local directory" answer.
    */
-  REQUIRED: "PROJECT_DIR_REQUIRED",
+  REQUIRED: ERROR_CODE.PROJECT_DIR_REQUIRED,
   /** A relative path: a directory the board would have to interpret. Never allowed. */
-  NOT_ABSOLUTE: "PROJECT_DIR_NOT_ABSOLUTE",
+  NOT_ABSOLUTE: ERROR_CODE.PROJECT_DIR_NOT_ABSOLUTE,
   /** An absolute path that is not there (a moved or deleted checkout). */
-  MISSING: "PROJECT_DIR_MISSING",
+  MISSING: ERROR_CODE.PROJECT_DIR_MISSING,
   /** There, but a file — or something else that is not a directory. */
-  NOT_A_DIRECTORY: "PROJECT_DIR_NOT_A_DIRECTORY",
+  NOT_A_DIRECTORY: ERROR_CODE.PROJECT_DIR_NOT_A_DIRECTORY,
   /** The project has no entry in the map: a complete answer, not a missing one. */
-  UNMAPPED: "PROJECT_DIR_UNMAPPED",
+  UNMAPPED: ERROR_CODE.PROJECT_DIR_UNMAPPED,
   /** A declared `base_ref` / `merge_ref` does not resolve in the project directory. */
-  REF_UNRESOLVED: "PROJECT_REF_UNRESOLVED",
+  REF_UNRESOLVED: ERROR_CODE.PROJECT_REF_UNRESOLVED,
   /** The map itself is absent or is not the documented shape. */
-  MAP_UNREADABLE: "PROJECT_MAP_UNREADABLE",
+  MAP_UNREADABLE: ERROR_CODE.PROJECT_MAP_UNREADABLE,
   /** The map exists (or could) but this process cannot write it. */
-  MAP_UNWRITABLE: "PROJECT_MAP_UNWRITABLE",
+  MAP_UNWRITABLE: ERROR_CODE.PROJECT_MAP_UNWRITABLE,
 });
 
 /**

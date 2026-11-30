@@ -13,11 +13,11 @@
  * configuration mistake, not something to silently drop.
  */
 
-import { DomainError } from "../errors.mjs";
+import { DomainError, ERROR_CODE } from "../errors.mjs";
 
 /** @param {unknown} value */
 function invalid(message, details = {}) {
-  return new DomainError("CONFIG_FILE_INVALID", {
+  return new DomainError(ERROR_CODE.CONFIG_FILE_INVALID, {
     message,
     details,
     hint: { fix: "use http://host:port (no path, query, credentials, or port 0)" },

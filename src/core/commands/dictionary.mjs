@@ -15,7 +15,7 @@
  * is one row, so both callers resolve against the whole dictionary.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { resolveDictionaryEntry } from "../domain/dictionary.mjs";
 import { isActorKind } from "../domain/enums.mjs";
 
@@ -31,7 +31,7 @@ const TASK_KIND_FIELD = { assignee: "assigneeKind", reporter: "reporterKind" };
 /** @param {unknown} kind */
 export function dictionaryKind(kind) {
   if (kind !== "assignee" && kind !== "reporter") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `dictionary kind must be assignee or reporter (got ${JSON.stringify(kind)})`,
       details: { field: "kind", received: kind, allowed: ["assignee", "reporter"] },
     });
@@ -65,7 +65,7 @@ export function resolveOrCreate(scope, input) {
   // the write did not say what it was.
   const actorKind = input.actorKind ?? "agent";
   if (!isActorKind(actorKind)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "actorKind must be a non-empty string",
       details: { field: "actorKind", received: input.actorKind },
     });

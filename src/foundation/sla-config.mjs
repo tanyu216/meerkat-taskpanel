@@ -28,7 +28,7 @@ import {
   SLA_ENV_KEY_LIST,
   SLA_ROW_KEYS,
 } from "./constants.mjs";
-import { DomainError } from "./errors.mjs";
+import { DomainError, ERROR_CODE } from "./errors.mjs";
 
 /** The wire shape's version, for a client that feature-detects newer fields. */
 export const SLA_CONFIG_VERSION = 1;
@@ -168,7 +168,7 @@ export function isSlaEnvKey(key) {
 
 /** @param {string} message @param {object} details */
 function configError(message, details) {
-  return new DomainError("CONFIG_FILE_INVALID", { message, details });
+  return new DomainError(ERROR_CODE.CONFIG_FILE_INVALID, { message, details });
 }
 
 /**

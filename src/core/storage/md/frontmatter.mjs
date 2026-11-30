@@ -18,7 +18,7 @@
  * bug the plan calls out is a growth loop, and this is where it is prevented).
  */
 
-import { DomainError } from "../../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 
 /** The `---` fence. */
 export const FENCE = "---";
@@ -51,7 +51,7 @@ export function parseFrontmatter(text, options = {}) {
   const file = options.file ?? "<memory>";
   const lines = String(text).split("\n");
   if (lines[0]?.trim() !== FENCE) {
-    throw new DomainError("MD_PARSE_ERROR", {
+    throw new DomainError(ERROR_CODE.MD_PARSE_ERROR, {
       message: `${file}:1 expected the card to start with '---'`,
       details: { file, line: 1, found: lines[0] ?? "" },
     });
@@ -65,7 +65,7 @@ export function parseFrontmatter(text, options = {}) {
     }
   }
   if (end === -1) {
-    throw new DomainError("MD_PARSE_ERROR", {
+    throw new DomainError(ERROR_CODE.MD_PARSE_ERROR, {
       message: `${file}: unterminated frontmatter (no closing '---')`,
       details: { file, line: lines.length },
     });
@@ -75,7 +75,7 @@ export function parseFrontmatter(text, options = {}) {
   const data = {};
   const order = [];
   const fail = (line, message, extra = {}) => {
-    throw new DomainError("MD_PARSE_ERROR", {
+    throw new DomainError(ERROR_CODE.MD_PARSE_ERROR, {
       message: `${file}:${line + 1} ${message}`,
       details: { file, line: line + 1, ...extra },
     });

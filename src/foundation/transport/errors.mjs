@@ -16,7 +16,7 @@
  */
 
 import { CLI_EXIT } from "../constants.mjs";
-import { DomainError, toErrorPayload } from "../errors.mjs";
+import { DomainError, ERROR_CODE, toErrorPayload } from "../errors.mjs";
 import { redactDeep } from "../redact.mjs";
 
 /**
@@ -25,7 +25,7 @@ import { redactDeep } from "../redact.mjs";
  * @param {{details?: object, hint?: object}} [options]
  */
 export function usageError(message, options = {}) {
-  return new DomainError("CLI_USAGE", { message, ...options });
+  return new DomainError(ERROR_CODE.CLI_USAGE, { message, ...options });
 }
 
 /**
@@ -34,12 +34,12 @@ export function usageError(message, options = {}) {
  * @param {{details?: object, hint?: object, cause?: unknown}} [options]
  */
 export function ioError(message, options = {}) {
-  return new DomainError("CLI_IO", { message, ...options });
+  return new DomainError(ERROR_CODE.CLI_IO, { message, ...options });
 }
 
 /** @param {unknown} err */
 export function exitCodeFor(err) {
-  if (err instanceof DomainError && err.code === "CLI_USAGE") return CLI_EXIT.USAGE;
+  if (err instanceof DomainError && err.code === ERROR_CODE.CLI_USAGE) return CLI_EXIT.USAGE;
   return CLI_EXIT.ERROR;
 }
 

@@ -19,7 +19,7 @@
  * repository all refuse the same bad value with the same code.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 
 /** How the role skill entered the conversation (plan §3.5). */
 export const ROLE_SKILL_SOURCES = Object.freeze(["host-inject", "opener"]);
@@ -92,7 +92,7 @@ const WIRE_KEY = Object.freeze({
 
 /** A telemetry refusal — one code (`VALIDATION_FAILED`), one field for the caller. */
 function invalid(field, received, expectation) {
-  throw new DomainError("VALIDATION_FAILED", {
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message: `session telemetry ${field} ${expectation}`,
     details: { field: `telemetry.${field}`, received },
   });

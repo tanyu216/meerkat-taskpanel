@@ -23,7 +23,7 @@ import {
 import { CARD_BRIEF_FILE, cardDirRel } from "../foundation/card-brief.mjs";
 import { writeCardFileAtomic } from "../foundation/card-write.mjs";
 import { ensureRuntimeExcluded, runtimeProjectDir } from "../foundation/runtime-dir.mjs";
-import { DomainError } from "../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 
 /**
  * Default hard lifetime for a watch: two hours. A single card's work is not
@@ -77,7 +77,7 @@ export function watchPath(dir, identifier) {
  */
 export function writeCardFile(file, markdown, options = {}) {
   if (typeof markdown !== "string" || markdown === "") {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `export watch: the board rendered no card for ${basename(file)}`,
       details: { path: file },
     });

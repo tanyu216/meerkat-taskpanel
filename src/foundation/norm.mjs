@@ -20,7 +20,7 @@
  * Pure: no `node:` specifiers.
  */
 
-import { DomainError } from "./errors.mjs";
+import { DomainError, ERROR_CODE } from "./errors.mjs";
 
 /**
  * @param {unknown} raw
@@ -30,7 +30,7 @@ import { DomainError } from "./errors.mjs";
  */
 export function norm(raw) {
   if (typeof raw !== "string") {
-    throw new DomainError("DICTIONARY_INVALID", {
+    throw new DomainError(ERROR_CODE.DICTIONARY_INVALID, {
       message: "a dictionary name must be a string",
       details: { field: "name", received: typeof raw },
     });
@@ -40,7 +40,7 @@ export function norm(raw) {
     .replace(/\s+/g, "")
     .toLowerCase();
   if (normalized === "") {
-    throw new DomainError("DICTIONARY_INVALID", {
+    throw new DomainError(ERROR_CODE.DICTIONARY_INVALID, {
       message: "a dictionary name must not be empty",
       details: { field: "name", received: raw },
     });

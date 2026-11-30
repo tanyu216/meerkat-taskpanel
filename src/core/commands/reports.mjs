@@ -9,7 +9,7 @@
  * a revision bump.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { assertWaiverRequest } from "../domain/delivery-gate.mjs";
 import { isContainerKind, STATUS } from "../domain/enums.mjs";
 import { evidenceFromJson, normalizeReportCreate } from "../domain/report.mjs";
@@ -145,7 +145,7 @@ export function deliver(ctx, input) {
     ? assertWaiverRequest({ noReport: true, reason: input.reason, to, hasReport: input.report != null })
     : null;
   if (!waived && input.report == null) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "deliver needs a report, or --no-report with a reason",
       details: { fields: ["report", "noReport"] },
       hint: { fix: "taskctl issue deliver <id> --report-file -" },
@@ -166,7 +166,7 @@ export function deliver(ctx, input) {
       // a reasonless reopen that also writes a report. Reopening is `issue
       // reopen`, which is audited.
       if (isTerminalStatus(task.status)) {
-        throw new DomainError("TERMINAL_STATE", {
+        throw new DomainError(ERROR_CODE.TERMINAL_STATE, {
           message: `task is ${task.status} (terminal); it cannot be delivered`,
           details: { from: task.status, to, taskId: task.id },
           hint: { fix: `taskctl issue reopen ${task.identifier} --reason "<why>"` },
@@ -193,7 +193,7 @@ export function deliver(ctx, input) {
         // evidence is the rollup over its children. The deliberate exit is to
         // roll up (or cancel the container), never to skip the evidence.
         if (isContainerKind(task.kind)) {
-          throw new DomainError("ROLLUP_REQUIRED", {
+          throw new DomainError(ERROR_CODE.ROLLUP_REQUIRED, {
             message:
               `${task.identifier}: a ${task.kind} cannot be delivered under a report waiver — ` +
               "its delivery evidence is the rollup over its children",

@@ -23,7 +23,7 @@
  */
 
 import { ACCEPTANCE_TRUNCATION_MARKER, HUMAN_KIND } from "../../foundation/constants.mjs";
-import { DomainError, isDomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE, isDomainError } from "../../foundation/errors.mjs";
 import { isTerminalStatus } from "../domain/status.mjs";
 import { acceptanceAuthorityFor, assertAcceptanceAuthority, cardAcceptanceOf } from "../domain/acceptance-mode.mjs";
 import { parseReviewVerdict } from "../domain/workflow.mjs";
@@ -142,7 +142,7 @@ export function assertDeliveryCommitAnchor(task, report) {
   );
   if (hasCommit) return true;
 
-  throw new DomainError("DELIVERY_NEEDS_COMMIT", {
+  throw new DomainError(ERROR_CODE.DELIVERY_NEEDS_COMMIT, {
     message:
       `${task?.identifier ?? "the card"}: a delivery that cites a path must also cite the ` +
       "commit it was made in — an uncommitted tree can disappear before the review reads it",
@@ -186,7 +186,7 @@ export function assertDeliveryEvidenceAnchors(task, report) {
   const unsupported = unsupportedClaimsOf({ reportItems: report?.acceptance ?? [], evidence });
   if (unsupported.length === 0) return true;
 
-  throw new DomainError("ACCEPTANCE_INCOMPLETE", {
+  throw new DomainError(ERROR_CODE.ACCEPTANCE_INCOMPLETE, {
     message:
       `${task?.identifier ?? "the card"}: ${unsupported.length} met acceptance item(s) name no ` +
       "evidence anchor — a report that cannot be accepted is refused before it is written",
@@ -238,10 +238,10 @@ export function assertOriginalDeliverable(ctx, reviewCard, report) {
   try {
     assertAcceptanceCoverage(ctx, original);
   } catch (err) {
-    if (err?.code !== "ACCEPTANCE_INCOMPLETE") throw err;
+    if (err?.code !== ERROR_CODE.ACCEPTANCE_INCOMPLETE) throw err;
     // The board's own words are kept (the reviewer needs the item list, and
     // `source: "delivery"` is what it is); only the fix is re-aimed.
-    throw new DomainError("ACCEPTANCE_INCOMPLETE", {
+    throw new DomainError(ERROR_CODE.ACCEPTANCE_INCOMPLETE, {
       message:
         `${err.message} — an APPROVE over it would leave ${original.identifier} in in_review ` +
         "for ever",
@@ -310,7 +310,7 @@ export function assertAcceptanceCoverage(ctx, task, options = {}) {
   const supplied = options.report !== undefined && options.report !== null;
   const report = supplied ? options.report : deliveryReportFor(ctx, task);
   if (report === null) {
-    throw new DomainError("ACCEPTANCE_UNVERIFIED", {
+    throw new DomainError(ERROR_CODE.ACCEPTANCE_UNVERIFIED, {
       message:
         `${task.identifier} has an acceptance baseline but no delivery report for round ` +
         `${task.deliveryRound}`,
@@ -382,7 +382,7 @@ function assertCoverageOrThrow({
     source === "review"
       ? "the review report must answer every baseline criterion and point each met item at its evidence; REJECT instead of approving an incomplete report"
       : "answer every baseline criterion with met/not_applicable (not_applicable needs a note); a met item needs a note naming its anchor, e.g. evidence[1]";
-  throw new DomainError("ACCEPTANCE_INCOMPLETE", {
+  throw new DomainError(ERROR_CODE.ACCEPTANCE_INCOMPLETE, {
     message:
       `${task.identifier}: ${parts.join(", ")} acceptance item(s) for delivery round ` +
       `${task.deliveryRound}`,
@@ -473,7 +473,7 @@ function assertEvolutionVerdict(task, items, evidence) {
         ? "evolution_evaluation_missing"
         : undefined;
 
-  throw new DomainError("ACCEPTANCE_INCOMPLETE", {
+  throw new DomainError(ERROR_CODE.ACCEPTANCE_INCOMPLETE, {
     message:
       `${task.identifier}: a frozen evolution criterion is not satisfied — ${parts.join(", ")}`,
     details: {
@@ -584,7 +584,7 @@ export function assertReviewEvidence(ctx, task) {
     // The reviewer's own run: an APPROVE with no command anchor is a reading of
     // the delivery report, not an independent verification of it.
     if (!evidenceHasCommand(verdictEvidence)) {
-      throw new DomainError("ACCEPTANCE_INCOMPLETE", {
+      throw new DomainError(ERROR_CODE.ACCEPTANCE_INCOMPLETE, {
         message:
           `${task.identifier}: the APPROVE on ${approvedReview?.identifier ?? "the review card"} ` +
           "carries no command evidence for the reviewer's own run",
@@ -610,7 +610,7 @@ export function assertReviewEvidence(ctx, task) {
 
   const open = reviews.filter((review) => !isTerminalStatus(review.status));
   if (open.length > 0) {
-    throw new DomainError("REVIEW_PENDING", {
+    throw new DomainError(ERROR_CODE.REVIEW_PENDING, {
       message:
         `${task.identifier} still has ${open.length} open review card(s) for delivery round ` +
         `${task.deliveryRound}: ${open.map((review) => review.identifier).join(", ")}`,
@@ -626,7 +626,7 @@ export function assertReviewEvidence(ctx, task) {
     });
   }
 
-  throw new DomainError("REVIEW_REQUIRED", {
+  throw new DomainError(ERROR_CODE.REVIEW_REQUIRED, {
     message:
       `${task.identifier} requires an approved review for delivery round ${task.deliveryRound}`,
     details: {
@@ -716,7 +716,7 @@ function assertHumanReviewFinished(ctx, task) {
   );
   if (pending.length === 0) return true;
 
-  throw new DomainError("REVIEW_PENDING", {
+  throw new DomainError(ERROR_CODE.REVIEW_PENDING, {
     message:
       `${task.identifier} still has ${pending.length} open review card(s) for delivery round ` +
       `${task.deliveryRound}: ${pending.map((review) => review.identifier).join(", ")}`,
@@ -813,7 +813,7 @@ export function assertChildrenTerminal(ctx, task, to) {
   const open = children.filter((child) => !isTerminalStatus(child.status));
   if (open.length === 0) return true;
 
-  throw new DomainError("CHILDREN_OPEN", {
+  throw new DomainError(ERROR_CODE.CHILDREN_OPEN, {
     message:
       `${task.identifier} still has ${open.length} non-terminal child card(s): ` +
       open.map((child) => `${child.identifier} (${child.status})`).join(", "),

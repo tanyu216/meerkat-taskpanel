@@ -15,7 +15,7 @@
 
 import { PRIORITIES, TASK_KINDS, TASK_OPS } from "../../core/index.mjs";
 import { liveSessionTaskIds } from "../../core/commands/agent-sessions.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { reportToWire, workflowToWire } from "../../foundation/wire.mjs";
 import { arr, bool, int, intOrUndefined, project, REQUEST, shape, str, trailLimitOr, truthy } from "../requests.mjs";
 import { lookupFor, reportsWire, resolveTask, taskDetail, taskPayload, taskWire } from "../task-view.mjs";
@@ -97,7 +97,7 @@ function parseMetaFilters(pairs) {
     const at = pair.indexOf("=");
     const key = at === -1 ? "" : pair.slice(0, at);
     if (key === "" || !META_KEY.test(key)) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `meta filter ${JSON.stringify(pair)} is not key=value with a [A-Za-z0-9_.-] key`,
         details: { field: "meta", received: pair },
       });
@@ -228,7 +228,7 @@ export function registerTaskRoutes(router, surface) {
       (value) => value !== null,
     );
     if (assigneeSpellings.length > 1) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message:
           "assignee, assignee_id and assignee_kind are spellings of one filter; send one",
         details: { fields: ["assignee", "assignee_id", "assignee_kind"] },
@@ -239,13 +239,13 @@ export function registerTaskRoutes(router, surface) {
     // a caller mistake and gets the stable code rather than an empty page.
     const priority = query.get("priority");
     if (priority !== null && !PRIORITIES.includes(priority)) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `unknown priority ${JSON.stringify(priority)}`,
         details: { field: "priority", received: priority, allowed: [...PRIORITIES] },
       });
     }
     if (assigneeKind !== null && !LIST_ASSIGNEE_KINDS.includes(assigneeKind)) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `unknown assignee_kind ${JSON.stringify(assigneeKind)}`,
         details: { field: "assignee_kind", received: assigneeKind, allowed: [...LIST_ASSIGNEE_KINDS] },
       });
@@ -260,7 +260,7 @@ export function registerTaskRoutes(router, surface) {
     const kind = query.get("kind");
     const listKinds = TASK_KINDS;
     if (kind !== null && !listKinds.includes(kind)) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `unknown kind ${JSON.stringify(kind)}`,
         details: { field: "kind", received: kind, allowed: listKinds },
       });
@@ -409,7 +409,7 @@ export function registerTaskRoutes(router, surface) {
   router.get("/api/v1/tasks/candidates", ({ query }) => {
     const assignee = query.get("assignee");
     if (assignee === null || assignee.trim() === "") {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: "assignee is required",
         details: { field: "assignee" },
         hint: { fix: "GET /api/v1/tasks/candidates?assignee=<name>" },
@@ -453,7 +453,7 @@ export function registerTaskRoutes(router, surface) {
     }
     if (metaTouched) patch.meta = { ...(current.meta ?? {}), ...meta };
     if (body.status !== undefined) {
-      throw new DomainError("INVALID_TRANSITION", {
+      throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
         message: "status is not a patchable field — use move or deliver",
         details: { field: "status" },
         hint: { fix: `taskctl issue move ${current.identifier} <status>` },

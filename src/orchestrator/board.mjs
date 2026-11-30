@@ -69,7 +69,7 @@ import {
  *
  * `runCli` reads the whole error envelope; every seam used to forward only the
  * message, so the executor's `err.code` was always `undefined` and the codes it
- * branches on (`EXPECTED_ACCEPTANCE_SKIP_CODES`, `ACCEPTANCE_INCOMPLETE`) could
+ * branches on (`EXPECTED_ACCEPTANCE_SKIP_CODES`, ACCEPTANCE_INCOMPLETE) could
  * never match. The readable `error` stays first: callers log it verbatim.
  */
 export function boardRefusal(read) {

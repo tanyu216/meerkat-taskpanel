@@ -20,7 +20,7 @@
 
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
 import { actorOf } from "./context.mjs";
 
@@ -198,7 +198,7 @@ export function removeAttachment(ctx, { attachment, path, actor: rawActor }) {
           stagedBytes = true;
         }
         if (!ctx.repos.attachments.remove(attachment.id)) {
-          throw new DomainError("NOT_FOUND", {
+          throw new DomainError(ERROR_CODE.NOT_FOUND, {
             message: `no attachment ${attachment.id}`,
             details: { attachmentId: attachment.id },
           });
