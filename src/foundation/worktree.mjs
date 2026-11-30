@@ -103,8 +103,13 @@ export function primaryRoot({ cwd, run }) {
 /**
  * Parse `git worktree list --porcelain` into flat records.
  *
+ * `prunable` is git's own verdict that the registration outlived its directory
+ * ("gitdir file points to non-existent location"). It is the half-cleaned state
+ * the loop has to reconcile: a live registration with no working tree. `locked`
+ * is an owner's explicit "do not remove"; it is reported and never acted on.
+ *
  * @param {string} text
- * @returns {Array<{path: string, head: string|null, branch: string|null, detached: boolean, bare: boolean}>}
+ * @returns {Array<{path: string, head: string|null, branch: string|null, detached: boolean, bare: boolean, prunable: string|null, locked: string|null}>}
  */
 export function parseWorktreeList(text) {
   const entries = [];
@@ -118,6 +123,8 @@ export function parseWorktreeList(text) {
         branch: null,
         detached: false,
         bare: false,
+        prunable: null,
+        locked: null,
       };
       entries.push(current);
     } else if (current !== null && line.startsWith("HEAD ")) {
@@ -128,6 +135,10 @@ export function parseWorktreeList(text) {
       current.detached = true;
     } else if (current !== null && line === "bare") {
       current.bare = true;
+    } else if (current !== null && line.startsWith("prunable")) {
+      current.prunable = line.slice("prunable".length).trim() || "stale registration";
+    } else if (current !== null && line.startsWith("locked")) {
+      current.locked = line.slice("locked".length).trim() || "locked";
     }
   }
   return entries;
@@ -456,9 +467,80 @@ export function leaveSessionWorktree(input) {
 }
 
 /**
+ * The uncommitted changes of a lane, with the loop's own runtime directories
+ * removed. The hub writes `.meerkat/<ref>/card.md` into every lane and the
+ * integration tree lives under `.worktrees/`; neither is a teammate's work, and
+ * the loop's own `removeWorkspace` clears the process directory before it
+ * retries. Reading them as dirt would report every lane as unremovable.
+ */
+function laneChanges({ path, run }) {
+  const lines = dirtyPaths({ path, run });
+  if (lines === null) return null;
+  return lines.filter((line) => {
+    let file = line.slice(3).replace(/^"|"$/g, "");
+    return !(
+      file === ".meerkat" ||
+      file.startsWith(".meerkat/") ||
+      file === ".worktrees" ||
+      file.startsWith(".worktrees/")
+    );
+  });
+}
+
+/**
+ * What a session sweep may *say* about one loop lane.
+ *
+ * A session never removes a lane — that boundary does not move — but the same
+ * git facts that decide a session tree also describe a lane: clean and merged
+ * is what the loop's own close-out removes, while a dirty, unmerged, detached
+ * or prunable lane is what it keeps. The report is advisory and names the fact,
+ * never an action this command would take.
+ *
+ * @param {{
+ *   tree: object, root: string, integration: {ref: string},
+ *   olderThanHours: number|null, stat: Function, now: number, run: Function,
+ * }} input
+ * @returns {{remove: boolean, reason: string}}
+ */
+function laneSweepDecision({ tree, root, integration, olderThanHours, stat, now, run }) {
+  if (typeof tree.locked === "string") {
+    return { remove: false, reason: `locked (${tree.locked})` };
+  }
+  if (typeof tree.prunable === "string") {
+    return { remove: false, reason: `prunable registration (${tree.prunable})` };
+  }
+  if (tree.detached || tree.branch === null) {
+    return { remove: false, reason: "detached; no branch to compare" };
+  }
+  if (olderThanHours !== null) {
+    let mtime = null;
+    try {
+      mtime = stat(tree.path).mtimeMs;
+    } catch {
+      mtime = null;
+    }
+    if (mtime === null) return { remove: false, reason: "cannot read its age" };
+    if ((now - mtime) / 3_600_000 < olderThanHours) {
+      return { remove: false, reason: `younger than ${olderThanHours}h` };
+    }
+  }
+  const dirty = laneChanges({ path: tree.path, run });
+  if (dirty === null) return { remove: false, reason: "cannot read its status" };
+  if (dirty.length > 0) return { remove: false, reason: "uncommitted changes" };
+  const merged = isMerged({ root, branch: tree.branch, into: integration.ref, run });
+  if (merged.ok !== true) return { remove: false, reason: merged.message ?? merged.code };
+  if (merged.merged !== true) return { remove: false, reason: `not merged into ${integration.ref}` };
+  return { remove: true, reason: `clean and merged into ${integration.ref}` };
+}
+
+/**
  * Remove every session worktree that is provably safe: clean, merged, and (when
  * an age bound is given) old enough. Loop lanes, the current tree, dirty trees
  * and unmerged branches are reported, never removed.
+ *
+ * A loop lane is reported in its own `lanes` section: `would_remove` when the
+ * loop's close-out would remove it (clean and merged), `kept` with the git
+ * reason otherwise. A session still performs no lane removal.
  *
  * @param {{
  *   cwd: string, run: Function, stat: Function,
@@ -492,6 +574,8 @@ export function sweepSessionWorktrees(input) {
   const kept = [];
   const wouldRemove = [];
   const branchesKept = [];
+  const lanesWouldRemove = [];
+  const lanesKept = [];
 
   for (const tree of listed.worktrees) {
     if (resolve(tree.path) === resolve(cwd) || isUnder(cwd, tree.path)) {
@@ -499,7 +583,18 @@ export function sweepSessionWorktrees(input) {
       continue;
     }
     if (tree.loop_owned) {
-      kept.push({ ...tree, reason: "loop-owned lane" });
+      const decision = laneSweepDecision({
+        tree,
+        root,
+        integration,
+        olderThanHours,
+        stat,
+        now,
+        run,
+      });
+      const report = { ...tree, reason: decision.reason };
+      if (decision.remove) lanesWouldRemove.push(report);
+      else lanesKept.push(report);
       continue;
     }
     if (tree.detached || tree.branch === null) {
@@ -573,5 +668,6 @@ export function sweepSessionWorktrees(input) {
     would_remove: wouldRemove,
     kept,
     branches_kept: branchesKept,
+    lanes: { would_remove: lanesWouldRemove, kept: lanesKept },
   };
 }

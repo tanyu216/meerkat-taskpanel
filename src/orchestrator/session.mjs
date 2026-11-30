@@ -60,6 +60,7 @@ import {
 } from "./skill-catalog.mjs";
 import { drainInFlight, readCardForRedispatch, readCheckpointOutcome, readIntakeOutcome, readOpenQuestionForCard, readQuestionOutcome, readRedispatchContext, readReplanOutcome, readRouteOutcome, readTriageOutcome, runCli, runCliAsync, settleIntakeExhausted } from "./runtime.mjs";
 import {
+  NATIVE_SESSION_META_BRANCH,
   NATIVE_SESSION_META_CWD,
   NATIVE_SESSION_META_ID,
   createBoardSession,
@@ -1025,6 +1026,10 @@ export function createSessionPool(input = {}) {
         kind: "worker-session",
         role: laneRole,
         worktree: options.cwd,
+        // TP-0500 — the lane branch the workspace is checked out on, so the
+        // board row can name it. Absent when the card runs in the shared tree
+        // (no workspace): the drawer then shows no workspace for the row.
+        branch: worker.workspace?.branch ?? null,
         workspace_created_at:
           worker.workspace?.created_at ?? stored?.workspace_created_at ?? null,
         card,
@@ -1405,12 +1410,23 @@ export function createSessionPool(input = {}) {
     return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
   }
 
-  /** The drawer's resume metadata: the runtime id and the directory it runs in. */
+  /**
+   * The drawer's session metadata: the directory the conversation runs in, the
+   * lane branch it is checked out on, and the runtime's own conversation id.
+   *
+   * Each key rides only when observed (TP-0500). The directory and the branch
+   * exist from the moment the entry opens, so they are written even before the
+   * runtime names its conversation; a row with no native id simply cannot build
+   * a resume command from them. An entry with no workspace (`entry.worker.branch`
+   * absent) writes no branch, and the drawer then shows no workspace.
+   */
   function nativeSessionMeta(entry, nativeSessionId) {
-    if (nativeSessionId === null) return undefined;
-    const meta = { [NATIVE_SESSION_META_ID]: nativeSessionId };
+    const meta = {};
     if (typeof entry.cwd === "string" && entry.cwd !== "") meta[NATIVE_SESSION_META_CWD] = entry.cwd;
-    return meta;
+    const branch = entry.worker?.branch;
+    if (typeof branch === "string" && branch !== "") meta[NATIVE_SESSION_META_BRANCH] = branch;
+    if (nativeSessionId !== null) meta[NATIVE_SESSION_META_ID] = nativeSessionId;
+    return Object.keys(meta).length === 0 ? undefined : meta;
   }
 
   /**

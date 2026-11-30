@@ -263,6 +263,11 @@ export const EXTRA = {
     "drawer.session.owner": "owner",
     "drawer.session.seg": "seg",
     "drawer.session.phase": "phase",
+    // TP-0500 — the workspace a session runs in. Implementation-only: the
+    // prototype's session block has no workspace seat, and the two values are
+    // the loop's own `meta` observations, rendered verbatim.
+    "drawer.session.workspace.dir": "Directory",
+    "drawer.session.workspace.branch": "Branch",
     // The resume command is implementation-only copy. The prototype's Resume
     // *button* was withdrawn (the board cannot resume a conversation); this is
     // a string the human pastes into their own terminal, not a board action, so
@@ -485,6 +490,9 @@ export const EXTRA = {
     "drawer.session.owner": "负责人",
     "drawer.session.seg": "分段",
     "drawer.session.phase": "阶段",
+    // TP-0500 —— 会话所在的工作目录与分支，原样显示循环写入的 meta。
+    "drawer.session.workspace.dir": "目录",
+    "drawer.session.workspace.branch": "分支",
     // 仅供界面：这条命令是给人复制到终端用的，看板本身仍然不能恢复会话
     // （原型撤销的是 Resume 按钮），所以目录里没有可抄的对照。
     "drawer.session.resume": "继续会话命令",

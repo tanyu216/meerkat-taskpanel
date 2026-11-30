@@ -19,6 +19,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1747,6 +1748,97 @@ describe("orchestrator/workspace — sweeping the registry", () => {
       true,
     );
   });
+
+  /** A record whose card the board confirmed gone. */
+  const orphan = (ageMs = 2 * 3_600_000) => ({
+    ...record,
+    created_at: new Date(Date.now() - ageMs).toISOString(),
+  });
+  const absent = new Set(["TP-0001"]);
+  const orphanRun = (merged) =>
+    recorder([
+      ["rev-parse --abbrev-ref HEAD", OK("dev\n")],
+      ["merge-base --is-ancestor", merged ? OK("") : FAIL("", 1)],
+      ["status --porcelain", OK("")],
+      ["worktree remove", OK("")],
+      ["branch -d", OK("")],
+      ["branch -D", OK("")],
+    ]);
+
+  it("removes a clean, merged orphan lane after the grace", () => {
+    const dir = stateDir();
+    ws.upsertWorkspaceRecord(dir, orphan());
+    const lines = [];
+    const { run } = orphanRun(true);
+    const result = ws.sweepWorkspaces({
+      stateDir: dir,
+      tasks: [],
+      absentRefs: absent,
+      run,
+      exists: () => true,
+      entryFor: () => null,
+      log: (line) => lines.push(line),
+    });
+    assert.equal(result.removed.length, 1);
+    assert.equal(ws.findWorkspace(dir, { identifier: "TP-0001" }), null);
+    assert.match(lines.join("\n"), /removed orphan lane .*no card on the board/);
+  });
+
+  it("keeps a young orphan lane and never probes it for removal", () => {
+    const dir = stateDir();
+    ws.upsertWorkspaceRecord(dir, orphan(60_000));
+    const calls = [];
+    const { run } = orphanRun(true);
+    const wrapped = (cmd, argv) => {
+      calls.push(argv.join(" "));
+      return run(cmd, argv);
+    };
+    const result = ws.sweepWorkspaces({
+      stateDir: dir,
+      tasks: [],
+      absentRefs: absent,
+      run: wrapped,
+      exists: () => true,
+      entryFor: () => null,
+    });
+    assert.equal(result.removed.length, 0);
+    assert.match(result.kept[0].reason, /orphan younger than/);
+    assert.equal(calls.some((line) => line.includes("worktree remove")), false);
+  });
+
+  it("keeps an unmerged orphan lane and names it", () => {
+    const dir = stateDir();
+    ws.upsertWorkspaceRecord(dir, orphan());
+    const lines = [];
+    const { run, calls } = orphanRun(false);
+    const result = ws.sweepWorkspaces({
+      stateDir: dir,
+      tasks: [],
+      absentRefs: absent,
+      run,
+      exists: () => true,
+      entryFor: () => null,
+      log: (line) => lines.push(line),
+    });
+    assert.equal(result.removed.length, 0);
+    assert.match(result.kept[0].reason, /not merged into dev/);
+    assert.match(lines.join("\n"), /orphan lane TP-0001 kept/);
+    assert.equal(calls.some((call) => call.argv.join(" ").includes("worktree remove")), false);
+  });
+
+  it("treats a card it merely did not see as live, not as an orphan", () => {
+    const dir = stateDir();
+    ws.upsertWorkspaceRecord(dir, orphan());
+    const { run, calls } = orphanRun(true);
+    const result = ws.sweepWorkspaces({
+      stateDir: dir,
+      tasks: [],
+      run,
+      exists: () => true,
+    });
+    assert.equal(result.removed.length, 0);
+    assert.equal(calls.some((call) => call.argv.join(" ").includes("worktree remove")), false);
+  });
 });
 
 describe("orchestrator/workspace — lane landing state", () => {
@@ -2657,6 +2749,347 @@ describe("orchestrator/workspace — real git", () => {
       assert.equal(git(repo, "branch", "--show-current"), "dev");
       assert.ok(existsSync(join(repo, "b.txt")), "the merge ran in the repository checkout");
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // --- the lane close-out: the five states the card names ---
+
+  const closeoutProjects = (project) => [
+    { dir: project, project: "P", entry: { merge_ref: "dev" } },
+  ];
+  /** Backdate a lane directory so it is past the orphan grace. */
+  const ageLane = (path) => {
+    const old = new Date(Date.now() - 2 * 3_600_000);
+    utimesSync(path, old, old);
+  };
+  const closeout = ({ stateDir, project, tasks = [], absent = [], dirs = null, now = Date.now }) =>
+    ws.sweepLaneArtifacts({
+      stateDir,
+      tasks,
+      absentRefs: new Set(absent),
+      projects: dirs ?? closeoutProjects(project),
+      now,
+    });
+
+  it("removes a clean, merged orphan lane — directory, admin entry and branch", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-orphan-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      ws.mergeWorkspace({ workspace: lane });
+      ageLane(lane.path);
+      const result = closeout({ stateDir, project, absent: ["TP-0001"] });
+      assert.equal(result.removed.length, 1);
+      assert.equal(existsSync(lane.path), false, "the directory is gone");
+      assert.equal(git(project, "branch", "--list", lane.branch), "", "the branch is gone");
+      assert.equal(
+        existsSync(join(project, ".git", "worktrees", "TP-0001")),
+        false,
+        "the .git/worktrees entry is gone",
+      );
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a young orphan lane, a dirty lane and an unmerged lane", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-kept-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      const young = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      ws.mergeWorkspace({ workspace: young });
+
+      const dirty = makeLane(project, (dir) => writeFileSync(join(dir, "c.txt"), "c\n"), "TP-0002");
+      ws.mergeWorkspace({ workspace: dirty });
+      writeFileSync(join(dirty.path, "c.txt"), "edited\n");
+      ageLane(dirty.path);
+
+      const open = makeLane(project, (dir) => writeFileSync(join(dir, "d.txt"), "d\n"), "TP-0003");
+      ageLane(open.path);
+
+      const result = closeout({ stateDir, project, absent: ["TP-0001", "TP-0002", "TP-0003"] });
+      assert.equal(result.removed.length, 0);
+      const reasons = new Map(result.kept.map((entry) => [entry.identifier, entry.reason]));
+      assert.match(reasons.get("TP-0001"), /orphan younger than/);
+      assert.match(reasons.get("TP-0002"), /c\.txt|modified|uncommitted/);
+      assert.match(reasons.get("TP-0003"), /not merged into dev/);
+      for (const lane of [young, dirty, open]) {
+        assert.ok(existsSync(lane.path), `${lane.identifier} stays`);
+        assert.notEqual(git(project, "branch", "--list", lane.branch), "", `${lane.identifier}'s branch stays`);
+      }
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("prunes a registration whose directory is gone, then deletes the merged branch", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-prunable-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      ws.mergeWorkspace({ workspace: lane });
+      rmSync(lane.path, { recursive: true, force: true });
+      assert.match(
+        git(project, "worktree", "list", "--porcelain"),
+        /prunable/,
+        "git sees the half-cleaned registration",
+      );
+
+      const result = closeout({ stateDir, project, tasks: [{ identifier: "TP-0001", status: "done" }] });
+      assert.equal(result.pruned.length, 1);
+      assert.equal(result.repaired.length, 1);
+      assert.equal(git(project, "branch", "--list", lane.branch), "", "the merged branch goes");
+      assert.equal(existsSync(join(project, ".git", "worktrees", "TP-0001")), false);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("repairs a lane that lost its .git file: prune, remove the directory and the branch", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-no-gitfile-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      ws.mergeWorkspace({ workspace: lane });
+      rmSync(join(lane.path, ".git"));
+      assert.match(git(project, "worktree", "list", "--porcelain"), /prunable/);
+
+      const result = closeout({ stateDir, project, tasks: [{ identifier: "TP-0001", status: "done" }] });
+      assert.equal(result.repaired.length, 1);
+      assert.equal(existsSync(lane.path), false, "the dangling directory is gone");
+      assert.equal(git(project, "branch", "--list", lane.branch), "", "the merged branch is gone");
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("removes a dangling lane directory git no longer lists, and keeps an unmerged one", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-dangling-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      const merged = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      ws.mergeWorkspace({ workspace: merged });
+      rmSync(join(project, ".git", "worktrees", "TP-0001"), { recursive: true, force: true });
+      assert.doesNotMatch(
+        git(project, "worktree", "list", "--porcelain"),
+        /worktrees\/TP-0001/,
+        "git forgot the tree completely",
+      );
+      ageLane(merged.path);
+
+      const open = makeLane(project, (dir) => writeFileSync(join(dir, "c.txt"), "c\n"), "TP-0002");
+      rmSync(join(project, ".git", "worktrees", "TP-0002"), { recursive: true, force: true });
+      ageLane(open.path);
+
+      const result = closeout({ stateDir, project, absent: ["TP-0001", "TP-0002"] });
+      assert.equal(result.repaired.length, 1);
+      assert.equal(existsSync(merged.path), false, "the merged dangling directory is gone");
+      assert.equal(git(project, "branch", "--list", merged.branch), "", "its merged branch is gone");
+      assert.ok(existsSync(open.path), "an unmerged dangling directory is kept");
+      assert.notEqual(git(project, "branch", "--list", open.branch), "", "its branch is kept");
+      assert.match(
+        result.kept.map((entry) => entry.reason).join("\n"),
+        /not merged into dev/,
+      );
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a live card's and an unknown card's dangling lane", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-dangling-live-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      // A live card's lane that lost its `.git` link: git calls the registration prunable.
+      const live = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"), "TP-0001");
+      ws.mergeWorkspace({ workspace: live });
+      rmSync(join(live.path, ".git"));
+      // A lane whose card the board did not return — the read failed rather than
+      // proving absence — remains unknown even when git forgot the tree.
+      const unknown = makeLane(project, (dir) => writeFileSync(join(dir, "c.txt"), "c\n"), "TP-0002");
+      ws.mergeWorkspace({ workspace: unknown });
+      rmSync(join(project, ".git", "worktrees", "TP-0002"), { recursive: true, force: true });
+      ws.upsertWorkspaceRecord(stateDir, { ...unknown, project: "P" });
+
+      const result = closeout({
+        stateDir,
+        project,
+        tasks: [{ identifier: "TP-0001", status: "in_review" }],
+      });
+      assert.equal(result.removed.length, 0);
+      assert.equal(result.repaired.length, 0, "no dangling directory is removed");
+      assert.ok(existsSync(live.path), "a live card's dangling lane stays");
+      assert.notEqual(git(project, "branch", "--list", live.branch), "", "and its branch stays");
+      assert.ok(existsSync(unknown.path), "an unknown card's dangling lane stays");
+      assert.notEqual(git(project, "branch", "--list", unknown.branch), "", "and its branch stays");
+      const reasons = result.kept.map((entry) => entry.reason).join("\n");
+      assert.match(reasons, /a live card's lane/);
+      assert.match(reasons, /the card is unknown/);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a dangling lane younger than the orphan grace", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-dangling-young-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      ws.mergeWorkspace({ workspace: lane });
+      rmSync(join(project, ".git", "worktrees", "TP-0001"), { recursive: true, force: true });
+
+      const result = closeout({ stateDir, project, absent: ["TP-0001"] });
+      assert.equal(result.removed.length, 0);
+      assert.equal(result.repaired.length, 0, "a young dangling lane is not removed");
+      assert.ok(existsSync(lane.path), "the directory stays");
+      assert.notEqual(git(project, "branch", "--list", lane.branch), "", "its merged branch stays");
+      assert.match(result.kept.map((entry) => entry.reason).join("\n"), /orphan younger than/);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("prunes a stale registration but keeps an unmerged lane's work", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-prunable-open-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      rmSync(join(lane.path, ".git"));
+      ageLane(lane.path);
+      assert.match(git(project, "worktree", "list", "--porcelain"), /prunable/);
+
+      const result = closeout({ stateDir, project, absent: ["TP-0001"] });
+      assert.equal(result.pruned.length, 1, "the unusable registration is pruned");
+      assert.match(result.kept.map((entry) => entry.reason).join("\n"), /not merged into dev/);
+      assert.ok(existsSync(lane.path), "the unmerged work stays on disk");
+      assert.notEqual(git(project, "branch", "--list", lane.branch), "", "and its branch stays");
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("removes a done card's clean, merged lane in the same sweep — all three carriers", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-done-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      ws.upsertWorkspaceRecord(stateDir, { ...lane, project: "P" });
+      const landed = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
+      assert.equal(landed.ok, true, landed.message);
+
+      const result = ws.sweepWorkspaces({
+        stateDir,
+        tasks: [{ identifier: "TP-0001", status: "done" }],
+        entryFor: () => ({ merge_ref: "dev" }),
+      });
+      assert.equal(result.removed.length, 1);
+      assert.equal(existsSync(lane.path), false, "the directory is gone");
+      assert.equal(git(project, "branch", "--list", lane.branch), "", "the branch is gone");
+      assert.equal(
+        existsSync(join(project, ".git", "worktrees", "TP-0001")),
+        false,
+        "the .git/worktrees entry is gone",
+      );
+      assert.equal(ws.findWorkspace(stateDir, { identifier: "TP-0001" }), null, "the record is gone");
+
+      // Idempotent: a second pass finds nothing left to do.
+      const again = ws.sweepWorkspaces({
+        stateDir,
+        tasks: [{ identifier: "TP-0001", status: "done" }],
+        entryFor: () => ({ merge_ref: "dev" }),
+      });
+      assert.equal(again.removed.length, 0);
+      const lanes = ws.sweepLaneArtifacts({
+        stateDir,
+        tasks: [{ identifier: "TP-0001", status: "done" }],
+        projects: closeoutProjects(project),
+      });
+      assert.equal(lanes.removed.length + lanes.repaired.length + lanes.pruned.length, 0);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a live card's unrecorded lane and a busy lane untouched", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-live-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      const live = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      ws.mergeWorkspace({ workspace: live });
+      ageLane(live.path);
+      const busy = makeLane(project, (dir) => writeFileSync(join(dir, "c.txt"), "c\n"), "TP-0002");
+      ws.mergeWorkspace({ workspace: busy });
+      ageLane(busy.path);
+
+      const result = ws.sweepLaneArtifacts({
+        stateDir,
+        tasks: [
+          { identifier: "TP-0001", status: "in_review" },
+          { identifier: "TP-0002", status: "in_progress" },
+        ],
+        absentRefs: new Set(),
+        projects: closeoutProjects(project),
+        isBusy: (path) => path === busy.path,
+      });
+      assert.equal(result.removed.length, 0);
+      assert.ok(existsSync(live.path), "a live card's lane is working state");
+      assert.ok(existsSync(busy.path), "a queued card's tree is never touched");
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("removes an old lane shell — only the loop's process directory, no branch, no admin", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-shell-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      const shell = join(project, ".worktrees", "TP-0009-orphan");
+      mkdirSync(join(shell, ".meerkat", "TP-0009"), { recursive: true });
+      writeFileSync(join(shell, ".meerkat", "TP-0009", "card.md"), "# Card\n");
+      ageLane(shell);
+      const young = join(project, ".worktrees", "TP-0010-young");
+      mkdirSync(join(young, ".meerkat"), { recursive: true });
+
+      const result = closeout({ stateDir, project });
+      assert.equal(result.repaired.length, 1);
+      assert.equal(existsSync(shell), false, "the old shell is gone");
+      assert.ok(existsSync(young), "a young shell keeps its grace");
+      assert.match(result.kept.map((entry) => entry.reason).join("\n"), /orphan younger than/);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("deletes a terminal card's merged lane branch that outlived its worktree", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-closeout-branch-");
+    const stateDir = mkdtempSync(join(tmpdir(), "meerkat-closeout-state-"));
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      ws.mergeWorkspace({ workspace: lane });
+      execFileSync("git", ["-C", project, "worktree", "remove", lane.path]);
+      assert.notEqual(git(project, "branch", "--list", lane.branch), "", "the branch outlived the tree");
+
+      const result = closeout({
+        stateDir,
+        project,
+        tasks: [{ identifier: "TP-0001", status: "done" }],
+      });
+      assert.equal(result.removed.length, 1);
+      assert.equal(git(project, "branch", "--list", lane.branch), "", "the residue branch is gone");
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });
     }
   });

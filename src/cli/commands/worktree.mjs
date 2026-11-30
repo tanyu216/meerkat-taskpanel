@@ -258,10 +258,17 @@ function runSweep(ctx) {
   if (result.ok !== true) throw worktreeFailure(result);
 
   const wouldRemove = result.would_remove ?? [];
+  const lanes = result.lanes ?? { would_remove: [], kept: [] };
   const lines = [];
   for (const tree of result.removed) lines.push(`removed ${tree.path} (${tree.branch})`);
   for (const tree of wouldRemove) lines.push(`would remove ${tree.path} (${tree.branch})`);
   for (const tree of result.kept) lines.push(`kept ${tree.path}: ${tree.reason}`);
+  for (const tree of lanes.would_remove) {
+    lines.push(`lane ${tree.path} (${tree.branch}): would remove — ${tree.reason}`);
+  }
+  for (const tree of lanes.kept) {
+    lines.push(`lane ${tree.path} (${tree.branch}): kept — ${tree.reason}`);
+  }
   for (const branch of result.branches_kept ?? []) {
     lines.push(`kept branch ${branch.branch}: ${branch.reason}`);
   }
@@ -273,6 +280,20 @@ function runSweep(ctx) {
       removed: result.removed.map((tree) => ({ slug: tree.slug, path: tree.path, branch: tree.branch })),
       would_remove: wouldRemove.map((tree) => ({ slug: tree.slug, path: tree.path, branch: tree.branch })),
       kept: result.kept.map((tree) => ({ slug: tree.slug, path: tree.path, branch: tree.branch, reason: tree.reason })),
+      lanes: {
+        would_remove: lanes.would_remove.map((tree) => ({
+          slug: tree.slug,
+          path: tree.path,
+          branch: tree.branch,
+          reason: tree.reason,
+        })),
+        kept: lanes.kept.map((tree) => ({
+          slug: tree.slug,
+          path: tree.path,
+          branch: tree.branch,
+          reason: tree.reason,
+        })),
+      },
       branches_kept: result.branches_kept ?? [],
     },
     human,

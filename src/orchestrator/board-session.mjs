@@ -33,17 +33,26 @@ export const BOARD_SESSION_META_KIND = "card-session";
 export const BOARD_SESSION_SEGMENTS = Object.freeze(["worker", "reviewer"]);
 
 /**
- * The `meta` keys the drawer reads to build a resume command.
+ * The `meta` keys describing where a conversation runs.
  *
  * `native_session_id` is the conversation id the agent runtime itself resumes
  * (`claude --resume`, `codex resume`, `pi --session-id`) — never the board's
  * derived `session_id`, which is a key over `(task, owner, seg)` and resumes
  * nothing. `cwd` is the directory that conversation runs in, so the copied
- * command can `cd` there first. Both are host observations and stay opaque to
- * the board, the same rule every other `meta` key follows.
+ * command can `cd` there first. All of them are host observations and stay
+ * opaque to the board, the same rule every other `meta` key follows.
  */
 export const NATIVE_SESSION_META_ID = "native_session_id";
 export const NATIVE_SESSION_META_CWD = "cwd";
+/**
+ * The lane branch the workspace is checked out on (TP-0500).
+ *
+ * The loop already owns this fact — `loop/workspaces.json` records the branch it
+ * created for the card — so the drawer can name the lane a conversation runs on
+ * without the board ever reading the host's git. Host observation, opaque to
+ * the board, like every other `meta` key.
+ */
+export const NATIVE_SESSION_META_BRANCH = "branch";
 
 /** `meta` object → the CLI's repeated `--meta k=v` pairs. */
 function metaArgs(meta) {

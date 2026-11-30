@@ -99,6 +99,24 @@ describe("board session writer", () => {
     assert.match(joined, /--meta cwd=\/repo\/\.worktrees\/TP-1/);
   });
 
+  it("carries the lane branch and directory the workspace runs on (TP-0500)", () => {
+    const { run, calls } = recorder();
+    const board = createBoardSession({ opts: { state }, run });
+    board.register({
+      card: "TP-1",
+      seg: "worker",
+      owner: "Linus",
+      ownerKind: "claude",
+      phase: "worker",
+      round: 1,
+      meta: { cwd: "/repo/.worktrees/TP-1", branch: "lane/TP-1" },
+    });
+    const joined = calls[0].args.join(" ");
+    assert.match(joined, /--meta cwd=\/repo\/\.worktrees\/TP-1/);
+    assert.match(joined, /--meta branch=lane\/TP-1/);
+    assert.doesNotMatch(joined, /native_session_id=/, "the branch rides before the runtime names its conversation");
+  });
+
   it("annotates a row with the id the first turn learned, keeping phase and pid", () => {
     const { run, calls } = recorder();
     const board = createBoardSession({ opts: { state }, run });
@@ -544,6 +562,164 @@ describe("board session row — written from the pool's runtime events (TP-0480)
     const [record] = Object.values(pool.status().projects);
     assert.equal(record.telemetry.usageSession, "sid-b");
     assert.equal(record.telemetry.tokensInput, null, "the accumulator restarted with the conversation");
+    await pool.stop();
+  });
+});
+
+/**
+ * TP-0500 — the drawer's workspace line: the lane branch comes from the queue
+ * row's workspace (the loop's own record), never from the board's opinion of
+ * the host. A card that runs in the shared tree has no workspace, so its row
+ * carries no branch and the drawer draws no workspace.
+ */
+describe("board session row — the workspace branch (TP-0500)", () => {
+  function fixture(t) {
+    const dir = mkdtempSync(join(tmpdir(), "tp-board-workspace-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const app = join(dir, "app");
+    mkdirSync(app, { recursive: true });
+    return { dir, app };
+  }
+
+  function optsFor(f) {
+    return {
+      state: join(f.dir, "state.json"),
+      log: join(f.dir, "log"),
+      repo: join(f.dir, "repo"),
+      home: f.dir,
+      actorKind: "claude",
+      agents: ["alice"],
+      continueInterval: 600,
+      maxConcurrency: 8,
+      projectConcurrency: 8,
+      sessionPoolMax: 8,
+      projectIdleMs: 30 * 60 * 1000,
+      sessionMaxAgeMs: 24 * 60 * 60 * 1000,
+      sessionPollMs: 50,
+      cli: join(f.dir, "cli.mjs"),
+      glue: join(f.dir, "glue.sh"),
+      projectsJson: join(f.dir, "projects.json"),
+      config: join(f.dir, "config.env"),
+      cpuSampler: { sample: () => 10 },
+    };
+  }
+
+  function installRole(dir) {
+    const skill = join(dir, ".claude", "skills", "linus");
+    mkdirSync(join(skill, "references"), { recursive: true });
+    writeFileSync(
+      join(skill, "role.json"),
+      JSON.stringify({
+        schema: "meerkat-role",
+        id: "linus",
+        agent: "Linus",
+        native_agent: "linus",
+        lanes: ["worker"],
+        title: "Linus",
+        summary: "Linus role.",
+        shapes: ["work"],
+        responsibilities: [],
+        boundaries: [],
+        self_check: "references/self-check.md",
+        reviewer_handoff: null,
+      }),
+      "utf8",
+    );
+    writeFileSync(join(skill, "SKILL.md"), "---\nname: linus\n---\n\n# Linus\n", "utf8");
+    writeFileSync(join(skill, "references", "self-check.md"), "# Linus self-check\n", "utf8");
+  }
+
+  function recordCli(f) {
+    const file = join(f.dir, "calls.jsonl");
+    writeFileSync(
+      join(f.dir, "cli.mjs"),
+      [
+        'import { appendFileSync } from "node:fs";',
+        `appendFileSync(${JSON.stringify(file)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+        'process.stdout.write(JSON.stringify({ ok: true, data: {} }));',
+      ].join("\n"),
+    );
+    return () =>
+      existsSync(file)
+        ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+        : [];
+  }
+
+  function fakePool() {
+    const opened = [];
+    const pool = {
+      opened,
+      openSession({ cwd, sessionId, role }) {
+        const handle = {
+          cwd,
+          role,
+          sessionId: sessionId ?? null,
+          pid: process.pid,
+          closed: false,
+          async interrupt() {},
+          async send() {
+            return { ok: true };
+          },
+          async close() {
+            this.closed = true;
+          },
+        };
+        opened.push(handle);
+        return handle;
+      },
+      async close() {
+        for (const handle of opened) handle.closed = true;
+      },
+    };
+    return pool;
+  }
+
+  /** The `--meta k=v` pairs of one argv as an object. */
+  function metaOf(argv) {
+    const meta = {};
+    for (let i = 0; i < argv.length - 1; i += 1) {
+      if (argv[i] !== "--meta") continue;
+      const value = String(argv[i + 1]);
+      const equals = value.indexOf("=");
+      meta[value.slice(0, equals)] = value.slice(equals + 1);
+    }
+    return meta;
+  }
+
+  it("writes the lane branch the queue row's workspace carries, and none without a workspace", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir);
+    const calls = recordCli(f);
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fakePool() });
+    t.after(() => pool.stop());
+    await pool.start();
+    const row = (ref) => ({
+      card: ref,
+      role: "worker",
+      agent: "Linus",
+      project: "P",
+      target_dir: f.app,
+      handoff: `work ${ref}`,
+    });
+    enqueueCard(join(f.dir), {
+      ...row("T-1"),
+      workspace: { identifier: "T-1", round: 1, path: f.app, branch: "lane/T-1" },
+    });
+    enqueueCard(join(f.dir), row("T-2"));
+    await pool.tick();
+
+    const sets = calls().filter((argv) => argv.includes("session") && argv.includes("set"));
+    const setOf = (ref) => {
+      const argv = sets.find((candidate) => {
+        const at = candidate.indexOf("session");
+        return at >= 0 && candidate[at + 1] === "set" && candidate[at + 2] === ref;
+      });
+      assert.ok(argv, `no session set for ${ref}`);
+      return metaOf(argv);
+    };
+    assert.equal(setOf("T-1").branch, "lane/T-1", "the workspace's lane branch reaches the board row");
+    assert.equal(setOf("T-1").cwd, f.app, "the row names the directory it runs in");
+    assert.equal(setOf("T-2").branch, undefined, "a card in the shared tree records no branch");
     await pool.stop();
   });
 });

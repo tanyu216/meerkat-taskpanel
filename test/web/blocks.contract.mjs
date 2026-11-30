@@ -2680,6 +2680,11 @@ const BLOCKS = [
       "[data-session-skills]",
       "[data-session-skill]",
       "[data-skill-sources]",
+      // TP-0500 — the workspace block: the directory and lane branch the loop
+      // recorded for the session, rendered only when the row carries them.
+      "[data-session-workspace]",
+      "[data-session-workspace-dir]",
+      "[data-session-workspace-branch]",
     ],
     states: [],
     rules: [
@@ -2722,6 +2727,17 @@ const BLOCKS = [
           "hooks are in this block's `required` (plan §8.4, §11 P0/P1/P2/P3). " +
           "`required` feeds `implementationSelectors()`, which " +
           "`blocks.bundle.test.mjs` demands in the built bundle.",
+      },
+      {
+        kind: "manual",
+        note:
+          "TP-0500 — the workspace block. A session row may carry a two-row " +
+          "definition list `[data-session-workspace]` after `[data-agent-session-id]`: " +
+          "`[data-session-workspace-dir]` (the directory the conversation runs in) and " +
+          "`[data-session-workspace-branch]` (the lane branch checked out there), each " +
+          "rendered only when the loop recorded it in `meta` and each copyable. A row " +
+          "that records neither shows no block at all — no placeholder. The browser " +
+          "never runs git; both values are the loop's own observations.",
       },
     ],
   },
