@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
 import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 
@@ -317,7 +317,7 @@ export function createBoardSession(input = {}) {
    * @param {{liveKeys?: Set<string>, deadline?: number|null}} input
    */
   function reconcile(input = {}) {
-    const listed = call(["session", "list", "--status", "running", "--limit", "1000"]);
+    const listed = call(["session", "list", "--status", SESSION_STATUS.RUNNING, "--limit", "1000"]);
     if (listed?.ok !== true) return { ok: false, closed: 0, skipped: 0, failed: 0, timedOut: false };
     const rows = Array.isArray(listed.data?.sessions) ? listed.data.sessions : [];
     const liveKeys = input.liveKeys instanceof Set ? input.liveKeys : new Set();

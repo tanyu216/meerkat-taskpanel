@@ -46,7 +46,7 @@ import {
   SUBSCRIBE_STATE_WRITE_MIN_MS,
   VERSION,
 } from "../foundation/constants.mjs";
-import { ACTIVITY_EVENT } from "../foundation/board-vocabulary.mjs";
+import { ACTIVITY_EVENT, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
 import { statePathsForDir } from "../foundation/loop-state.mjs";
 import { localProjectIdentities } from "../foundation/project-dir.mjs";
 
@@ -223,7 +223,7 @@ export function classify(activity, context) {
   // worker's question, so this is a handoff, not an echo. A human comment is
   // always worth a re-scan; a plain agent `note` stays suppressed.
   if (event === ACTIVITY_EVENT.COMMENT_ADDED) {
-    if (changes.kind === "question") return "dispatch";
+    if (changes.kind === COMMENT_KIND.QUESTION) return "dispatch";
     if (String(activity?.actor_kind ?? "").toLowerCase() === HUMAN_KIND) return "dispatch";
     return "ignore";
   }

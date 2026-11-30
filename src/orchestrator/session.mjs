@@ -20,7 +20,12 @@ import { accessSync, constants, existsSync, mkdirSync, rmSync, writeFileSync } f
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
-import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import {
+  BLOCKED_REASON,
+  COMMENT_KIND,
+  ROLE_LANE,
+  SESSION_STATUS,
+} from "../foundation/board-vocabulary.mjs";
 import { cardDirRel, cardFileRel } from "../foundation/card-brief.mjs";
 import {
   STATUS_AWAITING,
@@ -31,7 +36,7 @@ import {
   STATUS_IN_PROGRESS,
   STATUS_IN_REVIEW,
   STATUS_TODO,
-  BOARD_ACTOR_ID, DIRECTOR_ACTOR_ID, SYSTEM_KIND,
+  BOARD_ACTOR_ID, DIRECTOR_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
@@ -138,6 +143,7 @@ export {
 } from "../foundation/loop-state.mjs";
 import { resolveLoopState } from "../foundation/state-dir.mjs";
 import {
+  CONTROL_MODE,
   CPU_SAMPLE_WINDOW_MS,
   DEAD_ROW_SCAN_MS,
   DEFAULT_CPU_PAUSE_PCT,
@@ -145,6 +151,8 @@ import {
   POOL_HEARTBEAT_MS,
   POOL_REATTACH_MAX_MS,
   POOL_STALE_MS,
+  QUEUE_KIND,
+  QUEUE_STATUS,
   SESSION_DEFAULTS,
   SESSION_LOCK_FILE,
   STATE_FILES,
@@ -204,10 +212,10 @@ export const CARD_HEARTBEAT_MS = 5 * 60_000;
 export const INTERRUPT_SETTLE_MS = 10_000;
 
 /** A queue row on the question lane (everything else is a card handoff). */
-const isQuestionRow = (row) => String(row?.queue_kind ?? "handoff") === "question";
+const isQuestionRow = (row) => String(row?.queue_kind ?? "handoff") === QUEUE_KIND.QUESTION;
 
 /** A queue row that is history, not work (`queue.mjs#TERMINAL_CARD_STATUSES`). */
-const CARD_ROW_TERMINAL = new Set(["done", "failed", "interrupted"]);
+const CARD_ROW_TERMINAL = new Set([QUEUE_STATUS.DONE, QUEUE_STATUS.FAILED, "interrupted"]);
 const isTerminalCardRow = (row) => CARD_ROW_TERMINAL.has(String(row?.status ?? ""));
 
 /**
@@ -450,7 +458,8 @@ export function createSessionPool(input = {}) {
   // it changes neither the pool's lifetime nor what the pool dispatches, and
   // there is no control turn in either mode — the supervisor's tick runs the
   // passes, the pool dispatches.
-  const controlMode = opts.control === "external" ? "external" : "internal";
+  const controlMode =
+    opts.control === CONTROL_MODE.EXTERNAL ? CONTROL_MODE.EXTERNAL : CONTROL_MODE.INTERNAL;
   const maxConcurrency = Number(opts.maxConcurrency ?? SESSION_DEFAULTS.maxConcurrency);
   const projectConcurrency = Number(opts.projectConcurrency ?? SESSION_DEFAULTS.projectConcurrency);
   const poolMax = Number(opts.sessionPoolMax ?? SESSION_DEFAULTS.poolMax);
@@ -712,7 +721,7 @@ export function createSessionPool(input = {}) {
     }
     log(
       `session: reaped ${victims.length} orphaned child process(es) from pool ${
-        previousPoolPid ?? "unknown"
+        previousPoolPid ?? UNKNOWN_VALUE
       }` + (survivors.length > 0 ? ` (${survivors.length} needed SIGKILL)` : ""),
       survivors.length > 0 ? { level: "warn" } : {},
     );
@@ -1357,7 +1366,7 @@ export function createSessionPool(input = {}) {
     return { ok: true, key: newKey };
   }
 
-  async function closeEntry(entry, { dropSession = false, boardStatus = "closed" } = {}) {
+  async function closeEntry(entry, { dropSession = false, boardStatus = SESSION_STATUS.CLOSED } = {}) {
     closeBoardSession(entry, boardStatus);
     try {
       await entry.handle.close();
@@ -1837,7 +1846,7 @@ export function createSessionPool(input = {}) {
    */
   function registerBoardSession(entry, row, job = null) {
     if (opts.dryRun === true) return;
-    if (entry.boardSession?.status === "running") return;
+    if (entry.boardSession?.status === SESSION_STATUS.RUNNING) return;
     const owner = String(entry.worker?.agent ?? "").trim();
     if (owner === "") {
       log(`session: ${entry.key} has no agent — no board session row is written`, { level: "warn" });
@@ -1867,7 +1876,7 @@ export function createSessionPool(input = {}) {
     if (registered.ok === true) {
       entry.boardSession = {
         seg,
-        status: "running",
+        status: SESSION_STATUS.RUNNING,
         nativeSessionId,
         models: telemetry?.models?.join("|") ?? "",
         runtimeVersion: telemetry?.runtimeVersion ?? null,
@@ -1888,7 +1897,7 @@ export function createSessionPool(input = {}) {
    */
   function annotateBoardSession(entry) {
     if (opts.dryRun === true) return;
-    if (entry.boardSession?.status !== "running") return;
+    if (entry.boardSession?.status !== SESSION_STATUS.RUNNING) return;
     const nativeSessionId = nativeSessionIdOf(entry);
     if (nativeSessionId === null) return;
     // The first `init` of a fresh conversation: the accumulator switches to the
@@ -1932,18 +1941,18 @@ export function createSessionPool(input = {}) {
    * counters land in the one write that changes the status (plan §6.2). The
    * board merges: a value this pool never observed keeps what it recorded.
    */
-  function closeBoardSession(entry, status = "closed") {
-    if (entry?.boardSession?.status !== "running") return;
+  function closeBoardSession(entry, status = SESSION_STATUS.CLOSED) {
+    if (entry?.boardSession?.status !== SESSION_STATUS.RUNNING) return;
     entry.boardSession.status = "closing";
     const telemetry = sessionTelemetryOf(entry);
     boardSession.close({
       card: entry.worker?.card ?? null,
       seg: entry.boardSession.seg,
       owner: entry.worker?.agent ?? null,
-      failed: status === "failed",
+      failed: status === SESSION_STATUS.FAILED,
       telemetry: telemetryForBoard(telemetry),
     });
-    entry.boardSession.status = "closed";
+    entry.boardSession.status = SESSION_STATUS.CLOSED;
   }
 
   /**
@@ -2192,7 +2201,7 @@ export function createSessionPool(input = {}) {
           consume();
           continue;
         }
-        if (row.status === "pending") {
+        if (row.status === QUEUE_STATUS.PENDING) {
           markRowInterrupted(row);
           const completed = completeCards(stateDir, [row.id], {
             status: "interrupted",
@@ -2291,7 +2300,7 @@ export function createSessionPool(input = {}) {
     for (const row of rows) {
       const dir = String(row.target_dir ?? "");
       if (dir === "" || !dir.startsWith("/") || !existsSync(dir)) {
-        completeCards(stateDir, [row.id], { status: "failed", error: "target_dir missing or not absolute" });
+        completeCards(stateDir, [row.id], { status: QUEUE_STATUS.FAILED, error: "target_dir missing or not absolute" });
         log(`session: question ${row.card} has no usable target_dir (${JSON.stringify(row.target_dir)}) — failed`);
         continue;
       }
@@ -2375,7 +2384,7 @@ export function createSessionPool(input = {}) {
         pid: process.pid,
         limit: Math.min(QUESTION_BATCH_MAX, cards.length),
         ids: cards.map((row) => row.id),
-        queueKind: "question",
+        queueKind: QUEUE_KIND.QUESTION,
         now: nowIso(now),
       });
       if (!claimed.ok || claimed.cards.length === 0) {
@@ -2557,7 +2566,7 @@ export function createSessionPool(input = {}) {
               row.route === true
                 ? "the director never assigned this unowned card (routing-table gap)"
                 : "the director never settled the question",
-              "decision",
+              BLOCKED_REASON.DECISION,
             );
           }
           log(
@@ -2615,7 +2624,7 @@ export function createSessionPool(input = {}) {
    */
   function cpuGatePaused(pendingRows) {
     const usage = cpuSampler.sample();
-    const usageText = usage === null ? "unknown" : `${Math.round(usage)}%`;
+    const usageText = usage === null ? UNKNOWN_VALUE : `${Math.round(usage)}%`;
     const paused = usage !== null && usage >= cpuPausePct;
     if (!paused) {
       if (cpuPausedSince !== null) {
@@ -2659,7 +2668,7 @@ export function createSessionPool(input = {}) {
       return 0;
     }
     const due = read.value.cards.filter((row) => {
-      if (row.status !== "pending" || !isQuestionRow(row)) return false;
+      if (row.status !== QUEUE_STATUS.PENDING || !isQuestionRow(row)) return false;
       const retryAt = Date.parse(String(row.retry_at ?? ""));
       return Number.isNaN(retryAt) || retryAt <= now();
     });
@@ -2704,7 +2713,7 @@ export function createSessionPool(input = {}) {
       await holdCard(opts, log, failed.card, {
         code: "STALE_CLAIM_EXHAUSTED",
         reason: "stale claim recovery exhausted its attempts",
-        blockedReason: "resource",
+        blockedReason: BLOCKED_REASON.RESOURCE,
       });
       log(`session: parked ${failed.card} after stale-claim recovery exhausted`, { level: "warn" });
     }
@@ -2717,7 +2726,7 @@ export function createSessionPool(input = {}) {
       log(`session: card queue unreadable: ${read.error}`);
       return { ok: false, error: read.error, jobs: [], sends: [] };
     }
-    const pending = read.value.cards.filter((card) => card.status === "pending");
+    const pending = read.value.cards.filter((card) => card.status === QUEUE_STATUS.PENDING);
     // TP-0278 — the gate sits after recovery/prune and before any session opens
     // or any row is claimed: a paused pass leaves every row `pending` with its
     // counters untouched, and touches neither in-flight turns nor the
@@ -2752,7 +2761,7 @@ export function createSessionPool(input = {}) {
     for (const card of handoffRows) {
       const dir = String(card.target_dir ?? "");
       if (dir === "" || !dir.startsWith("/") || !existsSync(dir)) {
-        completeCards(stateDir, [card.id], { status: "failed", error: "target_dir missing or not absolute" });
+        completeCards(stateDir, [card.id], { status: QUEUE_STATUS.FAILED, error: "target_dir missing or not absolute" });
         log(`session: card ${card.card} has no usable target_dir (${JSON.stringify(card.target_dir)}) — failed`);
         continue;
       }
@@ -2793,7 +2802,7 @@ export function createSessionPool(input = {}) {
         const live = await revalidateCard({ card: card.card, row: card });
         if (live?.ok === false) {
           requeueCards(stateDir, [card.id], {
-            error: `redispatch check failed: ${live.error ?? "unknown"}`,
+            error: `redispatch check failed: ${live.error ?? UNKNOWN_VALUE}`,
           });
           droppedIds.push(card.id);
           log(`session: ${card.card} redispatch check failed — requeued`);
@@ -2801,12 +2810,12 @@ export function createSessionPool(input = {}) {
         }
         if (live?.status !== STATUS_TODO && live?.status !== STATUS_IN_PROGRESS) {
           completeCards(stateDir, [card.id], {
-            status: "done",
-            error: `not re-dispatched: card is ${live?.status ?? "unknown"}`,
+            status: QUEUE_STATUS.DONE,
+            error: `not re-dispatched: card is ${live?.status ?? UNKNOWN_VALUE}`,
           });
           droppedIds.push(card.id);
           log(
-            `session: ${card.card} is ${live?.status ?? "unknown"} — ` +
+            `session: ${card.card} is ${live?.status ?? UNKNOWN_VALUE} — ` +
               "handoff completed without a re-dispatch",
           );
           continue;
@@ -3024,7 +3033,7 @@ export function createSessionPool(input = {}) {
           // An unrestorable worker session is not retried: the row fails and the
           // card is parked at once (docs/scheduling.md, "worker session
           // unrestorable"), never left `in_progress` for a stale recovery.
-          completeCards(stateDir, [cards[0].id], { status: "failed", error: err.message });
+          completeCards(stateDir, [cards[0].id], { status: QUEUE_STATUS.FAILED, error: err.message });
           log(`session: worker ${cards[0].card} could not open a session: ${err.message} — failed`);
           parkCard(cards[0].card, err.message);
         }
@@ -3164,7 +3173,7 @@ export function createSessionPool(input = {}) {
             if (result.ok === true) return;
             stop();
             log(
-              `session: card heartbeat for ${card} refused (${result.code ?? result.error ?? "unknown"}) — pulse stopped`,
+              `session: card heartbeat for ${card} refused (${result.code ?? result.error ?? UNKNOWN_VALUE}) — pulse stopped`,
               { level: "debug" },
             );
             // The board's refusal is evidence about the claim: `details.status`
@@ -3490,10 +3499,10 @@ export function createSessionPool(input = {}) {
       }
       entry.worker.status = "idle";
       entry.worker.lastError = error;
-      closeBoardSession(entry, "failed");
+      closeBoardSession(entry, SESSION_STATUS.FAILED);
       persistState();
       if (/closed|exited|spawn error|timed out/.test(error)) {
-        await closeEntry(entry, { dropSession: false, boardStatus: "failed" });
+        await closeEntry(entry, { dropSession: false, boardStatus: SESSION_STATUS.FAILED });
       }
       return dispatched;
     }
@@ -3509,7 +3518,7 @@ export function createSessionPool(input = {}) {
           await settleFailedHandoff(row, true, error);
           entry.worker.status = "idle";
           entry.worker.lastError = error;
-          closeBoardSession(entry, "failed");
+          closeBoardSession(entry, SESSION_STATUS.FAILED);
           persistState();
           return dispatched;
         }
@@ -3539,7 +3548,7 @@ export function createSessionPool(input = {}) {
             await settleFailedHandoff(row, false, error);
             entry.worker.status = "idle";
             entry.worker.lastError = error;
-            closeBoardSession(entry, "failed");
+            closeBoardSession(entry, SESSION_STATUS.FAILED);
             persistState();
             return dispatched;
           }
@@ -3572,7 +3581,7 @@ export function createSessionPool(input = {}) {
       entry.worker.resumeState =
         plan === "resume" ? "resumed" : plan === "replay" ? "resumed_by_replay" : "fresh";
       entry.worker.lastResumeAt = nowIso(now);
-      closeBoardSession(entry, "closed");
+      closeBoardSession(entry, SESSION_STATUS.CLOSED);
       dispatched += 1;
       persistState();
       writeLedgerState();
@@ -3596,7 +3605,7 @@ export function createSessionPool(input = {}) {
         // kept for the retry.
         await closeEntry(entry, {
           dropSession: transientSettle.terminal === true,
-          boardStatus: "failed",
+          boardStatus: SESSION_STATUS.FAILED,
         });
         persistState();
         return dispatched;
@@ -3607,14 +3616,14 @@ export function createSessionPool(input = {}) {
         // the bound the card gets the same execution hold as a worker's.
         await settleFailedHandoff(row, true, `review session resume/replay failed: ${error}`);
         entry.worker.status = "idle";
-        await closeEntry(entry, { dropSession: true, boardStatus: "failed" });
+        await closeEntry(entry, { dropSession: true, boardStatus: SESSION_STATUS.FAILED });
         persistState();
         return dispatched;
       }
       entry.worker.status = "stale";
       entry.worker.blocked = true;
       completeCards(stateDir, [row.id], {
-        status: "failed",
+        status: QUEUE_STATUS.FAILED,
         error: `worker session resume/replay failed: ${error}`,
       });
       log(`session: worker ${row.card} is blocked after a failed resume: ${error}`, {
@@ -3623,7 +3632,7 @@ export function createSessionPool(input = {}) {
       // Stop the 30-minute re-dispatch loop: the card is parked for a human
       // instead of leaving the claim `in_progress` for the stale recovery.
       parkCard(row.card, error);
-      closeBoardSession(entry, "failed");
+      closeBoardSession(entry, SESSION_STATUS.FAILED);
       persistState();
       return dispatched;
     }
@@ -3637,7 +3646,7 @@ export function createSessionPool(input = {}) {
         live.status !== STATUS_IN_PROGRESS
       ) {
         completeCards(stateDir, [row.id], {
-          status: "done",
+          status: QUEUE_STATUS.DONE,
           error: `not re-dispatched: card is ${live.status}`,
         });
         entry.worker.status = "idle";
@@ -3651,14 +3660,14 @@ export function createSessionPool(input = {}) {
     if (stillWorkable) {
       settleResult = await settleFailedHandoff(row, review, error);
     }
-    closeBoardSession(entry, "failed");
+    closeBoardSession(entry, SESSION_STATUS.FAILED);
     if (/closed|exited|spawn error/.test(error)) {
       // TP-0125 — a transient exit that reached its bound parks the card; the
       // next claim is fresh. Every other close keeps the record for the
       // same-round retry (or the blocked hold).
       await closeEntry(entry, {
         dropSession: isTransientTurnError(error) && settleResult.terminal === true,
-        boardStatus: "failed",
+        boardStatus: SESSION_STATUS.FAILED,
       });
     }
     // The turn settled; the record must not keep saying `running` (a failed
@@ -3830,7 +3839,7 @@ export function createSessionPool(input = {}) {
     runCli(
       opts,
       BOARD_ACTOR_ID,
-      ["comment", "add", card, "--kind", "note", "--body", body],
+      ["comment", "add", card, "--kind", COMMENT_KIND.NOTE, "--body", body],
       { actorKind: SYSTEM_KIND },
     );
   }
@@ -3947,7 +3956,7 @@ export function createSessionPool(input = {}) {
       parkCard(
         row.card,
         `the turn exited cleanly without a result: ${error}`,
-        "resource",
+        BLOCKED_REASON.RESOURCE,
         review ? "REVIEW_SESSION_UNRESTORABLE" : "WORKER_SESSION_UNRESTORABLE",
       );
       log(
@@ -4006,7 +4015,7 @@ export function createSessionPool(input = {}) {
     holdCard(opts, log, ref, {
       code: "no_plan",
       reason,
-      blockedReason: "decision",
+      blockedReason: BLOCKED_REASON.DECISION,
       body,
     });
   }
@@ -4045,7 +4054,7 @@ export function createSessionPool(input = {}) {
     }
   }
 
-  function parkCard(ref, reason, blockedReason = "resource", code = "WORKER_SESSION_UNRESTORABLE") {
+  function parkCard(ref, reason, blockedReason = BLOCKED_REASON.RESOURCE, code = "WORKER_SESSION_UNRESTORABLE") {
     const card = String(ref ?? "");
     if (card === "") return;
     const body = [
@@ -4101,10 +4110,10 @@ export function createSessionPool(input = {}) {
         const live = await revalidateCard({ card: row.card, row });
         if (live?.ok === true && live.status !== STATUS_TODO && live.status !== STATUS_IN_PROGRESS) {
           completeCards(stateDir, [row.id], {
-            status: "done",
-            error: `not resumed: card is ${live.status ?? "unknown"}`,
+            status: QUEUE_STATUS.DONE,
+            error: `not resumed: card is ${live.status ?? UNKNOWN_VALUE}`,
           });
-          log(`session: ${row.card} is ${live.status ?? "unknown"} — recovered row completed without a resume`);
+          log(`session: ${row.card} is ${live.status ?? UNKNOWN_VALUE} — recovered row completed without a resume`);
           continue;
         }
       }
@@ -4144,7 +4153,7 @@ export function createSessionPool(input = {}) {
         parkCard(
           row.card,
           "repeated crash recoveries",
-          "resource",
+          BLOCKED_REASON.RESOURCE,
           String(row.role ?? ROLE_LANE.WORKER) === "reviewer"
             ? "REVIEW_SESSION_UNRESTORABLE"
             : "WORKER_SESSION_UNRESTORABLE",
@@ -4286,7 +4295,7 @@ export function createSessionPool(input = {}) {
         skipKeys,
       });
       for (const failed of result.failed) {
-        parkCard(failed.card, failed.reason, "resource", failed.code);
+        parkCard(failed.card, failed.reason, BLOCKED_REASON.RESOURCE, failed.code);
         log(`session: parked ${failed.card} after dead-row recovery: ${failed.code}`, {
           level: "warn",
           event: "dead_row_parked",
@@ -4361,7 +4370,7 @@ export function createSessionPool(input = {}) {
         const deadline = Date.now() + RECONCILE_BOARD_BUDGET_MS;
         for (const entry of [...sessions.values()]) {
           if (Date.now() > deadline) break;
-          closeBoardSession(entry, "closed");
+          closeBoardSession(entry, SESSION_STATUS.CLOSED);
         }
       }
       for (const entry of [...sessions.values()]) sessions.delete(entry.key);
@@ -4448,10 +4457,10 @@ export function createSessionPool(input = {}) {
         workers: workerState,
         openSessions: [...sessions.keys()],
         liveSubagents: liveSubagents(ledger).length,
-        cardPending: cards.filter((card) => card.status === "pending").length,
+        cardPending: cards.filter((card) => card.status === QUEUE_STATUS.PENDING).length,
         cardProcessing: cards.filter((card) => card.status === "processing").length,
         questionPending: cards.filter(
-          (card) => String(card.queue_kind ?? "") === "question" && card.status === "pending",
+          (card) => String(card.queue_kind ?? "") === QUEUE_KIND.QUESTION && card.status === QUEUE_STATUS.PENDING,
         ).length,
       };
     },

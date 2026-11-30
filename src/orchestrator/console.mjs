@@ -46,7 +46,15 @@ import {
   STATUS_IN_PROGRESS,
   STATUS_IN_REVIEW,
   STATUS_TODO,
+  UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
+
+import {
+  ACCEPTANCE_MODE,
+  BLOCKED_REASON,
+  INTAKE_STATUS,
+  TASK_KIND,
+} from "../foundation/board-vocabulary.mjs";
 
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
@@ -230,13 +238,13 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
   for (const task of blocked.tasks) {
     // An external block is operator work: no agent and no board decision can
     // move it, so it belongs in the human's queue even without a question.
-    if (task.blocked_reason === "external") {
+    if (task.blocked_reason === BLOCKED_REASON.EXTERNAL) {
       const since = task.blocked_at ?? task.status_changed_at ?? null;
       questions.push({
         ref: task.identifier,
         title: task.title ?? null,
         status: STATUS_BLOCKED,
-        blocked_reason: "external",
+        blocked_reason: BLOCKED_REASON.EXTERNAL,
         question: null,
         asked_at: since,
         age_ms: since === null ? null : ageMs(since),
@@ -246,7 +254,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
       continue;
     }
     // A dependency/resource block is not the human's decision.
-    if (task.blocked_reason !== "decision") continue;
+    if (task.blocked_reason !== BLOCKED_REASON.DECISION) continue;
     const { comments, error } = await commentsFor(opts, agent, task.identifier);
     if (error !== null) errors.push(`${task.identifier} comments: ${error}`);
     const question = newestQuestion(comments);
@@ -254,14 +262,14 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     // A held evolution carries the facts the human needs to decide: the round,
     // the hold code, the last checkpoint, the digest and the increment counts.
     const evolution =
-      task.kind === "evolution"
+      task.kind === TASK_KIND.EVOLUTION
         ? await evolutionFactsFor(opts, agent, task, errors)
         : undefined;
     questions.push({
       ref: task.identifier,
       title: task.title ?? null,
       status: STATUS_BLOCKED,
-      blocked_reason: "decision",
+      blocked_reason: BLOCKED_REASON.DECISION,
       question: question.body ?? null,
       asked_at: question.created_at ?? null,
       age_ms: ageMs(question.created_at),
@@ -299,7 +307,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
         ref: entry.identifier,
         title: task?.title ?? null,
         status: task?.status ?? STATUS_IN_REVIEW,
-        blocked_reason: "external",
+        blocked_reason: BLOCKED_REASON.EXTERNAL,
         code: entry.code ?? null,
         project_dir: entry.project_dir ?? null,
         dirty: Array.isArray(entry.dirty) ? entry.dirty : [],
@@ -320,7 +328,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
   // the human. `acceptance_ready` is the board's own close gate, so the filter
   // cannot disagree with the move.
   const pendingAcceptance = inReview.tasks
-    .filter((task) => task.acceptance_mode === "human" && task.acceptance_ready === true)
+    .filter((task) => task.acceptance_mode === ACCEPTANCE_MODE.HUMAN && task.acceptance_ready === true)
     .map((task) => ({
       ref: task.identifier,
       title: task.title ?? null,
@@ -336,7 +344,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
   const backlog = await tasksWithStatus(opts, agent, STATUS_BACKLOG);
   if (backlog.error !== null) errors.push(`backlog: ${backlog.error}`);
   for (const task of backlog.tasks) {
-    if (task?.kind !== "evolution") continue;
+    if (task?.kind !== TASK_KIND.EVOLUTION) continue;
     const intake =
       typeof task.meta?.intake_request === "string" && task.meta.intake_request !== ""
         ? ` (intake ${task.meta.intake_request})`
@@ -357,7 +365,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
   const todo = await tasksWithStatus(opts, agent, STATUS_TODO);
   if (todo.error !== null) errors.push(`todo: ${todo.error}`);
   for (const task of todo.tasks) {
-    if (task?.kind !== "evolution") continue;
+    if (task?.kind !== TASK_KIND.EVOLUTION) continue;
     const facts = evolutionFactsOf(task);
     if (!facts.stopped) continue;
     questions.push({
@@ -419,7 +427,7 @@ export async function consoleCycle(opts, deps = {}, env = process.env) {
     "intake",
     "list",
     "--status",
-    "pending",
+    INTAKE_STATUS.PENDING,
     "--limit",
     String(opts.boardLimit ?? 50),
     "--json",
@@ -468,7 +476,7 @@ function dispatchLine(dispatch) {
     return `dispatch: 0 dispatchable (${dispatch.todo} todo card(s)) — no open dependency; the gate is elsewhere`;
   }
   const roots = dispatch.roots
-    .map((root) => `${root.ref ?? root.id ?? "?"} ${root.status ?? "unknown"}`)
+    .map((root) => `${root.ref ?? root.id ?? "?"} ${root.status ?? UNKNOWN_VALUE}`)
     .join(", ");
   return `dispatch: 0 dispatchable (${dispatch.todo} todo card(s)) — held by ${roots}`;
 }

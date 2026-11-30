@@ -20,6 +20,7 @@ import {
   BOARD_ACTOR_ID, SYSTEM_KIND,
 } from "../foundation/constants.mjs";
 
+import { BLOCKED_REASON, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
 import { runCli } from "./runtime.mjs";
 
 /**
@@ -37,7 +38,7 @@ export function holdCard(opts, log, ref, options = {}) {
   const blockedReason =
     typeof options.blockedReason === "string" && options.blockedReason !== ""
       ? options.blockedReason
-      : "resource";
+      : BLOCKED_REASON.RESOURCE;
   const body =
     typeof options.body === "string" && options.body !== ""
       ? options.body
@@ -51,7 +52,7 @@ export function holdCard(opts, log, ref, options = {}) {
   const commented = runCli(
     opts,
     BOARD_ACTOR_ID,
-    ["comment", "add", card, "--kind", "question", "--body", body],
+    ["comment", "add", card, "--kind", COMMENT_KIND.QUESTION, "--body", body],
     { actorKind: SYSTEM_KIND },
   );
   if (!commented.ok) log(`hold ${card}: comment failed: ${commented.error}`, { level: "warn" });
@@ -120,7 +121,7 @@ export function releaseCard(opts, log, ref, options = {}) {
   const commented = runCli(
     opts,
     BOARD_ACTOR_ID,
-    ["comment", "add", card, "--kind", "note", "--body", body],
+    ["comment", "add", card, "--kind", COMMENT_KIND.NOTE, "--body", body],
     { actorKind: SYSTEM_KIND },
   );
   if (!commented.ok) log(`release ${card}: note failed: ${commented.error}`, { level: "warn" });

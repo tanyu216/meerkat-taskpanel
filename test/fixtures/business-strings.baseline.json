@@ -117,19 +117,9 @@
       "count": 3
     },
     {
-      "value": "change",
-      "file": "src/orchestrator/runners.mjs",
-      "count": 7
-    },
-    {
       "value": "closed",
       "file": "src/cli/hub/stream.mjs",
       "count": 1
-    },
-    {
-      "value": "closed",
-      "file": "src/orchestrator/session.mjs",
-      "count": 5
     },
     {
       "value": "closed",
@@ -177,21 +167,6 @@
       "count": 1
     },
     {
-      "value": "decision",
-      "file": "src/orchestrator/console.mjs",
-      "count": 2
-    },
-    {
-      "value": "decision",
-      "file": "src/orchestrator/runners.mjs",
-      "count": 1
-    },
-    {
-      "value": "decision",
-      "file": "src/orchestrator/session.mjs",
-      "count": 2
-    },
-    {
       "value": "done",
       "file": "src/cli/commands/export.mjs",
       "count": 1
@@ -207,21 +182,6 @@
       "count": 1
     },
     {
-      "value": "done",
-      "file": "src/orchestrator/doctor.mjs",
-      "count": 1
-    },
-    {
-      "value": "done",
-      "file": "src/orchestrator/queue.mjs",
-      "count": 3
-    },
-    {
-      "value": "done",
-      "file": "src/orchestrator/session.mjs",
-      "count": 4
-    },
-    {
       "value": "evolution",
       "file": "src/core/domain/task.mjs",
       "count": 3
@@ -235,31 +195,6 @@
       "value": "evolution",
       "file": "src/foundation/wire.mjs",
       "count": 1
-    },
-    {
-      "value": "evolution",
-      "file": "src/orchestrator/console.mjs",
-      "count": 3
-    },
-    {
-      "value": "evolution",
-      "file": "src/orchestrator/doctor.mjs",
-      "count": 1
-    },
-    {
-      "value": "external",
-      "file": "src/orchestrator/console.mjs",
-      "count": 3
-    },
-    {
-      "value": "external",
-      "file": "src/orchestrator/options.mjs",
-      "count": 2
-    },
-    {
-      "value": "external",
-      "file": "src/orchestrator/session.mjs",
-      "count": 2
     },
     {
       "value": "failed",
@@ -278,13 +213,8 @@
     },
     {
       "value": "failed",
-      "file": "src/orchestrator/queue.mjs",
-      "count": 3
-    },
-    {
-      "value": "failed",
       "file": "src/orchestrator/session.mjs",
-      "count": 17
+      "count": 2
     },
     {
       "value": "high",
@@ -293,17 +223,7 @@
     },
     {
       "value": "human",
-      "file": "src/orchestrator/console.mjs",
-      "count": 1
-    },
-    {
-      "value": "human",
       "file": "src/orchestrator/options.mjs",
-      "count": 1
-    },
-    {
-      "value": "human",
-      "file": "src/orchestrator/runners.mjs",
       "count": 1
     },
     {
@@ -339,26 +259,6 @@
     {
       "value": "medium",
       "file": "web/src/components/create/CreateTaskModal.vue",
-      "count": 1
-    },
-    {
-      "value": "note",
-      "file": "src/orchestrator/holds.mjs",
-      "count": 1
-    },
-    {
-      "value": "note",
-      "file": "src/orchestrator/runners.mjs",
-      "count": 7
-    },
-    {
-      "value": "note",
-      "file": "src/orchestrator/session.mjs",
-      "count": 1
-    },
-    {
-      "value": "note",
-      "file": "src/orchestrator/stall-notify.mjs",
       "count": 1
     },
     {
@@ -413,17 +313,7 @@
     },
     {
       "value": "parent",
-      "file": "src/orchestrator/board.mjs",
-      "count": 1
-    },
-    {
-      "value": "parent",
       "file": "src/server/routes/tasks.mjs",
-      "count": 1
-    },
-    {
-      "value": "partial",
-      "file": "src/orchestrator/doctor.mjs",
       "count": 1
     },
     {
@@ -435,31 +325,6 @@
       "value": "path",
       "file": "src/core/storage/driver.mjs",
       "count": 1
-    },
-    {
-      "value": "pending",
-      "file": "src/orchestrator/console.mjs",
-      "count": 1
-    },
-    {
-      "value": "pending",
-      "file": "src/orchestrator/doctor.mjs",
-      "count": 2
-    },
-    {
-      "value": "pending",
-      "file": "src/orchestrator/queue.mjs",
-      "count": 5
-    },
-    {
-      "value": "pending",
-      "file": "src/orchestrator/runtime.mjs",
-      "count": 1
-    },
-    {
-      "value": "pending",
-      "file": "src/orchestrator/session.mjs",
-      "count": 5
     },
     {
       "value": "pending",
@@ -488,36 +353,6 @@
     },
     {
       "value": "question",
-      "file": "src/orchestrator/doctor.mjs",
-      "count": 1
-    },
-    {
-      "value": "question",
-      "file": "src/orchestrator/holds.mjs",
-      "count": 1
-    },
-    {
-      "value": "question",
-      "file": "src/orchestrator/queue.mjs",
-      "count": 3
-    },
-    {
-      "value": "question",
-      "file": "src/orchestrator/runners.mjs",
-      "count": 4
-    },
-    {
-      "value": "question",
-      "file": "src/orchestrator/session.mjs",
-      "count": 3
-    },
-    {
-      "value": "question",
-      "file": "src/orchestrator/subscribe.mjs",
-      "count": 1
-    },
-    {
-      "value": "question",
       "file": "web/src/lib/waiting-queue.js",
       "count": 5
     },
@@ -540,21 +375,6 @@
       "value": "reporter",
       "file": "web/src/stores/board.js",
       "count": 1
-    },
-    {
-      "value": "resource",
-      "file": "src/orchestrator/holds.mjs",
-      "count": 1
-    },
-    {
-      "value": "resource",
-      "file": "src/orchestrator/runners.mjs",
-      "count": 1
-    },
-    {
-      "value": "resource",
-      "file": "src/orchestrator/session.mjs",
-      "count": 5
     },
     {
       "value": "review",
@@ -593,18 +413,13 @@
     },
     {
       "value": "running",
-      "file": "src/orchestrator/board-session.mjs",
-      "count": 1
-    },
-    {
-      "value": "running",
       "file": "src/orchestrator/runtime.mjs",
       "count": 1
     },
     {
       "value": "running",
       "file": "src/orchestrator/session.mjs",
-      "count": 9
+      "count": 5
     },
     {
       "value": "running",
@@ -650,76 +465,6 @@
       "value": "unknown",
       "file": "src/foundation/cycle-status.mjs",
       "count": 1
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/actor-kinds/claude.mjs",
-      "count": 1
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/actor-kinds/pi.mjs",
-      "count": 1
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/board.mjs",
-      "count": 6
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/boot-health.mjs",
-      "count": 1
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/console.mjs",
-      "count": 1
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/dispatch-explain.mjs",
-      "count": 1
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/doctor.mjs",
-      "count": 5
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/queue.mjs",
-      "count": 2
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/role-sync.mjs",
-      "count": 2
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/runners.mjs",
-      "count": 3
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/runtime.mjs",
-      "count": 1
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/session.mjs",
-      "count": 8
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/stall-notify.mjs",
-      "count": 4
-    },
-    {
-      "value": "unknown",
-      "file": "src/orchestrator/status.mjs",
-      "count": 2
     },
     {
       "value": "unknown",

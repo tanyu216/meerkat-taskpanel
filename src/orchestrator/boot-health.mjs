@@ -46,6 +46,7 @@
  * Node builtins only.
  */
 
+import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { registerFatalHook } from "../foundation/crash-guard.mjs";
 import { readJsonFile, writeJsonFile } from "../foundation/daemon-state.mjs";
 
@@ -158,7 +159,7 @@ export function beginBootHealth(options) {
     log = () => {},
     now = Date.now,
     pid = process.pid,
-    version = "unknown",
+    version = UNKNOWN_VALUE,
     read = readJsonFile,
     write = writeJsonFile,
     sleepSync = blockingSleep,

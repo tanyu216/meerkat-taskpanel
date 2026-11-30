@@ -30,6 +30,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { pidMatches } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
@@ -438,7 +439,7 @@ function humanReport(report) {
       ? "no boot ledger"
       : `last crash ${report.health.lastCrash ?? "never"} · ` +
         `${report.health.bootFailures} consecutive failed starts · ` +
-        `last start ${report.health.startedAt ?? "unknown"}`;
+        `last start ${report.health.startedAt ?? UNKNOWN_VALUE}`;
   const workerLine =
     `${runningCount} running / ${workerRecords.length} total` +
     (reviewerRecords.length > 0
@@ -450,7 +451,7 @@ function humanReport(report) {
   // The CPU gate's live state: a human asking "why is nothing starting?" sees
   // the reading and the threshold on the same line as the rest of the verdict.
   const cpuLine =
-    `cpu ${report.host.cpu_pct === null ? "unknown" : `${Math.round(report.host.cpu_pct)}%`}` +
+    `cpu ${report.host.cpu_pct === null ? UNKNOWN_VALUE : `${Math.round(report.host.cpu_pct)}%`}` +
     ` (pause at ${report.host.cpu_pause_pct}%)` +
     (report.host.cpu_paused ? " — paused" : "");
   return [

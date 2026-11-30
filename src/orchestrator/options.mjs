@@ -54,7 +54,7 @@ import {
   resolveConfigDir,
   resolveKindConfigPath,
 } from "../foundation/agent-paths.mjs";
-import { DEFAULT_CPU_PAUSE_PCT, STATE_FILES, statePathsForDir } from "../foundation/loop-state.mjs";
+import { CONTROL_MODE, DEFAULT_CPU_PAUSE_PCT, STATE_FILES, statePathsForDir } from "../foundation/loop-state.mjs";
 import { resolveLoopState } from "../foundation/state-dir.mjs";
 
 /** Parse a `KEY=value` env file, or `{}` when it is absent/unreadable. */
@@ -541,10 +541,10 @@ export function parseArgs(argv, env = process.env) {
   if (resident !== "auto" && resident !== "no") throw new Error("--resident must be auto or no");
   opts.resident = resident;
   const control = String(opts.control ?? "internal").trim().toLowerCase();
-  if (control !== "internal" && control !== "external") {
+  if (control !== CONTROL_MODE.INTERNAL && control !== CONTROL_MODE.EXTERNAL) {
     throw new Error("--control must be internal or external");
   }
-  if (control === "external" && opts.session !== true) {
+  if (control === CONTROL_MODE.EXTERNAL && opts.session !== true) {
     throw new Error("--control=external requires --session");
   }
   opts.control = control;

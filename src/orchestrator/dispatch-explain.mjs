@@ -38,6 +38,7 @@ import {
   STATUS_IN_REVIEW,
   STATUS_TODO,
   DEFAULT_BOARD_LIMIT,
+  UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import { isContainer } from "../foundation/task-kind.mjs";
 import { candidateArgs } from "../foundation/scheduling.mjs";
@@ -309,7 +310,7 @@ export function explainDispatch(input = {}) {
   const aggregated = new Map();
   for (const row of blocked) {
     for (const root of row.roots) {
-      const key = root.ref ?? root.id ?? "unknown";
+      const key = root.ref ?? root.id ?? UNKNOWN_VALUE;
       const entry = aggregated.get(key) ?? {
         ref: root.ref ?? null,
         id: root.id ?? null,

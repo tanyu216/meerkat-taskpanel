@@ -20,7 +20,7 @@
  * never blocks a claim, because routing never depends on this projection.
  */
 
-import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
+import { BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { buildRoleCatalog } from "../foundation/role-catalog.mjs";
 
 import { runCli } from "./runtime.mjs";
@@ -60,8 +60,8 @@ export function syncRoleCatalog({ opts, roleSet, log = () => {}, run = runCli, n
     { input: JSON.stringify(payload), actorKind: SYSTEM_KIND },
   );
   if (!result.ok) {
-    log(`role catalog: sync failed (${result.error ?? "unknown"})`);
-    return { ok: false, error: result.error ?? "unknown" };
+    log(`role catalog: sync failed (${result.error ?? UNKNOWN_VALUE})`);
+    return { ok: false, error: result.error ?? UNKNOWN_VALUE };
   }
   return { ok: true, data: result.data };
 }
