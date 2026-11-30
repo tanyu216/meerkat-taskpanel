@@ -28,7 +28,7 @@
  * narrowed.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import {
   PROJECT_PREFIX_MAX,
   PROJECT_PREFIX_META_KEY,
@@ -78,7 +78,7 @@ function assertPrefixAvailable(repos, candidate) {
     // rejected). Name the same one every time so the refusal is deterministic.
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];
   if (conflict === undefined) return;
-  throw new DomainError("VALIDATION_FAILED", {
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message:
       field === PROJECT_PREFIX_FIELD
         ? `identifier prefix ${JSON.stringify(prefix)} is already used by project ` +
@@ -130,20 +130,20 @@ function declaredPrefix(meta) {
  */
 function normalizeDeclaredPrefix(value) {
   if (typeof value !== "string") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `project prefix must be a string, got ${value === null ? "null" : typeof value}`,
       details: { field: PROJECT_PREFIX_FIELD, received: value },
     });
   }
   const prefix = identifierPrefix(value);
   if (prefix === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `project prefix ${JSON.stringify(value)} has no usable identifier prefix`,
       details: { field: PROJECT_PREFIX_FIELD, received: value },
     });
   }
   if (!isValidProjectPrefix(prefix)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message:
         `project prefix ${JSON.stringify(value)} normalizes to ${JSON.stringify(prefix)}, ` +
         `which is not 1-${PROJECT_PREFIX_MAX} characters of A-Z and 0-9`,
@@ -176,14 +176,14 @@ function normalizeIdPrefix(projectId) {
   };
   const prefix = identifierPrefix(projectId);
   if (prefix === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `project id ${JSON.stringify(projectId)} has no usable identifier prefix`,
       details: { field: "id", projectId, prefix: "", max: PROJECT_PREFIX_MAX },
       hint: fix,
     });
   }
   if (!isValidProjectPrefix(prefix)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message:
         `project id ${JSON.stringify(projectId)} normalizes to identifier prefix ${JSON.stringify(prefix)}, ` +
         `which is not 1-${PROJECT_PREFIX_MAX} characters of A-Z and 0-9`,
@@ -200,7 +200,7 @@ function normalizeIdPrefix(projectId) {
  * validate, and the caller must say what the project's cards should be called.
  */
 function missingPrefixRefusal() {
-  return new DomainError("VALIDATION_FAILED", {
+  return new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message: "a project needs an identifier prefix: declare meta.prefix or an id",
     details: { field: PROJECT_PREFIX_FIELD, max: PROJECT_PREFIX_MAX },
     hint: {
@@ -305,7 +305,7 @@ export function ensureProject(ctx, input) {
   try {
     return { project: createProject(ctx, input), created: true };
   } catch (err) {
-    if (err instanceof DomainError && err.code === "ID_CONFLICT") {
+    if (err instanceof DomainError && err.code === ERROR_CODE.ID_CONFLICT) {
       const project = getProject(ctx, { id: input.id });
       if (project !== null && project !== undefined) return { project, created: false };
     }
@@ -382,7 +382,7 @@ export function readmeSet(ctx, input) {
 export function readmeGet(ctx, input) {
   const project = ctx.repos.projects.get(input.id);
   if (project === null) {
-    throw new DomainError("NOT_FOUND", { message: `no project ${input.id}`, details: { projectId: input.id } });
+    throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no project ${input.id}`, details: { projectId: input.id } });
   }
   return project.readme;
 }

@@ -12,7 +12,7 @@
  *   see plan §3.3.6③).
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { isMemoryPath } from "./paths.mjs";
 
 /** `STRICT` tables need SQLite ≥ 3.37. */
@@ -38,7 +38,7 @@ function defaultLoader() {
  * @param {unknown} [cause]
  */
 export function sqliteUnavailableError(cause) {
-  const err = new DomainError("SQLITE_UNAVAILABLE", {
+  const err = new DomainError(ERROR_CODE.SQLITE_UNAVAILABLE, {
     message: "node:sqlite is not available in this runtime",
     details: { node: process.version },
     hint: {
@@ -90,7 +90,7 @@ export async function openDatabase(options) {
   } = options;
 
   if (typeof path !== "string" || path.trim() === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "openDatabase: a database path is required",
       details: { field: "path" },
     });
@@ -126,7 +126,7 @@ export async function openDatabase(options) {
 
     const version = sqliteVersion(db);
     if (compareVersions(version, minVersion) < 0) {
-      throw new DomainError("SQLITE_UNAVAILABLE", {
+      throw new DomainError(ERROR_CODE.SQLITE_UNAVAILABLE, {
         message: `SQLite ${version} is older than the required ${minVersion} (STRICT tables)`,
         details: { version, required: minVersion },
         hint: { fix: "upgrade the SQLite that Node ships with (Node >= 22)" },

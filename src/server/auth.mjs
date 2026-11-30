@@ -24,6 +24,8 @@
 
 import { timingSafeEqual } from "node:crypto";
 
+import { ERROR_CODE } from "../foundation/errors.mjs";
+
 import { isAddressAllowed } from "./cidr.mjs";
 
 /** The three spellings a loopback connection can have. `::ffff:127.0.0.1` is IPv4-mapped. */
@@ -129,7 +131,7 @@ function forbid(status, message, reason, hint = null) {
     payload: {
       ok: false,
       error: {
-        code: "VALIDATION_FAILED",
+        code: ERROR_CODE.VALIDATION_FAILED,
         message,
         http: status,
         details: { reason },

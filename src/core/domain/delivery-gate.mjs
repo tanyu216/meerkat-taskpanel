@@ -24,7 +24,7 @@
  * Pure: no `node:` specifiers.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { deliverCommandHint } from "../../foundation/deliver-hint.mjs";
 import { isContainerKind, STATUS } from "./enums.mjs";
 import { requiresReport } from "./status.mjs";
@@ -81,7 +81,7 @@ export function assertCreationGate(input) {
   // neither, so accepting the status would mint a card whose work cycle never
   // began — the G2 hole (a holderless `in_progress` epic).
   if (status === STATUS.IN_PROGRESS) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "a task cannot be created in_progress — create it in todo and claim it",
       details: { field: "status", received: status, entry: `${STATUS.TODO} → ${STATUS.IN_PROGRESS}` },
       hint: { fix: "create it in todo, then: taskctl issue move <ref> in_progress" },
@@ -92,7 +92,7 @@ export function assertCreationGate(input) {
   // either presupposes a delivery (`in_review`/`done`, refused below with the
   // gate's own error) or a system transition the board has not performed.
   if (isContainerKind(task.kind) && !EPIC_INITIAL_STATUSES.includes(status)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `a ${task.kind} cannot be created in ${status} — its initial status is backlog or todo`,
       details: { field: "status", received: status, allowed: [...EPIC_INITIAL_STATUSES] },
       hint: { fix: "create the container in todo; the board starts it when its first child starts" },
@@ -102,7 +102,7 @@ export function assertCreationGate(input) {
   if (!CREATION_GATE_STATUSES.includes(status)) return true;
 
   const round = task.deliveryRound ?? 1;
-  throw new DomainError("REPORT_REQUIRED", {
+  throw new DomainError(ERROR_CODE.REPORT_REQUIRED, {
     message:
       `cannot create ${task.identifier ?? task.id} in ${status}: ` +
       `no report for delivery round ${round} (rounds on file: none)`,
@@ -134,14 +134,14 @@ export function waiverCovers(waiver, round) {
  */
 export function assertWaiverRequest(input) {
   if (input.to !== undefined && input.to !== "in_review") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `--no-report is only meaningful when moving to in_review (got ${JSON.stringify(input.to)})`,
       details: { field: "to", received: input.to, allowed: ["in_review"] },
       hint: { fix: "drop --no-report for any other transition" },
     });
   }
   if (input.hasReport === true) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "--no-report and --report-file are mutually exclusive",
       details: { fields: ["noReport", "report"] },
       hint: { fix: "send a report, or waive it with a reason — not both" },
@@ -149,7 +149,7 @@ export function assertWaiverRequest(input) {
   }
   const reason = typeof input.reason === "string" ? input.reason.trim() : "";
   if (reason.length < WAIVER_MIN_REASON_CHARS) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `--no-report needs --reason with at least ${WAIVER_MIN_REASON_CHARS} characters (a waiver is audited, so it has to say why)`,
       details: {
         field: "reason",
@@ -195,7 +195,7 @@ export function checkDeliveryGate(input) {
   if (isContainer) {
     return {
       ok: false,
-      reason: "ROLLUP_REQUIRED",
+      reason: ERROR_CODE.ROLLUP_REQUIRED,
       round,
       existingRounds,
       hint: {
@@ -207,7 +207,7 @@ export function checkDeliveryGate(input) {
   }
   return {
     ok: false,
-    reason: "REPORT_REQUIRED",
+    reason: ERROR_CODE.REPORT_REQUIRED,
     round,
     existingRounds,
     hint: deliverCommandHint(ref),
@@ -226,8 +226,8 @@ export function assertDeliveryGate(input) {
   if (verdict.ok) return true;
 
   const rounds = verdict.existingRounds.length === 0 ? "none" : verdict.existingRounds.join(", ");
-  if (verdict.reason === "ROLLUP_REQUIRED") {
-    throw new DomainError("ROLLUP_REQUIRED", {
+  if (verdict.reason === ERROR_CODE.ROLLUP_REQUIRED) {
+    throw new DomainError(ERROR_CODE.ROLLUP_REQUIRED, {
       message:
         `cannot move ${input.task.identifier ?? input.task.id} to ${input.to}: ` +
         `no rollup report for delivery round ${verdict.round} (rollup rounds on file: ${rounds})`,
@@ -240,7 +240,7 @@ export function assertDeliveryGate(input) {
       hint: verdict.hint,
     });
   }
-  throw new DomainError("REPORT_REQUIRED", {
+  throw new DomainError(ERROR_CODE.REPORT_REQUIRED, {
     message:
       `cannot move ${input.task.identifier ?? input.task.id} to ${input.to}: ` +
       `no report for delivery round ${verdict.round} (rounds on file: ${rounds})`,

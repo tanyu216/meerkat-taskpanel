@@ -55,7 +55,7 @@ import {
   SECRET_FILE_MODE,
   VERSION,
 } from "../../../foundation/constants.mjs";
-import { DomainError } from "../../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { redactText } from "../../../foundation/redact.mjs";
 import { resolveRuntimePointerPath } from "../paths.mjs";
 import { isProcessAlive } from "../writer-lock.mjs";
@@ -88,7 +88,7 @@ export function serializePointer(pointer) {
   // key we would have dropped still means the caller has misunderstood what
   // this file is for, and silently dropping it would hide that.
   if (LEAK_PATTERN.test(JSON.stringify(pointer))) {
-    throw new DomainError("RUNTIME_POINTER_TOKEN_LEAK", {
+    throw new DomainError(ERROR_CODE.RUNTIME_POINTER_TOKEN_LEAK, {
       message: "the runtime pointer would have contained a token",
       details: { keys: Object.keys(pointer) },
       hint: { fix: "pass tokenFile (the path), never the token itself" },
@@ -102,7 +102,7 @@ export function serializePointer(pointer) {
   }
   const text = `${JSON.stringify(payload, null, 2)}\n`;
   if (LEAK_PATTERN.test(text)) {
-    throw new DomainError("RUNTIME_POINTER_TOKEN_LEAK", {
+    throw new DomainError(ERROR_CODE.RUNTIME_POINTER_TOKEN_LEAK, {
       message: "the runtime pointer would have contained a token",
       details: { keys: Object.keys(payload) },
       hint: { fix: "pass tokenFile (the path), never the token itself" },
@@ -205,7 +205,7 @@ export function writeRuntimePointer(input, options = {}) {
     mkdirSync(dir, { recursive: true, mode: SECRET_DIR_MODE });
     if ((statSync(dir).mode & 0o777) !== SECRET_DIR_MODE) chmodSync(dir, SECRET_DIR_MODE);
   } catch (err) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `could not prepare the runtime pointer directory: ${redactText(err.message)}`,
       details: { dir },
       cause: err,
@@ -229,7 +229,7 @@ export function writeRuntimePointer(input, options = {}) {
     } catch {
       /* nothing to clean up */
     }
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `could not write the runtime pointer: ${redactText(err.message)}`,
       details: { path },
       cause: err,

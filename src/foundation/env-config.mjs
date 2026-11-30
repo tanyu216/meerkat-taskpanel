@@ -50,7 +50,7 @@ import {
 } from "./constants.mjs";
 import { parseEnvBool, parseEnvText } from "./env-file.mjs";
 import { parseLogLevel } from "./log.mjs";
-import { DomainError } from "./errors.mjs";
+import { DomainError, ERROR_CODE } from "./errors.mjs";
 import { isSlaEnvKey, parseSlaEnvValue, readSlaConfig } from "./sla-config.mjs";
 import { resolveEnvFilePath } from "./runtime-locator.mjs";
 import { normalizeBoardUrl } from "./transport/board-url.mjs";
@@ -61,7 +61,7 @@ const PER_KIND_ALLOWED = new Set(PER_KIND_CONFIG_KEYS);
 
 /** @param {string} message @param {object} [details] */
 function configError(message, details = {}) {
-  return new DomainError("CONFIG_FILE_INVALID", { message, details });
+  return new DomainError(ERROR_CODE.CONFIG_FILE_INVALID, { message, details });
 }
 
 /** @param {string} key */
@@ -251,7 +251,7 @@ function assertInlineTokenMode(file, statFile, platform) {
     return; // readFile succeeded above; a transient stat failure is not a reason to fail.
   }
   if ((mode & 0o077) !== 0) {
-    throw new DomainError("CONFIG_FILE_INSECURE", {
+    throw new DomainError(ERROR_CODE.CONFIG_FILE_INSECURE, {
       message: `the configuration file contains an inline token but is accessible by other users (mode ${octal(mode)})`,
       details: { file, mode: octal(mode), required: "0600" },
       hint: { fix: `chmod 600 ${file}` },

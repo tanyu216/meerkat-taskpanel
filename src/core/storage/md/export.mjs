@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { MD_GROWTH_FACTOR } from "../../../foundation/constants.mjs";
-import { DomainError } from "../../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { serializeFrontmatter } from "./frontmatter.mjs";
 import {
   joinSections,
@@ -131,7 +131,7 @@ export function exportMd(input) {
     if (existsSync(path)) {
       const previous = readFileSync(path, "utf8");
       if (previous.length > 0 && content.length > previous.length * MD_GROWTH_FACTOR) {
-        throw new DomainError("MD_GROWTH_GUARD", {
+        throw new DomainError(ERROR_CODE.MD_GROWTH_GUARD, {
           message: `${task.identifier}: rewriting this card would grow it ${(content.length / previous.length).toFixed(1)}× (limit ${MD_GROWTH_FACTOR}×)`,
           details: { identifier: task.identifier, before: previous.length, after: content.length },
           hint: { fix: "the frontmatter serialiser should never grow a card — inspect it before overwriting" },

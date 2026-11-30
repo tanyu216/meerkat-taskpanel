@@ -15,7 +15,7 @@
  * alone (§F-C2).
  */
 
-import { DomainError } from "../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 
 /**
  * Flag names that never take a value. Everything else consumes the next token.
@@ -155,7 +155,7 @@ export function tokenize(argv) {
  * @param {object} [hint]
  */
 function usageError(message, hint) {
-  return new DomainError("CLI_USAGE", hint === undefined ? { message } : { message, hint });
+  return new DomainError(ERROR_CODE.CLI_USAGE, hint === undefined ? { message } : { message, hint });
 }
 
 /**

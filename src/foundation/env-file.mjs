@@ -13,7 +13,7 @@
  * (`server/access-config.mjs`).
  */
 
-import { DomainError } from "./errors.mjs";
+import { DomainError, ERROR_CODE } from "./errors.mjs";
 
 const TRUE_WORDS = new Set(["true", "1", "yes", "on"]);
 const FALSE_WORDS = new Set(["false", "0", "no", "off"]);
@@ -56,7 +56,7 @@ export function parseEnvText(text, { strict = false, quoteMinLength = 1, skipEmp
     const equals = line.indexOf("=");
     if (equals === -1) {
       if (strict) {
-        throw new DomainError("ACCESS_CONFIG_INVALID", {
+        throw new DomainError(ERROR_CODE.ACCESS_CONFIG_INVALID, {
           message: `the access configuration line ${JSON.stringify(line)} is not KEY=VALUE`,
         });
       }

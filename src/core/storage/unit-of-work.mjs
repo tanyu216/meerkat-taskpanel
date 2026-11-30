@@ -16,7 +16,7 @@
  */
 
 import { DB_BUSY_BACKOFF_MS, DB_BUSY_MAX_ATTEMPTS } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { mapSqliteError } from "./sqlite-errors.mjs";
 import { GLOBAL_REVISION_SINGLETON } from "./schema.mjs";
 
@@ -51,7 +51,7 @@ export function transaction(db, fn, options = {}) {
       return runOutermost(db, fn, options);
     } catch (err) {
       const mapped = mapSqliteError(err, options.op === undefined ? {} : { op: options.op });
-      if (mapped.code !== "DB_BUSY" || attempt >= attempts) throw mapped;
+      if (mapped.code !== ERROR_CODE.DB_BUSY || attempt >= attempts) throw mapped;
       // The rollback already happened; wait a beat and take the lock again.
       sleepSync(DB_BUSY_BACKOFF_MS * attempt);
     }
@@ -175,13 +175,13 @@ export function recordActivity(db, activity) {
   } = activity;
 
   if (typeof event !== "string" || event.trim() === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "recordActivity: event is required",
       details: { field: "event" },
     });
   }
   if (typeof createdAt !== "string" || createdAt.trim() === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "recordActivity: createdAt is required",
       details: { field: "createdAt" },
     });

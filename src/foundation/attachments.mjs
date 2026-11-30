@@ -9,7 +9,7 @@
  */
 
 import { ATTACHMENT_CONTENT_TYPES, ATTACHMENT_DEFAULT_CONTENT_TYPE } from "./constants.mjs";
-import { DomainError } from "./errors.mjs";
+import { DomainError, ERROR_CODE } from "./errors.mjs";
 
 /**
  * The stored form of a caller-supplied `content_type`.
@@ -29,7 +29,7 @@ import { DomainError } from "./errors.mjs";
 export function normalizeAttachmentContentType(value) {
   if (value === undefined || value === null || value === "") return null;
   if (typeof value !== "string") {
-    throw new DomainError("ATTACHMENT_TYPE_UNSUPPORTED", {
+    throw new DomainError(ERROR_CODE.ATTACHMENT_TYPE_UNSUPPORTED, {
       message: "content_type must be a string",
       details: { field: "content_type", received: typeof value },
     });
@@ -37,7 +37,7 @@ export function normalizeAttachmentContentType(value) {
   const base = value.split(";")[0].trim().toLowerCase();
   if (base === "") return null;
   if (!ATTACHMENT_CONTENT_TYPES.includes(base)) {
-    throw new DomainError("ATTACHMENT_TYPE_UNSUPPORTED", {
+    throw new DomainError(ERROR_CODE.ATTACHMENT_TYPE_UNSUPPORTED, {
       message: `content type ${JSON.stringify(base)} is not allowed on the board`,
       details: { field: "content_type", received: base, allowed: [...ATTACHMENT_CONTENT_TYPES] },
     });
@@ -116,7 +116,7 @@ const EXTENSION_TYPES = Object.freeze({
  * @returns {DomainError} `ATTACHMENT_TOO_LARGE`, http 413
  */
 export function attachmentTooLargeError(maxBytes, received = null) {
-  return new DomainError("ATTACHMENT_TOO_LARGE", {
+  return new DomainError(ERROR_CODE.ATTACHMENT_TOO_LARGE, {
     message: `attachment is larger than the board's ${maxBytes}-byte limit`,
     details: { field: "size", received, maxBytes },
   });

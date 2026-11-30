@@ -18,7 +18,7 @@
  * `test/concurrency/repository-boundary.test.mjs`.
  */
 
-import { DomainError } from "../../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { HEARTBEAT_FRESH_MS, TASK_LIST_DEFAULT_LIMIT } from "../../../foundation/constants.mjs";
 import { holderLabel, isUnownedContainer } from "../../domain/claim.mjs";
 import { TERMINAL_STATUSES, holdsClaim } from "../../domain/status.mjs";
@@ -223,7 +223,7 @@ export function createTasksRepository(db) {
       .prepare(`SELECT ${SELECT_LIST} FROM tasks WHERE identifier = ? ORDER BY created_at ASC, project_id ASC LIMIT 2`)
       .all(identifier);
     if (rows.length > 1) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `identifier ${identifier} exists in more than one project — pass the project id`,
         details: { identifier, candidates: rows.length },
       });
@@ -238,7 +238,7 @@ export function createTasksRepository(db) {
   const requireTask = (id) => {
     const task = taskFromRow(selectById.get(id));
     if (task === null) {
-      throw new DomainError("NOT_FOUND", { message: `no task ${id}`, details: { taskId: id } });
+      throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${id}`, details: { taskId: id } });
     }
     return task;
   };
@@ -284,7 +284,7 @@ export function createTasksRepository(db) {
     requireAnyRef(ref) {
       const task = byAnyRef(ref);
       if (task === null) {
-        throw new DomainError("NOT_FOUND", { message: `no task ${ref}`, details: { taskRef: ref } });
+        throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${ref}`, details: { taskRef: ref } });
       }
       return task;
     },
@@ -546,7 +546,7 @@ export function createTasksRepository(db) {
       const { id, ifVersion, patch, now } = input;
       const unknown = Object.keys(patch).filter((field) => !PATCHABLE.includes(field));
       if (unknown.length > 0) {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: `not patchable: ${unknown.join(", ")}`,
           details: { fields: unknown, allowed: PATCHABLE },
         });
@@ -593,7 +593,7 @@ export function createTasksRepository(db) {
     setAcceptanceMode(input) {
       const { id, value, ifVersion, now } = input;
       if (!["off", "auto", "human"].includes(value)) {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: `unknown acceptance mode ${JSON.stringify(value)}`,
           details: { field: "acceptance_mode", received: value, allowed: ["off", "auto", "human"] },
         });
@@ -885,11 +885,11 @@ export function createTasksRepository(db) {
         if (Number(info.changes) === 0) {
           const current = taskFromRow(selectById.get(id));
           if (current === null) {
-            throw new DomainError("NOT_FOUND", { message: `no task ${id}`, details: { taskId: id } });
+            throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${id}`, details: { taskId: id } });
           }
           const details = { taskId: id, status: current.status, claimedBy: current.claimedBy, actor };
           if (current.status !== "in_progress") {
-            throw new DomainError("INVALID_TRANSITION", {
+            throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
               message: `task ${current.identifier} is ${current.status}, not in_progress — nothing to pulse`,
               details,
             });
@@ -899,17 +899,17 @@ export function createTasksRepository(db) {
             // auto-start, by design — not the I2 corruption of a work card
             // that lost its holder (T-20261018-060214).
             if (isUnownedContainer(current)) {
-              throw new DomainError("INVALID_TRANSITION", {
+              throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
                 message: `task ${current.identifier} is a ${current.kind}; a container carries no claim — nothing to pulse`,
                 details,
               });
             }
-            throw new DomainError("EXECUTION_STATE_CORRUPT", {
+            throw new DomainError(ERROR_CODE.EXECUTION_STATE_CORRUPT, {
               message: `task ${current.identifier} is in_progress but nobody claims it`,
               details,
             });
           }
-          throw new DomainError("EXECUTION_ACTIVE", {
+          throw new DomainError(ERROR_CODE.EXECUTION_ACTIVE, {
             message: `task ${current.identifier} is held by ${holderLabel(current.claimedBy, describeHolder)}`,
             details,
           });
@@ -935,7 +935,7 @@ export function createTasksRepository(db) {
           .prepare("UPDATE tasks SET report_latest_id = ? WHERE id = ?")
           .run(input.reportId, input.id);
         if (Number(info.changes) === 0) {
-          throw new DomainError("NOT_FOUND", { message: `no task ${input.id}`, details: { taskId: input.id } });
+          throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${input.id}`, details: { taskId: input.id } });
         }
       } catch (err) {
         throw mapSqliteError(err, { op: "tasks.setReportLatest", table: "tasks" });
@@ -1000,7 +1000,7 @@ export function createTasksRepository(db) {
             input.expectedRevision,
           );
         if (Number(info.changes) === 0) {
-          throw new DomainError("ACCEPTANCE_STALE_REVISION", {
+          throw new DomainError(ERROR_CODE.ACCEPTANCE_STALE_REVISION, {
             message: `acceptance revision changed for ${input.id}; re-read the card and retry`,
             details: { taskId: input.id, expectedRevision: input.expectedRevision },
           });
@@ -1057,7 +1057,7 @@ export function createTasksRepository(db) {
  */
 function stealBound({ now, staleBefore }) {
   if (typeof staleBefore !== "string" || staleBefore.trim() === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "stealStaleClaim: staleBefore is required — a steal must state the staleness bound it enforces",
       details: { field: "staleBefore", op: "tasks.stealStaleClaim" },
       hint: { fix: "pass the ISO instant before which a heartbeat counts as stale" },
@@ -1066,7 +1066,7 @@ function stealBound({ now, staleBefore }) {
   const stated = new Date(staleBefore).getTime();
   const at = new Date(now).getTime();
   if (!Number.isFinite(stated) || !Number.isFinite(at)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "stealStaleClaim: now and staleBefore must be parseable timestamps",
       details: { field: Number.isFinite(at) ? "staleBefore" : "now", now: String(now), staleBefore: String(staleBefore) },
     });
@@ -1084,15 +1084,15 @@ function stealBound({ now, staleBefore }) {
 function lostUpdate(db, id, ifVersion) {
   const current = db.prepare("SELECT id, version FROM tasks WHERE id = ?").get(id);
   if (current === undefined) {
-    return new DomainError("NOT_FOUND", { message: `no task ${id}`, details: { taskId: id } });
+    return new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${id}`, details: { taskId: id } });
   }
   if (ifVersion !== undefined && Number(current.version) !== ifVersion) {
-    return new DomainError("VERSION_CONFLICT", {
+    return new DomainError(ERROR_CODE.VERSION_CONFLICT, {
       message: `task ${id} is at version ${current.version}, expected ${ifVersion} — re-read and retry once`,
       details: { taskId: id, currentVersion: Number(current.version), expectedVersion: ifVersion },
     });
   }
-  return new DomainError("VALIDATION_FAILED", {
+  return new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message: `task ${id} could not be updated`,
     details: { taskId: id, expectedVersion: ifVersion ?? null, currentVersion: Number(current.version) },
   });

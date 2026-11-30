@@ -12,7 +12,7 @@ import {
   asTelemetryList,
   decodeTelemetryList,
 } from "../../domain/session-telemetry.mjs";
-import { DomainError } from "../../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { sessionId as deriveSessionId } from "../../../foundation/ids.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
 
@@ -157,7 +157,7 @@ function toColumn(field) {
  */
 export function requireSessionMeta(meta) {
   if (meta !== undefined && (meta === null || typeof meta !== "object" || Array.isArray(meta))) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "agent session meta must be an object",
       details: { field: "meta", received: meta === null ? "null" : typeof meta },
     });
@@ -191,7 +191,7 @@ export function createAgentSessionsRepository(db) {
     upsertByNaturalKey(input) {
       for (const field of ["taskId", "seg", "owner", "ownerKind", "sessionId"]) {
         if (typeof input[field] !== "string" || input[field].trim() === "") {
-          throw new DomainError("VALIDATION_FAILED", {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
             message: `agent session ${field} is required`,
             details: { field },
           });
@@ -224,7 +224,7 @@ export function createAgentSessionsRepository(db) {
 
       const status = input.status ?? "running";
       if (!["running", "closed", "failed"].includes(status)) {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: `unknown session status ${JSON.stringify(status)}`,
           details: { field: "status", allowed: ["running", "closed", "failed"] },
         });
@@ -286,7 +286,7 @@ export function createAgentSessionsRepository(db) {
     close(id, { ts, status = "closed", telemetry } = {}) {
       const current = db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id);
       if (current === undefined) {
-        throw new DomainError("NOT_FOUND", { message: `no agent session ${id}`, details: { id } });
+        throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no agent session ${id}`, details: { id } });
       }
       const withTelemetry = telemetry !== undefined;
       const assignments = ["status = ?", "ts = ?", ...(withTelemetry ? TELEMETRY_COLUMN_NAMES.map((column) => `${column} = ?`) : [])];
@@ -305,7 +305,7 @@ export function createAgentSessionsRepository(db) {
         .prepare("SELECT id FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
         .get(taskId, seg, owner);
       if (row === undefined) {
-        throw new DomainError("NOT_FOUND", {
+        throw new DomainError(ERROR_CODE.NOT_FOUND, {
           message: `no agent session for ${taskId}/${seg}/${owner}`,
           details: { taskId, seg, owner },
         });

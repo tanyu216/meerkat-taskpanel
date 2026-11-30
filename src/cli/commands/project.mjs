@@ -19,7 +19,7 @@
 
 import { spawnSync } from "node:child_process";
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { probeGitRef, probeLocalBranch } from "../../foundation/git-ref.mjs";
 import {
   PROJECT_DIR_CODES,
@@ -55,7 +55,7 @@ function metaWithPrefix(flags) {
   if (flags.prefix === undefined) return metaOf(flags);
   const declared = flags.meta === undefined ? undefined : flags.meta.prefix;
   if (declared !== undefined && declared !== flags.prefix) {
-    throw new DomainError("CLI_USAGE", {
+    throw new DomainError(ERROR_CODE.CLI_USAGE, {
       message:
         `--prefix ${JSON.stringify(flags.prefix)} contradicts --meta prefix=${JSON.stringify(declared)}; ` +
         "they name the same field",
@@ -144,7 +144,7 @@ function readForEdit(ctx, file) {
 function writeMap(file, projects, root) {
   const result = writeProjectMap(file, projects, { root });
   if (!result.ok) {
-    throw new DomainError("PROJECT_MAP_UNWRITABLE", {
+    throw new DomainError(ERROR_CODE.PROJECT_MAP_UNWRITABLE, {
       message: result.message,
       details: { file },
       hint: { fix: `set MEERKAT_TASKPANEL_CONFIG_DIR to a writable directory, or fix the permissions of ${file}` },
@@ -154,7 +154,7 @@ function writeMap(file, projects, root) {
 
 /** @param {string} message */
 function usageError(message) {
-  return new DomainError("CLI_USAGE", { message, hint: { fix: "run `taskctl project map --help`" } });
+  return new DomainError(ERROR_CODE.CLI_USAGE, { message, hint: { fix: "run `taskctl project map --help`" } });
 }
 
 /**
@@ -171,7 +171,7 @@ function resolveDirFor(ctx, id) {
   try {
     text = ctx.readFile(file);
   } catch (err) {
-    throw new DomainError("PROJECT_MAP_UNREADABLE", {
+    throw new DomainError(ERROR_CODE.PROJECT_MAP_UNREADABLE, {
       message: `cannot read the local project map at ${file} (${err?.code ?? "unreadable"}).`,
       details: { file },
       hint: { fix: `register project ${id} with \`taskctl project map set ${id} --local-path <dir>\` — see references/projects-json.md` },
@@ -325,7 +325,7 @@ function runProjectMap(ctx) {
         (entry) => entry !== null && typeof entry === "object" && entry.project === id,
       );
       if (existing && (existing.base_ref !== undefined || existing.merge_ref !== undefined)) {
-        throw new DomainError("CLI_USAGE", {
+        throw new DomainError(ERROR_CODE.CLI_USAGE, {
           message: `project ${id} still declares base_ref/merge_ref; --no-dir would leave them pointing at nothing`,
           details: { project: id, file },
           hint: {
@@ -612,7 +612,7 @@ export const COMMANDS = [
       // for a miss rather than raising, so the check is on the payload.
       const { project } = await ctx.client.get(`/api/v1/projects/${id}`);
       if (project === null || project === undefined) {
-        throw new DomainError("NOT_FOUND", {
+        throw new DomainError(ERROR_CODE.NOT_FOUND, {
           message: `no project ${id}`,
           details: { project: id },
         });

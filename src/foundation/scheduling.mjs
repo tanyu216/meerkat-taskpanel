@@ -36,7 +36,7 @@ import {
 } from "./constants.mjs";
 import { renderDecisionPacket } from "./decision-packet.mjs";
 import { parseEnvBool, parseEnvText } from "./env-file.mjs";
-import { DomainError } from "./errors.mjs";
+import { DomainError, ERROR_CODE } from "./errors.mjs";
 import { resolveRolePlatform } from "./role-platforms.mjs";
 import { selectRole, selectWorkerRole } from "./roles.mjs";
 import { isContainer } from "./task-kind.mjs";
@@ -258,7 +258,7 @@ export function resolveWorkflowConfig(input = {}) {
       if (value === undefined || value === null || String(value).trim() === "") continue;
       const parsed = typeof value === "number" ? value : Number(String(value).trim());
       if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: `${name} must be an integer between ${min} and ${max}`,
           details: { field: name, received: value, min, max },
         });
@@ -871,7 +871,7 @@ export function wakeCommand(input = {}) {
         ? { command: "pi", args: ["--print", "--session", String(resumeSid), prompt] }
         : { command: "pi", args: ["--print", prompt] };
     default:
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `unknown agent kind '${input.actorKind}'`,
         details: { field: "actorKind", value: input.actorKind },
         hint: { fix: "--actor-kind claude|codex|pi" },

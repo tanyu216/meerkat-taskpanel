@@ -40,7 +40,7 @@
  * forwarded, never silently dropped (see `tasks.update` / `tasks.assign`).
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { CARD_ACCEPTANCE_MODES } from "../domain/acceptance-mode.mjs";
 import { PRIORITIES, STATUSES, TASK_KINDS, UPDATABLE_KINDS } from "../domain/enums.mjs";
 
@@ -324,7 +324,7 @@ const REQUIRED = Object.freeze({
 export function inputOf(op) {
   const fields = FIELDS[op];
   if (fields === undefined) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `no input declaration for ${JSON.stringify(op)}`,
       details: { field: "op", known: Object.values(TASK_OPS) },
       hint: { fix: "use one of TASK_OPS — a typo here would otherwise project an empty shape" },

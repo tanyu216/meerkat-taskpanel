@@ -16,7 +16,7 @@
  * Everything here is pure text work.
  */
 
-import { DomainError } from "../../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { ACCEPTANCE_STATUSES, EVIDENCE_KINDS } from "../../domain/enums.mjs";
 
 /** The section order every card is written in. */
@@ -570,7 +570,7 @@ function parseEvidenceLine(line) {
   const rest = line.replace(/^-\s*/, "");
   const [kind, ...tail] = rest.split(" ");
   if (!EVIDENCE_KINDS.includes(kind)) {
-    throw new DomainError("MD_PARSE_ERROR", {
+    throw new DomainError(ERROR_CODE.MD_PARSE_ERROR, {
       message: `unknown evidence anchor ${JSON.stringify(kind)}`,
       details: { section: "Report", allowed: EVIDENCE_KINDS, found: line },
     });
@@ -584,7 +584,7 @@ function parseEvidenceLine(line) {
   }
   const match = /^exit\s+(-?\d+)\s*·\s*(.*)$/.exec(remainder.trim());
   if (match === null) {
-    throw new DomainError("MD_PARSE_ERROR", {
+    throw new DomainError(ERROR_CODE.MD_PARSE_ERROR, {
       message: `command anchors look like 'command exit 0 · <cmd>': ${JSON.stringify(line)}`,
       details: { section: "Report", found: line },
     });
@@ -641,7 +641,7 @@ function renderEvidenceLine(anchor) {
     case "coverage":
       return `- coverage ${anchor.lines}${anchor.scope ? ` · ${anchor.scope}` : ""}`;
     default:
-      throw new DomainError("REPORT_INVALID", {
+      throw new DomainError(ERROR_CODE.REPORT_INVALID, {
         message: `cannot render evidence anchor ${JSON.stringify(anchor.kind)}`,
         details: { anchor },
       });
