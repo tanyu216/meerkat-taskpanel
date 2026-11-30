@@ -84,6 +84,7 @@ describe("pre-push: the two API gates always run", () => {
     assert.match(stdout, /^contract: OK/m);
     assert.match(stdout, /^route-request: OK/m);
     assert.match(stdout, /^version: OK/m, "the four version carriers are checked too");
+    assert.match(stdout, /^business-strings: OK/m, "the business-string gate runs on every push");
   });
 
   it("still runs them when the push is refused", () => {

@@ -367,6 +367,73 @@ export function resolveBaseRef({ projectDir, entry, previousBranch = null, run =
 }
 
 /**
+ * Register a worktree on a lane branch that already exists.
+ *
+ * Two callers share this: a repair round whose recorded directory is gone but
+ * whose branch survived, and the failed-`-b` recovery in `createWorkspace`. A
+ * stale registration left by a directory removed outside git makes git read the
+ * branch as still checked out, so it is pruned first.
+ *
+ * A branch genuinely held by **another** worktree is refused by git itself and
+ * becomes a coded `CREATE_FAILED`; there is no fallback to the shared tree.
+ *
+ * @param {{
+ *   projectDir: string, path: string, branch: string, identifier: string,
+ *   project: string|null, round: number, run: Function,
+ * }} input
+ * @returns {{ok: true, workspace: object} | {ok: false, code: string, message: string}}
+ */
+function attachExistingBranch({ projectDir, path, branch, identifier, project, round, run }) {
+  run("git", ["-C", String(projectDir), "worktree", "prune"]);
+  const attached = run("git", ["-C", String(projectDir), "worktree", "add", path, branch]);
+  if (attached === null || attached.status !== 0) {
+    return {
+      ok: false,
+      code: WORKSPACE_CODES.CREATE_FAILED,
+      message: `git worktree add failed for ${identifier}: ${String(attached?.stderr ?? "git did not start").trim()}`,
+    };
+  }
+  return {
+    ok: true,
+    workspace: {
+      identifier,
+      project: typeof project === "string" && project !== "" ? project : null,
+      round,
+      path,
+      branch,
+      base_ref: branch,
+      project_dir: String(projectDir),
+      created_by_loop: true,
+      reused_branch: true,
+      created_at: new Date().toISOString(),
+    },
+  };
+}
+
+/**
+ * Whether the loop's lane slot already holds a worktree this project can use.
+ *
+ * `.git` merely existing is not evidence (TP-0493): a kill can leave
+ * `.worktrees/<name>` and its `.git` file behind after `.git/worktrees/<id>` is
+ * gone, so git neither lists nor resolves the directory — and every later
+ * `worktree add` refuses the path as "already exists". Git must both list the
+ * path and resolve it as this project's own work tree; anything else in the
+ * slot is not usable and is moved aside.
+ *
+ * @param {{path: string, projectDir: string, exists: Function, run: Function}} input
+ */
+function isUsableLaneSlot({ path, projectDir, exists, run }) {
+  if (!isGitCheckout(path, { exists })) return false;
+  if (!isOwnWorktree({ path, projectDir, run })) return false;
+  const listed = run("git", ["-C", String(projectDir), "worktree", "list", "--porcelain"]);
+  if (listed === null || listed.status !== 0) return false;
+  const wanted = canonicalPath(path);
+  return parseWorktreeList(String(listed.stdout ?? "")).some(
+    (row) => canonicalPath(row.path) === wanted,
+  );
+}
+
+/**
  * Create the card's worktree and lane branch.
  *
  * A repair round passes `reuseExistingBranch`: the current round's lane branch
@@ -375,9 +442,17 @@ export function resolveBaseRef({ projectDir, entry, previousBranch = null, run =
  * base from. If the branch is gone too, the call falls through to a fresh
  * create from the resolved base.
  *
- * A directory the loop does not own can occupy the slot (a removed worktree
- * leaves its `.meerkat` behind). It is not a checkout, so nothing tracked is
- * lost; it is moved aside instead of failing every pass on "already exists".
+ * A fresh create is idempotent against the one half-state the runner's timeout
+ * can leave: `git worktree add -b` killed after git created the branch but
+ * before the worktree was registered (TP-0493). The `-b` attempt then fails on
+ * "already exists" on every pass, so a refused create whose branch **does**
+ * exist re-attaches that branch instead.
+ *
+ * An unusable directory can occupy the slot: a removed worktree leaves its
+ * `.meerkat` behind, and a kill can leave the lane directory with a dangling
+ * `.git` after its registration is gone (TP-0493). Neither is a worktree git
+ * can use, so neither is deleted; it is moved aside instead of failing every
+ * pass on "already exists".
  *
  * @param {{
  *   projectDir: string,
@@ -435,7 +510,7 @@ export function createWorkspace(input) {
     };
   }
 
-  if (exists(path) && !isGitCheckout(path, { exists })) {
+  if (exists(path) && !isUsableLaneSlot({ path, projectDir, exists, run })) {
     const orphan = `${path}.orphan-${now()}`;
     try {
       rename(path, orphan);
@@ -450,34 +525,9 @@ export function createWorkspace(input) {
   }
 
   if (reuseExistingBranch) {
-    // A registration left behind by an externally removed directory makes git
-    // read the branch as still checked out; prune clears it before the add.
-    run("git", ["-C", String(projectDir), "worktree", "prune"]);
     const probe = probeRef({ projectDir, ref: branch, run });
     if (probe.ok === true && probe.exists === true) {
-      const attached = run("git", ["-C", String(projectDir), "worktree", "add", path, branch]);
-      if (attached === null || attached.status !== 0) {
-        return {
-          ok: false,
-          code: WORKSPACE_CODES.CREATE_FAILED,
-          message: `git worktree add failed for ${identifier}: ${String(attached?.stderr ?? "git did not start").trim()}`,
-        };
-      }
-      return {
-        ok: true,
-        workspace: {
-          identifier,
-          project: typeof project === "string" && project !== "" ? project : null,
-          round,
-          path,
-          branch,
-          base_ref: branch,
-          project_dir: String(projectDir),
-          created_by_loop: true,
-          reused_branch: true,
-          created_at: new Date().toISOString(),
-        },
-      };
+      return attachExistingBranch({ projectDir, path, branch, identifier, project, round, run });
     }
   }
 
@@ -491,6 +541,15 @@ export function createWorkspace(input) {
 
   const result = run("git", ["-C", String(projectDir), "worktree", "add", "-b", branch, path, base.ref]);
   if (result === null || result.status !== 0) {
+    // The branch is this card's own slot. If it already exists the refusal is
+    // the half-state of a killed `-b` add (or a lane whose record was lost):
+    // re-attach it rather than fail every pass on "already exists". A branch
+    // held by another worktree, and a ref this git cannot probe, keep the
+    // original coded failure.
+    const probe = probeRef({ projectDir, ref: branch, run });
+    if (probe.ok === true && probe.exists === true) {
+      return attachExistingBranch({ projectDir, path, branch, identifier, project, round, run });
+    }
     return {
       ok: false,
       code: WORKSPACE_CODES.CREATE_FAILED,
