@@ -19,6 +19,8 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 
+import { ROLE_LANE } from "../../foundation/board-vocabulary.mjs";
+
 import { lineSplitter, writeJsonLine } from "../kind-session.mjs";
 import { skillDocumentPathsInCommand } from "../skill-catalog.mjs";
 
@@ -158,7 +160,7 @@ class CodexSession {
     this.pool = input.pool;
     this.opts = input.opts;
     this.cwd = input.cwd;
-    this.role = input.role ?? "worker";
+    this.role = input.role ?? ROLE_LANE.WORKER;
     this.sessionId = input.sessionId ?? null;
     this.resumeId = input.sessionId ?? null;
     this.resumeMismatch = false;

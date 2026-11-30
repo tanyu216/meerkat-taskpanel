@@ -15,6 +15,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+import { ROLE_LANE } from "../../foundation/board-vocabulary.mjs";
 import { readOnlyDeniedTools } from "../../foundation/role-tools.mjs";
 import { lineSplitter, writeJsonLine } from "../kind-session.mjs";
 import { isSkillDocumentPath, skillDocumentPathsInCommand } from "../skill-catalog.mjs";
@@ -42,7 +43,7 @@ export function sessionArgs(input) {
     "--permission-mode",
     "bypassPermissions",
   ];
-  const denied = readOnlyDeniedTools(String(input.role ?? "worker"), "claude");
+  const denied = readOnlyDeniedTools(String(input.role ?? ROLE_LANE.WORKER), "claude");
   if (denied !== null) args.push("--disallowedTools", denied);
   if (input.sessionId !== undefined && input.sessionId !== null && input.sessionId !== "") {
     args.push("--resume", String(input.sessionId));
@@ -243,7 +244,7 @@ class ClaudeSession {
   constructor(input) {
     this.opts = input.opts;
     this.cwd = input.cwd;
-    this.role = input.role ?? "worker";
+    this.role = input.role ?? ROLE_LANE.WORKER;
     this.sessionId = input.sessionId ?? null;
     this.resumeId = input.sessionId ?? null;
     this.sawResult = false;
@@ -602,7 +603,7 @@ export function createClaudePool(input) {
         opts: input.opts ?? {},
         cwd: options.cwd,
         sessionId: options.sessionId ?? null,
-        role: options.role ?? "worker",
+        role: options.role ?? ROLE_LANE.WORKER,
         skillPath: options.skillPath ?? null,
         systemPrompt: options.systemPrompt ?? null,
         bin: input.bin,

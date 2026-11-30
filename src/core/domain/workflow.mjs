@@ -30,6 +30,7 @@
  * the review writes the plan describes.
  */
 
+import { ROLE_LANE } from "../../foundation/board-vocabulary.mjs";
 import {
   ACCEPTANCE_MAX_ITEMS,
   ACCEPTANCE_TRUNCATION_MARKER,
@@ -52,7 +53,7 @@ import {
   metaObjectOf,
   roundDigestOf,
 } from "./evolution.mjs";
-import { STATUS, isContainerKind } from "./enums.mjs";
+import { LANDING_TIER, STATUS, isContainerKind } from "./enums.mjs";
 import { evidenceFromJson, evidenceHasCommand } from "./report.mjs";
 
 // The two workflow defaults are shared with the loop's config resolver, so they
@@ -1497,7 +1498,7 @@ export function planReviewOutcomes(input = {}) {
           });
           continue;
         }
-        const tier = nonEmpty(resolution.meta?.landing_resolution_tier) ?? "assignee";
+        const tier = nonEmpty(resolution.meta?.landing_resolution_tier) ?? LANDING_TIER.ASSIGNEE;
         const applied = intOrNull(resolution.meta?.landing_resolution_rejects) ?? 0;
         const rejects = applied + 1;
         if (rejects < reworkMax) {
@@ -1512,7 +1513,7 @@ export function planReviewOutcomes(input = {}) {
             rejects,
             findings: verdict.findings ?? "",
           });
-        } else if (tier !== "worker") {
+        } else if (tier !== LANDING_TIER.WORKER) {
           // The assignee tier used its bound; the Worker role is the fallback.
           // Assigning by role (not unassigning) is the board operation that
           // exists; the Worker's ordinary claim picks it up.
@@ -1526,7 +1527,7 @@ export function planReviewOutcomes(input = {}) {
             resolutionRound,
             rejects,
             findings: verdict.findings ?? "",
-            assignee: "worker",
+            assignee: ROLE_LANE.WORKER,
           });
         } else {
           actions.push(
@@ -2449,7 +2450,7 @@ function landingHumanHold({
       : { review_ref: reviewRef, review_status: reviewStatus ?? STATUS.IN_REVIEW, close_review: true }),
     marker: {
       landing_state: LANDING_STATE_CONFLICT,
-      landing_resolution_tier: "human",
+      landing_resolution_tier: LANDING_TIER.HUMAN,
       loop_hold_code: "landing_resolution_exhausted",
       loop_hold_round: String(round),
     },
@@ -2519,7 +2520,7 @@ export function planLandingResolutions(input = {}) {
           0,
         ) + 1;
       const assigneeId = agentAssigneeOf(original);
-      const tier = assigneeId === null ? "worker" : "assignee";
+      const tier = assigneeId === null ? LANDING_TIER.WORKER : LANDING_TIER.ASSIGNEE;
       actions.push({
         type: "create_resolution",
         originalRef: ref,

@@ -20,6 +20,7 @@ import { accessSync, constants, existsSync, mkdirSync, rmSync, writeFileSync } f
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
+import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { cardDirRel, cardFileRel } from "../foundation/card-brief.mjs";
 import {
   STATUS_AWAITING,
@@ -727,7 +728,7 @@ export function createSessionPool(input = {}) {
       actorKind: entry.actorKind ?? opts.actorKind ?? "claude",
       // The card's lane. A card session is a worker or a reviewer; the status
       // probe splits its report on this field.
-      role: entry.role === "reviewer" ? "reviewer" : "worker",
+      role: entry.role === "reviewer" ? "reviewer" : ROLE_LANE.WORKER,
       cwd: entry.cwd,
       worktree: worker.worktree ?? entry.cwd,
       workspace_created_at: worker.workspace_created_at ?? previous.workspace_created_at ?? null,
@@ -1003,7 +1004,7 @@ export function createSessionPool(input = {}) {
     }
     if (carry !== null) copyWorkerTranscript(stateDir, carry.sourceKey, key);
     const resumeId = plan.mode === "resume" ? plan.sessionId ?? null : null;
-    const laneRole = options.role === "reviewer" ? "reviewer" : "worker";
+    const laneRole = options.role === "reviewer" ? "reviewer" : ROLE_LANE.WORKER;
     // A resumed native session already carries the system prompt from the turn
     // that opened it; only a fresh or replayed native session is injected.
     const systemPrompt = plan.mode === "resume" ? null : options.systemPrompt ?? null;
@@ -1394,7 +1395,7 @@ export function createSessionPool(input = {}) {
    * own delivery round.
    */
   function boardSegmentOf(entry) {
-    return entry.role === "reviewer" ? "reviewer" : "worker";
+    return entry.role === "reviewer" ? "reviewer" : ROLE_LANE.WORKER;
   }
 
   /**
@@ -2017,13 +2018,13 @@ export function createSessionPool(input = {}) {
    * `taskctl doctor` and in the reconcile trail.
    */
   function recordInterrupt(row, key) {
-    const review = String(row?.role ?? "worker") === "reviewer";
+    const review = String(row?.role ?? ROLE_LANE.WORKER) === "reviewer";
     ledger = upsertSubagent(ledger, {
       sessionKey: key ?? (typeof row?.worker_key === "string" ? row.worker_key : null),
-      lane: review ? "reviewer" : "worker",
+      lane: review ? "reviewer" : ROLE_LANE.WORKER,
       actorKind: row?.actor_kind ?? opts.actorKind,
       subagentId: null,
-      role: row?.role ?? "worker",
+      role: row?.role ?? ROLE_LANE.WORKER,
       agentRole: row?.agent_role ?? null,
       card: row?.card ?? null,
       type: "card-session",
@@ -2759,7 +2760,7 @@ export function createSessionPool(input = {}) {
       // card + round; the role skill loads when it opens. While a worker's
       // question row is open, the director lane owns the card; the handoff
       // waits one tick rather than racing a second writer.
-      const review = String(card.role ?? "worker") === "reviewer";
+      const review = String(card.role ?? ROLE_LANE.WORKER) === "reviewer";
       if (!review && questionCards.has(String(card.card ?? ""))) {
         log(`session: worker ${card.card} has an open question — leaving its handoff pending`);
         continue;
@@ -2939,7 +2940,7 @@ export function createSessionPool(input = {}) {
       const role =
         lane === "reviewer"
           ? selectRole(roleSet, row.agent, "reviewer")
-          : (selectRole(roleSet, row.agent, "worker") ?? selectWorkerRole(roleSet));
+          : (selectRole(roleSet, row.agent, ROLE_LANE.WORKER) ?? selectWorkerRole(roleSet));
       const sessionKind = String(row.actor_kind ?? opts.actorKind ?? "claude");
       if (lane === "reviewer" && !READ_ONLY_DENY_KINDS.has(sessionKind) && !warnedReviewerDeny) {
         warnedReviewerDeny = true;
@@ -2987,7 +2988,7 @@ export function createSessionPool(input = {}) {
         staticPrompt: role?.systemPrompt ?? null,
         fallbackPrompt:
           lane === "reviewer" ? REVIEWER_SYSTEM_PROMPT_FALLBACK : WORKER_SYSTEM_PROMPT_FALLBACK,
-        lane: lane === "reviewer" ? "reviewer" : "worker",
+        lane: lane === "reviewer" ? "reviewer" : ROLE_LANE.WORKER,
         agent: row.agent ?? null,
         project: row.project ?? null,
         cardRef: String(row.card),
@@ -3005,7 +3006,7 @@ export function createSessionPool(input = {}) {
       });
       const openOptions = {
         cwd: dir,
-        role: lane === "reviewer" ? "reviewer" : "worker",
+        role: lane === "reviewer" ? "reviewer" : ROLE_LANE.WORKER,
         actorKind: cards[0].actor_kind ?? null,
         skillPath: skill?.skillPath ?? null,
         systemPrompt,
@@ -3015,7 +3016,7 @@ export function createSessionPool(input = {}) {
       try {
         entry = await ensureSession(key, openOptions);
       } catch (err) {
-        if (String(cards[0].role ?? "worker") === "reviewer") {
+        if (String(cards[0].role ?? ROLE_LANE.WORKER) === "reviewer") {
           // A review has no human to wake; a failed open is retried by the queue
           // on a later tick, and held at the row's attempt bound.
           await settleFailedHandoff(cards[0], true, err.message);
@@ -3360,7 +3361,7 @@ export function createSessionPool(input = {}) {
         await closeEntry(entry, { dropSession: false });
         entry = openSession(job.key, {
           cwd: job.dir,
-          role: job.lane === "reviewer" ? "reviewer" : "worker",
+          role: job.lane === "reviewer" ? "reviewer" : ROLE_LANE.WORKER,
           skillPath: job.skill?.skillPath ?? null,
           // A replay opens a fresh native session; it needs the context again.
           systemPrompt: job.openOptions.systemPrompt ?? null,
@@ -3550,15 +3551,15 @@ export function createSessionPool(input = {}) {
       // records the finished turn and nothing live.
       ledger = upsertSubagent(ledger, {
         sessionKey: job.key,
-        lane: review ? "reviewer" : "worker",
+        lane: review ? "reviewer" : ROLE_LANE.WORKER,
         actorKind: opts.actorKind,
         subagentId: entry.sessionId,
-        role: row.role ?? "worker",
+        role: row.role ?? ROLE_LANE.WORKER,
         agentRole: row.agent_role ?? null,
         card: row.card,
         type: "card-session",
         status: "completed",
-        lastResult: `${review ? "review" : "worker"} session turn completed`,
+        lastResult: `${review ? "review" : ROLE_LANE.WORKER} session turn completed`,
         queueId: row.id,
         project: row.project ?? null,
         projectDir: row.project_dir ?? job.dir,
@@ -3577,7 +3578,7 @@ export function createSessionPool(input = {}) {
       writeLedgerState();
       return dispatched;
     }
-    const error = String(outcome?.error ?? `${review ? "review" : "worker"} turn failed`);
+    const error = String(outcome?.error ?? `${review ? "review" : ROLE_LANE.WORKER} turn failed`);
     if (plan === "replay" || outcome?.resumeFailed === true) {
       entry.worker.lastError = error;
       // A resume/replay that left a clean exit is the same transient failure as
@@ -4144,7 +4145,7 @@ export function createSessionPool(input = {}) {
           row.card,
           "repeated crash recoveries",
           "resource",
-          String(row.role ?? "worker") === "reviewer"
+          String(row.role ?? ROLE_LANE.WORKER) === "reviewer"
             ? "REVIEW_SESSION_UNRESTORABLE"
             : "WORKER_SESSION_UNRESTORABLE",
         );
@@ -4433,7 +4434,7 @@ export function createSessionPool(input = {}) {
       for (const entry of workerEntries) {
         const status = String(entry.worker?.status ?? "idle");
         if (Object.hasOwn(workerState, status)) workerState[status] += 1;
-        const role = entry.role === "reviewer" ? "reviewer" : "worker";
+        const role = entry.role === "reviewer" ? "reviewer" : ROLE_LANE.WORKER;
         workerState.byRole[role] += 1;
         const resumeState = String(entry.worker?.resumeState ?? "fresh");
         if (Object.hasOwn(workerState.byResumeState, resumeState)) {

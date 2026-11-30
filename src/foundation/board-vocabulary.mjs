@@ -78,6 +78,121 @@ export const ACCEPTANCE_MODE = Object.freeze({
 export const CARD_ACCEPTANCE_MODES = Object.freeze(Object.values(ACCEPTANCE_MODE));
 
 /**
+ * Agent session lifecycle. A session is `running` while its turn is live, `closed` when
+ * the turn finished, `failed` when the loop gave up on it.
+ */
+export const SESSION_STATUS = Object.freeze({
+  RUNNING: "running",
+  CLOSED: "closed",
+  FAILED: "failed",
+});
+
+export const SESSION_STATUSES = Object.freeze(Object.values(SESSION_STATUS));
+
+/**
+ * The two roles a card names an actor for (§4.4 / 0019). Since 0019 there is one actor
+ * table: `assignee` and `reporter` are the **columns** a task fills, not separate
+ * dictionaries, so this vocabulary names the role, not an actor.
+ */
+export const DICTIONARY_KIND = Object.freeze({
+  ASSIGNEE: "assignee",
+  REPORTER: "reporter",
+});
+
+export const DICTIONARY_KINDS = Object.freeze(Object.values(DICTIONARY_KIND));
+
+/**
+ * Evidence anchor kinds (§4.5). The order is the **strength order**: `report.mjs`'s
+ * `representativeAnchor` reads it to pick the one anchor a rollup line stands on, so a
+ * new kind is placed where it belongs, never appended.
+ */
+export const EVIDENCE_KIND = Object.freeze({
+  COMMIT: "commit",
+  PATH: "path",
+  COMMAND: "command",
+  COVERAGE: "coverage",
+});
+
+export const EVIDENCE_KINDS = Object.freeze(Object.values(EVIDENCE_KIND));
+
+/** How a piece of content reached a card: written inline or uploaded and attached. */
+export const ATTACHMENT_KIND = Object.freeze({
+  INLINE: "inline",
+  ATTACHMENT: "attachment",
+});
+
+export const ATTACHMENT_KINDS = Object.freeze(Object.values(ATTACHMENT_KIND));
+
+/** Per-acceptance-item status inside a report (§4.5). */
+export const ACCEPTANCE_STATUS = Object.freeze({
+  MET: "met",
+  PARTIAL: "partial",
+  NOT_MET: "not_met",
+  NOT_APPLICABLE: "not_applicable",
+});
+
+export const ACCEPTANCE_STATUSES = Object.freeze(Object.values(ACCEPTANCE_STATUS));
+
+/**
+ * Why a card needed a human (M1 · design §2.1). The whole vocabulary is `E1..E5`;
+ * entering `awaiting` must carry one, and the payload the human reads is the triggering
+ * comment — these codes name the category, they are not the question.
+ */
+export const AWAITING_REASON = Object.freeze({
+  E1: "E1",
+  E2: "E2",
+  E3: "E3",
+  E4: "E4",
+  E5: "E5",
+});
+
+export const AWAITING_REASONS = Object.freeze(Object.values(AWAITING_REASON));
+
+/** Task priorities, least → most urgent. */
+export const PRIORITY = Object.freeze({
+  LOW: "low",
+  MEDIUM: "medium",
+  HIGH: "high",
+  URGENT: "urgent",
+});
+
+export const PRIORITIES = Object.freeze(Object.values(PRIORITY));
+
+/** Relation types. */
+export const RELATION_TYPE = Object.freeze({
+  PARENT: "parent",
+  BLOCKS: "blocks",
+  RELATED: "related",
+});
+
+export const RELATION_TYPES = Object.freeze(Object.values(RELATION_TYPE));
+
+/**
+ * The landing-resolution ladder: the assignee resolves its own conflict, the Worker role
+ * is the fallback, and a human is the last resort. Distinct from `DICTIONARY_KIND.ASSIGNEE`
+ * (a card column) and from the role-lane `worker`: same spellings, different meanings.
+ */
+export const LANDING_TIER = Object.freeze({
+  ASSIGNEE: "assignee",
+  WORKER: "worker",
+  HUMAN: "human",
+});
+
+export const LANDING_TIERS = Object.freeze(Object.values(LANDING_TIER));
+
+/**
+ * The two **role lanes**: the line a card's dispatch runs in. `worker` here is a lane,
+ * not `LANDING_TIER.WORKER` (where a conflicted landing falls back to the Worker role);
+ * the same spelling, another meaning — docs/agents/string-literals.md, do-not-bind.
+ */
+export const ROLE_LANE = Object.freeze({
+  WORKER: "worker",
+  REVIEWER: "reviewer",
+});
+
+export const ROLE_LANES = Object.freeze(Object.values(ROLE_LANE));
+
+/**
  * An intake request's lifecycle (migration 0007): a human's description waiting for the
  * decision lane, the cards it produced, or why it could not be turned into work.
  */

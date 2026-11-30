@@ -38,6 +38,10 @@ import {
   scan,
   scriptText,
 } from "../../scripts/verify/business-strings.mjs";
+import * as enums from "../../src/core/domain/enums.mjs";
+import * as boardVocabulary from "../../src/foundation/board-vocabulary.mjs";
+import { LANDING_TIER, LANDING_TIERS } from "../../src/foundation/board-vocabulary.mjs";
+import { ROLE_LANE, ROLE_LANES } from "../../src/foundation/roles.mjs";
 
 const roots = [];
 function makeRoot({ files = {}, baseline = { counts: [] }, baselineText = null } = {}) {
@@ -155,6 +159,102 @@ describe("business-strings — the candidate values are derived", () => {
     for (const value of ["processing", "spawned", "completed", "handoff", "internal", "absent", "configured-idle"]) {
       assert.equal(values.has(value), false, `${value} is not a domain-declared business value`);
     }
+    // TP-0522 — the role-lane vocabulary spells `reviewer`, but the domain declares no
+    // value of that name; registering the lane source must not sweep it.
+    assert.equal(values.has("reviewer"), false, "reviewer is a role lane, not a domain-declared value");
+  });
+
+  it("registers the foundation declarations of every cross-layer domain vocabulary", () => {
+    // TP-0522 — core owns the enumeration (TS-12), but the literal lives in
+    // `foundation/board-vocabulary.mjs` because `src/orchestrator/**` may import only
+    // `src/foundation/**`. Both modules are owners; neither literal is a copy.
+    const values = candidateValues();
+    const ownedBy = (value, file) => values.get(value)?.has(file) ?? false;
+    const foundation = "src/foundation/board-vocabulary.mjs";
+    const families = {
+      "session status": ["running", "closed", "failed"],
+      "dictionary kind": ["assignee", "reporter"],
+      "evidence kind": ["commit", "path", "command", "coverage"],
+      "attachment kind": ["inline", "attachment"],
+      "acceptance status": ["met", "partial", "not_met", "not_applicable"],
+      "awaiting reason": ["E1", "E2", "E3", "E4", "E5"],
+      priority: ["low", "medium", "high", "urgent"],
+      "relation type": ["parent", "blocks", "related"],
+      "landing tier": ["assignee", "worker", "human"],
+    };
+    for (const [family, members] of Object.entries(families)) {
+      for (const value of members) {
+        assert.ok(ownedBy(value, foundation), `${family} value "${value}" must be owned by board-vocabulary.mjs`);
+      }
+    }
+  });
+
+  it("records the declarations a foundation module already hosts, and stops self-counting them", () => {
+    // TP-0522 — `HUMAN_KIND = "human"` in constants.mjs is the one source of the actor
+    // kind; before the owner registration the gate counted that declaration as a copy.
+    const values = candidateValues();
+    assert.ok(values.get("human")?.has("src/foundation/constants.mjs"), "HUMAN_KIND owns `human`");
+    const { rows } = scan(ROOT);
+    assert.equal(rows.has(`human\0src/foundation/constants.mjs`), false, "the owner's own declaration is exempt");
+  });
+
+  it("derives the core enumerations from the foundation literals (TS-12)", () => {
+    // The definition stays in core (membership, order, unknown-value policy); the literal
+    // is the foundation object, so a re-export must be the *same* frozen array.
+    for (const name of [
+      "SESSION_STATUSES",
+      "DICTIONARY_KINDS",
+      "EVIDENCE_KINDS",
+      "ATTACHMENT_KINDS",
+      "ACCEPTANCE_STATUSES",
+      "AWAITING_REASONS",
+      "PRIORITIES",
+      "RELATION_TYPES",
+      "LANDING_TIERS",
+    ]) {
+      assert.equal(enums[name], boardVocabulary[name], `${name} must derive from foundation`);
+    }
+    assert.equal(enums.PRIORITY, boardVocabulary.PRIORITY);
+    assert.equal(enums.RELATION_TYPE, boardVocabulary.RELATION_TYPE);
+    assert.equal(enums.LANDING_TIER, boardVocabulary.LANDING_TIER);
+  });
+
+  it("makes the landing tier's `worker` a measured candidate, with the role lane as its own source", () => {
+    // TP-0522 — `worker` was not a candidate before; binding it means the gate now counts
+    // a re-spelling anywhere. The role-lane meaning has its own constant (ROLE_LANE), so
+    // one spelling carries two declared meanings without either being a copy.
+    const values = candidateValues();
+    assert.ok(values.has("worker"), "`worker` must now be a candidate");
+    assert.ok(values.get("worker").has("src/foundation/board-vocabulary.mjs"), "the landing tier owns it");
+    assert.deepEqual([...LANDING_TIERS], ["assignee", "worker", "human"]);
+    assert.deepEqual([...ROLE_LANES], ["worker", "reviewer"]);
+    assert.equal(ROLE_LANE.WORKER, LANDING_TIER.WORKER, "same spelling");
+  });
+});
+
+describe("business-strings — a new vocabulary's source module is not self-counted", () => {
+  it("does not count the foundation module that declares a new vocabulary", () => {
+    // The declaration is the one source. A scan that counted it would make the model
+    // unusable: every added vocabulary would fail on its own declaration.
+    const root = makeRoot({
+      files: {
+        "src/foundation/board-vocabulary.mjs": `export const LANDING_TIERS = Object.freeze(["worker"]);\n`,
+      },
+    });
+    assert.deepEqual(analyze(root).problems, []);
+  });
+
+  it("measures a new candidate's call site, and stops counting it once bound", () => {
+    const spelled = makeRoot({
+      files: { "src/orchestrator/lane.mjs": `const lane = "worker";\n` },
+      baseline: { counts: [] },
+    });
+    const failed = analyze(spelled);
+    assert.equal(failed.ok, false);
+    assert.ok(failed.problems.some((problem) => problem.includes('"worker"') && problem.includes("src/orchestrator/lane.mjs")));
+
+    writeFileSync(join(spelled, "src/orchestrator/lane.mjs"), `const lane = ROLE_LANE.WORKER;\n`);
+    assert.equal(analyze(spelled).ok, true);
   });
 });
 
@@ -347,6 +447,29 @@ describe("business-strings — the rule document", () => {
   it("is reachable from CONTRIBUTING.md", () => {
     const contributing = readFileSync(join(ROOT, "CONTRIBUTING.md"), "utf8");
     assert.match(contributing, /docs\/agents\/string-literals\.md/);
+  });
+
+  it("carries the vocabulary ownership map and the same-spelling do-not-bind list (TP-0522)", () => {
+    const text = doc();
+    assert.match(text, /## The ownership map/);
+    assert.match(text, /## Same spelling, different meaning — the do-not-bind list/);
+    // The distinctions the card requires the page to spell out, by name.
+    for (const phrase of [
+      "QUEUE_STATUS.FAILED",
+      "LEDGER_STATUS.FAILED",
+      "SESSION_STATUSES.FAILED",
+      "HUMAN_KIND",
+      "ACCEPTANCE_MODE.HUMAN",
+      "LANDING_TIER.HUMAN",
+      "DICTIONARY_KIND.ASSIGNEE",
+      "UNKNOWN_VALUE",
+      "BLOCKED_REASON.UNKNOWN",
+      "EVIDENCE_KIND.PATH",
+      "EVIDENCE_KIND.COMMAND",
+      "ROLE_LANE.WORKER",
+    ]) {
+      assert.ok(text.includes(phrase), `the do-not-bind list must name "${phrase}"`);
+    }
   });
 });
 

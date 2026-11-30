@@ -26,14 +26,27 @@ import { CARD_ACCEPTANCE_MODES } from "./acceptance-mode.mjs";
 // the status enumeration's definition (TS-12) — it composes `STATUSES`/`STATUS`
 // from the constants and keeps the board order and accessor keys.
 import {
+  ACCEPTANCE_STATUSES,
   ACTIVITY_EVENT,
   ACTIVITY_EVENTS,
+  ATTACHMENT_KINDS,
+  AWAITING_REASON,
+  AWAITING_REASONS,
   BLOCKED_REASON,
   BLOCKED_REASONS,
   COMMENT_KIND,
   COMMENT_KINDS,
+  DICTIONARY_KINDS,
+  EVIDENCE_KINDS,
   INTAKE_STATUS,
   INTAKE_STATUSES,
+  LANDING_TIER,
+  LANDING_TIERS,
+  PRIORITIES,
+  PRIORITY,
+  RELATION_TYPE,
+  RELATION_TYPES,
+  SESSION_STATUSES,
   TASK_KIND,
   TASK_KINDS,
 } from "../../foundation/board-vocabulary.mjs";
@@ -99,8 +112,11 @@ export const STATUS = Object.freeze({
  * Entering `awaiting` must carry one of these (`awaiting_reason` on the task);
  * the *payload* the human reads is still the triggering human comment — these
  * codes name the category, they are not the question.
+ *
+ * The wire literals live in `foundation/board-vocabulary.mjs` (the layer the
+ * orchestrator may import); this module remains the enumeration's definition.
  */
-export const AWAITING_REASONS = Object.freeze(["E1", "E2", "E3", "E4", "E5"]);
+export { AWAITING_REASON, AWAITING_REASONS }; // the wire literal lives in foundation
 
 /**
  * Why a card is `blocked` — an enumeration, never free text. The value names
@@ -139,14 +155,11 @@ export const AWAITING_REASONS = Object.freeze(["E1", "E2", "E3", "E4", "E5"]);
  */
 export { BLOCKED_REASON, BLOCKED_REASONS }; // the wire literal lives in foundation
 
-/** Task priorities, least → most urgent. */
-export const PRIORITIES = Object.freeze(["low", "medium", "high", "urgent"]);
-export const PRIORITY = Object.freeze({
-  LOW: "low",
-  MEDIUM: "medium",
-  HIGH: "high",
-  URGENT: "urgent",
-});
+/**
+ * Task priorities, least → most urgent. The wire literals live in
+ * `foundation/board-vocabulary.mjs`; this module keeps the enumeration's home.
+ */
+export { PRIORITIES, PRIORITY }; // the wire literal lives in foundation
 
 /**
  * Task kinds (ADR 0014, ADR 0027). `review` is the card *type*; the immutable
@@ -209,13 +222,8 @@ export function isContainerKind(kind) {
   return kind === TASK_KIND.EPIC || kind === TASK_KIND.EVOLUTION;
 }
 
-/** Relation types. */
-export const RELATION_TYPES = Object.freeze(["parent", "blocks", "related"]);
-export const RELATION_TYPE = Object.freeze({
-  PARENT: "parent",
-  BLOCKS: "blocks",
-  RELATED: "related",
-});
+/** Relation types. The wire literals live in `foundation/board-vocabulary.mjs`. */
+export { RELATION_TYPE, RELATION_TYPES }; // the wire literal lives in foundation
 
 /** Comment kinds (§4.4 / card A4). */
 export { COMMENT_KIND, COMMENT_KINDS }; // the wire literal lives in foundation
@@ -262,27 +270,22 @@ export function isActorKind(value) {
   return typeof value === "string" && value.trim() !== "";
 }
 
-/** Dictionary tables that grow from usage (§4.4). */
-export const DICTIONARY_KINDS = Object.freeze(["assignee", "reporter"]);
+/** Dictionary roles that grow from usage (§4.4). The literal lives in foundation. */
+export { DICTIONARY_KINDS }; // the wire literal lives in foundation
 
 /** Per-acceptance-item status inside a report (§4.5). */
-export const ACCEPTANCE_STATUSES = Object.freeze([
-  "met",
-  "partial",
-  "not_met",
-  "not_applicable",
-]);
+export { ACCEPTANCE_STATUSES }; // the wire literal lives in foundation
 
-/** Evidence anchor kinds (§4.5 — bounded, structured only). */
 /**
- * Evidence anchor kinds. The order is the strength order: `report.mjs`'s
- * `representativeAnchor` reads it to pick the one anchor a rollup line stands
- * on, so a new kind must be placed where it belongs, not appended.
+ * Evidence anchor kinds (§4.5 — bounded, structured only). The order is the
+ * strength order: `report.mjs`'s `representativeAnchor` reads it to pick the one
+ * anchor a rollup line stands on, so a new kind must be placed where it belongs,
+ * not appended. The literal lives in `foundation/board-vocabulary.mjs`.
  */
-export const EVIDENCE_KINDS = Object.freeze(["commit", "path", "command", "coverage"]);
+export { EVIDENCE_KINDS }; // the wire literal lives in foundation
 
 /** Attachment kinds. */
-export const ATTACHMENT_KINDS = Object.freeze(["inline", "attachment"]);
+export { ATTACHMENT_KINDS }; // the wire literal lives in foundation
 
 /**
  * `task_reports.is_rollup` (0033) — a 0/1 storage marker, not a word set. 0035
@@ -291,8 +294,16 @@ export const ATTACHMENT_KINDS = Object.freeze(["inline", "attachment"]);
  */
 export const REPORT_ROLLUP_MARKERS = Object.freeze([0, 1]);
 
-/** Agent session lifecycle. */
-export const SESSION_STATUSES = Object.freeze(["running", "closed", "failed"]);
+/** Agent session lifecycle. The wire literals live in `foundation/board-vocabulary.mjs`. */
+export { SESSION_STATUSES }; // the wire literal lives in foundation
+
+/**
+ * The landing-resolution ladder — assignee → Worker role → human. A resolution card's
+ * `meta.landing_resolution_tier` carries one of these. It is **not** a card column
+ * (`DICTIONARY_KIND.ASSIGNEE`) and **not** the role lane `worker`; the same spellings
+ * mean different things (docs/agents/string-literals.md, do-not-bind).
+ */
+export { LANDING_TIER, LANDING_TIERS }; // the wire literal lives in foundation
 
 /**
  * An intake request's lifecycle (0007). `pending` is a human's description

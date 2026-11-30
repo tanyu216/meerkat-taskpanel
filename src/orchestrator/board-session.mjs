@@ -18,6 +18,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 
@@ -30,7 +31,7 @@ export const BOARD_SESSION_CLI_TIMEOUT_MS = 5_000;
 export const BOARD_SESSION_META_KIND = "card-session";
 
 /** A stable segment: one row per card per lane across delivery rounds. */
-export const BOARD_SESSION_SEGMENTS = Object.freeze(["worker", "reviewer"]);
+export const BOARD_SESSION_SEGMENTS = Object.freeze([ROLE_LANE.WORKER, ROLE_LANE.REVIEWER]);
 
 /**
  * The `meta` keys describing where a conversation runs.

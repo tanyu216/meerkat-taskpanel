@@ -28,6 +28,7 @@ import {
   COMMENT_KIND,
   INTAKE_STATUS,
   REVIEW_CARD_LABEL,
+  ROLE_LANE,
   TASK_KIND,
 } from "../foundation/board-vocabulary.mjs";
 import { resolveWakeTarget } from "../foundation/project-dir.mjs";
@@ -840,12 +841,12 @@ function strandedTodoAlerts(opts, config, invoke, log) {
         (role) =>
           Array.isArray(role.lanes) &&
           role.lanes.includes("reviewer") &&
-          !role.lanes.includes("worker"),
+          !role.lanes.includes(ROLE_LANE.WORKER),
       )
       .map((role) => role.agent.toLowerCase()),
   );
   const workerRoles = (roleSet?.roles ?? [])
-    .filter((role) => !Array.isArray(role.lanes) || role.lanes.includes("worker"))
+    .filter((role) => !Array.isArray(role.lanes) || role.lanes.includes(ROLE_LANE.WORKER))
     .map((role) => role.agent);
   const workers = [
     ...new Set([
