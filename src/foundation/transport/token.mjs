@@ -29,7 +29,7 @@ import { readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
 
 import { TOKEN_BYTES, TOKEN_ENV, TOKEN_FILE_ENV, TOKEN_PREFIX } from "../constants.mjs";
-import { DomainError } from "../errors.mjs";
+import { DomainError, ERROR_CODE } from "../errors.mjs";
 
 /** `td_` + 64 hex characters — the same shape `token-store.mjs` writes. */
 export const TOKEN_FORMAT = new RegExp(`^${TOKEN_PREFIX}[0-9a-f]{${TOKEN_BYTES * 2}}$`);
@@ -87,7 +87,7 @@ export function resolveToken(input = {}) {
     try {
       raw = readFile(tokenFile);
     } catch (err) {
-      throw new DomainError("CONFIG_FILE_INVALID", {
+      throw new DomainError(ERROR_CODE.CONFIG_FILE_INVALID, {
         message: `cannot read the token file named by ${TOKEN_FILE_ENV}: ${err?.code ?? err?.message ?? String(err)}`,
         details: { file: basename(tokenFile), source: "config" },
         hint: { fix: `create ${basename(tokenFile)} with a ${TOKEN_PREFIX}… token, or remove ${TOKEN_FILE_ENV}` },
@@ -97,7 +97,7 @@ export function resolveToken(input = {}) {
       try {
         const mode = statFile(tokenFile).mode & 0o777;
         if ((mode & 0o077) !== 0) {
-          throw new DomainError("CONFIG_FILE_INSECURE", {
+          throw new DomainError(ERROR_CODE.CONFIG_FILE_INSECURE, {
             message: `the token file named by ${TOKEN_FILE_ENV} is accessible by other users (mode ${octal(mode)})`,
             details: { file: basename(tokenFile), mode: octal(mode), required: "0600" },
             hint: { fix: `chmod 600 ${tokenFile}` },
@@ -110,7 +110,7 @@ export function resolveToken(input = {}) {
     }
     const token = String(raw).trim();
     if (!isTokenShape(token)) {
-      throw new DomainError("TOKEN_FILE_CORRUPT", {
+      throw new DomainError(ERROR_CODE.TOKEN_FILE_CORRUPT, {
         message: `the token file named by ${TOKEN_FILE_ENV} does not contain a ${TOKEN_PREFIX}… token`,
         details: { file: basename(tokenFile), source: "config" },
         hint: { fix: `replace it with a ${TOKEN_PREFIX}… token, or remove ${TOKEN_FILE_ENV}` },
@@ -134,7 +134,7 @@ export function resolveToken(input = {}) {
       // a host absolute path is host-specific detail a caller cannot act on. The
       // file *name* is kept — it is what a human needs to fix it, and it names no
       // host.
-      throw new DomainError("TOKEN_FILE_CORRUPT", {
+      throw new DomainError(ERROR_CODE.TOKEN_FILE_CORRUPT, {
         message: `the token file named by the runtime pointer does not contain a ${TOKEN_PREFIX}… token`,
         details: { file: basename(file), source: "pointer" },
         hint: { fix: "delete the token file named by the runtime pointer and start the board again to generate a new token" },

@@ -21,7 +21,7 @@
  * Pure: no `node:` specifiers.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { norm } from "../../foundation/norm.mjs";
 import { DICTIONARY_KINDS } from "./enums.mjs";
 
@@ -96,7 +96,7 @@ export function resolveDictionaryEntry(existing, raw, options) {
 
 /** @returns {DomainError} */
 function ambiguous(raw, candidates) {
-  return new DomainError("DICTIONARY_AMBIGUOUS", {
+  return new DomainError(ERROR_CODE.DICTIONARY_AMBIGUOUS, {
     message: `${JSON.stringify(raw)} matches ${candidates.length} dictionary entries; be exact or pass --force-create`,
     details: {
       field: "name",

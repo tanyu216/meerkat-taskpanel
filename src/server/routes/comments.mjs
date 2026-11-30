@@ -4,7 +4,7 @@
  * exposing either here could only ever produce a 500.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { commentToWire } from "../../foundation/wire.mjs";
 import { arr, REQUEST, shape, str, trailLimitOr } from "../requests.mjs";
 import { commentsWire, lookupFor, resolveTask } from "../task-view.mjs";
@@ -32,7 +32,7 @@ function readOrder(value) {
   if (value === undefined || value === null || value === "") return "asc";
   const word = String(value).trim().toLowerCase();
   if (word === "asc" || word === "desc") return word;
-  throw new DomainError("VALIDATION_FAILED", {
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message: `unknown order ${JSON.stringify(value)}`,
     details: { field: "order", received: value, allowed: ["asc", "desc"] },
   });

@@ -40,7 +40,7 @@ import {
   URL_ENV,
 } from "../constants.mjs";
 import { parseEnvBool } from "../env-file.mjs";
-import { DomainError } from "../errors.mjs";
+import { DomainError, ERROR_CODE } from "../errors.mjs";
 import {
   resolveDataDir,
   resolveRuntimePointerPath,
@@ -216,8 +216,8 @@ export async function ensureBoard(options = {}) {
     try {
       return { url: normalizeBoardUrl(url), autostarted: false, pointer: null };
     } catch (err) {
-      if (err instanceof DomainError && err.code === "CONFIG_FILE_INVALID") {
-        throw new DomainError("CLI_USAGE", {
+      if (err instanceof DomainError && err.code === ERROR_CODE.CONFIG_FILE_INVALID) {
+        throw new DomainError(ERROR_CODE.CLI_USAGE, {
           message: "--url is not a valid board URL",
           details: { field: "url" },
           hint: { fix: "use http://host:port (no path, query, credentials, or port 0)" },

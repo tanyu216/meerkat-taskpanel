@@ -9,7 +9,7 @@
  * Pure: no `node:` specifiers.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { COMMENT_KINDS, isActorKind } from "./enums.mjs";
 import { assertIsoMillis } from "./task.mjs";
 
@@ -54,7 +54,7 @@ export function normalizeRefs(value) {
     }
   }
   if (!Array.isArray(parsed)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "refs must be an array of strings",
       details: { field: "refs" },
     });
@@ -68,20 +68,20 @@ export function normalizeRefs(value) {
  */
 export function normalizeCommentCreate(input, context) {
   if (input === null || typeof input !== "object") {
-    throw new DomainError("VALIDATION_FAILED", { message: "comment payload must be an object" });
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, { message: "comment payload must be an object" });
   }
   const { now, id, taskId } = context;
   assertIsoMillis(now, "now");
 
   if (typeof input.body !== "string" || input.body.trim() === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "comment body must be a non-empty string",
       details: { field: "body" },
     });
   }
   const kind = input.kind ?? "note";
   if (!isCommentKind(kind)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `unknown comment kind ${JSON.stringify(kind)}`,
       details: { field: "kind", received: kind, allowed: COMMENT_KINDS },
     });
@@ -92,13 +92,13 @@ export function normalizeCommentCreate(input, context) {
   // (`0018` dropped it) and neither does this. What is refused is a *blank* one,
   // because that reads as neither.
   if (!isActorKind(author.kind)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "author.kind must be a non-empty string",
       details: { field: "author.kind", received: author.kind },
     });
   }
   if (typeof author.id !== "string" || author.id.trim() === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "author.id must be a non-empty string",
       details: { field: "author.id" },
     });

@@ -8,7 +8,7 @@
  */
 
 import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { newId } from "../../foundation/ids.mjs";
 import { DEFAULT_SLA_CONFIG } from "../../foundation/sla-config.mjs";
 import { isActorKind } from "../domain/enums.mjs";
@@ -20,7 +20,7 @@ import { toIsoMillis } from "../domain/task.mjs";
 export function createContext(input) {
   const { db, repos, clock, idFactory = newId, logger } = input;
   if (db === undefined || repos === undefined) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "createContext needs a database and a repository bag",
       details: { hasDb: db !== undefined, hasRepos: repos !== undefined },
     });
@@ -54,14 +54,14 @@ export function createContext(input) {
 export function actorOf(actor, options = {}) {
   const { defaultKind } = options;
   if (actor === null || actor === undefined) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "an actor is required for every write (who did this must be recorded)",
       details: { field: "actor" },
     });
   }
   if (typeof actor === "string") {
     if (defaultKind === undefined) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: "a bare-string actor needs an explicit defaultKind (a platform name)",
         details: { field: "actor.kind", received: null },
       });
@@ -69,14 +69,14 @@ export function actorOf(actor, options = {}) {
     return { kind: defaultKind, id: actor };
   }
   if (typeof actor.id !== "string" || actor.id.trim() === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "actor.id is required",
       details: { field: "actor.id", received: actor.id },
     });
   }
   const kind = actor.kind;
   if (kind === undefined) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "actor.kind is required (human, or the platform the writer runs on)",
       details: { field: "actor.kind", received: null },
     });
@@ -85,7 +85,7 @@ export function actorOf(actor, options = {}) {
   // whatever an actor kind calls itself — the schema has no CHECK on it and neither
   // does this. What is refused is a *blank* one, because that reads as neither.
   if (!isActorKind(kind)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `actor.kind must be a non-empty string (got ${JSON.stringify(kind)})`,
       details: { field: "actor.kind", received: kind },
     });

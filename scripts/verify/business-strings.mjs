@@ -15,8 +15,11 @@
  *
  *   1. **The candidate values are derived, never listed.** They are read from the modules
  *      that already own them — the domain enumerations, the acceptance vocabulary, the
- *      error-code table and the configuration inventory. A hand-written list of values
- *      here would be the second source this gate exists to prevent.
+ *      error-code table, the configuration inventory and the foundation vocabularies the
+ *      orchestrator imports (a foundation module may host the one literal of a value the
+ *      domain declares, because the orchestrator may import only `src/foundation/**`). A
+ *      hand-written list of values here would be the second source this gate exists to
+ *      prevent.
  *   2. **The scanner reads JS source text** — `src/**` and `web/src/**`, `.mjs`, `.js` and
  *      a `.vue` file's `<script>` block. It asks one narrow question: does a string
  *      literal *equal to* a candidate value appear in a file other than the module that
@@ -74,7 +77,9 @@ import { isEntryPoint } from "../../src/foundation/entry-guard.mjs";
 import * as enums from "../../src/core/domain/enums.mjs";
 import { CARD_ACCEPTANCE_MODES } from "../../src/core/domain/acceptance-mode.mjs";
 import { ERROR_CODES } from "../../src/foundation/errors.mjs";
-import { ALL_CONFIG_KEYS, CLI_NAME, SKILL_NAME } from "../../src/foundation/constants.mjs";
+import * as boardVocabulary from "../../src/foundation/board-vocabulary.mjs";
+import * as loopState from "../../src/foundation/loop-state.mjs";
+import { ALL_CONFIG_KEYS, CLI_NAME, SKILL_NAME, UNKNOWN_VALUE } from "../../src/foundation/constants.mjs";
 
 /** Repository root, resolved from this file (`scripts/verify/`). */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -115,6 +120,63 @@ const ACCEPTANCE_SOURCE = "src/core/domain/acceptance-mode.mjs";
 const ERRORS_SOURCE = "src/foundation/errors.mjs";
 const CONSTANTS_SOURCE = "src/foundation/constants.mjs";
 
+/**
+ * Foundation vocabularies that host a **domain-declared** wire value.
+ *
+ * `src/orchestrator/**` may import only `src/foundation/**` (machine-checked by
+ * `test/orchestrator/imports.test.mjs`), so a value the orchestrator must name lives as one
+ * literal in a foundation vocabulary and the core enumeration derives from it (TS-12 keeps
+ * the enumeration's definition in `core/domain`). That foundation module is therefore a
+ * legitimate owner of the value: its literal is the source, not a copy.
+ *
+ * Only a value the domain already declares gains a foundation owner. A word that exists
+ * **only** in a foundation vocabulary (a queue/ledger internal such as `processing`) is not
+ * a candidate and not policed — extending the source model must not silently grow the set
+ * of values the gate sweeps.
+ */
+const FOUNDATION_VOCABULARIES = Object.freeze([
+  Object.freeze({
+    file: "src/foundation/board-vocabulary.mjs",
+    values: Object.freeze([
+      boardVocabulary.TASK_KIND,
+      boardVocabulary.TASK_KINDS,
+      boardVocabulary.REVIEW_CARD_LABEL,
+      boardVocabulary.COMMENT_KIND,
+      boardVocabulary.COMMENT_KINDS,
+      boardVocabulary.BLOCKED_REASON,
+      boardVocabulary.BLOCKED_REASONS,
+      boardVocabulary.ACCEPTANCE_MODE,
+      boardVocabulary.CARD_ACCEPTANCE_MODES,
+      boardVocabulary.INTAKE_STATUS,
+      boardVocabulary.INTAKE_STATUSES,
+      boardVocabulary.ACTIVITY_EVENT,
+      boardVocabulary.ACTIVITY_EVENTS,
+    ]),
+  }),
+  Object.freeze({
+    file: "src/foundation/loop-state.mjs",
+    values: Object.freeze([
+      loopState.QUEUE_KIND,
+      loopState.QUEUE_KINDS,
+      loopState.QUESTION_LANE_ROLE,
+      loopState.QUEUE_STATUS,
+      loopState.QUEUE_STATUSES,
+      loopState.LEDGER_STATUS,
+      loopState.LEDGER_STATUSES,
+      loopState.CONTROL_MODE,
+      loopState.CONTROL_MODES,
+      loopState.POOL_VERDICT,
+      loopState.POOL_VERDICTS,
+      loopState.SUPERVISOR_VERDICT,
+      loopState.SUPERVISOR_VERDICTS,
+    ]),
+  }),
+  Object.freeze({
+    file: "src/foundation/constants.mjs",
+    values: Object.freeze([UNKNOWN_VALUE]),
+  }),
+]);
+
 let candidates = null;
 
 /**
@@ -122,9 +184,10 @@ let candidates = null;
  *
  * Derived from the modules themselves: the domain enumerations' string-valued arrays and
  * objects, the acceptance vocabulary, the error-code *keys* (the wire code, not its prose
- * message) and the configuration inventory plus the CLI names. A bare string export is
- * skipped on purpose — `enums.mjs` re-exports `HUMAN_KIND` from `constants.mjs`, and the
- * re-export is not a second declaration.
+ * message), the configuration inventory plus the CLI names, and the foundation vocabularies
+ * the orchestrator imports. A bare string export is skipped on purpose — `enums.mjs`
+ * re-exports `HUMAN_KIND` from `constants.mjs`, and the re-export is not a second
+ * declaration.
  *
  * @returns {Map<string, Set<string>>}
  */
@@ -136,10 +199,17 @@ export function candidateValues() {
     if (!found.has(value)) found.set(value, new Set());
     found.get(value).add(owner);
   };
-  const walk = (value, owner) => {
-    if (typeof value === "string") add(value, owner);
-    else if (Array.isArray(value)) value.forEach((member) => walk(member, owner));
-    else if (value && typeof value === "object") Object.values(value).forEach((member) => walk(member, owner));
+  /** A foundation owner is added only where the domain already declared the value. */
+  const claim = (value, owner) => {
+    if (typeof value !== "string" || value === "") return;
+    if (!found.has(value)) return;
+    found.get(value).add(owner);
+  };
+  const walk = (value, owner, claimOnly = false) => {
+    const visit = claimOnly ? claim : add;
+    if (typeof value === "string") visit(value, owner);
+    else if (Array.isArray(value)) value.forEach((member) => walk(member, owner, claimOnly));
+    else if (value && typeof value === "object") Object.values(value).forEach((member) => walk(member, owner, claimOnly));
   };
 
   for (const value of Object.values(enums)) {
@@ -149,6 +219,9 @@ export function candidateValues() {
   for (const value of CARD_ACCEPTANCE_MODES) add(value, ACCEPTANCE_SOURCE);
   for (const code of Object.keys(ERROR_CODES)) add(code, ERRORS_SOURCE);
   for (const value of [CLI_NAME, SKILL_NAME, ...ALL_CONFIG_KEYS]) add(value, CONSTANTS_SOURCE);
+  for (const vocabulary of FOUNDATION_VOCABULARIES) {
+    for (const group of vocabulary.values) walk(group, vocabulary.file, true);
+  }
 
   candidates = found;
   return found;

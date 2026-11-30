@@ -15,7 +15,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { MIGRATIONS_DIRNAME, MIGRATION_FILE_PATTERN } from "./schema.mjs";
 import { REQUIRED_PRAGMAS } from "./driver.mjs";
 import { mapSqliteError } from "./sqlite-errors.mjs";
@@ -80,7 +80,7 @@ export function listMigrations(options = {}) {
   try {
     entries = readdirSync(dir);
   } catch (err) {
-    throw new DomainError("SCHEMA_MISMATCH", {
+    throw new DomainError(ERROR_CODE.SCHEMA_MISMATCH, {
       message: `migrations directory is unreadable: ${dir}`,
       details: { dir },
       hint: { fix: "restore src/core/storage/migrations (it ships with the package)" },
@@ -92,7 +92,7 @@ export function listMigrations(options = {}) {
   for (const file of entries.filter((f) => f.endsWith(".sql")).sort()) {
     const match = MIGRATION_FILE_PATTERN.exec(file);
     if (match === null) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `migration file must be named NNNN_lower_snake_name.sql: ${file}`,
         details: { file, dir },
       });
@@ -111,7 +111,7 @@ export function listMigrations(options = {}) {
   const seen = new Set();
   for (const migration of migrations) {
     if (seen.has(migration.version)) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `two migration files claim version ${migration.version}`,
         details: { version: migration.version, dir },
       });
@@ -162,7 +162,7 @@ export function applyMigrations(db, options = {}) {
 
   const migrations = listMigrations({ dir });
   if (migrations.length === 0) {
-    throw new DomainError("SCHEMA_MISMATCH", {
+    throw new DomainError(ERROR_CODE.SCHEMA_MISMATCH, {
       message: "no migration files found",
       details: { dir: dir ?? defaultMigrationsDir() },
     });
@@ -177,7 +177,7 @@ export function applyMigrations(db, options = {}) {
   for (const migration of migrations) {
     const prior = already.get(migration.version);
     if (prior !== undefined && prior !== migration.checksum) {
-      throw new DomainError("MIGRATION_CHECKSUM_MISMATCH", {
+      throw new DomainError(ERROR_CODE.MIGRATION_CHECKSUM_MISMATCH, {
         message: `migration ${migration.file} changed after it was applied`,
         details: {
           version: migration.version,
@@ -275,7 +275,7 @@ export function assertSchemaCurrent(db, options = {}) {
   const report = { ok: missing.length === 0 && unknownApplied.length === 0, missing, unknownApplied, expected };
   if (report.ok || allowStale) return report;
 
-  throw new DomainError("SCHEMA_MISMATCH", {
+  throw new DomainError(ERROR_CODE.SCHEMA_MISMATCH, {
     message:
       missing.length > 0
         ? `database is ${missing.length} migration(s) behind: ${missing.join(", ")}`

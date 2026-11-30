@@ -36,7 +36,7 @@
  */
 
 import { CLAIM_STALE_ANY_MS, HEARTBEAT_FRESH_MS } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { norm } from "../../foundation/norm.mjs";
 import { isContainerKind, STATUS } from "./enums.mjs";
 import { isClaimable } from "./status.mjs";
@@ -185,7 +185,7 @@ export function decideClaim(task, options) {
   if (isContainerKind(task.kind)) {
     return {
       action: CLAIM_ACTIONS.INVALID,
-      code: "not_claimable",
+      code: ERROR_CODE.not_claimable,
       reason: `a ${task.kind} is a grouping card and cannot be claimed`,
     };
   }
@@ -195,7 +195,7 @@ export function decideClaim(task, options) {
     if (holder === null || holder === undefined || holder === "") {
       return {
         action: CLAIM_ACTIONS.CORRUPT,
-        code: "EXECUTION_STATE_CORRUPT",
+        code: ERROR_CODE.EXECUTION_STATE_CORRUPT,
         reason: "task is in_progress but nobody claims it",
       };
     }
@@ -209,7 +209,7 @@ export function decideClaim(task, options) {
       }
       return {
         action: CLAIM_ACTIONS.CONFLICT,
-        code: "EXECUTION_ACTIVE",
+        code: ERROR_CODE.EXECUTION_ACTIVE,
         reason: `${holderName} holds a fresh claim (heartbeat ${task.heartbeatAt})`,
       };
     }
@@ -227,7 +227,7 @@ export function decideClaim(task, options) {
       }
       return {
         action: CLAIM_ACTIONS.CONFLICT,
-        code: "EXECUTION_ACTIVE",
+        code: ERROR_CODE.EXECUTION_ACTIVE,
         reason: `${holderName} still holds this task; only they may re-claim it within 6 hours`,
       };
     }
@@ -239,7 +239,7 @@ export function decideClaim(task, options) {
     if (!ownCard && allowSteal !== true) {
       return {
         action: CLAIM_ACTIONS.INVALID,
-        code: "not_assignee",
+        code: ERROR_CODE.not_assignee,
         reason: "assigned to someone else; a stale takeover needs --allow-steal --reason",
       };
     }
@@ -276,14 +276,14 @@ export function decideClaim(task, options) {
     }
     return {
       action: CLAIM_ACTIONS.INVALID,
-      code: "not_assignee",
+      code: ERROR_CODE.not_assignee,
       reason: "this task is assigned to somebody else; only the assignee may claim it",
     };
   }
 
   return {
     action: CLAIM_ACTIONS.INVALID,
-    code: "INVALID_TRANSITION",
+    code: ERROR_CODE.INVALID_TRANSITION,
     reason: `only todo tasks can be claimed, this one is ${task.status}`,
   };
 }
@@ -309,10 +309,10 @@ export function assertClaimable(task, options) {
       claimedBy: task.claimedBy ?? null,
       heartbeatAt: task.heartbeatAt ?? null,
       actor: options.actor,
-      ...(verdict.code === "not_assignee" ? { assignee: task.assigneeId ?? null } : {}),
+      ...(verdict.code === ERROR_CODE.not_assignee ? { assignee: task.assigneeId ?? null } : {}),
     },
     // A repair command names the actual card, the way the report gate's does.
-    ...(verdict.code === "not_assignee"
+    ...(verdict.code === ERROR_CODE.not_assignee
       ? { hint: { fix: `taskctl issue claim ${ref} --allow-steal --reason "<why>"` } }
       : {}),
   });
@@ -328,13 +328,13 @@ export function explainLostClaim(input) {
   const { before, after, actor, now, ifVersion, freshMs, allowSteal, resolveAssignee, describeHolder } = input;
 
   if (after === null || after === undefined) {
-    return new DomainError("NOT_FOUND", {
+    return new DomainError(ERROR_CODE.NOT_FOUND, {
       message: "task disappeared while claiming it",
       details: { taskId: before.id },
     });
   }
   if (ifVersion !== undefined && after.version !== ifVersion) {
-    return new DomainError("VERSION_CONFLICT", {
+    return new DomainError(ERROR_CODE.VERSION_CONFLICT, {
       message: `task changed under us (version ${after.version}, expected ${ifVersion})`,
       details: { taskId: after.id, currentVersion: after.version, expectedVersion: ifVersion },
     });
@@ -346,7 +346,7 @@ export function explainLostClaim(input) {
       details: { taskId: after.id, status: after.status, claimedBy: after.claimedBy ?? null },
     });
   }
-  return new DomainError("CLAIM_LOST", {
+  return new DomainError(ERROR_CODE.CLAIM_LOST, {
     message: `${after.identifier ?? after.id}: the claim was taken concurrently`,
     details: { taskId: after.id, status: after.status },
   });

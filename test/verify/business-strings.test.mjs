@@ -35,6 +35,7 @@ import {
   analyze,
   candidateValues,
   literalsIn,
+  scan,
   scriptText,
 } from "../../scripts/verify/business-strings.mjs";
 
@@ -105,6 +106,35 @@ describe("business-strings — the candidate values are derived", () => {
   it("names only files that exist", () => {
     for (const [, owners] of candidateValues()) {
       for (const owner of owners) assert.ok(existsSync(join(ROOT, owner)), `${owner} must exist`);
+    }
+  });
+
+  it("also owns a value in the foundation module the orchestrator imports", () => {
+    // `src/orchestrator/**` may import only `src/foundation/**`, so a shared wire value's
+    // literal home is a foundation vocabulary and the core enumeration derives from it.
+    // Both modules are legitimate owners: the enumeration is the definition, foundation the
+    // one place the literal is written.
+    const values = candidateValues();
+    const ownedBy = (value, file) => values.get(value)?.has(file) ?? false;
+    for (const value of ["task", "review", "change", "note", "external", "resource", "off", "pending"]) {
+      assert.ok(ownedBy(value, "src/foundation/board-vocabulary.mjs"), `${value} from board-vocabulary.mjs`);
+    }
+    for (const value of ["task_created", "task_moved", "import_completed", "report_waived"]) {
+      assert.ok(ownedBy(value, "src/foundation/board-vocabulary.mjs"), `${value} from the activity vocabulary`);
+    }
+    for (const value of ["external", "running", "partial", "pending", "failed", "question"]) {
+      assert.ok(ownedBy(value, "src/foundation/loop-state.mjs"), `${value} from loop-state.mjs`);
+    }
+    assert.ok(ownedBy("unknown", "src/foundation/constants.mjs"), "the display fallback's own source");
+  });
+
+  it("does not make a foundation-only word a candidate", () => {
+    // The candidate set is the domain's declared values, not "every word a vocabulary
+    // happens to spell". Extending the source model must not turn queue/ledger internals
+    // (`processing`, `spawned`, `handoff`, …) into a fresh sweep the gate now polices.
+    const values = candidateValues();
+    for (const value of ["processing", "spawned", "completed", "handoff", "internal", "absent", "configured-idle"]) {
+      assert.equal(values.has(value), false, `${value} is not a domain-declared business value`);
     }
   });
 });
@@ -317,5 +347,44 @@ describe("business-strings — the real tree", () => {
     const ok = run([]);
     assert.equal(ok.status, 0, ok.stderr);
     assert.match(ok.stdout, /^blocked\t\d+$/m, "the success output carries the per-value totals");
+  });
+});
+
+describe("business-strings — TP-0513's swept orchestrator pairs stay swept", () => {
+  // The shebang-lexer fix (TP-0511) exposed these 25 non-card-status pairs. Each now names a
+  // foundation constant; a regression re-spelling the literal in the same file brings the pair
+  // back and fails here, not only in the ceiling check.
+  const swept = [
+    ["src/orchestrator/board.mjs", "off"],
+    ["src/orchestrator/board.mjs", "pending"],
+    ["src/orchestrator/board.mjs", "review"],
+    ["src/orchestrator/board.mjs", "task"],
+    ["src/orchestrator/doctor.mjs", "failed"],
+    ["src/orchestrator/passes.mjs", "change"],
+    ["src/orchestrator/passes.mjs", "external"],
+    ["src/orchestrator/passes.mjs", "note"],
+    ["src/orchestrator/passes.mjs", "pending"],
+    ["src/orchestrator/passes.mjs", "question"],
+    ["src/orchestrator/passes.mjs", "resource"],
+    ["src/orchestrator/passes.mjs", "unknown"],
+    ["src/orchestrator/status.mjs", "external"],
+    ["src/orchestrator/status.mjs", "partial"],
+    ["src/orchestrator/status.mjs", "running"],
+    ["src/orchestrator/subscribe.mjs", "import_completed"],
+    ["src/orchestrator/subscribe.mjs", "relation_added"],
+    ["src/orchestrator/subscribe.mjs", "relation_removed"],
+    ["src/orchestrator/subscribe.mjs", "report_waived"],
+    ["src/orchestrator/subscribe.mjs", "report_written"],
+    ["src/orchestrator/subscribe.mjs", "task_created"],
+    ["src/orchestrator/subscribe.mjs", "task_delivered"],
+    ["src/orchestrator/subscribe.mjs", "task_moved"],
+    ["src/orchestrator/subscribe.mjs", "task_reopened"],
+    ["src/orchestrator/subscribe.mjs", "task_resumed"],
+  ];
+
+  it("reports no row for any of the 25 pairs", () => {
+    const { rows } = scan(ROOT);
+    const found = swept.filter(([file, value]) => rows.has(`${value}\0${file}`));
+    assert.deepEqual(found, [], "a swept pair was re-spelled");
   });
 });

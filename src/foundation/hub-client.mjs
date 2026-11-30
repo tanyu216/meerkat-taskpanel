@@ -31,7 +31,7 @@ import {
   releaseLock,
   removeFile,
 } from "./daemon-state.mjs";
-import { DomainError } from "./errors.mjs";
+import { DomainError, ERROR_CODE } from "./errors.mjs";
 
 /**
  * The socket protocol generation. A client with another number is refused.
@@ -122,7 +122,7 @@ export function hubPaths(url, token, env = process.env) {
 export function hubError(data) {
   const payload = data !== null && typeof data === "object" ? data : {};
   return new DomainError(
-    typeof payload.code === "string" && payload.code !== "" ? payload.code : "CLI_IO",
+    typeof payload.code === "string" && payload.code !== "" ? payload.code : ERROR_CODE.CLI_IO,
     {
       message: typeof payload.message === "string" && payload.message !== ""
         ? payload.message
@@ -151,7 +151,7 @@ export function hubError(data) {
 export async function* hubRecords(pointer, request, options = {}) {
   const { idleMs = 0, signal = null } = options;
   if (typeof pointer?.port !== "number" || typeof pointer?.token !== "string") {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: "events hub: the hub pointer is not usable",
       details: { pointer: pointer ?? null },
     });
@@ -160,7 +160,7 @@ export async function* hubRecords(pointer, request, options = {}) {
   const abortError = () =>
     signal?.reason instanceof Error
       ? signal.reason
-      : new DomainError("CLI_IO", {
+      : new DomainError(ERROR_CODE.CLI_IO, {
           message: "events hub: the stream was aborted",
           details: { reason: "aborted" },
         });
@@ -178,7 +178,7 @@ export async function* hubRecords(pointer, request, options = {}) {
     idleTimer = null;
     if (!Number.isInteger(idleMs) || idleMs <= 0) return;
     idleTimer = setTimeout(() => {
-      socket.destroy(new DomainError("CLI_IO", {
+      socket.destroy(new DomainError(ERROR_CODE.CLI_IO, {
         message: `the local hub was silent for ${idleMs}ms`,
         details: { reason: "idle", idle_ms: idleMs },
       }));
@@ -211,13 +211,13 @@ export async function* hubRecords(pointer, request, options = {}) {
         try {
           record = JSON.parse(line);
         } catch {
-          throw new DomainError("CLI_IO", {
+          throw new DomainError(ERROR_CODE.CLI_IO, {
             message: "events hub: the local hub wrote a malformed line",
           });
         }
         if (!authed) {
           if (record?.op !== "hello" || record.ok !== true) {
-            throw new DomainError("CLI_IO", {
+            throw new DomainError(ERROR_CODE.CLI_IO, {
               message: "events hub: the local hub refused this client",
               details: { reason: record?.error ?? null },
             });
@@ -234,7 +234,7 @@ export async function* hubRecords(pointer, request, options = {}) {
     }
   } catch (err) {
     if (err instanceof DomainError) throw err;
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `events hub: lost the local hub connection: ${err?.message ?? err}`,
       details: { port: pointer.port },
     });
@@ -262,7 +262,7 @@ export async function hubAnswer(pointer, request, isAnswer) {
     if (record?.op === "error" && record.ok === false) throw hubError(record.error);
     if (isAnswer(record)) return record;
   }
-  throw new DomainError("CLI_IO", {
+  throw new DomainError(ERROR_CODE.CLI_IO, {
     message: "events hub: the local hub closed before answering",
     details: { port: pointer.port },
   });
@@ -287,7 +287,7 @@ export function hubCall(pointer, token, payload, options = {}) {
     let sent = false;
     const socket = connect(Number(pointer.port), "127.0.0.1");
     const timer = setTimeout(() => {
-      finish(new DomainError("CLI_IO", {
+      finish(new DomainError(ERROR_CODE.CLI_IO, {
         message: "events hub: the local hub did not answer in time",
         details: { port: pointer.port, timeout_ms: timeoutMs },
       }));
@@ -304,7 +304,7 @@ export function hubCall(pointer, token, payload, options = {}) {
     };
 
     socket.setEncoding("utf8");
-    socket.on("error", (err) => finish(new DomainError("CLI_IO", {
+    socket.on("error", (err) => finish(new DomainError(ERROR_CODE.CLI_IO, {
       message: `events hub: cannot reach the local hub: ${err.message}`,
       details: { port: pointer.port },
     })));
@@ -322,11 +322,11 @@ export function hubCall(pointer, token, payload, options = {}) {
         try {
           record = JSON.parse(line);
         } catch {
-          finish(new DomainError("CLI_IO", { message: "events hub: the local hub wrote a malformed line" }));
+          finish(new DomainError(ERROR_CODE.CLI_IO, { message: "events hub: the local hub wrote a malformed line" }));
           return;
         }
         if (record?.op === "hello" && record.ok !== true) {
-          finish(new DomainError("CLI_IO", {
+          finish(new DomainError(ERROR_CODE.CLI_IO, {
             message: "events hub: the local hub refused this client",
             details: { reason: record.error ?? null },
           }));
@@ -343,7 +343,7 @@ export function hubCall(pointer, token, payload, options = {}) {
       }
     });
     socket.on("close", () => {
-      finish(new DomainError("CLI_IO", {
+      finish(new DomainError(ERROR_CODE.CLI_IO, {
         message: "events hub: the local hub closed the connection before answering",
         details: { port: pointer.port },
       }));
@@ -455,7 +455,7 @@ export async function stopHub(pointer, paths, options = {}) {
       return true;
     } catch (err) {
       if (err?.code === "ESRCH") return false;
-      throw new DomainError("CLI_IO", {
+      throw new DomainError(ERROR_CODE.CLI_IO, {
         message: `events hub: cannot stop the hub (pid ${pid}): ${err?.message ?? err}`,
         details: { pid, signal: name, owner: paths.owner },
         hint: { fix: "stop it as the user that started the hub, or fix the owner-only file it holds" },
@@ -482,7 +482,7 @@ export async function stopHub(pointer, paths, options = {}) {
       return { stopped: true, pid, reason: "stopped", signal: "SIGKILL" };
     }
   }
-  throw new DomainError("CLI_IO", {
+  throw new DomainError(ERROR_CODE.CLI_IO, {
     message: `events hub: the hub (pid ${pid}) did not stop`,
     details: {
       pid,
@@ -544,7 +544,7 @@ export async function ensureHub(input) {
   } = input;
 
   if (typeof url !== "string" || url === "") {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: "events hub: the board URL is not resolved",
       hint: { fix: "run the command with --url, or make sure taskd is reachable" },
     });
@@ -576,7 +576,7 @@ export async function ensureHub(input) {
         }
         await sleep(100);
       }
-      throw new DomainError("CLI_IO", {
+      throw new DomainError(ERROR_CODE.CLI_IO, {
         message: "events hub: another client is starting a hub but it did not come up",
         details: { lock: paths.lock },
         hint: { fix: `inspect ${paths.log}, then remove ${paths.lock} if no hub process exists` },
@@ -606,7 +606,7 @@ export async function ensureHub(input) {
       // Another live process holds the owner lock. Do not signal either pid;
       // spawning would only be refused by the same lock.
       releaseLock(paths.lock);
-      throw new DomainError("CLI_IO", {
+      throw new DomainError(ERROR_CODE.CLI_IO, {
         message: "events hub: a hub from an incompatible protocol generation owns this board and could not be stopped",
         details: {
           pid: current.pid,
@@ -652,7 +652,7 @@ export async function ensureHub(input) {
     child.unref();
   } catch (err) {
     releaseLock(paths.lock);
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `events hub: could not start the local hub: ${err.message}`,
       details: { entry, log: paths.log },
     });
@@ -671,13 +671,13 @@ export async function ensureHub(input) {
       }
       await sleep(100);
     }
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: "events hub: the local hub did not publish a usable pointer",
       details: { pointer: paths.pointer, log: paths.log },
       hint: { fix: `inspect ${paths.log}; retry with --standalone when the hub cannot run here` },
     });
   } catch (err) {
-    if (err instanceof DomainError && err.code === "CLI_IO") {
+    if (err instanceof DomainError && err.code === ERROR_CODE.CLI_IO) {
       err.details = { ...(err.details ?? {}), log_tail: logTail(paths.log) };
     }
     throw err;

@@ -57,7 +57,7 @@ import { join } from "node:path";
 
 import { attachmentTooLargeError, downloadContentType, normalizeAttachmentContentType } from "../../foundation/attachments.mjs";
 import { ATTACHMENTS_DIRNAME, ATTACHMENT_MAX_BYTES } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { attachmentToWire } from "../../foundation/wire.mjs";
 import { int, shape, str } from "../requests.mjs";
 import { errorResponse, readRawBody, sendJson } from "../router.mjs";
@@ -121,11 +121,11 @@ export function registerAttachmentRoutes(router, surface) {
     const id = params.id;
     const attachment = repos.attachments.get(id);
     if (attachment === null) {
-      throw new DomainError("NOT_FOUND", { message: `no attachment ${id}`, details: { attachmentId: id } });
+      throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no attachment ${id}`, details: { attachmentId: id } });
     }
     const path = attachmentContentPath(board.dataDir, id);
     if (path === null) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `attachment id ${JSON.stringify(id)} is not a safe file name`,
         details: { attachmentId: id },
       });
@@ -154,7 +154,7 @@ export async function handleAttachmentContent(req, res, board, id, actor) {
   try {
     const attachment = board.repos.attachments.get(id);
     if (attachment === null) {
-      throw new DomainError("NOT_FOUND", {
+      throw new DomainError(ERROR_CODE.NOT_FOUND, {
         message: `no attachment ${id}`,
         details: { attachmentId: id },
       });
@@ -163,7 +163,7 @@ export async function handleAttachmentContent(req, res, board, id, actor) {
     if (path === null) {
       // Unreachable for a row that came out of the database (ids are UUIDs), but
       // a security control that assumes its input is a belt to keep fastened.
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `attachment id ${JSON.stringify(id)} is not a safe file name`,
         details: { attachmentId: id },
       });
@@ -188,7 +188,7 @@ export async function handleAttachmentContent(req, res, board, id, actor) {
 
     const info = await stat(path).catch(() => null);
     if (info === null || !info.isFile()) {
-      throw new DomainError("NOT_FOUND", {
+      throw new DomainError(ERROR_CODE.NOT_FOUND, {
         message: `attachment ${id} has no stored content`,
         details: { attachmentId: id },
         hint: { fix: `PUT the bytes to /api/v1/attachments/${id}/content first` },

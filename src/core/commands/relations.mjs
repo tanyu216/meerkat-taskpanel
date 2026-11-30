@@ -6,7 +6,7 @@
  * database is what actually guarantees them.
  */
 
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { RELATION_TYPE } from "../domain/enums.mjs";
 import {
   assertBlockEdgeAllowed,
@@ -122,14 +122,14 @@ export function removeRelation(ctx, input) {
     () => {
       const relation = ctx.repos.relations.get(input.relationId);
       if (relation === null) {
-        throw new DomainError("NOT_FOUND", {
+        throw new DomainError(ERROR_CODE.NOT_FOUND, {
           message: `no relation ${input.relationId}`,
           details: { relationId: input.relationId },
         });
       }
       const removed = ctx.repos.relations.remove(input.relationId);
       if (!removed) {
-        throw new DomainError("NOT_FOUND", {
+        throw new DomainError(ERROR_CODE.NOT_FOUND, {
           message: `relation ${input.relationId} disappeared`,
           details: { relationId: input.relationId },
         });

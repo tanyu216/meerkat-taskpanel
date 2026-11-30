@@ -25,7 +25,7 @@
 import { spawnSync } from "node:child_process";
 
 import { ROLLUP_NO_EVIDENCE_NOTE } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { TODO_PLACEHOLDER } from "../../foundation/report-warning.mjs";
 import { rollupEvidenceOf } from "../../core/domain/acceptance.mjs";
 import { representativeAnchor } from "../../core/domain/report.mjs";
@@ -37,13 +37,13 @@ export function parseReport(raw) {
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    throw new DomainError("CLI_IO", {
+    throw new DomainError(ERROR_CODE.CLI_IO, {
       message: `the report is not valid JSON: ${err.message}`,
       hint: { fix: "`taskctl report template <id>` prints a report that is known to be valid" },
     });
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new DomainError("CLI_IO", { message: "the report must be a JSON object" });
+    throw new DomainError(ERROR_CODE.CLI_IO, { message: "the report must be a JSON object" });
   }
   return parsed;
 }

@@ -22,14 +22,14 @@
  */
 
 import { INTAKE_TEXT_MAX } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { normalizeIdem } from "../domain/idem.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
 import { actorOf } from "./context.mjs";
 
 /** The refusal shape a `project_id` that names no project gets. */
 function projectRefusal(projectId) {
-  return new DomainError("VALIDATION_FAILED", {
+  return new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message: `project ${JSON.stringify(projectId)} does not exist`,
     details: { field: "project_id", projectId },
   });
@@ -38,20 +38,20 @@ function projectRefusal(projectId) {
 /** The description as it will be stored, or a refusal. */
 function intakeText(value) {
   if (typeof value !== "string") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "intake text is required",
       details: { field: "text" },
     });
   }
   const text = value.trim();
   if (text === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "intake text is required",
       details: { field: "text" },
     });
   }
   if (text.length > INTAKE_TEXT_MAX) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `intake text is longer than ${INTAKE_TEXT_MAX} characters`,
       details: { field: "text", max: INTAKE_TEXT_MAX, length: text.length },
     });
@@ -62,7 +62,7 @@ function intakeText(value) {
 /** The created refs, trimmed and de-duplicated in first-seen order. */
 function createdRefs(value) {
   if (!Array.isArray(value)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "created must be an array of card identifiers",
       details: { field: "created" },
     });
@@ -76,7 +76,7 @@ function createdRefs(value) {
     refs.push(ref);
   }
   if (refs.length === 0) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "a consumed intake request must name at least one created card",
       details: { field: "created" },
     });
@@ -88,7 +88,7 @@ function createdRefs(value) {
 function failureReason(value) {
   const reason = typeof value === "string" ? value.trim() : "";
   if (reason === "") {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "a failure reason is required",
       details: { field: "reason" },
     });
@@ -140,7 +140,7 @@ export function createIntake(ctx, input) {
   } catch (err) {
     // The unique index resolves a race between two submits of the same key:
     // the loser reads the winner's row, exactly like the pre-read above.
-    if (err?.code === "IDEM_EXISTS" && idem !== null) {
+    if (err?.code === ERROR_CODE.IDEM_EXISTS && idem !== null) {
       const existing = ctx.repos.intake.findByProjectIdem(project.id, idem);
       if (existing !== null) return existing;
     }
@@ -157,7 +157,7 @@ export function createIntake(ctx, input) {
 export function getIntake(ctx, input) {
   const request = ctx.repos.intake.get(input.id);
   if (request === null) {
-    throw new DomainError("INTAKE_NOT_FOUND", {
+    throw new DomainError(ERROR_CODE.INTAKE_NOT_FOUND, {
       message: `no intake request ${JSON.stringify(input.id)}`,
       details: { intakeId: input.id },
     });
@@ -204,14 +204,14 @@ export function completeIntake(ctx, input) {
         now,
       });
       if (row === null) {
-        throw new DomainError("INTAKE_NOT_FOUND", {
+        throw new DomainError(ERROR_CODE.INTAKE_NOT_FOUND, {
           message: `no intake request ${JSON.stringify(input.id)}`,
           details: { intakeId: input.id },
         });
       }
       if (!changed) {
         if (row.status === "consumed") return row;
-        throw new DomainError("INVALID_TRANSITION", {
+        throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
           message: `intake request ${row.id} is ${row.status}; it cannot be consumed`,
           details: { intakeId: row.id, from: row.status, to: "consumed" },
         });
@@ -251,14 +251,14 @@ export function failIntake(ctx, input) {
         now,
       });
       if (row === null) {
-        throw new DomainError("INTAKE_NOT_FOUND", {
+        throw new DomainError(ERROR_CODE.INTAKE_NOT_FOUND, {
           message: `no intake request ${JSON.stringify(input.id)}`,
           details: { intakeId: input.id },
         });
       }
       if (!changed) {
         if (row.status === "failed") return row;
-        throw new DomainError("INVALID_TRANSITION", {
+        throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
           message: `intake request ${row.id} is ${row.status}; it cannot be failed`,
           details: { intakeId: row.id, from: row.status, to: "failed" },
         });

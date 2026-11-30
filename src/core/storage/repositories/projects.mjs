@@ -12,7 +12,7 @@
  */
 
 import { PROJECT_ACTIVITY_WINDOW_DAYS, SSE_NOISE_EVENTS } from "../../../foundation/constants.mjs";
-import { DomainError } from "../../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { newId, projectPrefix } from "../../../foundation/ids.mjs";
 import { identifierForPrefix, assertIsoMillis } from "../../domain/task.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
@@ -62,7 +62,7 @@ export function createProjectsRepository(db) {
       assertIsoMillis(now, "now");
       const id = input.id ?? newId();
       if (typeof input.name !== "string" || input.name.trim() === "") {
-        throw new DomainError("VALIDATION_FAILED", { message: "project name is required", details: { field: "name" } });
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, { message: "project name is required", details: { field: "name" } });
       }
       try {
         db.prepare(
@@ -121,14 +121,14 @@ export function createProjectsRepository(db) {
         values.push(patch.readme);
       }
       if (sets.length === 0) {
-        throw new DomainError("VALIDATION_FAILED", { message: "project patch is empty" });
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, { message: "project patch is empty" });
       }
       sets.push("updated_at = ?");
       values.push(patch.now, id);
       try {
         const info = db.prepare(`UPDATE projects SET ${sets.join(", ")} WHERE id = ?`).run(...values);
         if (Number(info.changes) === 0) {
-          throw new DomainError("NOT_FOUND", { message: `no project ${id}`, details: { projectId: id } });
+          throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no project ${id}`, details: { projectId: id } });
         }
       } catch (err) {
         throw mapSqliteError(err, { op: "projects.update", table: "projects" });
@@ -157,7 +157,7 @@ export function createProjectsRepository(db) {
         () => {
           const row = db.prepare("SELECT next_task_number, id, meta_json FROM projects WHERE id = ?").get(projectId);
           if (row === undefined) {
-            throw new DomainError("NOT_FOUND", { message: `no project ${projectId}`, details: { projectId } });
+            throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no project ${projectId}`, details: { projectId } });
           }
           const serial = Number(row.next_task_number);
           const prefix = projectPrefix({ id: row.id, meta: decodeJson(row.meta_json, {}) });

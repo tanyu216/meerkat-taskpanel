@@ -185,14 +185,92 @@ export const POOL_KILL_GRACE_MS = 60_000;
  */
 export const STOP_DRAIN_MS = 10_000;
 
-/** The five states, in one closed list. */
-export const POOL_VERDICTS = Object.freeze([
-  "running",
-  "starting",
-  "unresponsive",
-  "wedged",
-  "gone",
-]);
+// ---------------------------------------------------------------------------
+// The loop's queue / ledger / verdict vocabulary (one literal per meaning)
+// ---------------------------------------------------------------------------
+//
+// The orchestrator may import only `src/foundation/**`, so the words its state files carry
+// are declared here once. Two vocabularies may share a spelling without sharing a meaning:
+// `QUEUE_STATUS.FAILED` (a queue row) is not `LEDGER_STATUS.FAILED` (a subagent row), and
+// neither is the card status `failed`. Do not alias one to the other.
+
+/** What kind of work a queue row hands off (`row.queue_kind`). */
+export const QUEUE_KIND = Object.freeze({
+  HANDOFF: "handoff",
+  QUESTION: "question",
+});
+
+export const QUEUE_KINDS = Object.freeze(Object.values(QUEUE_KIND));
+
+/**
+ * The `role` field of a question-lane row. **Not** `QUEUE_KIND.QUESTION`: the row type and
+ * the lane that handles it are two fields, and only the queue kind drives dedupe/dispatch.
+ */
+export const QUESTION_LANE_ROLE = "question";
+
+/** A queue row's lifecycle (`cards.queue.json`). `interrupted` is terminal, on purpose. */
+export const QUEUE_STATUS = Object.freeze({
+  PENDING: "pending",
+  PROCESSING: "processing",
+  DISPATCHED: "dispatched",
+  DONE: "done",
+  FAILED: "failed",
+  INTERRUPTED: "interrupted",
+});
+
+export const QUEUE_STATUSES = Object.freeze(Object.values(QUEUE_STATUS));
+
+/** A subagent ledger row's lifecycle (`subagents.state.json`). */
+export const LEDGER_STATUS = Object.freeze({
+  SPAWNED: "spawned",
+  RUNNING: "running",
+  COMPLETED: "completed",
+  FAILED: "failed",
+  INTERRUPTED: "interrupted",
+  STALE: "stale",
+});
+
+export const LEDGER_STATUSES = Object.freeze(Object.values(LEDGER_STATUS));
+
+/**
+ * Who started the resident pool, as `sessions.state.json` records it — an observational
+ * marker only. Not the `blocked_reason` `external`.
+ */
+export const CONTROL_MODE = Object.freeze({
+  INTERNAL: "internal",
+  EXTERNAL: "external",
+});
+
+export const CONTROL_MODES = Object.freeze(Object.values(CONTROL_MODE));
+
+/** The five pool-liveness states, in one closed list. */
+export const POOL_VERDICT = Object.freeze({
+  RUNNING: "running",
+  STARTING: "starting",
+  UNRESPONSIVE: "unresponsive",
+  WEDGED: "wedged",
+  GONE: "gone",
+});
+
+export const POOL_VERDICTS = Object.freeze(Object.values(POOL_VERDICT));
+
+/**
+ * The supervisor's reported verdict (`--supervisor=status`). It overlays the pool's own
+ * verdict with the continue lock and the other units; `partial` means only the event
+ * subscriber is live. Not the acceptance status `partial`.
+ */
+export const SUPERVISOR_VERDICT = Object.freeze({
+  RUNNING: "running",
+  BUSY: "busy",
+  STARTING: "starting",
+  UNRESPONSIVE: "unresponsive",
+  WEDGED: "wedged",
+  CONFIGURED_IDLE: "configured-idle",
+  PARTIAL: "partial",
+  ABSENT: "absent",
+});
+
+export const SUPERVISOR_VERDICTS = Object.freeze(Object.values(SUPERVISOR_VERDICT));
 
 /**
  * When the outside authority may act on a pool stuck in the starting phase —

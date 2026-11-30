@@ -15,7 +15,7 @@
  */
 
 import { CLI_EXIT } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { norm } from "../../foundation/norm.mjs";
 import { catalogAgentNames, catalogRoleNamed } from "../../foundation/role-catalog.mjs";
 import {
@@ -88,19 +88,19 @@ function assertAssigneeInCatalog(ctx, { assignee, assigneeId, assigneeKind, forc
 
   if (review) {
     if (assigneeKind === "human") {
-      throw new DomainError("ASSIGNEE_NOT_REVIEWER", {
+      throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
         message: "a review card must be assigned to an agent role in the reviewer lane",
         details: { field: "assignee", assignee_kind: "human" },
       });
     }
     if (typeof assigneeId === "string" && assigneeId.trim() !== "") {
-      throw new DomainError("ASSIGNEE_NOT_REVIEWER", {
+      throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
         message: "a review card cannot be assigned by --assignee-id; name a reviewer-lane role",
         details: { field: "assignee_id" },
       });
     }
     if (forceCreate === true) {
-      throw new DomainError("ASSIGNEE_NOT_REVIEWER", {
+      throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
         message: "--force-create cannot bypass the reviewer-lane rule on a review card",
         details: { field: "force_create" },
       });
@@ -114,14 +114,14 @@ function assertAssigneeInCatalog(ctx, { assignee, assigneeId, assigneeKind, forc
       const role = catalogRoleNamed(catalog, effective);
       reviewerRole = role;
       if (role === null) {
-        throw new DomainError("ASSIGNEE_NOT_IN_CATALOG", {
+        throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_IN_CATALOG, {
           message: `assignee ${JSON.stringify(effective)} is not a role in the local role catalog`,
           details: { field: "assignee", assignee: effective, roles: catalogAgentNames(catalog) },
           hint: { fix: "use a discovered role name from `taskctl role list`" },
         });
       }
       if (!Array.isArray(role.lanes) || !role.lanes.includes("reviewer")) {
-        throw new DomainError("ASSIGNEE_NOT_REVIEWER", {
+        throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
           message: `assignee ${JSON.stringify(effective)} is not a reviewer-lane role`,
           details: {
             field: "assignee",
@@ -146,7 +146,7 @@ function assertAssigneeInCatalog(ctx, { assignee, assigneeId, assigneeKind, forc
   const role = catalogRoleNamed(catalog, assignee);
   if (role !== null) return { assignee, role };
 
-  throw new DomainError("ASSIGNEE_NOT_IN_CATALOG", {
+  throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_IN_CATALOG, {
     message: `assignee ${JSON.stringify(assignee)} is not a role in the local role catalog`,
     details: {
       field: "assignee",
@@ -874,7 +874,7 @@ export const COMMANDS = [
           comments = await waitAnswerTrail(ctx.client, ref, question);
           failures = 0;
         } catch (err) {
-          if (err?.code === "CLI_USAGE") throw err;
+          if (err?.code === ERROR_CODE.CLI_USAGE) throw err;
 
           failures += 1;
           if (failures >= WAIT_MAX_READ_FAILURES) {

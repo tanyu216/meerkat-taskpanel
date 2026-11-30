@@ -11,7 +11,7 @@
  * is the same whether the refusal comes from here or from the trigger.
  */
 
-import { DomainError, isDomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE, isDomainError } from "../../foundation/errors.mjs";
 import {
   ACCEPTANCE_AUTHOR_MAX_ITEMS,
   ACCEPTANCE_MAX_ITEMS,
@@ -118,7 +118,7 @@ function assertHumanEvolutionDecision(actor, input, { intakeDraft = false } = {}
   // safety cap or a command: those are not words a draft can quote, and a
   // command is frozen by a person or not at all.
   if (intakeDraft && !given.includes("maxRounds") && !given.includes("criterionCommands")) return;
-  throw new DomainError("VALIDATION_FAILED", {
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message: "an evolution's goal, criteria, evaluation commands and safety cap are a human decision",
     details: { field: given[0], actorKind: actor.kind, actorId: actor.id },
     hint: {
@@ -155,7 +155,7 @@ function freezeStampFor(ctx, task, actor, now) {
           .slice(requestAt + 1)
           .findLast((comment) => comment.kind === "confirm" && comment.authorKind === HUMAN_KIND);
   if (confirm === undefined) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `${task.identifier}: an evolution draft is frozen only after a person confirms it`,
       details: {
         taskId: task.id,
@@ -178,7 +178,7 @@ function freezeStampFor(ctx, task, actor, now) {
 function assertNoEvolutionFields(input) {
   const given = EVOLUTION_CREATE_FIELDS.filter((key) => input[key] !== undefined);
   if (given.length === 0) return;
-  throw new DomainError("VALIDATION_FAILED", {
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
     message: "goal, criterion, criterion-command and max-rounds belong to an evolution card",
     details: { field: given[0], kind: input.kind ?? TASK_KIND.TASK },
     hint: { fix: "create the card with --kind evolution" },
@@ -198,7 +198,7 @@ export function createTask(ctx, input) {
     () => {
       const project = ctx.repos.projects.get(input.projectId);
       if (project === null) {
-        throw new DomainError("NOT_FOUND", {
+        throw new DomainError(ERROR_CODE.NOT_FOUND, {
           message: `no project ${input.projectId}`,
           details: { field: "projectId", received: input.projectId },
         });
@@ -379,7 +379,7 @@ export function createTask(ctx, input) {
         const intakeDraft = draft && intakeRequest !== "";
         assertHumanEvolutionDecision(actor, input, { intakeDraft });
         if (actor.kind !== HUMAN_KIND && !intakeDraft) {
-          throw new DomainError("VALIDATION_FAILED", {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
             message:
               "an agent may only file an unfrozen backlog evolution draft from an intake request",
             details: {
@@ -423,7 +423,7 @@ export function createTask(ctx, input) {
         // arbiter, so converge onto whatever it protected — but only for that
         // one code. Anything else (and an `IDEM_EXISTS` with no row to show)
         // is re-thrown untouched so a real failure is never swallowed.
-        if (key !== null && input.allowDup !== true && isDomainError(err) && err.code === "IDEM_EXISTS") {
+        if (key !== null && input.allowDup !== true && isDomainError(err) && err.code === ERROR_CODE.IDEM_EXISTS) {
           const existing = ctx.repos.tasks.findByIdemActive(key);
           if (existing !== null) return existing;
         }
@@ -493,7 +493,7 @@ function resolveReviewMarker(ctx, projectId, input, kind = TASK_KIND.TASK) {
 
   if (ref === "") {
     if (roundText !== "") {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: "review_round requires review_of — a round without a reviewed card describes nothing",
         details: { field: "review_round", received: rawRound },
         hint: { fix: "pass review_of together with review_round, or drop the round" },
@@ -502,7 +502,7 @@ function resolveReviewMarker(ctx, projectId, input, kind = TASK_KIND.TASK) {
     // ADR 0014 — the review kind is not creatable on its own. A review is a
     // card *about* another card, so the marker is what makes it one.
     if (kind === TASK_KIND.REVIEW) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: "kind=review requires review_of — a review exists only relative to the card it audits",
         details: { field: "kind", received: kind, allowed: [...CREATABLE_KINDS] },
         hint: { fix: "pass --review-of <identifier> (and optionally --review-round), or create a task" },
@@ -516,7 +516,7 @@ function resolveReviewMarker(ctx, projectId, input, kind = TASK_KIND.TASK) {
   // and the explicit `review` kind both land on the marker; everything else is
   // refused.
   if (kind !== TASK_KIND.TASK && kind !== TASK_KIND.REVIEW) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `a review card must be kind=task or kind=review (got ${JSON.stringify(kind)})`,
       details: { field: "kind", received: kind, allowed: [TASK_KIND.TASK, TASK_KIND.REVIEW] },
       hint: { fix: "create the review card as a task or a review; an epic cannot be claimed or reviewed" },
@@ -525,14 +525,14 @@ function resolveReviewMarker(ctx, projectId, input, kind = TASK_KIND.TASK) {
 
   const original = ctx.repos.tasks.resolve(projectId, ref);
   if (original === null) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `review_of ${JSON.stringify(ref)} does not name a card in this project`,
       details: { field: "review_of", received: rawRef, projectId },
       hint: { fix: "pass the reviewed card's identifier (e.g. PROJ-0007) or its id" },
     });
   }
   if (original.projectId !== projectId) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `review_of ${JSON.stringify(ref)} names a card in another project`,
       details: { field: "review_of", received: rawRef, projectId, originalProjectId: original.projectId },
     });
@@ -542,7 +542,7 @@ function resolveReviewMarker(ctx, projectId, input, kind = TASK_KIND.TASK) {
   // column-only row (the structural shape) and a legacy meta-only row agree.
   const originalIsReview = reviewIdentityOf(original).isReview;
   if (originalIsReview) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `review_of ${JSON.stringify(ref)} names a review card; a review cannot itself be reviewed`,
       details: { field: "review_of", received: rawRef, projectId, reviewed: original.identifier },
       hint: { fix: "reopen or re-deliver the original card; the loop will issue a new review for the new round" },
@@ -555,7 +555,7 @@ function resolveReviewMarker(ctx, projectId, input, kind = TASK_KIND.TASK) {
   // happened. The loop only dispatches for `in_review` originals; this closes
   // the race between its snapshot and the create.
   if (original.status !== STATUS.IN_REVIEW) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message:
         `review_of ${JSON.stringify(ref)} names ${original.identifier}, which is ${original.status}; ` +
         "a review requires the original in in_review",
@@ -576,7 +576,7 @@ function resolveReviewMarker(ctx, projectId, input, kind = TASK_KIND.TASK) {
   if (roundText !== "") {
     round = Number(roundText);
     if (!Number.isInteger(round) || round <= 0) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `review_round must be a positive integer (got ${JSON.stringify(rawRound)})`,
         details: { field: "review_round", received: rawRound },
       });
@@ -585,7 +585,7 @@ function resolveReviewMarker(ctx, projectId, input, kind = TASK_KIND.TASK) {
     // round can never produce a satisfying outcome; catch it at creation
     // instead of later as `round_mismatch` / `review_stale_round`.
     if (round !== original.deliveryRound) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message:
           `review_round ${round} does not match ${original.identifier}'s current delivery round ` +
           `${original.deliveryRound}`,
@@ -670,7 +670,7 @@ function canonicalReviewMeta(repos, current, meta) {
 function assertReviewOverrideReason(reason) {
   const text = typeof reason === "string" ? reason.trim() : "";
   if (text.length < WAIVER_MIN_REASON_CHARS) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `waiving a required review needs --reason with at least ${WAIVER_MIN_REASON_CHARS} characters`,
       details: {
         field: "reason",
@@ -705,13 +705,13 @@ function assertReviewOverrideReason(reason) {
 function applyAcceptanceOverride(ctx, input) {
   const { task, value, reason, actor, now, ifVersion } = input;
   if (task.reviewOfId !== null && task.reviewOfId !== undefined) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "a review card's acceptance mode cannot be changed",
       details: { field: "acceptance_mode", taskId: task.id, reviewOfId: task.reviewOfId },
     });
   }
   if (isTerminalStatus(task.status)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `cannot change acceptance mode on a ${task.status} card`,
       details: { field: "acceptance_mode", status: task.status },
     });
@@ -724,7 +724,7 @@ function applyAcceptanceOverride(ctx, input) {
   const human = String(actor.kind ?? "") === "human";
   const tightening = current === "off" && (next === "auto" || next === "human");
   if (!human && !tightening) {
-    throw new DomainError("ACCEPTANCE_FORBIDDEN", {
+    throw new DomainError(ERROR_CODE.ACCEPTANCE_FORBIDDEN, {
       message: "an agent may only tighten a card's acceptance mode (off → auto|human)",
       details: {
         field: "acceptance_mode",
@@ -742,7 +742,7 @@ function applyAcceptanceOverride(ctx, input) {
   if (leavesReview) {
     const open = currentRoundReviews(ctx, task).filter((review) => !isTerminalStatus(review.status));
     if (open.length > 0) {
-      throw new DomainError("REVIEW_PENDING", {
+      throw new DomainError(ERROR_CODE.REVIEW_PENDING, {
         message:
           `${task.identifier} still has an open review for its current delivery round; ` +
           "close or cancel it first",
@@ -820,7 +820,7 @@ export function updateTask(ctx, input) {
     () => {
       const current = ctx.repos.tasks.get(input.id);
       if (current === null) {
-        throw new DomainError("NOT_FOUND", { message: `no task ${input.id}`, details: { taskId: input.id } });
+        throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${input.id}`, details: { taskId: input.id } });
       }
 
       // The caller's CAS guards the whole update, not only the final patch: an
@@ -828,7 +828,7 @@ export function updateTask(ctx, input) {
       // at the patch would let a stale caller through. Same code and details as
       // the repository's lost-update refusal.
       if (input.ifVersion !== undefined && current.version !== input.ifVersion) {
-        throw new DomainError("VERSION_CONFLICT", {
+        throw new DomainError(ERROR_CODE.VERSION_CONFLICT, {
           message: `task ${current.identifier} is at version ${current.version}, expected ${input.ifVersion} — re-read and retry once`,
           details: {
             taskId: current.id,
@@ -894,7 +894,7 @@ export function updateTask(ctx, input) {
         for (const key of ["acceptance", "acceptance_legacy"]) {
           if (!Object.hasOwn(patch.meta, key)) continue;
           if (JSON.stringify(patch.meta[key]) === JSON.stringify(current.meta?.[key])) continue;
-          throw new DomainError("VALIDATION_FAILED", {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
             message: `${key} is frozen; use --acceptance / --drop-acceptance`,
             details: { field: `meta.${key}` },
             hint: {
@@ -914,19 +914,19 @@ export function updateTask(ctx, input) {
         input.acceptanceRevision !== undefined;
       if (wantsAcceptance) {
         if (input.acceptance !== undefined && input.acceptanceDrop !== undefined) {
-          throw new DomainError("VALIDATION_FAILED", {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
             message: "use --acceptance or --drop-acceptance, not both",
             details: { fields: ["acceptance", "acceptance_drop"] },
           });
         }
         if (input.acceptanceRevision !== undefined && input.acceptanceDrop === undefined) {
-          throw new DomainError("VALIDATION_FAILED", {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
             message: "--acceptance-revision is only used with --drop-acceptance",
             details: { field: "acceptance_revision" },
           });
         }
         if (current.status === STATUS.IN_REVIEW || isTerminalStatus(current.status)) {
-          throw new DomainError("ACCEPTANCE_LOCKED", {
+          throw new DomainError(ERROR_CODE.ACCEPTANCE_LOCKED, {
             message: `the acceptance baseline is frozen while ${current.identifier} is ${current.status}`,
             details: { taskId: current.id, status: current.status },
             hint: { fix: "rework the card first; the new delivery round re-opens the baseline" },
@@ -934,7 +934,7 @@ export function updateTask(ctx, input) {
         }
         if (input.acceptanceDrop !== undefined) {
           if (actor.kind !== "human") {
-            throw new DomainError("ACCEPTANCE_PRUNE_FORBIDDEN", {
+            throw new DomainError(ERROR_CODE.ACCEPTANCE_PRUNE_FORBIDDEN, {
               message: "only a human may remove an acceptance criterion",
               details: { actorKind: actor.kind, actorId: actor.id },
               hint: { fix: "ask a human, or append a new criterion instead" },
@@ -942,7 +942,7 @@ export function updateTask(ctx, input) {
           }
           const reason = typeof input.reason === "string" ? input.reason.trim() : "";
           if (reason.length < WAIVER_MIN_REASON_CHARS) {
-            throw new DomainError("VALIDATION_FAILED", {
+            throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
               message: `pruning the acceptance baseline needs --reason with at least ${WAIVER_MIN_REASON_CHARS} characters`,
               details: {
                 field: "reason",
@@ -953,7 +953,7 @@ export function updateTask(ctx, input) {
           }
           const expected = input.acceptanceRevision ?? current.acceptanceRevision;
           if (expected !== current.acceptanceRevision) {
-            throw new DomainError("ACCEPTANCE_STALE_REVISION", {
+            throw new DomainError(ERROR_CODE.ACCEPTANCE_STALE_REVISION, {
               message: `acceptance revision changed for ${current.identifier}; re-read the card and retry`,
               details: {
                 taskId: current.id,
@@ -1029,7 +1029,7 @@ export function updateTask(ctx, input) {
         willFreeze;
       if (wantsEvolution) {
         if (current.kind !== TASK_KIND.EVOLUTION) {
-          throw new DomainError("VALIDATION_FAILED", {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
             message:
               "--goal, --criterion, --criterion-command, --evolution-slice-rounds, " +
               "--evolution-max-rounds and --evolution-freeze belong to an evolution card",
@@ -1039,14 +1039,14 @@ export function updateTask(ctx, input) {
         }
         // The goal and the evaluation commands stay the person's alone (G1).
         if (input.goal !== undefined && actor.kind !== HUMAN_KIND) {
-          throw new DomainError("VALIDATION_FAILED", {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
             message: "an evolution's goal is a human decision",
             details: { field: "goal", actorKind: actor.kind, actorId: actor.id },
             hint: { fix: "ask a person to change the goal with --goal" },
           });
         }
         if (input.criterionCommands !== undefined && actor.kind !== HUMAN_KIND) {
-          throw new DomainError("VALIDATION_FAILED", {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
             message: "an evolution's evaluation commands are a human decision",
             details: { field: "criterion_command", actorKind: actor.kind, actorId: actor.id },
             hint: { fix: "ask a person to set a command with --criterion-command" },
@@ -1060,7 +1060,7 @@ export function updateTask(ctx, input) {
         // the person's rule. A new criterion is evaluated by the review.
         if (input.criterion !== undefined && actor.kind !== HUMAN_KIND) {
           if (actor.id !== DIRECTOR_ACTOR_ID) {
-            throw new DomainError("VALIDATION_FAILED", {
+            throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
               message: "an evolution's criteria are a human decision, or the director's append",
               details: { field: "criterion", actorKind: actor.kind, actorId: actor.id },
               hint: { fix: "ask a person to append a criterion, or let the Director lane append it" },
@@ -1068,7 +1068,7 @@ export function updateTask(ctx, input) {
           }
           const additions = normalizeEvolutionCriteria(input.criterion);
           if (additions.length > EVOLUTION_CRITERIA_APPEND_MAX) {
-            throw new DomainError("VALIDATION_FAILED", {
+            throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
               message: `the director may append at most ${EVOLUTION_CRITERIA_APPEND_MAX} criteria per update`,
               details: {
                 field: "criterion",
@@ -1084,7 +1084,7 @@ export function updateTask(ctx, input) {
         // The safety cap is the person's escalation decision (§3.4): only a
         // human raises or lowers it, and the hard bound stays 64 for everyone.
         if (input.maxRounds !== undefined && actor.kind !== HUMAN_KIND) {
-          throw new DomainError("VALIDATION_FAILED", {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
             message: "an evolution's safety cap is a human decision",
             details: { field: "max_rounds", actorKind: actor.kind, actorId: actor.id },
             hint: { fix: "ask a person to raise the cap with --evolution-max-rounds" },
@@ -1099,7 +1099,7 @@ export function updateTask(ctx, input) {
           (input.criterion !== undefined || input.criterionCommands !== undefined) &&
           (current.status === STATUS.IN_REVIEW || isTerminalStatus(current.status))
         ) {
-          throw new DomainError("ACCEPTANCE_LOCKED", {
+          throw new DomainError(ERROR_CODE.ACCEPTANCE_LOCKED, {
             message: `the acceptance baseline is frozen while ${current.identifier} is ${current.status}`,
             details: {
               taskId: current.id,
@@ -1164,7 +1164,7 @@ export function updateTask(ctx, input) {
         !acceptanceApplied &&
         !evolutionApplied
       ) {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message:
             "nothing to update: pass a patch, an assignee/reporter, --acceptance-mode, an acceptance change, or an evolution edit",
           details: {
@@ -1204,7 +1204,7 @@ export function updateTask(ctx, input) {
         // patch vocabulary already refuses `--kind evolution`; this is the
         // other direction: an evolution card may not be demoted to task/epic.
         if (current.kind === TASK_KIND.EVOLUTION) {
-          throw new DomainError("VALIDATION_FAILED", {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
             message: "an evolution card's kind cannot be changed",
             details: { field: "kind", taskId: current.id, kind: current.kind },
             hint: { fix: "an evolution starts as --kind evolution and stays one" },
@@ -1212,7 +1212,7 @@ export function updateTask(ctx, input) {
         }
         if (currentIsReview !== nextIsReview) {
           if (nextIsReview) {
-            throw new DomainError("VALIDATION_FAILED", {
+            throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
               message: "a card becomes a review only through review_of at creation",
               details: {
                 field: "kind",
@@ -1222,7 +1222,7 @@ export function updateTask(ctx, input) {
               },
             });
           }
-          throw new DomainError("REVIEW_OF_IMMUTABLE", {
+          throw new DomainError(ERROR_CODE.REVIEW_OF_IMMUTABLE, {
             message: "a review card's kind cannot be changed",
             details: { field: "kind", taskId: current.id, kind: current.kind },
             hint: { fix: "reopen or re-deliver the original; the loop issues the next review round" },
@@ -1299,7 +1299,7 @@ function resolveAssigneeFor(ctx) {
 function assertStealReason(reason) {
   const text = typeof reason === "string" ? reason.trim() : "";
   if (text.length < WAIVER_MIN_REASON_CHARS) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `--allow-steal needs --reason with at least ${WAIVER_MIN_REASON_CHARS} characters`,
       details: {
         field: "reason",
@@ -1323,7 +1323,7 @@ function assertStealReason(reason) {
 function assertReopenReason(reason) {
   const text = typeof reason === "string" ? reason.trim() : "";
   if (text.length < WAIVER_MIN_REASON_CHARS) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `reopening a terminal card needs --reason with at least ${WAIVER_MIN_REASON_CHARS} characters`,
       details: {
         field: "reason",
@@ -1354,7 +1354,7 @@ function assertReopenReason(reason) {
 function staleBound(now, stolen) {
   const at = new Date(now).getTime();
   if (!Number.isFinite(at)) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `claim: 'now' is not a usable timestamp (${String(now)})`,
       details: { field: "now", received: String(now) },
     });
@@ -1444,7 +1444,7 @@ function performClaim(ctx, input) {
   if (checkBlockers === true) {
     const blockers = ctx.repos.relations.listOpenBlockers(task.id);
     if (blockers.length > 0) {
-      throw new DomainError("BLOCKED_BY_PREDECESSOR", {
+      throw new DomainError(ERROR_CODE.BLOCKED_BY_PREDECESSOR, {
         message: `${task.identifier} is blocked by ${blockers.map((blocker) => blocker.identifier).join(", ")}`,
         details: {
           taskId: task.id,
@@ -1569,7 +1569,7 @@ export function claim(ctx, input) {
     () => {
       const current = ctx.repos.tasks.get(input.id);
       if (current === null) {
-        throw new DomainError("NOT_FOUND", { message: `no task ${input.id}`, details: { taskId: input.id } });
+        throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${input.id}`, details: { taskId: input.id } });
       }
       return performClaim(ctx, {
         current,
@@ -1612,7 +1612,7 @@ export function heartbeat(ctx, input) {
     () => {
       const existing = ctx.repos.tasks.get(input.id);
       if (existing === null) {
-        throw new DomainError("NOT_FOUND", { message: `no task ${input.id}`, details: { taskId: input.id } });
+        throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${input.id}`, details: { taskId: input.id } });
       }
       // Decide first so a corrupt row is reported rather than half-repaired.
       if (existing.status === "in_progress" && (existing.claimedBy === null || existing.claimedBy === "")) {
@@ -1621,12 +1621,12 @@ export function heartbeat(ctx, input) {
         // pulse — an epic is never anybody's work card — but it is not I2
         // corruption, which is about a work card that lost its holder.
         if (isUnownedContainer(existing)) {
-          throw new DomainError("INVALID_TRANSITION", {
+          throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
             message: `${existing.identifier} is a ${existing.kind}; a container carries no claim — nothing to pulse`,
             details: { taskId: existing.id, status: existing.status, kind: existing.kind },
           });
         }
-        throw new DomainError("EXECUTION_STATE_CORRUPT", {
+        throw new DomainError(ERROR_CODE.EXECUTION_STATE_CORRUPT, {
           message: `${existing.identifier} is in_progress but nobody claims it`,
           details: { taskId: existing.id, status: existing.status },
         });
@@ -1733,7 +1733,7 @@ export function moveStatus(ctx, input) {
     () => {
       const current = ctx.repos.tasks.get(input.id);
       if (current === null) {
-        throw new DomainError("NOT_FOUND", { message: `no task ${input.id}`, details: { taskId: input.id } });
+        throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${input.id}`, details: { taskId: input.id } });
       }
 
       // The dedicated command is terminal-only. Checked before the whitelist so
@@ -1742,7 +1742,7 @@ export function moveStatus(ctx, input) {
       // `assertTransition`, which is what keeps `done → in_progress` a
       // `TERMINAL_STATE` on the plain move route too.
       if (input.requireTerminalSource === true && !isTerminalStatus(current.status)) {
-        throw new DomainError("INVALID_TRANSITION", {
+        throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
           message: "only a done/canceled card can be reopened",
           details: { from: current.status, to: input.to },
           hint: { fix: "the card is already open; use a normal move" },
@@ -1758,7 +1758,7 @@ export function moveStatus(ctx, input) {
       const reopenReason = reopen ? assertReopenReason(input.reason) : null;
       const isReviewCard = current.reviewOfId !== null && current.reviewOfId !== undefined;
       if (reopen && isReviewCard) {
-        throw new DomainError("INVALID_TRANSITION", {
+        throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
           message: "a review card cannot be reopened; reopen the original card instead",
           details: { from: current.status, to: input.to, reviewOf: current.reviewOfId },
           hint: { fix: "reopen the reviewed card; the loop will issue a review for the new round" },
@@ -1776,7 +1776,7 @@ export function moveStatus(ctx, input) {
         current.status !== STATUS.TODO &&
         !evolutionIsFrozen(current.evolution)
       ) {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: `${current.identifier}: an evolution cannot leave backlog before its criteria are frozen`,
           details: { taskId: current.id, identifier: current.identifier, field: "evolution.frozen_at" },
           hint: { fix: "a person confirms the draft, then the freeze is written (--evolution-freeze)" },
@@ -1802,7 +1802,7 @@ export function moveStatus(ctx, input) {
           const comments = ctx.repos.comments.list({ taskId: current.id, limit: 10_000 });
           const openQuestion = latestQuestion(comments);
           if (openQuestion === null || isAnsweredAfter(comments, openQuestion)) {
-            throw new DomainError("QUESTION_REQUIRED", {
+            throw new DomainError(ERROR_CODE.QUESTION_REQUIRED, {
               message:
                 `${current.identifier}: an agent entering awaiting must ask a question ` +
                 "(or point at an earlier unanswered one)",
@@ -2020,14 +2020,14 @@ export function archive(ctx, input) {
     () => {
       const current = ctx.repos.tasks.get(input.id);
       if (current === null) {
-        throw new DomainError("NOT_FOUND", { message: `no task ${input.id}`, details: { taskId: input.id } });
+        throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${input.id}`, details: { taskId: input.id } });
       }
       const { eligible, eligibleAt } = isArchivable(current, {
         now,
         ...(input.days === undefined ? {} : { days: input.days }),
       });
       if (!eligible) {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: `${current.identifier} can be archived from ${eligibleAt}`,
           details: { taskId: current.id, eligibleAt, statusChangedAt: current.statusChangedAt },
           hint: { fix: "wait out the archive window, or archive with an explicit shorter window" },
@@ -2520,7 +2520,7 @@ function nonEmptyString(value) {
 export function canMove(ctx, input) {
   const task = ctx.repos.tasks.get(input.taskId);
   if (task === null) {
-    throw new DomainError("NOT_FOUND", { message: `no task ${input.taskId}`, details: { taskId: input.taskId } });
+    throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no task ${input.taskId}`, details: { taskId: input.taskId } });
   }
   const verdict = checkDeliveryGate({
     task,

@@ -13,7 +13,7 @@
  */
 
 import { LABEL_TTL_DAYS_DEFAULT } from "../../foundation/constants.mjs";
-import { DomainError } from "../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { norm } from "../../foundation/norm.mjs";
 
 /**
@@ -41,7 +41,7 @@ export function normalizeLabelName(raw) {
  */
 export function nextColor(activeColors, palette) {
   if (!Array.isArray(palette) || palette.length === 0) {
-    throw new DomainError("VALIDATION_FAILED", {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: "nextColor needs a non-empty palette",
       details: { field: "palette" },
     });
@@ -155,7 +155,7 @@ export function labelToRow(label, fields = Object.keys(CAMEL).map((column) => CA
   for (const field of fields) {
     const column = inverse.get(field);
     if (column === undefined) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `labelToRow: unknown field ${JSON.stringify(field)}`,
         details: { field },
       });

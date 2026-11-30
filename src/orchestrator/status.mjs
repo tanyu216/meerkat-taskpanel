@@ -33,7 +33,13 @@ import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { pidMatches } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { sampleCpuPctMs } from "../foundation/host-cpu.mjs";
-import { DEFAULT_CPU_PAUSE_PCT, statePathsForDir } from "../foundation/loop-state.mjs";
+import {
+  CONTROL_MODE,
+  DEFAULT_CPU_PAUSE_PCT,
+  POOL_VERDICT,
+  SUPERVISOR_VERDICT,
+  statePathsForDir,
+} from "../foundation/loop-state.mjs";
 
 import {
   AGENT_DIRS,
@@ -185,7 +191,8 @@ export function probeSupervisor(opts, deps = {}) {
   const pool = poolStatus({ opts, isAlive, now });
   const sessions =
     readJson(opts.sessionState ?? join(stateDir, "sessions.state.json")) ?? null;
-  const controlMode = sessions?.controlMode === "external" ? "external" : "internal";
+  const controlMode =
+    sessions?.controlMode === CONTROL_MODE.EXTERNAL ? CONTROL_MODE.EXTERNAL : CONTROL_MODE.INTERNAL;
   const lock = readJson(join(stateDir, SESSION_LOCK_FILE));
   const starting =
     pool.live !== true &&
@@ -217,15 +224,15 @@ export function probeSupervisor(opts, deps = {}) {
   };
 
   let verdict;
-  if (oneShotLive) verdict = "busy";
+  if (oneShotLive) verdict = SUPERVISOR_VERDICT.BUSY;
   // The pool's own state is `poolStatus`'s verdict, which comes from the one
   // shared `poolVerdict`: running / starting / unresponsive / wedged. A live
   // pid is never reported as absent because its heartbeat is stale.
-  else if (pool.live === true) verdict = pool.verdict ?? "running";
-  else if (starting) verdict = "starting";
-  else if (units.any) verdict = "configured-idle";
-  else if (subscribeLive) verdict = "partial";
-  else verdict = "absent";
+  else if (pool.live === true) verdict = pool.verdict ?? POOL_VERDICT.RUNNING;
+  else if (starting) verdict = SUPERVISOR_VERDICT.STARTING;
+  else if (units.any) verdict = SUPERVISOR_VERDICT.CONFIGURED_IDLE;
+  else if (subscribeLive) verdict = SUPERVISOR_VERDICT.PARTIAL;
+  else verdict = SUPERVISOR_VERDICT.ABSENT;
 
   // The role set is read once: it is both the scan set and the platform report.
   // Installation location is the routing, so a role silently stranded on a kind
@@ -341,7 +348,7 @@ export async function takeOver(opts, deps = {}) {
   const record = {
     version: 1,
     poolPid: child.pid,
-    controlMode: "external",
+    controlMode: CONTROL_MODE.EXTERNAL,
     startedAt: new Date(now()).toISOString(),
     log: opts.log,
     config: opts.config ?? null,
@@ -405,7 +412,7 @@ export async function stopSupervisor(opts, deps = {}) {
 
 function humanReport(report) {
   const pool = report.pool.live
-    ? `${report.pool.verdict ?? "running"} (pid ${report.pool.poolPid}, heartbeat ${Math.round((report.pool.heartbeatAgeMs ?? 0) / 1000)}s)`
+    ? `${report.pool.verdict ?? POOL_VERDICT.RUNNING} (pid ${report.pool.poolPid}, heartbeat ${Math.round((report.pool.heartbeatAgeMs ?? 0) / 1000)}s)`
     : report.pool.starting
       ? `starting (lock pid ${report.pool.lockPid ?? "?"})`
       : `not running (${report.pool.reason})`;

@@ -16,7 +16,9 @@
  * core DTOs) and is not replaced by this.
  */
 
-export const CONTAINER_KINDS = Object.freeze(["epic", "evolution"]);
+import { TASK_KIND } from "./board-vocabulary.mjs";
+
+export const CONTAINER_KINDS = Object.freeze([TASK_KIND.EPIC, TASK_KIND.EVOLUTION]);
 
 /**
  * @param {{kind?: unknown}|null|undefined} task a wire card or a core DTO

@@ -316,6 +316,18 @@ export const ERROR_CODES = Object.freeze({
   ),
 });
 
+/**
+ * The codes themselves — the string every throw site and comparison uses.
+ *
+ * `ERROR_CODES` maps a code to the HTTP status and sentence it carries, so
+ * `ERROR_CODES.VALIDATION_FAILED` is that spec, not the code. This table is
+ * derived from the catalogue's own keys, so a code exists here if and only if
+ * it exists there: `ERROR_CODE.VALIDATION_FAILED === "VALIDATION_FAILED"`.
+ */
+export const ERROR_CODE = Object.freeze(
+  Object.fromEntries(Object.keys(ERROR_CODES).map((code) => [code, code])),
+);
+
 /** Codes the migration SQL must raise, verbatim, via `RAISE(ABORT,'CODE')`. */
 export const DB_RAISE_CODES = Object.freeze([
   "REPORT_REQUIRED",

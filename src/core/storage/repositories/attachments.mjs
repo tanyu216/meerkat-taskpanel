@@ -4,7 +4,7 @@
  * card with attachments does not lose the reference.
  */
 
-import { DomainError } from "../../../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { newId } from "../../../foundation/ids.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
 
@@ -37,14 +37,14 @@ export function createAttachmentsRepository(db) {
      */
     insert(input) {
       if (typeof input.filename !== "string" || input.filename.trim() === "") {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: "attachment filename is required",
           details: { field: "filename" },
         });
       }
       const kind = input.kind ?? "attachment";
       if (!["inline", "attachment"].includes(kind)) {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: `unknown attachment kind ${JSON.stringify(kind)}`,
           details: { field: "kind", allowed: ["inline", "attachment"] },
         });
@@ -52,7 +52,7 @@ export function createAttachmentsRepository(db) {
       const id = input.id ?? newId();
       const size = Number.isInteger(input.size) ? input.size : 0;
       if (size < 0) {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: "attachment size cannot be negative",
           details: { field: "size", received: size },
         });
@@ -91,7 +91,7 @@ export function createAttachmentsRepository(db) {
      */
     setSize(id, size) {
       if (!Number.isInteger(size) || size < 0) {
-        throw new DomainError("VALIDATION_FAILED", {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: "attachment size must be a non-negative integer",
           details: { field: "size", received: size },
         });

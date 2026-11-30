@@ -57,7 +57,7 @@ import {
   TASKD_MAX_RSS_BYTES,
   VERSION,
 } from "../foundation/constants.mjs";
-import { DomainError } from "../foundation/errors.mjs";
+import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { withLogContext } from "../foundation/log.mjs";
 import { slaConfigToWire } from "../foundation/wire.mjs";
 import { allowListFrom, readAccessConfig } from "./access-config.mjs";
@@ -543,7 +543,7 @@ export async function createTaskd(options = {}) {
     // the 5xx path (and its error log) entirely. Deliberately after the logger
     // hook: the `request` line still records the 400.
     if (malformedPercentEncoding(url)) {
-      throw new DomainError("VALIDATION_FAILED", {
+      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: "request target has malformed percent-encoding",
       });
     }
@@ -615,7 +615,7 @@ export async function createTaskd(options = {}) {
         }
         streamLimitEpisode = true;
         const { status, payload, headers } = errorResponse(
-          new DomainError("SSE_LIMIT_REACHED", { details: { ...refusal } }),
+          new DomainError(ERROR_CODE.SSE_LIMIT_REACHED, { details: { ...refusal } }),
         );
         sendJson(res, status, payload, { ...headers, "retry-after": "5" });
         return;
@@ -715,7 +715,7 @@ export async function createTaskd(options = {}) {
       sendJson(res, 404, {
         ok: false,
         error: {
-          code: "NOT_FOUND",
+          code: ERROR_CODE.NOT_FOUND,
           message: `no route for ${req.method} ${pathname}`,
           http: 404,
           details: { method: req.method, path: pathname },
@@ -908,7 +908,7 @@ function slaCapability(board) {
     }
     return {
       version: 1,
-      error: err?.code ?? "CONFIG_FILE_INVALID",
+      error: err?.code ?? ERROR_CODE.CONFIG_FILE_INVALID,
       message: err?.message ?? "invalid SLA configuration",
     };
   }
