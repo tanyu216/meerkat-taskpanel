@@ -81,6 +81,13 @@ jobs:
         if: matrix.node-version == 22
         run: node scripts/verify/version.mjs
 
+      # TS-11/TS-12: a business string has one source. The checker derives its
+      # values from the modules that own them and compares the tree with the
+      # committed baseline; one new duplicate literal fails the job.
+      - name: Business strings have one source
+        if: matrix.node-version == 22
+        run: node scripts/verify/business-strings.mjs
+
       - name: Skill definition
         if: matrix.node-version == 22
         run: node scripts/verify/skill.mjs
