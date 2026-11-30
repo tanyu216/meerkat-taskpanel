@@ -32,6 +32,7 @@
 import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { TASK_KIND } from "../foundation/board-vocabulary.mjs";
 import {
   STATUS_AWAITING,
   STATUS_BACKLOG,
@@ -42,6 +43,7 @@ import {
   STATUS_IN_REVIEW,
   STATUS_TODO,
   ROUTE_UNASSIGNED_MS,
+  UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import {
   cycleVerdict,
@@ -57,10 +59,12 @@ import { markerMatches } from "../foundation/handoff-round.mjs";
 import {
   LEDGER_STATUS,
   LONG_TURN_VISIBLE_MS,
+  QUESTION_LANE_ROLE,
   QUEUE_FILES,
   QUEUE_KIND,
   QUEUE_STATUS,
   STALE_CLAIM_FALLBACK_MS,
+  SUPERVISOR_VERDICT,
   statePathsForDir,
 } from "../foundation/loop-state.mjs";
 import { resolveWakeTarget } from "../foundation/project-dir.mjs";
@@ -341,7 +345,7 @@ function byAgeDesc(left, right) {
 function countStatuses(rows) {
   const counts = {};
   for (const row of rows) {
-    const status = String(row?.status ?? "unknown");
+    const status = String(row?.status ?? UNKNOWN_VALUE);
     counts[status] = (counts[status] ?? 0) + 1;
   }
   return counts;
@@ -956,7 +960,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     const cards = Array.isArray(read.value?.cards) ? read.value.cards : [];
     queueRows = cards;
     queue.total = cards.length;
-    queue.pending = cards.filter((card) => card?.status === "pending").length;
+    queue.pending = cards.filter((card) => card?.status === QUEUE_STATUS.PENDING).length;
     queue.processing = cards.filter((card) => card?.status === "processing").length;
     queue.done = cards.filter((card) => card?.status === QUEUE_STATUS.DONE).length;
     queue.failed = cards.filter((card) => card?.status === QUEUE_STATUS.FAILED).length;
@@ -1142,7 +1146,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     );
     const liveCards = new Set(
       handoffRows
-        .filter((row) => row?.status === "pending" || row?.status === "processing")
+        .filter((row) => row?.status === QUEUE_STATUS.PENDING || row?.status === "processing")
         .map((row) => String(row?.card ?? "")),
     );
     const lastByCard = new Map();
@@ -1316,7 +1320,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
                 ? "triage"
                 : row?.route === true
                   ? "route"
-                  : "question",
+                  : QUESTION_LANE_ROLE,
           rows: 0,
           attempts: 0,
           last_error: null,
@@ -1342,7 +1346,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       .filter(
         (row) =>
           row?.triage === true &&
-          String(row?.status ?? "") !== "done" &&
+          String(row?.status ?? "") !== QUEUE_STATUS.DONE &&
           String(row?.status ?? "") !== QUEUE_STATUS.FAILED,
       )
       .map((row) => String(row?.card ?? "")),
@@ -1760,7 +1764,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   if (board.error === null) {
     try {
       for (const card of tasks) {
-        if (String(card?.kind ?? "") !== "evolution") continue;
+        if (String(card?.kind ?? "") !== TASK_KIND.EVOLUTION) continue;
         const ref = String(card.identifier ?? "");
         if (ref === "") continue;
 
@@ -1864,7 +1868,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   if (handoffUnconsumed.length > 0) {
     attentionReasons.push(`handoff_unconsumed: ${handoffUnconsumed.length}`);
   }
-  if (supervisor?.verdict === "absent" || supervisor?.verdict === "partial") {
+  if (supervisor?.verdict === "absent" || supervisor?.verdict === SUPERVISOR_VERDICT.PARTIAL) {
     attentionReasons.push(`supervisor: ${supervisor.verdict}`);
   }
   if (board.error !== null) {
@@ -1937,7 +1941,7 @@ function humanReport(report) {
   const pool = report.supervisor?.pool;
   for (const line of report.roles ?? []) lines.push(`  ${line}`);
   lines.push(
-    `supervisor  ${report.supervisor?.verdict ?? "unknown"}` +
+    `supervisor  ${report.supervisor?.verdict ?? UNKNOWN_VALUE}` +
       (pool?.live === true ? `  pool pid ${pool.poolPid}` : ""),
   );
   lines.push(`agents      ${report.agents.length > 0 ? report.agents.join(", ") : "(none resolved)"}`);
@@ -2005,7 +2009,7 @@ function humanReport(report) {
     const why =
       card.reason === "stale"
         ? `stale ${minutes(card.age_ms)} > ${minutes(card.threshold_ms)}`
-        : `heartbeat-unreadable (${card.detail ?? "unknown"})`;
+        : `heartbeat-unreadable (${card.detail ?? UNKNOWN_VALUE})`;
     lines.push(`  ${card.ref}  in_progress  ${why}  ${card.title ?? ""}`.trimEnd());
   }
 
@@ -2078,13 +2082,13 @@ function humanReport(report) {
     );
     for (const root of report.dispatch.roots) {
       lines.push(
-        `  ${root.ref ?? root.id ?? "?"}  ${root.status ?? "unknown"}  ` +
+        `  ${root.ref ?? root.id ?? "?"}  ${root.status ?? UNKNOWN_VALUE}  ` +
           `holds ${root.blocks.length} todo card(s)`,
       );
     }
     for (const card of report.dispatch.blocked) {
       const roots =
-        card.roots.map((root) => `${root.ref ?? root.id ?? "?"} ${root.status ?? "unknown"}`).join(", ") ||
+        card.roots.map((root) => `${root.ref ?? root.id ?? "?"} ${root.status ?? UNKNOWN_VALUE}`).join(", ") ||
         "an unreadable dependency";
       lines.push(`  ${card.ref}  todo  blocked by ${roots}  ${card.title ?? ""}`.trimEnd());
     }

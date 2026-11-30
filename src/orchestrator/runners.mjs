@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  HUMAN_KIND,
   INTAKE_ROUTE_TIMEOUT_MS,
   STATUS_AWAITING,
   STATUS_BACKLOG,
@@ -20,9 +21,16 @@ import {
   STATUS_IN_PROGRESS,
   STATUS_IN_REVIEW,
   STATUS_TODO,
+  UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 
-import { LANDING_TIER, ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import {
+  BLOCKED_REASON,
+  COMMENT_KIND,
+  LANDING_TIER,
+  ROLE_LANE,
+} from "../foundation/board-vocabulary.mjs";
+import { QUESTION_LANE_ROLE, QUEUE_KIND } from "../foundation/loop-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 import { PROJECT_DIR_CODES } from "../foundation/project-dir.mjs";
 import {
@@ -363,7 +371,7 @@ export async function runPollTick(deps) {
           const held = await holdCard?.(action.identifier, {
             code: "CLAIM_RELEASE_FAILED",
             reason,
-            blockedReason: "resource",
+            blockedReason: BLOCKED_REASON.RESOURCE,
           });
           if (held?.ok !== true) {
             log(`release claim failed for ${action.identifier}: ${reason}`, { level: "error" });
@@ -439,8 +447,8 @@ export function runQuestionTick(deps) {
     }
     const queued = enqueue({
       id: `question:${question.ref}:${question.question_id}`,
-      queue_kind: "question",
-      role: "question",
+      queue_kind: QUEUE_KIND.QUESTION,
+      role: QUESTION_LANE_ROLE,
       card: question.ref,
       project: question.project,
       agent: question.agent,
@@ -567,7 +575,7 @@ export function runIntakeTick(deps) {
     }
     const queued = enqueue({
       id: rowId,
-      queue_kind: "question",
+      queue_kind: QUEUE_KIND.QUESTION,
       role: "intake",
       card: null,
       intake: true,
@@ -902,7 +910,7 @@ export async function runWorkflowTick(deps) {
     const status =
       action.review_status ?? (action.type === "cancel_review" ? STATUS_CANCELED : STATUS_IN_REVIEW);
     if (status === STATUS_DONE || status === STATUS_CANCELED) return;
-    if (note !== null) await step(comment, "comment", action.review_ref, { kind: "note", body: note });
+    if (note !== null) await step(comment, "comment", action.review_ref, { kind: COMMENT_KIND.NOTE, body: note });
     if (status === STATUS_IN_REVIEW && action.type !== "cancel_review") {
       await step(move, "move", action.review_ref, STATUS_DONE);
       return;
@@ -954,7 +962,7 @@ export async function runWorkflowTick(deps) {
       (items === "" ? "" : `Unanswered:\n${items}\n\n`) +
       "Work that already landed is not rolled back — this round is missing evidence. " +
       "Deliver a new round that answers these items.";
-    await step(comment, "comment", ref, { kind: "change", body });
+    await step(comment, "comment", ref, { kind: COMMENT_KIND.CHANGE, body });
     // `in_review → in_progress` bumps the delivery round (and so unfreezes the
     // baseline); the second hop releases the card to `todo`.
     await step(move, "move", ref, STATUS_IN_PROGRESS);
@@ -1010,7 +1018,7 @@ export async function runWorkflowTick(deps) {
         ? `Landing \`${details.branch}\` into \`${details.project_dir}\``
         : "Landing the lane branch into the project's integration branch";
     await step(comment, "comment", ref, {
-      kind: "change",
+      kind: COMMENT_KIND.CHANGE,
       body:
         `${where} conflicted and the merge was aborted; nothing landed. The delivery's ` +
         "APPROVE is kept — the card stays in review.\n\n" +
@@ -1066,7 +1074,7 @@ export async function runWorkflowTick(deps) {
               ...landingMeta(landed, now),
             });
             await step(comment, "comment", action.original_ref, {
-              kind: "note",
+              kind: COMMENT_KIND.NOTE,
               body: `Auto-accepted after delivery round ${action.round}: this card does not require review.`,
             });
           }
@@ -1095,7 +1103,7 @@ export async function runWorkflowTick(deps) {
               ...landingMeta(landed, now),
             });
             await step(comment, "comment", action.original_ref, {
-              kind: "note",
+              kind: COMMENT_KIND.NOTE,
               body: `Loop acceptance after review ${action.review_ref} (round ${action.round}): VERDICT: APPROVE.`,
             });
           }
@@ -1121,7 +1129,7 @@ export async function runWorkflowTick(deps) {
               review_verdict_round: String(action.round),
             });
             await step(comment, "comment", action.original_ref, {
-              kind: "note",
+              kind: COMMENT_KIND.NOTE,
               body:
                 `Review ${action.review_ref} (round ${action.round}): VERDICT: APPROVE. ` +
                 "This card's acceptance_mode is `human`, so the verdict is recorded " +
@@ -1143,7 +1151,7 @@ export async function runWorkflowTick(deps) {
           // next pass (`held`) without re-posting the same rejection.
           if (action.held !== true) {
             await step(setMeta, "setMeta", action.original_ref, rejectionMeta(action));
-            await step(comment, "comment", action.original_ref, { kind: "change", body });
+            await step(comment, "comment", action.original_ref, { kind: COMMENT_KIND.CHANGE, body });
           }
           await step(move, "move", action.original_ref, STATUS_IN_PROGRESS);
           // The round bump on the move above is what unlocks the baseline; the
@@ -1170,7 +1178,7 @@ export async function runWorkflowTick(deps) {
           // reopen without re-posting the rejection.
           if (action.held !== true) {
             await step(setMeta, "setMeta", action.original_ref, rejectionMeta(action));
-            await step(comment, "comment", action.original_ref, { kind: "change", body });
+            await step(comment, "comment", action.original_ref, { kind: COMMENT_KIND.CHANGE, body });
           }
           await step(move, "move", action.original_ref, STATUS_IN_PROGRESS);
           // The fix child is `acceptance_mode=off` and is never reviewed, so the
@@ -1220,7 +1228,7 @@ export async function runWorkflowTick(deps) {
               : ["", "Must fix next round:", ...mustFix.map((item) => `- ${item}`)]),
             "",
             `Round digest: ${digest.met ?? 0} met, ${digest.partial ?? 0} partial, ` +
-              `${digest.not_met ?? 0} not met; plan ${digest.plan_hash ?? "unknown"}.`,
+              `${digest.not_met ?? 0} not met; plan ${digest.plan_hash ?? UNKNOWN_VALUE}.`,
           ].join("\n");
           if (action.held !== true) {
             await step(detachChildren, "detach_children", action);
@@ -1228,7 +1236,7 @@ export async function runWorkflowTick(deps) {
               rework_round: String(reworkRound),
               round_digest: JSON.stringify(digest),
             });
-            await step(comment, "comment", ref, { kind: "change", body });
+            await step(comment, "comment", ref, { kind: COMMENT_KIND.CHANGE, body });
           }
           await step(move, "move", ref, STATUS_IN_PROGRESS);
           await step(move, "move", ref, STATUS_TODO);
@@ -1258,7 +1266,7 @@ export async function runWorkflowTick(deps) {
           // acceptance item, which missing anchor) the reviewer needs to stop
           // guessing. The note lands in the review card's exported brief too.
           await step(comment, "comment", action.review_ref, {
-            kind: "note",
+            kind: COMMENT_KIND.NOTE,
             body:
               typeof action.note === "string" && action.note !== ""
                 ? action.note
@@ -1310,7 +1318,7 @@ export async function runWorkflowTick(deps) {
             !resolutionTerminal
           ) {
             await step(comment, "comment", action.resolution_ref, {
-              kind: "note",
+              kind: COMMENT_KIND.NOTE,
               body:
                 `Delta review ${action.review_ref} approved this resolution; the original's ` +
                 "landing retries.",
@@ -1332,7 +1340,7 @@ export async function runWorkflowTick(deps) {
             landing_resolution_rejects: String(action.rejects ?? 1),
           });
           await step(comment, "comment", action.resolution_ref, {
-            kind: "change",
+            kind: COMMENT_KIND.CHANGE,
             body:
               `Delta review ${action.review_ref} rejected this resolution.\n\n` +
               (typeof action.findings === "string" && action.findings !== ""
@@ -1360,7 +1368,7 @@ export async function runWorkflowTick(deps) {
           });
           await step(assignCard, "assign", action.resolution_ref, action.assignee ?? ROLE_LANE.WORKER);
           await step(comment, "comment", action.resolution_ref, {
-            kind: "change",
+            kind: COMMENT_KIND.CHANGE,
             body:
               `Delta review ${action.review_ref} rejected this resolution; the assignee's ` +
               "rework bound is spent. The card is reassigned to the Worker role.\n\n" +
@@ -1391,21 +1399,21 @@ export async function runWorkflowTick(deps) {
             const marker = { ...(action.marker ?? {}), loop_hold_at: now() };
             await step(setMeta, "setMeta", action.original_ref, marker);
             await step(comment, "comment", action.original_ref, {
-              kind: "question",
+              kind: COMMENT_KIND.QUESTION,
               body:
                 action.question ??
                 `The loop parked ${action.original_ref} after repeated rounds (${action.code ?? "loop breaker"}).`,
             });
           }
           await step(move, "move", action.original_ref, STATUS_BLOCKED, {
-            blockedReason: action.blocked_reason ?? "decision",
+            blockedReason: action.blocked_reason ?? BLOCKED_REASON.DECISION,
           });
           // A landing-resolution hold disposes of the helper card too: leaving
           // it in `in_review` would show a card no one can act on beside the
           // original the human now owns.
           if (typeof action.resolution_ref === "string" && action.resolution_ref !== "") {
             await step(comment, "comment", action.resolution_ref, {
-              kind: "note",
+              kind: COMMENT_KIND.NOTE,
               body:
                 `Loop canceled this resolution card; ${action.original_ref} is parked for a ` +
                 "human, who resolves the conflict in the lane.",
@@ -1824,7 +1832,7 @@ function assignmentMismatch(card, review, role, roleSet) {
   // cross-role execution ADR 0015 removes.
   const assignee = cardAssignee(card);
   const assigned =
-    assignee.name !== null && String(assignee.kind ?? "").trim().toLowerCase() !== "human";
+    assignee.name !== null && String(assignee.kind ?? "").trim().toLowerCase() !== HUMAN_KIND;
   const expectedName = override ?? (assigned ? assignee.name : null);
   if (expectedName === null) return null;
   const expected = roleSet === null ? null : selectRole(roleSet, expectedName, ROLE_LANE.WORKER);
@@ -1999,7 +2007,7 @@ export function notifyNoResident(opts, log, pool, notify = notifyReal(opts, log)
     kind: "no_resident",
     severity: "warning",
     actorKind: opts.actorKind,
-    reason: pool?.reason ?? "unknown",
+    reason: pool?.reason ?? UNKNOWN_VALUE,
     message: "no resident session pool — worker/reviewer dispatch is paused; poll skipped",
     at: new Date().toISOString(),
   });
@@ -2089,7 +2097,7 @@ export async function runContinue(opts, deps = {}) {
     const pool = (deps.poolStatus ?? poolStatus)({ opts, isAlive, now });
     if (!pool.live) {
       log(
-        `tick: event dispatch skipped — no resident session pool (${pool.reason ?? "unknown"}); ` +
+        `tick: event dispatch skipped — no resident session pool (${pool.reason ?? UNKNOWN_VALUE}); ` +
           "worker dispatch paused",
       );
       return 0;

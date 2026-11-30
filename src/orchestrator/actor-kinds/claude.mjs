@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { ROLE_LANE } from "../../foundation/board-vocabulary.mjs";
+import { UNKNOWN_VALUE } from "../../foundation/constants.mjs";
 import { readOnlyDeniedTools } from "../../foundation/role-tools.mjs";
 import { lineSplitter, writeJsonLine } from "../kind-session.mjs";
 import { isSkillDocumentPath, skillDocumentPathsInCommand } from "../skill-catalog.mjs";
@@ -384,7 +385,7 @@ class ClaudeSession {
     this.onEvent?.({
       type: "event",
       sessionId: this.sessionId,
-      eventType: event.type ?? "unknown",
+      eventType: event.type ?? UNKNOWN_VALUE,
       subtype: event.subtype ?? null,
     });
   }

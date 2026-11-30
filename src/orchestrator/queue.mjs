@@ -21,12 +21,19 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { dirname, join } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
 
 // The names live in the shared foundation module now; re-exported because this
 // module was their first home and the loop tests import them from here.
 export { QUEUE_FILES } from "../foundation/loop-state.mjs";
-import { LIVE_STATUSES, QUEUE_FILES, STALE_CLAIM_FALLBACK_MS } from "../foundation/loop-state.mjs";
+import {
+  LIVE_STATUSES,
+  QUEUE_FILES,
+  QUEUE_KIND,
+  QUEUE_STATUS,
+  STALE_CLAIM_FALLBACK_MS,
+} from "../foundation/loop-state.mjs";
 
 /** A card handoff's terminal failure threshold. */
 export const DEFAULT_CARD_MAX_ATTEMPTS = 3;
@@ -48,7 +55,7 @@ export const DEFAULT_RECOVERY_MAX = 3;
  * claim cycle has no work left, and it must never spend an attempt, a timeout or
  * a recovery. The row stays for inspection until the ordinary retention prune.
  */
-const TERMINAL_CARD_STATUSES = new Set(["done", "failed", "interrupted"]);
+const TERMINAL_CARD_STATUSES = new Set([QUEUE_STATUS.DONE, QUEUE_STATUS.FAILED, "interrupted"]);
 const isTerminalCard = (entry) => TERMINAL_CARD_STATUSES.has(String(entry?.status ?? ""));
 
 /**
@@ -184,7 +191,7 @@ function locked(stateDir, busy, fn) {
 function cardKey(card) {
   // The question lane is keyed by the question, not by the card: one card may
   // ask twice, and each question deserves its own answer.
-  if (String(card?.queue_kind ?? "") === "question") {
+  if (String(card?.queue_kind ?? "") === QUEUE_KIND.QUESTION) {
     return `q\u0000${String(card.card ?? "")}\u0000${String(card.question_id ?? "")}`;
   }
   return `${String(card.card ?? card.id ?? "")}\u0000${String(card.role ?? ROLE_LANE.WORKER)}`;
@@ -232,7 +239,7 @@ function normaliseRow(row, id = undefined) {
     task_id: row.task_id ?? null,
     review_of: row.review_of ?? null,
     review_round: row.review_round ?? null,
-    status: "pending",
+    status: QUEUE_STATUS.PENDING,
     enqueuedAt: row.enqueuedAt ?? new Date().toISOString(),
     claimedAt: null,
     claimedBy: null,
@@ -272,7 +279,7 @@ function enqueueCardUnlocked(stateDir, card) {
   const value = read.value;
   const key = cardKey(card);
   const existing = value.cards.find(
-    (entry) => cardKey(entry) === key && (entry.status === "pending" || entry.status === "processing"),
+    (entry) => cardKey(entry) === key && (entry.status === QUEUE_STATUS.PENDING || entry.status === "processing"),
   );
   if (existing !== undefined) {
     const sameRound = rowRound(existing) === rowRound(card);
@@ -373,7 +380,7 @@ function reownCardsUnlocked(stateDir, ids, options = {}) {
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
     if (entry.status !== "processing") continue;
-    entry.claimedBy = String(options.claimedBy ?? entry.claimedBy ?? "unknown");
+    entry.claimedBy = String(options.claimedBy ?? entry.claimedBy ?? UNKNOWN_VALUE);
     entry.claimedByPid = Number.isInteger(options.claimedByPid)
       ? options.claimedByPid
       : entry.claimedByPid ?? null;
@@ -424,12 +431,12 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
     if (recoveries >= maxRecoveries) {
       // A crash is not a delivery failure, but a card that crashes this many
       // times is a loop: stop replaying it and let the caller hold the card.
-      entry.status = "failed";
+      entry.status = QUEUE_STATUS.FAILED;
       entry.lastError = `worker session recovery exhausted after ${recoveries} tries`;
       failed += 1;
       failedIds.push(String(entry.id));
     } else {
-      entry.status = "pending";
+      entry.status = QUEUE_STATUS.PENDING;
       resumed += 1;
     }
   }
@@ -469,14 +476,14 @@ function claimCardsUnlocked(stateDir, options = {}) {
   if (read.error !== null) return { ok: false, cards: [], error: read.error };
   const value = read.value;
   const limit = Math.max(0, Number(options.limit ?? 1));
-  const claimedBy = String(options.claimedBy ?? "unknown");
+  const claimedBy = String(options.claimedBy ?? UNKNOWN_VALUE);
   const now = options.now ?? new Date().toISOString();
   const wanted = Array.isArray(options.ids) ? new Set(options.ids.map(String)) : null;
   const queueKind = options.queueKind === undefined ? null : String(options.queueKind);
   const claimed = [];
   for (const entry of value.cards) {
     if (claimed.length >= limit) break;
-    if (entry.status !== "pending") continue;
+    if (entry.status !== QUEUE_STATUS.PENDING) continue;
     if (wanted !== null && !wanted.has(String(entry.id))) continue;
     if (queueKind !== null && String(entry.queue_kind ?? "handoff") !== queueKind) continue;
     entry.status = "processing";
@@ -523,7 +530,7 @@ export function rowDispatches(stateDir, key) {
   if (read.error !== null) return 0;
   let used = 0;
   for (const card of read.value.cards) {
-    if (String(card.queue_kind ?? "") !== "question") continue;
+    if (String(card.queue_kind ?? "") !== QUEUE_KIND.QUESTION) continue;
     const rowKey = String(card.dispatch_key ?? card.question_id ?? "");
     if (rowKey !== String(key ?? "")) continue;
     used += Math.max(1, Number(card.attempts ?? 0));
@@ -555,7 +562,7 @@ function retireLegacyDispatchedUnlocked(stateDir) {
   let retired = 0;
   for (const entry of value.cards) {
     if (entry.status !== "dispatched") continue;
-    entry.status = "done";
+    entry.status = QUEUE_STATUS.DONE;
     entry.lastError = "background dispatch retired";
     entry.completedAt = now;
     retired += 1;
@@ -587,7 +594,7 @@ function completeCardsUnlocked(stateDir, ids, options = {}) {
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
     if (isTerminalCard(entry)) continue;
-    entry.status = options.status ?? "done";
+    entry.status = options.status ?? QUEUE_STATUS.DONE;
     entry.lastError = options.error ?? null;
     entry.completedAt = options.now ?? new Date().toISOString();
   }
@@ -683,11 +690,11 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
     entry.lastError = options.error ?? null;
     entry.retry_at = options.retryAt ?? null;
     if (attempts >= maxAttempts) {
-      entry.status = "failed";
+      entry.status = QUEUE_STATUS.FAILED;
       failed += 1;
       failedIds.push(String(entry.id));
     } else {
-      entry.status = "pending";
+      entry.status = QUEUE_STATUS.PENDING;
       requeued += 1;
     }
   }
@@ -852,7 +859,7 @@ function recoverStaleCardsUnlocked(stateDir, options = {}) {
 }
 
 /** Whether a row belongs to the director lane, which has its own clock. */
-const isQuestionRow = (row) => String(row?.queue_kind ?? "handoff") === "question";
+const isQuestionRow = (row) => String(row?.queue_kind ?? "handoff") === QUEUE_KIND.QUESTION;
 
 /**
  * The dead-row judgement: a `processing` handoff row whose **process is gone**

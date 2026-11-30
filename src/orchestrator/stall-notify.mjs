@@ -20,6 +20,8 @@
 
 import { existsSync } from "node:fs";
 
+import { COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
+import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { statePathsForDir } from "../foundation/loop-state.mjs";
 import { readJsonFile, writeJsonFile } from "./queue.mjs";
 
@@ -99,7 +101,7 @@ export function stallCommentBody(record) {
   const age = Number(record?.evidence?.age_ms);
   const minutes = Number.isFinite(age) ? Math.max(0, Math.round(age / 60_000)) : null;
   const since = typeof record?.since === "string" && record.since !== "" ? record.since : "(unknown)";
-  const state = String(record?.status ?? record?.evidence?.status ?? "unknown");
+  const state = String(record?.status ?? record?.evidence?.status ?? UNKNOWN_VALUE);
   const paths = Array.isArray(record?.paths) ? record.paths.map(String) : [];
   const list = paths.length === 0 ? "" : `\nPaths:\n${paths.map((line) => `- ${line}`).join("\n")}\n`;
   const evidence = record?.evidence ?? {};
@@ -154,16 +156,16 @@ export function announceStalls(input) {
     const marker = invoke(["issue", "meta", ref, "--meta", `stall=${stallMetaValue(record)}`]);
     if (!marker.ok) {
       log(
-        `stall: could not mark ${ref} as stalled (${marker.error ?? "unknown"}) — the next tick retries`,
+        `stall: could not mark ${ref} as stalled (${marker.error ?? UNKNOWN_VALUE}) — the next tick retries`,
         { level: "warn" },
       );
       continue;
     }
-    const wrote = invoke(["comment", "add", ref, "--kind", "note", "--body", stallCommentBody(record)]);
+    const wrote = invoke(["comment", "add", ref, "--kind", COMMENT_KIND.NOTE, "--body", stallCommentBody(record)]);
     if (!wrote.ok) {
       log(
         `stall: could not write the ${record.reason ?? "stall"} note on ${ref} ` +
-          `(${wrote.error ?? "unknown"}) — the next tick retries`,
+          `(${wrote.error ?? UNKNOWN_VALUE}) — the next tick retries`,
         { level: "warn" },
       );
       continue;
@@ -190,7 +192,7 @@ export function announceStalls(input) {
     const clearedMarker = invoke(["issue", "meta", ref, "--meta", "stall="]);
     if (!clearedMarker.ok) {
       log(
-        `stall: could not clear the stall marker on ${ref} (${clearedMarker.error ?? "unknown"}) — ` +
+        `stall: could not clear the stall marker on ${ref} (${clearedMarker.error ?? UNKNOWN_VALUE}) — ` +
           "the next tick retries",
         { level: "warn" },
       );

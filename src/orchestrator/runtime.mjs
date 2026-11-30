@@ -41,6 +41,7 @@ import {
   EVOLUTION_CHECKPOINT_DECISIONS,
   EVENT_STREAM_LINE,
   SYSTEM_KIND,
+  UNKNOWN_VALUE,
   URL_ENV,
 } from "../foundation/constants.mjs";
 import { INTAKE_STATUS } from "../foundation/board-vocabulary.mjs";
@@ -750,7 +751,7 @@ export function readIntakeOutcome(opts, requestId, log = () => {}, run = runCli)
   }
   const request = read.data?.request ?? {};
   const status = typeof request.status === "string" ? request.status : null;
-  return { ok: true, settled: status !== null && status !== "pending", status, error: null };
+  return { ok: true, settled: status !== null && status !== INTAKE_STATUS.PENDING, status, error: null };
 }
 
 /** A non-empty trimmed string, or null. */
@@ -1143,7 +1144,7 @@ export function createLogger(opts) {
     component: "supervisor",
     // One file holds every actor kind's lines, so each line names its kind.
     // `unknown` keeps the field shaped for a caller that has no parsed opts.
-    meta: { actor_kind: opts.actorKind ?? "unknown" },
+    meta: { actor_kind: opts.actorKind ?? UNKNOWN_VALUE },
     ...(file === null ? {} : { sinks: [stderrSink, file] }),
   });
 

@@ -17,7 +17,7 @@ import {
   STATUS_IN_PROGRESS,
   STATUS_IN_REVIEW,
   STATUS_TODO,
-  BOARD_ACTOR_ID, ROUTE_UNASSIGNED_MS, SYSTEM_KIND,
+  BOARD_ACTOR_ID, ROUTE_UNASSIGNED_MS, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import { buildDecisionPacket } from "../foundation/decision-packet.mjs";
 import { evolutionFactsOf } from "../foundation/evolution-facts.mjs";
@@ -27,6 +27,7 @@ import {
   ACCEPTANCE_MODE,
   COMMENT_KIND,
   INTAKE_STATUS,
+  RELATION_TYPE,
   REVIEW_CARD_LABEL,
   ROLE_LANE,
   TASK_KIND,
@@ -814,7 +815,7 @@ function strandedTodoAlerts(opts, config, invoke, log) {
   if (typeof agent !== "string" || agent === "") return [];
   const todoRead = invoke(["issue", "list", "--status", STATUS_TODO, "--limit", String(opts.boardLimit)]);
   if (!todoRead.ok) {
-    log(`workflow: stranded-todo read failed (${todoRead.error ?? "unknown"})`);
+    log(`workflow: stranded-todo read failed (${todoRead.error ?? UNKNOWN_VALUE})`);
     return [];
   }
   const todoTasks = Array.isArray(todoRead.data?.tasks) ? todoRead.data.tasks : [];
@@ -824,7 +825,7 @@ function strandedTodoAlerts(opts, config, invoke, log) {
     if (poolRead.ok) {
       unassignedPool = Array.isArray(poolRead.data?.candidates) ? poolRead.data.candidates : [];
     } else {
-      log(`workflow: stranded-pool read failed (${poolRead.error ?? "unknown"})`);
+      log(`workflow: stranded-pool read failed (${poolRead.error ?? UNKNOWN_VALUE})`);
     }
   }
   const roleSet =
@@ -885,7 +886,7 @@ function strandedTodoAlerts(opts, config, invoke, log) {
 function readDecisionPacket({ invoke, log, action, ref }) {
   const omit = (where, error) => {
     log(
-      `evolution decision packet omitted for ${ref} (${where}: ${error ?? "unknown"}) — ` +
+      `evolution decision packet omitted for ${ref} (${where}: ${error ?? UNKNOWN_VALUE}) — ` +
         "the row still enqueues",
       { level: "warn" },
     );
@@ -1047,7 +1048,7 @@ export async function runWorkflowPass(opts, config, log) {
       // already happening; a missing comment is the failure this exists to fix.
       log(
         `workflow: could not write the landing hold comment on ${identifier} ` +
-          `(${wrote.error ?? "unknown"}) — the next tick retries it`,
+          `(${wrote.error ?? UNKNOWN_VALUE}) — the next tick retries it`,
         { level: "warn" },
       );
       return;
@@ -1089,7 +1090,7 @@ export async function runWorkflowPass(opts, config, log) {
   if (planData === null || planData.workflow === undefined || planData.workflow === null) {
     log(
       `workflow: issue reconcile --workflow returned no plan ` +
-        `(${planRead.ok ? "the board did not answer with a workflow plan" : planRead.error ?? "unknown"})`,
+        `(${planRead.ok ? "the board did not answer with a workflow plan" : planRead.error ?? UNKNOWN_VALUE})`,
     );
     return {
       dryRun: opts.dryRun,
@@ -1172,7 +1173,7 @@ export async function runWorkflowPass(opts, config, log) {
       if (listed.ok && Array.isArray(listed.data.children) && listed.data.children.some((edge) => edge.target === childRef)) {
         return { ok: true };
       }
-      const added = invoke(["relation", "add", epicRef, "--type", "parent", "--target", childRef]);
+      const added = invoke(["relation", "add", epicRef, "--type", RELATION_TYPE.PARENT, "--target", childRef]);
       return added.ok ? { ok: true } : boardRefusal(added);
     },
     // ADR 0027 §6.2 — detach the finished increment before the next one is
@@ -1357,7 +1358,7 @@ export async function runWorkflowPass(opts, config, log) {
           if (!wrote.ok) {
             log(
               `workflow: landing hold cleared for ${action.original_ref}, but the card note ` +
-                `could not be written (${wrote.error ?? "unknown"})`,
+                `could not be written (${wrote.error ?? UNKNOWN_VALUE})`,
               { level: "warn" },
             );
           }
