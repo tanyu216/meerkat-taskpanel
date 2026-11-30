@@ -93,11 +93,6 @@
     },
     {
       "value": "acceptance_changed",
-      "file": "src/core/commands/tasks.mjs",
-      "count": 2
-    },
-    {
-      "value": "acceptance_changed",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -108,22 +103,12 @@
     },
     {
       "value": "acceptance_override",
-      "file": "src/core/commands/tasks.mjs",
-      "count": 1
-    },
-    {
-      "value": "acceptance_override",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
     {
       "value": "acceptance_override",
       "file": "web/src/lib/events.js",
-      "count": 1
-    },
-    {
-      "value": "acceptance_pruned",
-      "file": "src/core/commands/tasks.mjs",
       "count": 1
     },
     {
@@ -218,28 +203,13 @@
     },
     {
       "value": "attachment_added",
-      "file": "src/core/commands/attachments.mjs",
-      "count": 1
-    },
-    {
-      "value": "attachment_added",
       "file": "web/src/lib/events.js",
       "count": 2
     },
     {
       "value": "attachment_removed",
-      "file": "src/core/commands/attachments.mjs",
-      "count": 1
-    },
-    {
-      "value": "attachment_removed",
       "file": "web/src/lib/events.js",
       "count": 2
-    },
-    {
-      "value": "attachment_updated",
-      "file": "src/core/commands/attachments.mjs",
-      "count": 1
     },
     {
       "value": "attachment_updated",
@@ -523,16 +493,6 @@
     },
     {
       "value": "comment_added",
-      "file": "src/core/commands/comments.mjs",
-      "count": 1
-    },
-    {
-      "value": "comment_added",
-      "file": "src/core/commands/rollup.mjs",
-      "count": 1
-    },
-    {
-      "value": "comment_added",
       "file": "web/src/lib/events.js",
       "count": 3
     },
@@ -794,11 +754,6 @@
     {
       "value": "epic",
       "file": "web/src/stores/board.js",
-      "count": 1
-    },
-    {
-      "value": "epic_auto_start",
-      "file": "src/core/commands/rollup.mjs",
       "count": 1
     },
     {
@@ -1193,11 +1148,6 @@
     },
     {
       "value": "intake_consumed",
-      "file": "src/core/commands/intake.mjs",
-      "count": 1
-    },
-    {
-      "value": "intake_consumed",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -1209,11 +1159,6 @@
     {
       "value": "intake_consumed",
       "file": "web/src/stores/board.js",
-      "count": 1
-    },
-    {
-      "value": "intake_failed",
-      "file": "src/core/commands/intake.mjs",
       "count": 1
     },
     {
@@ -1233,22 +1178,12 @@
     },
     {
       "value": "intake_requested",
-      "file": "src/core/commands/intake.mjs",
-      "count": 1
-    },
-    {
-      "value": "intake_requested",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
     {
       "value": "intake_requested",
       "file": "web/src/lib/events.js",
-      "count": 1
-    },
-    {
-      "value": "label_gc",
-      "file": "src/core/commands/labels.mjs",
       "count": 1
     },
     {
@@ -1643,11 +1578,6 @@
     },
     {
       "value": "project_created",
-      "file": "src/core/commands/projects.mjs",
-      "count": 1
-    },
-    {
-      "value": "project_created",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -1655,11 +1585,6 @@
       "value": "project_created",
       "file": "web/src/lib/events.js",
       "count": 1
-    },
-    {
-      "value": "project_updated",
-      "file": "src/core/commands/projects.mjs",
-      "count": 2
     },
     {
       "value": "project_updated",
@@ -1743,11 +1668,6 @@
     },
     {
       "value": "relation_added",
-      "file": "src/core/commands/relations.mjs",
-      "count": 1
-    },
-    {
-      "value": "relation_added",
       "file": "web/src/lib/events.js",
       "count": 2
     },
@@ -1758,43 +1678,18 @@
     },
     {
       "value": "relation_removed",
-      "file": "src/core/commands/relations.mjs",
-      "count": 1
-    },
-    {
-      "value": "relation_removed",
       "file": "web/src/lib/events.js",
       "count": 2
     },
     {
       "value": "relation_removed",
       "file": "web/src/stores/board.js",
-      "count": 1
-    },
-    {
-      "value": "report_waived",
-      "file": "src/core/commands/reports.mjs",
-      "count": 1
-    },
-    {
-      "value": "report_waived",
-      "file": "src/core/commands/tasks.mjs",
-      "count": 1
-    },
-    {
-      "value": "report_waived",
-      "file": "src/foundation/wire.mjs",
       "count": 1
     },
     {
       "value": "report_waived",
       "file": "web/src/lib/events.js",
       "count": 3
-    },
-    {
-      "value": "report_written",
-      "file": "src/core/commands/reports.mjs",
-      "count": 2
     },
     {
       "value": "report_written",
@@ -1958,11 +1853,6 @@
     },
     {
       "value": "session_closed",
-      "file": "src/core/commands/agent-sessions.mjs",
-      "count": 1
-    },
-    {
-      "value": "session_closed",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -1970,11 +1860,6 @@
       "value": "session_closed",
       "file": "web/src/lib/events.js",
       "count": 3
-    },
-    {
-      "value": "session_registered",
-      "file": "src/core/commands/agent-sessions.mjs",
-      "count": 1
     },
     {
       "value": "session_registered",
@@ -2053,17 +1938,7 @@
     },
     {
       "value": "task_archived",
-      "file": "src/core/commands/tasks.mjs",
-      "count": 2
-    },
-    {
-      "value": "task_archived",
       "file": "web/src/lib/events.js",
-      "count": 2
-    },
-    {
-      "value": "task_claimed",
-      "file": "src/core/commands/tasks.mjs",
       "count": 2
     },
     {
@@ -2073,23 +1948,8 @@
     },
     {
       "value": "task_created",
-      "file": "src/core/commands/tasks.mjs",
-      "count": 2
-    },
-    {
-      "value": "task_created",
       "file": "web/src/lib/events.js",
       "count": 2
-    },
-    {
-      "value": "task_delivered",
-      "file": "src/core/commands/reports.mjs",
-      "count": 2
-    },
-    {
-      "value": "task_delivered",
-      "file": "src/core/commands/rollup.mjs",
-      "count": 1
     },
     {
       "value": "task_delivered",
@@ -2098,16 +1958,6 @@
     },
     {
       "value": "task_heartbeat",
-      "file": "src/core/commands/tasks.mjs",
-      "count": 1
-    },
-    {
-      "value": "task_heartbeat",
-      "file": "src/foundation/constants.mjs",
-      "count": 1
-    },
-    {
-      "value": "task_heartbeat",
       "file": "web/src/lib/activity-feed.js",
       "count": 1
     },
@@ -2118,27 +1968,12 @@
     },
     {
       "value": "task_moved",
-      "file": "src/core/commands/tasks.mjs",
-      "count": 2
-    },
-    {
-      "value": "task_moved",
-      "file": "src/orchestrator/interrupts.mjs",
-      "count": 1
-    },
-    {
-      "value": "task_moved",
       "file": "web/src/lib/activity.js",
       "count": 1
     },
     {
       "value": "task_moved",
       "file": "web/src/lib/events.js",
-      "count": 2
-    },
-    {
-      "value": "task_reopened",
-      "file": "src/core/commands/tasks.mjs",
       "count": 2
     },
     {
@@ -2150,16 +1985,6 @@
       "value": "task_reopened",
       "file": "web/src/lib/events.js",
       "count": 2
-    },
-    {
-      "value": "task_resumed",
-      "file": "src/core/commands/comments.mjs",
-      "count": 1
-    },
-    {
-      "value": "task_resumed",
-      "file": "src/orchestrator/interrupts.mjs",
-      "count": 1
     },
     {
       "value": "task_resumed",
@@ -2175,11 +2000,6 @@
       "value": "task_resumed",
       "file": "web/src/lib/events.js",
       "count": 2
-    },
-    {
-      "value": "task_updated",
-      "file": "src/core/commands/tasks.mjs",
-      "count": 1
     },
     {
       "value": "task_updated",

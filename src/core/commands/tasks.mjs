@@ -22,6 +22,7 @@ import {
   HUMAN_KIND,
   TASK_LIST_DEFAULT_LIMIT,
 } from "../../foundation/constants.mjs";
+import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
 import { orderTasks, taskOrderDebugEntry } from "../../foundation/task-order.mjs";
 import {
@@ -434,7 +435,7 @@ export function createTask(ctx, input) {
         taskId: task.id,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "task_created",
+        event: ACTIVITY_EVENT.TASK_CREATED,
         changes: {
           project_id: task.projectId,
           identifier: task.identifier,
@@ -454,7 +455,7 @@ export function createTask(ctx, input) {
 
   if (typeof ctx.logger === "function") {
     ctx.logger({
-      event: "task_created",
+      event: ACTIVITY_EVENT.TASK_CREATED,
       identifier: task.identifier,
       project_id: task.projectId,
       kind: task.kind,
@@ -766,7 +767,7 @@ function applyAcceptanceOverride(ctx, input) {
     taskId: updated.id,
     actorKind: actor.kind,
     actorId: actor.id,
-    event: "acceptance_override",
+    event: ACTIVITY_EVENT.ACCEPTANCE_OVERRIDE,
     changes: {
       from: current,
       to: next,
@@ -972,7 +973,7 @@ export function updateTask(ctx, input) {
               taskId: current.id,
               actorKind: actor.kind,
               actorId: actor.id,
-              event: "acceptance_pruned",
+              event: ACTIVITY_EVENT.ACCEPTANCE_PRUNED,
               changes: {
                 reason,
                 removed: current.acceptance.filter((text) => dropKeys.has(acceptanceKey(text))),
@@ -1003,7 +1004,7 @@ export function updateTask(ctx, input) {
               taskId: current.id,
               actorKind: actor.kind,
               actorId: actor.id,
-              event: "acceptance_changed",
+              event: ACTIVITY_EVENT.ACCEPTANCE_CHANGED,
               changes: { added, revision: task.acceptanceRevision },
               createdAt: now,
             });
@@ -1135,7 +1136,7 @@ export function updateTask(ctx, input) {
               taskId: current.id,
               actorKind: actor.kind,
               actorId: actor.id,
-              event: "acceptance_changed",
+              event: ACTIVITY_EVENT.ACCEPTANCE_CHANGED,
               changes: { added: fresh, revision: task.acceptanceRevision },
               createdAt: now,
             });
@@ -1266,7 +1267,7 @@ export function updateTask(ctx, input) {
         taskId: updated.id,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "task_updated",
+        event: ACTIVITY_EVENT.TASK_UPDATED,
         changes: {
           fields: Object.keys(patch),
           ...(dictionaryAudit.length > 0 ? { dictionaries: dictionaryAudit } : {}),
@@ -1506,7 +1507,7 @@ function performClaim(ctx, input) {
     taskId: task.id,
     actorKind: actor.kind,
     actorId: actor.id,
-    event: "task_claimed",
+    event: ACTIVITY_EVENT.TASK_CLAIMED,
     changes: {
       from: fromStatus,
       to: task.status,
@@ -1588,7 +1589,7 @@ export function claim(ctx, input) {
   // returning `reused`); a real claim is.
   if (typeof ctx.logger === "function" && result.reused !== true) {
     ctx.logger({
-      event: "task_claimed",
+      event: ACTIVITY_EVENT.TASK_CLAIMED,
       identifier: result.task.identifier,
       status: result.task.status,
       ...(result.stole === true ? { stole: true } : {}),
@@ -1647,7 +1648,7 @@ export function heartbeat(ctx, input) {
         taskId: task.id,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "task_heartbeat",
+        event: ACTIVITY_EVENT.TASK_HEARTBEAT,
         changes: { heartbeatAt: task.heartbeatAt },
         createdAt: now,
       });
@@ -1904,7 +1905,7 @@ export function moveStatus(ctx, input) {
         // from the audit row's event-name line itself. Do not put that
         // colon-suffixed key in a comment above it — the scanner finds the
         // first matching line and would read the comment instead.
-        event: reopenReason !== null ? "task_reopened" : waiver === null ? "task_moved" : "report_waived",
+        event: reopenReason !== null ? ACTIVITY_EVENT.TASK_REOPENED : waiver === null ? ACTIVITY_EVENT.TASK_MOVED : ACTIVITY_EVENT.REPORT_WAIVED,
         changes:
           reopenReason !== null
             ? {
@@ -1966,7 +1967,7 @@ export function moveStatus(ctx, input) {
   // a delivery: a rolled-back move did not happen.
   if (observed !== null && input.requireTerminalSource !== true && typeof ctx.logger === "function") {
     ctx.logger({
-      event: "task_moved",
+      event: ACTIVITY_EVENT.TASK_MOVED,
       ...observed,
       actor: `${actor.kind}:${actor.id}`,
     });
@@ -1993,7 +1994,7 @@ export function reopenStatus(ctx, input) {
   if (typeof ctx.logger === "function") {
     const actor = input.actor;
     ctx.logger({
-      event: "task_reopened",
+      event: ACTIVITY_EVENT.TASK_REOPENED,
       identifier: task.identifier,
       to: task.status,
       reason: input.reason ?? null,
@@ -2052,7 +2053,7 @@ export function archive(ctx, input) {
         taskId: task.id,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "task_archived",
+        event: ACTIVITY_EVENT.TASK_ARCHIVED,
         changes: {
           from: current.status,
           archivedAt: task.archivedAt,
@@ -2067,7 +2068,7 @@ export function archive(ctx, input) {
 
   if (typeof ctx.logger === "function") {
     ctx.logger({
-      event: "task_archived",
+      event: ACTIVITY_EVENT.TASK_ARCHIVED,
       identifier: task.identifier,
       status: task.status,
       actor: `${actor.kind}:${actor.id}`,

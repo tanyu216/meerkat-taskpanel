@@ -36,6 +36,7 @@ import {
   isValidProjectPrefix,
   projectPrefix,
 } from "../../foundation/ids.mjs";
+import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
 import { actorOf } from "./context.mjs";
 
@@ -274,7 +275,7 @@ export function createProject(ctx, input) {
         taskId: null,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "project_created",
+        event: ACTIVITY_EVENT.PROJECT_CREATED,
         changes: { project: project.id },
         createdAt: ctx.now(),
       });
@@ -337,7 +338,7 @@ export function updateProject(ctx, input) {
         taskId: null,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "project_updated",
+        event: ACTIVITY_EVENT.PROJECT_UPDATED,
         changes: { project: input.id, fields: Object.keys(patch) },
         createdAt: ctx.now(),
       });
@@ -368,7 +369,7 @@ export function readmeSet(ctx, input) {
         taskId: null,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "project_updated",
+        event: ACTIVITY_EVENT.PROJECT_UPDATED,
         changes: { project: input.id, fields: ["readme"] },
         createdAt: ctx.now(),
       });

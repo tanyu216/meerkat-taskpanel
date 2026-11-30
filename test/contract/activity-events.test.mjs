@@ -5,9 +5,11 @@
  *   * every declared event has at least one writer, so the enum never grows a
  *     dead word (the two names that had none are removed by this round).
  *
- * The scan reads `activities.append({ … event: "…" … })` call sites. Logger
- * events (`schema_stale`, `label_gc_failed`, `container_sweep`, …) are not
- * activities and are not in scope.
+ * The scan reads `activities.append({ … event: … })` call sites. The writer names
+ * the event either as a literal (`event: "task_created"`) or, since TP-0523, as the
+ * vocabulary reference (`event: ACTIVITY_EVENT.TASK_CREATED`); both resolve to the
+ * same declared value. Logger events (`schema_stale`, `label_gc_failed`,
+ * `container_sweep`, …) are not activities and are not in scope.
  *
  * The second half of the coverage question is the writer side: a *declared*
  * event proves the vocabulary is honest, not that every mutating command writes
@@ -25,7 +27,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { describe, it } from "node:test";
 
-import { ACTIVITY_EVENTS, HISTORICAL_ACTIVITY_EVENTS } from "../../src/core/domain/enums.mjs";
+import { ACTIVITY_EVENT, ACTIVITY_EVENTS, HISTORICAL_ACTIVITY_EVENTS } from "../../src/core/domain/enums.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SRC = join(ROOT, "src");
@@ -40,7 +42,7 @@ function* walk(dir) {
   }
 }
 
-/** `event name -> file:line` for every `activities.append({… event: "…" …})`. */
+/** `event name -> file:line` for every `activities.append({… event: … })`. */
 function producers() {
   const found = new Map();
   for (const file of walk(SRC)) {
@@ -51,10 +53,16 @@ function producers() {
       for (let j = i; j < limit; j += 1) {
         const at = lines[j].indexOf("event:");
         if (at !== -1) {
-          // One `event:` expression can name more than one literal
-          // (`cond ? "report_waived" : "task_moved"`); all of them are writers.
-          for (const match of lines[j].slice(at + "event:".length).matchAll(/["']([a-z_]+)["']/g)) {
-            found.set(match[1], `${relative(ROOT, file)}:${j + 1}`);
+          const expression = lines[j].slice(at + "event:".length);
+          const where = `${relative(ROOT, file)}:${j + 1}`;
+          // One `event:` expression can name more than one value
+          // (`cond ? ACTIVITY_EVENT.REPORT_WAIVED : ACTIVITY_EVENT.TASK_MOVED`).
+          // A literal and the vocabulary reference are both writers of the value.
+          for (const match of expression.matchAll(/["']([a-z_]+)["']/g)) found.set(match[1], where);
+          for (const match of expression.matchAll(/ACTIVITY_EVENT\.([A-Z_]+)/g)) {
+            const name = ACTIVITY_EVENT[match[1]];
+            assert.ok(name, `unknown ACTIVITY_EVENT member ${match[1]} at ${where}`);
+            found.set(name, where);
           }
           break;
         }

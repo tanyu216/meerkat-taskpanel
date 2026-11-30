@@ -6,6 +6,7 @@
  * database is what actually guarantees them.
  */
 
+import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { RELATION_TYPE } from "../domain/enums.mjs";
 import {
@@ -99,7 +100,7 @@ export function addRelation(ctx, input) {
         taskId: target.id,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "relation_added",
+        event: ACTIVITY_EVENT.RELATION_ADDED,
         changes: { relationId: relation.id, type: relation.type, source: relation.source, target: relation.target },
         createdAt: now,
       });
@@ -138,7 +139,7 @@ export function removeRelation(ctx, input) {
         taskId: relation.target,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "relation_removed",
+        event: ACTIVITY_EVENT.RELATION_REMOVED,
         changes: { relationId: relation.id, type: relation.type, source: relation.source, target: relation.target },
         createdAt: now,
       });

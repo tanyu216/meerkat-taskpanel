@@ -14,6 +14,8 @@
  * runtime defaults. Path handling lives in `src/core/storage/paths.mjs`.
  */
 
+import { ACTIVITY_EVENT } from "./board-vocabulary.mjs";
+
 export const CLI_NAME = "taskctl";
 export const SKILL_NAME = "meerkat";
 export const VERSION = "0.3.0";
@@ -614,7 +616,7 @@ export const SSE_REPLAY_LIMIT = 500;
  * renders changes, so it is filtered out of the stream. The row still exists in
  * `task_activities` — this is a *projection* rule, not a storage one.
  */
-export const SSE_NOISE_EVENTS = Object.freeze(["task_heartbeat"]);
+export const SSE_NOISE_EVENTS = Object.freeze([ACTIVITY_EVENT.TASK_HEARTBEAT]);
 
 /**
  * The one **named** SSE frame: the server's notice that it is ending the stream

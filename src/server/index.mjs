@@ -1035,6 +1035,8 @@ export function startLabelGc(input) {
       result = board.commands.collectUnusedLabels({ ttlDays });
       if ((result.archived.length > 0 || result.mismatched.length > 0) && typeof logger === "function") {
         logger({
+          // A log event (`docs/ops/observability.md` § event catalogue), not the
+          // `label_gc` activity row `labels.mjs` writes — same word, another vocabulary.
           event: "label_gc",
           archived: result.archived.length,
           kept: result.kept,

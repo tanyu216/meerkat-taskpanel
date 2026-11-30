@@ -20,6 +20,7 @@
 
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
+import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
 import { actorOf } from "./context.mjs";
@@ -60,7 +61,7 @@ export function addAttachment(ctx, input) {
         taskId: task.id,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "attachment_added",
+        event: ACTIVITY_EVENT.ATTACHMENT_ADDED,
         changes: {
           attachmentId: attachment.id,
           filename: attachment.filename,
@@ -129,7 +130,7 @@ export function storeAttachmentContent(ctx, { attachment, path, body, actor: raw
           taskId: attachment.taskId,
           actorKind: actor.kind,
           actorId: actor.id,
-          event: "attachment_updated",
+          event: ACTIVITY_EVENT.ATTACHMENT_UPDATED,
           changes: {
             attachmentId: attachment.id,
             filename: attachment.filename,
@@ -207,7 +208,7 @@ export function removeAttachment(ctx, { attachment, path, actor: rawActor }) {
           taskId: attachment.taskId,
           actorKind: actor.kind,
           actorId: actor.id,
-          event: "attachment_removed",
+          event: ACTIVITY_EVENT.ATTACHMENT_REMOVED,
           changes: {
             attachmentId: attachment.id,
             filename: attachment.filename,

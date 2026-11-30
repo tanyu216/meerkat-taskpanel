@@ -18,6 +18,7 @@
  * transaction with one activity (the same rule the dictionary follows).
  */
 
+import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
 import { LABEL_PALETTE, LABEL_TTL_DAYS_DEFAULT } from "../../foundation/constants.mjs";
 import { BOARD_ACTOR } from "./context.mjs";
 import { isCollectable, labelDisplayName, nextColor, normalizeLabelName } from "../domain/labels.mjs";
@@ -191,7 +192,7 @@ export function collectUnusedLabels(ctx, input = {}) {
           taskId: null,
           actorKind: BOARD_ACTOR.kind,
           actorId: BOARD_ACTOR.id,
-          event: "label_gc",
+          event: ACTIVITY_EVENT.LABEL_GC,
           changes: {
             archived,
             kept: candidates.length - archived.length,

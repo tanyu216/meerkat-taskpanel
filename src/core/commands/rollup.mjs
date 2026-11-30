@@ -73,6 +73,7 @@
  */
 
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
+import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
 import { EVOLUTION_HOLD_CODES, ROLLUP_NO_EVIDENCE_NOTE } from "../../foundation/constants.mjs";
 import { evolutionRollupGapOf, rollupEvidenceOf, rollupGapOf } from "../domain/acceptance.mjs";
 import { normalizeCommentCreate } from "../domain/comment.mjs";
@@ -214,7 +215,7 @@ export function advanceContainer(ctx, containerId, now, options = {}) {
     taskId: container.id,
     actorKind: BOARD_ACTOR.kind,
     actorId: BOARD_ACTOR.id,
-    event: "task_delivered",
+    event: ACTIVITY_EVENT.TASK_DELIVERED,
     changes: {
       from: container.status,
       to: moved.status,
@@ -291,7 +292,7 @@ export function startContainer(ctx, containerId, now, options = {}) {
     taskId: container.id,
     actorKind: BOARD_ACTOR.kind,
     actorId: BOARD_ACTOR.id,
-    event: "epic_auto_start",
+    event: ACTIVITY_EVENT.EPIC_AUTO_START,
     changes: {
       from: container.status,
       to: moved.status,
@@ -605,7 +606,7 @@ function appendSystemNote(ctx, taskId, body, now, refs) {
     taskId,
     actorKind: BOARD_ACTOR.kind,
     actorId: BOARD_ACTOR.id,
-    event: "comment_added",
+    event: ACTIVITY_EVENT.COMMENT_ADDED,
     changes: { commentId: comment.id, kind: comment.kind },
     createdAt: now,
   });

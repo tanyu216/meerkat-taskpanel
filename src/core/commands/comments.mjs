@@ -4,6 +4,7 @@
  */
 
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
+import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
 import { resumeDecision } from "../domain/awaiting.mjs";
 import { normalizeCommentCreate } from "../domain/comment.mjs";
 import { STATUS } from "../domain/enums.mjs";
@@ -48,7 +49,7 @@ export function addComment(ctx, input) {
         taskId: task.id,
         actorKind: actor.kind,
         actorId: actor.id,
-        event: "comment_added",
+        event: ACTIVITY_EVENT.COMMENT_ADDED,
         changes: { commentId: stored.id, kind: stored.kind },
         createdAt: now,
       });
@@ -73,7 +74,7 @@ export function addComment(ctx, input) {
             taskId: task.id,
             actorKind: actor.kind,
             actorId: actor.id,
-            event: "task_resumed",
+            event: ACTIVITY_EVENT.TASK_RESUMED,
             changes: { commentId: stored.id, from: STATUS.AWAITING, to: moved.status },
             createdAt: now,
           });
