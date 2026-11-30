@@ -20,6 +20,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
 
 // The names live in the shared foundation module now; re-exported because this
@@ -186,7 +187,7 @@ function cardKey(card) {
   if (String(card?.queue_kind ?? "") === "question") {
     return `q\u0000${String(card.card ?? "")}\u0000${String(card.question_id ?? "")}`;
   }
-  return `${String(card.card ?? card.id ?? "")}\u0000${String(card.role ?? "worker")}`;
+  return `${String(card.card ?? card.id ?? "")}\u0000${String(card.role ?? ROLE_LANE.WORKER)}`;
 }
 
 /** A row's delivery round; older rows may only carry `delivery_round`. */
@@ -213,9 +214,9 @@ function normaliseRow(row, id = undefined) {
   return {
     version: 1,
     ...row,
-    id: id ?? row.id ?? `${row.card}-${row.role ?? "worker"}`,
+    id: id ?? row.id ?? `${row.card}-${row.role ?? ROLE_LANE.WORKER}`,
     queue_kind: row.queue_kind ?? "handoff",
-    role: row.role ?? "worker",
+    role: row.role ?? ROLE_LANE.WORKER,
     ...continuityFields(row),
     // The board identity selected for this handoff (Jobs/Linus/Turing). It is
     // additive metadata: the dedupe key stays (card, role).
@@ -775,7 +776,7 @@ function ledgerOwnsRow(ledgerRow, row) {
   return (
     typeof ledgerRow?.card === "string" &&
     ledgerRow.card === String(row.card ?? "") &&
-    String(ledgerRow?.role ?? "worker") === String(row.role ?? "worker")
+    String(ledgerRow?.role ?? ROLE_LANE.WORKER) === String(row.role ?? ROLE_LANE.WORKER)
   );
 }
 
@@ -929,7 +930,7 @@ export function planDeadRowRecovery(input = {}) {
         // A review gets a code of its own so the hold is legible; it is parked
         // like a worker (ADR 0009) instead of being replayed forever.
         code:
-          String(row.role ?? "worker") === "reviewer"
+          String(row.role ?? ROLE_LANE.WORKER) === "reviewer"
             ? "REVIEW_SESSION_UNRESTORABLE"
             : "WORKER_SESSION_UNRESTORABLE",
       };

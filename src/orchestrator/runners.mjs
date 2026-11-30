@@ -22,6 +22,7 @@ import {
   STATUS_TODO,
 } from "../foundation/constants.mjs";
 
+import { LANDING_TIER, ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 import { PROJECT_DIR_CODES } from "../foundation/project-dir.mjs";
 import {
@@ -1286,7 +1287,7 @@ export async function runWorkflowTick(deps) {
           await step(setMeta, "setMeta", action.original_ref, {
             landing_state: "resolving",
             landing_resolution_ref: resolutionRef,
-            landing_resolution_tier: action.tier ?? "assignee",
+            landing_resolution_tier: action.tier ?? LANDING_TIER.ASSIGNEE,
             landing_resolution_round: String(action.round ?? 1),
           });
           break;
@@ -1355,9 +1356,9 @@ export async function runWorkflowTick(deps) {
           await step(setMeta, "setMeta", action.resolution_ref, {
             rework_round: String(Number(action.resolution_round ?? 1) + 1),
             landing_resolution_rejects: "0",
-            landing_resolution_tier: "worker",
+            landing_resolution_tier: LANDING_TIER.WORKER,
           });
-          await step(assignCard, "assign", action.resolution_ref, action.assignee ?? "worker");
+          await step(assignCard, "assign", action.resolution_ref, action.assignee ?? ROLE_LANE.WORKER);
           await step(comment, "comment", action.resolution_ref, {
             kind: "change",
             body:
@@ -1755,7 +1756,7 @@ export function resolveRoleTarget(opts, config, action, card) {
   });
   const role = review
     ? selectRole(roleSet, action.agent, "reviewer")
-    : (selectRole(roleSet, action.agent, "worker") ?? selectWorkerRole(roleSet));
+    : (selectRole(roleSet, action.agent, ROLE_LANE.WORKER) ?? selectWorkerRole(roleSet));
 
   // Installation location is the routing. The chosen kind can fall back to
   // another kind that also carries this role, and it can be `null` — then the
@@ -1826,7 +1827,7 @@ function assignmentMismatch(card, review, role, roleSet) {
     assignee.name !== null && String(assignee.kind ?? "").trim().toLowerCase() !== "human";
   const expectedName = override ?? (assigned ? assignee.name : null);
   if (expectedName === null) return null;
-  const expected = roleSet === null ? null : selectRole(roleSet, expectedName, "worker");
+  const expected = roleSet === null ? null : selectRole(roleSet, expectedName, ROLE_LANE.WORKER);
   if (role !== null && expected !== null && role.agent.toLowerCase() === expected.agent.toLowerCase()) {
     return null;
   }
@@ -1939,7 +1940,7 @@ export function wakeHandoff(opts, config, action, card, resident = false) {
   return {
     isReview,
     executorReady,
-    role: isReview ? "reviewer" : "worker",
+    role: isReview ? "reviewer" : ROLE_LANE.WORKER,
     agentRole,
     // `null` means "no kind that carries this role can start": the caller must
     // report and refuse the dispatch instead of spawning on a wrong platform.

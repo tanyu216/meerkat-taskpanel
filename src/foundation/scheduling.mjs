@@ -21,6 +21,7 @@
  */
 
 import { cardDirRel, cardFileRel } from "./card-brief.mjs";
+import { ROLE_LANE } from "./board-vocabulary.mjs";
 import {
   CLAIM_STALE_ANY_MS,
   CLAIM_STALE_SAME_MS,
@@ -480,8 +481,8 @@ export function planClaimIdentity(candidate, input = {}) {
     return defer(`assigned to a human (${assignee})`);
   }
 
-  const lane = review ? "reviewer" : "worker";
-  const otherLane = lane === "worker" ? "reviewer" : "worker";
+  const lane = review ? "reviewer" : ROLE_LANE.WORKER;
+  const otherLane = lane === ROLE_LANE.WORKER ? "reviewer" : ROLE_LANE.WORKER;
   // 4. No role layer loaded (a test, or a caller that injected none): the
   //    assignee name is the only identity available.
   const role = roleSet === null ? null : selectRole(roleSet, assignee, lane);
@@ -1237,7 +1238,7 @@ export const REVIEWER_SYSTEM_PROMPT_FALLBACK = [
  * @returns {string}
  */
 export function buildSessionSystemPrompt(input = {}) {
-  const reviewer = String(input.lane ?? "worker") === "reviewer";
+  const reviewer = String(input.lane ?? ROLE_LANE.WORKER) === "reviewer";
   const ref = promptText(input.cardRef) ?? "<card>";
   const project = promptText(input.project) ?? "<project id>";
   const lines = [];

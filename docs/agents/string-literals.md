@@ -8,28 +8,35 @@ enumeration — but until this page and its checker existed, both depended on a 
 
 ## The rule
 
-1. **A business value is declared in the module that owns its enumeration.** Kinds, comment
-   kinds, activity events and the rest live in `src/core/domain/enums.mjs`; the card's acceptance
-   vocabulary in `src/core/domain/acceptance-mode.mjs`; the error codes in
+1. **A business value is declared in the module that owns its enumeration** — or, when a layer
+   that may not import `core` must spell it, in the foundation module that holds its wire
+   literal while `src/core/domain/enums.mjs` keeps the enumeration's definition. The card's
+   acceptance vocabulary lives in `src/core/domain/acceptance-mode.mjs`; the error codes in
    `src/foundation/errors.mjs`; the configuration inventory and the CLI names in
-   `src/foundation/constants.mjs`. The statuses are split by TS-11 and TS-12: their **wire
-   values** are the `STATUS_*` literals in `src/foundation/constants.mjs`, and
-   `src/core/domain/enums.mjs` composes the closed `STATUSES`/`STATUS` from them — the
-   enumeration stays the domain's definition, the literals have one home reachable from
-   `foundation` and `orchestrator`. Those modules are the sources; a second module that needs one
-   of their values **references it through the source** (the named enum member —
-   `STATUS.BLOCKED`, `TASK_KIND.EPIC` — or the owning constant) instead of spelling the string
-   again.
+   `src/foundation/constants.mjs`; the closed card vocabularies listed in the ownership map
+   below (`src/foundation/board-vocabulary.mjs`, `src/foundation/loop-state.mjs`,
+   `src/foundation/constants.mjs`) hold one literal each, and `enums.mjs` derives its arrays
+   from them. The statuses are split by TS-11 and TS-12: their **wire values** are the
+   `STATUS_*` literals in `src/foundation/constants.mjs`, and `src/core/domain/enums.mjs`
+   composes the closed `STATUSES`/`STATUS` from them — the enumeration stays the domain's
+   definition, the literals have one home reachable from `foundation` and `orchestrator`.
+   Those modules are the sources; a second module that needs one of their values **references
+   it through the source** (the named enum member — `STATUS.BLOCKED`, `TASK_KIND.EPIC` — or
+   the owning constant) instead of spelling the string again.
 
    A closed vocabulary **two layers below `core` need** has its wire literal in `foundation`,
    because `src/orchestrator/**` may import only `src/foundation/**`. `board-vocabulary.mjs`
-   (kinds, comment kinds, blocked reasons, acceptance modes, intake statuses, activity events)
-   and `loop-state.mjs` (queue/ledger statuses, queue kinds, control modes, pool/supervisor
-   verdicts) hold one literal per value; `enums.mjs` and `acceptance-mode.mjs` derive their
-   arrays from those objects and remain the enumeration's definition (TS-12). Both those
-   foundation modules and the deriving module are legitimate owners of the value. The same word
-   in two vocabularies is two constants: `BLOCKED_REASON.EXTERNAL` is not
-   `CONTROL_MODE.EXTERNAL`, and `QUEUE_STATUS.FAILED` is not `LEDGER_STATUS.FAILED`.
+   (kinds, comment kinds, blocked reasons, acceptance modes, intake statuses, activity events;
+   and — since TP-0522 — session statuses, dictionary kinds, evidence/attachment kinds,
+   acceptance statuses, awaiting reasons, priorities, relation types, the landing tier and the
+   role lane) and `loop-state.mjs` (queue/ledger statuses, queue kinds, control modes,
+   pool/supervisor verdicts) hold one literal per value; `enums.mjs` and
+   `acceptance-mode.mjs` derive their arrays from those objects and remain the enumeration's
+   definition (TS-12). Both those foundation modules and the deriving module are legitimate
+   owners of the value. The same word in two vocabularies is two constants:
+   `BLOCKED_REASON.EXTERNAL` is not `CONTROL_MODE.EXTERNAL`, and `QUEUE_STATUS.FAILED` is not
+   `LEDGER_STATUS.FAILED`. Which constant a given spelling means is the do-not-bind list
+   below, not the word.
 
    The error codes are the one family where the source is the `ERROR_CODES` table while the
    throw sites still spell the code; the baseline records those (they are most of it), and the
@@ -50,6 +57,69 @@ enumeration — but until this page and its checker existed, both depended on a 
 
 The scan surface is `src/**` and `web/src/**`, for `.mjs`, `.js` and a `.vue` file's
 `<script>` block. `test/`, `docs/`, `design/`, `skills/` and `scripts/` are not read.
+
+## The ownership map
+
+Each cross-layer vocabulary has **one source module**; that module declares the wire literal,
+and `core/domain` keeps the enumeration's definition (membership, order, unknown-value policy —
+TS-12) derived from it. A call site references the named member, never the word.
+
+| Vocabulary | Wire-literal source | Meaning | Enumeration (TS-12) |
+|---|---|---|---|
+| card statuses | `src/foundation/constants.mjs` (`STATUS_*`, TS-11) | a card's stage, plus the `awaiting` overlay | `src/core/domain/enums.mjs` (`STATUSES`/`STATUS`) |
+| task kinds, comment kinds, blocked reasons, acceptance modes, intake statuses, activity events | `src/foundation/board-vocabulary.mjs` | card kind, comment kind, block category, acceptance mode, intake lifecycle, activity event | `src/core/domain/enums.mjs` |
+| agent session statuses | `src/foundation/board-vocabulary.mjs` (`SESSION_STATUSES`) | a session's lifecycle: running / closed / failed | `src/core/domain/enums.mjs` |
+| dictionary kinds | `src/foundation/board-vocabulary.mjs` (`DICTIONARY_KINDS`) | which card column an actor fills: assignee / reporter | `src/core/domain/enums.mjs` |
+| evidence kinds | `src/foundation/board-vocabulary.mjs` (`EVIDENCE_KINDS`) | report anchor kind, in strength order | `src/core/domain/enums.mjs` |
+| attachment kinds | `src/foundation/board-vocabulary.mjs` (`ATTACHMENT_KINDS`) | inline content vs an attached file | `src/core/domain/enums.mjs` |
+| acceptance statuses | `src/foundation/board-vocabulary.mjs` (`ACCEPTANCE_STATUSES`) | one report item's status | `src/core/domain/enums.mjs` |
+| awaiting reasons | `src/foundation/board-vocabulary.mjs` (`AWAITING_REASONS`) | the E1–E5 category of a human request | `src/core/domain/enums.mjs` |
+| priorities | `src/foundation/board-vocabulary.mjs` (`PRIORITIES`) | task priority, low → urgent | `src/core/domain/enums.mjs` |
+| relation types | `src/foundation/board-vocabulary.mjs` (`RELATION_TYPES`) | parent / blocks / related | `src/core/domain/enums.mjs` |
+| landing tier | `src/foundation/board-vocabulary.mjs` (`LANDING_TIERS`) | the landing ladder: assignee → worker → human | `src/core/domain/enums.mjs` |
+| role lane | `src/foundation/board-vocabulary.mjs` (`ROLE_LANE`), re-exported by `roles.mjs` | the line a dispatch runs in: worker / reviewer | `roles.mjs` (`ROLE_LANES`) |
+| actor kind `human` | `src/foundation/constants.mjs` (`HUMAN_KIND`) | the one reserved actor kind; everything else is an agent/platform | — (open column) |
+| display fallback `unknown` | `src/foundation/constants.mjs` (`UNKNOWN_VALUE`) | text a reader shows for an absent field | — |
+| queue / ledger statuses, queue kinds, control modes, pool / supervisor verdicts | `src/foundation/loop-state.mjs` | the loop's own row vocabularies (not board card values) | — |
+| error codes | `src/foundation/errors.mjs` (`ERROR_CODES`) | the wire code; its message is prose | `ERROR_CODE` bucket |
+| configuration keys, CLI and skill names | `src/foundation/constants.mjs` | the config inventory and executable names | — |
+| the browser copy | `web/src/lib/board-enums.js` (TS-12's named mirror) | statuses, awaiting categories, acceptance modes, priorities | held in lockstep by `test/web/enums.drift.test.mjs` |
+
+The gate's owner model follows the table: a value's source module is exempt for that value,
+and a value that only a foundation vocabulary declares (a queue/ledger internal, the role-lane
+`reviewer`) is **not** a candidate — extending the map must not silently widen the sweep.
+
+## Same spelling, different meaning — the do-not-bind list
+
+The gate compares **spelling**; it cannot tell two meanings apart. This list is the semantic
+guard: when a sweep binds a literal, it binds it to the constant of the meaning **at that call
+site**. Binding one meaning to another's constant is wrong even though the gate would accept
+the substitution, and the do-not-bind names the trap.
+
+| Spelling | Meaning at this site | Bind to | Do **not** bind to |
+|---|---|---|---|
+| `failed` | the queue row's terminal failure | `QUEUE_STATUS.FAILED` (`loop-state.mjs`) | `LEDGER_STATUS.FAILED`, `SESSION_STATUSES.FAILED`, `INTAKE_STATUS.FAILED` |
+| `failed` | the ledger's subagent row failure | `LEDGER_STATUS.FAILED` (`loop-state.mjs`) | `QUEUE_STATUS.FAILED`, `SESSION_STATUSES.FAILED` |
+| `failed` | an agent session that the loop gave up on | `SESSION_STATUS.FAILED` (`SESSION_STATUSES` member) | `QUEUE_STATUS.FAILED`, `LEDGER_STATUS.FAILED` |
+| `failed` | a card's own status | **there is none** — the card status vocabulary has no `failed` (the old ACL word was retired); a failed execution is `blocked` or a rejected delivery, not a status | any `*_STATUS.FAILED` |
+| `failed` | an intake request the decision lane could not turn into work | `INTAKE_STATUS.FAILED` (`board-vocabulary.mjs`) | the session/queue/ledger `failed` |
+| `human` | an actor's kind | `HUMAN_KIND` (`constants.mjs`) | `ACCEPTANCE_MODE.HUMAN`, `LANDING_TIER.HUMAN` |
+| `human` | a card's acceptance mode (a person closes) | `ACCEPTANCE_MODE.HUMAN` (`board-vocabulary.mjs`) | `HUMAN_KIND`, `LANDING_TIER.HUMAN` |
+| `human` | the landing ladder's last resort | `LANDING_TIER.HUMAN` (`board-vocabulary.mjs`) | `HUMAN_KIND`, `ACCEPTANCE_MODE.HUMAN` |
+| `assignee` | the dictionary role — which card column an actor fills | `DICTIONARY_KIND.ASSIGNEE` (`board-vocabulary.mjs`) | `LANDING_TIER.ASSIGNEE` |
+| `assignee` | a field name in a DTO / query path | a property key (field position — exempt) or the field's own string | `DICTIONARY_KIND.ASSIGNEE`, `LANDING_TIER.ASSIGNEE` |
+| `assignee` | the landing ladder's first rung | `LANDING_TIER.ASSIGNEE` (`board-vocabulary.mjs`) | `DICTIONARY_KIND.ASSIGNEE` |
+| `worker` | the landing ladder's middle rung | `LANDING_TIER.WORKER` (`board-vocabulary.mjs`) | `ROLE_LANE.WORKER` |
+| `worker` | the role lane a dispatch runs in | `ROLE_LANE.WORKER` (`board-vocabulary.mjs`) | `LANDING_TIER.WORKER` |
+| `unknown` | a blocked reason the writer could not classify | `BLOCKED_REASON.UNKNOWN` (`board-vocabulary.mjs`) | `UNKNOWN_VALUE` |
+| `unknown` | the display fallback for an absent field | `UNKNOWN_VALUE` (`constants.mjs`) | `BLOCKED_REASON.UNKNOWN` |
+| `path` | an evidence anchor kind | `EVIDENCE_KIND.PATH` (`EVIDENCE_KINDS` member) | a file-path field name or CLI argument |
+| `path` | a field name / CLI name | the field or CLI surface's own source (e.g. `constants.mjs` for an option) | `EVIDENCE_KIND.PATH` |
+| `command` | an evidence anchor kind | `EVIDENCE_KIND.COMMAND` (`EVIDENCE_KINDS` member) | a CLI command name |
+| `command` | a CLI name | the CLI surface's own source (`constants.mjs`, the CLI contract) | `EVIDENCE_KIND.COMMAND` |
+
+A word not in this list can still be a shared meaning — read the ownership map first. A word
+in two rows above is never one constant: each row's meaning is its own source.
 
 ## Language-necessary exemptions — four categories, five positions
 

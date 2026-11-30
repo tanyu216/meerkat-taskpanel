@@ -29,6 +29,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { pidMatches } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
@@ -426,7 +427,7 @@ function humanReport(report) {
   // A card session is a worker or a reviewer; the split says which lane is
   // actually running, without a second command.
   const reviewerRecords = workerRecords.filter(
-    (record) => String(record?.role ?? "worker") === "reviewer",
+    (record) => String(record?.role ?? ROLE_LANE.WORKER) === "reviewer",
   );
   const reviewerRunning = reviewerRecords.filter((record) => workerRecordIsRunning(record)).length;
   // The heartbeat age behind the `running`/`unresponsive` verdict is on the pool

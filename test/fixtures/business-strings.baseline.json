@@ -158,11 +158,6 @@
     },
     {
       "value": "assignee",
-      "file": "src/core/domain/workflow.mjs",
-      "count": 2
-    },
-    {
-      "value": "assignee",
       "file": "src/core/storage/md/export.mjs",
       "count": 2
     },
@@ -174,11 +169,6 @@
     {
       "value": "assignee",
       "file": "src/foundation/scheduling.mjs",
-      "count": 1
-    },
-    {
-      "value": "assignee",
-      "file": "src/orchestrator/runners.mjs",
       "count": 1
     },
     {
@@ -1044,7 +1034,7 @@
     {
       "value": "human",
       "file": "src/core/domain/workflow.mjs",
-      "count": 6
+      "count": 5
     },
     {
       "value": "human",
@@ -1059,11 +1049,6 @@
     {
       "value": "human",
       "file": "src/foundation/agent-paths.mjs",
-      "count": 1
-    },
-    {
-      "value": "human",
-      "file": "src/foundation/constants.mjs",
       "count": 1
     },
     {

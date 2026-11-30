@@ -22,6 +22,7 @@ import { join } from "node:path";
 // The live set is shared with the installer's status probe; re-exported because
 // this module was its first home and the loop tests import it from here.
 export { LIVE_STATUSES } from "../foundation/loop-state.mjs";
+import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { LIVE_STATUSES } from "../foundation/loop-state.mjs";
 
 /** A completed ledger row is kept this long for audit/reconcile. */
@@ -87,7 +88,7 @@ export function upsertSubagent(ledger, record) {
       (entry) =>
         String(entry.sessionKey ?? "") === String(record.sessionKey ?? "") &&
         String(entry.card ?? "") === String(record.card ?? "") &&
-        String(entry.role ?? "worker") === String(record.role ?? "worker") &&
+        String(entry.role ?? ROLE_LANE.WORKER) === String(record.role ?? ROLE_LANE.WORKER) &&
         (entry.subagentId === null || entry.subagentId === undefined || entry.subagentId === "" || isLive(entry)),
     );
   }
@@ -96,7 +97,7 @@ export function upsertSubagent(ledger, record) {
     sessionKey: record.sessionKey ?? null,
     actorKind: record.actorKind ?? null,
     subagentId: id ?? (index === -1 ? null : next.subagents[index].subagentId ?? null),
-    role: record.role ?? (index === -1 ? "worker" : next.subagents[index].role ?? "worker"),
+    role: record.role ?? (index === -1 ? ROLE_LANE.WORKER : next.subagents[index].role ?? ROLE_LANE.WORKER),
     lane: record.lane ?? (index === -1 ? null : next.subagents[index].lane ?? null),
     card: record.card ?? (index === -1 ? null : next.subagents[index].card ?? null),
     type: record.type ?? (index === -1 ? null : next.subagents[index].type ?? null),

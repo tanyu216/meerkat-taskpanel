@@ -82,6 +82,7 @@ import * as loopState from "../../src/foundation/loop-state.mjs";
 import {
   ALL_CONFIG_KEYS,
   CLI_NAME,
+  HUMAN_KIND,
   SKILL_NAME,
   STATUS_AWAITING,
   STATUS_BACKLOG,
@@ -164,6 +165,30 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
       boardVocabulary.INTAKE_STATUSES,
       boardVocabulary.ACTIVITY_EVENT,
       boardVocabulary.ACTIVITY_EVENTS,
+      // TP-0522 — the closed domain vocabularies the orchestrator must spell, with one
+      // literal per value in foundation and the enumeration's definition in core.
+      boardVocabulary.SESSION_STATUS,
+      boardVocabulary.SESSION_STATUSES,
+      boardVocabulary.DICTIONARY_KIND,
+      boardVocabulary.DICTIONARY_KINDS,
+      boardVocabulary.EVIDENCE_KIND,
+      boardVocabulary.EVIDENCE_KINDS,
+      boardVocabulary.ATTACHMENT_KIND,
+      boardVocabulary.ATTACHMENT_KINDS,
+      boardVocabulary.ACCEPTANCE_STATUS,
+      boardVocabulary.ACCEPTANCE_STATUSES,
+      boardVocabulary.AWAITING_REASON,
+      boardVocabulary.AWAITING_REASONS,
+      boardVocabulary.PRIORITY,
+      boardVocabulary.PRIORITIES,
+      boardVocabulary.RELATION_TYPE,
+      boardVocabulary.RELATION_TYPES,
+      boardVocabulary.LANDING_TIER,
+      boardVocabulary.LANDING_TIERS,
+      // The role-lane vocabulary: `worker` is the same spelling as the landing tier and
+      // a different meaning; each has its own constant here.
+      boardVocabulary.ROLE_LANE,
+      boardVocabulary.ROLE_LANES,
     ]),
   }),
   Object.freeze({
@@ -190,6 +215,9 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
     // enumeration from them (TS-12), so the domain declares the value first.
     values: Object.freeze([
       UNKNOWN_VALUE,
+      // TP-0522 — the actor kind's one reserved value. It is declared here and the
+      // acceptance mode spells the same word; the declaration is a source, not a copy.
+      HUMAN_KIND,
       STATUS_BACKLOG,
       STATUS_TODO,
       STATUS_IN_PROGRESS,

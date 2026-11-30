@@ -38,6 +38,7 @@ import {
 import { extname, isAbsolute, join, sep } from "node:path";
 
 import { AGENT_DIRS } from "./agent-paths.mjs";
+import { ROLE_LANE } from "./board-vocabulary.mjs";
 
 /** The marker every role skill carries; anything else is not a role. */
 const ROLE_SCHEMA = "meerkat-role";
@@ -137,7 +138,16 @@ export const ROLES_LIMITS = Object.freeze({
 });
 
 export const ROLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-export const ROLE_LANES = Object.freeze(["worker", "reviewer"]);
+
+/**
+ * The two **role lanes**. A card's dispatch runs in one of them; the word names a lane,
+ * not a landing tier (`LANDING_TIER.WORKER`, where a conflicted landing falls back to the
+ * Worker role). Same spelling, another meaning — docs/agents/string-literals.md,
+ * do-not-bind. The literal lives in the pure `board-vocabulary` module so a pure domain
+ * reader can name a lane without pulling this module's filesystem imports.
+ */
+export { ROLE_LANE };
+export const ROLE_LANES = Object.freeze(Object.values(ROLE_LANE));
 
 const ROLE_ID = ROLE_ID_PATTERN;
 const LANES = ROLE_LANES;
@@ -246,7 +256,7 @@ function lanesOf(value) {
   const lanes = Array.isArray(value)
     ? value.filter((lane) => LANES.includes(lane))
     : [];
-  return lanes.length > 0 ? [...new Set(lanes)] : ["worker"];
+  return lanes.length > 0 ? [...new Set(lanes)] : [ROLE_LANE.WORKER];
 }
 
 /**
@@ -513,7 +523,7 @@ export function renderRoutingTable(roles) {
   for (const role of roles) {
     // A reviewer-lane role never takes ordinary work: a review card is created
     // and assigned by the supervisor, not routed by the director.
-    const workerCapable = Array.isArray(role.lanes) ? role.lanes.includes("worker") : true;
+    const workerCapable = Array.isArray(role.lanes) ? role.lanes.includes(ROLE_LANE.WORKER) : true;
     if (!workerCapable) continue;
     for (const shape of role.shapes) {
       lines.push(`| ${shape} | ${role.agent} | ${role.workflow ?? `${role.skillDir}/SKILL.md`} |`);
@@ -621,7 +631,7 @@ export function skillFingerprint(skillDir) {
  * @param {"worker"|"reviewer"} lane
  * @returns {object|null}
  */
-export function selectRole(roleSet, agent, lane = "worker") {
+export function selectRole(roleSet, agent, lane = ROLE_LANE.WORKER) {
   if (!roleSet || !Array.isArray(roleSet.roles) || !nonEmptyString(agent)) return null;
   const key = String(agent).trim().toLowerCase();
   return (
@@ -642,8 +652,8 @@ export function selectRole(roleSet, agent, lane = "worker") {
 export function selectWorkerRole(roleSet) {
   if (!roleSet || !Array.isArray(roleSet.roles)) return null;
   return (
-    roleSet.roles.find((role) => role.id === "worker" && role.lanes.includes("worker")) ??
-    roleSet.roles.find((role) => role.agent.toLowerCase() === "worker" && role.lanes.includes("worker")) ??
+    roleSet.roles.find((role) => role.id === ROLE_LANE.WORKER && role.lanes.includes(ROLE_LANE.WORKER)) ??
+    roleSet.roles.find((role) => role.agent.toLowerCase() === ROLE_LANE.WORKER && role.lanes.includes(ROLE_LANE.WORKER)) ??
     null
   );
 }

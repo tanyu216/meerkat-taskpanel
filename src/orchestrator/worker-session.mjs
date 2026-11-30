@@ -19,6 +19,8 @@ import { createHash } from "node:crypto";
 import { renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
+import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+
 import { readJsonFile, writeJsonFile } from "./queue.mjs";
 
 export const WORKER_KEY_PREFIX = "worker:";
@@ -126,7 +128,7 @@ export function planWorkerCarry(previous, input = {}) {
 export function isWorkerHandoff(row) {
   return (
     String(row?.queue_kind ?? "handoff") === "handoff" &&
-    String(row?.role ?? "worker") !== "reviewer"
+    String(row?.role ?? ROLE_LANE.WORKER) !== "reviewer"
   );
 }
 
@@ -221,7 +223,7 @@ export function buildWorkerDispatchPrompt(input = {}) {
 
 /** A queue row that reviews a card rather than working it. */
 function isReviewRow(row) {
-  return String(row?.role ?? "worker") === "reviewer";
+  return String(row?.role ?? ROLE_LANE.WORKER) === "reviewer";
 }
 
 /**
@@ -238,7 +240,7 @@ export function buildWorkerResumePrompt(input = {}) {
     clip(input.answer, 2000).trim() ||
     "(no answer text recorded — read the card comments newer than your question)";
   return [
-    `This is a same-round resume of the ${review ? "reviewer" : "worker"} session for ${
+    `This is a same-round resume of the ${review ? "reviewer" : ROLE_LANE.WORKER} session for ${
       review ? "review card" : "card"
     } ${ref} (round ${round}).`,
     `Reason: ${String(input.reason ?? "same-round re-dispatch")}.`,

@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import {
   DEFAULT_BOARD_LIMIT,
   EVENT_CONTINUE_MIN_MS,
@@ -621,7 +622,7 @@ export function selectMode(opts) {
  */
 export function workerAgents(roleSet) {
   return (Array.isArray(roleSet?.roles) ? roleSet.roles : [])
-    .filter((role) => !Array.isArray(role.lanes) || role.lanes.includes("worker"))
+    .filter((role) => !Array.isArray(role.lanes) || role.lanes.includes(ROLE_LANE.WORKER))
     .map((role) => role.agent)
     .filter((agent) => typeof agent === "string" && agent.trim() !== "");
 }
@@ -639,7 +640,7 @@ export function roleIsWorker(roleSet, agent) {
   const key = agent.trim().toLowerCase();
   return (Array.isArray(roleSet?.roles) ? roleSet.roles : []).some(
     (role) =>
-      (!Array.isArray(role.lanes) || role.lanes.includes("worker")) &&
+      (!Array.isArray(role.lanes) || role.lanes.includes(ROLE_LANE.WORKER)) &&
       (role.agent.toLowerCase() === key || role.id.toLowerCase() === key),
   );
 }
