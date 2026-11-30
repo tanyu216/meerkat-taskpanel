@@ -152,6 +152,27 @@ describe("planStalls — the reason taxonomy", () => {
     assert.equal(stalled.reason, "unknown_stall");
   });
 
+  it("never judges a container: its designed state is not a worker that stopped", () => {
+    // An epic sits in `in_progress` from a child's auto-start, unclaimed and
+    // unpulsed by design; a `todo` evolution waits for its trigger. Neither has
+    // a worker clock, so the no-progress fallback must not fire.
+    assert.deepEqual(
+      plan([task({ identifier: "TP-1", kind: "epic", status: "in_progress" })]),
+      [],
+      "an in_progress epic past the bound is not a stall",
+    );
+    assert.deepEqual(
+      plan([task({ identifier: "QT-1", kind: "evolution", status: "todo" })]),
+      [],
+      "a todo evolution past the bound is not a stall",
+    );
+    assert.equal(
+      plan([task({ identifier: "P-2", kind: "task", status: "in_progress" })])[0].reason,
+      "unknown_stall",
+      "a unit card is still judged",
+    );
+  });
+
   it("advises by status instead of a generic restart", () => {
     assert.match(plan([task({ status: "todo" })])[0].next_action, /dispatch/i);
     assert.match(plan([task({ status: "in_progress" })])[0].next_action, /release it back to todo or restart/i);
