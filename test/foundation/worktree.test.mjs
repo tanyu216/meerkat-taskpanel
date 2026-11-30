@@ -118,6 +118,31 @@ describe("parseWorktreeList", () => {
     assert.equal(entries[1].detached, true);
     assert.equal(entries[2].bare, true);
   });
+
+  it("parses git's prunable verdict, with and without its reason", () => {
+    const entries = parseWorktreeList(
+      [
+        "worktree /repo/.worktrees/gone",
+        "HEAD abc",
+        "branch refs/heads/lane/TP-1",
+        "prunable gitdir file points to non-existent location",
+        "",
+        "worktree /repo/.worktrees/bare",
+        "HEAD def",
+        "branch refs/heads/lane/TP-2",
+        "prunable",
+        "",
+        "worktree /repo/.worktrees/lock",
+        "HEAD fed",
+        "branch refs/heads/lane/TP-3",
+        "locked keep for the audit",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(entries[0].prunable, "gitdir file points to non-existent location");
+    assert.equal(entries[1].prunable, "stale registration");
+    assert.equal(entries[2].locked, "keep for the audit");
+  });
 });
 
 describe("primaryRoot", () => {
@@ -298,5 +323,55 @@ gitDescribe("create/leave/sweep — real git", () => {
     });
     assert.equal(young.removed.length, 0);
     assert.match(young.kept[0].reason, /younger/);
+  });
+
+  it("reports a lane's cleanup state, and never removes a lane", () => {
+    const { dir, git } = makeRepo();
+    const lane = (slug, branch) => {
+      const path = join(dir, ".worktrees", slug);
+      git("worktree", "add", "-q", path, "-b", branch, "dev");
+      return path;
+    };
+    const laneGit = (tree, ...args) => {
+      const result = spawnSync("git", ["-C", tree, ...args], { encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+    };
+
+    const merged = lane("lane-merged", "lane/TP-1");
+    writeFileSync(join(merged, "merged.txt"), "work\n");
+    laneGit(merged, "add", "merged.txt");
+    laneGit(merged, "commit", "-q", "-m", "work");
+    git("merge", "--no-ff", "-q", "lane/TP-1", "-m", "merge TP-1");
+    // The loop's own brief is untracked in a project that does not ignore it;
+    // it is not a teammate's work and must not read as dirt.
+    mkdirSync(join(merged, ".meerkat", "TP-1"), { recursive: true });
+    writeFileSync(join(merged, ".meerkat", "TP-1", "card.md"), "# Card\n");
+
+    const unmerged = lane("lane-unmerged", "lane/TP-2");
+    writeFileSync(join(unmerged, "unmerged.txt"), "work\n");
+    laneGit(unmerged, "add", "unmerged.txt");
+    laneGit(unmerged, "commit", "-q", "-m", "work");
+
+    const dirty = lane("lane-dirty", "lane/TP-3");
+    writeFileSync(join(dirty, "README.md"), "dirty\n");
+
+    const prunable = lane("lane-gone", "lane/TP-4");
+    rmSync(prunable, { recursive: true, force: true });
+
+    const result = sweepSessionWorktrees({ cwd: dir, run, stat: () => ({ mtimeMs: 0 }) });
+    assert.equal(result.ok, true);
+    assert.deepEqual(
+      result.lanes.would_remove.map((tree) => tree.slug),
+      ["lane-merged"],
+      "clean and merged is what the loop's close-out removes",
+    );
+    const kept = new Map(result.lanes.kept.map((tree) => [tree.slug, tree.reason]));
+    assert.match(kept.get("lane-unmerged"), /not merged into dev/);
+    assert.match(kept.get("lane-dirty"), /uncommitted/);
+    assert.match(kept.get("lane-gone"), /prunable registration/);
+    for (const path of [merged, unmerged, dirty]) {
+      assert.ok(existsSync(path), `the session sweep did not remove ${path}`);
+    }
+    assert.notEqual(git("branch", "--list", "lane/TP-1"), "", "the lane branch survives too");
   });
 });

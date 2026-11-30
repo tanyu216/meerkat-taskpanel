@@ -15,11 +15,12 @@
  */
 
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
 import {
   localProjectIdentities,
+  readProjectMapForEdit,
   resolveWakeDir,
   resolveWakeTarget,
 } from "../foundation/project-dir.mjs";
@@ -77,9 +78,11 @@ import {
   isWorkTreeDirectory,
   listPreviousWorkspaces,
   probeRef,
+  readWorkspaceRegistry,
   removeWorkspace,
   removeWorkspaceRecord,
   reusableReworkWorkspace,
+  sweepLaneArtifacts,
   sweepWorkspaces,
   upsertWorkspaceRecord,
   WORKSPACE_CODES,
@@ -1248,6 +1251,48 @@ export async function runPollOnce(opts, env = process.env) {
 }
 
 /**
+ * The project directories the lane close-out reconciles: every project map
+ * entry that names one, plus every directory the workspace registry names (a
+ * record can outlive its map entry, and an orphan lane's directory may be
+ * known only from the record).
+ *
+ * @param {object} opts
+ * @param {string} stateDir
+ * @param {(project: string) => object|null} entryFor
+ * @returns {Array<{dir: string, project: string|null, entry: object|null}>}
+ */
+function laneSweepProjects(opts, stateDir, entryFor) {
+  const projects = [];
+  const seen = new Set();
+  const add = (dir, project, entry) => {
+    if (typeof dir !== "string" || dir.trim() === "") return;
+    const key = resolve(dir);
+    if (seen.has(key)) return;
+    seen.add(key);
+    projects.push({ dir: dir.trim(), project: project ?? null, entry: entry ?? null });
+  };
+  if (typeof opts.projectsJson === "string" && opts.projectsJson !== "") {
+    const map = readProjectMapForEdit(opts.projectsJson);
+    if (map.ok) {
+      for (const entry of map.projects) {
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+        if (typeof entry.project !== "string" || entry.project === "") continue;
+        const target = resolveWakeTarget({ project: entry.project, projectsJson: opts.projectsJson });
+        if (target.ok === true) add(target.dir, entry.project, target.entry ?? null);
+      }
+    }
+  }
+  for (const record of readWorkspaceRegistry(stateDir).workspaces) {
+    add(
+      record?.project_dir,
+      typeof record?.project === "string" ? record.project : null,
+      typeof record?.project === "string" ? entryFor(record.project) : null,
+    );
+  }
+  return projects;
+}
+
+/**
  * One patrol pass: read the board once, emit heartbeat alerts and SLA rows,
  * notify. No alert moves a card; no LLM turn starts unless `--patrol-llm=yes`.
  * `--patrol-interval` is a measurement unit, not how often this runs.
@@ -1281,14 +1326,26 @@ export async function runPatrolOnce(opts, env = process.env) {
   // active set in place, and an unknown card is treated as live — cleanup is
   // skipped, never wrongly performed.
   const cleanupTasks = [...tasks];
+  // A ref the loop's own files name but the board does not return is a card
+  // that no longer exists. Only a *complete* read earns that verdict: a failed
+  // or capped read leaves every unseen ref unknown, and an unknown card keeps
+  // its lane. This is the set the orphan cleanup is allowed to act on.
+  const absentRefs = new Set();
   // A dry run performs no cleanup, so it has no reason to ask for the terminal
   // cards cleanup would judge.
   if (opts.dryRun !== true) {
-    const named = readBoardRefs(opts, collectLocalBoardRefs(stateDir), log);
+    const localRefs = collectLocalBoardRefs(stateDir);
+    const named = readBoardRefs(opts, localRefs, log);
     if (named.ok) {
       const seen = new Set(tasks.map((task) => task?.identifier));
       for (const task of named.tasks) {
         if (!seen.has(task?.identifier)) cleanupTasks.push(task);
+      }
+      if (!named.capped) {
+        const returned = new Set(named.tasks.map((task) => task?.identifier));
+        for (const ref of localRefs) {
+          if (!seen.has(ref) && !returned.has(ref)) absentRefs.add(ref);
+        }
       }
     }
   }
@@ -1304,17 +1361,42 @@ export async function runPatrolOnce(opts, env = process.env) {
       .map((card) => card.target_dir),
   );
   if (opts.dryRun !== true) {
+    const entryFor = (project) => {
+      const target = resolveWakeTarget({ project, projectsJson: opts.projectsJson });
+      return target.ok === true ? (target.entry ?? null) : null;
+    };
     sweepWorkspaces({
       stateDir,
       tasks: cleanupTasks,
+      absentRefs,
       isBusy: (path) => busyPaths.has(path),
-      entryFor: (project) => {
-        const target = resolveWakeTarget({ project, projectsJson: opts.projectsJson });
-        return target.ok === true ? (target.entry ?? null) : null;
-      },
+      entryFor,
       strategy: opts.landing ?? "integration",
       log,
     });
+    // The reality side: registrations git still carries and lane trees no
+    // record names any more. It runs after the record sweep so a record the
+    // sweep already resolved is not judged twice.
+    const laneCloseout = sweepLaneArtifacts({
+      stateDir,
+      tasks: cleanupTasks,
+      absentRefs,
+      projects: laneSweepProjects(opts, stateDir, entryFor),
+      isBusy: (path) => busyPaths.has(path),
+      entryFor,
+      log,
+    });
+    if (
+      laneCloseout.removed.length > 0 ||
+      laneCloseout.repaired.length > 0 ||
+      laneCloseout.pruned.length > 0
+    ) {
+      log(
+        `lane closeout: removed ${laneCloseout.removed.length}, repaired ` +
+          `${laneCloseout.repaired.length}, pruned ${laneCloseout.pruned.length}, ` +
+          `kept ${laneCloseout.kept.length}`,
+      );
+    }
     // A deferral entry is evidence, not a queue row: terminal cards and streaks
     // past retention are the only ones dropped. An unknown card is kept.
     const ledger = readDeferralLedger(stateDir);

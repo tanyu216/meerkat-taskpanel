@@ -63,8 +63,17 @@ paths on the page.
    fast-forwarded (and only while clean) when it holds that branch, so it need not be kept
    there. `--landing=checkout` restores a direct merge into the primary checkout, which then
    must be on `merge_ref`.
-4. Landing order: merge first, then `git worktree remove`, then `git branch -d`. A worktree
-   with uncommitted changes is never removed.
+4. Landing order: merge first, then `git worktree remove`, then the lane branch. A worktree
+   with uncommitted changes is never removed. The loop's patrol then closes the lane out: a
+   clean, merged lane is removed within a tick (directory, `.git/worktrees/<slug>` entry and
+   `lane/…` branch together); a dirty or unmerged lane is kept and reported with its card and
+   owner; a card gone from the board leaves an orphan lane, removed only after a one-hour grace
+   once it is clean and merged. A `prunable` registration, a directory with a dangling `.git`
+   link, or a lane branch without its tree is repaired on the next patrol under the same
+   card-state rule: the directory and branch go only for a terminal card (branch proven merged)
+   or a confirmed-gone card past the grace; a live or unknown card's broken lane is kept.
+   `taskctl worktree sweep --dry-run` reports what the loop would remove and what it keeps; a
+   session's own sweep never removes a lane.
 5. `.worktrees/` and `.claude/worktrees/` belong in `.gitignore` and `.dockerignore`; a
    session worktree is never registered in the loop's `workspaces.json`.
 6. **Off switch:** `docs/agents/worktree-scope.json` with `{"enforce": false}` is the explicit

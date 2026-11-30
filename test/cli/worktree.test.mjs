@@ -375,4 +375,31 @@ gitDescribe("cli/worktree sweep", () => {
     assert.equal(dataOf(result).removed.length, 0);
     assert.ok(dataOf(result).kept.some((tree) => tree.slug === "a" && /current/.test(tree.reason)));
   });
+
+  it("reports a lane's would_remove/kept and never removes a lane", () => {
+    const { dir, git } = makeRepo();
+    const lane = join(dir, ".worktrees", "lane-1");
+    git("worktree", "add", "-q", lane, "-b", "lane/TP-1", "dev");
+    commitIn(lane, "lane.txt");
+    git("merge", "--no-ff", "-q", "lane/TP-1", "-m", "merge TP-1");
+    const dirty = join(dir, ".worktrees", "lane-2");
+    git("worktree", "add", "-q", dirty, "-b", "lane/TP-2", "dev");
+    writeFileSync(join(dirty, "README.md"), "dirty\n");
+
+    const dry = wt(dir, ["sweep", "--dry-run", "--json"]);
+    assert.equal(dry.status, 0, dry.stderr);
+    const lanes = dataOf(dry).lanes;
+    assert.deepEqual(lanes.would_remove.map((tree) => tree.slug), ["lane-1"]);
+    assert.match(lanes.would_remove[0].reason, /clean and merged into dev/);
+    assert.deepEqual(lanes.kept.map((tree) => tree.slug), ["lane-2"]);
+    assert.match(lanes.kept[0].reason, /uncommitted/);
+    assert.ok(existsSync(lane), "a dry run removes nothing");
+
+    const real = wt(dir, ["sweep", "--json"]);
+    assert.equal(real.status, 0, real.stderr);
+    assert.equal(dataOf(real).removed.length, 0, "a session sweep never removes a lane");
+    assert.deepEqual(dataOf(real).lanes.would_remove.map((tree) => tree.slug), ["lane-1"]);
+    assert.ok(existsSync(lane), "the lane survives a session sweep");
+    assert.match(wt(dir, ["sweep"]).stdout, /lane .*lane-1.*would remove/);
+  });
 });
