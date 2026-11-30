@@ -22,6 +22,11 @@
  *   * **`backlog` is parking, not work.** The watchdog covers the queue's
  *     statuses (`todo`, `in_progress`, `in_review`, `blocked`, `awaiting`); a
  *     backlog card is knowingly parked and has no dispatch expectation.
+ *   * **A container is not a worker.** An `epic` or `evolution` card is never
+ *     claimed and never pulses; its `in_progress` is the container auto-start
+ *     with no holder on purpose (`foundation/task-kind.mjs#isContainer`).
+ *     Judging it by the no-progress clock would report the board's design as a
+ *     defect on every pass, so a container is never a stall.
  *   * **An unknown card is not a stall.** When a timestamp cannot be read the
  *     card is skipped rather than guessed at: the detector never invents age.
  *
@@ -31,6 +36,7 @@
  */
 
 import { TERMINAL_STATUSES } from "./sla-patrol.mjs";
+import { isContainer } from "./task-kind.mjs";
 
 /**
  * How long a card may sit with no progress event before the fallback fires.
@@ -220,6 +226,11 @@ export function planStalls(input = {}) {
     const status = String(task?.status ?? "");
     if (TERMINAL_STATUSES.includes(status)) continue;
     if (status === "backlog" || !STALL_JUDGED_STATUSES.includes(status)) continue;
+    // A container aggregates cards and is never claimed or pulsed; its status
+    // is the board's designed container state, not a worker that stopped, so it
+    // has no place in any reason below — including the held-evolution wait,
+    // which the doctor's held line and the console's decision surface carry.
+    if (isContainer(task)) continue;
     const round = Number(task?.delivery_round ?? 1);
     const progress = progressAt(task);
     const ageMs = progress === null ? null : Math.max(0, now - progress);
