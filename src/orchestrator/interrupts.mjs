@@ -31,10 +31,26 @@
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+} from "../foundation/constants.mjs";
+
 import { STATE_FILES } from "../foundation/loop-state.mjs";
 
 /** The statuses in which a card keeps its execution claim (see `status.mjs`). */
-export const CLAIM_HOLDING = Object.freeze(["in_progress", "awaiting", "in_review", "blocked"]);
+export const CLAIM_HOLDING = Object.freeze([
+  STATUS_IN_PROGRESS,
+  STATUS_AWAITING,
+  STATUS_IN_REVIEW,
+  STATUS_BLOCKED,
+]);
 
 /** An unmatched request is kept this long to catch a late first read. */
 export const INTERRUPT_TOMBSTONE_MS = 30_000;

@@ -190,7 +190,7 @@ export function decideClaim(task, options) {
     };
   }
 
-  if (task.status === "in_progress") {
+  if (task.status === STATUS.IN_PROGRESS) {
     const holder = task.claimedBy;
     if (holder === null || holder === undefined || holder === "") {
       return {

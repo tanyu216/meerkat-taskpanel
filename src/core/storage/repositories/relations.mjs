@@ -8,6 +8,7 @@
  */
 
 import { normalizeRelation } from "../../domain/relation.mjs";
+import { STATUS } from "../../domain/enums.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
 
 const CAMEL = {
@@ -233,11 +234,11 @@ export function createRelationsRepository(db) {
         .all(...ids, ...ids);
 
       for (const row of rows) {
-        if (row.target_status !== "done") {
+        if (row.target_status !== STATUS.DONE) {
           const source = counts.get(row.source);
           if (source !== undefined) source.unblocksOpen += 1;
         }
-        if (row.source_status !== "done") {
+        if (row.source_status !== STATUS.DONE) {
           const target = counts.get(row.target);
           if (target !== undefined) target.blockersOpen += 1;
         }

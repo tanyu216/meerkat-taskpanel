@@ -52,7 +52,7 @@ import {
   metaObjectOf,
   roundDigestOf,
 } from "./evolution.mjs";
-import { isContainerKind } from "./enums.mjs";
+import { STATUS, isContainerKind } from "./enums.mjs";
 import { evidenceFromJson, evidenceHasCommand } from "./report.mjs";
 
 // The two workflow defaults are shared with the loop's config resolver, so they
@@ -93,7 +93,7 @@ export const FINDINGS_MAX_CHARS = 4_000;
 export const DEFAULT_REVIEW_REOPEN_MAX = 2;
 
 /** Statuses a card never leaves. */
-const TERMINAL_STATUSES = new Set(["done", "canceled"]);
+const TERMINAL_STATUSES = new Set([STATUS.DONE, STATUS.CANCELED]);
 
 /** Quote a list of acceptance texts for a human-facing line. */
 function quoteItems(items) {
@@ -337,7 +337,7 @@ export function planLoopBreakers(input = {}) {
     // no-progress (planned here and in the evolution phase), never this bound.
     if (task.kind === "evolution") continue;
     if (TERMINAL_STATUSES.has(task.status)) continue;
-    if (task.status !== "todo" && task.status !== "in_review") continue;
+    if (task.status !== STATUS.TODO && task.status !== STATUS.IN_REVIEW) continue;
     const ref = String(task.identifier ?? "");
     if (ref === "") continue;
     const meta = task.meta ?? {};
@@ -357,7 +357,7 @@ export function planLoopBreakers(input = {}) {
       // A hold is never *initiated* on a delivered round: the review must run
       // first. The same-tick hold after a rejection is planned by
       // planReviewOutcomes; this branch is its crash fallback.
-      if (task.status !== "todo") continue;
+      if (task.status !== STATUS.TODO) continue;
       if (rejects - base < max) continue;
     }
     const review = openReview.get(ref) ?? null;
@@ -937,7 +937,7 @@ export function planReviewDispatch(input = {}) {
   const unconfigured = new Map();
 
   for (const task of tasks) {
-    if (task?.status !== "in_review") continue;
+    if (task?.status !== STATUS.IN_REVIEW) continue;
     if (isReviewCard(task, byId)) continue;
     // `meta.flow` is a loop display convention, not a policy input: the
     // structural marker is the predicate. A malformed `flow=B` on an ordinary
@@ -983,7 +983,7 @@ export function planReviewDispatch(input = {}) {
       return audited === null || audited === round;
     });
     if (covering.some((review) => !TERMINAL_STATUSES.has(review?.status))) continue;
-    const done = covering.find((review) => review?.status === "done");
+    const done = covering.find((review) => review?.status === STATUS.DONE);
     if (done !== undefined) {
       // A completed review over an `auto` original that is still open is a
       // finding: the loop owns that close. Over a `human` original it is the
@@ -1278,7 +1278,7 @@ export function planReviewOutcomes(input = {}) {
       !(Number.isFinite(holdAt) && Number.isFinite(movedAt) && movedAt > holdAt);
     if (
       original !== undefined &&
-      (original.status === "todo" || original.status === "in_review") &&
+      (original.status === STATUS.TODO || original.status === STATUS.IN_REVIEW) &&
       !(sameRound && !alreadyHeld)
     ) {
       actions.push({
@@ -1334,7 +1334,7 @@ export function planReviewOutcomes(input = {}) {
     // The original is gone (canceled): the review has nothing to accept. Cleanup
     // is unconditional — there is no human decision left to make, and a
     // terminal-by-cancellation original must not leave a live card.
-    if (original.status === "canceled") {
+    if (original.status === STATUS.CANCELED) {
       actions.push({ type: "cancel_review", reviewStatus: review.status, reviewRef, originalRef, reason: "original_canceled" });
       continue;
     }
@@ -1372,7 +1372,7 @@ export function planReviewOutcomes(input = {}) {
       // A reviewer may deliver before the loop moves the card out of
       // `in_progress`; that readable verdict must be applied, not discarded as
       // an interrupted turn. Only no verdict leaves the crash path.
-      if (review.status === "in_progress" && (verdict === undefined || verdict.ok !== true)) {
+      if (review.status === STATUS.IN_PROGRESS && (verdict === undefined || verdict.ok !== true)) {
         const marker = instant(review.meta?.review_reopen_at);
         const beat = instant(review.heartbeat_at);
         if (marker !== null && (beat === null || beat <= marker)) {
@@ -1573,8 +1573,8 @@ export function planReviewOutcomes(input = {}) {
       //   * **a newer delivery happened** — the verdict is history. Applying it
       //     would accept work it never saw, so close the card (or leave it for a
       //     human) without touching the original.
-      if (reworkApplied && (original.status === "in_progress" || original.status === "todo")) {
-        if (original.status === "in_progress" && original.kind !== "epic") {
+      if (reworkApplied && (original.status === STATUS.IN_PROGRESS || original.status === STATUS.TODO)) {
+        if (original.status === STATUS.IN_PROGRESS && original.kind !== "epic") {
           actions.push({
             type: "reject_task_finish",
             reviewStatus: review.status,
@@ -1624,7 +1624,7 @@ export function planReviewOutcomes(input = {}) {
     // `in_progress` was re-dispatched forever: `review_retry` was copied
     // unchanged and `reopenMax` was never consulted (QT-0136). A readable
     // verdict is applied instead of being discarded as an interrupted turn.
-    if (review.status === "in_progress") {
+    if (review.status === STATUS.IN_PROGRESS) {
       const early = verdicts[reviewRef];
       if (early === undefined || early.ok !== true) {
         const marker = instant(review.meta?.review_reopen_at);
@@ -1644,7 +1644,7 @@ export function planReviewOutcomes(input = {}) {
       // at all is now the loop's own wait — the SLA pass stopped watching the
       // original when this card was created, so the aging check keeps a silent
       // reviewer from disappearing.
-      if (review.status === "in_review") {
+      if (review.status === STATUS.IN_REVIEW) {
         const reason = verdict?.reason ?? "not_read";
         alerts.push({
           type: "verdict_unreadable",
@@ -1656,7 +1656,7 @@ export function planReviewOutcomes(input = {}) {
         // A done original has nothing left to review: re-dispatching would send
         // the reviewer to a card whose Step 0 fails every time. Leave it for a
         // human to cancel.
-        if (original.status !== "done") {
+        if (original.status !== STATUS.DONE) {
           reopenOrExhausted({ review, reviewRef, originalRef, round, reason });
         }
       } else if (now !== null) {
@@ -1702,7 +1702,7 @@ export function planReviewOutcomes(input = {}) {
     const mustFixSource = String(verdict.findingsFull ?? verdict.findings ?? "");
     const closeReview = true;
 
-    if (original.status === "in_review") {
+    if (original.status === STATUS.IN_REVIEW) {
       if (verdict.verdict === "APPROVE") {
         // 0033 — an epic APPROVE is only as good as its rollup. A missing or
         // stale one is decided here for the same reason as 0032's baseline:
@@ -2051,7 +2051,7 @@ export function planReviewOutcomes(input = {}) {
 
     // Crash recovery: the verdict was applied, the loop died before closing the
     // review card. The state left on the original says which half landed.
-    if (original.status === "done") {
+    if (original.status === STATUS.DONE) {
       if (verdict.verdict === "APPROVE") {
         actions.push({ type: "close_review", reviewStatus: review.status, reviewRef, originalRef, round: originalRound, reason: "already_approved", closeReview });
       } else {
@@ -2067,7 +2067,7 @@ export function planReviewOutcomes(input = {}) {
     }
 
     if (reworkApplied) {
-      if (original.status === "in_progress" && original.kind !== "epic") {
+      if (original.status === STATUS.IN_PROGRESS && original.kind !== "epic") {
         actions.push({
           type: "reject_task_finish",
           reviewStatus: review.status,
@@ -2146,7 +2146,7 @@ export function planAutoAccept(input = {}) {
   const candidates = [];
   const alerts = [];
   for (const task of tasks) {
-    if (task?.status !== "in_review") continue;
+    if (task?.status !== STATUS.IN_REVIEW) continue;
     if (isReviewCard(task, byId)) continue;
     if (acceptanceModeOf(task) !== "off") continue;
 
@@ -2171,7 +2171,7 @@ export function planAutoAccept(input = {}) {
     // A review card that is not canceled is a deliberate review of this round.
     // Let its outcome (or a human) finish the card; auto-accepting over it would
     // defeat the review someone asked for.
-    if (reviews.some((review) => review?.status !== "canceled")) continue;
+    if (reviews.some((review) => review?.status !== STATUS.CANCELED)) continue;
 
     // 0033 — a container's evidence is its rollup, not its own (informational)
     // baseline. The planner holds the same rule as the write gate: a current
@@ -2446,7 +2446,7 @@ function landingHumanHold({
     // (The self-review path has no delta card, so these keys are absent.)
     ...(reviewRef === null
       ? {}
-      : { review_ref: reviewRef, review_status: reviewStatus ?? "in_review", close_review: true }),
+      : { review_ref: reviewRef, review_status: reviewStatus ?? STATUS.IN_REVIEW, close_review: true }),
     marker: {
       landing_state: LANDING_STATE_CONFLICT,
       landing_resolution_tier: "human",
@@ -2507,7 +2507,7 @@ export function planLandingResolutions(input = {}) {
     // The conflict keeps the original in `in_review`; anything else means a
     // person (or a terminal move) already took over. Never create a resolution
     // for a card nobody is waiting on.
-    if (String(original.status ?? "") !== "in_review") continue;
+    if (String(original.status ?? "") !== STATUS.IN_REVIEW) continue;
     const round = roundOf(original);
     const list = resolutions.get(ref) ?? [];
     const active = list.filter((task) => !TERMINAL_STATUSES.has(String(task?.status ?? "")));
@@ -2545,7 +2545,7 @@ export function planLandingResolutions(input = {}) {
     const resolution = active.reduce((latest, task) =>
       roundOf(task) > roundOf(latest) ? task : latest,
     );
-    if (String(resolution.status ?? "") !== "in_review") continue;
+    if (String(resolution.status ?? "") !== STATUS.IN_REVIEW) continue;
     const workRound = roundOf(resolution);
     const hasDelta = (deltaReviews.get(ref) ?? []).some((task) => {
       if (TERMINAL_STATUSES.has(String(task?.status ?? ""))) return false;
@@ -2653,7 +2653,7 @@ function planEvolutionNoProgress(input = {}) {
     const ref = String(action.epic ?? "");
     const card = byRef.get(ref);
     if (card?.kind !== "evolution") continue;
-    if (card.status === "blocked" || TERMINAL_STATUSES.has(card.status)) continue;
+    if (card.status === STATUS.BLOCKED || TERMINAL_STATUSES.has(card.status)) continue;
     const round = roundOf(card);
     // The same crash witness the evolution phase reads: a marker at this round
     // with no move after it is a hold whose move never landed (replay it); a
@@ -2951,7 +2951,7 @@ function planEvolutionPhase(input = {}) {
     if (String(card?.kind ?? "") !== "evolution") continue;
     // `backlog` waits for the person's freeze; every other status is in flight
     // or terminal (the outcomes/reconcile passes own those).
-    if (card.status !== "todo") continue;
+    if (card.status !== STATUS.TODO) continue;
     const ref = String(card.identifier ?? "");
     if (ref === "") continue;
     const round = roundOf(card);

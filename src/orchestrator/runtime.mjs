@@ -29,6 +29,14 @@ import { dirname, join } from "node:path";
 import {
   BOARD_ACTOR_ID,
   CLI_MAX_OUTPUT_BYTES,
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
   CLI_TIMEOUT_MS,
   EVOLUTION_CHECKPOINT_DECISIONS,
   EVENT_STREAM_LINE,
@@ -421,7 +429,7 @@ export function readRouteOutcome(opts, ref, log = () => {}, run = runCli) {
   const status = typeof task.status === "string" ? task.status : null;
   return {
     ok: true,
-    settled: status !== "todo" || assigned !== null,
+    settled: status !== STATUS_TODO || assigned !== null,
     status,
     assigned,
     error: null,
@@ -457,7 +465,7 @@ export function readTriageOutcome(opts, ref, round, log = () => {}, run = runCli
   const task = read.data?.task ?? {};
   const status = typeof task.status === "string" ? task.status : null;
   const liveRound = Number(task.delivery_round);
-  if (status !== "done" || !Number.isFinite(liveRound) || liveRound !== Number(round)) {
+  if (status !== STATUS_DONE || !Number.isFinite(liveRound) || liveRound !== Number(round)) {
     return { ok: true, settled: false, stale: true, error: null };
   }
   const meta = task.meta ?? {};

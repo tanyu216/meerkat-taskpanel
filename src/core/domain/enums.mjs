@@ -12,11 +12,19 @@
 // the surviving CHECK is the card's three-word vocabulary below.
 // `acceptance-mode.mjs` is pure and imports nothing from here.
 import { CARD_ACCEPTANCE_MODES } from "./acceptance-mode.mjs";
-// The wire literal of every closed vocabulary lives in `foundation/board-vocabulary.mjs`
-// (the layer the orchestrator may import). This module is still the enumeration's
-// definition: it re-exports those constants and owns the accessor objects, so the value,
-// its order and its unknown-value policy keep one home here while the literal is written
-// once in foundation. `HUMAN_KIND` below already follows the same split.
+// The wire literal of every closed board vocabulary lives in
+// `foundation/board-vocabulary.mjs` (the layer the orchestrator may import). This
+// module is still the enumeration's definition: it re-exports those constants and
+// owns the accessor objects, so the value, its order and its unknown-value policy
+// keep one home here while the literal is written once in foundation.
+// `HUMAN_KIND` below already follows the same split.
+//
+// The card **statuses** are the one closed vocabulary whose literal lives in
+// `foundation/constants.mjs` instead (TS-11, TP-0491): the foundation terminal-set
+// readers (`card-brief`, `sla-patrol`, `evolution-facts`) consume them too, and
+// TS-11 names that module as the home of a shared literal. This module is still
+// the status enumeration's definition (TS-12) — it composes `STATUSES`/`STATUS`
+// from the constants and keeps the board order and accessor keys.
 import {
   ACTIVITY_EVENT,
   ACTIVITY_EVENTS,
@@ -29,6 +37,16 @@ import {
   TASK_KIND,
   TASK_KINDS,
 } from "../../foundation/board-vocabulary.mjs";
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+} from "../../foundation/constants.mjs";
 
 /**
  * Canonical task statuses (F2 — the card's seven stage statuses, plus M1's
@@ -43,26 +61,31 @@ import {
  * payload read the word "awaiting".
  */
 export const STATUSES = Object.freeze([
-  "backlog",
-  "todo",
-  "in_progress",
-  "in_review",
-  "blocked",
-  "done",
-  "canceled",
-  "awaiting",
+  STATUS_BACKLOG,
+  STATUS_TODO,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_BLOCKED,
+  STATUS_DONE,
+  STATUS_CANCELED,
+  STATUS_AWAITING,
 ]);
 
-/** Named access to the canonical statuses. */
+/**
+ * Named access to the canonical statuses.
+ *
+ * The wire literals are the `STATUS_*` constants in `foundation/constants.mjs`
+ * (TS-11); this object is the enumeration's named access (TS-12).
+ */
 export const STATUS = Object.freeze({
-  BACKLOG: "backlog",
-  TODO: "todo",
-  IN_PROGRESS: "in_progress",
-  IN_REVIEW: "in_review",
-  BLOCKED: "blocked",
-  DONE: "done",
-  CANCELED: "canceled",
-  AWAITING: "awaiting",
+  BACKLOG: STATUS_BACKLOG,
+  TODO: STATUS_TODO,
+  IN_PROGRESS: STATUS_IN_PROGRESS,
+  IN_REVIEW: STATUS_IN_REVIEW,
+  BLOCKED: STATUS_BLOCKED,
+  DONE: STATUS_DONE,
+  CANCELED: STATUS_CANCELED,
+  AWAITING: STATUS_AWAITING,
 });
 
 /**

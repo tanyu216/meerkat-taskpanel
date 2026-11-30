@@ -137,7 +137,7 @@ export function writeReport(ctx, input) {
  */
 export function deliver(ctx, input) {
   const actor = actorOf(input.actor);
-  const to = input.to ?? "in_review";
+  const to = input.to ?? STATUS.IN_REVIEW;
   const now = ctx.now();
   const waived = input.noReport === true;
 

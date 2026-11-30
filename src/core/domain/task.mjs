@@ -291,7 +291,7 @@ export function normalizeTaskCreate(input, context) {
     });
   }
 
-  const status = input.status ?? "todo";
+  const status = input.status ?? STATUS.TODO;
   if (!STATUSES.includes(status)) {
     throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `unknown status ${JSON.stringify(status)}`,
@@ -350,7 +350,7 @@ export function normalizeTaskCreate(input, context) {
     claimedKind: null,
     claimedAt: null,
     heartbeatAt: null,
-    blockedAt: status === "blocked" ? now : null,
+    blockedAt: status === STATUS.BLOCKED ? now : null,
     // 0016 — the block's *class*, when the caller names one. Unrelated to the
     // status: the markdown importer carries a card's reason verbatim even when
     // the card is not currently `blocked`, and `moveCas` is what ties the value

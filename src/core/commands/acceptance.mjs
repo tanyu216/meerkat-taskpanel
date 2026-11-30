@@ -519,7 +519,7 @@ function assertEvolutionVerdict(task, items, evidence) {
 export function approvedReview(ctx, task) {
   if (task.reviewOfId !== null && task.reviewOfId !== undefined) return null;
   for (const review of currentRoundReviews(ctx, task)) {
-    if (review.status !== "in_review" && review.status !== "done") continue;
+    if (review.status !== STATUS.IN_REVIEW && review.status !== STATUS.DONE) continue;
     const verdict = parseReviewVerdict(
       ctx.repos.reports.listByTask(review.id),
       review.deliveryRound ?? null,

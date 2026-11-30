@@ -28,6 +28,7 @@ import { ROLLUP_NO_EVIDENCE_NOTE } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { TODO_PLACEHOLDER } from "../../foundation/report-warning.mjs";
 import { rollupEvidenceOf } from "../../core/domain/acceptance.mjs";
+import { STATUS } from "../../core/domain/enums.mjs";
 import { representativeAnchor } from "../../core/domain/report.mjs";
 import { table } from "../output/human.mjs";
 
@@ -289,7 +290,7 @@ function criterionTemplateItem(text) {
 
 function childTemplateItem(child, anchorIndex = null) {
   const label = `${child.ref} ${child.title ?? ""}`.trim();
-  if (child.status === "canceled") {
+  if (child.status === STATUS.CANCELED) {
     return {
       ref: child.ref,
       text: `${label} (canceled)`,
@@ -298,7 +299,7 @@ function childTemplateItem(child, anchorIndex = null) {
     };
   }
   const note =
-    child.status === "done"
+    child.status === STATUS.DONE
       ? anchorIndex === null
         ? `TODO: flip to met — ${ROLLUP_NO_EVIDENCE_NOTE}`
         : `TODO: flip to met — evidence[${anchorIndex}]`
@@ -395,7 +396,7 @@ export const COMMANDS = [
         for (const edge of relations.children) {
           const child = (await ctx.client.get(`/api/v1/tasks/${encodeURIComponent(edge.target)}`)).task;
           let anchor = null;
-          if (child.status === "done") {
+          if (child.status === STATUS.DONE) {
             const { reports } = await ctx.client.get(
               `/api/v1/tasks/${encodeURIComponent(child.id)}/reports`,
             );

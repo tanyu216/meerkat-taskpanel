@@ -79,7 +79,20 @@ import { CARD_ACCEPTANCE_MODES } from "../../src/core/domain/acceptance-mode.mjs
 import { ERROR_CODES } from "../../src/foundation/errors.mjs";
 import * as boardVocabulary from "../../src/foundation/board-vocabulary.mjs";
 import * as loopState from "../../src/foundation/loop-state.mjs";
-import { ALL_CONFIG_KEYS, CLI_NAME, SKILL_NAME, UNKNOWN_VALUE } from "../../src/foundation/constants.mjs";
+import {
+  ALL_CONFIG_KEYS,
+  CLI_NAME,
+  SKILL_NAME,
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+  UNKNOWN_VALUE,
+} from "../../src/foundation/constants.mjs";
 
 /** Repository root, resolved from this file (`scripts/verify/`). */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -173,7 +186,19 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
   }),
   Object.freeze({
     file: "src/foundation/constants.mjs",
-    values: Object.freeze([UNKNOWN_VALUE]),
+    // TP-0491 — the card statuses' wire literals (TS-11); `enums.mjs` composes the
+    // enumeration from them (TS-12), so the domain declares the value first.
+    values: Object.freeze([
+      UNKNOWN_VALUE,
+      STATUS_BACKLOG,
+      STATUS_TODO,
+      STATUS_IN_PROGRESS,
+      STATUS_IN_REVIEW,
+      STATUS_BLOCKED,
+      STATUS_DONE,
+      STATUS_CANCELED,
+      STATUS_AWAITING,
+    ]),
   }),
 ]);
 
@@ -185,7 +210,9 @@ let candidates = null;
  * Derived from the modules themselves: the domain enumerations' string-valued arrays and
  * objects, the acceptance vocabulary, the error-code *keys* (the wire code, not its prose
  * message), the configuration inventory plus the CLI names, and the foundation vocabularies
- * the orchestrator imports. A bare string export is skipped on purpose — `enums.mjs`
+ * the orchestrator imports. The card statuses have two owners by design: the `STATUS_*`
+ * wire literals in `constants.mjs` (TS-11) and the `STATUSES`/`STATUS` enumeration composed
+ * from them in `enums.mjs` (TS-12). A bare string export is skipped on purpose — `enums.mjs`
  * re-exports `HUMAN_KIND` from `constants.mjs`, and the re-export is not a second
  * declaration.
  *

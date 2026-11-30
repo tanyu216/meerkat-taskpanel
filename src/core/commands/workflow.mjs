@@ -21,6 +21,7 @@ import {
   roundOf,
 } from "../domain/workflow.mjs";
 import { reconcileContainers } from "./rollup.mjs";
+import { STATUS } from "../domain/enums.mjs";
 
 /**
  * One board-side workflow tick.
@@ -77,7 +78,7 @@ export function workflowTick(ctx, input = {}) {
   const reportsByRef = {};
   for (let i = 0; i < snapshot.length; i += 1) {
     const card = tasks[i];
-    if (isReviewCard(card) || card.status !== "in_review") continue;
+    if (isReviewCard(card) || card.status !== STATUS.IN_REVIEW) continue;
     const ref = String(card.identifier ?? "");
     if (ref === "") continue;
     const report = ctx.repos.reports.latestForRound(snapshot[i].id, snapshot[i].deliveryRound);
@@ -96,7 +97,7 @@ export function workflowTick(ctx, input = {}) {
   for (let i = 0; i < snapshot.length; i += 1) {
     const card = tasks[i];
     if (!isReviewCard(card)) continue;
-    if (card.status !== "in_review" && card.status !== "in_progress") continue;
+    if (card.status !== STATUS.IN_REVIEW && card.status !== STATUS.IN_PROGRESS) continue;
     const ref = String(card.identifier ?? "");
     if (ref === "") continue;
     const reports = ctx.repos.reports

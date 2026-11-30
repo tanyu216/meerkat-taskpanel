@@ -28,7 +28,17 @@
  * root. A source that cannot be read stays unknown, the conservative direction.
  */
 
-import { DEFAULT_BOARD_LIMIT } from "../foundation/constants.mjs";
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+  DEFAULT_BOARD_LIMIT,
+} from "../foundation/constants.mjs";
 import { isContainer } from "../foundation/task-kind.mjs";
 import { candidateArgs } from "../foundation/scheduling.mjs";
 
@@ -132,7 +142,7 @@ export function explainDispatch(input = {}) {
   }
 
   const todoCards = tasks.filter(
-    (task) => task?.status === "todo" && !isContainer(task) && typeof task?.identifier === "string",
+    (task) => task?.status === STATUS_TODO && !isContainer(task) && typeof task?.identifier === "string",
   );
   base.todo = todoCards.length;
 
@@ -246,10 +256,10 @@ export function explainDispatch(input = {}) {
     const found = new Map();
     for (const edge of edges) {
       const source = sourceOf(edge);
-      if (source !== null && source.status === "done") continue;
+      if (source !== null && source.status === STATUS_DONE) continue;
       if (
         source !== null &&
-        source.status === "todo" &&
+        source.status === STATUS_TODO &&
         !isContainer(source) &&
         !seen.has(String(source.identifier))
       ) {
@@ -278,7 +288,7 @@ export function explainDispatch(input = {}) {
     if (edges === null) continue; // unreadable or truncated — never guessed as ready
     const open = edges.filter((edge) => {
       const source = sourceOf(edge);
-      return source === null || source.status !== "done";
+      return source === null || source.status !== STATUS_DONE;
     });
     if (open.length === 0) {
       ready += 1;

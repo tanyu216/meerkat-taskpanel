@@ -10,6 +10,17 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+} from "../foundation/constants.mjs";
+
 import { ERROR_CODE } from "../foundation/errors.mjs";
 import {
   buildHandoff,
@@ -833,14 +844,14 @@ export async function runWorkflowTick(deps) {
     // card mode, not a "leave the review open" flag.
     // The board carries the status; the fallback keeps an older plan safe.
     const status =
-      action.review_status ?? (action.type === "cancel_review" ? "canceled" : "in_review");
-    if (status === "done" || status === "canceled") return;
+      action.review_status ?? (action.type === "cancel_review" ? STATUS_CANCELED : STATUS_IN_REVIEW);
+    if (status === STATUS_DONE || status === STATUS_CANCELED) return;
     if (note !== null) await step(comment, "comment", action.review_ref, { kind: "note", body: note });
-    if (status === "in_review" && action.type !== "cancel_review") {
-      await step(move, "move", action.review_ref, "done");
+    if (status === STATUS_IN_REVIEW && action.type !== "cancel_review") {
+      await step(move, "move", action.review_ref, STATUS_DONE);
       return;
     }
-    await step(move, "move", action.review_ref, "canceled");
+    await step(move, "move", action.review_ref, STATUS_CANCELED);
     // TP-0125 — the reviewer's turn may still be running. The board move is
     // authoritative; the marker is a request to the pool that owns the turn.
     // A marker-write failure must not fail the workflow action.
@@ -850,7 +861,7 @@ export async function runWorkflowTick(deps) {
           taskId: null,
           card: action.review_ref,
           from: status,
-          to: "canceled",
+          to: STATUS_CANCELED,
           reason: "cancel_review",
           requestedAt: now(),
         });
@@ -890,8 +901,8 @@ export async function runWorkflowTick(deps) {
     await step(comment, "comment", ref, { kind: "change", body });
     // `in_review → in_progress` bumps the delivery round (and so unfreezes the
     // baseline); the second hop releases the card to `todo`.
-    await step(move, "move", ref, "in_progress");
-    await step(move, "move", ref, "todo");
+    await step(move, "move", ref, STATUS_IN_PROGRESS);
+    await step(move, "move", ref, STATUS_TODO);
     if (action.type === "approve") {
       await closeReviewCard(
         action,
@@ -1003,7 +1014,7 @@ export async function runWorkflowTick(deps) {
               body: `Auto-accepted after delivery round ${action.round}: this card does not require review.`,
             });
           }
-          await step(move, "move", action.original_ref, "done");
+          await step(move, "move", action.original_ref, STATUS_DONE);
           break;
         }
 
@@ -1032,7 +1043,7 @@ export async function runWorkflowTick(deps) {
               body: `Loop acceptance after review ${action.review_ref} (round ${action.round}): VERDICT: APPROVE.`,
             });
           }
-          await step(move, "move", action.original_ref, "done");
+          await step(move, "move", action.original_ref, STATUS_DONE);
           await closeReviewCard(
             action,
             `Loop auto-accepted this review card after applying VERDICT: APPROVE to ${action.original_ref}.`,
@@ -1078,12 +1089,12 @@ export async function runWorkflowTick(deps) {
             await step(setMeta, "setMeta", action.original_ref, rejectionMeta(action));
             await step(comment, "comment", action.original_ref, { kind: "change", body });
           }
-          await step(move, "move", action.original_ref, "in_progress");
+          await step(move, "move", action.original_ref, STATUS_IN_PROGRESS);
           // The round bump on the move above is what unlocks the baseline; the
           // items land before the card is released to `todo`, so the next
           // round's report template and the next review card both carry them.
           await appendMustFix(action);
-          await step(move, "move", action.original_ref, "todo");
+          await step(move, "move", action.original_ref, STATUS_TODO);
           await closeReviewCard(
             action,
             `Loop closed this review card after moving ${action.original_ref} back to rework.`,
@@ -1105,7 +1116,7 @@ export async function runWorkflowTick(deps) {
             await step(setMeta, "setMeta", action.original_ref, rejectionMeta(action));
             await step(comment, "comment", action.original_ref, { kind: "change", body });
           }
-          await step(move, "move", action.original_ref, "in_progress");
+          await step(move, "move", action.original_ref, STATUS_IN_PROGRESS);
           // The fix child is `acceptance_mode=off` and is never reviewed, so the
           // epic's own baseline is what the next review card copies.
           await appendMustFix(action);
@@ -1118,7 +1129,7 @@ export async function runWorkflowTick(deps) {
 
         case "reject_task_finish":
           await appendMustFix(action);
-          await step(move, "move", action.original_ref, "todo");
+          await step(move, "move", action.original_ref, STATUS_TODO);
           await closeReviewCard(action, `Loop closed this review card after completing the rework move.`);
           break;
 
@@ -1163,8 +1174,8 @@ export async function runWorkflowTick(deps) {
             });
             await step(comment, "comment", ref, { kind: "change", body });
           }
-          await step(move, "move", ref, "in_progress");
-          await step(move, "move", ref, "todo");
+          await step(move, "move", ref, STATUS_IN_PROGRESS);
+          await step(move, "move", ref, STATUS_TODO);
           if (action.held !== true) {
             await step(dispatchEvolution, "dispatch_evolution", action);
           }
@@ -1202,10 +1213,10 @@ export async function runWorkflowTick(deps) {
             review_retry: String(retry),
             review_reopen_at: now(),
           });
-          if ((action.review_status ?? "in_review") === "in_review") {
-            await step(move, "move", action.review_ref, "in_progress");
+          if ((action.review_status ?? STATUS_IN_REVIEW) === STATUS_IN_REVIEW) {
+            await step(move, "move", action.review_ref, STATUS_IN_PROGRESS);
           }
-          await step(move, "move", action.review_ref, "todo");
+          await step(move, "move", action.review_ref, STATUS_TODO);
           break;
         }
 
@@ -1236,7 +1247,7 @@ export async function runWorkflowTick(deps) {
             landing_delta_review: action.review_ref ?? "",
           });
           const resolutionTerminal =
-            action.resolution_status === "done" || action.resolution_status === "canceled";
+            action.resolution_status === STATUS_DONE || action.resolution_status === STATUS_CANCELED;
           if (
             typeof action.resolution_ref === "string" &&
             action.resolution_ref !== "" &&
@@ -1248,7 +1259,7 @@ export async function runWorkflowTick(deps) {
                 `Delta review ${action.review_ref} approved this resolution; the original's ` +
                 "landing retries.",
             });
-            await step(move, "move", action.resolution_ref, "done");
+            await step(move, "move", action.resolution_ref, STATUS_DONE);
           }
           await closeReviewCard(
             action,
@@ -1272,8 +1283,8 @@ export async function runWorkflowTick(deps) {
                 ? action.findings
                 : "(the reviewer recorded no findings)"),
           });
-          await step(move, "move", action.resolution_ref, "in_progress");
-          await step(move, "move", action.resolution_ref, "todo");
+          await step(move, "move", action.resolution_ref, STATUS_IN_PROGRESS);
+          await step(move, "move", action.resolution_ref, STATUS_TODO);
           await closeReviewCard(
             action,
             `Loop closed this delta review after reopening the resolution for ${action.original_ref}.`,
@@ -1301,8 +1312,8 @@ export async function runWorkflowTick(deps) {
                 ? action.findings
                 : "(the reviewer recorded no findings)"),
           });
-          await step(move, "move", action.resolution_ref, "in_progress");
-          await step(move, "move", action.resolution_ref, "todo");
+          await step(move, "move", action.resolution_ref, STATUS_IN_PROGRESS);
+          await step(move, "move", action.resolution_ref, STATUS_TODO);
           await closeReviewCard(
             action,
             `Loop closed this delta review after escalating the resolution of ` +
@@ -1330,7 +1341,7 @@ export async function runWorkflowTick(deps) {
                 `The loop parked ${action.original_ref} after repeated rounds (${action.code ?? "loop breaker"}).`,
             });
           }
-          await step(move, "move", action.original_ref, "blocked", {
+          await step(move, "move", action.original_ref, STATUS_BLOCKED, {
             blockedReason: action.blocked_reason ?? "decision",
           });
           // A landing-resolution hold disposes of the helper card too: leaving
@@ -1343,7 +1354,7 @@ export async function runWorkflowTick(deps) {
                 `Loop canceled this resolution card; ${action.original_ref} is parked for a ` +
                 "human, who resolves the conflict in the lane.",
             });
-            await step(move, "move", action.resolution_ref, "canceled");
+            await step(move, "move", action.resolution_ref, STATUS_CANCELED);
           }
           if (
             action.close_review === true &&
@@ -1351,7 +1362,7 @@ export async function runWorkflowTick(deps) {
             action.review_ref !== ""
           ) {
             await closeReviewCard(
-              { ...action, review_status: action.review_status ?? "in_review" },
+              { ...action, review_status: action.review_status ?? STATUS_IN_REVIEW },
               `Loop closed this review card because ${action.original_ref} was parked ` +
                 `(${action.code ?? "loop breaker"}).`,
             );

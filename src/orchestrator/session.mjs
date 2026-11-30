@@ -21,7 +21,17 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { cardDirRel, cardFileRel } from "../foundation/card-brief.mjs";
-import { BOARD_ACTOR_ID, DIRECTOR_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
+import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+  BOARD_ACTOR_ID, DIRECTOR_ACTOR_ID, SYSTEM_KIND,
+} from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 import { createCpuSampler } from "../foundation/host-cpu.mjs";
@@ -2788,7 +2798,7 @@ export function createSessionPool(input = {}) {
           log(`session: ${card.card} redispatch check failed — requeued`);
           continue;
         }
-        if (live?.status !== "todo" && live?.status !== "in_progress") {
+        if (live?.status !== STATUS_TODO && live?.status !== STATUS_IN_PROGRESS) {
           completeCards(stateDir, [card.id], {
             status: "done",
             error: `not re-dispatched: card is ${live?.status ?? "unknown"}`,
@@ -2899,7 +2909,7 @@ export function createSessionPool(input = {}) {
         const stored = state.projects?.[key];
         if (stored?.blocked === true && revalidateCard !== null) {
           const live = await revalidateCard({ card: cards[0].card, row: cards[0] });
-          if (live?.ok === true && (live.status === "todo" || live.status === "in_progress")) {
+          if (live?.ok === true && (live.status === STATUS_TODO || live.status === STATUS_IN_PROGRESS)) {
             delete state.projects[key];
             persistState();
             log(
@@ -3493,7 +3503,7 @@ export function createSessionPool(input = {}) {
       // for another turn instead of closing the handoff in silence.
       if (review && revalidateCard !== null) {
         const live = await revalidateCard({ card: row.card, row });
-        if (live?.ok === true && live.status === "in_progress") {
+        if (live?.ok === true && live.status === STATUS_IN_PROGRESS) {
           const error = "review turn ended without delivering a verdict";
           await settleFailedHandoff(row, true, error);
           entry.worker.status = "idle";
@@ -3512,7 +3522,7 @@ export function createSessionPool(input = {}) {
       // delivery, so the row closes exactly as it did before.
       if (!review && revalidateCard !== null) {
         const live = await revalidateCard({ card: row.card, row });
-        if (live?.ok === true && live.status === "in_progress") {
+        if (live?.ok === true && live.status === STATUS_IN_PROGRESS) {
           const question =
             readOpenQuestion === null ? null : await readOpenQuestion({ card: row.card, row });
           if (question === null || question.ok !== true) {
@@ -3622,8 +3632,8 @@ export function createSessionPool(input = {}) {
       if (
         live?.ok === true &&
         typeof live.status === "string" &&
-        live.status !== "todo" &&
-        live.status !== "in_progress"
+        live.status !== STATUS_TODO &&
+        live.status !== STATUS_IN_PROGRESS
       ) {
         completeCards(stateDir, [row.id], {
           status: "done",
@@ -3918,7 +3928,7 @@ export function createSessionPool(input = {}) {
     }
     if (result.failed > 0) {
       const live = revalidateCard === null ? null : await revalidateCard({ card: row.card, row });
-      if (live?.ok === true && live.status !== "in_progress") {
+      if (live?.ok === true && live.status !== STATUS_IN_PROGRESS) {
         log(
           `session: ${label}${row.card} is ${live.status} after the clean exit — not parked`,
         );
@@ -4088,7 +4098,7 @@ export function createSessionPool(input = {}) {
       // locally instead (the board is the durable record).
       if (revalidateCard !== null) {
         const live = await revalidateCard({ card: row.card, row });
-        if (live?.ok === true && live.status !== "todo" && live.status !== "in_progress") {
+        if (live?.ok === true && live.status !== STATUS_TODO && live.status !== STATUS_IN_PROGRESS) {
           completeCards(stateDir, [row.id], {
             status: "done",
             error: `not resumed: card is ${live.status ?? "unknown"}`,

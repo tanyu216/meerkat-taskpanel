@@ -22,6 +22,11 @@
  * Node builtins only.
  */
 
+import {
+  STATUS_AWAITING,
+  STATUS_IN_PROGRESS,
+} from "./constants.mjs";
+
 /** @param {unknown} value */
 function instant(value) {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -123,7 +128,7 @@ export function releasedAfterQuestion(task, question) {
  */
 export function questionOpen(task, question) {
   if (question === null || question === undefined) return false;
-  if (task?.status !== "in_progress") return false;
+  if (task?.status !== STATUS_IN_PROGRESS) return false;
   return !releasedAfterQuestion(task, question);
 }
 
@@ -159,12 +164,12 @@ export function classifyQuestionOutcome(input = {}) {
       ? comments.find((comment) => String(comment?.id) === String(input.questionId)) ?? null
       : newestQuestion(comments));
   const status = typeof task.status === "string" ? task.status : null;
-  const escalated = status === "awaiting";
+  const escalated = status === STATUS_AWAITING;
   // Leaving `in_progress` is a release; a status change **after** the question
   // is also one, because the poll may already have re-claimed the card into
   // `in_progress` by the time the director's verification reads it.
   const released =
-    status !== null && (status !== "in_progress" || releasedAfterQuestion(task, question));
+    status !== null && (status !== STATUS_IN_PROGRESS || releasedAfterQuestion(task, question));
   return {
     settled: released,
     answered: answeredByHuman(comments, question),

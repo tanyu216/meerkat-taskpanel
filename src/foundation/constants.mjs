@@ -412,6 +412,33 @@ export const SECRET_FILE_MODE = 0o600;
 // Task lifecycle (plan §3.9, ARCHITECTURE §4.3)
 // ---------------------------------------------------------------------------
 
+/**
+ * The card statuses' **wire values** — the one place these eight literals are
+ * spelled (TS-11). The closed enumeration is still `src/core/domain/enums.mjs`
+ * (TS-12): it composes `STATUSES`/`STATUS` from these names, and keeps the board
+ * order and the named access keys.
+ *
+ * They live here because two layers cannot reach `core`: `foundation` modules
+ * (`card-brief`, `sla-patrol`, `evolution-facts`) must not import `src/core`
+ * (TS-08), and `src/orchestrator/**` may not either. Both read the wire value;
+ * only the domain layer needs the enumeration.
+ */
+export const STATUS_BACKLOG = "backlog";
+export const STATUS_TODO = "todo";
+export const STATUS_IN_PROGRESS = "in_progress";
+export const STATUS_IN_REVIEW = "in_review";
+export const STATUS_BLOCKED = "blocked";
+export const STATUS_DONE = "done";
+export const STATUS_CANCELED = "canceled";
+export const STATUS_AWAITING = "awaiting";
+
+/**
+ * The finished statuses (I3), shared by every layer that asks "is this card
+ * over?". `src/core/domain/status.mjs` derives the domain set from the same
+ * named values, and `test/foundation/card-brief.test.mjs` holds the two equal.
+ */
+export const TERMINAL_STATUSES = Object.freeze([STATUS_DONE, STATUS_CANCELED]);
+
 /** A claim is "fresh" for 10 minutes; a fresher claim blocks other actors. */
 export const HEARTBEAT_FRESH_MS = 600_000;
 /** A claim older than 30 minutes is stale for its own holder (re-claimable by the same assignee). */

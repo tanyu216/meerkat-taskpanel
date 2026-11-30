@@ -26,6 +26,14 @@ import { installEntryCrashGuard, registerLongLivedEntry } from "../foundation/cr
 import { processStartToken } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import {
+  STATUS_AWAITING,
+  STATUS_BACKLOG,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
   BOARD_ACTOR_ID,
   DIRECTOR_ACTOR_ID,
   EVENT_CONTINUE_MIN_MS,
@@ -204,7 +212,7 @@ export function classify(activity, context) {
   // a note+release turn would only be picked up by the next continue clock.
   // A `to: "awaiting"` escalation is not a wake: the worker is parked and only
   // a human comment resumes the card (`task_resumed`).
-  if (event === ACTIVITY_EVENT.TASK_MOVED && changes.from === "in_progress" && changes.to === "todo") {
+  if (event === ACTIVITY_EVENT.TASK_MOVED && changes.from === STATUS_IN_PROGRESS && changes.to === STATUS_TODO) {
     return "dispatch";
   }
   if (isOwnWrite(activity, context)) return "ignore";

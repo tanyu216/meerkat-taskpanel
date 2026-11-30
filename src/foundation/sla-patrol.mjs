@@ -55,7 +55,18 @@
  * `sla-config.mjs`, which is also the `TASKD_SLA_*` parser.
  */
 
-import { AUTOMATED_ACCEPTORS, LOOP_ACCEPTOR } from "./constants.mjs";
+import {
+  AUTOMATED_ACCEPTORS,
+  LOOP_ACCEPTOR,
+  STATUS_AWAITING,
+  STATUS_BLOCKED,
+  STATUS_CANCELED,
+  STATUS_DONE,
+  STATUS_IN_PROGRESS,
+  STATUS_IN_REVIEW,
+  STATUS_TODO,
+  TERMINAL_STATUSES,
+} from "./constants.mjs";
 import { evolutionFactsOf } from "./evolution-facts.mjs";
 import {
   isHumanComment,
@@ -196,8 +207,8 @@ const MS_PER_DAY = 86_400_000;
 /** Iteration guard: ten years of days is far beyond any admissible wait. */
 const MAX_DAYS = 3_660;
 
-/** Statuses a card never leaves — used by the releasability hint. */
-export const TERMINAL_STATUSES = Object.freeze(["done", "canceled"]);
+/** Statuses a card never leaves — the shared foundation set (constants.mjs). */
+export { TERMINAL_STATUSES };
 
 /**
  * The `meta.accepted_by` marker the workflow pass writes when it (not a human)
@@ -303,15 +314,15 @@ export function trailReadCandidates(cards, input = {}) {
     if (TERMINAL_STATUSES.includes(String(card?.status ?? ""))) continue;
     const statusElapsed = elapsedWorkingMinutes(card?.status_changed_at, now);
     const blockedElapsed =
-      card?.status === "blocked"
+      card?.status === STATUS_BLOCKED
         ? elapsedWorkingMinutes(card?.blocked_at ?? card?.status_changed_at, now)
         : null;
     // The question wait: an awaiting card always needs its trail (the question
     // and the human answer both live there); an in_progress card only once the
     // claim is old enough that a stale question is possible.
     const questionNeeded =
-      card?.status === "awaiting" ||
-      (card?.status === "in_progress" &&
+      card?.status === STATUS_AWAITING ||
+      (card?.status === STATUS_IN_PROGRESS &&
         statusElapsed !== null &&
         questionLead !== null &&
         statusElapsed >= questionLead);
@@ -330,8 +341,8 @@ export function trailReadCandidates(cards, input = {}) {
       (entry) => String(entry?.identifier ?? entry?.id ?? "") === id,
     );
     const status = String(card?.status ?? "");
-    if (status === "awaiting") return 0;
-    if (status === "in_progress") return 1;
+    if (status === STATUS_AWAITING) return 0;
+    if (status === STATUS_IN_PROGRESS) return 1;
     return 2;
   };
   return out
@@ -736,7 +747,7 @@ function evidenceOf(card, thresholdRef, openPredicate) {
  * all still alerts, with no threshold — unreadable is not green.
  */
 function blockedDetection(card, trail, context) {
-  if (card?.status !== "blocked") return null;
+  if (card?.status !== STATUS_BLOCKED) return null;
   const reason = blockedReasonOf(card);
   const visibilityOnly = reason !== null && VISIBILITY_ONLY_BLOCK_REASONS.has(reason);
 
@@ -847,7 +858,7 @@ function defectDetection(card, trail, context) {
   if (defectAt === null) return null;
   if (hasFixCardFor(context.cards, card, context.byId ?? null)) return null;
 
-  const enteredBlocked = card?.status === "blocked" || card?.status === "canceled";
+  const enteredBlocked = card?.status === STATUS_BLOCKED || card?.status === STATUS_CANCELED;
   const changedAt = enteredBlocked && instant(card?.status_changed_at) !== null ? instant(card.status_changed_at) : null;
   const at = changedAt !== null && changedAt < defectAt ? changedAt : defectAt;
   const source = changedAt !== null && changedAt < defectAt ? "frontmatter" : "comments";
@@ -888,7 +899,7 @@ function defectDetection(card, trail, context) {
  * `review_of = <this card>`.
  */
 function acceptanceDetection(card, context) {
-  if (card?.status !== "in_review") return null;
+  if (card?.status !== STATUS_IN_REVIEW) return null;
   if (reviewIdentityOf(card).isReview) return null;
   // An **open** review card suppresses this row only for the round it audits.
   // A card that was rejected and re-delivered is a *new* round with no review
@@ -1026,7 +1037,7 @@ function heartbeatStaleDetection(card, context) {
   // A container is never claimed and never pulses; its `in_progress` is the
   // board's designed state, not a worker that stopped beating. Both the stale
   // and the unreadable branches sit below this guard.
-  if (card?.status !== "in_progress" || isContainer(card)) return null;
+  if (card?.status !== STATUS_IN_PROGRESS || isContainer(card)) return null;
   const spec = context.rows.heartbeat_stale;
   const hb = instant(card?.heartbeat_at);
   if (hb === null) {
@@ -1075,12 +1086,12 @@ function heartbeatStaleDetection(card, context) {
  */
 function questionStaleDetection(card, trail, context) {
   const status = card?.status;
-  if (status !== "in_progress" && status !== "awaiting") return null;
+  if (status !== STATUS_IN_PROGRESS && status !== STATUS_AWAITING) return null;
   if (isContainer(card) || reviewIdentityOf(card).isReview) return null;
   const list = Array.isArray(trail) ? trail : [];
   const question = newestAgentQuestion([...list].reverse());
   const spec = context.rows?.question_stale ?? DEFAULT_SLA_ROWS.question_stale;
-  const openPredicate = status === "awaiting" ? "question_awaiting_human" : "question_unreleased";
+  const openPredicate = status === STATUS_AWAITING ? "question_awaiting_human" : "question_unreleased";
 
   // An unreadable origin is never green (§6.5 pattern): warn, no threshold.
   const unverifiable = (action) => ({
@@ -1101,7 +1112,7 @@ function questionStaleDetection(card, trail, context) {
     // A human may park an awaiting card silently; that is still a wait. An
     // in_progress card with no visible question has nothing to age — unless its
     // trail was capped away, in which case the absence proves nothing.
-    if (status !== "awaiting") {
+    if (status !== STATUS_AWAITING) {
       const id = String(card?.identifier ?? card?.id ?? "");
       if (context.trailsTruncated === true && context.trailUnread.has(id)) {
         return unverifiable("the trail read was capped; a question cannot be ruled out");
@@ -1131,8 +1142,8 @@ function questionStaleDetection(card, trail, context) {
     };
   }
 
-  if (status === "in_progress" && releasedAfterQuestion(card, question)) return null;
-  if (status === "awaiting") {
+  if (status === STATUS_IN_PROGRESS && releasedAfterQuestion(card, question)) return null;
+  if (status === STATUS_AWAITING) {
     const index = list.indexOf(question);
     if (index !== -1 && list.slice(index + 1).some(isHumanComment)) return null;
   }
@@ -1356,7 +1367,7 @@ function boardContext(cards, trails, options = {}) {
         // for its person, or a crash); a `canceled` one means the review was
         // abandoned. Neither may silence the original's only watcher.
         const bucket =
-          card?.status === "done"
+          card?.status === STATUS_DONE
             ? doneReviewRefs
             : TERMINAL_STATUSES.includes(card?.status)
               ? null
@@ -1385,7 +1396,7 @@ function boardContext(cards, trails, options = {}) {
     // `"loop-auto"` (no review was required), and counting it would let the loop
     // mask a stalled leader indefinitely.
     if (
-      card?.status === "done" &&
+      card?.status === STATUS_DONE &&
       !AUTOMATED_ACCEPTORS.includes(card?.meta?.accepted_by)
     ) {
       note(instant(card?.status_changed_at), "status_changed_at", "frontmatter");

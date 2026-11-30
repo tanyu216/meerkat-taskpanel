@@ -31,6 +31,7 @@ import {
 import { reportWarnings } from "../../foundation/report-warning.mjs";
 import { usageError } from "../../foundation/transport/errors.mjs";
 import { TASK_OPS } from "../../core/commands/tasks-input.mjs";
+import { STATUS } from "../../core/domain/enums.mjs";
 import { fields, table, taskLine } from "../output/human.mjs";
 import { sizeLabel } from "./attachment.mjs";
 import { parseReport } from "./report.mjs";
@@ -661,7 +662,7 @@ export const COMMANDS = [
       // M1 — `awaiting` is the one move that must name the category of question
       // (design §2.1). Refused here as a usage error so the operator gets the
       // vocabulary; the service enforces the same rule with a domain error.
-      if (ctx.args.to === "awaiting" && typeof ctx.flags.awaitingReason !== "string") {
+      if (ctx.args.to === STATUS.AWAITING && typeof ctx.flags.awaitingReason !== "string") {
         throw usageError("issue move: `awaiting` needs --awaiting-reason <E1..E5>", {
           fix: "E1 business strategy · E2 acceptance baseline · E3 design direction · E4 security · E5 architecture and implementation approach",
         });
@@ -918,15 +919,15 @@ export const COMMANDS = [
           exit: CLI_EXIT.DIFFERENCES,
         });
 
-        if (status === "awaiting") return show("escalated");
-        if (status !== null && status !== "in_progress" && status !== "todo") return show("moved");
-        if (status === "in_progress" && !ownedByMe) return show("moved");
+        if (status === STATUS.AWAITING) return show("escalated");
+        if (status !== null && status !== STATUS.IN_PROGRESS && status !== STATUS.TODO) return show("moved");
+        if (status === STATUS.IN_PROGRESS && !ownedByMe) return show("moved");
 
         // The release is the answer. A note — the Director's or the worker's own
         // — does not end the hold: the settle is the release, not the author, so
         // a comment can never prove the ladder answered, and the retry turn owns
         // the release.
-        const released = status === "todo" || releasedAfterQuestion(task, question);
+        const released = status === STATUS.TODO || releasedAfterQuestion(task, question);
         if (released) {
           const answer = waitAnswerText(comments);
           return {
@@ -1044,12 +1045,12 @@ export const COMMANDS = [
       // card's direct acceptance). `in_review` is the default, and a waiver
       // never reaches `done`: the direct path is the one that must carry the
       // evidence.
-      if (flags.to !== undefined && flags.to !== "done") {
+      if (flags.to !== undefined && flags.to !== STATUS.DONE) {
         throw usageError(`issue deliver: --to accepts only "done" (got ${JSON.stringify(flags.to)})`, {
           fix: "omit --to to deliver to in_review",
         });
       }
-      if (flags.to === "done" && waived) {
+      if (flags.to === STATUS.DONE && waived) {
         throw usageError("issue deliver: --to done needs a report; --no-report cannot accept a card", {
           fix: "send the report, or deliver to in_review with the waiver",
         });
