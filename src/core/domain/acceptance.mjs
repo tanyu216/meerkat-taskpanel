@@ -28,11 +28,15 @@ import {
   ACCEPTANCE_MAX_ITEMS,
   ROLLUP_NO_EVIDENCE_NOTE,
 } from "../../foundation/constants.mjs";
+import { ACCEPTANCE_STATUS } from "../../foundation/board-vocabulary.mjs";
 import { ACCEPTANCE_STATUSES } from "./enums.mjs";
 import { STATUS } from "./enums.mjs";
 
 /** Statuses that make a delivery incomplete. */
-export const BLOCKING_ACCEPTANCE_STATUSES = Object.freeze(["partial", "not_met"]);
+export const BLOCKING_ACCEPTANCE_STATUSES = Object.freeze([
+  ACCEPTANCE_STATUS.PARTIAL,
+  ACCEPTANCE_STATUS.NOT_MET,
+]);
 
 /** @param {unknown} status */
 export function isBlockingStatus(status) {
@@ -154,7 +158,7 @@ export function mergeReportItems(reportItems) {
     const text = normalizeAcceptanceText(item.text);
     if (text === "") continue;
     const key = acceptanceKey(text);
-    const status = ACCEPTANCE_STATUSES.includes(item.status) ? item.status : "not_met";
+    const status = ACCEPTANCE_STATUSES.includes(item.status) ? item.status : ACCEPTANCE_STATUS.NOT_MET;
     const note = typeof item.note === "string" ? item.note.trim() : "";
     const prior = byKey.get(key);
     if (prior === undefined) {
@@ -308,7 +312,7 @@ export function unsupportedClaimsOf(input = {}) {
   const anchors = Array.isArray(input.evidence) ? input.evidence : [];
   const out = [];
   for (const item of mergeReportItems(input.reportItems ?? []).values()) {
-    if (item.status !== "met") continue;
+    if (item.status !== ACCEPTANCE_STATUS.MET) continue;
     const reason = citationGapOf(item.note, anchors.length);
     if (reason !== null) out.push({ key: item.key, text: item.text, reason });
   }
@@ -398,8 +402,8 @@ export function coverageOf(input = {}) {
     }
     if (isBlockingStatus(item.status)) {
       blocking.push({ key, text, status: item.status });
-    } else if (item.status === "not_applicable" && item.note === "") {
-      blocking.push({ key, text, status: "not_applicable" });
+    } else if (item.status === ACCEPTANCE_STATUS.NOT_APPLICABLE && item.note === "") {
+      blocking.push({ key, text, status: ACCEPTANCE_STATUS.NOT_APPLICABLE });
     }
   }
 
@@ -410,7 +414,7 @@ export function coverageOf(input = {}) {
     for (const item of items.values()) {
       if (baselineKeys.has(item.key)) continue;
       extra.push({ key: item.key, text: item.text, status: item.status });
-      if (isBlockingStatus(item.status) || (item.status === "not_applicable" && item.note === "")) {
+      if (isBlockingStatus(item.status) || (item.status === ACCEPTANCE_STATUS.NOT_APPLICABLE && item.note === "")) {
         blocking.push({ key: item.key, text: item.text, status: item.status });
       }
       // A report key the baseline does not contain is the only place a typo can
@@ -494,12 +498,12 @@ export function rollupGapOf(input = {}) {
     if (item === undefined) continue;
     if (child.status === STATUS.DONE) {
       done += 1;
-      if (item.status !== "met") {
+      if (item.status !== ACCEPTANCE_STATUS.MET) {
         statusMismatches.push({
           ref: child.identifier,
           childStatus: child.status,
           verdict: item.status ?? null,
-          expected: "met",
+          expected: ACCEPTANCE_STATUS.MET,
         });
       } else {
         const reason = citationGapOf(item.note, anchors.length, { allowNoEvidence: true });
@@ -507,7 +511,7 @@ export function rollupGapOf(input = {}) {
       }
     } else if (child.status === STATUS.CANCELED) {
       const noted = typeof item.note === "string" && item.note.trim() !== "";
-      if (item.status !== "not_applicable" || !noted) {
+      if (item.status !== ACCEPTANCE_STATUS.NOT_APPLICABLE || !noted) {
         statusMismatches.push({
           ref: child.identifier,
           childStatus: child.status,
@@ -582,8 +586,10 @@ export function rollupGapOf(input = {}) {
 export function evolutionRollupGapOf(input = {}) {
   const criteria = normalizeAcceptanceList(input.criteria ?? [], { maxItems: ACCEPTANCE_MAX_ITEMS });
   const requireMet = input.requireMet === true;
-  const allowed = requireMet ? ["met"] : ["met", "partial"];
-  const expected = requireMet ? "met" : "partial or met";
+  const allowed = requireMet
+    ? [ACCEPTANCE_STATUS.MET]
+    : [ACCEPTANCE_STATUS.MET, ACCEPTANCE_STATUS.PARTIAL];
+  const expected = requireMet ? ACCEPTANCE_STATUS.MET : "partial or met";
 
   const byKey = new Map();
   const duplicates = [];

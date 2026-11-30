@@ -12,7 +12,17 @@
 import { ARCHIVE_AFTER_DAYS, HEARTBEAT_FRESH_MS, IDENTIFIER_PATTERN, LABEL_MAX_LEN } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { identifierPrefix } from "../../foundation/ids.mjs";
-import { AWAITING_REASONS, STATUS, STATUSES, TASK_KINDS, UPDATABLE_KINDS, isActorKind } from "./enums.mjs";
+import {
+  AWAITING_REASONS,
+  HUMAN_KIND,
+  STATUS,
+  STATUSES,
+  TASK_KIND,
+  TASK_KINDS,
+  UPDATABLE_KINDS,
+  isActorKind,
+} from "./enums.mjs";
+import { ACCEPTANCE_MODE } from "./acceptance-mode.mjs";
 import { acceptanceFromJson } from "./acceptance.mjs";
 import { evolutionFromJson } from "./evolution.mjs";
 import { normalizeBlockedReason } from "./blocked-reason.mjs";
@@ -311,7 +321,7 @@ export function normalizeTaskCreate(input, context) {
     });
   }
 
-  const kind = input.kind ?? "task";
+  const kind = input.kind ?? TASK_KIND.TASK;
   if (!TASK_KINDS.includes(kind)) {
     throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `unknown kind ${JSON.stringify(kind)}`,
@@ -340,7 +350,7 @@ export function normalizeTaskCreate(input, context) {
     // `agent` for an assignee, `human` for a reporter — never a blank beside it.
     assigneeKind: snapshotKind(input.assigneeKind, input.assigneeId == null ? null : "agent", "assignee_kind"),
     reporterId: input.reporterId ?? null,
-    reporterKind: snapshotKind(input.reporterKind, input.reporterId == null ? null : "human", "reporter_kind"),
+    reporterKind: snapshotKind(input.reporterKind, input.reporterId == null ? null : HUMAN_KIND, "reporter_kind"),
     agentSession: input.agentSession ?? null,
     threadId: input.threadId ?? null,
     threadSource: input.threadSource ?? null,
@@ -376,7 +386,7 @@ export function normalizeTaskCreate(input, context) {
     reviewRound: null,
     // 0038/0002 — the single acceptance decision. The column default is `auto`;
     // the create resolver writes the real value.
-    acceptanceMode: "auto",
+    acceptanceMode: ACCEPTANCE_MODE.AUTO,
     // 0032 — the acceptance baseline. `createTask` seeds it from the card's
     // meta (or the review action's list); a direct write starts empty.
     acceptance: [],

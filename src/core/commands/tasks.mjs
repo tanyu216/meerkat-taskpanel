@@ -21,8 +21,14 @@ import {
   HEARTBEAT_FRESH_MS,
   HUMAN_KIND,
   TASK_LIST_DEFAULT_LIMIT,
+  UNKNOWN_VALUE,
 } from "../../foundation/constants.mjs";
-import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
+import {
+  ACCEPTANCE_MODE,
+  ACTIVITY_EVENT,
+  COMMENT_KIND,
+  DICTIONARY_KIND,
+} from "../../foundation/board-vocabulary.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
 import { orderTasks, taskOrderDebugEntry } from "../../foundation/task-order.mjs";
 import {
@@ -148,13 +154,13 @@ function intakeRequestOf(input) {
 function freezeStampFor(ctx, task, actor, now) {
   if (actor.kind === HUMAN_KIND) return { frozenBy: actor.id, frozenAt: now };
   const trail = ctx.repos.comments.list({ taskId: task.id, limit: 10_000 });
-  const requestAt = trail.findLastIndex((comment) => comment.kind === "confirm_request");
+  const requestAt = trail.findLastIndex((comment) => comment.kind === COMMENT_KIND.CONFIRM_REQUEST);
   const confirm =
     requestAt < 0
       ? undefined
       : trail
           .slice(requestAt + 1)
-          .findLast((comment) => comment.kind === "confirm" && comment.authorKind === HUMAN_KIND);
+          .findLast((comment) => comment.kind === COMMENT_KIND.CONFIRM && comment.authorKind === HUMAN_KIND);
   if (confirm === undefined) {
     throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `${task.identifier}: an evolution draft is frozen only after a person confirms it`,
@@ -243,7 +249,7 @@ export function createTask(ctx, input) {
       const targetKey = String(input.meta?.target ?? "").trim();
       const explicit = normalizeIdem(input.idem);
       const derived = idemKey({
-        kind: input.kind ?? "task",
+        kind: input.kind ?? TASK_KIND.TASK,
         assignee: assigneeKey,
         source: sourceKey,
         target: targetKey,
@@ -267,7 +273,7 @@ export function createTask(ctx, input) {
       const dictionaryAudit = [];
       if (input.assignee !== undefined && input.assignee !== null) {
         const resolved = resolveAssignment({ repos: ctx.repos, now }, {
-          kind: "assignee",
+          kind: DICTIONARY_KIND.ASSIGNEE,
           name: input.assignee,
           actorKind: input.assigneeKind ?? "agent",
           forceCreate: input.forceCreate,
@@ -277,9 +283,9 @@ export function createTask(ctx, input) {
       }
       if (input.reporter !== undefined && input.reporter !== null) {
         const resolved = resolveAssignment({ repos: ctx.repos, now }, {
-          kind: "reporter",
+          kind: DICTIONARY_KIND.REPORTER,
           name: input.reporter,
-          actorKind: input.reporterKind ?? "human",
+          actorKind: input.reporterKind ?? HUMAN_KIND,
           forceCreate: input.forceCreate,
         });
         // Both columns, not just the id: `resolveAssignment` carries the kind the
@@ -299,7 +305,7 @@ export function createTask(ctx, input) {
         (input.reporterId !== undefined && input.reporterId !== null);
       if (!reporterGiven && actor.kind === HUMAN_KIND) {
         const resolved = resolveAssignment({ repos: ctx.repos, now }, {
-          kind: "reporter",
+          kind: DICTIONARY_KIND.REPORTER,
           name: actor.id,
           actorKind: HUMAN_KIND,
           forceCreate: true,
@@ -722,8 +728,10 @@ function applyAcceptanceOverride(ctx, input) {
   const current = cardAcceptanceOf(task.acceptanceMode);
   if (next === current) return task;
 
-  const human = String(actor.kind ?? "") === "human";
-  const tightening = current === "off" && (next === "auto" || next === "human");
+  const human = String(actor.kind ?? "") === HUMAN_KIND;
+  const tightening =
+    current === ACCEPTANCE_MODE.OFF &&
+    (next === ACCEPTANCE_MODE.AUTO || next === ACCEPTANCE_MODE.HUMAN);
   if (!human && !tightening) {
     throw new DomainError(ERROR_CODE.ACCEPTANCE_FORBIDDEN, {
       message: "an agent may only tighten a card's acceptance mode (off → auto|human)",
@@ -738,7 +746,7 @@ function applyAcceptanceOverride(ctx, input) {
     });
   }
 
-  const leavesReview = current === "auto" && next !== "auto";
+  const leavesReview = current === ACCEPTANCE_MODE.AUTO && next !== ACCEPTANCE_MODE.AUTO;
   const overrideReason = leavesReview ? assertReviewOverrideReason(reason) : null;
   if (leavesReview) {
     const open = currentRoundReviews(ctx, task).filter((review) => !isTerminalStatus(review.status));
@@ -806,7 +814,7 @@ export function updateTask(ctx, input) {
   }
   if (input.reporter === undefined) {
     if (base.reporterId !== undefined) {
-      base.reporterKind = input.reporterKind ?? (base.reporterId === null ? null : "human");
+      base.reporterKind = input.reporterKind ?? (base.reporterId === null ? null : HUMAN_KIND);
     } else if (input.reporterKind !== undefined) {
       base.reporterKind = input.reporterKind;
     }
@@ -845,7 +853,7 @@ export function updateTask(ctx, input) {
         // platform when the catalog knows one, a direct caller may state it, and
         // `agent` is the honest answer when nobody did.
         const resolved = resolveAssignment({ repos: ctx.repos, now }, {
-          kind: "assignee",
+          kind: DICTIONARY_KIND.ASSIGNEE,
           name: input.assignee,
           actorKind: input.assigneeKind ?? "agent",
           forceCreate: input.forceCreate,
@@ -855,9 +863,9 @@ export function updateTask(ctx, input) {
       }
       if (input.reporter !== undefined) {
         const resolved = resolveAssignment({ repos: ctx.repos, now }, {
-          kind: "reporter",
+          kind: DICTIONARY_KIND.REPORTER,
           name: input.reporter,
-          actorKind: input.reporterKind ?? "human",
+          actorKind: input.reporterKind ?? HUMAN_KIND,
           forceCreate: input.forceCreate,
         });
         Object.assign(patch, resolved.patch);
@@ -934,7 +942,7 @@ export function updateTask(ctx, input) {
           });
         }
         if (input.acceptanceDrop !== undefined) {
-          if (actor.kind !== "human") {
+          if (actor.kind !== HUMAN_KIND) {
             throw new DomainError(ERROR_CODE.ACCEPTANCE_PRUNE_FORBIDDEN, {
               message: "only a human may remove an acceptance criterion",
               details: { actorKind: actor.kind, actorId: actor.id },
@@ -1287,7 +1295,8 @@ export function updateTask(ctx, input) {
  * @param {object} ctx
  */
 function resolveAssigneeFor(ctx) {
-  return (task) => (task.assigneeId ? ctx.repos.dictionary.getById("assignee", task.assigneeId) : null);
+  return (task) =>
+    task.assigneeId ? ctx.repos.dictionary.getById(DICTIONARY_KIND.ASSIGNEE, task.assigneeId) : null;
 }
 
 /**
@@ -1522,7 +1531,7 @@ function performClaim(ctx, input) {
   if (verdict.steal === true) {
     addComment(ctx, {
       taskId: task.id,
-      kind: "change",
+      kind: COMMENT_KIND.CHANGE,
       body: stealCommentBody(task, { ...verdict, stolenFrom: readableHolder(ctx, verdict.stolenFrom) }, actor, stealReason),
       actor,
     });
@@ -1795,11 +1804,11 @@ export function moveStatus(ctx, input) {
         if (questionText !== "") {
           questionCommentId = addComment(ctx, {
             taskId: current.id,
-            kind: "question",
+            kind: COMMENT_KIND.QUESTION,
             body: questionText,
             actor,
           }).id;
-        } else if (actor.kind !== "human") {
+        } else if (actor.kind !== HUMAN_KIND) {
           const comments = ctx.repos.comments.list({ taskId: current.id, limit: 10_000 });
           const openQuestion = latestQuestion(comments);
           if (openQuestion === null || isAnsweredAfter(comments, openQuestion)) {
@@ -2000,7 +2009,7 @@ export function reopenStatus(ctx, input) {
       reason: input.reason ?? null,
       actor:
         actor !== null && typeof actor === "object"
-          ? `${actor.kind ?? "unknown"}:${actor.id ?? "unknown"}`
+          ? `${actor.kind ?? UNKNOWN_VALUE}:${actor.id ?? UNKNOWN_VALUE}`
           : null,
     });
   }
@@ -2115,7 +2124,7 @@ export function listOrderedTasks(ctx, filter = {}) {
 function countByStatus(ranked) {
   const counts = {};
   for (const item of ranked) {
-    const status = String(item.card.status ?? "unknown");
+    const status = String(item.card.status ?? UNKNOWN_VALUE);
     counts[status] = (counts[status] ?? 0) + 1;
   }
   return counts;
@@ -2374,7 +2383,7 @@ function orderedCandidates(ctx, input = {}) {
         task,
         reason,
         (id) => ctx.repos.tasks.get(id)?.identifier ?? null,
-        (id) => ctx.repos.dictionary.getById("assignee", id)?.displayName ?? null,
+        (id) => ctx.repos.dictionary.getById(DICTIONARY_KIND.ASSIGNEE, id)?.displayName ?? null,
       ),
     ),
     // In the order the caller receives them, so the two arrays reconcile
@@ -2414,7 +2423,7 @@ function assigneeEntryIds(ctx, assignee) {
   if (assignee === "") return [];
   const normName = normalizeName(assignee);
   const ids = [];
-  for (const entry of ctx.repos.dictionary.list("assignee")) {
+  for (const entry of ctx.repos.dictionary.list(DICTIONARY_KIND.ASSIGNEE)) {
     if (entry.id === assignee || entry.displayName === assignee || entry.normalizedName === normName) {
       if (!ids.includes(entry.id)) ids.push(entry.id);
     }

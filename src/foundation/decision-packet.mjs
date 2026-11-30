@@ -24,6 +24,7 @@
 import {
   EVOLUTION_MAX_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_DEFAULT,
+  UNKNOWN_VALUE,
 } from "./constants.mjs";
 import { evolutionFactsOf } from "./evolution-facts.mjs";
 
@@ -198,7 +199,7 @@ export function renderDecisionPacket(packet) {
   if (increment.length > 0) {
     lines.push(
       `increment: ${increment
-        .map((child) => `${child.ref} ${nonEmpty(child.status) ?? "unknown"}`)
+        .map((child) => `${child.ref} ${nonEmpty(child.status) ?? UNKNOWN_VALUE}`)
         .join(", ")}`,
     );
   }
@@ -213,7 +214,7 @@ export function renderDecisionPacket(packet) {
   if (review !== null && typeof review === "object") {
     const reviewRound = intOrNull(review.round);
     if (reviewRound !== null) {
-      const verdict = nonEmpty(review.verdict) ?? "unknown";
+      const verdict = nonEmpty(review.verdict) ?? UNKNOWN_VALUE;
       lines.push(`last review: r${reviewRound} ${verdict}`);
     }
   }

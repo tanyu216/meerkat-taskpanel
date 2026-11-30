@@ -41,7 +41,13 @@
  * sits below the CLI surface rather than inside it.
  */
 
-import { HUMAN_KIND } from "../constants.mjs";
+import {
+  ACTOR_KIND_ENV,
+  AGENT_ENV,
+  HUMAN_ENV,
+  HUMAN_KIND,
+  SESSION_ID_ENV,
+} from "../constants.mjs";
 import { DomainError, ERROR_CODE } from "../errors.mjs";
 
 /**
@@ -49,10 +55,10 @@ import { DomainError, ERROR_CODE } from "../errors.mjs";
  * identities an agent kind may configure; `session` is attribution.
  */
 export const ACTOR_ENV_KEYS = Object.freeze({
-  agent: "TASKCTL_AGENT",
-  kind: "TASKCTL_ACTOR_KIND",
-  human: "TASKCTL_HUMAN",
-  session: "TASKCTL_SESSION_ID",
+  agent: AGENT_ENV,
+  kind: ACTOR_KIND_ENV,
+  human: HUMAN_ENV,
+  session: SESSION_ID_ENV,
 });
 
 /**

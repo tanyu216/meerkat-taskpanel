@@ -12,6 +12,7 @@ import {
   asTelemetryList,
   decodeTelemetryList,
 } from "../../domain/session-telemetry.mjs";
+import { SESSION_STATUS } from "../../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { sessionId as deriveSessionId } from "../../../foundation/ids.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
@@ -222,11 +223,14 @@ export function createAgentSessionsRepository(db) {
       const currentMeta = current === undefined ? {} : decodeMeta(current.meta_json);
       const meta = input.meta === undefined ? currentMeta : { ...currentMeta, ...input.meta };
 
-      const status = input.status ?? "running";
-      if (!["running", "closed", "failed"].includes(status)) {
+      const status = input.status ?? SESSION_STATUS.RUNNING;
+      if (![SESSION_STATUS.RUNNING, SESSION_STATUS.CLOSED, SESSION_STATUS.FAILED].includes(status)) {
         throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: `unknown session status ${JSON.stringify(status)}`,
-          details: { field: "status", allowed: ["running", "closed", "failed"] },
+          details: {
+            field: "status",
+            allowed: [SESSION_STATUS.RUNNING, SESSION_STATUS.CLOSED, SESSION_STATUS.FAILED],
+          },
         });
       }
       // 0013 — the telemetry columns are written in the same statement as the
@@ -283,7 +287,7 @@ export function createAgentSessionsRepository(db) {
      * @param {string} id
      * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>}} [options]
      */
-    close(id, { ts, status = "closed", telemetry } = {}) {
+    close(id, { ts, status = SESSION_STATUS.CLOSED, telemetry } = {}) {
       const current = db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id);
       if (current === undefined) {
         throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no agent session ${id}`, details: { id } });
@@ -300,7 +304,7 @@ export function createAgentSessionsRepository(db) {
      * @param {string} taskId @param {string} seg @param {string} owner
      * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>}} options
      */
-    closeByNaturalKey(taskId, seg, owner, { ts, status = "closed", telemetry } = {}) {
+    closeByNaturalKey(taskId, seg, owner, { ts, status = SESSION_STATUS.CLOSED, telemetry } = {}) {
       const row = db
         .prepare("SELECT id FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
         .get(taskId, seg, owner);

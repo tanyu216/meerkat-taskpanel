@@ -37,6 +37,7 @@ import {
   EVOLUTION_SLICE_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_MAX,
 } from "../../foundation/constants.mjs";
+import { ACCEPTANCE_STATUS, EVIDENCE_KIND } from "../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { acceptanceKey, mergeReportItems, normalizeAcceptanceText } from "./acceptance.mjs";
 
@@ -266,11 +267,11 @@ export function evolutionVerdictGapOf(input = {}) {
     }
     // The merge has already coerced an unknown status to `not_met`.
     const status = item.status;
-    if (status === "not_applicable") {
+    if (status === ACCEPTANCE_STATUS.NOT_APPLICABLE) {
       notApplicableCriteria.push(criterion);
       continue;
     }
-    if (status !== "met") {
+    if (status !== ACCEPTANCE_STATUS.MET) {
       unmetCriteria.push({ text: criterion, status });
       continue;
     }
@@ -285,7 +286,7 @@ export function evolutionVerdictGapOf(input = {}) {
     const wanted = normalizeCommandText(command);
     const anchors = evidence.filter(
       (anchor) =>
-        anchor?.kind === "command" &&
+        anchor?.kind === EVIDENCE_KIND.COMMAND &&
         typeof anchor.cmd === "string" &&
         normalizeCommandText(anchor.cmd) === wanted,
     );

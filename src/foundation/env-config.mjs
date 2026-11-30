@@ -35,6 +35,9 @@ import { readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 import {
+  ACTOR_KIND_ENV,
+  ALLOW_CIDRS_ENV,
+  ALLOW_LIST_ENABLED_ENV,
   CLIENT_CONFIG_KEYS,
   CONFIG_NAMESPACES,
   ENV_FILE_ENV,
@@ -44,6 +47,7 @@ import {
   NO_AUTOSTART_ENV,
   PER_KIND_CONFIG_KEYS,
   PORT_ENV,
+  SESSION_ID_ENV,
   TOKEN_ENV,
   TOKEN_FILE_ENV,
   URL_ENV,
@@ -71,7 +75,7 @@ function inOurNamespace(key) {
 
 /** @param {string} key */
 function unknownKeyMessage(key) {
-  if (key === "TASKCTL_ACTOR_KIND" || key === "TASKCTL_SESSION_ID") {
+  if (key === ACTOR_KIND_ENV || key === SESSION_ID_ENV) {
     return `${key} is identity, not install-wide configuration: pass it per agent kind (the shim / harness settings) or per invocation`;
   }
   if (key === ENV_FILE_ENV) {
@@ -197,10 +201,10 @@ function validateValue(key, value) {
       }
       return text;
     }
-    case "TASKD_ALLOW_CIDRS":
+    case ALLOW_CIDRS_ENV:
       // An explicit empty list is meaningful: enabled + empty = deny all.
       return value;
-    case "TASKD_ALLOW_LIST_ENABLED":
+    case ALLOW_LIST_ENABLED_ENV:
       if (parseEnvBool(value) === null) {
         throw configError(`${key} must be true or false`, { key });
       }

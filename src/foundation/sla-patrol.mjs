@@ -55,8 +55,10 @@
  * `sla-config.mjs`, which is also the `TASKD_SLA_*` parser.
  */
 
+import { BLOCKED_REASON, COMMENT_KIND, TASK_KIND } from "./board-vocabulary.mjs";
 import {
   AUTOMATED_ACCEPTORS,
+  HUMAN_KIND,
   LOOP_ACCEPTOR,
   STATUS_AWAITING,
   STATUS_BLOCKED,
@@ -97,7 +99,11 @@ export { LEADER_LOOKBACK_DAYS, PEER_LIVENESS_K, PEER_PERIOD_MIN };
  * `change` is deliberately in it: the ruling that excludes it excludes a
  * *worker's* change, not the leader's — see `isLeaderTrailEntry`.
  */
-export const LEADER_COMMENT_KINDS = Object.freeze(["confirm", "decision", "change"]);
+export const LEADER_COMMENT_KINDS = Object.freeze([
+  COMMENT_KIND.CONFIRM,
+  COMMENT_KIND.DECISION,
+  COMMENT_KIND.CHANGE,
+]);
 
 /**
  * Who counts as the leader when a trail entry is attributed (§6.3-D, "F2").
@@ -119,7 +125,7 @@ export const LEADER_COMMENT_KINDS = Object.freeze(["confirm", "decision", "chang
  * and narrows it further by passing `leaderId` — the *same*
  * filter, one author narrower, which is how the two mechanisms keep one set.
  */
-export const LEADER_AUTHOR_KIND = "human";
+export const LEADER_AUTHOR_KIND = HUMAN_KIND;
 
 /**
  * Is this trail entry attributable to the leader?
@@ -226,7 +232,11 @@ function intOrNull(value) {
 }
 
 /** `blocked_reason` values the contract gives **no** row (gap G-3). */
-const VISIBILITY_ONLY_BLOCK_REASONS = new Set(["dependency", "external", "resource"]);
+const VISIBILITY_ONLY_BLOCK_REASONS = new Set([
+  BLOCKED_REASON.DEPENDENCY,
+  BLOCKED_REASON.EXTERNAL,
+  BLOCKED_REASON.RESOURCE,
+]);
 
 /**
  * The `docs/sla.md` §2 runtime mapping table — the **defaults**.
@@ -493,7 +503,7 @@ function commentAt(comment) {
 }
 
 /** The formal comment kind that opens a confirmation gate (`docs/sla.md` §11). */
-export const CONFIRM_REQUEST_KIND = "confirm_request";
+export const CONFIRM_REQUEST_KIND = COMMENT_KIND.CONFIRM_REQUEST;
 
 /** The legacy body marker, kept as a fallback for deployments without the kind. */
 const CONFIRM_MARKER = /\[confirm-request\]/i;
@@ -566,7 +576,7 @@ export function confirmAnsweredAfter(trail, since, leaderId = null) {
   const bound = instant(since);
   if (bound === null) return false;
   return commentsOf(trail).some((comment) =>
-    comment?.kind === "confirm"
+    comment?.kind === COMMENT_KIND.CONFIRM
     && (commentAt(comment) ?? -Infinity) > bound
     && isLeaderTrailEntry(comment, leaderId));
 }
@@ -575,7 +585,7 @@ export function confirmAnsweredAfter(trail, since, leaderId = null) {
 export function firstDefectEntryAt(trail) {
   let earliest = null;
   for (const comment of commentsOf(trail)) {
-    if (comment?.kind !== "defect") continue;
+    if (comment?.kind !== COMMENT_KIND.DEFECT) continue;
     const at = commentAt(comment);
     if (at === null) continue;
     if (earliest === null || at < earliest) earliest = at;
@@ -619,7 +629,7 @@ export function trailReassignedAfter(trail, since, leaderId = null) {
   const bound = instant(since);
   if (bound === null) return false;
   return commentsOf(trail).some((comment) => {
-    if (comment?.kind !== "change") return false;
+    if (comment?.kind !== COMMENT_KIND.CHANGE) return false;
     if ((commentAt(comment) ?? -Infinity) <= bound) return false;
     if (!isLeaderTrailEntry(comment, leaderId)) return false;
     return REASSIGN_SHAPE.test(String(comment?.body ?? ""));
@@ -723,7 +733,7 @@ function evidenceOf(card, thresholdRef, openPredicate) {
   // when": the alert must say which epoch stopped and why. The same facts the
   // doctor and console read (`foundation/evolution-facts.mjs`), reduced to the
   // ones an evidence reader needs. The alert's own fields are untouched.
-  if (card?.kind === "evolution") {
+  if (card?.kind === TASK_KIND.EVOLUTION) {
     const facts = evolutionFactsOf(card);
     evidence.evolution = {
       round: facts.round,
@@ -766,18 +776,18 @@ function blockedDetection(card, trail, context) {
   // what this function is already holding.
   let releasable = false;
   let releasableBasis = null;
-  if (reason === null || reason === "clarify" || reason === "decision") {
+  if (reason === null || reason === BLOCKED_REASON.CLARIFY || reason === BLOCKED_REASON.DECISION) {
     if (blockedAt !== null && trailAnsweredAfter(trail, blockedAt, context.leaderId ?? null)) {
       releasable = true;
       releasableBasis = "clarification_trail_after_block";
     }
-  } else if (reason === "dependency") {
+  } else if (reason === BLOCKED_REASON.DEPENDENCY) {
     const deps = dependsOnOf(card);
     if (deps.length > 0 && deps.every((id) => context.terminalRefs.has(id))) {
       releasable = true;
       releasableBasis = "deps_satisfied";
     }
-  } else if (reason === "out_of_bounds") {
+  } else if (reason === BLOCKED_REASON.OUT_OF_BOUNDS) {
     if (blockedAt !== null && trailReassignedAfter(trail, blockedAt, context.leaderId ?? null)) {
       releasable = true;
       releasableBasis = "assignee_changed";

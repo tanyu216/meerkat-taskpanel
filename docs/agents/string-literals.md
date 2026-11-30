@@ -506,6 +506,7 @@ of a domain value.
 | `reporter` | `src/core/commands/dictionary.mjs` | the dictionary role compared and listed | bind `DICTIONARY_KIND.REPORTER` |
 | `reporter` | `src/core/commands/tasks-input.mjs` | an argument to the field-name helpers | exempt — field position |
 | `reporter` | `src/core/commands/tasks.mjs` | the dictionary role passed to the resolver | bind `DICTIONARY_KIND.REPORTER` |
+| `reporter` | `src/core/commands/tasks.mjs` | the updatable-field allowlist in the refusal detail | exempt — field position — a DTO/patch key (TP-0532) |
 | `reporter` | `src/core/storage/md/export.mjs` | the dictionary role passed to `labelOf` | bind `DICTIONARY_KIND.REPORTER` |
 | `reporter` | `src/core/storage/repositories/dictionary.mjs` | the allowed kind list | bind `DICTIONARY_KIND.REPORTER` |
 | `reporter` | `web/src/stores/board.js` | a field-name comparison | exempt — field position |

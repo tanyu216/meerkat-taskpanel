@@ -43,7 +43,7 @@ export function addRelation(ctx, input) {
       // A review card is never a work item. This is identity, not shape, so it
       // is checked before (and outside) the `force` block: `--force` may skip a
       // graph-shape check, never the meaning of the card.
-      if (edge.type === "parent") {
+      if (edge.type === RELATION_TYPE.PARENT) {
         assertParentEdgeHasNoReviewCard({ source, target });
       }
 
@@ -54,7 +54,7 @@ export function addRelation(ctx, input) {
       // Without this read, a `blocks` edge already down let the parent edge that
       // joins the two cards onto one chain through — which is the order
       // `storage/md/import.mjs` writes them in (T-20261015-075826).
-      if (edge.type === "parent" && input.force !== true) {
+      if (edge.type === RELATION_TYPE.PARENT && input.force !== true) {
         const projectOf = (id) => (id === source.id ? source.projectId : id === target.id ? target.projectId : undefined);
         assertParentEdgeAllowed(edge, {
           edges: ctx.repos.relations.listParentEdges(),
@@ -81,7 +81,7 @@ export function addRelation(ctx, input) {
       // is the one extra query this command does, and it is on the write path
       // only — the same shape as the `parent` guard above, which already reads
       // the chain.
-      if (edge.type === "blocks" && input.force !== true) {
+      if (edge.type === RELATION_TYPE.BLOCKS && input.force !== true) {
         assertBlockEdgeAllowed(edge, {
           edges: ctx.repos.relations.listBlockEdges(),
           parentEdges: ctx.repos.relations.listParentEdges(),

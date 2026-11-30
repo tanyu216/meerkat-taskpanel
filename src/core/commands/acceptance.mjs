@@ -22,10 +22,16 @@
  * delivery gate.
  */
 
+import { EVIDENCE_KIND } from "../../foundation/board-vocabulary.mjs";
 import { ACCEPTANCE_TRUNCATION_MARKER, HUMAN_KIND } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE, isDomainError } from "../../foundation/errors.mjs";
 import { isTerminalStatus } from "../domain/status.mjs";
-import { acceptanceAuthorityFor, assertAcceptanceAuthority, cardAcceptanceOf } from "../domain/acceptance-mode.mjs";
+import {
+  ACCEPTANCE_MODE,
+  acceptanceAuthorityFor,
+  assertAcceptanceAuthority,
+  cardAcceptanceOf,
+} from "../domain/acceptance-mode.mjs";
 import { parseReviewVerdict } from "../domain/workflow.mjs";
 import { coverageOf, unsupportedClaimsOf } from "../domain/acceptance.mjs";
 import { normalizeName } from "../domain/dictionary.mjs";
@@ -130,13 +136,13 @@ export function assertDeliveryCommitAnchor(task, report) {
 
   const items = evidenceFromJson(report?.evidence).items;
   const pathAnchors = items
-    .filter((anchor) => anchor?.kind === "path" && typeof anchor.path === "string" && anchor.path.trim() !== "")
+    .filter((anchor) => anchor?.kind === EVIDENCE_KIND.PATH && typeof anchor.path === "string" && anchor.path.trim() !== "")
     .map((anchor) => anchor.path);
   if (pathAnchors.length === 0) return true;
 
   const hasCommit = items.some(
     (anchor) =>
-      anchor?.kind === "commit" &&
+      anchor?.kind === EVIDENCE_KIND.COMMIT &&
       typeof anchor.sha === "string" &&
       COMMIT_SHA_PATTERN.test(anchor.sha),
   );
@@ -180,7 +186,7 @@ export function assertDeliveryCommitAnchor(task, report) {
 export function assertDeliveryEvidenceAnchors(task, report) {
   if (task?.reviewOfId !== null && task?.reviewOfId !== undefined) return true;
   if (isContainerKind(task?.kind)) return true;
-  if (cardAcceptanceOf(task?.acceptanceMode) === "off") return true;
+  if (cardAcceptanceOf(task?.acceptanceMode) === ACCEPTANCE_MODE.OFF) return true;
 
   const evidence = evidenceFromJson(report?.evidence).items;
   const unsupported = unsupportedClaimsOf({ reportItems: report?.acceptance ?? [], evidence });
@@ -233,7 +239,7 @@ export function assertOriginalDeliverable(ctx, reviewCard, report) {
   if (verdict.ok !== true || verdict.verdict !== "APPROVE") return true;
 
   const original = ctx.repos.tasks.requireAnyRef(reviewCard.reviewOfId);
-  if (cardAcceptanceOf(original.acceptanceMode) === "off") return true;
+  if (cardAcceptanceOf(original.acceptanceMode) === ACCEPTANCE_MODE.OFF) return true;
 
   try {
     assertAcceptanceCoverage(ctx, original);
@@ -339,7 +345,7 @@ export function assertAcceptanceCoverage(ctx, task, options = {}) {
     evidence: evidenceFromJson(report.evidence).items,
     // Every reviewed card (`auto` or `human`) is checked by a second pair of
     // eyes; only `off` keeps the lighter contract.
-    requireEvidence: cardAcceptanceOf(task.acceptanceMode) !== "off",
+    requireEvidence: cardAcceptanceOf(task.acceptanceMode) !== ACCEPTANCE_MODE.OFF,
   });
   return true;
 }
@@ -685,13 +691,13 @@ export function assertReviewReady(ctx, task, actor) {
  */
 export function reviewReadiness(ctx, task, actor) {
   const mode = cardAcceptanceOf(task.acceptanceMode);
-  if (mode === "off") return { ready: true, error: null };
+  if (mode === ACCEPTANCE_MODE.OFF) return { ready: true, error: null };
 
   const evidenceProblem = refusalOf(() => assertReviewEvidence(ctx, task));
   if (evidenceProblem !== null) return { ready: false, error: evidenceProblem };
 
-  if (mode !== "human") return { ready: true, error: null };
-  if (String(actor?.kind ?? "") !== "human") return { ready: true, error: null };
+  if (mode !== ACCEPTANCE_MODE.HUMAN) return { ready: true, error: null };
+  if (String(actor?.kind ?? "") !== HUMAN_KIND) return { ready: true, error: null };
 
   const pendingProblem = refusalOf(() => assertHumanReviewFinished(ctx, task));
   if (pendingProblem !== null) return { ready: false, error: pendingProblem };

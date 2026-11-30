@@ -16,6 +16,7 @@
  * Everything here is pure text work.
  */
 
+import { ACCEPTANCE_STATUS, EVIDENCE_KIND } from "../../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { ACCEPTANCE_STATUSES, EVIDENCE_KINDS } from "../../domain/enums.mjs";
 
@@ -576,9 +577,9 @@ function parseEvidenceLine(line) {
     });
   }
   const remainder = tail.join(" ");
-  if (kind === "commit") return { kind, sha: remainder.trim() };
-  if (kind === "path") return { kind, path: remainder.trim() };
-  if (kind === "coverage") {
+  if (kind === EVIDENCE_KIND.COMMIT) return { kind, sha: remainder.trim() };
+  if (kind === EVIDENCE_KIND.PATH) return { kind, path: remainder.trim() };
+  if (kind === EVIDENCE_KIND.COVERAGE) {
     const [lines, scope] = remainder.split(" · ");
     return { kind, lines: Number(lines), ...(scope === undefined ? {} : { scope: scope.trim() }) };
   }
@@ -589,7 +590,7 @@ function parseEvidenceLine(line) {
       details: { section: "Report", found: line },
     });
   }
-  return { kind: "command", exit_code: Number(match[1]), cmd: match[2].trim() };
+  return { kind: EVIDENCE_KIND.COMMAND, exit_code: Number(match[1]), cmd: match[2].trim() };
 }
 
 /**
@@ -611,7 +612,7 @@ export function renderReportBlock(reports) {
     if (report.acceptance.length > 0) {
       chunks.push("acceptance:");
       for (const item of report.acceptance) {
-        const status = ACCEPTANCE_STATUSES.includes(item.status) ? item.status : "not_met";
+        const status = ACCEPTANCE_STATUSES.includes(item.status) ? item.status : ACCEPTANCE_STATUS.NOT_MET;
         const ref = typeof item.ref === "string" && item.ref.trim() !== "" ? ` · ref: ${item.ref}` : "";
         chunks.push(`- [${status}] ${item.text}${ref}${item.note ? ` — ${item.note}` : ""}`);
       }
@@ -632,13 +633,13 @@ export function renderReportBlock(reports) {
 
 function renderEvidenceLine(anchor) {
   switch (anchor.kind) {
-    case "commit":
+    case EVIDENCE_KIND.COMMIT:
       return `- commit ${anchor.sha}`;
-    case "path":
+    case EVIDENCE_KIND.PATH:
       return `- path ${anchor.path}`;
-    case "command":
+    case EVIDENCE_KIND.COMMAND:
       return `- command exit ${anchor.exit_code} · ${anchor.cmd}`;
-    case "coverage":
+    case EVIDENCE_KIND.COVERAGE:
       return `- coverage ${anchor.lines}${anchor.scope ? ` · ${anchor.scope}` : ""}`;
     default:
       throw new DomainError(ERROR_CODE.REPORT_INVALID, {

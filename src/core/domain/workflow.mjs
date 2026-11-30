@@ -30,7 +30,13 @@
  * the review writes the plan describes.
  */
 
-import { ROLE_LANE } from "../../foundation/board-vocabulary.mjs";
+import {
+  ACCEPTANCE_MODE,
+  AWAITING_REASON,
+  BLOCKED_REASON,
+  ROLE_LANE,
+  TASK_KIND,
+} from "../../foundation/board-vocabulary.mjs";
 import {
   ACCEPTANCE_MAX_ITEMS,
   ACCEPTANCE_TRUNCATION_MARKER,
@@ -38,6 +44,7 @@ import {
   DEFAULT_REWORK_MAX_ROUNDS,
   DEFAULT_WORKFLOW_MAX_ACTIONS,
   EVOLUTION_CHECKPOINT_DECISIONS,
+  HUMAN_KIND,
   LOOP_ACCEPTOR,
   LOOP_AUTO_ACCEPTOR,
 } from "../../foundation/constants.mjs";
@@ -68,10 +75,10 @@ export { DEFAULT_REVIEW_AGING_MS, DEFAULT_WORKFLOW_MAX_ACTIONS };
  * card falls back to `auto` (the column default): review is the safe guess.
  *
  * @param {object} task a wire task
- * @returns {"off"|"auto"|"human"}
+ * @returns {ACCEPTANCE_MODE.OFF|ACCEPTANCE_MODE.AUTO|ACCEPTANCE_MODE.HUMAN}
  */
 export function acceptanceModeOf(task) {
-  return normalizeCardAcceptance(task?.acceptance_mode ?? task?.acceptanceMode) ?? "auto";
+  return normalizeCardAcceptance(task?.acceptance_mode ?? task?.acceptanceMode) ?? ACCEPTANCE_MODE.AUTO;
 }
 
 /** How long a childless epic may exist before `empty_epic` is worth a notice. */
@@ -336,7 +343,7 @@ export function planLoopBreakers(input = {}) {
     // Its cap is four rejections; an evolution may spend its whole
     // `max_rounds` budget, and its stops are slice/checkpoint, safety and
     // no-progress (planned here and in the evolution phase), never this bound.
-    if (task.kind === "evolution") continue;
+    if (task.kind === TASK_KIND.EVOLUTION) continue;
     if (TERMINAL_STATUSES.has(task.status)) continue;
     if (task.status !== STATUS.TODO && task.status !== STATUS.IN_REVIEW) continue;
     const ref = String(task.identifier ?? "");
@@ -373,15 +380,15 @@ export function planLoopBreakers(input = {}) {
       review_status: review?.status ?? null,
       round,
       code,
-      e_code: "E2",
-      blocked_reason: "decision",
+      e_code: AWAITING_REASON.E2,
+      blocked_reason: BLOCKED_REASON.DECISION,
       held: alreadyHeld,
       close_review: review !== null,
       marker: {
         loop_hold_code: code,
         loop_hold_round: String(round),
         loop_hold_retry_base: String(holdBase),
-        loop_hold_e_code: "E2",
+        loop_hold_e_code: AWAITING_REASON.E2,
         loop_hold_at: nowIso,
       },
       question: holdQuestionFor({ ref, code, round, base: holdBase, rejects }),
@@ -769,11 +776,11 @@ function containerRollupIssue(epic, tasks, reportsByRef) {
   // board writes `met` under `off` and `partial` for a reviewer; the same split
   // the write gate applies.
   const criteriaGap =
-    epic.kind === "evolution"
+    epic.kind === TASK_KIND.EVOLUTION
       ? evolutionRollupGapOf({
           criteria: Array.isArray(epic.evolution?.criteria) ? epic.evolution.criteria : [],
           items,
-          requireMet: acceptanceModeOf(epic) === "off",
+          requireMet: acceptanceModeOf(epic) === ACCEPTANCE_MODE.OFF,
         })
       : null;
   if (gap.ok && (criteriaGap === null || criteriaGap.ok)) return null;
@@ -852,7 +859,7 @@ export function classifyReconcileActions(actions, input = {}) {
     // ADR 0027 — an evolution with nothing delivered is parked by
     // `planEvolutionNoProgress`, not reported as a reconcile finding. The epic
     // keeps today's behaviour: it stays open for its closer and is noticed.
-    if (reason === "no_child_done" && byRef.get(epic)?.kind === "evolution") continue;
+    if (reason === "no_child_done" && byRef.get(epic)?.kind === TASK_KIND.EVOLUTION) continue;
 
     if (reason === "empty_epic") {
       // A freshly created epic has no children for a moment; only a container
@@ -951,7 +958,7 @@ export function planReviewDispatch(input = {}) {
     // reviewer; the mode only selects who closes the original afterwards. `off`
     // is the one mode with no review — the loop auto-accepts it at delivery.
     const mode = acceptanceModeOf(task);
-    if (mode === "off") continue;
+    if (mode === ACCEPTANCE_MODE.OFF) continue;
     const ref = String(task.identifier ?? "");
     if (ref === "" || skip.has(ref)) continue;
 
@@ -992,12 +999,12 @@ export function planReviewDispatch(input = {}) {
       // a log-only standing state, not a finding.
       alerts.push({
         type:
-          mode === "human" ? "review_awaiting_human_acceptance" : "review_done_but_original_open",
+          mode === ACCEPTANCE_MODE.HUMAN ? "review_awaiting_human_acceptance" : "review_done_but_original_open",
         original: ref,
         review: String(done.identifier ?? ""),
         round,
         dedupKey: alertKey(
-          mode === "human" ? "review_awaiting_human" : "review_done_open",
+          mode === ACCEPTANCE_MODE.HUMAN ? "review_awaiting_human" : "review_done_open",
           ref,
           done.identifier ?? "",
           round,
@@ -1089,7 +1096,7 @@ function reviewAction(task, ref, round, reviewer, gate = null) {
       // ADR 0027 §6.1 — an evolution's review is a synthesis, not a re-review of
       // its children. The card states the height, the working directory and the
       // command/verdict rules, so the reviewer does not have to infer them.
-      ...(task.kind === "evolution"
+      ...(task.kind === TASK_KIND.EVOLUTION
         ? [
             "This is an evolution SYNTHESIS review: judge the frozen criteria at this height.",
             "Do NOT re-review the children's diffs — read each current child's report and",
@@ -1153,7 +1160,7 @@ function reviewChecklist(task, ref) {
     "Every requirement in the original description, comments and plan is covered by an acceptance item or explicitly deferred with a recorded decision",
     `The delivery matches .meerkat/${ref}/plan.md, or every deviation is recorded and justified`,
   ];
-  if (task.kind === "evolution") {
+  if (task.kind === TASK_KIND.EVOLUTION) {
     return [
       `Every child of ${ref} has an explicit conclusion in the rollup report`,
       `Every frozen criterion of ${ref} appears in the rollup without a child ref, and each verdict is justified`,
@@ -1163,7 +1170,7 @@ function reviewChecklist(task, ref) {
       "Every child's scope and plan are reflected in the rollup, with no child omitted",
     ];
   }
-  if (task.kind === "epic") {
+  if (task.kind === TASK_KIND.EPIC) {
     return [
       `Every child of ${ref} has an explicit conclusion in the rollup report`,
       "The rollup report is consistent with its evidence anchors",
@@ -1289,15 +1296,15 @@ export function planReviewOutcomes(input = {}) {
         review_status: review.status ?? null,
         round: originalRound,
         code: "review_reopen_exhausted",
-        e_code: "E2",
-        blocked_reason: "decision",
+        e_code: AWAITING_REASON.E2,
+        blocked_reason: BLOCKED_REASON.DECISION,
         held: alreadyHeld,
         close_review: true,
         marker: {
           loop_hold_code: "review_reopen_exhausted",
           loop_hold_round: String(originalRound),
           loop_hold_retry_base: String(retry),
-          loop_hold_e_code: "E2",
+          loop_hold_e_code: AWAITING_REASON.E2,
           loop_hold_at: Number.isFinite(now) ? new Date(now).toISOString() : new Date().toISOString(),
         },
         question: holdQuestionFor({
@@ -1575,7 +1582,7 @@ export function planReviewOutcomes(input = {}) {
       //     would accept work it never saw, so close the card (or leave it for a
       //     human) without touching the original.
       if (reworkApplied && (original.status === STATUS.IN_PROGRESS || original.status === STATUS.TODO)) {
-        if (original.status === STATUS.IN_PROGRESS && original.kind !== "epic") {
+        if (original.status === STATUS.IN_PROGRESS && original.kind !== TASK_KIND.EPIC) {
           actions.push({
             type: "reject_task_finish",
             reviewStatus: review.status,
@@ -1591,7 +1598,7 @@ export function planReviewOutcomes(input = {}) {
             // permanent criterion — and the next decision row is enqueued by the
             // evolution phase, which is the crash-recovery net.
             mustFix:
-              original.kind === "evolution"
+              original.kind === TASK_KIND.EVOLUTION
                 ? []
                 : pendingMustFix(original, mustFixPlan("", reviewRef, round)),
             closeReview: true,
@@ -1735,7 +1742,7 @@ export function planReviewOutcomes(input = {}) {
         // criterion is not an approval. The write gate would refuse it; deciding
         // it here keeps the refusal out of the failed-action noise.
         const baseline = Array.isArray(original.acceptance) ? original.acceptance : [];
-        if (original.kind !== "epic" && baseline.length > 0) {
+        if (original.kind !== TASK_KIND.EPIC && baseline.length > 0) {
           const coverage = coverageOf({
             baseline,
             reportItems: verdict.report?.acceptance ?? [],
@@ -1816,12 +1823,12 @@ export function planReviewOutcomes(input = {}) {
         // The marker is written with the round the original is on now; a crash
         // after it but before the close is recovered on the next pass (`held`).
         const mode = acceptanceModeOf(original);
-        if (mode === "auto" || mode === "human") {
+        if (mode === ACCEPTANCE_MODE.AUTO || mode === ACCEPTANCE_MODE.HUMAN) {
           // Each executor writes a different marker before its note:
           //   * auto  — `approve` writes accepted_by / accepted_round;
           //   * human — `record_verdict` writes review_verdict / review_verdict_round.
           // A marker from an earlier round is history, not a half-applied action.
-          if (mode === "auto") {
+          if (mode === ACCEPTANCE_MODE.AUTO) {
             // The landing conflict kept the original in `in_review` and the
             // verdict intact. Re-emitting `approve` now would merge the same
             // conflicted trees again, every tick; the resolution card owns the
@@ -1897,7 +1904,7 @@ export function planReviewOutcomes(input = {}) {
       // breaker does not apply here: an evolution's only budget is
       // `evolution.max_rounds`, and must-fix lives one round in the digest — it
       // is never appended to the evolution's permanent criteria list.
-      if (original.kind === "evolution") {
+      if (original.kind === TASK_KIND.EVOLUTION) {
         // The card's frozen cap wins; the loop default only fills a missing one.
         const maxRounds = evolutionMaxRoundsOf(original, input.config);
         const digest = evolutionDigestFor({
@@ -1980,7 +1987,7 @@ export function planReviewOutcomes(input = {}) {
       // with no numbered list still leaves a pointer item — silence is the one
       // outcome a rejection may not have.
       const mustFix = pendingMustFix(original, mustFixPlan(mustFixSource, reviewRef, originalRound));
-      if (original.kind === "epic") {
+      if (original.kind === TASK_KIND.EPIC) {
         actions.push({
           type: "reject_epic",
           reviewStatus: review.status,
@@ -1993,7 +2000,7 @@ export function planReviewOutcomes(input = {}) {
           originalTitle: String(original.title ?? ""),
           // A fix child is a loop artifact: it is closed by the agent that
           // repairs the container, never held for review or a human.
-          acceptanceMode: "off",
+          acceptanceMode: ACCEPTANCE_MODE.OFF,
           findings,
           mustFix,
           reviewRejects: writtenRejects,
@@ -2026,8 +2033,8 @@ export function planReviewOutcomes(input = {}) {
           review_status: review.status ?? null,
           round: reworkRound,
           code: "rework_cap",
-          e_code: "E2",
-          blocked_reason: "decision",
+          e_code: AWAITING_REASON.E2,
+          blocked_reason: BLOCKED_REASON.DECISION,
           held: false,
           close_review: false,
           marker: {
@@ -2035,7 +2042,7 @@ export function planReviewOutcomes(input = {}) {
             loop_hold_round: String(reworkRound),
             // The count this hold parks at; the next epoch starts here.
             loop_hold_retry_base: String(writtenRejects),
-            loop_hold_e_code: "E2",
+            loop_hold_e_code: AWAITING_REASON.E2,
             loop_hold_at: Number.isFinite(now) ? new Date(now).toISOString() : new Date().toISOString(),
           },
           question: holdQuestionFor({
@@ -2068,7 +2075,7 @@ export function planReviewOutcomes(input = {}) {
     }
 
     if (reworkApplied) {
-      if (original.status === STATUS.IN_PROGRESS && original.kind !== "epic") {
+      if (original.status === STATUS.IN_PROGRESS && original.kind !== TASK_KIND.EPIC) {
         actions.push({
           type: "reject_task_finish",
           reviewStatus: review.status,
@@ -2149,7 +2156,7 @@ export function planAutoAccept(input = {}) {
   for (const task of tasks) {
     if (task?.status !== STATUS.IN_REVIEW) continue;
     if (isReviewCard(task, byId)) continue;
-    if (acceptanceModeOf(task) !== "off") continue;
+    if (acceptanceModeOf(task) !== ACCEPTANCE_MODE.OFF) continue;
 
     const ref = String(task.identifier ?? "");
     if (ref === "" || skip.has(ref)) continue;
@@ -2323,12 +2330,12 @@ function landingConflictsOf(task) {
  */
 function agentAssigneeOf(task) {
   const kind = nonEmpty(task?.assignee_kind);
-  if (kind === "human") return null;
+  if (kind === HUMAN_KIND) return null;
   if (kind === "agent") return nonEmpty(task?.assignee_id);
   const assignee = task?.assignee;
   if (assignee !== null && typeof assignee === "object") {
     const assigneeKind = nonEmpty(assignee.kind);
-    if (assigneeKind === "human") return null;
+    if (assigneeKind === HUMAN_KIND) return null;
     if (assigneeKind === "agent") return nonEmpty(assignee.id) ?? nonEmpty(task?.assignee_id);
   }
   return nonEmpty(task?.assignee_id);
@@ -2440,7 +2447,7 @@ function landingHumanHold({
     original_ref: ref,
     round,
     code: "landing_resolution_exhausted",
-    blocked_reason: "decision",
+    blocked_reason: BLOCKED_REASON.DECISION,
     held: false,
     resolution_ref: nonEmpty(resolution?.identifier),
     // The delta review's verdict has been consumed; close it with the hold.
@@ -2653,7 +2660,7 @@ function planEvolutionNoProgress(input = {}) {
     if (action?.action !== "none" || action?.reason !== "no_child_done") continue;
     const ref = String(action.epic ?? "");
     const card = byRef.get(ref);
-    if (card?.kind !== "evolution") continue;
+    if (card?.kind !== TASK_KIND.EVOLUTION) continue;
     if (card.status === STATUS.BLOCKED || TERMINAL_STATUSES.has(card.status)) continue;
     const round = roundOf(card);
     // The same crash witness the evolution phase reads: a marker at this round
@@ -2678,14 +2685,14 @@ function planEvolutionNoProgress(input = {}) {
       review_status: null,
       round,
       code: "no_progress",
-      e_code: "E2",
-      blocked_reason: "decision",
+      e_code: AWAITING_REASON.E2,
+      blocked_reason: BLOCKED_REASON.DECISION,
       held: alreadyHeld,
       close_review: false,
       marker: {
         loop_hold_code: "no_progress",
         loop_hold_round: String(round),
-        loop_hold_e_code: "E2",
+        loop_hold_e_code: AWAITING_REASON.E2,
       },
       question: [
         `${ref} has no progress to roll up: every child of this increment is terminal and none is done.`,
@@ -2898,14 +2905,14 @@ function evolutionHoldAction(input) {
     review_status: input.reviewStatus ?? null,
     round,
     code,
-    e_code: "E2",
-    blocked_reason: "decision",
+    e_code: AWAITING_REASON.E2,
+    blocked_reason: BLOCKED_REASON.DECISION,
     held: input.held === true,
     close_review: input.closeReview === true,
     marker: {
       loop_hold_code: code,
       loop_hold_round: String(round),
-      loop_hold_e_code: "E2",
+      loop_hold_e_code: AWAITING_REASON.E2,
     },
     question: evolutionHoldQuestionFor({
       ref,
@@ -2949,7 +2956,7 @@ function planEvolutionPhase(input = {}) {
   }
   const actions = [];
   for (const card of tasks) {
-    if (String(card?.kind ?? "") !== "evolution") continue;
+    if (String(card?.kind ?? "") !== TASK_KIND.EVOLUTION) continue;
     // `backlog` waits for the person's freeze; every other status is in flight
     // or terminal (the outcomes/reconcile passes own those).
     if (card.status !== STATUS.TODO) continue;

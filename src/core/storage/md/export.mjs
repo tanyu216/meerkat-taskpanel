@@ -22,7 +22,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { MD_GROWTH_FACTOR } from "../../../foundation/constants.mjs";
+import { ACCEPTANCE_MODE, DICTIONARY_KIND, TASK_KIND } from "../../../foundation/board-vocabulary.mjs";
+import { HUMAN_KIND, MD_GROWTH_FACTOR } from "../../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { serializeFrontmatter } from "./frontmatter.mjs";
 import {
@@ -160,14 +161,14 @@ export function renderCard(task, context) {
   const data = {
     id: task.identifier,
     title: task.title,
-    assignee: labelOf(repos, "assignee", task.assigneeId) ?? "",
+    assignee: labelOf(repos, DICTIONARY_KIND.ASSIGNEE, task.assigneeId) ?? "",
     status: task.status,
     priority: task.priority,
     kind: task.kind,
     project: task.projectId,
     // The creator IS the reporter (0019): `created_by` reads the one column that
     // holds it, with no second `creator_id` fallback to consult.
-    created_by: labelOf(repos, "reporter", task.reporterId) ?? "",
+    created_by: labelOf(repos, DICTIONARY_KIND.REPORTER, task.reporterId) ?? "",
     created_at: task.createdAt,
     updated_at: task.updatedAt,
     status_changed_at: task.statusChangedAt,
@@ -182,7 +183,7 @@ export function renderCard(task, context) {
   // 0038/0002 — the acceptance mode the card carries. The default (`auto`) stays
   // absent; `off` and `human` are written because an omitted key now reads as
   // `auto`, not `off`.
-  if (task.acceptanceMode !== undefined && task.acceptanceMode !== null && task.acceptanceMode !== "auto") {
+  if (task.acceptanceMode !== undefined && task.acceptanceMode !== null && task.acceptanceMode !== ACCEPTANCE_MODE.AUTO) {
     data.acceptance_mode = task.acceptanceMode;
   }
   // 0023 — the three reference kinds, each written **only when it says something**
@@ -196,7 +197,7 @@ export function renderCard(task, context) {
   //     claim makes one, and "not recorded" is not the same as a person.
   for (const [key, value, fallback] of [
     ["assignee_kind", task.assigneeKind, "agent"],
-    ["created_by_kind", task.reporterKind, "human"],
+    ["created_by_kind", task.reporterKind, HUMAN_KIND],
     ["claimed_kind", task.claimedKind, null],
   ]) {
     if (typeof value === "string" && value.trim() !== "" && value !== fallback) data[key] = value;
@@ -261,7 +262,7 @@ export function renderCard(task, context) {
   // ADR 0027 — the evolution brief. Only an evolution card carries one (the
   // shape trigger refuses a brief on any other kind), so every other card keeps
   // its six-section shape unchanged.
-  if (task.kind === "evolution") {
+  if (task.kind === TASK_KIND.EVOLUTION) {
     sections.set("Evolution", renderEvolutionBlock(task.evolution ?? {}));
   }
   // 0032 — the frozen snapshot is the authority. `meta.acceptance` is the seed

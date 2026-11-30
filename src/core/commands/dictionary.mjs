@@ -15,6 +15,7 @@
  * is one row, so both callers resolve against the whole dictionary.
  */
 
+import { DICTIONARY_KIND } from "../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { resolveDictionaryEntry } from "../domain/dictionary.mjs";
 import { isActorKind } from "../domain/enums.mjs";
@@ -30,10 +31,10 @@ const TASK_KIND_FIELD = { assignee: "assigneeKind", reporter: "reporterKind" };
 
 /** @param {unknown} kind */
 export function dictionaryKind(kind) {
-  if (kind !== "assignee" && kind !== "reporter") {
+  if (kind !== DICTIONARY_KIND.ASSIGNEE && kind !== DICTIONARY_KIND.REPORTER) {
     throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `dictionary kind must be assignee or reporter (got ${JSON.stringify(kind)})`,
-      details: { field: "kind", received: kind, allowed: ["assignee", "reporter"] },
+      details: { field: "kind", received: kind, allowed: [DICTIONARY_KIND.ASSIGNEE, DICTIONARY_KIND.REPORTER] },
     });
   }
   return kind;

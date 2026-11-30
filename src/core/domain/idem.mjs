@@ -27,6 +27,7 @@
  * (`test/core/domain/purity.test.mjs`).
  */
 
+import { TASK_KIND } from "./enums.mjs";
 import { isTerminalStatus } from "./status.mjs";
 
 /**
@@ -57,7 +58,7 @@ export function idemSource({ reviewOf, parent } = {}) {
  * @param {{kind?: unknown, assignee?: unknown, source?: unknown, target?: unknown}} [parts]
  * @returns {string}
  */
-export function idemKey({ kind = "task", assignee = "", source = "", target = "" } = {}) {
+export function idemKey({ kind = TASK_KIND.TASK, assignee = "", source = "", target = "" } = {}) {
   return `${String(kind).trim()} | ${String(assignee).trim()} | ${String(source).trim()} | ${String(target).trim()}`;
 }
 

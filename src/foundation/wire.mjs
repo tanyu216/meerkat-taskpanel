@@ -13,7 +13,7 @@
  * keeps the projection usable (and testable) without a board.
  */
 
-import { ACTIVITY_EVENT } from "./board-vocabulary.mjs";
+import { ACCEPTANCE_MODE, ACTIVITY_EVENT, TASK_KIND } from "./board-vocabulary.mjs";
 import { EVOLUTION_MAX_ROUNDS_DEFAULT, EVOLUTION_SLICE_ROUNDS_DEFAULT } from "./constants.mjs";
 import { projectPrefix } from "./ids.mjs";
 import { reviewIdentityOf } from "./review-identity.mjs";
@@ -165,11 +165,11 @@ export function taskToWire(task, options = {}) {
   // a review still reports `review` even when a caller hands over a legacy row
   // that carries only the meta mirror. `?kind=` now filters on the stored kind.
   out.role =
-    task.kind === "review" || identity.isReview
-      ? "review"
-      : task.kind === "epic" || task.kind === "evolution"
+    task.kind === TASK_KIND.REVIEW || identity.isReview
+      ? TASK_KIND.REVIEW
+      : task.kind === TASK_KIND.EPIC || task.kind === TASK_KIND.EVOLUTION
         ? task.kind
-        : "task";
+        : TASK_KIND.TASK;
   // ADR 0027 — the evolution brief. Every card carries the field so a reader
   // never has to branch on the kind to know whether the shape exists; a
   // non-evolution card carries `{}`.
@@ -183,7 +183,7 @@ export function taskToWire(task, options = {}) {
   out.acceptance = Array.isArray(task.acceptance) ? task.acceptance : [];
   out.acceptance_revision = Number(task.acceptanceRevision ?? 0);
   // 0038/0002 — the single acceptance decision. The card stores a concrete mode.
-  out.acceptance_mode = task.acceptanceMode ?? "auto";
+  out.acceptance_mode = task.acceptanceMode ?? ACCEPTANCE_MODE.AUTO;
   // The board's own answer to "may a person close this now". A projection cannot
   // compute it (it reads review cards, reports and children), so the caller that
   // holds the repositories passes it; the default is the honest "not ready" for

@@ -22,7 +22,9 @@
  * Node builtins only.
  */
 
+import { COMMENT_KIND } from "./board-vocabulary.mjs";
 import {
+  HUMAN_KIND,
   STATUS_AWAITING,
   STATUS_IN_PROGRESS,
 } from "./constants.mjs";
@@ -37,12 +39,12 @@ function instant(value) {
 
 /** @param {object} [comment] */
 export function isHumanComment(comment) {
-  return String(comment?.author_kind ?? comment?.author?.kind ?? comment?.authorKind ?? "").toLowerCase() === "human";
+  return String(comment?.author_kind ?? comment?.author?.kind ?? comment?.authorKind ?? "").toLowerCase() === HUMAN_KIND;
 }
 
 /** @param {object} [comment] */
 export function isQuestionComment(comment) {
-  return comment?.kind === "question";
+  return comment?.kind === COMMENT_KIND.QUESTION;
 }
 
 /**

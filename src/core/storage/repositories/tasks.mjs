@@ -19,7 +19,8 @@
  */
 
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
-import { HEARTBEAT_FRESH_MS, TASK_LIST_DEFAULT_LIMIT } from "../../../foundation/constants.mjs";
+import { ACCEPTANCE_MODE } from "../../../foundation/board-vocabulary.mjs";
+import { HEARTBEAT_FRESH_MS, HUMAN_KIND, TASK_LIST_DEFAULT_LIMIT } from "../../../foundation/constants.mjs";
 import { holderLabel, isUnownedContainer } from "../../domain/claim.mjs";
 import { TERMINAL_STATUSES, holdsClaim } from "../../domain/status.mjs";
 import { STATUS } from "../../domain/enums.mjs";
@@ -440,7 +441,7 @@ export function createTasksRepository(db) {
         // unassigned card belongs to neither side; `human` is the one reserved
         // value; a platform kind is an agent.
         clauses.push("(assignee_id IS NOT NULL AND assignee_id <> '')");
-        if (filter.assigneeKind === "human") {
+        if (filter.assigneeKind === HUMAN_KIND) {
           clauses.push("(assignee_kind IS NULL OR assignee_kind = '' OR assignee_kind = 'human')");
         } else {
           clauses.push("assignee_kind IS NOT NULL AND assignee_kind <> '' AND assignee_kind <> 'human'");
@@ -593,10 +594,14 @@ export function createTasksRepository(db) {
      */
     setAcceptanceMode(input) {
       const { id, value, ifVersion, now } = input;
-      if (!["off", "auto", "human"].includes(value)) {
+      if (![ACCEPTANCE_MODE.OFF, ACCEPTANCE_MODE.AUTO, ACCEPTANCE_MODE.HUMAN].includes(value)) {
         throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: `unknown acceptance mode ${JSON.stringify(value)}`,
-          details: { field: "acceptance_mode", received: value, allowed: ["off", "auto", "human"] },
+          details: {
+            field: "acceptance_mode",
+            received: value,
+            allowed: [ACCEPTANCE_MODE.OFF, ACCEPTANCE_MODE.AUTO, ACCEPTANCE_MODE.HUMAN],
+          },
         });
       }
       const where = ["id = ?"];
