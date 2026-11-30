@@ -837,6 +837,11 @@
       "count": 12
     },
     {
+      "value": "medium",
+      "file": "web/src/components/create/CreateTaskModal.vue",
+      "count": 1
+    },
+    {
       "value": "meerkat",
       "file": "src/foundation/agent-paths.mjs",
       "count": 1
