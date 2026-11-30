@@ -22,7 +22,14 @@ import {
 import { buildDecisionPacket } from "../foundation/decision-packet.mjs";
 import { evolutionFactsOf } from "../foundation/evolution-facts.mjs";
 import { markerMatches } from "../foundation/handoff-round.mjs";
-import { statePathsForDir } from "../foundation/loop-state.mjs";
+import { QUEUE_KIND, QUEUE_STATUS, statePathsForDir } from "../foundation/loop-state.mjs";
+import {
+  ACCEPTANCE_MODE,
+  COMMENT_KIND,
+  INTAKE_STATUS,
+  REVIEW_CARD_LABEL,
+  TASK_KIND,
+} from "../foundation/board-vocabulary.mjs";
 import { resolveWakeTarget } from "../foundation/project-dir.mjs";
 import { loadRoles } from "../foundation/roles.mjs";
 import { planStrandedTodoAlerts } from "../foundation/scheduling.mjs";
@@ -113,16 +120,16 @@ export function reviewCreateArgs(action) {
     "--project", String(action.project_id ?? ""),
     // ADR 0014 — a review is its own kind. The marker is still what the
     // resolver resolves; `review` is the word the loop states.
-    "--kind", "review",
+    "--kind", TASK_KIND.REVIEW,
     optionArg("--title", action.title),
     optionArg("--description", action.description),
     "--assignee", action.reviewer,
     // ADR 0041 — no `--assignee-kind`: a hard-coded `agent` would override the
     // CLI's catalog derivation and record the category where the reviewer
     // role's single platform is known.
-    "--label", "review",
+    "--label", REVIEW_CARD_LABEL,
     // 0038 — a review card is flow B and is never itself reviewed.
-    "--acceptance-mode", "off",
+    "--acceptance-mode", ACCEPTANCE_MODE.OFF,
     "--meta", "flow=B",
     // A delta review has its own scope and audit anchors; the review identity
     // fields (`review_of`/`review_round`) stay declared flags, never meta.
@@ -153,14 +160,14 @@ export function resolutionCreateArgs(action) {
   return [
     "issue", "create",
     "--project", String(action.project_id ?? ""),
-    "--kind", "task",
+    "--kind", TASK_KIND.TASK,
     "--title", action.title,
     "--description", action.description,
     ...(typeof action.assignee_id === "string" && action.assignee_id !== ""
       ? ["--assignee-id", action.assignee_id]
       : []),
     // A resolution is a loop artifact: no review of its own, no landing.
-    "--acceptance-mode", "off",
+    "--acceptance-mode", ACCEPTANCE_MODE.OFF,
     ...Object.entries(action.meta ?? {}).flatMap(([key, value]) => [
       "--meta",
       `${key}=${value}`,
@@ -303,7 +310,7 @@ export function readPendingIntake(opts, log, run = runCli) {
     "intake",
     "list",
     "--status",
-    "pending",
+    INTAKE_STATUS.PENDING,
     "--limit",
     String(opts.boardLimit),
     "--json",
@@ -975,7 +982,7 @@ export function enqueueEvolutionDecision({
       ? queuedNow.value.cards.find(
           (row) =>
             row.id === id &&
-            row.status === "pending" &&
+            row.status === QUEUE_STATUS.PENDING &&
             row.decision_packet !== undefined &&
             row.decision_packet !== null,
         )
@@ -987,7 +994,7 @@ export function enqueueEvolutionDecision({
 
   const queued = enqueueCard(stateDir, {
     id,
-    queue_kind: "question",
+    queue_kind: QUEUE_KIND.QUESTION,
     role: decision,
     card: ref,
     project: action?.project_id,
@@ -1030,7 +1037,7 @@ export async function runWorkflowPass(opts, config, log) {
     const key = landingHoldCommentKey(entry);
     if (entry.notified_key === key) return;
     const body = landingHoldCommentBody(entry);
-    const wrote = invoke(["comment", "add", identifier, "--kind", "change", "--body", body]);
+    const wrote = invoke(["comment", "add", identifier, "--kind", COMMENT_KIND.CHANGE, "--body", body]);
     if (!wrote.ok) {
       // Not marked: the next tick retries the comment. The landing retry is
       // already happening; a missing comment is the failure this exists to fix.
@@ -1140,7 +1147,7 @@ export async function runWorkflowPass(opts, config, log) {
       const read = invoke([
         "issue", "create",
         "--project", String(action.project_id ?? ""),
-        "--kind", "task",
+        "--kind", TASK_KIND.TASK,
         "--title", `Rework ${action.original_ref}: ${String(action.original_title ?? "").slice(0, 100)}`,
         "--description",
         `Rejected by review ${action.review_ref} (round ${action.round}).\n\n${
@@ -1148,7 +1155,7 @@ export async function runWorkflowPass(opts, config, log) {
         }`,
         ...(action.assignee_id === null ? [] : ["--assignee-id", String(action.assignee_id)]),
         // 0038 — a fix child is a loop artifact: no review, no human gate.
-        "--acceptance-mode", "off",
+        "--acceptance-mode", ACCEPTANCE_MODE.OFF,
         "--meta", `rework_of=${action.original_ref}`,
         "--meta", `rework_round=${action.rework_round}`,
         "--target", `rework:${action.original_ref}:r${action.rework_round}`,
@@ -1341,7 +1348,7 @@ export async function runWorkflowPass(opts, config, log) {
             sha: typeof merged.sha === "string" ? merged.sha : "",
           });
           const wrote = invoke([
-            "comment", "add", String(action.original_ref), "--kind", "note", "--body", note,
+            "comment", "add", String(action.original_ref), "--kind", COMMENT_KIND.NOTE, "--body", note,
           ]);
           if (!wrote.ok) {
             log(

@@ -12,6 +12,31 @@
 // the surviving CHECK is the card's three-word vocabulary below.
 // `acceptance-mode.mjs` is pure and imports nothing from here.
 import { CARD_ACCEPTANCE_MODES } from "./acceptance-mode.mjs";
+// The wire literal of every closed board vocabulary lives in
+// `foundation/board-vocabulary.mjs` (the layer the orchestrator may import). This
+// module is still the enumeration's definition: it re-exports those constants and
+// owns the accessor objects, so the value, its order and its unknown-value policy
+// keep one home here while the literal is written once in foundation.
+// `HUMAN_KIND` below already follows the same split.
+//
+// The card **statuses** are the one closed vocabulary whose literal lives in
+// `foundation/constants.mjs` instead (TS-11, TP-0491): the foundation terminal-set
+// readers (`card-brief`, `sla-patrol`, `evolution-facts`) consume them too, and
+// TS-11 names that module as the home of a shared literal. This module is still
+// the status enumeration's definition (TS-12) — it composes `STATUSES`/`STATUS`
+// from the constants and keeps the board order and accessor keys.
+import {
+  ACTIVITY_EVENT,
+  ACTIVITY_EVENTS,
+  BLOCKED_REASON,
+  BLOCKED_REASONS,
+  COMMENT_KIND,
+  COMMENT_KINDS,
+  INTAKE_STATUS,
+  INTAKE_STATUSES,
+  TASK_KIND,
+  TASK_KINDS,
+} from "../../foundation/board-vocabulary.mjs";
 import {
   STATUS_AWAITING,
   STATUS_BACKLOG,
@@ -112,16 +137,7 @@ export const AWAITING_REASONS = Object.freeze(["E1", "E2", "E3", "E4", "E5"]);
  * `test/contract/md-blocked-reason.test.mjs` closes that gap from the other side:
  * it reads 0016's text and asserts its literals are these, in this order.
  */
-export const BLOCKED_REASONS = Object.freeze([
-  "clarify",
-  "decision",
-  "dependency",
-  "out_of_bounds",
-  "defect",
-  "external",
-  "resource",
-  "unknown",
-]);
+export { BLOCKED_REASON, BLOCKED_REASONS }; // the wire literal lives in foundation
 
 /** Task priorities, least → most urgent. */
 export const PRIORITIES = Object.freeze(["low", "medium", "high", "urgent"]);
@@ -151,7 +167,7 @@ export const PRIORITY = Object.freeze({
  * release line — and what confirming that means — is the loop's own decision;
  * a card that needs an independent gate says so with `acceptance_mode: auto`.
  */
-export const TASK_KINDS = Object.freeze(["task", "epic", "review", "evolution"]);
+export { TASK_KIND, TASK_KINDS }; // the wire literal lives in foundation
 
 /**
  * What a caller may store as a kind **without a review marker**. `review` is
@@ -176,12 +192,6 @@ export const UPDATABLE_KINDS = Object.freeze(["task", "epic"]);
  * `TASK_KIND.EPIC` rather than indexing `TASK_KINDS` positionally, so adding a
  * kind cannot silently move a rule onto a different one.
  */
-export const TASK_KIND = Object.freeze({
-  TASK: "task",
-  EPIC: "epic",
-  REVIEW: "review",
-  EVOLUTION: "evolution",
-});
 
 /**
  * The container kinds (ADR 0027): a card that aggregates work instead of
@@ -208,22 +218,12 @@ export const RELATION_TYPE = Object.freeze({
 });
 
 /** Comment kinds (§4.4 / card A4). */
-export const COMMENT_KINDS = Object.freeze([
-  "discuss",
-  "decision",
-  "confirm",
-  // `confirm_request` is a *request*, not a decision: it opens a confirmation
-  // gate (`docs/sla.md` §11). It is deliberately absent from DECISION_KINDS.
-  "confirm_request",
-  "change",
-  "note",
-  "defect",
-  // 0034 — a worker's question. The `awaiting` payload is a `question` comment;
-  // any human comment answers it. `decision` / `confirm` / `change`
-  // (DECISION_KINDS) are the I5 record, not the resume gate.
-  // Deliberately absent from DECISION_KINDS: asking is not deciding.
-  "question",
-]);
+export { COMMENT_KIND, COMMENT_KINDS }; // the wire literal lives in foundation
+// `confirm_request` is a *request*, not a decision: it opens a confirmation gate
+// (`docs/sla.md` §11) and is deliberately absent from DECISION_KINDS.
+// `question` is the `awaiting` payload; any human comment answers it. `decision` /
+// `confirm` / `change` (DECISION_KINDS) are the I5 record, not the resume gate — asking is
+// not deciding.
 
 /**
  * **There is no actor-kind vocabulary.** An actor's kind is `human`, or the
@@ -300,77 +300,21 @@ export const SESSION_STATUSES = Object.freeze(["running", "closed", "failed"]);
  * refs recorded; `failed` means the lane could not turn it into work and said
  * why. There is no reopen: a rejected description is resubmitted.
  */
-export const INTAKE_STATUSES = Object.freeze(["pending", "consumed", "failed"]);
-export const INTAKE_STATUS = Object.freeze({
-  PENDING: "pending",
-  CONSUMED: "consumed",
-  FAILED: "failed",
-});
-
-/** Activity event names written to `task_activities`. */
-export const ACTIVITY_EVENTS = Object.freeze([
-  "project_created",
-  "project_updated",
-  "task_created",
-  "task_updated",
-  "task_claimed",
-  "task_heartbeat",
-  "task_moved",
-  "task_reopened",
-  // 0034 — a human comment answered an `awaiting` question and the board moved
-  // the card back to `todo` in the same transaction.
-  "task_resumed",
-  "task_archived",
-  "report_written",
-  "task_delivered",
-  "report_waived",
-  // 0032 — the frozen acceptance baseline: a successful append, and the audited
-  // prune a human performs with a reason.
-  "acceptance_changed",
-  "acceptance_pruned",
-  // A card's acceptance mode was changed after creation (an agent tightening
-  // it, or a human waiving a review with a reason). The card column is the
-  // decision; this event is the audit trail for changing that decision.
-  "acceptance_override",
-  // The container's own start: a child entered the work and the board moved
-  // the container `todo → in_progress` (an automated move, never a claim). The
-  // name is frozen for the append-only log; it covers every container kind,
-  // `epic` and `evolution` alike.
-  "epic_auto_start",
-  "comment_added",
-  "relation_added",
-  "relation_removed",
-  // The label GC's own audit row (§4.4: soft-delete + `task_activities`).
-  "label_gc",
-  "session_registered",
-  "session_closed",
-  "progress",
-  // The attachment commands write their own rows: the activity stream is a
-  // cursor over this table, and a `global_revision` bump alone produces no
-  // frame.
-  "attachment_added",
-  "attachment_updated",
-  "attachment_removed",
-  // One row at the end of a whole-directory import. Per-card imports would
-  // storm the stream; the counters are enough to make a client reload.
-  "import_completed",
-  // 0007 — a human's free-text work request, and its two terminal decisions.
-  // The request's state is `intake_requests`; the row is the signal that wakes
-  // the supervisor and the account the human can read back.
-  "intake_requested",
-  "intake_consumed",
-  "intake_failed",
-]);
+export { INTAKE_STATUS, INTAKE_STATUSES }; // the wire literal lives in foundation
 
 /**
- * Declared words whose writer is gone (the markdown importer was removed).
+ * Activity event names written to `task_activities`.
  *
- * They stay in `ACTIVITY_EVENTS` so historical rows remain readable, and this
- * list is what keeps a second writer from appearing — see
- * `test/contract/activity-events.test.mjs`. Consumers must classify them, but
- * no surface should expect a new one.
+ * The ordered list and its one literal per event live in
+ * `foundation/board-vocabulary.mjs`; this module re-exports them so the
+ * enumeration keeps its home here and the orchestrator can import the names.
  */
-export const HISTORICAL_ACTIVITY_EVENTS = Object.freeze(["progress", "import_completed"]);
+export { ACTIVITY_EVENT, ACTIVITY_EVENTS };
+
+export const HISTORICAL_ACTIVITY_EVENTS = Object.freeze([
+  ACTIVITY_EVENT.PROGRESS,
+  ACTIVITY_EVENT.IMPORT_COMPLETED,
+]);
 
 /**
  * `table.column` → allowed literals, as checked by the migration SQL. The

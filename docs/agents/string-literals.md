@@ -21,15 +21,28 @@ enumeration — but until this page and its checker existed, both depended on a 
    `STATUS.BLOCKED`, `TASK_KIND.EPIC` — or the owning constant) instead of spelling the string
    again.
 
+   A closed vocabulary **two layers below `core` need** has its wire literal in `foundation`,
+   because `src/orchestrator/**` may import only `src/foundation/**`. `board-vocabulary.mjs`
+   (kinds, comment kinds, blocked reasons, acceptance modes, intake statuses, activity events)
+   and `loop-state.mjs` (queue/ledger statuses, queue kinds, control modes, pool/supervisor
+   verdicts) hold one literal per value; `enums.mjs` and `acceptance-mode.mjs` derive their
+   arrays from those objects and remain the enumeration's definition (TS-12). Both those
+   foundation modules and the deriving module are legitimate owners of the value. The same word
+   in two vocabularies is two constants: `BLOCKED_REASON.EXTERNAL` is not
+   `CONTROL_MODE.EXTERNAL`, and `QUEUE_STATUS.FAILED` is not `LEDGER_STATUS.FAILED`.
+
    The error codes are the one family where the source is the `ERROR_CODES` table while the
    throw sites still spell the code; the baseline records those (they are most of it), and the
    error-code sweep card is what gives the throw sites a shared reference. Until then, a *new*
    code spelled in a new file is a baseline raise, not a silent one.
 2. **The check is mechanical.** `scripts/verify/business-strings.mjs` derives the candidate
-   values from those modules (it never keeps a hand-written value list), reads the JS source
-   surface, and counts every literal equal to a candidate outside its source module. Today's
-   counts are the committed baseline in `test/fixtures/business-strings.baseline.json`; the
-   gate fails when any `(value, file)` pair grows above it, naming both.
+   values from those modules and from the foundation vocabularies above (it never keeps a
+   hand-written value list), reads the JS source surface, and counts every literal equal to a
+   candidate outside its source module. A foundation module is recorded as a source only for a
+   value the domain already declares, so extending the model does not silently widen the set of
+   words the gate sweeps. Today's counts are the committed baseline in
+   `test/fixtures/business-strings.baseline.json`; the gate fails when any `(value, file)` pair
+   grows above it, naming both.
 3. **The baseline only goes down.** `node scripts/verify/business-strings.mjs --update` lowers
    the recorded counts after a sweep. Raising one is a deliberate act — `--allow-increase` —
    and needs its reason in the review. The sweep cards (error codes, status values) exist
