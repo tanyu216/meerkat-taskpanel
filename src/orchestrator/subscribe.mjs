@@ -38,6 +38,7 @@ import {
   SUBSCRIBE_STATE_WRITE_MIN_MS,
   VERSION,
 } from "../foundation/constants.mjs";
+import { ACTIVITY_EVENT } from "../foundation/board-vocabulary.mjs";
 import { statePathsForDir } from "../foundation/loop-state.mjs";
 import { localProjectIdentities } from "../foundation/project-dir.mjs";
 
@@ -63,19 +64,19 @@ export function nextBackoff(current) {
  * project-level change the UI reloads but the loop does not act on.
  */
 export const DISPATCH_EVENTS = Object.freeze([
-  "task_created",
-  "task_moved",
-  "task_reopened",
-  "task_delivered",
-  "task_resumed",
-  "report_written",
-  "report_waived",
-  "relation_added",
-  "relation_removed",
-  "import_completed",
+  ACTIVITY_EVENT.TASK_CREATED,
+  ACTIVITY_EVENT.TASK_MOVED,
+  ACTIVITY_EVENT.TASK_REOPENED,
+  ACTIVITY_EVENT.TASK_DELIVERED,
+  ACTIVITY_EVENT.TASK_RESUMED,
+  ACTIVITY_EVENT.REPORT_WRITTEN,
+  ACTIVITY_EVENT.REPORT_WAIVED,
+  ACTIVITY_EVENT.RELATION_ADDED,
+  ACTIVITY_EVENT.RELATION_REMOVED,
+  ACTIVITY_EVENT.IMPORT_COMPLETED,
   // 0007 — a human's free-text work request is work to discover: the poll pass
   // reads pending intake and hands it to the decision lane.
-  "intake_requested",
+  ACTIVITY_EVENT.INTAKE_REQUESTED,
 ]);
 
 /**
@@ -90,7 +91,7 @@ export const DISPATCH_EVENTS = Object.freeze([
  * non-historical event is in exactly one of `DISPATCH_EVENTS`, `IGNORED_EVENTS`
  * or this set — a new board event cannot be forgotten here.
  */
-export const CONDITIONAL_EVENTS = Object.freeze(["task_updated", "comment_added"]);
+export const CONDITIONAL_EVENTS = Object.freeze([ACTIVITY_EVENT.TASK_UPDATED, ACTIVITY_EVENT.COMMENT_ADDED]);
 
 /**
  * The declared events that deliberately do not wake a turn.
@@ -99,26 +100,26 @@ export const CONDITIONAL_EVENTS = Object.freeze(["task_updated", "comment_added"
  * suppresses; listing it as a dispatch was a contradiction, not a behaviour.
  */
 export const IGNORED_EVENTS = Object.freeze([
-  "project_created",
-  "project_updated",
-  "task_claimed",
-  "task_heartbeat",
-  "task_archived",
-  "acceptance_changed",
-  "acceptance_pruned",
-  "acceptance_override",
-  "epic_auto_start",
-  "label_gc",
-  "session_registered",
-  "session_closed",
-  "progress",
-  "attachment_added",
-  "attachment_updated",
-  "attachment_removed",
+  ACTIVITY_EVENT.PROJECT_CREATED,
+  ACTIVITY_EVENT.PROJECT_UPDATED,
+  ACTIVITY_EVENT.TASK_CLAIMED,
+  ACTIVITY_EVENT.TASK_HEARTBEAT,
+  ACTIVITY_EVENT.TASK_ARCHIVED,
+  ACTIVITY_EVENT.ACCEPTANCE_CHANGED,
+  ACTIVITY_EVENT.ACCEPTANCE_PRUNED,
+  ACTIVITY_EVENT.ACCEPTANCE_OVERRIDE,
+  ACTIVITY_EVENT.EPIC_AUTO_START,
+  ACTIVITY_EVENT.LABEL_GC,
+  ACTIVITY_EVENT.SESSION_REGISTERED,
+  ACTIVITY_EVENT.SESSION_CLOSED,
+  ACTIVITY_EVENT.PROGRESS,
+  ACTIVITY_EVENT.ATTACHMENT_ADDED,
+  ACTIVITY_EVENT.ATTACHMENT_UPDATED,
+  ACTIVITY_EVENT.ATTACHMENT_REMOVED,
   // The two terminal decisions are written by the decision lane/Board itself;
   // the request they settle is no longer pending, so there is nothing to wake.
-  "intake_consumed",
-  "intake_failed",
+  ACTIVITY_EVENT.INTAKE_CONSUMED,
+  ACTIVITY_EVENT.INTAKE_FAILED,
 ]);
 
 /**
@@ -194,7 +195,7 @@ export function classify(activity, context) {
   // even though `isOwnWrite` would suppress it — the loop never writes a
   // worker's question, so this is a handoff, not an echo. A human comment is
   // always worth a re-scan; a plain agent `note` stays suppressed.
-  if (event === "comment_added") {
+  if (event === ACTIVITY_EVENT.COMMENT_ADDED) {
     if (changes.kind === "question") return "dispatch";
     if (String(activity?.actor_kind ?? "").toLowerCase() === HUMAN_KIND) return "dispatch";
     return "ignore";
@@ -203,7 +204,7 @@ export function classify(activity, context) {
   // a note+release turn would only be picked up by the next continue clock.
   // A `to: "awaiting"` escalation is not a wake: the worker is parked and only
   // a human comment resumes the card (`task_resumed`).
-  if (event === "task_moved" && changes.from === "in_progress" && changes.to === "todo") {
+  if (event === ACTIVITY_EVENT.TASK_MOVED && changes.from === "in_progress" && changes.to === "todo") {
     return "dispatch";
   }
   if (isOwnWrite(activity, context)) return "ignore";
@@ -212,7 +213,7 @@ export function classify(activity, context) {
   // host carries. A frame without the field is an older board or a board that
   // never wrote it: fail open, because a silent loop is worse than a rescan the
   // poll discards.
-  if (event === "task_created") {
+  if (event === ACTIVITY_EVENT.TASK_CREATED) {
     const project = typeof changes.project_id === "string" ? changes.project_id.trim() : "";
     if (
       project !== "" &&
@@ -222,7 +223,7 @@ export function classify(activity, context) {
       return "ignore";
     }
   }
-  if (event === "task_updated") {
+  if (event === ACTIVITY_EVENT.TASK_UPDATED) {
     const fields = Array.isArray(activity?.changes?.fields) ? activity.changes.fields : [];
     return fields.some((field) => UPDATED_FIELDS.has(field)) ? "dispatch" : "ignore";
   }

@@ -17,7 +17,9 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
+import { BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE } from "../foundation/constants.mjs";
+import { BLOCKED_REASON, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
+import { QUESTION_LANE_ROLE, QUEUE_KIND, QUEUE_STATUS } from "../foundation/loop-state.mjs";
 import {
   localProjectIdentities,
   readProjectMapForEdit,
@@ -355,7 +357,7 @@ function deferralRecorderFor(opts, stateDir, log) {
       const posted = runCli(
         opts,
         BOARD_ACTOR_ID,
-        ["comment", "add", ref, "--kind", "note", "--body", body],
+        ["comment", "add", ref, "--kind", COMMENT_KIND.NOTE, "--body", body],
         { actorKind: SYSTEM_KIND },
       );
       return posted.ok ? { ok: true } : { ok: false, error: posted.error };
@@ -386,7 +388,7 @@ export async function recordPatrolAdmissionFailure(input, failure) {
     reason,
     round,
     version = null,
-    blockedReason = "external",
+    blockedReason = BLOCKED_REASON.EXTERNAL,
   } = failure;
   const { deferrals, hold, log = () => {} } = input;
   const entry = deferrals.record(identifier, { code, reason, round, version });
@@ -444,7 +446,7 @@ export async function settlePatrolDispatchFailure(input, failure) {
     const held = await hold(identifier, {
       code: "DISPATCH_FAILED",
       reason,
-      blockedReason: "resource",
+      blockedReason: BLOCKED_REASON.RESOURCE,
     });
     if (held?.ok === true) deferrals.clear(identifier);
     else log(`patrol: could not park ${identifier} (${held?.error ?? "unknown error"})`, { level: "error" });
@@ -456,7 +458,7 @@ export async function settlePatrolDispatchFailure(input, failure) {
       const held = await hold(identifier, {
         code: "CLAIM_RELEASE_FAILED",
         reason,
-        blockedReason: "resource",
+        blockedReason: BLOCKED_REASON.RESOURCE,
       });
       if (held?.ok !== true) {
         log(`patrol: release and hold both failed for ${identifier}`, { level: "error" });
@@ -774,7 +776,7 @@ export function reassignCard(opts, log, identifier, agent, options = {}) {
   const commented = runCli(
     opts,
     BOARD_ACTOR_ID,
-    ["comment", "add", identifier, "--kind", "change", "--body", String(options.reason ?? "")],
+    ["comment", "add", identifier, "--kind", COMMENT_KIND.CHANGE, "--body", String(options.reason ?? "")],
     { actorKind: SYSTEM_KIND },
   );
   if (!commented.ok) {
@@ -866,7 +868,7 @@ export async function runPollOnce(opts, env = process.env) {
 
   const pool = poolStatus({ opts, isAlive: isProcessAlive });
   if (!pool.live) {
-    log(`poll: skipped — no resident session pool (${pool.reason ?? "unknown"}); 0 cards claimed`);
+    log(`poll: skipped — no resident session pool (${pool.reason ?? UNKNOWN_VALUE}); 0 cards claimed`);
     if (!opts.dryRun) notifyNoResident(opts, log, pool);
     return 0;
   }
@@ -923,8 +925,8 @@ export async function runPollOnce(opts, env = process.env) {
         }
         const queued = enqueueCard(stateDir, {
           id: rowId,
-          queue_kind: "question",
-          role: "question",
+          queue_kind: QUEUE_KIND.QUESTION,
+          role: QUESTION_LANE_ROLE,
           card: row.ref,
           project: row.project,
           // Row provenance only: the Director prompt signs every board write as
@@ -967,7 +969,7 @@ export async function runPollOnce(opts, env = process.env) {
         }
         const queued = enqueueCard(stateDir, {
           id: rowId,
-          queue_kind: "question",
+          queue_kind: QUEUE_KIND.QUESTION,
           role: "triage",
           card: row.ref,
           project: row.project_id,
@@ -1019,7 +1021,7 @@ export async function runPollOnce(opts, env = process.env) {
   // question row is a project-session turn, not card work, and is not counted.
   const queued = readCards(stateDir).value.cards.filter(
     (card) =>
-      (card.status === "pending" || card.status === "processing") &&
+      (card.status === QUEUE_STATUS.PENDING || card.status === QUEUE_STATUS.PROCESSING) &&
       String(card.queue_kind ?? "handoff") === "handoff",
   );
   const maxConcurrency = Number(opts.maxConcurrency ?? 8);
@@ -1224,7 +1226,7 @@ export async function runPollOnce(opts, env = process.env) {
     // human-owned decision, never auto-cancelled and never retried forever.
     holdCard: (identifier, { code, reason, blockedReason }) => {
       const bucket =
-        blockedReason ?? (code === "DISPATCH_FAILED" ? "resource" : "external");
+        blockedReason ?? (code === "DISPATCH_FAILED" ? BLOCKED_REASON.RESOURCE : BLOCKED_REASON.EXTERNAL);
       return holdOnBoard(opts, log, identifier, { code, reason, blockedReason: bucket });
     },
     limit: budget,
@@ -1357,7 +1359,7 @@ export async function runPatrolOnce(opts, env = process.env) {
   const queueRows = readCards(stateDir).value.cards;
   const busyPaths = new Set(
     queueRows
-      .filter((card) => card.status === "pending" || card.status === "processing")
+      .filter((card) => card.status === QUEUE_STATUS.PENDING || card.status === QUEUE_STATUS.PROCESSING)
       .map((card) => card.target_dir),
   );
   if (opts.dryRun !== true) {
@@ -1563,7 +1565,7 @@ export async function runPatrolOnce(opts, env = process.env) {
           reason: prepared.why,
           round: Number(task?.delivery_round ?? 1),
           version: Number.isInteger(task?.version) ? task.version : null,
-          blockedReason: "external",
+          blockedReason: BLOCKED_REASON.EXTERNAL,
         });
         log(`patrol: ${alert.identifier} — ${prepared.why}; notify-only, no LLM turn`);
         return { ok: false };
@@ -1591,7 +1593,7 @@ export async function runPatrolOnce(opts, env = process.env) {
             reason,
             round: Number(task?.delivery_round ?? 1),
             version: Number.isInteger(task?.version) ? task.version : null,
-            blockedReason: "external",
+            blockedReason: BLOCKED_REASON.EXTERNAL,
           });
           // The admission is what failed; the reservation this pass made goes
           // with it.
