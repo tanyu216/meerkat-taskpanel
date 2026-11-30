@@ -409,6 +409,29 @@ function attachExistingBranch({ projectDir, path, branch, identifier, project, r
 }
 
 /**
+ * Whether the loop's lane slot already holds a worktree this project can use.
+ *
+ * `.git` merely existing is not evidence (TP-0493): a kill can leave
+ * `.worktrees/<name>` and its `.git` file behind after `.git/worktrees/<id>` is
+ * gone, so git neither lists nor resolves the directory — and every later
+ * `worktree add` refuses the path as "already exists". Git must both list the
+ * path and resolve it as this project's own work tree; anything else in the
+ * slot is not usable and is moved aside.
+ *
+ * @param {{path: string, projectDir: string, exists: Function, run: Function}} input
+ */
+function isUsableLaneSlot({ path, projectDir, exists, run }) {
+  if (!isGitCheckout(path, { exists })) return false;
+  if (!isOwnWorktree({ path, projectDir, run })) return false;
+  const listed = run("git", ["-C", String(projectDir), "worktree", "list", "--porcelain"]);
+  if (listed === null || listed.status !== 0) return false;
+  const wanted = canonicalPath(path);
+  return parseWorktreeList(String(listed.stdout ?? "")).some(
+    (row) => canonicalPath(row.path) === wanted,
+  );
+}
+
+/**
  * Create the card's worktree and lane branch.
  *
  * A repair round passes `reuseExistingBranch`: the current round's lane branch
@@ -423,9 +446,11 @@ function attachExistingBranch({ projectDir, path, branch, identifier, project, r
  * "already exists" on every pass, so a refused create whose branch **does**
  * exist re-attaches that branch instead.
  *
- * A directory the loop does not own can occupy the slot (a removed worktree
- * leaves its `.meerkat` behind). It is not a checkout, so nothing tracked is
- * lost; it is moved aside instead of failing every pass on "already exists".
+ * An unusable directory can occupy the slot: a removed worktree leaves its
+ * `.meerkat` behind, and a kill can leave the lane directory with a dangling
+ * `.git` after its registration is gone (TP-0493). Neither is a worktree git
+ * can use, so neither is deleted; it is moved aside instead of failing every
+ * pass on "already exists".
  *
  * @param {{
  *   projectDir: string,
@@ -483,7 +508,7 @@ export function createWorkspace(input) {
     };
   }
 
-  if (exists(path) && !isGitCheckout(path, { exists })) {
+  if (exists(path) && !isUsableLaneSlot({ path, projectDir, exists, run })) {
     const orphan = `${path}.orphan-${now()}`;
     try {
       rename(path, orphan);
