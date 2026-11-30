@@ -24,7 +24,7 @@
 
 import { readFileSync } from "node:fs";
 
-import { CLI_EXIT, CONTRACT_SCHEMA_VERSION, LOG_LEVEL_ENV, VERSION } from "../foundation/constants.mjs";
+import { CLI_EXIT, CLI_NAME, CONTRACT_SCHEMA_VERSION, HUMAN_KIND, LOG_LEVEL_ENV, VERSION } from "../foundation/constants.mjs";
 import { loadEnvFile } from "../foundation/env-config.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { resolveKindConfigPath } from "../foundation/agent-paths.mjs";
@@ -130,7 +130,7 @@ function cliLogger(err, env) {
   return createLogger({
     level,
     sinks: [(line) => err(`${line}\n`)],
-    meta: { service: "taskctl" },
+    meta: { service: CLI_NAME },
   });
 }
 
@@ -255,7 +255,7 @@ export async function run(argv, io) {
     const declaredKind =
       parsed.flags.actorKind ??
       env[ACTOR_ENV_KEYS.kind] ??
-      (parsed.flags.asHuman === true ? "human" : null);
+      (parsed.flags.asHuman === true ? HUMAN_KIND : null);
     if (declaredKind === null || String(declaredKind).trim() === "") {
       throw new DomainError(ERROR_CODE.CLI_USAGE, {
         message:
@@ -320,7 +320,7 @@ if (isEntryPoint(import.meta.url)) {
   // succeed, so a service manager must not restart it. One clear line — never a
   // stack trace from node:sqlite.
   if (!isSupportedNode(process.versions.node)) {
-    process.stderr.write(`${unsupportedNodeMessage(process.versions.node, { bin: "taskctl" })}\n`);
+    process.stderr.write(`${unsupportedNodeMessage(process.versions.node, { bin: CLI_NAME })}\n`);
     process.exit(CLI_EXIT.CONFIG);
   }
 
@@ -329,7 +329,7 @@ if (isEntryPoint(import.meta.url)) {
   // record instead of a silent non-zero exit. The CLI's own EPIPE listener
   // below still exits 0 for a one-shot command; a long-lived entry declares
   // itself (crash-guard's marker) and keeps the guard's swallow instead.
-  installEntryCrashGuard("taskctl");
+  installEntryCrashGuard(CLI_NAME);
 
   // Letting the writes drain (below) exposes what `process.exit()` used to hide: a
   // reader that stops early — `… | head`, `… | jq -c 'first'` — closes the pipe, and

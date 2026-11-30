@@ -6,10 +6,9 @@
  * a human uses to put something on the record, and a reviewer reads them.
  */
 
+import { COMMENT_KINDS } from "../../foundation/board-vocabulary.mjs";
 import { usageError } from "../../foundation/transport/errors.mjs";
 import { table } from "../output/human.mjs";
-
-const KINDS = ["discuss", "decision", "confirm", "confirm_request", "change", "note", "defect", "question"];
 
 export const COMMANDS = [
   {
@@ -18,7 +17,7 @@ export const COMMANDS = [
     usage: "comment list <id|identifier> [--kind <kind>] [--limit <n>]",
     positionals: [{ name: "ref", summary: "Task id or identifier." }],
     flags: [
-      { flag: "kind", key: "kind", as: "string", value: "<kind>", summary: KINDS.join("|") },
+      { flag: "kind", key: "kind", as: "string", value: "<kind>", summary: COMMENT_KINDS.join("|") },
       { flag: "limit", key: "limit", as: "number", value: "<n>" },
     ],
     async run(ctx) {
@@ -52,7 +51,7 @@ export const COMMANDS = [
     positionals: [{ name: "ref", summary: "Task id or identifier." }],
     flags: [
       { flag: "body", key: "body", as: "string", value: "<text>", summary: "The comment text, as Markdown; or use --file." },
-      { flag: "kind", key: "kind", as: "string", value: "<kind>", summary: `${KINDS.join("|")} (default: note)` },
+      { flag: "kind", key: "kind", as: "string", value: "<kind>", summary: `${COMMENT_KINDS.join("|")} (default: note)` },
       { flag: "file", key: "file", as: "string", value: "<path|->", summary: "Read the Markdown body from a file or stdin." },
       {
         flag: "ref",

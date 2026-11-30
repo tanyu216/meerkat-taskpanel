@@ -24,6 +24,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 
+import { ALLOW_CIDRS_ENV } from "../foundation/constants.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 
 import { isAddressAllowed } from "./cidr.mjs";
@@ -93,7 +94,7 @@ export function authorize(input) {
       403,
       "this address is not in the board's allow-list",
       "ip_not_allowed",
-      { fix: `add your address to ${"TASKD_ALLOW_CIDRS"} on the machine hosting the board` },
+      { fix: `add your address to ${ALLOW_CIDRS_ENV} on the machine hosting the board` },
     );
   }
 

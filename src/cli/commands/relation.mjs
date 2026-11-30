@@ -6,6 +6,7 @@
  * command reads `relation add <parent-epic> --target <child>`.
  */
 
+import { RELATION_TYPE } from "../../foundation/board-vocabulary.mjs";
 import { table } from "../output/human.mjs";
 
 export const COMMANDS = [
@@ -54,7 +55,7 @@ export const COMMANDS = [
         ...listing.children.map((r) => ["child", r.target, `#${r.id}`]),
         ...listing.ancestors.map((r) => ["ancestor", r.source, `#${r.id}`]),
         ...listing.blocked_by.map((r) => ["blocked_by", r.source, `#${r.id}`]),
-        ...listing.blocks.map((r) => ["blocks", r.target, `#${r.id}`]),
+        ...listing.blocks.map((r) => [RELATION_TYPE.BLOCKS, r.target, `#${r.id}`]),
       ];
       return {
         data: listing,

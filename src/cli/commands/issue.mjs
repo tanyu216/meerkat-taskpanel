@@ -14,7 +14,8 @@
  * in the CLI, so the refusal a user sees is the one the service raised.
  */
 
-import { CLI_EXIT } from "../../foundation/constants.mjs";
+import { ACCEPTANCE_MODE, COMMENT_KIND, TASK_KIND } from "../../foundation/board-vocabulary.mjs";
+import { CLI_EXIT, HUMAN_KIND, UNKNOWN_VALUE } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { norm } from "../../foundation/norm.mjs";
 import { catalogAgentNames, catalogRoleNamed } from "../../foundation/role-catalog.mjs";
@@ -88,10 +89,10 @@ function assertAssigneeInCatalog(ctx, { assignee, assigneeId, assigneeKind, forc
   const review = typeof reviewOf === "string" && reviewOf.trim() !== "";
 
   if (review) {
-    if (assigneeKind === "human") {
+    if (assigneeKind === HUMAN_KIND) {
       throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
         message: "a review card must be assigned to an agent role in the reviewer lane",
-        details: { field: "assignee", assignee_kind: "human" },
+        details: { field: "assignee", assignee_kind: HUMAN_KIND },
       });
     }
     if (typeof assigneeId === "string" && assigneeId.trim() !== "") {
@@ -141,7 +142,7 @@ function assertAssigneeInCatalog(ctx, { assignee, assigneeId, assigneeKind, forc
 
   if (forceCreate === true) return { assignee, role: null };
   if (typeof assigneeId === "string" && assigneeId.trim() !== "") return { assignee, role: null };
-  if (assigneeKind === "human") return { assignee, role: null };
+  if (assigneeKind === HUMAN_KIND) return { assignee, role: null };
   if (typeof assignee !== "string" || assignee.trim() === "") return { assignee, role: null };
   if (!hasCatalog) return { assignee, role: null };
   const role = catalogRoleNamed(catalog, assignee);
@@ -233,7 +234,7 @@ async function waitSnapshot(client, ref) {
   const [taskRead, questionsRead] = await Promise.all([
     client.get(`/api/v1/tasks/${encodeURIComponent(ref)}`),
     client.get(`/api/v1/tasks/${encodeURIComponent(ref)}/comments`, {
-      query: { kind: "question", limit: WAIT_QUESTION_SCAN, order: "desc" },
+      query: { kind: COMMENT_KIND.QUESTION, limit: WAIT_QUESTION_SCAN, order: "desc" },
     }),
   ]);
   return {
@@ -271,7 +272,7 @@ function taskHuman(task, extra) {
     ["claimed_by", task.claimed_by_actor === null ? "-" : `${task.claimed_by_actor.display_name}#${task.claimed_by_actor.id}`],
     ["heartbeat_at", task.heartbeat_at ?? "-"],
     ["delivery_round", task.delivery_round],
-    ["acceptance_mode", task.acceptance_mode ?? "auto"],
+    ["acceptance_mode", task.acceptance_mode ?? ACCEPTANCE_MODE.AUTO],
     // The column is an internal id; the human read wants the identifier the
     // worker can pass back. `meta.review_of` is the readable mirror (0025).
     ["review_of", task.review_of ?? task.review_of_id ?? "-"],
@@ -286,7 +287,7 @@ function taskHuman(task, extra) {
         : acceptance.map((text, index) => `${index + 1}) ${text}`).join("; "),
     ],
     // ADR 0027 — the evolution brief, printed only when the card carries one.
-    ...(task.kind === "evolution" ? [["evolution", JSON.stringify(task.evolution ?? {})]] : []),
+    ...(task.kind === TASK_KIND.EVOLUTION ? [[TASK_KIND.EVOLUTION, JSON.stringify(task.evolution ?? {})]] : []),
     ["meta", JSON.stringify(task.meta ?? {})],
     ["description", task.description ?? ""],
     ["version", task.version],
@@ -915,7 +916,7 @@ export const COMMANDS = [
           human:
             outcome === "escalated"
               ? `wait ${ref}: escalated for a human (awaiting) — stop this turn; a human answer resumes the session`
-              : `wait ${ref}: card is ${status ?? "unknown"}${owner === null ? "" : ` (claimed by ${owner})`} — stop`,
+              : `wait ${ref}: card is ${status ?? UNKNOWN_VALUE}${owner === null ? "" : ` (claimed by ${owner})`} — stop`,
           exit: CLI_EXIT.DIFFERENCES,
         });
 
@@ -941,7 +942,7 @@ export const COMMANDS = [
               waited_ms: Date.now() - started,
             },
             human:
-              `wait ${ref}: answered (${status ?? "unknown"}) after ` +
+              `wait ${ref}: answered (${status ?? UNKNOWN_VALUE}) after ` +
               `${Math.round((Date.now() - started) / 1000)}s` +
               (answer === "" ? "" : `\n${answer}`),
             exit: CLI_EXIT.OK,

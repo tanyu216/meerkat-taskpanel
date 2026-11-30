@@ -24,7 +24,8 @@
 
 import { spawnSync } from "node:child_process";
 
-import { ROLLUP_NO_EVIDENCE_NOTE } from "../../foundation/constants.mjs";
+import { ACCEPTANCE_STATUS, EVIDENCE_KIND, TASK_KIND } from "../../foundation/board-vocabulary.mjs";
+import { ROLLUP_NO_EVIDENCE_NOTE, UNKNOWN_VALUE } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { TODO_PLACEHOLDER } from "../../foundation/report-warning.mjs";
 import { rollupEvidenceOf } from "../../core/domain/acceptance.mjs";
@@ -62,7 +63,7 @@ export function acceptanceFrom(task) {
   const snapshot = Array.isArray(task.acceptance) ? task.acceptance : null;
   if (snapshot !== null && snapshot.length > 0) {
     return {
-      items: snapshot.map((text) => ({ text: String(text), status: "not_met", note: "TODO: status + evidence[1] — what you saw" })),
+      items: snapshot.map((text) => ({ text: String(text), status: ACCEPTANCE_STATUS.NOT_MET, note: "TODO: status + evidence[1] — what you saw" })),
       source: "acceptance_json",
       // The marker is a flag, not a verdict: it says the worker derived the list
       // at claim, so the reviewer may want to re-check its coverage.
@@ -76,7 +77,7 @@ export function acceptanceFrom(task) {
   const modern = Array.isArray(meta.acceptance) ? meta.acceptance : null;
   if (modern !== null && modern.length > 0) {
     return {
-      items: modern.map((text) => ({ text: String(text), status: "not_met", note: "TODO: status + evidence[1] — what you saw" })),
+      items: modern.map((text) => ({ text: String(text), status: ACCEPTANCE_STATUS.NOT_MET, note: "TODO: status + evidence[1] — what you saw" })),
       source: "meta.acceptance (no frozen baseline)",
       warning:
         "this card has no frozen acceptance baseline; meta.acceptance is a seed and the card is treated as vacuously covered until it is reworked",
@@ -90,7 +91,7 @@ export function acceptanceFrom(task) {
       // what the author intended, not what this delivery achieved.
       items: legacy.map((entry) => ({
         text: String(entry?.text ?? entry),
-        status: "not_met",
+        status: ACCEPTANCE_STATUS.NOT_MET,
         note: "TODO: status + evidence[1] — what you saw",
       })),
       source: "meta.acceptance_legacy",
@@ -117,21 +118,21 @@ export function acceptanceFrom(task) {
 export function evidenceFor(input) {
   const { commit, paths = [], commands = [], coverage = [], task = null, run = runSync } = input;
   const anchors = [];
-  if (commit !== undefined) anchors.push({ kind: "commit", sha: commit });
-  for (const path of paths) anchors.push({ kind: "path", path });
+  if (commit !== undefined) anchors.push({ kind: EVIDENCE_KIND.COMMIT, sha: commit });
+  for (const path of paths) anchors.push({ kind: EVIDENCE_KIND.PATH, path });
   for (const command of commands) {
     // `--command "npm test:0"` — the exit code is what makes it evidence.
     const at = command.lastIndexOf(":");
     const exitCode = at === -1 ? 0 : Number.parseInt(command.slice(at + 1), 10);
     anchors.push(
       at === -1 || !Number.isInteger(exitCode)
-        ? { kind: "command", cmd: command, exit_code: 0 }
-        : { kind: "command", cmd: command.slice(0, at), exit_code: exitCode },
+        ? { kind: EVIDENCE_KIND.COMMAND, cmd: command, exit_code: 0 }
+        : { kind: EVIDENCE_KIND.COMMAND, cmd: command.slice(0, at), exit_code: exitCode },
     );
   }
   for (const entry of coverage) {
     const [lines, scope] = String(entry).split("@");
-    anchors.push({ kind: "coverage", lines: Number.parseFloat(lines), ...(scope === undefined ? {} : { scope }) });
+    anchors.push({ kind: EVIDENCE_KIND.COVERAGE, lines: Number.parseFloat(lines), ...(scope === undefined ? {} : { scope }) });
   }
   if (anchors.length > 0) return { anchors, source: "flags" };
 
@@ -144,23 +145,23 @@ export function evidenceFor(input) {
     // first", never "HEAD is close enough".
     const status = run("git", ["status", "--porcelain"]);
     if (status === null || status.trim() === "") {
-      anchors.push({ kind: "commit", sha: sha.trim() });
+      anchors.push({ kind: EVIDENCE_KIND.COMMIT, sha: sha.trim() });
       return { anchors, source: "git" };
     }
     if (task?.source_path !== null && task?.source_path !== undefined) {
-      anchors.push({ kind: "path", path: task.source_path });
+      anchors.push({ kind: EVIDENCE_KIND.PATH, path: task.source_path });
     } else {
-      anchors.push({ kind: "path", path: "<the files you changed>" });
+      anchors.push({ kind: EVIDENCE_KIND.PATH, path: "<the files you changed>" });
     }
     return { anchors, source: "dirty-tree" };
   }
 
   if (task?.source_path !== null && task?.source_path !== undefined) {
-    anchors.push({ kind: "path", path: task.source_path });
+    anchors.push({ kind: EVIDENCE_KIND.PATH, path: task.source_path });
     return { anchors, source: "source_path" };
   }
 
-  return { anchors: [{ kind: "path", path: "<the files you changed>" }], source: "placeholder" };
+  return { anchors: [{ kind: EVIDENCE_KIND.PATH, path: "<the files you changed>" }], source: "placeholder" };
 }
 
 /**
@@ -195,8 +196,8 @@ export function buildTemplate(task, options = {}, context = {}) {
   const children = Array.isArray(context.children) ? context.children : null;
   let acceptance = acceptanceFrom(task);
   let childEvidence = null;
-  const isEvolution = task.kind === "evolution";
-  if ((task.kind === "epic" || isEvolution) && children !== null) {
+  const isEvolution = task.kind === TASK_KIND.EVOLUTION;
+  if ((task.kind === TASK_KIND.EPIC || isEvolution) && children !== null) {
     const { items, citations } = rollupEvidenceOf(
       children.map((child) => ({ ref: child.ref, anchor: child.anchor ?? null })),
     );
@@ -248,7 +249,7 @@ export function buildTemplate(task, options = {}, context = {}) {
     acceptance:
       acceptance.items.length > 0
         ? acceptance.items
-        : [{ text: task.title, status: "not_met", note: "TODO: status + evidence[1] — what you saw" }],
+        : [{ text: task.title, status: ACCEPTANCE_STATUS.NOT_MET, note: "TODO: status + evidence[1] — what you saw" }],
     evidence: evidence.anchors,
     leftovers: TODO_PLACEHOLDER,
   };
@@ -283,7 +284,7 @@ function evolutionCriteria(task) {
 function criterionTemplateItem(text) {
   return {
     text,
-    status: "not_met",
+    status: ACCEPTANCE_STATUS.NOT_MET,
     note: "TODO: met (acceptance mode off) or partial + evidence[n] — the reviewer decides this criterion",
   };
 }
@@ -294,7 +295,7 @@ function childTemplateItem(child, anchorIndex = null) {
     return {
       ref: child.ref,
       text: `${label} (canceled)`,
-      status: "not_applicable",
+      status: ACCEPTANCE_STATUS.NOT_APPLICABLE,
       note: "TODO: why it was acceptable to finish without this child",
     };
   }
@@ -306,8 +307,8 @@ function childTemplateItem(child, anchorIndex = null) {
       : "TODO: met for a done child, or explain the state";
   return {
     ref: child.ref,
-    text: `${label} (${child.status ?? "unknown"})`,
-    status: "not_met",
+    text: `${label} (${child.status ?? UNKNOWN_VALUE})`,
+    status: ACCEPTANCE_STATUS.NOT_MET,
     note,
   };
 }
@@ -388,7 +389,7 @@ export const COMMANDS = [
       // will require. An evolution's increment is the same read; its frozen
       // criteria are added to the lines by `buildTemplate`.
       let children = null;
-      if (task.kind === "epic" || task.kind === "evolution") {
+      if (task.kind === TASK_KIND.EPIC || task.kind === TASK_KIND.EVOLUTION) {
         const relations = await ctx.client.get(
           `/api/v1/tasks/${encodeURIComponent(task.id)}/relations`,
         );

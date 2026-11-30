@@ -15,6 +15,7 @@
 
 import { PRIORITIES, TASK_KINDS, TASK_OPS } from "../../core/index.mjs";
 import { liveSessionTaskIds } from "../../core/commands/agent-sessions.mjs";
+import { HUMAN_KIND } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { reportToWire, workflowToWire } from "../../foundation/wire.mjs";
 import { arr, bool, int, intOrUndefined, project, REQUEST, shape, str, trailLimitOr, truthy } from "../requests.mjs";
@@ -77,7 +78,7 @@ const LIST_QUERY = shape({
  * kind is a platform name (`claude`, `codex`, …) or `human`, and the read side
  * maps everything non-human to `agent` the way `web/src/lib/actor-kind.js` does.
  */
-const LIST_ASSIGNEE_KINDS = Object.freeze(["human", "agent"]);
+const LIST_ASSIGNEE_KINDS = Object.freeze([HUMAN_KIND, "agent"]);
 
 /** A `--meta` key the JSON path can name as one top-level property. */
 const META_KEY = /^[A-Za-z0-9_.-]+$/;
