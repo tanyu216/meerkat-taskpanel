@@ -1706,7 +1706,12 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       if (status === "stale") {
         workers.stale.push({ key, card: record?.card ?? null, error: record?.lastError ?? null });
       }
+      // Closed records are retained for resume and keep their worktree path
+      // forever, so a cleaned-up lane would otherwise count on every run. Only
+      // a record that was never closed can still want its tree; `closedAt` is
+      // the same closure fact `workerRecordIsRunning` reads.
       if (
+        record?.closedAt == null &&
         typeof record?.worktree === "string" &&
         record.worktree !== "" &&
         !existsSync(record.worktree)
