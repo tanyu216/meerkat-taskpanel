@@ -7,7 +7,7 @@ checkers, so the hook and CI run the *same code*:
 | Hook | Enforces | Checker |
 |---|---|---|
 | `pre-commit` | SQL migrations are append-only: contiguous from `0001`, unique, an already-committed file neither edited nor deleted | `scripts/verify/migrations.mjs` |
-| `pre-push` | the API contract matches the committed snapshot (routes + error codes + wire field names **and types**, and each route's declared request schema); every route's declared request schema equals what its handler reads; no tracked file carries a host-absolute path; no tracked file carries a signpost out of the repository; the four version carriers agree; every pushed `refs/tags/vX.Y.Z` names that version, is on `main`, and has a **filled** `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md`; `main` is not pushed to directly; **and the container suite passes on a branch push** | `scripts/verify/contract.mjs`, `scripts/verify/route-request.mjs`, `scripts/verify/paths.mjs`, `scripts/verify/signposts.mjs`, `scripts/verify/version.mjs`, `scripts/verify/tag-version.mjs`, `scripts/verify/changelog.mjs --strict`, `npm run verify:docker` |
+| `pre-push` | the API contract matches the committed snapshot (routes + error codes + wire field names **and types**, and each route's declared request schema); every route's declared request schema equals what its handler reads; no tracked file carries a host-absolute path; no tracked file carries a signpost out of the repository; no business string has grown a second source above its committed baseline; the four version carriers agree; every pushed `refs/tags/vX.Y.Z` names that version, is on `main`, and has a **filled** `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md`; `main` is not pushed to directly; **and the container suite passes on a branch push** | `scripts/verify/contract.mjs`, `scripts/verify/route-request.mjs`, `scripts/verify/paths.mjs`, `scripts/verify/signposts.mjs`, `scripts/verify/business-strings.mjs`, `scripts/verify/version.mjs`, `scripts/verify/tag-version.mjs`, `scripts/verify/changelog.mjs --strict`, `npm run verify:docker` |
 | `pre-tag` | the same API + tag rules as `pre-push` (no `main` rule — a tag is not a branch push), run by hand *before* `git tag`: contract, route-request, version carriers, tag ↔ version, and the strict changelog section | `scripts/verify/contract.mjs`, `scripts/verify/route-request.mjs`, `scripts/verify/version.mjs`, `scripts/verify/tag-version.mjs`, `scripts/verify/changelog.mjs --strict` |
 
 Writing timing is a workflow rule, not a hook: the changelog section is authored on the
@@ -15,7 +15,7 @@ release branch (`release/vX.Y.Z`, the PR `release-prep` opens), never on `dev`; 
 checks that a tag's section is **filled** — a real date, at least one entry, no
 `_Nothing yet._` scaffold — not merely present.
 
-The four static gates run on **every** push, not only a tag. The two API gates:
+The static gates run on **every** push, not only a tag. The two API gates:
 the API ships in every commit, and a route or error-code change must be
 accompanied by an explicit snapshot update (`node scripts/verify/contract.mjs
 --update`); the request lint is the pairing half — it proves the declaration the
@@ -26,7 +26,10 @@ into an external framework's private store is an instruction to leave this
 repository, which a session reading the tree will follow (see
 [`../design/contracts/naming-boundary.md`](../design/contracts/naming-boundary.md)
 and the header of each checker). Both are also enforced in CI — by the `paths`
-and `signposts` jobs in `check.yml`.
+and `signposts` jobs in `check.yml`. The business-string gate is a tree gate too:
+it runs in `check.yml`'s `check` job, in the container's `npm run verify`, and
+from this hook; [`../docs/agents/string-literals.md`](../docs/agents/string-literals.md)
+owns the rule and its exemptions.
 
 ## The container gate runs at `pre-push`
 

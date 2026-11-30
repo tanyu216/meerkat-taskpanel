@@ -94,6 +94,7 @@ These are checked, not merely preferred. Skipping one turns CI red. This table l
 | **The container gate runs before a branch push leaves the machine** (`SKIP_CONTAINER_VERIFY=1` opts out for one push) | `.githooks/pre-push` |
 | **A version tag needs a filled `## [X.Y.Z] - YYYY-MM-DD` CHANGELOG section** (real date, at least one entry, no `_Nothing yet._`, empty `[Unreleased]`) | `version-gate.yml`, `.githooks/pre-push`, `.githooks/pre-tag` |
 | **CHANGELOG entries are written on the release branch** (`release/vX.Y.Z`, the PR `release-prep` opens), never on a feature branch and never on `dev`; `[Unreleased]` stays empty between releases | review + `CLAUDE.md` (the tag gate enforces that the section is real) |
+| **A business string has one source.** Import the constant from the module that declares it instead of spelling the literal again; [docs/agents/string-literals.md](docs/agents/string-literals.md) owns the rule, the language-necessary exemptions and the baseline discipline | `scripts/verify/business-strings.mjs`, `.githooks/pre-push`, the `check` job in `check.yml` |
 | **The numbered rules in the standard** — layering, the error model, enumerations, configuration, logging | [docs/tech-spec.md](docs/tech-spec.md) `TS-NN`, each naming its own enforcement |
 
 ## Releasing
