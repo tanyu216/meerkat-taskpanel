@@ -1,0 +1,307 @@
+/**
+ * `scripts/verify/business-strings.mjs` — the gate that keeps a business string from growing a
+ * second source.
+ *
+ * The checker has four jobs, and this file exercises each one where it can be seen to *fail*:
+ *
+ *   1. **Derive, never list.** The candidate values come from the modules that already own
+ *      them (`enums.mjs`, `acceptance-mode.mjs`, `errors.mjs`, `constants.mjs`). A hand-written
+ *      value list would be the second source this gate exists to prevent;
+ *   2. **Classify.** A string literal is a business value; a comment, a module specifier, an
+ *      object property key, a user-visible translation and a test description are not;
+ *   3. **Compare against the committed baseline, in both directions.** One extra duplicate in a
+ *      file is a failure that names the file and the value; an entry that has shrunk is stale
+ *      but not a regression, because a baseline is a ceiling;
+ *   4. **Be wired.** `npm run verify`, `.githooks/pre-push` and CI's static job must all call
+ *      the same command, or the rule is a suggestion.
+ *
+ * The last test runs the gate against the real tree: a checker that only passes on a crafted
+ * root proves nothing about the tree it ships in.
+ */
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { after, describe, it } from "node:test";
+
+import {
+  BASELINE_FILE,
+  COPY_FILES,
+  NAMED_MIRRORS,
+  ROOT,
+  analyze,
+  candidateValues,
+  literalsIn,
+  scriptText,
+} from "../../scripts/verify/business-strings.mjs";
+
+const roots = [];
+function makeRoot({ files = {}, baseline = { counts: [] }, baselineText = null } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "business-strings-"));
+  roots.push(root);
+  for (const [rel, text] of Object.entries(files)) {
+    const abs = join(root, rel);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, text);
+  }
+  mkdirSync(dirname(join(root, BASELINE_FILE)), { recursive: true });
+  writeFileSync(join(root, BASELINE_FILE), baselineText ?? JSON.stringify(baseline));
+  return root;
+}
+after(() => {
+  for (const root of roots) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch {
+      /* a leftover temp dir is not worth failing a suite over */
+    }
+  }
+});
+
+function run(args, root) {
+  const script = join(ROOT, "scripts", "verify", "business-strings.mjs");
+  return spawnSync(process.execPath, [script, ...args, ...(root ? ["--root", root] : [])], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+}
+
+describe("business-strings — the candidate values are derived", () => {
+  it("takes the statuses, kinds and activity events from the domain enumerations", () => {
+    const values = candidateValues();
+    for (const value of ["blocked", "in_progress", "todo", "awaiting", "epic", "review", "evolution", "task_moved"]) {
+      assert.ok(values.has(value), `${value} must come from enums.mjs`);
+      assert.ok(values.get(value).has("src/core/domain/enums.mjs"), `${value} must be owned by enums.mjs`);
+    }
+  });
+
+  it("takes the error codes — the keys, not the messages", () => {
+    const values = candidateValues();
+    assert.ok(values.has("VALIDATION_FAILED"));
+    assert.ok(values.get("VALIDATION_FAILED").has("src/foundation/errors.mjs"));
+    // The message half is prose, not a value a second module would spell.
+    assert.equal(values.has("Report content is invalid."), false);
+  });
+
+  it("takes the configuration inventory and the CLI name", () => {
+    const values = candidateValues();
+    for (const value of ["TASKD_PORT", "TASKD_DB", "taskctl", "meerkat"]) {
+      assert.ok(values.has(value), `${value} must come from constants.mjs`);
+      assert.ok(values.get(value).has("src/foundation/constants.mjs"));
+    }
+  });
+
+  it("takes the acceptance vocabulary from its own definition module (TS-12)", () => {
+    const values = candidateValues();
+    for (const value of ["off", "auto", "human"]) {
+      assert.ok(values.has(value), `${value} must come from acceptance-mode.mjs`);
+      assert.ok(values.get(value).has("src/core/domain/acceptance-mode.mjs"));
+    }
+  });
+
+  it("names only files that exist", () => {
+    for (const [, owners] of candidateValues()) {
+      for (const owner of owners) assert.ok(existsSync(join(ROOT, owner)), `${owner} must exist`);
+    }
+  });
+});
+
+describe("business-strings — what counts as a literal", () => {
+  const file = "src/example.mjs";
+
+  it("counts a plain string and a static template", () => {
+    assert.deepEqual(literalsIn(file, `const a = "blocked";\nconst b = 'todo';\nconst c = \`done\`;\n`), [
+      "blocked",
+      "todo",
+      "done",
+    ]);
+  });
+
+  it("ignores comments — a JSDoc example is not a second source", () => {
+    const text = `// "blocked" is a status\n/* 'todo' too */\nconst a = "done";\n`;
+    assert.deepEqual(literalsIn(file, text), ["done"]);
+  });
+
+  it("ignores a module specifier — a path is a location, not a business value", () => {
+    assert.deepEqual(literalsIn(file, `import { STATUS } from "./status.mjs";\nimport "blocked";\n`), []);
+  });
+
+  it("ignores an object property key but keeps a ternary's values", () => {
+    assert.deepEqual(literalsIn(file, `const m = { "blocked": 1, "todo": 2 };\n`), []);
+    assert.deepEqual(literalsIn(file, `const s = cond ? "blocked" : "todo";\n`), ["blocked", "todo"]);
+  });
+
+  it("ignores a regex body", () => {
+    assert.deepEqual(literalsIn(file, `const re = /"blocked"/;\nconst a = "done";\n`), ["done"]);
+  });
+
+  it("keeps the copy that is the object's value in a named translation file", () => {
+    const copyFile = COPY_FILES[0];
+    assert.deepEqual(literalsIn(copyFile, `{ "kind.epic": "epic" }\n`), []);
+    // ...while a code literal in the same file is still a duplicate.
+    assert.deepEqual(literalsIn(copyFile, `const kind = "epic";\n`), ["epic"]);
+  });
+
+  it("reads only the script block of a Vue single-file component", () => {
+    const sfc = `<template><span data-kind="epic">epic</span></template>\n<script setup>\nconst kind = "epic";\n</script>\n<style>.x { content: "epic"; }</style>\n`;
+    assert.deepEqual(literalsIn("web/src/components/Card.vue", sfc), ["epic"]);
+    assert.equal(scriptText("web/src/components/Card.vue", sfc).includes("<template>"), false);
+  });
+});
+
+describe("business-strings — the baseline, in both directions", () => {
+  it("passes a tree whose duplicated literal is at its baseline", () => {
+    const root = makeRoot({
+      files: { "src/core/domain/task.mjs": `const s = "blocked";\n` },
+      baseline: { counts: [{ value: "blocked", file: "src/core/domain/task.mjs", count: 1 }] },
+    });
+    const result = analyze(root);
+    assert.deepEqual(result.problems, []);
+    assert.equal(result.ok, true);
+  });
+
+  it("fails one extra duplicate, naming the file and the value", () => {
+    const root = makeRoot({ files: { "src/core/domain/task.mjs": `const s = "blocked";\n` } });
+    const result = analyze(root);
+    assert.equal(result.ok, false);
+    assert.equal(result.problems.length, 1);
+    assert.match(result.problems[0], /src\/core\/domain\/task\.mjs/);
+    assert.match(result.problems[0], /"blocked"/);
+    assert.match(result.problems[0], /baseline 0/);
+  });
+
+  it("does not count the source module itself", () => {
+    // `enums.mjs` is where the value is declared; the declaration is the first source.
+    const root = makeRoot({
+      files: { "src/core/domain/enums.mjs": `export const STATUSES = Object.freeze(["blocked"]);\n` },
+    });
+    assert.equal(analyze(root).ok, true);
+  });
+
+  it("does not count the named browser mirror's declaration of the domain values", () => {
+    const mirror = NAMED_MIRRORS[0];
+    const root = makeRoot({ files: { [mirror.file]: `export const STATUSES = Object.freeze(["blocked"]);\n` } });
+    const result = analyze(root);
+    assert.deepEqual(result.problems, []);
+  });
+
+  it("reports a baseline entry that has shrunk as stale, not as a regression", () => {
+    const root = makeRoot({
+      files: { "src/a.mjs": `const s = "blocked";\n` },
+      baseline: { counts: [{ value: "blocked", file: "src/a.mjs", count: 3 }] },
+    });
+    const result = analyze(root);
+    assert.equal(result.ok, true);
+    assert.equal(result.stale.length, 1);
+  });
+
+  it("fails a malformed baseline rather than treating it as empty", () => {
+    const root = makeRoot({ files: { "src/a.mjs": `const s = "blocked";\n` }, baselineText: "{ not json" });
+    const result = analyze(root);
+    assert.equal(result.ok, false);
+    assert.ok(result.problems.some((problem) => problem.includes(BASELINE_FILE)));
+  });
+
+  it("does not scan test descriptions — this file names the values on purpose", () => {
+    const root = makeRoot({ files: { "test/example.test.mjs": `it("blocked", () => "todo");\n` } });
+    assert.equal(analyze(root).ok, true);
+  });
+});
+
+describe("business-strings — the observable failure path", () => {
+  it("exits 1 naming the injected literal, then 0 once it is removed", () => {
+    const root = makeRoot({
+      files: { "src/core/domain/task.mjs": `const s = "blocked";\n` },
+      baseline: { counts: [] },
+    });
+    const failed = run([], root);
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, /src\/core\/domain\/task\.mjs/);
+    assert.match(failed.stderr, /"blocked"/);
+
+    writeFileSync(join(root, "src/core/domain/task.mjs"), `const s = STATUS.BLOCKED;\n`);
+    const passed = run([], root);
+    assert.equal(passed.status, 0, passed.stderr);
+  });
+
+  it("refuses to raise the baseline without the explicit flag", () => {
+    const root = makeRoot({
+      files: { "src/a.mjs": `const s = "blocked";\n` },
+      baseline: { counts: [] },
+    });
+    const refused = run(["--update"], root);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /--allow-increase/);
+
+    const allowed = run(["--update", "--allow-increase"], root);
+    assert.equal(allowed.status, 0, allowed.stderr);
+    const written = JSON.parse(readFileSync(join(root, BASELINE_FILE), "utf8"));
+    assert.deepEqual(written.counts, [{ value: "blocked", file: "src/a.mjs", count: 1 }]);
+  });
+});
+
+describe("business-strings — the gate runs where it claims to", () => {
+  it("is in npm run verify", () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    assert.match(pkg.scripts.verify, /scripts\/verify\/business-strings\.mjs/);
+  });
+
+  it("is in the pre-push static gates", () => {
+    const hook = readFileSync(join(ROOT, ".githooks", "pre-push"), "utf8");
+    assert.match(hook, /node scripts\/verify\/business-strings\.mjs/);
+  });
+
+  it("is in CI's static job", () => {
+    const workflow = readFileSync(join(ROOT, ".github", "workflows", "check.yml"), "utf8");
+    assert.match(workflow, /node scripts\/verify\/business-strings\.mjs/);
+  });
+
+  it("is named in the hooks README", () => {
+    const readme = readFileSync(join(ROOT, ".githooks", "README.md"), "utf8");
+    assert.match(readme, /business-strings\.mjs/);
+  });
+});
+
+describe("business-strings — the rule document", () => {
+  const doc = () => readFileSync(join(ROOT, "docs", "agents", "string-literals.md"), "utf8");
+
+  it("names the four language-necessary exemption categories", () => {
+    const text = doc().toLowerCase();
+    for (const phrase of ["import specifier", "object property key", "sql text", "test description", "user-visible copy"]) {
+      assert.ok(text.includes(phrase), `the rule doc must name "${phrase}"`);
+    }
+  });
+
+  it("names the single browser mirror and the over-abstraction criterion", () => {
+    const text = doc();
+    assert.match(text, /web\/src\/lib\/board-enums\.js/);
+    assert.match(text, /over-abstraction/i);
+  });
+
+  it("is reachable from CONTRIBUTING.md", () => {
+    const contributing = readFileSync(join(ROOT, "CONTRIBUTING.md"), "utf8");
+    assert.match(contributing, /docs\/agents\/string-literals\.md/);
+  });
+});
+
+describe("business-strings — the real tree", () => {
+  it("is at or below its committed baseline, and prints the per-value totals", () => {
+    const result = analyze(ROOT);
+    assert.deepEqual(result.problems, []);
+    assert.equal(result.ok, true);
+
+    const baseline = JSON.parse(readFileSync(join(ROOT, BASELINE_FILE), "utf8"));
+    assert.match(baseline.generated, /^\d{4}-\d{2}-\d{2}$/, "the baseline records the round's date");
+    assert.ok(baseline.counts.length > 0, "the baseline measures the tree it ships with");
+    assert.ok(result.totals.get("blocked") > 0, "the scan reaches the real sources");
+  });
+
+  it("prints a per-value total on success", () => {
+    const ok = run([]);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /^blocked\t\d+$/m, "the success output carries the per-value totals");
+  });
+});

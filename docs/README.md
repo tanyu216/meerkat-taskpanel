@@ -60,6 +60,7 @@ this repository's own.
 | [domain.md](agents/domain.md) | How the engineering skills consume this repository's domain documentation (`GLOSSARY.md`, ADRs, `design/`). |
 | [triage-labels.md](agents/triage-labels.md) | The five canonical triage roles and the label strings this repository uses for them. |
 | [create-card.md](agents/create-card.md) | This project's own card-creation choices — scope, acceptance-mode selection and the epic boundary; a thin override of the `meerkat` skill's manual, never board data. |
+| [string-literals.md](agents/string-literals.md) | This project's rule that a business string has one source: the modules that declare the candidates, the four language-necessary exemption categories, the named browser mirror, the over-abstraction test, and the baseline gate (`scripts/verify/business-strings.mjs`). |
 | [review-scenarios/meerkat.md](agents/review-scenarios/meerkat.md) | This project's reviewer scenario — the concrete contract, data, design, security and evidence checks a review runs here, discovered under `docs/agents/review-scenarios/`. |
 | [review-scenarios/evolution.md](agents/review-scenarios/evolution.md) | This project's reviewer scenario for an evolution's synthesis review — the frozen criteria, the round digest, the two-section rollup and the unobservable-command refusal, discovered under the same directory. |
 

@@ -181,6 +181,7 @@ const ENTRY_POINTS = [
   ["scripts/verify/version.mjs", []],
   ["scripts/verify/paths.mjs", []],
   ["scripts/verify/signposts.mjs", []],
+  ["scripts/verify/business-strings.mjs", []],
   ["scripts/install/lib/role-record.mjs", ["--help"]],
 ];
 

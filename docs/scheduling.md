@@ -501,9 +501,13 @@ snapshot the pass already holds; the pass emits no duplicate and never moves a c
 ## The stall watchdog: the symptom layer
 
 A cause-specific fix removes a known cause; it cannot prove absence. The patrol therefore judges
-every non-terminal card on the board and answers one question: *is this card actually making
-progress?* The decision is one pure module, `foundation/stall-watch.mjs`; the patrol pass is the
-only writer, and the console, the doctor and the drawer read the same record.
+every non-terminal card of work on the board and answers one question: *is this card actually
+making progress?* One board state is outside that question: a **container** (`epic` or
+`evolution`) aggregates other cards, is never claimed and never pulses, and enters `in_progress`
+with no holder on purpose — so the watchdog skips it at the judgement entry
+(`foundation/task-kind.mjs#isContainer`), the same reading the rest of the loop uses. The
+decision is one pure module, `foundation/stall-watch.mjs`; the patrol pass is the only writer,
+and the console, the doctor and the drawer read the same record.
 
 **Reasons.** `landing_hold` (an active landing hold — the dirty checkout above), `review_unapplied`
 (a review verdict delivered but not applied after **15 minutes**), `awaiting_question`, one
@@ -511,7 +515,7 @@ only writer, and the console, the doctor and the drawer read the same record.
 `blocked_clarify`, `blocked_dependency`, `blocked_external`, …; an unstated or unknown class is
 `blocked_unknown`, never "external"), and `unknown_stall` — a card in any judged status (`todo`,
 `in_progress`, `in_review`, `blocked`, `awaiting`) with **no progress for 60 minutes** and no live
-work. `backlog` is a parking lane and is never judged.
+work. `backlog` is a parking lane and is never judged; a container is never judged either (below).
 
 **What is not a stall.** A `live_session` card, a queue row in `pending` or `processing`, or any
 progress event inside the bound (the newest of `status_changed_at`, `heartbeat_at`, `claimed_at`,
@@ -519,9 +523,15 @@ progress event inside the bound (the newest of `status_changed_at`, `heartbeat_a
 it, and counting it would let a notice reset its own clock. Two legitimate waits are exempt by
 construction: a `human` delivery the board has cleared (`acceptance_mode=human` and
 `acceptance_ready`) is the person's acceptance — the console already lists it — and an original
-whose **review card** has a live session or a queued handoff is being worked on. A long-running
-turn is the normal shape of work here; the wording is "no progress for X", never "broken". The
-bounds are conservative on purpose — a late alarm beats a noisy one.
+whose **review card** has a live session or a queued handoff is being worked on. One more board
+state is exempt the same way: a **container** (`epic` or `evolution`) is never claimed and never
+pulses, so its status is the board's designed container state, not a worker that stopped, and the
+watchdog skips it at the judgement entry (`foundation/task-kind.mjs#isContainer`). A held evolution
+does wait on a person, but that wait is not a stall — `taskctl doctor` carries it in its held line
+(`looping.held`) and `taskctl console` lists it among the questions waiting on a human, with the
+evolution's round, checkpoint and digest. A long-running turn is the normal shape of work here;
+the wording is "no progress for X", never "broken". The bounds are conservative on purpose — a
+late alarm beats a noisy one.
 
 **A page is not the board.** The patrol reads `--active` up to `--board-limit` (500). When that
 read is truncated, an absent record is silence, not recovery: the watchdog still writes notices
