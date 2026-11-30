@@ -19,6 +19,7 @@
  */
 import { computed, reactive, watch } from "vue";
 
+import { ERROR_CODE } from "../../lib/board-enums.js";
 import { ApiError, api } from "../../services/api.js";
 import { loadProjects, selectProject } from "../../stores/board.js";
 import { createProjectOpen, pushToast } from "../../stores/ui.js";
@@ -49,7 +50,7 @@ watch(createProjectOpen, (open) => {
  * value that fails the shape rule never arrives here as a collision.
  */
 function refusalText(err) {
-  const declared = err instanceof ApiError && err.code === "VALIDATION_FAILED" && err.details?.field === "meta.prefix";
+  const declared = err instanceof ApiError && err.code === ERROR_CODE.VALIDATION_FAILED && err.details?.field === "meta.prefix";
   if (!declared) return t("toast.projectCreateFailed");
   if (err.details.conflictProjectId !== undefined) return t("toast.projectPrefixTaken");
   if (err.details.max !== undefined) return t("toast.projectPrefixTooLong");

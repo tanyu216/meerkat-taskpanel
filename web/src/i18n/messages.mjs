@@ -22,6 +22,7 @@
  * cannot back up.
  */
 
+import { ERROR_CODE } from "../lib/board-enums.js";
 import { DEFAULT_LANGUAGE, translate } from "./catalogue.mjs";
 import { EXTRA } from "./extra.mjs";
 
@@ -111,19 +112,19 @@ export const ERROR_TEXT_KEYS = Object.freeze({
  */
 export const SHAPE_TEXT_KEYS = Object.freeze([
   Object.freeze({
-    code: "RELATION_CYCLE",
+    code: ERROR_CODE.RELATION_CYCLE,
     field: "chain",
     value: "ancestor",
     key: "error.relationAncestor",
   }),
   Object.freeze({
-    code: "ACCEPTANCE_INCOMPLETE",
+    code: ERROR_CODE.ACCEPTANCE_INCOMPLETE,
     field: "reason",
     value: "evolution_criterion_na",
     key: "error.evolutionCriterionNa",
   }),
   Object.freeze({
-    code: "ACCEPTANCE_INCOMPLETE",
+    code: ERROR_CODE.ACCEPTANCE_INCOMPLETE,
     field: "reason",
     value: "evolution_evaluation_missing",
     key: "error.evolutionEvaluationMissing",

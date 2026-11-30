@@ -18,6 +18,8 @@
  * Pure: no Vue, no DOM, no clock.
  */
 
+import { TASK_KIND } from "./board-enums.js";
+
 /**
  * A review card's round number, or `null` when the wire carries none.
  * @param {object} task
@@ -109,7 +111,7 @@ export function reviewRoundsFor(task, tasks) {
       identifier: other.identifier ?? "",
       round: roundOf(other),
       status: typeof other.status === "string" ? other.status : "",
-      role: other.role ?? (other.kind === "review" ? "review" : "task"),
+      role: other.role ?? (other.kind === TASK_KIND.REVIEW ? TASK_KIND.REVIEW : TASK_KIND.TASK),
       title: other.title ?? "",
       assignee: other.assignee?.display_name ?? "",
     }));

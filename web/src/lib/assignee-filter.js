@@ -16,6 +16,7 @@
  */
 
 import { kindLabel } from "./actor-kind.js";
+import { HUMAN_KIND } from "./board-enums.js";
 
 /**
  * Does one actor pass the assignee condition?
@@ -37,6 +38,6 @@ export function actorMatches(value, actor, kind, me) {
   const name = String(actor ?? "");
   if (name === "") return false;
   if (filter === "me") return name === me;
-  if (filter === "human" || filter === "agent") return kindLabel(kind) === filter;
+  if (filter === HUMAN_KIND || filter === "agent") return kindLabel(kind) === filter;
   return name === filter;
 }

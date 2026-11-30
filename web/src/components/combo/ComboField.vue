@@ -15,6 +15,7 @@
  */
 import { computed, nextTick, ref, watch } from "vue";
 
+import { HUMAN_KIND } from "../../lib/board-enums.js";
 import { comboOptions, createRoster } from "../../lib/combo.js";
 import { identifierText } from "../../lib/identifier.js";
 import { t } from "../../i18n/index.js";
@@ -146,7 +147,7 @@ function clearValue() {
 
 function optionHooks(entry, isNew) {
   const hooks = { [props.hookOption]: "", [props.hookValue]: entry.name };
-  if (props.kindAttr) hooks[props.kindAttr] = entry.kind ?? "human";
+  if (props.kindAttr) hooks[props.kindAttr] = entry.kind ?? HUMAN_KIND;
   if (props.platformAttr && entry.platform) hooks[props.platformAttr] = entry.platform;
   if (isNew) hooks["data-combo-new"] = "true";
   return hooks;

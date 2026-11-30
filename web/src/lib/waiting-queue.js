@@ -47,6 +47,7 @@
  */
 import { kindLabel } from "./actor-kind.js";
 import { feedTime } from "./activity-feed.js";
+import { ACCEPTANCE_MODE, BLOCKED_REASON, COMMENT_KIND, HUMAN_KIND, STATUS } from "./board-enums.js";
 import { identifierText } from "./identifier.js";
 
 /**
@@ -81,7 +82,7 @@ export const WAITING_REASON_KINDS = Object.freeze(["question", "blocked", "accep
  * @returns {boolean}
  */
 export function isAcceptanceWaiting(task) {
-  return task?.acceptance_mode === "human" && task?.acceptance_ready === true;
+  return task?.acceptance_mode === ACCEPTANCE_MODE.HUMAN && task?.acceptance_ready === true;
 }
 
 /**
@@ -113,10 +114,10 @@ export function acceptanceSinceOf(task) {
 export function payloadCommentOf(comments) {
   const list = Array.isArray(comments) ? comments : [];
   for (let i = list.length - 1; i >= 0; i -= 1) {
-    if (list[i]?.kind === "question") return list[i];
+    if (list[i]?.kind === COMMENT_KIND.QUESTION) return list[i];
   }
   for (let i = list.length - 1; i >= 0; i -= 1) {
-    if (list[i]?.author_kind === "human") return list[i];
+    if (list[i]?.author_kind === HUMAN_KIND) return list[i];
   }
   return null;
 }
@@ -135,7 +136,7 @@ export { AWAITING_CATEGORIES } from "./board-enums.js";
  * @returns {boolean}
  */
 export function isBlockedDecision(task) {
-  return task?.status === "blocked" && task?.blocked_reason === "decision";
+  return task?.status === STATUS.BLOCKED && task?.blocked_reason === BLOCKED_REASON.DECISION;
 }
 
 /**

@@ -13,6 +13,7 @@
  * as unknown, not as a plausible lie.
  */
 
+import { ACTIVITY_EVENT } from "./board-enums.js";
 import { TIME_RUNGS_DRAWER, timeLadder } from "./time.js";
 
 /**
@@ -67,7 +68,11 @@ export function relativeTime(iso, now = Date.now()) {
 export function activityLine(activity) {
   const event = activity?.event ?? "";
   if (ACTIVITY_SENTENCES[event]) return { sentence: ACTIVITY_SENTENCES[event] };
-  if (event === "task_moved" || event === "task_reopened" || event === "task_resumed") {
+  if (
+    event === ACTIVITY_EVENT.TASK_MOVED ||
+    event === ACTIVITY_EVENT.TASK_REOPENED ||
+    event === ACTIVITY_EVENT.TASK_RESUMED
+  ) {
     const { from, to } = activity?.changes ?? {};
     if (from && to) return { text: `status: ${from} → ${to}` };
   }

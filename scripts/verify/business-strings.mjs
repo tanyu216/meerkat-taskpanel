@@ -124,7 +124,16 @@ export const COPY_FILES = Object.freeze([
 export const NAMED_MIRRORS = Object.freeze([
   Object.freeze({
     file: "web/src/lib/board-enums.js",
-    mirrors: Object.freeze(["src/core/domain/enums.mjs", "src/core/domain/acceptance-mode.mjs"]),
+    mirrors: Object.freeze([
+      "src/core/domain/enums.mjs",
+      "src/core/domain/acceptance-mode.mjs",
+      // TP-0524 — the remaining closed vocabularies the browser reads. The wire
+      // literals live in foundation; the enumerations' definitions stay in core.
+      "src/foundation/board-vocabulary.mjs",
+      "src/foundation/constants.mjs",
+      "src/foundation/errors.mjs",
+      "src/core/domain/evolution.mjs",
+    ]),
     reason: "TS-12 — web/ cannot import src/, so the browser copy is the recorded mirror",
   }),
 ]);

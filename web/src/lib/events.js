@@ -16,6 +16,8 @@
  *     move the cursor, and `onmessage` never sees it.
  */
 
+import { ACTIVITY_EVENT } from "./board-enums.js";
+
 /**
  * The cursor after seeing a frame. Revisions written since 0037 are strictly
  * increasing; historical rows are non-decreasing. Either way the cursor never
@@ -45,49 +47,49 @@ export function advanceCursor(current, revision) {
  * refreshes the drawer's session trail through `detailRefetch`.
  */
 const TASK_REFRESH_EVENTS = new Set([
-  "task_created",
-  "task_updated",
-  "task_claimed",
-  "task_moved",
-  "task_reopened",
-  "task_resumed",
-  "task_archived",
-  "task_delivered",
-  "report_written",
-  "report_waived",
-  "epic_auto_start",
+  ACTIVITY_EVENT.TASK_CREATED,
+  ACTIVITY_EVENT.TASK_UPDATED,
+  ACTIVITY_EVENT.TASK_CLAIMED,
+  ACTIVITY_EVENT.TASK_MOVED,
+  ACTIVITY_EVENT.TASK_REOPENED,
+  ACTIVITY_EVENT.TASK_RESUMED,
+  ACTIVITY_EVENT.TASK_ARCHIVED,
+  ACTIVITY_EVENT.TASK_DELIVERED,
+  ACTIVITY_EVENT.REPORT_WRITTEN,
+  ACTIVITY_EVENT.REPORT_WAIVED,
+  ACTIVITY_EVENT.EPIC_AUTO_START,
   // TP-0260 — the Live badge's two edges (see the comment above).
-  "session_registered",
-  "session_closed",
+  ACTIVITY_EVENT.SESSION_REGISTERED,
+  ACTIVITY_EVENT.SESSION_CLOSED,
   // 0032/0031 — the acceptance baseline and the review decision live on the
   // card row, so these were already refreshing it through the "unknown event"
   // fallback. Naming them here keeps that behaviour while removing the false
   // "unknown activity event" warning.
-  "acceptance_changed",
-  "acceptance_pruned",
-  "acceptance_override",
+  ACTIVITY_EVENT.ACCEPTANCE_CHANGED,
+  ACTIVITY_EVENT.ACCEPTANCE_PRUNED,
+  ACTIVITY_EVENT.ACCEPTANCE_OVERRIDE,
 ]);
 
 /** Events with no task: an unknown one is treated as a full reload, the safe direction. */
 const TASKLESS_RELOAD_EVENTS = new Set([
-  "project_created",
-  "project_updated",
-  "label_gc",
-  "import_completed",
+  ACTIVITY_EVENT.PROJECT_CREATED,
+  ACTIVITY_EVENT.PROJECT_UPDATED,
+  ACTIVITY_EVENT.LABEL_GC,
+  ACTIVITY_EVENT.IMPORT_COMPLETED,
 ]);
 
 /** Events that can change the waiting queue's question / `since`. */
 const WAITING_INVALIDATING_EVENTS = new Set([
-  "task_created",
-  "task_updated",
-  "task_claimed",
-  "task_moved",
-  "task_reopened",
-  "task_resumed",
-  "task_archived",
-  "task_delivered",
-  "report_waived",
-  "comment_added",
+  ACTIVITY_EVENT.TASK_CREATED,
+  ACTIVITY_EVENT.TASK_UPDATED,
+  ACTIVITY_EVENT.TASK_CLAIMED,
+  ACTIVITY_EVENT.TASK_MOVED,
+  ACTIVITY_EVENT.TASK_REOPENED,
+  ACTIVITY_EVENT.TASK_RESUMED,
+  ACTIVITY_EVENT.TASK_ARCHIVED,
+  ACTIVITY_EVENT.TASK_DELIVERED,
+  ACTIVITY_EVENT.REPORT_WAIVED,
+  ACTIVITY_EVENT.COMMENT_ADDED,
 ]);
 
 /**
@@ -121,23 +123,23 @@ export function invalidatesWaitingPayload(event) {
 const KNOWN_EVENTS = new Set([
   ...TASK_REFRESH_EVENTS,
   ...TASKLESS_RELOAD_EVENTS,
-  "comment_added",
-  "relation_added",
-  "relation_removed",
-  "session_registered",
-  "session_closed",
-  "progress",
-  "attachment_added",
-  "attachment_updated",
-  "attachment_removed",
-  "task_heartbeat",
+  ACTIVITY_EVENT.COMMENT_ADDED,
+  ACTIVITY_EVENT.RELATION_ADDED,
+  ACTIVITY_EVENT.RELATION_REMOVED,
+  ACTIVITY_EVENT.SESSION_REGISTERED,
+  ACTIVITY_EVENT.SESSION_CLOSED,
+  ACTIVITY_EVENT.PROGRESS,
+  ACTIVITY_EVENT.ATTACHMENT_ADDED,
+  ACTIVITY_EVENT.ATTACHMENT_UPDATED,
+  ACTIVITY_EVENT.ATTACHMENT_REMOVED,
+  ACTIVITY_EVENT.TASK_HEARTBEAT,
   // 0007 — the intake request's three signals. They are task-less: the request
   // is read by id when a consumer needs it (`GET /intake/:id`), never rebuilt
   // from `changes`. They are known so the composer's own toast path and the
   // "unknown event" warning stay quiet; they do not reload the board.
-  "intake_requested",
-  "intake_consumed",
-  "intake_failed",
+  ACTIVITY_EVENT.INTAKE_REQUESTED,
+  ACTIVITY_EVENT.INTAKE_CONSUMED,
+  ACTIVITY_EVENT.INTAKE_FAILED,
 ]);
 
 /** @param {string|null|undefined} event */
@@ -162,26 +164,26 @@ export function isKnownEvent(event) {
 export function detailRefetch(activity) {
   const event = activity?.event ?? "";
   switch (event) {
-    case "comment_added":
+    case ACTIVITY_EVENT.COMMENT_ADDED:
       return ["comments", "activities"];
-    case "relation_added":
-    case "relation_removed":
+    case ACTIVITY_EVENT.RELATION_ADDED:
+    case ACTIVITY_EVENT.RELATION_REMOVED:
       return ["relations", "activities"];
-    case "session_registered":
-    case "session_closed":
+    case ACTIVITY_EVENT.SESSION_REGISTERED:
+    case ACTIVITY_EVENT.SESSION_CLOSED:
       return ["sessions", "activities"];
-    case "report_written":
+    case ACTIVITY_EVENT.REPORT_WRITTEN:
       return ["reports", "activities"];
-    case "task_delivered":
-    case "report_waived":
+    case ACTIVITY_EVENT.TASK_DELIVERED:
+    case ACTIVITY_EVENT.REPORT_WAIVED:
       return ["reports", "activities"];
-    case "attachment_added":
-    case "attachment_updated":
-    case "attachment_removed":
+    case ACTIVITY_EVENT.ATTACHMENT_ADDED:
+    case ACTIVITY_EVENT.ATTACHMENT_UPDATED:
+    case ACTIVITY_EVENT.ATTACHMENT_REMOVED:
       return ["attachments", "activities"];
-    case "progress":
+    case ACTIVITY_EVENT.PROGRESS:
       return ["activities"];
-    case "epic_auto_start":
+    case ACTIVITY_EVENT.EPIC_AUTO_START:
       return ["relations", "activities"];
     default:
       // task_created/updated/claimed/moved/archived and any unknown event: the

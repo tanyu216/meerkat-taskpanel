@@ -23,7 +23,8 @@
  * the drawer, which already reads reports, states `met / total`.
  */
 
-import { acceptanceKey, acceptanceRowsFor } from "./acceptance.js";
+import { acceptanceKey, acceptanceRowsFor, PENDING_STATUS } from "./acceptance.js";
+import { ACCEPTANCE_STATUS, EVOLUTION_EVALUATION_REVIEW, TASK_KIND } from "./board-enums.js";
 
 /** The frozen brief's bounds and defaults, mirrored from `src/core/domain/evolution.mjs`. */
 export const EVOLUTION_SLICE_ROUNDS_DEFAULT = 12;
@@ -34,7 +35,12 @@ export const EVOLUTION_MAX_ROUNDS_CAP = 64;
 export const EVOLUTION_CRITERIA_MAX = 128;
 
 /** The ledger's closed status vocabulary (`data-evo-status`, BLOCKS.md §B09). */
-export const EVOLUTION_LEDGER_STATUSES = Object.freeze(["met", "partial", "not_met", "pending"]);
+export const EVOLUTION_LEDGER_STATUSES = Object.freeze([
+  ACCEPTANCE_STATUS.MET,
+  ACCEPTANCE_STATUS.PARTIAL,
+  ACCEPTANCE_STATUS.NOT_MET,
+  PENDING_STATUS,
+]);
 
 /**
  * The card's kind as every web surface reads it.
@@ -49,12 +55,12 @@ export const EVOLUTION_LEDGER_STATUSES = Object.freeze(["met", "partial", "not_m
  */
 export function cardKind(task) {
   const kind = task?.kind;
-  return kind === "epic" || kind === "review" || kind === "evolution" ? kind : "task";
+  return kind === TASK_KIND.EPIC || kind === TASK_KIND.REVIEW || kind === TASK_KIND.EVOLUTION ? kind : TASK_KIND.TASK;
 }
 
 /** Is this card the evolution container? @param {{kind?: string}|null|undefined} task */
 export function isEvolution(task) {
-  return cardKind(task) === "evolution";
+  return cardKind(task) === TASK_KIND.EVOLUTION;
 }
 
 /**
@@ -111,7 +117,7 @@ export function evolutionCriteriaOf(task) {
 export function evolutionEvaluationOf(task, text) {
   const evaluation = evolutionOf(task).evaluation;
   const value = evaluation !== null && typeof evaluation === "object" ? evaluation[text] : undefined;
-  return typeof value === "string" && value !== "" ? value : "review";
+  return typeof value === "string" && value !== "" ? value : EVOLUTION_EVALUATION_REVIEW;
 }
 
 /**
@@ -126,7 +132,7 @@ export function evolutionEvaluationOf(task, text) {
  * @returns {"met"|"partial"|"not_met"|"pending"}
  */
 function ledgerStatus(status) {
-  return EVOLUTION_LEDGER_STATUSES.includes(status) ? status : "not_met";
+  return EVOLUTION_LEDGER_STATUSES.includes(status) ? status : ACCEPTANCE_STATUS.NOT_MET;
 }
 
 /**
@@ -169,7 +175,7 @@ export function evolutionCriteriaRows(task, report, options = {}) {
 
 /** The two numbers one row set states. */
 function tally(rows) {
-  return { met: rows.filter((row) => row.status === "met").length, total: rows.length };
+  return { met: rows.filter((row) => row.status === ACCEPTANCE_STATUS.MET).length, total: rows.length };
 }
 
 /**
@@ -409,5 +415,5 @@ export function evolutionChildGroupsOf(task, children, tasks) {
  * @param {string} evaluation
  */
 export function isReviewEvaluation(evaluation) {
-  return evaluation === "review";
+  return evaluation === EVOLUTION_EVALUATION_REVIEW;
 }
