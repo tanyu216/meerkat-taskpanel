@@ -20,7 +20,7 @@
 
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
-import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
+import { ACTIVITY_EVENT, ATTACHMENT_KIND } from "../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
 import { actorOf } from "./context.mjs";
@@ -54,7 +54,7 @@ export function addAttachment(ctx, input) {
         filename: String(input.filename),
         contentType: input.contentType ?? null,
         size: input.size ?? 0,
-        kind: "attachment",
+        kind: ATTACHMENT_KIND.ATTACHMENT,
         createdAt: now,
       });
       ctx.repos.activities.append({

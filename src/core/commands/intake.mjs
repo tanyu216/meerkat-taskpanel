@@ -21,8 +21,8 @@
  *     history of the refusal stays readable.
  */
 
-import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
-import { INTAKE_TEXT_MAX } from "../../foundation/constants.mjs";
+import { ACTIVITY_EVENT, INTAKE_STATUS } from "../../foundation/board-vocabulary.mjs";
+import { HUMAN_KIND, INTAKE_TEXT_MAX } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { normalizeIdem } from "../domain/idem.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
@@ -104,7 +104,7 @@ function failureReason(value) {
  * @param {{projectId: string, text: string, idem?: string|null, actor?: object}} input
  */
 export function createIntake(ctx, input) {
-  const actor = actorOf(input.actor ?? { kind: "human", id: "local" });
+  const actor = actorOf(input.actor ?? { kind: HUMAN_KIND, id: "local" });
   const text = intakeText(input.text);
   const project = ctx.repos.projects.get(input.projectId);
   if (project === null || project === undefined) throw projectRefusal(input.projectId);
@@ -211,10 +211,10 @@ export function completeIntake(ctx, input) {
         });
       }
       if (!changed) {
-        if (row.status === "consumed") return row;
+        if (row.status === INTAKE_STATUS.CONSUMED) return row;
         throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
           message: `intake request ${row.id} is ${row.status}; it cannot be consumed`,
-          details: { intakeId: row.id, from: row.status, to: "consumed" },
+          details: { intakeId: row.id, from: row.status, to: INTAKE_STATUS.CONSUMED },
         });
       }
       ctx.repos.activities.append({
@@ -258,10 +258,10 @@ export function failIntake(ctx, input) {
         });
       }
       if (!changed) {
-        if (row.status === "failed") return row;
+        if (row.status === INTAKE_STATUS.FAILED) return row;
         throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
           message: `intake request ${row.id} is ${row.status}; it cannot be failed`,
-          details: { intakeId: row.id, from: row.status, to: "failed" },
+          details: { intakeId: row.id, from: row.status, to: INTAKE_STATUS.FAILED },
         });
       }
       ctx.repos.activities.append({

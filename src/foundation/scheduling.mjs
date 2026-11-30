@@ -21,7 +21,7 @@
  */
 
 import { cardDirRel, cardFileRel } from "./card-brief.mjs";
-import { ROLE_LANE } from "./board-vocabulary.mjs";
+import { ACCEPTANCE_MODE, ROLE_LANE } from "./board-vocabulary.mjs";
 import {
   CLAIM_STALE_ANY_MS,
   CLAIM_STALE_SAME_MS,
@@ -34,6 +34,7 @@ import {
   EVOLUTION_MAX_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_DEFAULT,
   EVOLUTION_SLICE_ROUNDS_MAX,
+  HUMAN_KIND,
   STATUS_IN_PROGRESS,
 } from "./constants.mjs";
 import { renderDecisionPacket } from "./decision-packet.mjs";
@@ -477,7 +478,7 @@ export function planClaimIdentity(candidate, input = {}) {
   }
 
   // 3. A person owns the card: the loop never claims or re-routes it.
-  if (String(candidate.assignee_kind ?? "").trim().toLowerCase() === "human") {
+  if (String(candidate.assignee_kind ?? "").trim().toLowerCase() === HUMAN_KIND) {
     return defer(`assigned to a human (${assignee})`);
   }
 
@@ -813,7 +814,7 @@ export function planStrandedTodoAlerts(input = {}) {
     const name = typeof ref === "string" ? ref : ref?.display_name ?? ref?.id ?? null;
     if (name === null) continue;
     const kind = typeof ref === "object" && ref !== null ? ref.kind ?? null : null;
-    if (kind === "human") continue;
+    if (kind === HUMAN_KIND) continue;
     if (scanned.has(String(name).toLowerCase())) continue;
     if (!isOld(task)) continue;
     alerts.push({
@@ -928,13 +929,13 @@ export function buildHandoff(input) {
   const declaredMode = String(card.acceptance_mode ?? card.acceptanceMode ?? "")
     .trim()
     .toLowerCase();
-  const acceptanceMode = ["off", "auto", "human"].includes(declaredMode)
+  const acceptanceMode = [ACCEPTANCE_MODE.OFF, ACCEPTANCE_MODE.AUTO, ACCEPTANCE_MODE.HUMAN].includes(declaredMode)
     ? declaredMode
-    : "auto";
+    : ACCEPTANCE_MODE.AUTO;
   const acceptanceRule =
-    acceptanceMode === "off"
+    acceptanceMode === ACCEPTANCE_MODE.OFF
       ? "stop at in_review — the loop auto-accepts an off card."
-      : acceptanceMode === "auto"
+      : acceptanceMode === ACCEPTANCE_MODE.AUTO
         ? "stop at in_review — the loop dispatches an independent reviewer; after APPROVE it closes the card."
         : "stop at in_review — the loop dispatches an independent reviewer; a human accepts after APPROVE.";
   const brief = cardFileRel(ref);

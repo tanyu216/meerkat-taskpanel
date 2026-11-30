@@ -5,7 +5,7 @@
 
 import { normalizeSessionTelemetry } from "../domain/session-telemetry.mjs";
 import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
-import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
+import { ACTIVITY_EVENT, SESSION_STATUS } from "../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { requireSessionMeta } from "../storage/repositories/agent-sessions.mjs";
 import { isProcessAlive } from "../storage/writer-lock.mjs";
@@ -32,7 +32,7 @@ import { BOARD_ACTOR, actorOf } from "./context.mjs";
  * @returns {boolean}
  */
 export function isSessionLive(row, options = {}) {
-  if (row === null || row === undefined || row.status !== "running") return false;
+  if (row === null || row === undefined || row.status !== SESSION_STATUS.RUNNING) return false;
   if (row.pid === null || row.pid === undefined) return false;
   return pidMatches(row.pid, row.meta?.pid_start, {
     isAlive: typeof options.isAlive === "function" ? options.isAlive : isProcessAlive,
@@ -100,7 +100,7 @@ export function registerSession(ctx, input) {
         sessionId: input.sessionId,
         phase: input.phase ?? null,
         pid,
-        status: input.status ?? "running",
+        status: input.status ?? SESSION_STATUS.RUNNING,
         ts: now,
         // Pass `undefined` through: the repository keeps the recorded goal on a
         // re-registration that does not mention it.
@@ -145,10 +145,10 @@ export function closeSession(ctx, input) {
     ctx.db,
     () => {
       const session = input.sessionId !== undefined
-        ? ctx.repos.sessions.close(input.sessionId, { ts: now, status: input.status ?? "closed", telemetry })
+        ? ctx.repos.sessions.close(input.sessionId, { ts: now, status: input.status ?? SESSION_STATUS.CLOSED, telemetry })
         : ctx.repos.sessions.closeByNaturalKey(input.taskId, input.seg, input.owner, {
             ts: now,
-            status: input.status ?? "closed",
+            status: input.status ?? SESSION_STATUS.CLOSED,
             telemetry,
           });
       ctx.repos.activities.append({
@@ -200,7 +200,7 @@ export function reapDeadSessions(ctx, input = {}) {
     // An unreadable or future stamp is not proof of age; leave the row alone.
     if (!Number.isFinite(registeredAt) || registeredAt > cutoff) continue;
     if (isSessionLive(row)) continue;
-    reaped.push(closeSession(ctx, { sessionId: row.id, status: "failed" }));
+    reaped.push(closeSession(ctx, { sessionId: row.id, status: SESSION_STATUS.FAILED }));
   }
   return { scanned: rows.length, reaped };
 }

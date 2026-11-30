@@ -21,6 +21,7 @@
  * `src/core`.
  */
 
+import { ACCEPTANCE_STATUS } from "./board-vocabulary.mjs";
 import {
   EVOLUTION_HOLD_CODES,
   EVOLUTION_MAX_ROUNDS_DEFAULT,
@@ -160,16 +161,16 @@ export function evolutionFactsOf(card, input = {}) {
       : {
           round: intOrNull(input.reviewReport?.round),
           conclusion: nonEmpty(input.reviewReport?.conclusion),
-          met: acceptance.filter((item) => item?.status === "met").length,
-          partial: acceptance.filter((item) => item?.status === "partial").length,
-          not_met: acceptance.filter((item) => item?.status === "not_met").length,
+          met: acceptance.filter((item) => item?.status === ACCEPTANCE_STATUS.MET).length,
+          partial: acceptance.filter((item) => item?.status === ACCEPTANCE_STATUS.PARTIAL).length,
+          not_met: acceptance.filter((item) => item?.status === ACCEPTANCE_STATUS.NOT_MET).length,
         };
   // "Which criteria are unmet": every non-`met` line of the newest report. The
   // text is the frozen criterion's own wording, so a reader never has to open
   // the report.
   const unmet = [];
   for (const item of acceptance) {
-    if (item?.status === "met") continue;
+    if (item?.status === ACCEPTANCE_STATUS.MET) continue;
     const text = nonEmpty(item?.text);
     if (text !== null) unmet.push(text);
   }

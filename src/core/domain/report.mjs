@@ -22,6 +22,7 @@ import {
   ROLLUP_NO_EVIDENCE_NOTE,
 } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
+import { ACCEPTANCE_STATUS, EVIDENCE_KIND } from "../../foundation/board-vocabulary.mjs";
 import { evidenceCitationIndicesOf, hasNoEvidenceNote } from "./acceptance.mjs";
 import { ACCEPTANCE_STATUSES, EVIDENCE_KINDS, isActorKind } from "./enums.mjs";
 
@@ -33,7 +34,10 @@ function utf8Bytes(text) {
 import { assertIsoMillis } from "./task.mjs";
 
 /** Acceptance statuses that oblige the author to say what is left. */
-export const OPEN_ACCEPTANCE_STATUSES = Object.freeze(["partial", "not_met"]);
+export const OPEN_ACCEPTANCE_STATUSES = Object.freeze([
+  ACCEPTANCE_STATUS.PARTIAL,
+  ACCEPTANCE_STATUS.NOT_MET,
+]);
 
 /** `/^[0-9a-f]{7,40}$/` — a git sha, abbreviated or full. */
 export const COMMIT_SHA_PATTERN = /^[0-9a-f]{7,40}$/;
@@ -133,7 +137,7 @@ export function validateReport(input, context = {}) {
       // (0032) enforces the same rule on a raw insert; this is the friendly
       // service-layer half.
       if (
-        item.status === "not_applicable" &&
+        item.status === ACCEPTANCE_STATUS.NOT_APPLICABLE &&
         (typeof item.note !== "string" || item.note.trim() === "")
       ) {
         issues.push({
@@ -247,17 +251,17 @@ function validateAnchor(anchor, at) {
     return [{ path: `${at}.kind`, message: `kind must be one of ${EVIDENCE_KINDS.join(", ")}` }];
   }
   switch (anchor.kind) {
-    case "commit":
+    case EVIDENCE_KIND.COMMIT:
       if (typeof anchor.sha !== "string" || !COMMIT_SHA_PATTERN.test(anchor.sha)) {
         issues.push({ path: `${at}.sha`, message: "sha must be 7–40 lowercase hex characters" });
       }
       break;
-    case "path":
+    case EVIDENCE_KIND.PATH:
       if (typeof anchor.path !== "string" || anchor.path.trim() === "") {
         issues.push({ path: `${at}.path`, message: "path must be a non-empty string" });
       }
       break;
-    case "command":
+    case EVIDENCE_KIND.COMMAND:
       if (typeof anchor.cmd !== "string" || anchor.cmd.trim() === "") {
         issues.push({ path: `${at}.cmd`, message: "cmd must be a non-empty string" });
       }
@@ -265,7 +269,7 @@ function validateAnchor(anchor, at) {
         issues.push({ path: `${at}.exit_code`, message: "exit_code must be an integer" });
       }
       break;
-    case "coverage":
+    case EVIDENCE_KIND.COVERAGE:
       if (
         typeof anchor.lines !== "number" ||
         Number.isNaN(anchor.lines) ||
@@ -306,7 +310,7 @@ export function evidenceHasCommand(evidence) {
     (anchor) =>
       anchor !== null &&
       typeof anchor === "object" &&
-      anchor.kind === "command" &&
+      anchor.kind === EVIDENCE_KIND.COMMAND &&
       typeof anchor.cmd === "string" &&
       anchor.cmd.trim() !== "" &&
       Number.isInteger(anchor.exit_code),
@@ -333,7 +337,8 @@ export function boundEvidence(acceptance, evidence, options = {}) {
     const slim = { text: shrink(item.text), status: item.status };
     if (
       typeof item.note === "string" &&
-      (item.status === "not_applicable" || (item.status === "met" && claimNote))
+      (item.status === ACCEPTANCE_STATUS.NOT_APPLICABLE ||
+        (item.status === ACCEPTANCE_STATUS.MET && claimNote))
     ) {
       let note = shrink(item.note);
       // The pointer may sit past the truncation point. Re-state it, so a

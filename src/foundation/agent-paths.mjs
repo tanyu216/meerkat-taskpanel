@@ -17,7 +17,7 @@
 
 import { join, resolve } from "node:path";
 
-import { CONFIG_DIR_ENV } from "./constants.mjs";
+import { CONFIG_DIR_ENV, HUMAN_KIND, SKILL_NAME } from "./constants.mjs";
 import { STATE_FILES } from "./loop-state.mjs";
 import { repoRoot } from "./runtime-locator.mjs";
 
@@ -105,7 +105,7 @@ export function resolveConfigDir(options = {}) {
  */
 export function resolveKindConfigPath(options = {}) {
   const kind = typeof options.actorKind === "string" ? options.actorKind.trim() : "";
-  if (kind === "" || kind === "human") return null;
+  if (kind === "" || kind === HUMAN_KIND) return null;
   if (!KIND_TOKEN.test(kind)) {
     throw new Error(`invalid actor kind '${kind}' for a per-kind config path`);
   }
@@ -155,7 +155,7 @@ export function agentPaths(home, actorKind) {
     // `meerkat-director`; workers and reviewers use the board skill. Checked at
     // `--session` start, never assumed.
     directorSkill: join(dir, "skills", "meerkat-director"),
-    boardSkill: join(dir, "skills", "meerkat"),
+    boardSkill: join(dir, "skills", SKILL_NAME),
   };
 }
 

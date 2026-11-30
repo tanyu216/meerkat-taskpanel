@@ -13,13 +13,14 @@
  * Node builtins only; this file must not import from `src/orchestrator`.
  */
 
+import { QUEUE_STATUS } from "./loop-state.mjs";
 import { TERMINAL_STATUSES } from "./sla-patrol.mjs";
 
 /** The four settled levels, highest precedence first. */
 export const CYCLE_LEVELS = Object.freeze(["terminal", "settled", "needs_human", "in_flight"]);
 
 /** Row statuses that mean "queued and still owned by the loop". */
-const IN_FLIGHT_ROW_STATUSES = Object.freeze(["pending", "processing", "dispatched"]);
+const IN_FLIGHT_ROW_STATUSES = Object.freeze([QUEUE_STATUS.PENDING, "processing", "dispatched"]);
 
 function atLeast(value, bound) {
   return Number(value ?? 0) >= Number(bound ?? 0);
@@ -68,8 +69,8 @@ export function cycleVerdict({
   if (card !== "" && terminalStatuses.includes(card)) {
     return { level: "terminal", reason: "card_terminal" };
   }
-  if (row === "done") return { level: "settled", reason: "row_done" };
-  if (row === "failed") return { level: "needs_human", reason: "row_failed" };
+  if (row === QUEUE_STATUS.DONE) return { level: "settled", reason: "row_done" };
+  if (row === QUEUE_STATUS.FAILED) return { level: "needs_human", reason: "row_failed" };
   // A caller with a tighter bound (the director's two-attempt lane) passes it
   // in; the default is the handoff bound.
   if (atLeast(attempts, maxAttempts)) return { level: "needs_human", reason: "handoff_attempts" };

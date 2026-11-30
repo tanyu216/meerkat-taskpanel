@@ -38,7 +38,7 @@
 import { CLAIM_STALE_ANY_MS, HEARTBEAT_FRESH_MS } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { norm } from "../../foundation/norm.mjs";
-import { isContainerKind, STATUS } from "./enums.mjs";
+import { isContainerKind, STATUS, TASK_KIND } from "./enums.mjs";
 import { isClaimable } from "./status.mjs";
 
 /**
@@ -47,7 +47,7 @@ import { isClaimable } from "./status.mjs";
  *   * `epic` / `evolution` — containers, not units of work (their refusal at
  *     the claim gate is the second half of the same rule).
  */
-export const AUTO_CLAIM_EXCLUDED_KINDS = Object.freeze(["epic", "evolution"]);
+export const AUTO_CLAIM_EXCLUDED_KINDS = Object.freeze([TASK_KIND.EPIC, TASK_KIND.EVOLUTION]);
 
 /**
  * May an automatic candidate read offer this card?

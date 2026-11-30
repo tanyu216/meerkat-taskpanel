@@ -37,6 +37,7 @@ import {
   projectPrefix,
 } from "../../foundation/ids.mjs";
 import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
+import { HUMAN_KIND } from "../../foundation/constants.mjs";
 import { transaction } from "../storage/unit-of-work.mjs";
 import { actorOf } from "./context.mjs";
 
@@ -235,7 +236,7 @@ function withoutPrefix(meta) {
  * @param {{id?: string, name: string, labels?: string[], meta?: object, readme?: string, actor?: object}} input
  */
 export function createProject(ctx, input) {
-  const actor = actorOf(input.actor ?? { kind: "human", id: "local" });
+  const actor = actorOf(input.actor ?? { kind: HUMAN_KIND, id: "local" });
   return transaction(
     ctx.db,
     () => {
@@ -329,7 +330,7 @@ export function updateProject(ctx, input) {
     patch.meta = withoutPrefix(patch.meta);
     if (stored !== undefined) patch.meta = { ...patch.meta, [PROJECT_PREFIX_META_KEY]: stored };
   }
-  const actor = actorOf(input.actor ?? { kind: "human", id: "local" });
+  const actor = actorOf(input.actor ?? { kind: HUMAN_KIND, id: "local" });
   return transaction(
     ctx.db,
     () => {
@@ -360,7 +361,7 @@ export function listProjects(ctx, filter = {}) {
 
 /** @param {object} ctx @param {{id: string, readme: string|null, actor?: object}} input */
 export function readmeSet(ctx, input) {
-  const actor = actorOf(input.actor ?? { kind: "human", id: "local" });
+  const actor = actorOf(input.actor ?? { kind: HUMAN_KIND, id: "local" });
   return transaction(
     ctx.db,
     () => {

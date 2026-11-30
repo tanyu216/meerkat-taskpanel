@@ -10,7 +10,7 @@
  */
 
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
-import { COMMENT_KINDS, isActorKind } from "./enums.mjs";
+import { COMMENT_KIND, COMMENT_KINDS, HUMAN_KIND, isActorKind } from "./enums.mjs";
 import { assertIsoMillis } from "./task.mjs";
 
 /**
@@ -21,7 +21,11 @@ import { assertIsoMillis } from "./task.mjs";
  * while these three are what `listDecisions` and the reviewer's decision trail
  * read.
  */
-export const DECISION_KINDS = Object.freeze(["decision", "confirm", "change"]);
+export const DECISION_KINDS = Object.freeze([
+  COMMENT_KIND.DECISION,
+  COMMENT_KIND.CONFIRM,
+  COMMENT_KIND.CHANGE,
+]);
 
 export const COMMENT_COLUMNS = Object.freeze([
   "id",
@@ -79,7 +83,7 @@ export function normalizeCommentCreate(input, context) {
       details: { field: "body" },
     });
   }
-  const kind = input.kind ?? "note";
+  const kind = input.kind ?? COMMENT_KIND.NOTE;
   if (!isCommentKind(kind)) {
     throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
       message: `unknown comment kind ${JSON.stringify(kind)}`,
@@ -121,7 +125,7 @@ export function normalizeCommentCreate(input, context) {
 
 /** Is this the kind of comment a human uses to put something on the record? */
 export function isDecisionComment(comment) {
-  return comment.authorKind === "human" && DECISION_KINDS.includes(comment.kind);
+  return comment.authorKind === HUMAN_KIND && DECISION_KINDS.includes(comment.kind);
 }
 
 const CAMEL = {

@@ -42,7 +42,7 @@
  */
 
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
-import { AWAITING_REASONS, STATUS } from "./enums.mjs";
+import { AWAITING_REASONS, COMMENT_KIND, HUMAN_KIND, STATUS } from "./enums.mjs";
 
 export { AWAITING_REASONS };
 
@@ -82,7 +82,7 @@ export function assertAwaitingReason(value) {
  * @returns {boolean}
  */
 export function isHumanComment(comment) {
-  return comment?.authorKind === "human";
+  return comment?.authorKind === HUMAN_KIND;
 }
 
 /**
@@ -98,7 +98,7 @@ export function isHumanComment(comment) {
 export function latestQuestion(comments) {
   const list = Array.isArray(comments) ? comments : [];
   for (let i = list.length - 1; i >= 0; i -= 1) {
-    if (list[i]?.kind === "question") return list[i];
+    if (list[i]?.kind === COMMENT_KIND.QUESTION) return list[i];
   }
   return null;
 }

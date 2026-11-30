@@ -73,7 +73,13 @@
  */
 
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
-import { ACTIVITY_EVENT } from "../../foundation/board-vocabulary.mjs";
+import {
+  ACCEPTANCE_MODE,
+  ACCEPTANCE_STATUS,
+  ACTIVITY_EVENT,
+  COMMENT_KIND,
+  TASK_KIND,
+} from "../../foundation/board-vocabulary.mjs";
 import { EVOLUTION_HOLD_CODES, ROLLUP_NO_EVIDENCE_NOTE } from "../../foundation/constants.mjs";
 import { evolutionRollupGapOf, rollupEvidenceOf, rollupGapOf } from "../domain/acceptance.mjs";
 import { normalizeCommentCreate } from "../domain/comment.mjs";
@@ -349,7 +355,7 @@ export function reconcileContainers(ctx, options = {}) {
     STATUS.IN_REVIEW,
     STATUS.BLOCKED,
   ];
-  const epics = ["epic", "evolution"].flatMap((kind) =>
+  const epics = [TASK_KIND.EPIC, TASK_KIND.EVOLUTION].flatMap((kind) =>
     ctx.repos.tasks.list({ kind, status, limit: null }),
   );
 
@@ -488,7 +494,7 @@ function assessClose(ctx, container) {
   // one itself — and a legacy marker without a stamp is the crash window, not a
   // release, so it stays held until the move lands.
   const holdCode = String(container.meta?.loop_hold_code ?? "");
-  if (container.kind === "evolution" && EVOLUTION_HOLD_CODES.includes(holdCode)) {
+  if (container.kind === TASK_KIND.EVOLUTION && EVOLUTION_HOLD_CODES.includes(holdCode)) {
     // `container` is a repository row (camelCase), not a wire task.
     const heldAt = Date.parse(String(container.meta?.loop_hold_at ?? ""));
     const changedAt = Date.parse(String(container.statusChangedAt ?? ""));
@@ -598,7 +604,7 @@ function appendSystemNote(ctx, taskId, body, now, refs) {
     { name: BOARD_ACTOR.id, actorKind: BOARD_ACTOR.kind },
   );
   const comment = normalizeCommentCreate(
-    { body, kind: "note", author: { kind: BOARD_ACTOR.kind, id: authorId }, refs },
+    { body, kind: COMMENT_KIND.NOTE, author: { kind: BOARD_ACTOR.kind, id: authorId }, refs },
     { now, id: ctx.newId(), taskId },
   );
   ctx.repos.comments.append(comment);
@@ -652,14 +658,14 @@ function rollupReport(ctx, container, children, evidence, citations) {
       (criteria.length === 0
         ? ""
         : ` ${criteria.length} frozen criterion/criteria answered ${
-            container.acceptanceMode === "off" ? "met (deliverer's declaration)" : "partial for the reviewer"
+            container.acceptanceMode === ACCEPTANCE_MODE.OFF ? "met (deliverer's declaration)" : "partial for the reviewer"
           }.`) +
       missingEvidence,
     acceptance: [...children.map((child) => {
       if (child.status !== STATUS.DONE) {
         return {
           text: `${child.identifier} ${child.title} (canceled)`,
-          status: "not_applicable",
+          status: ACCEPTANCE_STATUS.NOT_APPLICABLE,
           note: `canceled: ${cancellationReason(ctx, child)}`,
           ref: child.identifier,
         };
@@ -667,7 +673,7 @@ function rollupReport(ctx, container, children, evidence, citations) {
       const index = citations.get(child.identifier) ?? null;
       return {
         text: `${child.identifier} ${child.title} (done)`,
-        status: "met",
+        status: ACCEPTANCE_STATUS.MET,
         note:
           index === null
             ? ROLLUP_NO_EVIDENCE_NOTE
@@ -680,7 +686,7 @@ function rollupReport(ctx, container, children, evidence, citations) {
     // contract asks what is unfinished when any line is partial: for an
     // evolution that is the reviewer's judgement, not a missing deliverable.
     leftovers:
-      criteria.length > 0 && container.acceptanceMode !== "off"
+      criteria.length > 0 && container.acceptanceMode !== ACCEPTANCE_MODE.OFF
         ? "The frozen criteria await the independent reviewer's verdict; every child of this increment is terminal."
         : null,
   };
@@ -693,7 +699,7 @@ function rollupReport(ctx, container, children, evidence, citations) {
  * @returns {string[]}
  */
 function evolutionCriteriaOf(container) {
-  if (container?.kind !== "evolution") return [];
+  if (container?.kind !== TASK_KIND.EVOLUTION) return [];
   const criteria = container.evolution?.criteria;
   return Array.isArray(criteria) ? criteria.filter((text) => typeof text === "string") : [];
 }
@@ -711,11 +717,11 @@ function evolutionCriteriaOf(container) {
  * @param {object} container a core DTO
  */
 function evolutionCriterionLines(container, evidence) {
-  const off = container?.acceptanceMode === "off";
+  const off = container?.acceptanceMode === ACCEPTANCE_MODE.OFF;
   const anchors = Array.isArray(evidence) ? evidence : [];
   return evolutionCriteriaOf(container).map((criterion) => ({
     text: criterion,
-    status: off ? "met" : "partial",
+    status: off ? ACCEPTANCE_STATUS.MET : ACCEPTANCE_STATUS.PARTIAL,
     note: off
       ? "declared met by the deliverer (acceptance mode off)"
       : anchors.length === 0
@@ -912,11 +918,11 @@ export function assertRollupCoverage(ctx, epic, items, evidence = []) {
  * @param {unknown[]} items the report's acceptance list
  */
 function evolutionCriteriaGapOf(container, items) {
-  if (container?.kind !== "evolution") return null;
+  if (container?.kind !== TASK_KIND.EVOLUTION) return null;
   return evolutionRollupGapOf({
     criteria: evolutionCriteriaOf(container),
     items,
-    requireMet: container.acceptanceMode === "off",
+    requireMet: container.acceptanceMode === ACCEPTANCE_MODE.OFF,
   });
 }
 

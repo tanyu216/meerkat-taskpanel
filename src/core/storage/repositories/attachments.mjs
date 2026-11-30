@@ -4,6 +4,7 @@
  * card with attachments does not lose the reference.
  */
 
+import { ATTACHMENT_KIND } from "../../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { newId } from "../../../foundation/ids.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
@@ -42,11 +43,11 @@ export function createAttachmentsRepository(db) {
           details: { field: "filename" },
         });
       }
-      const kind = input.kind ?? "attachment";
-      if (!["inline", "attachment"].includes(kind)) {
+      const kind = input.kind ?? ATTACHMENT_KIND.ATTACHMENT;
+      if (![ATTACHMENT_KIND.INLINE, ATTACHMENT_KIND.ATTACHMENT].includes(kind)) {
         throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: `unknown attachment kind ${JSON.stringify(kind)}`,
-          details: { field: "kind", allowed: ["inline", "attachment"] },
+          details: { field: "kind", allowed: [ATTACHMENT_KIND.INLINE, ATTACHMENT_KIND.ATTACHMENT] },
         });
       }
       const id = input.id ?? newId();

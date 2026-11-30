@@ -59,7 +59,7 @@
 
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { reviewIdentityOf } from "../../foundation/review-identity.mjs";
-import { normalizeCardAcceptance } from "./acceptance-mode.mjs";
+import { ACCEPTANCE_MODE, normalizeCardAcceptance } from "./acceptance-mode.mjs";
 import { isContainerKind, STATUS, STATUSES, TASK_KIND } from "./enums.mjs";
 
 /**
@@ -313,7 +313,7 @@ export function allowedTargets(from, kind = null, acceptanceMode = null, reviewC
   // the base table rather than the column default, so a caller that has not
   // read the card cannot widen the transitions it may offer. A review card is flow B: it must
   // deliver its verdict through `in_review`, so the direct edge is withheld.
-  if (!isReview && normalizeCardAcceptance(acceptanceMode) === "off") {
+  if (!isReview && normalizeCardAcceptance(acceptanceMode) === ACCEPTANCE_MODE.OFF) {
     extra.push(...(AUTO_ONLY_TRANSITIONS[from] ?? []));
   }
   return extra.length === 0 ? base : Object.freeze([...new Set([...base, ...extra])]);

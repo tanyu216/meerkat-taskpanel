@@ -35,6 +35,7 @@
  * projects it back out through {@link stallOf}.
  */
 
+import { ACCEPTANCE_MODE } from "./board-vocabulary.mjs";
 import {
   STATUS_AWAITING,
   STATUS_BACKLOG,
@@ -44,6 +45,7 @@ import {
   STATUS_TODO,
   TERMINAL_STATUSES,
 } from "./constants.mjs";
+import { QUEUE_STATUS } from "./loop-state.mjs";
 import { isContainer } from "./task-kind.mjs";
 
 /**
@@ -130,7 +132,7 @@ function progressAt(task) {
 
 /** The queue row working this card, newest first; `null` when none is live. */
 function liveQueueRow(ref, queueRows) {
-  const statuses = new Set(["pending", "processing"]);
+  const statuses = new Set([QUEUE_STATUS.PENDING, "processing"]);
   return (
     (Array.isArray(queueRows) ? queueRows : []).find(
       (row) => String(row?.card ?? "") === ref && statuses.has(String(row?.status ?? "")),
@@ -334,7 +336,7 @@ export function planStalls(input = {}) {
       const humanAcceptanceWait =
         status === STATUS_IN_REVIEW &&
         !isReview &&
-        task?.acceptance_mode === "human" &&
+        task?.acceptance_mode === ACCEPTANCE_MODE.HUMAN &&
         task?.acceptance_ready === true;
       if (humanAcceptanceWait) continue;
       // Work on the review card is work on this original.

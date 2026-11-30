@@ -269,7 +269,7 @@ export function assertParentEdgeHasNoReviewCard({ source, target }) {
       message: `a review card cannot be a parent or a child (${task.identifier ?? task.id})`,
       details: {
         field,
-        type: "parent",
+        type: RELATION_TYPE.PARENT,
         taskId: task.id,
         identifier: task.identifier,
         reviewOf: identity.originalRef ?? identity.originalId,
@@ -337,7 +337,7 @@ export function assertParentEdgeAllowed(edge, context) {
       details: {
         source: edge.source,
         target: edge.target,
-        type: "parent",
+        type: RELATION_TYPE.PARENT,
         chain: "ancestor",
         blocks: { source: pair.source, target: pair.target },
       },
@@ -516,14 +516,14 @@ export function assertBlockEdgeAllowed(edge, context) {
   if (wouldCreateBlockCycle(context.edges, edge.source, edge.target)) {
     throw new DomainError(ERROR_CODE.RELATION_CYCLE, {
       message: `that would make ${edge.source} depend on itself (it is already blocked by ${edge.target})`,
-      details: { source: edge.source, target: edge.target, type: "blocks" },
+      details: { source: edge.source, target: edge.target, type: RELATION_TYPE.BLOCKS },
     });
   }
 
   if (isOnSameParentChain(context.parentEdges ?? [], edge.source, edge.target)) {
     throw new DomainError(ERROR_CODE.RELATION_CYCLE, {
       message: `an ancestor and a descendant cannot depend on each other: ${edge.source} and ${edge.target} are on one parent chain`,
-      details: { source: edge.source, target: edge.target, type: "blocks", chain: "ancestor" },
+      details: { source: edge.source, target: edge.target, type: RELATION_TYPE.BLOCKS, chain: "ancestor" },
     });
   }
 
