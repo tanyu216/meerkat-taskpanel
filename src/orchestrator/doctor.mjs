@@ -1342,7 +1342,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
       .filter(
         (row) =>
           row?.triage === true &&
-          String(row?.status ?? "") !== QUEUE_STATUS.DONE &&
+          String(row?.status ?? "") !== "done" &&
           String(row?.status ?? "") !== QUEUE_STATUS.FAILED,
       )
       .map((row) => String(row?.card ?? "")),

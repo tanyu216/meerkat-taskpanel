@@ -728,6 +728,11 @@
     },
     {
       "value": "done",
+      "file": "src/orchestrator/doctor.mjs",
+      "count": 1
+    },
+    {
+      "value": "done",
       "file": "src/orchestrator/queue.mjs",
       "count": 3
     },
