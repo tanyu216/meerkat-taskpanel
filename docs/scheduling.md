@@ -854,6 +854,14 @@ env var are documented once in
 **systemd** the unit names are machine-wide — the installer copies the same files under
 `~/.config/systemd/user/`.
 
+**A non-login install root never acts on this domain.** The labels, units and crontab above
+belong to the login user, so `enable`, `disable` and the post-install restart are refused
+when the install root is not that user's home as the account database records it for the
+uid — never as `$HOME` says. The units are still written and the rest of the install
+completes. `--supervisor-allow-non-login-home` is the explicit override; the rule, its
+reason and the report text live in
+[`ops/install.md §The supervisor: enabled by default`](ops/install.md#the-supervisor-enabled-by-default).
+
 ### One supervisor per machine
 
 One supervisor per machine is the rule: the pool holds the state directory's lock, and an

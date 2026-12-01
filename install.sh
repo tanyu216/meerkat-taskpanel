@@ -11,6 +11,7 @@
 #              [--agent-name <name>] [--no-automation]
 #              [--claim-unassigned=yes|no] [--assignee-only]
 #              [--supervisor=enable|disable|status|none] [--supervisor-actor-kinds <list>]
+#              [--supervisor-allow-non-login-home]
 #              [--scheduler auto|launchd|systemd|cron]
 #              [--link] [--force] [--dry-run] [--skip-node-check] [--skip-web-build]
 #              [-i|--interactive] [--yes|--non-interactive] [-h|--help]
@@ -35,6 +36,13 @@
 # default **Y**). `disable` turns it off, `status` reports without changing anything, and
 # `none` writes the units and prints the load command without loading anything. See
 # docs/scheduling.md §The supervisor: enabled by default.
+#
+# The login-home guard (TP-0541): the supervisor's service domain belongs to the *login*
+# user (a launchd label is global inside gui/<uid>; systemd --user and crontab are the
+# login session's), so enable/disable/restart are refused when the install root is not the
+# login user's home as the account database records it for the uid — never as $HOME says.
+# The units are still written and the load command still printed; the rest of the install
+# completes. --supervisor-allow-non-login-home is the explicit, documented override.
 #
 # Before dispatching, it checks the runtime: Node >= 22 is required (the engine
 # uses the built-in `node:sqlite` module), and a missing or older `node` is a hard
@@ -85,6 +93,7 @@ CONTINUE_INTERVAL_FLAG=""
 CONTINUE_FLAG=""
 SUPERVISOR_FLAG=""
 SUPERVISOR_ACTOR_KINDS_FLAG=""
+SUPERVISOR_ALLOW_NON_LOGIN_HOME=""
 SCHEDULER_FLAG=""
 LINK=""
 FORCE=""
@@ -167,6 +176,15 @@ Options:
                     list.
                     The values are loop actor kinds — the same vocabulary
                     taskctl loop takes on --actor-kind.
+  --supervisor-allow-non-login-home
+                    Let the supervisor action run even when the install root
+                    (--prefix / MEERKAT_TASKPANEL_TARGET_HOME) is NOT the login
+                    user's home as the account database records it (resolved by
+                    uid, never by $HOME). Without this switch enable, disable and
+                    the post-install restart are refused from such a root with a
+                    safety report — a temporary prefix or an overridden HOME must
+                    never stop or replace the real machine's launchd / systemd
+                    user units / crontab, whose names are global per user.
   --scheduler <m>   auto | launchd | systemd | cron   (default: auto — launchd on
                     macOS, systemd --user on Linux, cron elsewhere). Only one
                     mechanism may be loaded for one loop kind.
@@ -251,6 +269,8 @@ Environment (set for each agent-kind installer):
   MEERKAT_TASKPANEL_SUPERVISOR   "enable"/"disable"/"status"/"none" — the non-interactive
                                  form of --supervisor (an explicit flag wins; default enable)
   MEERKAT_TASKPANEL_SCHEDULER    "auto"/"launchd"/"systemd"/"cron" (default auto)
+  MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME
+                                 "1" to override the login-home guard (default: refused)
   MEERKAT_TASKPANEL_LINK         symlink instead of copy
   MEERKAT_TASKPANEL_FORCE        overwrite an existing destination
   MEERKAT_TASKPANEL_SKIP_WEB_BUILD "1" to never build web/dist
@@ -495,6 +515,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --supervisor-actor-kinds=*)
       SUPERVISOR_ACTOR_KINDS_FLAG="${1#*=}"
+      shift
+      ;;
+    --supervisor-allow-non-login-home)
+      SUPERVISOR_ALLOW_NON_LOGIN_HOME="1"
       shift
       ;;
     --scheduler)
@@ -745,6 +769,11 @@ SUPERVISOR_FLAG="${SUPERVISOR_FLAG:-${MEERKAT_TASKPANEL_SUPERVISOR:-}}"
 if ! SUPERVISOR="$(supervisor_value "$SUPERVISOR_FLAG" "$TTY")"; then
   exit 2
 fi
+# The explicit override of the login-home guard (TP-0541): only "1" turns it on. The
+# supervisor's service domain is the *login* user's, so an install rooted anywhere else
+# (a temp --prefix, an overridden HOME) must not enable, disable or restart it.
+SUPERVISOR_ALLOW_NON_LOGIN_HOME="${SUPERVISOR_ALLOW_NON_LOGIN_HOME:-${MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME:-}}"
+[ "$SUPERVISOR_ALLOW_NON_LOGIN_HOME" = "1" ] || SUPERVISOR_ALLOW_NON_LOGIN_HOME=""
 SCHEDULER="${SCHEDULER_FLAG:-${MEERKAT_TASKPANEL_SCHEDULER:-auto}}"
 case "$SCHEDULER" in
   auto | launchd | systemd | cron) ;;
@@ -1039,6 +1068,7 @@ FAIL $target — installer not found"
       MEERKAT_TASKPANEL_CONTINUE="$CONTINUE" \
       MEERKAT_TASKPANEL_SUPERVISOR="$kind_supervisor" \
       MEERKAT_TASKPANEL_SCHEDULER="$SCHEDULER" \
+      MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME="$SUPERVISOR_ALLOW_NON_LOGIN_HOME" \
       MEERKAT_TASKPANEL_LINK="$LINK" \
       MEERKAT_TASKPANEL_FORCE="$FORCE" \
       MEERKAT_TASKPANEL_DRY_RUN="$DRY_RUN" \
@@ -1089,11 +1119,13 @@ if [ -n "$SUPERVISOR" ] && [ -z "$DRY_RUN" ] && [ -n "$supervisor_kinds_csv" ]; 
   fi
 fi
 if [ "$machine_view" = "1" ]; then
+  machine_allow=""
+  [ "$SUPERVISOR_ALLOW_NON_LOGIN_HOME" = "1" ] && machine_allow="--allow-non-login-home"
   node "$ROOT/scripts/install/lib/supervisor.mjs" machine-status \
     --home "$TARGET_HOME" \
     --agent "${AGENT_NAME:-Worker}" \
     --enabled "$supervisor_kinds_csv" \
-    --action "$SUPERVISOR" || true
+    --action "$SUPERVISOR" $machine_allow || true
 fi
 
 # The wizard's human name is a server/UI value too, not just an agent-bundle one:
