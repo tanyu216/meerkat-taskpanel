@@ -38,6 +38,7 @@ import {
 } from "../../src/core/index.mjs";
 import { WRITER_LOCK_FILENAME } from "../../src/foundation/constants.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
+import { TASKD_LABEL, installGuard } from "../../scripts/install/lib/taskd-guard.mjs";
 
 /** The daemon *program* — what autostart spawns. */
 const SERVER = resolve(dirname(fileURLToPath(import.meta.url)), "../../src/server/main.mjs");
@@ -343,6 +344,105 @@ describe("concurrency/writer-guard — two real daemons", () => {
     // And the owner's own exit still cleans up after itself.
     assert.equal(await until(() => !existsSync(pointerPath)), true, "SIGTERM removes its own pointer");
     assert.equal(existsSync(join(dir, WRITER_LOCK_FILENAME)), false, "…and releases its own lock");
+  });
+});
+
+describe("concurrency/writer-guard — a guard that loses the lock is taken back out", () => {
+  /** A synchronous, bounded poll — the guard's manager load runs inside `spawnSync`. */
+  function syncUntil(predicate, timeoutMs = 15_000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (predicate()) return true;
+      if (Date.now() >= deadline) return false;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+
+  it("keeps one writer, exits the second with BOARD_ALREADY_RUNNING, and unloads the guard", async () => {
+    // The incident, reproduced end to end: the guard's own `taskd` starts while a lazy
+    // starter already owns the data directory. The guard's daemon must lose the lock and
+    // exit; the guard must then take the unit back out, because `KeepAlive` would
+    // otherwise restart that losing daemon every 10 s forever (TP-0549, acceptance 2–3).
+    const dir = tempDir();
+    const pointerPath = join(dir, "runtime.json");
+    const env = {
+      ...process.env,
+      TASKD_DATA_DIR: dir,
+      TASKD_RUNTIME_POINTER: pointerPath,
+      TASKD_PORT: "0",
+      TASKD_HOST: "127.0.0.1",
+    };
+    delete env.TASKD_DB;
+    delete env.TASKD_NO_AUTOSTART;
+
+    let stray = null;
+    let guardExit = null;
+    const calls = [];
+    let loaded = false;
+    const run = (command, args) => {
+      const line = `${command} ${args.join(" ")}`;
+      calls.push(line);
+      if (/\b(bootstrap|load)\b/.test(line)) {
+        // The lazy starter wins the lock first; the guard's daemon starts a breath later.
+        stray = spawn(process.execPath, [SERVER], { env, stdio: "ignore" });
+        const ready = syncUntil(() => existsSync(pointerPath));
+        loaded = true;
+        guardExit = spawnSync(process.execPath, [SERVER], { env, encoding: "utf8", timeout: 20_000 });
+        return { status: ready ? 0 : 1, stdout: "", stderr: ready ? "" : "the stray board never started" };
+      }
+      if (line.startsWith("launchctl bootout")) {
+        loaded = false;
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      if (command === "launchctl") {
+        // A pid that is *not* the board answering: readiness must fail, and the
+        // self-unload step is what notices the board that is already serving.
+        return loaded ? { status: 0, stdout: "\tpid = 4242\n", stderr: "" } : { status: 1, stdout: "", stderr: "not found" };
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+
+    try {
+      const report = await installGuard({
+        prefix: tempDir(),
+        platform: "darwin",
+        uid: 501,
+        home: tempDir(),
+        env,
+        runner: run,
+        log: () => {},
+        pidWaitMs: 20,
+        lockWaitMs: 0,
+        healthWaitMs: 300,
+        healthPollMs: 25,
+      });
+
+      const pointer = readJson(pointerPath);
+      assert.notEqual(pointer, null, "the stray board owns the address");
+      assert.ok(stray !== null);
+      assert.equal(guardExit.status, 1, "the guard's own daemon did not start");
+      assert.match(guardExit.stderr, /BOARD_ALREADY_RUNNING|already owns/, "…and says why");
+
+      assert.equal(report.state, "unloaded", "the just-loaded unit was taken back out");
+      assert.equal(calls.filter((line) => /launchctl (bootstrap|load) /.test(line)).length, 1);
+      assert.equal(
+        calls.filter((line) => line.startsWith("launchctl bootout")).length,
+        1,
+        "one unload — not a keepalive loop",
+      );
+      assert.ok(calls.some((line) => line.startsWith(`launchctl bootout gui/501/${TASKD_LABEL}`)), calls.join("\n"));
+
+      // One writer, and it is the board that was already serving; the guard left it alone.
+      const lock = readJson(join(dir, WRITER_LOCK_FILENAME));
+      assert.equal(lock.pid, pointer.pid, "the surviving board still holds the lock");
+      assert.equal(existsSync(pointerPath), true, "the stray board's address was not removed");
+      assert.equal((await fetch(`${pointer.url}/health`)).status, 200, "the surviving board is still serving");
+    } finally {
+      if (stray !== null) {
+        stray.kill("SIGTERM");
+        await once(stray, "exit");
+      }
+    }
   });
 });
 
