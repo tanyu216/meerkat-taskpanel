@@ -195,6 +195,10 @@ function installEnv(home, path) {
     PATH: path,
     MEERKAT_TASKPANEL_TARGET_HOME: home,
     MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
+    // The one enable case (the dry-run preview) installs into a temp home, which the
+    // login-home guard (TP-0541) refuses by default; the preview is about the rendered
+    // lines, not the guard, so it takes the documented switch.
+    MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME: "1",
     // Pin the program root inside the temp home: the loop log now lives at
     // `<config root>/logs/`, and an inherited override would name a real directory.
     MEERKAT_TASKPANEL_CONFIG_DIR: join(home, ".meerkat-taskpanel"),

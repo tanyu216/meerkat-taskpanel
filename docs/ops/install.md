@@ -482,6 +482,34 @@ supervisor: reloaded (kind=claude, scheduler=launchd, units=…)
 supervisor:   reloaded com.meerkat-taskpanel.<agent>.claude.session — the definition on disk had changed and a loaded unit is only read at bootstrap
 ```
 
+**A temporary or alternate install root never touches the machine's service domain.** The
+supervisor acts on the **login user's** service domain, not on the prefix the install was
+pointed at: a launchd label is global inside `gui/<uid>`, and the `systemd --user` units and
+the user's crontab are the login session's. So `enable`, `disable` and the post-install
+restart are refused unless the install root (`--prefix` / `MEERKAT_TASKPANEL_TARGET_HOME`)
+**is** the login user's home as the operating system's account database records it for the
+uid (`getent passwd <uid>` on Linux, `dscl … NFSHomeDirectory` on macOS) — never as `$HOME`
+reports it, because that variable can be overridden. The units are still written and the
+rest of the install completes; only the service-manager action is skipped:
+
+```text
+supervisor: not enabled (kind=claude) — the install root /tmp/tmp.abc is not the login user's home /Users/alice
+supervisor:   the service domain is the login user's and machine-wide (a launchd label is global inside gui/<uid>,
+supervisor:   systemd --user and the user's crontab are the login session's), so an install from a temporary,
+supervisor:   alternate or overridden home would stop, replace or reload the real supervisor carrying the same label
+supervisor:   nothing was started or stopped — install under the login home, or pass
+supervisor:   --supervisor-allow-non-login-home only when this root really is that home
+```
+
+`--supervisor-allow-non-login-home` (env
+`MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME=1`) is the one explicit override — for a
+machine whose login home deliberately lives elsewhere. The default is refusal, and an
+unanswerable account lookup refuses too. `--supervisor=status` stays available because it
+only reads, but the machine-wide view reports "not inspected" from such a root. This gate
+exists because of a real outage (2026-12-01): a verification install run with `HOME` and
+`--prefix` both a temporary directory booted out the real supervisor job holding the same
+label, and every lane stopped until it was restored by hand.
+
 **A plain install restarts what it would otherwise leave stale.** The installer still never
 *loads*, *enables* or *disables* a unit on its own — starting a daemon stays the operator's
 call. It does **restart** a unit that is already running when the runtime tree under it

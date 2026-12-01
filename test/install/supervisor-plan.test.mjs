@@ -20,7 +20,7 @@ import { after, describe, it } from "node:test";
 import { createInstallHarness } from "./helpers/install-harness.mjs";
 import { QUEUE_FILES } from "../../src/orchestrator/queue.mjs";
 
-import { ACTIONS, LOOP_KINDS, SCHEDULERS, cronBlock, cronContentLines, cronMarkers, lingerState, machineStatus, poolReport, resolveScheduler, scanSetFromConfig, stripBlock, subscribeReport, subscribeStatusLine, supervisorBase, supervisorLabel, supervisorPaths } from "../../scripts/install/lib/supervisor.mjs";
+import { ACTIONS, LOOP_KINDS, SCHEDULERS, cronBlock, cronContentLines, cronMarkers, installRootVerdict, lingerState, machineStatus, poolReport, realLoginHome, resolveScheduler, scanSetFromConfig, stripBlock, subscribeReport, subscribeStatusLine, supervisorBase, supervisorLabel, supervisorPaths } from "../../scripts/install/lib/supervisor.mjs";
 
 const { makeTempDir, cleanup } = createInstallHarness({ prefix: "meerkat-taskpanel-plan-" });
 
@@ -283,6 +283,75 @@ describe("supervisor: the scheduler and the identifiers", () => {
         .systemdUnitDir,
       "/xdg/systemd/user",
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 1a — the login-home guard: the install root must be the *account database's* home
+// ---------------------------------------------------------------------------
+
+describe("supervisor: the login-home guard", () => {
+  it("resolves the login home from the uid's account record, never $HOME", () => {
+    // Linux: `getent passwd <uid>` — the record the OS itself would answer getpwuid with.
+    const linuxCalls = [];
+    const linux = (command, args) => {
+      linuxCalls.push([command, ...args]);
+      if (command === "getent" && args[0] === "passwd" && args[1] === "501") {
+        return { status: 0, stdout: "alice:x:501:20:Alice:/home/alice:/bin/bash\n", stderr: "" };
+      }
+      return { status: 1, stdout: "", stderr: "not found", error: null };
+    };
+    assert.equal(realLoginHome({ platform: "linux", uid: 501, run: linux }), "/home/alice");
+    assert.deepEqual(linuxCalls, [["getent", "passwd", "501"]]);
+
+    // macOS: the short name, then the record's NFSHomeDirectory.
+    const macCalls = [];
+    const mac = (command, args) => {
+      macCalls.push([command, ...args]);
+      if (command === "id" && args[0] === "-un") return { status: 0, stdout: "alice\n", stderr: "" };
+      if (command === "dscl") {
+        return { status: 0, stdout: "NFSHomeDirectory: /Users/alice\n", stderr: "" };
+      }
+      return { status: 1, stdout: "", stderr: "not found", error: null };
+    };
+    assert.equal(realLoginHome({ platform: "darwin", uid: 501, run: mac }), "/Users/alice");
+    assert.deepEqual(macCalls, [
+      ["id", "-un"],
+      ["dscl", ".", "-read", "/Users/alice", "NFSHomeDirectory"],
+    ]);
+
+    // A machine that cannot answer is `null`, never a guess (and never $HOME).
+    const missing = () => ({
+      status: null,
+      stdout: "",
+      stderr: "",
+      error: Object.assign(new Error("spawn missing ENOENT"), { code: "ENOENT" }),
+    });
+    assert.equal(realLoginHome({ platform: "linux", uid: 501, run: missing }), null);
+    assert.equal(realLoginHome({ platform: "darwin", uid: 501, run: missing }), null);
+  });
+
+  it("allows exactly the login home — and fails closed when either side is unknown", () => {
+    assert.deepEqual(installRootVerdict({ installRoot: "/Users/alice", realHome: "/Users/alice" }), {
+      allowed: true,
+      reason: "",
+    });
+    assert.equal(
+      installRootVerdict({ installRoot: "/Users/alice/", realHome: "/Users/alice" }).allowed,
+      true,
+      "a trailing separator is the same directory",
+    );
+
+    const refused = installRootVerdict({ installRoot: "/tmp/meerkat", realHome: "/Users/alice" });
+    assert.equal(refused.allowed, false);
+    assert.match(refused.reason, /\/tmp\/meerkat is not the login user's home \/Users\/alice/);
+
+    const explicit = installRootVerdict({ installRoot: "/tmp/meerkat", realHome: "/Users/alice", allowNonLogin: true });
+    assert.equal(explicit.allowed, true, "the documented explicit switch is the only way past the guard");
+
+    const unresolved = installRootVerdict({ installRoot: "/tmp/meerkat", realHome: null });
+    assert.equal(unresolved.allowed, false, "an unanswerable account database refuses, never guesses");
+    assert.match(unresolved.reason, /could not be resolved/);
   });
 });
 

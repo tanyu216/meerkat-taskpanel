@@ -34,6 +34,10 @@
 #                                  action for this agent kind (empty: only print the load command,
 #                                  which is what a plain install does)
 #   MEERKAT_TASKPANEL_SCHEDULER    which mechanism that action acts on (default: auto)
+#   MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME
+#                                  "1" to let the action run when the install root is not the
+#                                  login user's home (the account database's answer). Default:
+#                                  refused — the service domain is the real machine's.
 #
 # Everything is **idempotent**: re-running an installer with the same inputs leaves
 # the destination unchanged and exits 0. Existing files and configuration keys are
@@ -54,6 +58,7 @@ MEERKAT_TASKPANEL_SKIP_NODE_CHECK="${MEERKAT_TASKPANEL_SKIP_NODE_CHECK:-}"
 MEERKAT_TASKPANEL_CLAIM_UNASSIGNED="${MEERKAT_TASKPANEL_CLAIM_UNASSIGNED:-}"
 MEERKAT_TASKPANEL_SUPERVISOR="${MEERKAT_TASKPANEL_SUPERVISOR:-}"
 MEERKAT_TASKPANEL_SCHEDULER="${MEERKAT_TASKPANEL_SCHEDULER:-}"
+MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME="${MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME:-}"
 # The workflow channel's persisted answers. Empty means "not given" and falls back to
 # the supervisor's default (workflow on; the role catalog's default reviewer).
 MEERKAT_TASKPANEL_WORKFLOW="${MEERKAT_TASKPANEL_WORKFLOW:-}"
@@ -66,6 +71,7 @@ export MEERKAT_TASKPANEL_TARGET_HOME MEERKAT_TASKPANEL_AGENT_NAME MEERKAT_TASKPA
   MEERKAT_TASKPANEL_FORCE MEERKAT_TASKPANEL_DRY_RUN MEERKAT_TASKPANEL_NO_AUTOMATION \
   MEERKAT_TASKPANEL_MIN_NODE MEERKAT_TASKPANEL_SKIP_NODE_CHECK MEERKAT_TASKPANEL_CLAIM_UNASSIGNED \
   MEERKAT_TASKPANEL_SUPERVISOR MEERKAT_TASKPANEL_SCHEDULER \
+  MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME \
   MEERKAT_TASKPANEL_WORKFLOW MEERKAT_TASKPANEL_RECOVER_STALE \
   MEERKAT_TASKPANEL_RUNTIME_CHANGED
 
@@ -772,6 +778,10 @@ apply_supervisor() {
 
   dry=""
   [ -n "${MEERKAT_TASKPANEL_DRY_RUN:-}" ] && dry="--dry-run"
+  # The login-home gate's explicit switch (TP-0541). Without it the helper refuses
+  # enable/disable/restart from an install root that is not the login user's home.
+  allow_non_login=""
+  [ "${MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME:-}" = "1" ] && allow_non_login="--allow-non-login-home"
 
   # The status action reads the per-kind config; an install that skipped
   # `write_agent_config` (codex --no-automation) must still see a migrated file.
@@ -785,7 +795,7 @@ apply_supervisor() {
     --config "$TP_ENV" \
     --state-dir "$TP_STATE_DIR" \
     --legacy-state-dir "$TP_LEGACY_STATE_DIR" \
-    --scheduler "$scheduler" $dry || status=$?
+    --scheduler "$scheduler" $allow_non_login $dry || status=$?
 
   if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
     echo "$TP_ACTOR_KIND: the supervisor helper failed (exit $status)" >&2
@@ -813,12 +823,14 @@ supervisor_stale_report() {
 # the timers are untouched (they read the new code on their next fire). Prints
 # one line; never fatal, like the stale report above. Requires export_tp_env first.
 supervisor_restart_if_changed() {
+  allow_non_login=""
+  [ "${MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME:-}" = "1" ] && allow_non_login="--allow-non-login-home"
   node "$(script_dir)/lib/supervisor.mjs" restart-if-changed \
     --actor-kind "$TP_ACTOR_KIND" \
     --agent "$TP_AGENT" \
     --agent-base "$TP_AGENT_BASE" \
     --config "$TP_ENV" \
-    --scheduler "${MEERKAT_TASKPANEL_SCHEDULER:-auto}" || true
+    --scheduler "${MEERKAT_TASKPANEL_SCHEDULER:-auto}" $allow_non_login || true
 }
 
 # install_scheduling — write the scheduling units, then apply the supervisor action.

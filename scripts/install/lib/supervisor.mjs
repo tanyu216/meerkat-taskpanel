@@ -71,6 +71,11 @@ export const ACTIONS = Object.freeze(["enable", "disable", "status"]);
 export const INTERNAL_ACTIONS = Object.freeze(["machine-status", "restart-if-changed", "relocate-state"]);
 /** The mechanisms `--scheduler` may name, plus `auto` (this platform's one). */
 export const SCHEDULERS = Object.freeze(["auto", "launchd", "systemd", "cron"]);
+/**
+ * Actions that start, stop or reload a job in the **machine's** service domain. None of
+ * them may run from an install root that is not the login user's home (TP-0541).
+ */
+const GUARDED_ACTIONS = new Set(["enable", "disable", "restart-if-changed"]);
 /** The actor kinds that run the supervisor. */
 export const LOOP_KINDS = Object.freeze(["claude", "codex", "pi"]);
 /** Every systemd user unit the loop installs — copied before `daemon-reload`. */
@@ -364,6 +369,90 @@ export function resolveScheduler(requested, platform) {
   if (platform === "darwin") return "launchd";
   if (platform === "linux") return "systemd";
   return "cron";
+}
+
+/**
+ * The login user's home as the operating system's **account database** has it, for `uid`.
+ *
+ * Never `$HOME`: an install may be pointed at a temporary or alternate home by its caller,
+ * and the supervisor's service domain is the *login user's* — a launchd label is global
+ * inside `gui/<uid>`, and `systemd --user` and the user's crontab are the login session's.
+ * `null` when the machine cannot answer; the caller fails closed.
+ *
+ * @param {{platform?: string, uid?: number|null, run?: typeof spawnSync}} [options]
+ * @returns {string|null}
+ */
+export function realLoginHome(options = {}) {
+  const platform = options.platform ?? process.platform;
+  const uid = options.uid ?? process.getuid?.() ?? null;
+  const run = options.run ?? spawnSync;
+  if (uid === null) return null;
+  if (platform === "darwin") {
+    // macOS has no getent: the short name first, then the record's home field.
+    const who = runStep({ command: "id", args: ["-un"] }, run);
+    const user = who.stdout.trim();
+    if (!who.ok || user === "") return null;
+    const record = runStep(
+      { command: "dscl", args: [".", "-read", `/Users/${user}`, "NFSHomeDirectory"] },
+      run,
+    );
+    if (!record.ok) return null;
+    const match = /NFSHomeDirectory:\s*(.+)/.exec(record.stdout);
+    return match ? match[1].trim() : null;
+  }
+  // Linux and the other POSIX systems with glibc: the passwd entry for the uid.
+  const entry = runStep({ command: "getent", args: ["passwd", String(uid)] }, run);
+  if (!entry.ok) return null;
+  const fields = entry.stdout.trim().split(":");
+  return fields.length >= 6 && fields[5] !== "" ? fields[5] : null;
+}
+
+/**
+ * May supervisor actions run from `installRoot`?
+ *
+ * Allowed only when the root **is** the login user's home as the account database reports
+ * it — or when the operator passed the explicit switch, which exists for a machine whose
+ * login home deliberately lives elsewhere. An unresolved account record refuses rather
+ * than guesses: this gate exists because getting it wrong takes the real loop down.
+ *
+ * @param {{installRoot?: string|null, realHome?: string|null, allowNonLogin?: boolean}} options
+ * @returns {{allowed: boolean, reason: string}}
+ */
+export function installRootVerdict({ installRoot, realHome, allowNonLogin = false }) {
+  if (allowNonLogin) return { allowed: true, reason: "" };
+  const root = typeof installRoot === "string" && installRoot.trim() !== "" ? resolve(installRoot) : null;
+  if (root === null) {
+    return { allowed: false, reason: "the install root could not be determined" };
+  }
+  if (typeof realHome !== "string" || realHome.trim() === "") {
+    return { allowed: false, reason: "the login user's home could not be resolved from the account database" };
+  }
+  const home = resolve(realHome);
+  if (home !== root) {
+    return { allowed: false, reason: `the install root ${root} is not the login user's home ${home}` };
+  }
+  return { allowed: true, reason: "" };
+}
+
+/**
+ * The lines an action prints when the login-home guard refuses it: what was not done, why
+ * the service domain is not this install's to touch, and the two safe ways forward.
+ *
+ * @param {ReturnType<typeof supervisorPaths>} paths
+ * @param {string} action
+ * @param {{reason: string}} verdict
+ * @returns {string[]}
+ */
+function loginHomeRefusalLines(paths, action, verdict) {
+  const verb = action === "disable" ? "disabled" : action === "restart-if-changed" ? "restarted" : "enabled";
+  return [
+    `supervisor: not ${verb} (kind=${paths.actorKind}) — ${verdict.reason}`,
+    "supervisor:   the service domain is the login user's and machine-wide (a launchd label is global inside gui/<uid>,",
+    "supervisor:   systemd --user and the user's crontab are the login session's), so an install from a temporary,",
+    "supervisor:   alternate or overridden home would stop, replace or reload the real supervisor carrying the same label",
+    "supervisor:   nothing was started or stopped — install under the login home, or pass",
+    "supervisor:   --supervisor-allow-non-login-home only when this root really is that home",
+  ];
 }
 
 /**
@@ -1178,7 +1267,8 @@ export function staleWarningLines(paths, mechanismName, platform) {
  *
  * @param {{action: string, scheduler?: string, paths: ReturnType<typeof supervisorPaths>,
  *          platform?: string, uid?: number|null, user?: string, run?: typeof spawnSync,
- *          dryRun?: boolean, staleOnly?: boolean, log?: (line: string) => void}} options
+ *          dryRun?: boolean, staleOnly?: boolean, log?: (line: string) => void,
+ *          installRoot?: string, realHome?: string|null, allowNonLoginHome?: boolean}} options
  */
 /**
  * Relocate the legacy state directory before an enable.
@@ -1270,9 +1360,28 @@ export function runSupervisorAction(options) {
   const scheduler = options.scheduler ?? "auto";
   const log = options.log ?? ((line) => process.stdout.write(`${line}\n`));
   const requested = resolveScheduler(scheduler, platform);
+  const uid = options.uid ?? process.getuid?.() ?? null;
+
+  // The 2026-12-01 outage: a verification run with `HOME` and `--prefix` both a temp
+  // directory took the real supervisor down, because the launchd label it booted out is
+  // the login user's. A foreign install root may write units and print instructions, but
+  // it must never reach a service manager — so this gate runs before any mechanism is
+  // built or probed, and the status action (read-only) stays available.
+  if (GUARDED_ACTIONS.has(action)) {
+    const verdict = installRootVerdict({
+      installRoot: options.installRoot ?? dirname(paths.agentBase),
+      realHome: options.realHome !== undefined ? options.realHome : realLoginHome({ platform, uid, run }),
+      allowNonLogin: options.allowNonLoginHome === true,
+    });
+    if (!verdict.allowed) {
+      for (const line of loginHomeRefusalLines(paths, action, verdict)) log(line);
+      return action === "restart-if-changed" ? 0 : 1;
+    }
+  }
+
   const withUnits = (mechanism) =>
     `kind=${paths.actorKind}, scheduler=${mechanism.name}, units=${mechanism.unitsReport}`;
-  const all = mechanisms({ paths, uid: options.uid ?? process.getuid?.() ?? null, run });
+  const all = mechanisms({ paths, uid, run });
 
   // An internal, read-only variant of `status`: report only whether a mechanism has this
   // kind's units loaded, for an install that just rewrote them. No daemon action.
@@ -1465,12 +1574,15 @@ export function runSupervisorAction(options) {
 
 const USAGE = `Usage: node scripts/install/lib/supervisor.mjs <enable|disable|status|restart-if-changed> --actor-kind <kind> \\
          --agent <name> --agent-base <dir> [--config <file>] \\
-         [--scheduler auto|launchd|systemd|cron] [--dry-run]
+         [--scheduler auto|launchd|systemd|cron] [--dry-run] [--allow-non-login-home]
 
 Loads, unloads or reports one loop agent kind's supervisor units — the opt-in path
 docs/scheduling.md defines. \`restart-if-changed\` re-runs the session/subscribe
 units that are already loaded, so a pool that is still executing the previous
 code picks up the freshly installed tree; it never loads a stopped unit.
+\`enable\`, \`disable\` and \`restart-if-changed\` refuse to act unless the install
+root is the login user's home (the account database's answer for the uid);
+\`--allow-non-login-home\` is the explicit, documented override.
 Called by scripts/install/_common.sh; not meant to be run by hand.
 `;
 
@@ -1488,10 +1600,22 @@ function machineStatusMain(argv) {
     else if (arg === "--agent") opts.agent = value();
     else if (arg === "--enabled") opts.enabled = value();
     else if (arg === "--action") opts.action = value();
+    else if (arg === "--allow-non-login-home") opts.allowNonLoginHome = true;
     else {
       process.stderr.write(`supervisor: unknown option: ${arg}\n`);
       return 2;
     }
+  }
+  // The same gate as the action itself: this report probes every mechanism on the
+  // machine, so it is exactly as unsafe from a temporary/alternate install root.
+  const verdict = installRootVerdict({
+    installRoot: opts.home ?? homedir(),
+    realHome: realLoginHome({}),
+    allowNonLogin: opts.allowNonLoginHome === true,
+  });
+  if (!verdict.allowed) {
+    process.stdout.write(`supervisor: machine: not inspected — ${verdict.reason}\n`);
+    return 0;
   }
   const report = machineStatus(opts);
   const loaded = report.loadedKinds;
@@ -1537,6 +1661,7 @@ function main(argv) {
     const value = () => rest[++i];
     if (arg === "--dry-run") opts.dryRun = true;
     else if (arg === "--stale-only") opts.staleOnly = true;
+    else if (arg === "--allow-non-login-home") opts.allowNonLoginHome = true;
     else if (arg === "--actor-kind") opts.actorKind = value();
     else if (arg === "--agent") opts.agent = value();
     else if (arg === "--agent-base") opts.agentBase = value();
@@ -1577,6 +1702,7 @@ function main(argv) {
     user: env.USER ?? env.LOGNAME ?? "",
     dryRun: opts.dryRun,
     staleOnly: opts.staleOnly === true,
+    allowNonLoginHome: opts.allowNonLoginHome === true,
   });
 }
 

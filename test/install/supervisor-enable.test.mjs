@@ -181,6 +181,12 @@ function installEnv(home, manager, extra = {}) {
     // The hub stop resolves a board and signals a process; its own cases live in
     // `hub-stop.test.mjs`. Contract's test-only bypass.
     MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
+    // Every case here installs into a temp home, while the login-home guard (TP-0541)
+    // compares the install root with the *account database's* home. This suite is about
+    // the enable mechanics, so it uses the contract's explicit switch; the guard's own
+    // cases (the last describe) leave it out — and fake the account record when they need
+    // "this root is the login home".
+    MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME: "1",
     // `systemdUserDir` prefers an absolute `XDG_CONFIG_HOME` over `$HOME/.config` — right
     // for systemd, but it means an inherited value decides where the units land. Pin it
     // to the directory this suite asserts; a case that wants to exercise the variable
@@ -190,6 +196,33 @@ function installEnv(home, manager, extra = {}) {
     ...manager.env,
     ...extra,
   };
+}
+
+/**
+ * Make the account database name `home` as the login user's home on this platform, so an
+ * install rooted there is indistinguishable from one on the real login home. The lookup
+ * command is faked on PATH exactly as the service managers are: the guard must read the
+ * account record, never `$HOME` (which every case already points at the temp home).
+ */
+function fakeLoginHome(manager, home) {
+  if (process.platform === "darwin") {
+    const path = join(manager.dir, "dscl");
+    writeFileSync(path, `#!/usr/bin/env bash\nprintf 'NFSHomeDirectory: ${home}\\n'\n`, "utf8");
+    chmodSync(path, 0o755);
+    return;
+  }
+  const path = join(manager.dir, "getent");
+  writeFileSync(
+    path,
+    [
+      "#!/usr/bin/env bash",
+      '[ "$1" = "passwd" ] || exit 1',
+      `printf 'fake:x:%s:%s::' "$2" "$(id -g)"; printf '%s' '${home}'; printf ':/bin/sh\\n'`,
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  chmodSync(path, 0o755);
 }
 
 /** Every line the fake manager was asked to run. */
@@ -1330,5 +1363,102 @@ describe("install.sh: reload after a take-down race", () => {
     const reload = calls(manager).slice(before).filter((line) => /^launchctl (bootout|bootstrap) /.test(line));
     const sessionBootstraps = reload.filter((line) => line.includes("com.meerkat-taskpanel.session.plist"));
     assert.equal(sessionBootstraps.length, 2, "the refused bootstrap is retried once the job is gone");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 1b — the login-home guard (TP-0541): a temporary / alternate install root
+//      must never touch the real machine's service domain
+// ---------------------------------------------------------------------------
+
+describe("install.sh: the login-home guard", () => {
+  it("a plain install from a non-login home refuses to enable — zero manager calls", () => {
+    // The 2026-12-01 outage: a verification run with HOME and --prefix both a temp dir
+    // left the supervisor default (enable), which booted out the real gui/<uid> job by
+    // label. The criterion is the account database's home for the uid, not $HOME.
+    const home = makeTempDir();
+    const manager = fakeManager();
+    const env = installEnv(home, manager, { MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME: "" });
+    const run = runInstall(
+      ["--target", "claude", "--agent-name", "alice", "--prefix", home, "--scheduler", "launchd"],
+      env,
+    );
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(calls(manager), [], "not even a launchctl print probe — the guard precedes every mechanism");
+    assert.match(run.stdout, /supervisor: not enabled \(kind=claude\) — the install root .* is not the login user's home/);
+    assert.match(run.stdout, /--supervisor-allow-non-login-home/, "the output names the safe way forward");
+    assert.doesNotMatch(run.stdout, /supervisor: enabled/, "it never claims the supervisor was enabled");
+    // The rest of the install completed: the units are on disk for the operator to load.
+    assert.ok(existsSync(join(home, ".claude", "scheduling", "launchd", "com.meerkat-taskpanel.session.plist")));
+    assert.match(run.stdout, /== install summary ==/);
+  });
+
+  it("also refuses an explicit --supervisor=enable until the documented switch is given", () => {
+    const home = makeTempDir();
+    const manager = fakeManager();
+    const env = installEnv(home, manager, { MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME: "" });
+    const args = [
+      "--target", "claude", "--agent-name", "alice", "--prefix", home,
+      "--supervisor=enable", "--scheduler=launchd",
+    ];
+
+    const refused = runInstall(args, env);
+    assert.equal(refused.status, 0, refused.stderr);
+    assert.deepEqual(loads(manager), [], "an explicit enable is refused too, by default");
+    assert.match(refused.stdout, /supervisor: not enabled/);
+
+    const allowed = runInstall([...args, "--supervisor-allow-non-login-home"], env);
+    assert.equal(allowed.status, 0, allowed.stderr);
+    assert.match(
+      allowed.stdout,
+      enabledLine("claude", "launchd", "com.meerkat-taskpanel.alice.claude.session,.ping,.continue,.subscribe"),
+      "the explicit switch is the documented escape",
+    );
+    assert.equal(loads(manager).length, 4);
+  });
+
+  it("an install rooted at the login home keeps the existing enable sequence", () => {
+    const home = makeTempDir();
+    const manager = fakeManager();
+    // The account database names this root as the login home — the guard's allowed side,
+    // with no switch involved.
+    fakeLoginHome(manager, home);
+    const env = installEnv(home, manager, { MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME: "" });
+    const run = runInstall(
+      ["--target", "claude", "--agent-name", "alice", "--prefix", home, "--scheduler", "launchd"],
+      env,
+    );
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(
+      run.stdout,
+      enabledLine("claude", "launchd", "com.meerkat-taskpanel.alice.claude.session,.ping,.continue,.subscribe"),
+    );
+    const scheduling = join(home, ".claude", "scheduling", "launchd");
+    assert.deepEqual(
+      loads(manager),
+      [
+        `launchctl bootstrap gui/${UID} ${join(scheduling, "com.meerkat-taskpanel.session.plist")}`,
+        `launchctl bootstrap gui/${UID} ${join(scheduling, "com.meerkat-taskpanel.ping.plist")}`,
+        `launchctl bootstrap gui/${UID} ${join(scheduling, "com.meerkat-taskpanel.continue.plist")}`,
+        `launchctl bootstrap gui/${UID} ${join(scheduling, "com.meerkat-taskpanel.subscribe.plist")}`,
+      ],
+      "the pre-existing sequence, unchanged",
+    );
+  });
+
+  it("suppresses the machine view as well, so a multi-kind default install still asks no manager", () => {
+    const home = makeTempDir();
+    const manager = fakeManager();
+    const env = installEnv(home, manager, { MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME: "" });
+    const run = runInstall(
+      ["--target", "claude,codex", "--no-server", "--agent-name", "alice", "--prefix", home, "--scheduler", "launchd"],
+      env,
+    );
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(calls(manager), [], "the machine-status report probes nothing from a foreign root");
+    assert.match(run.stdout, /supervisor: machine: not inspected/);
   });
 });
