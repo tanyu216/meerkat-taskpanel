@@ -137,6 +137,20 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(makefile, /make check/i);
   });
 
+  it("requires the standard to use named constants or enums instead of bare string literals", () => {
+    const scaffold = read("references/scaffold.md");
+    assert.match(scaffold, /string literal/i, "the scaffold names the bare string literal");
+    assert.match(scaffold, /named constant|enum member/i, "the scaffold names the replacement");
+    assert.match(scaffold, /docs\/tech-spec\.md/, "the rule lands in the project standard");
+
+    const check = read("references/self-check.md");
+    assert.match(
+      check,
+      /string literal|named constant|enum member/i,
+      "the self-check audits the standard's rule",
+    );
+  });
+
   it("defines one gate list and three local layers", () => {
     const gates = read("references/ci-gates.md");
     for (const layer of ["pre-commit", "pre-push", "pre-tag"]) {

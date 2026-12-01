@@ -11,8 +11,9 @@ without evidence is not met.
   posture were read; every named path resolves.
 - **C2. Tree.** The planned tree is instantiated exactly; entry files, tests, docs and migrations
   exist; the README leads a newcomer to the entry.
-- **C3. Standard.** `docs/tech-spec.md` has every section, no `TBD`, and every rule names its
-  enforcement point.
+- **C3. Standard.** `docs/tech-spec.md` has every section, no `TBD`, every rule names its
+  enforcement point, and it states that a shared string value or closed vocabulary is a named
+  constant or an enum member — never a bare literal.
 - **C4. Artifacts.** Contract helper, configuration surface and typed loader, constants and enum
   homes, logging module and correlation id exist, or their recorded `n/a`.
 - **C5. Build and quality.** Build manifest and lockfile, install/build/run/test/lint/typecheck
