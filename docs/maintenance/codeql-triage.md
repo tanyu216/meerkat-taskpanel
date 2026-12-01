@@ -76,3 +76,8 @@ After the dismissals, re-run the analysis on the same diff (Actions → the fail
 `security-scan` run → *Re-run all jobs*) and confirm the new `CodeQL` check-run conclusion.
 A dismissed alert is closed across branches, so the pull request comparison sees no new open
 alert; a result that reappears means the dismissal did not cover that alert.
+
+On a pull request that has already merged, the annotated `CodeQL` check run is pre-merge and is
+not recreated by a re-run (observed on PR #7, TP-0548). Verify instead from the re-run
+workflow's `SAST (CodeQL)` job — `Successfully uploaded results` in its log — and its
+`security-success` job, both green on the same head sha.
