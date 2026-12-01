@@ -226,6 +226,29 @@ bash install.sh --target claude,server,pi
 
 配置只有安装根下的一份 `.env`。进程环境逐键优先，`.env.example` 列出了看板会读的每一个键。supervisor 默认启用；怎么关掉，见[安装文档](docs/ops/install.md)。
 
+### 安装到助理类 Agent（OpenClaw / WorkBuddy / 豆包工作 GUI）
+
+上面几类平台跑 loop；**OpenClaw**、**WorkBuddy**、**豆包工作 GUI** 这类个人助理自带聊天/IM
+窗口，也能加载 Agent Skills，因此可以当看板的人这边的入口。把两个 skill——`meerkat`
+（看板契约）和 `meerkat-chat`（你的对话台）——装进助理自己的 skills 目录：
+
+```bash
+npx meerkat-taskpanel install --target openclaw
+npx meerkat-taskpanel install --target workbuddy
+npx meerkat-taskpanel install --target doubao-gui --profile Work   # profile 可省略
+```
+
+装好后，直接在你平时聊天的窗口里管任务：“建一张卡：……”“看板现在有什么在等我？”
+“回答 TP-0123”“验收 TP-0123”。它用自己的 IM 窗口承载对话，背后调用 `taskctl` 读写看板。
+它不是一个 worker：不会安装 director 或角色 skill、不写 `taskctl` shim，也不会安装任何
+定时任务；`--target all` 永远不包含这三个助理。OpenClaw 和 WorkBuddy 读各自的 native
+skills 目录；豆包 GUI 需要在**本地电脑模式**下新开会话加载技能，并且看板必须从这台机器可达
+（同机或同一局域网）。profile 选择、token 权限与卸载见
+[安装文档](docs/ops/install.md#personal-assistant-skill-hosts)。
+
+一句话：助理自带的 IM 窗口就是看板的前台——你在哪儿聊天，就在哪儿管任务；真正的工程开发
+仍交给 Claude Code、Codex、Pi 的 loop。
+
 ### 一句 prompt 建卡
 
 装好 board skill 后，一句话就够。Agent 会建卡、冻结验收基线，并选好验收模式。

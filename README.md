@@ -226,6 +226,32 @@ Every bundle write merges into what is already there and is safe to repeat: a se
 
 Configuration is one `.env` at the install root. The process environment wins key by key, and `.env.example` lists every key the board reads. The supervisor starts by default; [the install doc](docs/ops/install.md) covers turning it off.
 
+### Install into an assistant agent (OpenClaw, WorkBuddy, Doubao Work GUI)
+
+The kinds above run the loop. Personal-assistant agents such as **OpenClaw**, **WorkBuddy**
+and **Doubao Work GUI** already have a chat/IM window and can load Agent Skills, so they can
+be the human side of the board. Install the two skills — `meerkat` (the board contract) and
+`meerkat-chat` (your console) — into the assistant's own skills directory:
+
+```bash
+npx meerkat-taskpanel install --target openclaw
+npx meerkat-taskpanel install --target workbuddy
+npx meerkat-taskpanel install --target doubao-gui --profile Work   # profile is optional
+```
+
+Then manage the board where you already chat: "create a card for …", "what is waiting on
+me?", "answer TP-0123", "accept TP-0123". The assistant carries the conversation in its own
+IM window and calls `taskctl` behind the scenes to read and write the board. It is not a
+worker — no director or role skills, no `taskctl` shim and no scheduling unit are installed,
+and `--target all` never includes these hosts. OpenClaw and WorkBuddy read their native
+skills directory; the Doubao GUI loads the skills in **local computer mode** in a new
+conversation, and the board must be reachable from that machine (same host or local
+network). Profiles, token scoping and uninstall are in
+[the install doc](docs/ops/install.md#personal-assistant-skill-hosts).
+
+In short: the assistant's IM window becomes the board's front desk — you manage tasks where
+you already talk, while the engineering work still runs on Claude Code, Codex or Pi.
+
 ### Create a card with one prompt
 
 Once the board skill is installed, one sentence is enough. The agent opens the card, freezes its acceptance baseline and picks the acceptance mode.
