@@ -137,6 +137,20 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(makefile, /make check/i);
   });
 
+  it("requires the standard to use named constants or enums instead of bare string literals", () => {
+    const scaffold = read("references/scaffold.md");
+    assert.match(scaffold, /string literal/i, "the scaffold names the bare string literal");
+    assert.match(scaffold, /named constant|enum member/i, "the scaffold names the replacement");
+    assert.match(scaffold, /docs\/tech-spec\.md/, "the rule lands in the project standard");
+
+    const check = read("references/self-check.md");
+    assert.match(
+      check,
+      /string literal|named constant|enum member/i,
+      "the self-check audits the standard's rule",
+    );
+  });
+
   it("defines one gate list and three local layers", () => {
     const gates = read("references/ci-gates.md");
     for (const layer of ["pre-commit", "pre-push", "pre-tag"]) {
@@ -226,6 +240,26 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(release, /healthcheck/i);
     assert.match(release, /rollback/i);
     assert.match(release, /post-deploy check/i);
+  });
+
+  it("binds the standard to the agent entry before coding", () => {
+    const instructions = read("references/agent-instructions.md");
+    assert.match(instructions, /docs\/tech-spec\.md/, "the entry points at the standard");
+    assert.match(instructions, /before\s+writing code/i, "the entry says when to read the standard");
+    assert.match(instructions, /technical standard/i, "the entry names the standard's authority");
+
+    const skill = read();
+    assert.match(skill, /before\s+writing code/i, "SKILL.md carries the before-coding rule");
+    assert.match(skill, /technical standard/i, "SKILL.md names the standard's authority");
+
+    const scaffold = read("references/scaffold.md");
+    assert.match(scaffold, /agent-instruction/i, "the scaffold routes the standard to the entry");
+    assert.match(scaffold, /before\s+writing code/i, "the scaffold states the before-coding rule");
+    assert.match(scaffold, /technical standard/i, "the scaffold names the standard's authority");
+
+    const check = read("references/self-check.md");
+    assert.match(check, /before\s+writing code/i, "C8 audits the before-coding rule");
+    assert.match(check, /technical standard/i, "C8 audits the standard's authority");
   });
 
   it("owns the project rules under docs/agents", () => {

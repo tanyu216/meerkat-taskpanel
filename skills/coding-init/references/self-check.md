@@ -11,8 +11,9 @@ without evidence is not met.
   posture were read; every named path resolves.
 - **C2. Tree.** The planned tree is instantiated exactly; entry files, tests, docs and migrations
   exist; the README leads a newcomer to the entry.
-- **C3. Standard.** `docs/tech-spec.md` has every section, no `TBD`, and every rule names its
-  enforcement point.
+- **C3. Standard.** `docs/tech-spec.md` has every section, no `TBD`, every rule names its
+  enforcement point, and it states that a shared string value or closed vocabulary is a named
+  constant or an enum member — never a bare literal.
 - **C4. Artifacts.** Contract helper, configuration surface and typed loader, constants and enum
   homes, logging module and correlation id exist, or their recorded `n/a`.
 - **C5. Build and quality.** Build manifest and lockfile, install/build/run/test/lint/typecheck
@@ -23,9 +24,10 @@ without evidence is not met.
 - **C7. Documents.** README, GLOSSARY, CONTRIBUTING and CHANGELOG exist; the community set exists
   or records `n/a`; no fact is owned twice.
 - **C8. Agent instructions.** The host's `init` step wrote the baseline; every command and pointer
-  resolves; the entry points at `docs/agents/` and names every `review-scenarios/` file by name
-  with its `Applies to:` summary, and `scripts/agent-entry.mjs --check` passes; every line the
-  entry already carried is still there.
+  resolves; the entry points at `docs/tech-spec.md` and states that a session reads it before
+  writing code and uses it as the technical standard; it points at `docs/agents/` and names every
+  `review-scenarios/` file by name with its `Applies to:` summary, and
+  `scripts/agent-entry.mjs --check` passes; every line the entry already carried is still there.
 - **C9. Security toolchain.** Four arms with tool, version floor, command, report path and waiver
   policy; `security-tools.mjs --check` passes, or the arm records `n/a — offline`.
 - **C10. CI.** The remote push runs install → lint/format/typecheck → full tests with coverage →

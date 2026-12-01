@@ -7,6 +7,207 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-01
+
+### Added
+
+- **install:** target the Doubao GUI profile directly for skill hosts (TP-0545)
+- **install:** add personal-assistant skill hosts and the Doubao GUI bundle (TP-0545)
+- **foundation:** own the cross-layer vocabularies and measure the landing tier
+- **intake:** route a remote-project create through intake
+- **web/detail:** show the session's workspace — its directory and lane branch
+- **verify:** gate business strings at one source with a reviewable baseline
+- **loop:** close lane worktrees out and repair half-cleaned ones
+- **api:** split the card read into summary and item shapes
+- **coding-init:** migrate an earlier run's page name
+- **worktrees:** scope the guard with docs/agents/worktree-scope.json
+- **worktrees:** name the rules page branch-worktree-workflow
+- **coding-init:** render review-scenario entry bullets from Applies to
+- **session:** a zeroed cumulative reading never erases a good snapshot (TP-0418)
+- **session:** Codex and Pi token telemetry — P3 of the session plan (TP-0418)
+- **telemetry:** read Claude's cumulative modelUsage and render the Tokens row (TP-0417)
+- **telemetry:** five structured skill sources and a per-dispatch catalog (TP-0419)
+- **assignee:** record the assignment snapshot from the role catalog (TP-0441)
+- **session:** model, duration and role skill telemetry — P1 of the session plan
+- **web:** drawer property grid gains the card's created stamp
+- **drawer:** gloss the 后置 group under its title
+- **orchestrator:** remind the chat of human-owned stalls
+- **drawer:** show the stall watchdog's reason, paths and next step
+- **stall:** a symptom-level watchdog for a card that stops progressing
+- **runtime-dir:** hide an untracked .meerkat/ from git status locally
+- **drawer:** list the review cards auditing this card in Relations
+- **drawer:** list the cards this card blocks in the Relations tab
+- **loop:** scope wake and poll to this host's projects.json
+- **loop:** measure turn age and name the human release path
+- **loop:** remove the per-turn wall-clock cap
+- **orchestrator:** load the claude role skill inline instead of an opener turn
+- **web:** warn on a running session's resume command
+- **session:** publish the runtime id and offer a copyable resume command
+- **director:** decide by default; reserve the human for unsure strategy, architecture and implementation
+- **web:** trim the evolution drawer to goal and progress
+- **director:** bounded lens delegation at replan/checkpoint (TP-0366)
+- **evolution:** decision packet for replan/checkpoint rows
+- **web:** state an evolution's criteria once, in the Acceptance tab (TP-0368)
+- **evolution:** let the Director append a criterion (ADR 0037)
+- **prototype:** give the evolution one criteria list, in the Acceptance tab (TP-0367)
+- **evolution:** rename aim to goal and raise the criteria ceiling to 128
+- **evolution:** test the aim against the criteria and diverge at a checkpoint
+- **web:** state a card's subtask progress in the drawer
+- **web:** move an evolution's earlier increments into Relations
+- **server:** declare and enforce the SSE resource bounds (TP-0344)
+- **web:** data-driven descendant cards and a card subtask meter
+- **web:** show every kind's drawer badge and lead the head with Live
+- **web:** epic progress line, review target line and drawer Reviews group (TP-0339)
+- **web:** show an epic's subtask progress and a review's audited card (TP-0339)
+- **coding-init:** ship the gate layers and a GitLab pipeline
+- **install:** seed the fleet cap from the host's vCPU count
+- **orchestrator:** lower the default card-session cap to 8
+- **orchestrator:** put a landing hold on the card trail
+- **evolution:** P7 worker re-read, in-turn self-check and docs/skills closeout
+- **web:** ripple the Live dot instead of scaling it
+- **orchestrator:** recover a dead worker's row on a 1 s clock (TP-0277)
+- **orchestrator:** pause new turns while the host CPU is saturated (TP-0278)
+- **web:** breathe the Live dot and repeat the badge in the drawer head
+- **sessions:** the board reaps its own dead session rows (TP-0283)
+- **observability:** time the skill opener (TP-0279)
+- **orchestrator:** decouple planning from turns in the resident pool (TP-0275)
+- **evolution:** budget, epochs and observability (TP-0233)
+- **board:** mark a card whose session is genuinely live (TP-0260)
+- **web:** make review a Kind filter row and drop the review switch (TP-0261)
+- **web:** every card states its kind; reopen control is a button (TP-0259)
+- **events:** project projection for events follow/tail --project (TP-0257)
+- **orchestrator:** raise the default card-session concurrency cap to 16
+- **evolution:** the replan phase, its two decision actions and dedicated settle probes (TP-0232)
+- **evolution:** gate an APPROVE on frozen criteria and their commands (TP-0231)
+- **evolution:** make the second container kind behave like a container (TP-0230)
+- **evolution:** web badge, kind filter, create panel, drawer brief and progress
+- **acceptance:** derive acceptance_ready on the wire, clients read it
+- **roles:** record placements and migrate roles between agent kinds
+- **evolution:** intake draft, human freeze and the safety-cap raise
+- **evolution:** add the evolution kind, its brief and shape guards
+- **relations:** raise parent fan-in cap to 32
+- **skill:** judge director decisions by the most correct solution
+- **drawer:** give the relations area its own tab
+- **drawer:** give prerequisite rows the card-row status shape
+- **landing:** keep the verdict across a merge conflict
+- **drawer:** show each subtask's status as a card row
+- **install:** enable the supervisor by default
+- **orchestrator:** land lanes in the project's integration worktree
+
+### Changed
+
+- **loop:** bind foundation-only loop vocabularies and guard them (TP-0540)
+- **business-strings:** bind orchestrator duplicates to their sources
+- **business-strings:** bind cli and server duplicates to their sources
+- **business-strings:** bind core and foundation duplicates to their sources
+- **vocabulary:** widen the browser mirror and bind the web call sites
+- **vocabulary:** bind the activity event writers to ACTIVITY_EVENT
+- **orchestrator:** keep the queue-row literal in the openTriage filter
+- **status:** source every status value from the foundation constants
+- **loop:** name the shared wire values in foundation (TP-0513)
+- **errors:** source every error code from the ERROR_CODE names table
+- **loop:** name the close-out card states, cite the terminal enum
+- **catalog:** one assignee-range reader; ADR matches the send rule (TP-0441)
+- **B16:** session telemetry strip — model, tokens, time, skills
+- **skills:** merge the Linus workflow and self-check into work.md
+- **skills:** keep the contract and delegate craft
+- **reviewer:** verify a non-commit delivery at its locator
+- **worker:** generalize the default executor beyond code work
+- **director:** one authoritative home per rule
+- **create:** one composer, no evolution kind switch (R20)
+- **skills:** move the review card contract into the lifecycle layer
+- **skills:** move project rules and worktrees into coding-init
+- **skills:** move system initialization into coding-init
+- **session:** keep the no_plan doc beside its function (TP-0233)
+- **evolution:** badge, kind filter, evolution create, drawer and progress
+- **jobs:** remove the renamed source files
+- **jobs:** drop the product- prefix from the scenario files
+- **jobs:** route the role through three scenario files
+- **orchestrator:** drop the unused runGit import from board
+
+### Fixed
+
+- **skill:** keep the container image path out of the Doubao bundle
+- **install:** refuse supervisor actions from a non-login install root
+- **vocabulary:** leave the intake example ladder literal
+- **intake:** let a worker's own intake request wake the owning supervisor
+- **orchestrator:** bind queue-row done to QUEUE_STATUS.DONE
+- **verify:** skip a shebang line in the business-strings lexer
+- **loop:** judge half-cleaned lanes by card state and orphan grace
+- **orchestrator:** move an unusable lane slot aside before re-attaching (TP-0493)
+- **watchdog:** never judge an epic or evolution container a stall (TP-0495)
+- **doctor:** count a missing worker worktree only while its session is open (TP-0494)
+- **orchestrator:** re-attach a lane branch left behind by a killed worktree add (TP-0493)
+- **web/dom-smoke:** serve the item read's five collections from the fixture
+- **web:** stop showing the session cost estimate (TP-0483)
+- **session:** keep an interrupted turn's reading and publish telemetry at init
+- **comments:** make limit 0 a real no-cap read, and refuse a negative bound
+- **web:** keep the drawer's 200-row trail and refresh a closed drawer from the summary read
+- **worktrees:** never let a free zone license the scope file
+- **orchestrator:** strip an attached input redirect < from a skill read path
+- **orchestrator:** do not count redirect targets or sed -i files as skill reads
+- **assignee:** write the snapshot on the id path too (TP-0441)
+- **web:** the drawer's assignee badge reads the assignment snapshot
+- **web:** the card badge reads the assignment snapshot, never the roster
+- **orchestrator:** the reopen path no longer repeats the role skill pointer
+- **skills:** give the six principles one home and keep their ordering in the lane
+- **orchestrator:** bind acceptance items that start with -- in the = form
+- **web:** rename the zh review chip to 需验收
+- **orchestrator:** admit a project mapped to a repository subdirectory
+- **stall:** exempt legitimate waits, keep a page from clearing, label each block
+- **landing:** match the process dir at the project's repo-root prefix
+- **stall:** do not let the notice reset its own progress clock
+- **landing:** the loop's .meerkat/ runtime state never blocks a landing
+- **loop:** the ping's only kill is a stuck start
+- **director:** restore the triage classification phrase
+- **director:** restore phrases pinned by downstream skill tests
+- **evolution:** carry the 128 ceiling to the web mirror, prototype and docs
+- **web:** the evolution ledger states the round's review verdict
+- **orchestrator:** record a reported state-write failure as pool_heartbeat_failed
+- **server:** refuse a malformed request target with 400, not 500
+- **skills:** a card defaults to todo, backlog only on an explicit hold
+- **web:** name the evolution kind 持续改进 in Chinese
+- **server:** give taskd the one process-level crash boundary (TP-0333)
+- **orchestrator,server:** keep a failed timer callback a record, not a crash (TP-0334)
+- **orchestrator:** build the landing-hold case on an untracked file inside the delta (TP-0327)
+- **orchestrator:** name the contradictory is_error + subtype=success result (TP-0318)
+- **orchestrator:** give every pool_killed record the same phase/age_ms/pool_pid (TP-0319)
+- **orchestrator:** clear a lane's build-artifact link before worktree removal
+- **skill:** keep the epic page inside its 8k token budget
+- **orchestrator:** block a landing only on tracked work or an untracked file the incoming diff writes (TP-0295)
+- **web:** make the Live wave a real ring — the box-shadow ripple never moved
+- **sessions:** refuse a non-object meta before the pid-start merge (TP-0283)
+- **evolution:** validate checkpoint decisions and read a released hold as audit (TP-0233)
+- **evolution:** carry the loop's evolution defaults to the planner (TP-0233)
+- **evolution:** a released card is not held, and both surfaces count increments (TP-0233)
+- **workflow:** treat an absent landing resolution as missing, and keep it in the snapshot (TP-0271)
+- **evolution:** the hold replay also closes the review it replaced (TP-0232)
+- **evolution:** merge repeated criterion answers by worst status (TP-0231)
+- **evolution:** replay a hold whose marker landed but whose move did not (TP-0232)
+- **orchestrator:** prune settled landing holds and split the console queue (TP-0256)
+- **scaffold:** skip .meerkat/ in the skills-tree guard (TP-0217)
+- **sla:** decide the negative predicates on the single-card read (TP-0213)
+- **workflow:** count archived terminal resolution attempts (TP-0221)
+- **evolution:** one filter reset and a Kind-aware list reload
+- **evolution:** keep --criterion inside the baseline lock and CAS
+- **install:** report multi-kind and empty record drift correctly
+- **doctor:** close a blocker the active snapshot no longer carries
+- **workflow:** keep live originals' resolution cards in the decision snapshot
+- **doctor:** read the board by need, not in pages
+- **sla:** read the rule's scope, not a storage-ordered board page
+- **workflow:** plan from a complete decision snapshot, never a capped read
+- **acceptance:** mark a shortened frozen criterion instead of cutting it silently
+- **acceptance:** name the unmatched key and its closest frozen criterion
+- **install:** register launchd units for the next login
+- **core:** name a duplicated rollup entry in the stale re-dispatch and hold (TP-0201)
+- **workflow:** name the missing rollup gap on an epic re-dispatch (TP-0190)
+- **loop:** make a corrupt landing-hold ledger visible and map it for consumers (TP-0175)
+- **orchestrator:** fast-forward a primary checkout only when clean
+- **loop:** make a dirty landing target a visible hold, not a silent retry (TP-0175)
+- **loop:** name the gap when a review verdict cannot be applied
+- **orchestrator:** explain an empty dispatch queue, flag unapplied reviews (TP-0178)
+- **loop:** bound taskctl output explicitly so a board read stops hitting ENOBUFS
+
 ## [0.3.0] - 2026-11-11
 
 ### Added
@@ -399,5 +600,6 @@ First public release.
 [0.2.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.2.0
 [0.2.1]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.2.1
 [0.3.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.3.0
-[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.3.0...HEAD
+[0.4.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.4.0
+[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.4.0...HEAD
 [0.1.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.1.0
