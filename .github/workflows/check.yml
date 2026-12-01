@@ -67,9 +67,18 @@ jobs:
       - name: Coverage gate (Node 24; runs the whole suite)
         if: matrix.node-version == 24
         # The floors are *not* restated here: they live once, in the
-        # `test:coverage` script in package.json, and this step only invokes it —
-        # the same script the container's verify-in-container.sh runs.
-        run: npm run test:coverage
+        # `test:coverage` script in package.json, and this step's runner only
+        # invokes it — the same script the container's verify-in-container.sh runs.
+        #
+        # Node aggregates the table from a directory every process in the test
+        # tree writes; one file still being written when the aggregation reads it
+        # (a `taskd` or a racer the CLI and concurrency suites spawn and kill)
+        # aborts the whole summary — no table, `# fail 0`, exit 1. That is a
+        # failed *measurement*, not a failed bar: `scripts/verify/coverage.mjs`
+        # measures it once more and names the reporter's diagnostic if the second
+        # run is blind too. The suite, the thresholds and the fail-0 rule are
+        # unchanged.
+        run: node scripts/verify/coverage.mjs
 
       # The static surface runs once, on the floor version. Every check here is
       # Node builtins only and needs no install.
