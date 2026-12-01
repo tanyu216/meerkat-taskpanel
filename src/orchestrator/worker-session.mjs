@@ -20,6 +20,7 @@ import { renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { QUEUE_KIND } from "../foundation/loop-state.mjs";
 
 import { readJsonFile, writeJsonFile } from "./queue.mjs";
 
@@ -127,7 +128,7 @@ export function planWorkerCarry(previous, input = {}) {
 /** A handoff row that runs a card, not a review. */
 export function isWorkerHandoff(row) {
   return (
-    String(row?.queue_kind ?? "handoff") === "handoff" &&
+    String(row?.queue_kind ?? QUEUE_KIND.HANDOFF) === QUEUE_KIND.HANDOFF &&
     String(row?.role ?? ROLE_LANE.WORKER) !== "reviewer"
   );
 }

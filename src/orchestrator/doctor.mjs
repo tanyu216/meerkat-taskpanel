@@ -961,11 +961,11 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     queueRows = cards;
     queue.total = cards.length;
     queue.pending = cards.filter((card) => card?.status === QUEUE_STATUS.PENDING).length;
-    queue.processing = cards.filter((card) => card?.status === "processing").length;
+    queue.processing = cards.filter((card) => card?.status === QUEUE_STATUS.PROCESSING).length;
     queue.done = cards.filter((card) => card?.status === QUEUE_STATUS.DONE).length;
     queue.failed = cards.filter((card) => card?.status === QUEUE_STATUS.FAILED).length;
-    queue.dispatched = cards.filter((card) => card?.status === "dispatched").length;
-    queue.interrupted = cards.filter((card) => card?.status === "interrupted").length;
+    queue.dispatched = cards.filter((card) => card?.status === QUEUE_STATUS.DISPATCHED).length;
+    queue.interrupted = cards.filter((card) => card?.status === QUEUE_STATUS.INTERRUPTED).length;
     queue.depth = queue.pending + queue.processing;
   } catch (error) {
     queue.error = error.message;
@@ -980,7 +980,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   // turn or writes a heartbeat.
   const longTurns = { threshold_ms: LONG_TURN_VISIBLE_MS, rows: [], total: 0 };
   for (const row of queueRows) {
-    if (String(row?.status ?? "") !== "processing") continue;
+    if (String(row?.status ?? "") !== QUEUE_STATUS.PROCESSING) continue;
     const at = Date.parse(String(row?.claimedAt ?? ""));
     if (!Number.isFinite(at)) continue;
     const ageMs = Math.max(0, nowMs - at);
@@ -1146,7 +1146,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     );
     const liveCards = new Set(
       handoffRows
-        .filter((row) => row?.status === QUEUE_STATUS.PENDING || row?.status === "processing")
+        .filter((row) => row?.status === QUEUE_STATUS.PENDING || row?.status === QUEUE_STATUS.PROCESSING)
         .map((row) => String(row?.card ?? "")),
     );
     const lastByCard = new Map();
@@ -1431,7 +1431,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
     }
     const rows = [];
     for (const row of queueRows) {
-      if (String(row?.status ?? "") !== "processing") continue;
+      if (String(row?.status ?? "") !== QUEUE_STATUS.PROCESSING) continue;
       // A review card now runs in its own claimed session, so a stale review
       // handoff is the same finding as a stale worker one.
       const owner = owners.get(String(row?.target_dir ?? row?.claimedBy ?? ""));
@@ -1868,7 +1868,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
   if (handoffUnconsumed.length > 0) {
     attentionReasons.push(`handoff_unconsumed: ${handoffUnconsumed.length}`);
   }
-  if (supervisor?.verdict === "absent" || supervisor?.verdict === SUPERVISOR_VERDICT.PARTIAL) {
+  if (supervisor?.verdict === SUPERVISOR_VERDICT.ABSENT || supervisor?.verdict === SUPERVISOR_VERDICT.PARTIAL) {
     attentionReasons.push(`supervisor: ${supervisor.verdict}`);
   }
   if (board.error !== null) {

@@ -147,10 +147,12 @@ import {
   CPU_SAMPLE_WINDOW_MS,
   DEAD_ROW_SCAN_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  LEDGER_STATUS,
   OPENER_TIMEOUT_MS,
   POOL_HEARTBEAT_MS,
   POOL_REATTACH_MAX_MS,
   POOL_STALE_MS,
+  POOL_VERDICT,
   QUEUE_KIND,
   QUEUE_STATUS,
   SESSION_DEFAULTS,
@@ -212,10 +214,10 @@ export const CARD_HEARTBEAT_MS = 5 * 60_000;
 export const INTERRUPT_SETTLE_MS = 10_000;
 
 /** A queue row on the question lane (everything else is a card handoff). */
-const isQuestionRow = (row) => String(row?.queue_kind ?? "handoff") === QUEUE_KIND.QUESTION;
+const isQuestionRow = (row) => String(row?.queue_kind ?? QUEUE_KIND.HANDOFF) === QUEUE_KIND.QUESTION;
 
 /** A queue row that is history, not work (`queue.mjs#TERMINAL_CARD_STATUSES`). */
-const CARD_ROW_TERMINAL = new Set([QUEUE_STATUS.DONE, QUEUE_STATUS.FAILED, "interrupted"]);
+const CARD_ROW_TERMINAL = new Set([QUEUE_STATUS.DONE, QUEUE_STATUS.FAILED, QUEUE_STATUS.INTERRUPTED]);
 const isTerminalCardRow = (row) => CARD_ROW_TERMINAL.has(String(row?.status ?? ""));
 
 /**
@@ -390,7 +392,7 @@ export function poolStatus(input = {}) {
     live: verdict.live,
     verdict: verdict.verdict,
     reason: verdict.reason,
-    poolPid: verdict.verdict === "gone" ? null : poolPid,
+    poolPid: verdict.verdict === POOL_VERDICT.GONE ? null : poolPid,
     projects,
     workers,
     capabilities,
@@ -520,7 +522,7 @@ export function createSessionPool(input = {}) {
   // `poolPidStart` and `previousPoolPid` are published before `start()` so the
   // startup window is visible to every reader. A card turn has no wall-clock
   // bound, so a turn in flight is not a liveness fact and is not published.
-  let phase = "starting";
+  let phase = POOL_VERDICT.STARTING;
   let startStartedAt = null;
   let lastTickOkAt = null;
   let poolPidStart = null;
@@ -2037,7 +2039,7 @@ export function createSessionPool(input = {}) {
       agentRole: row?.agent_role ?? null,
       card: row?.card ?? null,
       type: "card-session",
-      status: "interrupted",
+      status: LEDGER_STATUS.INTERRUPTED,
       lastResult: "claim cycle exited — turn interrupted, the next claim starts fresh",
       queueId: row?.id ?? null,
       project: row?.project ?? null,
@@ -2093,7 +2095,7 @@ export function createSessionPool(input = {}) {
     ]);
     forgetSession(entry.key);
     const completed = completeCards(stateDir, [row.id], {
-      status: "interrupted",
+      status: QUEUE_STATUS.INTERRUPTED,
       error: "card left its claim cycle",
     });
     if (completed.ok !== true) {
@@ -2115,7 +2117,7 @@ export function createSessionPool(input = {}) {
     const key = entry?.key ?? (typeof row?.worker_key === "string" ? row.worker_key : null);
     forgetSession(key);
     const completed = completeCards(stateDir, [row.id], {
-      status: "interrupted",
+      status: QUEUE_STATUS.INTERRUPTED,
       error: "card left its claim cycle",
     });
     // A queue-lock refusal keeps the token: the row is still `processing`, and
@@ -2204,7 +2206,7 @@ export function createSessionPool(input = {}) {
         if (row.status === QUEUE_STATUS.PENDING) {
           markRowInterrupted(row);
           const completed = completeCards(stateDir, [row.id], {
-            status: "interrupted",
+            status: QUEUE_STATUS.INTERRUPTED,
             error: "card left its claim cycle before its turn started",
           });
           if (completed.ok === true) {
@@ -2217,7 +2219,7 @@ export function createSessionPool(input = {}) {
           }
           continue;
         }
-        if (row.status !== "processing") continue;
+        if (row.status !== QUEUE_STATUS.PROCESSING) continue;
         const key = typeof row.worker_key === "string" ? row.worker_key : null;
         const entry =
           (key === null ? undefined : sessions.get(key)) ??
@@ -2249,7 +2251,7 @@ export function createSessionPool(input = {}) {
         }
         markRowInterrupted(row);
         const completed = completeCards(stateDir, [row.id], {
-          status: "interrupted",
+          status: QUEUE_STATUS.INTERRUPTED,
           error: "card left its claim cycle; no live turn to interrupt",
         });
         if (completed.ok === true) {
@@ -2312,7 +2314,7 @@ export function createSessionPool(input = {}) {
     // the slot. The question rows themselves are not card work.
     const processingByProject = new Map();
     for (const row of readCards(stateDir).value.cards) {
-      if (row.status !== "processing" || isQuestionRow(row)) continue;
+      if (row.status !== QUEUE_STATUS.PROCESSING || isQuestionRow(row)) continue;
       const key = String(row.project ?? row.project_dir ?? row.target_dir ?? "");
       processingByProject.set(key, (processingByProject.get(key) ?? 0) + 1);
     }
@@ -2830,7 +2832,7 @@ export function createSessionPool(input = {}) {
     // are the live sessions. `claimedByProject` keeps `--project-concurrency`
     // honest across a project's worktrees, whose turns overlap.
     const processingRows = read.value.cards.filter(
-      (row) => row.status === "processing" && !isQuestionRow(row),
+      (row) => row.status === QUEUE_STATUS.PROCESSING && !isQuestionRow(row),
     ).length;
     let globalBudget = Math.max(0, maxConcurrency - processingRows);
     const claimedByProject = new Map();
@@ -3047,7 +3049,7 @@ export function createSessionPool(input = {}) {
       const projectLive =
         read.value.cards.filter(
           (row) =>
-            row.status === "processing" &&
+            row.status === QUEUE_STATUS.PROCESSING &&
             !isQuestionRow(row) &&
             String(row.project ?? row.project_dir ?? row.target_dir ?? "") === project,
         ).length + (claimedByProject.get(project) ?? 0);
@@ -3567,7 +3569,7 @@ export function createSessionPool(input = {}) {
         agentRole: row.agent_role ?? null,
         card: row.card,
         type: "card-session",
-        status: "completed",
+        status: LEDGER_STATUS.COMPLETED,
         lastResult: `${review ? "review" : ROLE_LANE.WORKER} session turn completed`,
         queueId: row.id,
         project: row.project ?? null,
@@ -4093,7 +4095,7 @@ export function createSessionPool(input = {}) {
     const ids = [];
     const timedOut = [];
     for (const row of read.value.cards) {
-      if (row.status !== "processing") continue;
+      if (row.status !== QUEUE_STATUS.PROCESSING) continue;
       if (typeof row.worker_key !== "string" || row.worker_key === "") continue;
       if (interruptRequestForRow(interruptIndex, row) !== null) continue;
       const record = workers[row.worker_key];
@@ -4223,7 +4225,7 @@ export function createSessionPool(input = {}) {
       // slow reattach pass is not part of start(): `runSession` starts the tick
       // and heartbeat first, then runs it in the background, so a board read in
       // reattach never holds the startup window open.
-      phase = "running";
+      phase = POOL_VERDICT.RUNNING;
       started = true;
       persistState();
       return { ok: true, reaped: reaped.reaped };
@@ -4252,7 +4254,7 @@ export function createSessionPool(input = {}) {
         }
       }
       captureOwnership();
-      phase = "starting";
+      phase = POOL_VERDICT.STARTING;
       persistState();
       return { ok: true, previousPoolPid };
     },
@@ -4458,7 +4460,7 @@ export function createSessionPool(input = {}) {
         openSessions: [...sessions.keys()],
         liveSubagents: liveSubagents(ledger).length,
         cardPending: cards.filter((card) => card.status === QUEUE_STATUS.PENDING).length,
-        cardProcessing: cards.filter((card) => card.status === "processing").length,
+        cardProcessing: cards.filter((card) => card.status === QUEUE_STATUS.PROCESSING).length,
         questionPending: cards.filter(
           (card) => String(card.queue_kind ?? "") === QUEUE_KIND.QUESTION && card.status === QUEUE_STATUS.PENDING,
         ).length,

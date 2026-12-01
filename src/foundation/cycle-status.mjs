@@ -20,7 +20,11 @@ import { TERMINAL_STATUSES } from "./sla-patrol.mjs";
 export const CYCLE_LEVELS = Object.freeze(["terminal", "settled", "needs_human", "in_flight"]);
 
 /** Row statuses that mean "queued and still owned by the loop". */
-const IN_FLIGHT_ROW_STATUSES = Object.freeze([QUEUE_STATUS.PENDING, "processing", "dispatched"]);
+const IN_FLIGHT_ROW_STATUSES = Object.freeze([
+  QUEUE_STATUS.PENDING,
+  QUEUE_STATUS.PROCESSING,
+  QUEUE_STATUS.DISPATCHED,
+]);
 
 function atLeast(value, bound) {
   return Number(value ?? 0) >= Number(bound ?? 0);
