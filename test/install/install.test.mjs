@@ -99,12 +99,12 @@ describe("install.sh: targets", () => {
     assert.match(run.stderr, /server/, "the expected list names server");
   });
 
-  it("rejects --target openclaw (exit 2)", () => {
-    // OpenClaw is not an install target: refuse it explicitly, rather than falling
-    // through to the generic invalid-target list.
+  it("accepts openclaw as a personal-assistant skill host", () => {
+    // OpenClaw is a skill host, not a loop agent kind: it gets the two hosted skills
+    // in its native directory and is covered in depth by skill-host.test.mjs.
     const run = runInstall(["--target", "openclaw", "--dry-run"]);
-    assert.equal(run.status, 2);
-    assert.match(run.stderr, /OpenClaw is not an install target/);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /would copy .*\.openclaw[/\\]skills[/\\]meerkat$/m);
   });
 
   it("installs the runtime tree for --target server and no agent kind", () => {

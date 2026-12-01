@@ -251,7 +251,7 @@ describe("install.sh", () => {
   it("documents every --target value and supports --dry-run", async () => {
     const script = await readFile(join(ROOT, "install.sh"), "utf8");
 
-    for (const target of ["claude", "codex", "pi", "server", "all"]) {
+    for (const target of ["claude", "codex", "pi", "server", "openclaw", "workbuddy", "doubao-gui", "all"]) {
       assert.ok(script.includes(target), `install.sh must mention target "${target}"`);
     }
 

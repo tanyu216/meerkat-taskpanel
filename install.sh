@@ -7,7 +7,7 @@
 # through MEERKAT_TASKPANEL_* environment variables.
 #
 # Usage:
-#   install.sh [--target claude|codex|pi|server|all] [--prefix <home>]
+#   install.sh [--target claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all] [--prefix <home>]
 #              [--agent-name <name>] [--no-automation]
 #              [--claim-unassigned=yes|no] [--assignee-only]
 #              [--supervisor=enable|disable|status|none] [--supervisor-actor-kinds <list>]
@@ -19,6 +19,13 @@
 # `--target` also accepts a comma-separated list (e.g. `--target claude,codex`).
 # Default target is "all": the four agents plus the server runtime tree at
 # <home>/.meerkat-taskpanel. `--no-server` leaves the server out.
+#
+# Three targets are **personal-assistant skill hosts** — openclaw, workbuddy and doubao-gui.
+# A skill host is not a loop agent kind: it gets only the two skills `meerkat` and
+# `meerkat-chat`, copied into its native skills directory, and nothing else (no team
+# skills, no shim, no config, no scheduling unit). `all` never includes them. The Doubao
+# GUI writes into the active profile's local-mode `.user_skills/`; `--profile <name>`
+# overrides the profile `Local State` records.
 #
 # With no arguments on a terminal it opens an interactive wizard that asks every
 # option (targets, prefix, policies, supervisor and scheduler); `-i` forces the
@@ -101,6 +108,7 @@ DRY_RUN=""
 SKIP_NODE_CHECK=""
 SKIP_WEB_BUILD=""
 NO_SERVER=""
+DOUBAO_PROFILE_FLAG=""
 
 # "No arguments" is what the auto-wizard keys on; record it before parsing.
 if [ "$#" -eq 0 ]; then
@@ -118,7 +126,8 @@ With no options on a terminal, an interactive wizard asks every setting.
 Piped input, --dry-run and --yes never prompt and keep the defaults.
 
 Options:
-  --target <agent-kind>  claude | codex | pi | server | all
+  --target <target>  claude | codex | pi | server | all
+                    | openclaw | workbuddy | doubao-gui
                     (default: all — every agent above plus the server)
                     A comma-separated list is also accepted (claude,codex).
                     The team skills go to the primary kind: the
@@ -126,8 +135,17 @@ Options:
                     claude|codex|pi in --target order (`all` → claude).
                     `server` materializes the runtime at <home>/.meerkat-taskpanel
                     and provides bin/taskd + bin/taskctl.
+                    The last three are personal-assistant skill hosts: each gets
+                    only the `meerkat` and `meerkat-chat` skills, copied into its
+                    native directory — no team skills, no shim, no supervisor and
+                    no daemon unit. `all` never includes them. `doubao-gui` writes
+                    into the active Doubao profile's local-mode .user_skills/.
   --no-server       Install the agent-kind skills only, leaving the server out
   --prefix <home>   Install relative to <home> instead of $HOME
+  --profile <name>  Doubao GUI profile to install into (default: the profile
+                    `Local State` records as last used, else the profile whose
+                    .user_skills/ was modified most recently). Only applies to
+                    --target doubao-gui; a profile that does not exist is refused.
   --agent-name <n>  Agent identity written into the agent bundle (default: Worker)
   --no-automation   Skip the Codex claim trigger and scheduling units
   --claim-unassigned=yes|no
@@ -188,7 +206,8 @@ Options:
   --scheduler <m>   auto | launchd | systemd | cron   (default: auto — launchd on
                     macOS, systemd --user on Linux, cron elsewhere). Only one
                     mechanism may be loaded for one loop kind.
-  --link            Symlink the skill instead of copying it (board skill only)
+  --link            Symlink the skill instead of copying it (board skill only; a
+                    personal-assistant skill host is always copied)
   --force           Overwrite an existing installation (never .env, .data, roles/, or an
                     existing config-root projects.json — this installer ships none of
                     those; an old skill-beside map is migrated into the config root)
@@ -217,6 +236,21 @@ Destinations:
   claude     <home>/.claude/skills/meerkat
   codex      <home>/.codex/skills/meerkat
   pi         <home>/.agents/skills/meerkat
+
+  Personal-assistant skill hosts (exactly meerkat + meerkat-chat, always copied):
+  openclaw   <home>/.openclaw/skills/{meerkat,meerkat-chat}
+  workbuddy  <home>/.workbuddy/skills/{meerkat,meerkat-chat}
+  doubao-gui <home>/Library/Application Support/Doubao/<profile>/.doubao/
+             agent_mode/workspace/.user_skills/{meerkat,meerkat-chat}
+             (profile = Local State's profile.last_used; --profile overrides)
+
+A skill host's own agent runs `taskctl` from PATH, or with MEERKAT_TASKPANEL_ROOT /
+MEERKAT_TASKPANEL_REPO pointing at an installed runtime; a token goes in a
+`--env-file`, never into the skill. The Doubao GUI loads .user_skills/ at conversation
+start: open a new conversation in **local computer mode** (cloud mode cannot see local
+skills). If the client is absent, an importable zip can be generated with
+`node scripts/install/lib/skill-bundle.mjs --out <file.zip>`.
+See docs/ops/install.md § Personal-assistant skill hosts.
 
 The **board** skill goes to every selected agent kind. The **team skills** — the
 director, the human console, the setup command, the system-initialization command and every
@@ -271,6 +305,9 @@ Environment (set for each agent-kind installer):
   MEERKAT_TASKPANEL_SCHEDULER    "auto"/"launchd"/"systemd"/"cron" (default auto)
   MEERKAT_TASKPANEL_SUPERVISOR_ALLOW_NON_LOGIN_HOME
                                  "1" to override the login-home guard (default: refused)
+  MEERKAT_TASKPANEL_DOUBAO_PROFILE
+                                 the Doubao GUI profile for --target doubao-gui (default:
+                                 Local State's profile.last_used, else newest .user_skills)
   MEERKAT_TASKPANEL_LINK         symlink instead of copy
   MEERKAT_TASKPANEL_FORCE        overwrite an existing destination
   MEERKAT_TASKPANEL_SKIP_WEB_BUILD "1" to never build web/dist
@@ -554,6 +591,15 @@ while [ "$#" -gt 0 ]; do
       NO_SERVER="1"
       shift
       ;;
+    --profile)
+      [ "$#" -ge 2 ] || die "--profile requires a Doubao profile name"
+      DOUBAO_PROFILE_FLAG="$2"
+      shift 2
+      ;;
+    --profile=*)
+      DOUBAO_PROFILE_FLAG="${1#*=}"
+      shift
+      ;;
     -i | --interactive)
       INTERACTIVE_FLAG="1"
       shift
@@ -598,15 +644,6 @@ fi
 DRY_RUN="${DRY_RUN:-${MEERKAT_TASKPANEL_DRY_RUN:-}}"
 NO_AUTOMATION="${NO_AUTOMATION:-${MEERKAT_TASKPANEL_NO_AUTOMATION:-}}"
 SKIP_WEB_BUILD="${SKIP_WEB_BUILD:-${MEERKAT_TASKPANEL_SKIP_WEB_BUILD:-}}"
-
-# OpenClaw is not a target. Reject it before the wizard can prefill from it; the
-# normalizer below uses the same message.
-reject_openclaw_target() {
-  die 'OpenClaw is not an install target'
-}
-for raw_target in $(printf '%s' "$TARGET" | tr ',' ' '); do
-  [ "$raw_target" = "openclaw" ] && reject_openclaw_target
-done
 
 # The wizard runs after the Node check (fail fast) and before target
 # normalization / env seeding / dispatch (cancel writes nothing). It answers the
@@ -654,11 +691,14 @@ for raw in $TARGET; do
     claude | codex | pi | server)
       add_target "$entry"
       ;;
-    openclaw)
-      reject_openclaw_target
-      ;;
     *)
-      die "invalid --target: $entry (expected claude|codex|pi|server|all)"
+      # A personal-assistant skill host is a target but not a loop agent kind; the
+      # platform table in _common.sh decides which names are valid.
+      if skill_host_valid "$entry"; then
+        add_target "$entry"
+      else
+        die "invalid --target: $entry (expected claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all)"
+      fi
       ;;
   esac
 done
@@ -671,6 +711,19 @@ if [ -z "$(echo "$TARGETS" | tr -d ' ')" ]; then
   die "no targets selected"
 fi
 
+# The Doubao profile flag is meaningful only for the Doubao GUI target; a typo in a
+# combined or unrelated run must not silently do nothing.
+DOUBAO_PROFILE="${DOUBAO_PROFILE_FLAG:-${MEERKAT_TASKPANEL_DOUBAO_PROFILE:-}}"
+if [ -n "$DOUBAO_PROFILE" ]; then
+  doubao_selected=0
+  for target in $TARGETS; do
+    if [ "$target" = "doubao-gui" ]; then doubao_selected=1; fi
+  done
+  if [ "$doubao_selected" != "1" ]; then
+    die "--profile only applies to --target doubao-gui"
+  fi
+fi
+
 # --prefix wins; otherwise honour an inherited MEERKAT_TASKPANEL_TARGET_HOME; else $HOME.
 TARGET_HOME="${PREFIX_HOME:-${MEERKAT_TASKPANEL_TARGET_HOME:-$HOME}}"
 
@@ -679,6 +732,7 @@ TARGET_HOME="${PREFIX_HOME:-${MEERKAT_TASKPANEL_TARGET_HOME:-$HOME}}"
 # were copied from; agent-only installs leave both defaults alone.
 SERVER_ROOT="$TARGET_HOME/.meerkat-taskpanel"
 HAS_KIND_TARGET=0
+HAS_SKILL_HOST=0
 SERVER_SELECTED=0
 SERVER_INSTALLED=""
 # "Did the copied `src/` differ from what the running processes started with?"
@@ -691,12 +745,21 @@ SERVER_TREE_CHANGED=0
 [ "${MEERKAT_TASKPANEL_RUNTIME_CHANGED:-0}" = "1" ] && SERVER_TREE_CHANGED=1
 SERVER_REPORT=""
 for target in $TARGETS; do
-  if [ "$target" = "server" ]; then
-    SERVER_SELECTED=1
-  else
-    HAS_KIND_TARGET=1
-  fi
+  case "$target" in
+    server) SERVER_SELECTED=1 ;;
+    claude | codex | pi) HAS_KIND_TARGET=1 ;;
+    *) HAS_SKILL_HOST=1 ;;
+  esac
 done
+
+# A pure skill-host run is the narrow case: two skill directories in, nothing else. It has
+# no loop kind, so the claim/recover/workflow/clock/supervisor questions do not apply and a
+# TTY must not be asked them; the taskd guard is skipped later for the same reason. A
+# combined run (`--target claude,openclaw`) keeps the ordinary agent-kind behaviour.
+SKILL_HOST_ONLY=0
+if [ "$HAS_SKILL_HOST" = "1" ] && [ "$HAS_KIND_TARGET" = "0" ] && [ "$SERVER_SELECTED" = "0" ]; then
+  SKILL_HOST_ONLY=1
+fi
 
 if [ "$SERVER_SELECTED" = "1" ]; then
   # server first: the agent shims and per-kind config name the tree, so it must exist
@@ -715,6 +778,11 @@ if [ "$SERVER_SELECTED" = "1" ]; then
   export MEERKAT_TASKPANEL_SERVER_REPORT="$SERVER_REPORT"
 fi
 
+# A pure skill-host run has nothing to ask and nothing to persist: no claim set, no clock
+# and no supervisor. Clearing TTY keeps the resolvers on their defaults instead of asking a
+# personal-assistant install about a loop it does not have.
+if [ "$SKILL_HOST_ONLY" = "1" ]; then TTY=""; fi
+
 # Resolve the "allow claiming unassigned tasks?" policy (per-agent-kind config default).
 # An explicit flag wins; else the environment; else ask on a TTY (default yes) —
 # and a dry run never blocks on a prompt. A bad value is a hard error, before any
@@ -723,7 +791,9 @@ CLAIM_FLAG="${CLAIM_UNASSIGNED_FLAG:-${MEERKAT_TASKPANEL_CLAIM_UNASSIGNED:-}}"
 if ! CLAIM_UNASSIGNED="$(claim_unassigned_value "$CLAIM_FLAG" "$TTY")"; then
   exit 2
 fi
-echo "install.sh: claim unassigned tasks: $CLAIM_UNASSIGNED"
+if [ "$SKILL_HOST_ONLY" != "1" ]; then
+  echo "install.sh: claim unassigned tasks: $CLAIM_UNASSIGNED"
+fi
 
 # The workflow channel's three answers. Like the claim policy, an explicit flag wins,
 # then the environment, then the default. A bad yes/no value is a hard error before
@@ -741,9 +811,10 @@ case "$WORKFLOW" in
   yes | no) ;;
   *) die "--workflow must be yes or no (got '$WORKFLOW')" ;;
 esac
-echo "install.sh: recover stale claims: $RECOVER_STALE"
-
-echo "install.sh: workflow: $WORKFLOW; review assignee: the installed role catalog's default reviewer"
+if [ "$SKILL_HOST_ONLY" != "1" ]; then
+  echo "install.sh: recover stale claims: $RECOVER_STALE"
+  echo "install.sh: workflow: $WORKFLOW; review assignee: the installed role catalog's default reviewer"
+fi
 
 # The scheduler's two clocks. The interval is rendered into the units, so it must
 # be known here; the continue switch is persisted and read by the entry itself.
@@ -758,7 +829,9 @@ case "$CONTINUE" in
   yes | no) ;;
   *) die "--continue must be yes or no (got '$CONTINUE')" ;;
 esac
-echo "install.sh: ping every ${PING_INTERVAL}s; continue every ${CONTINUE_INTERVAL}s ($CONTINUE)"
+if [ "$SKILL_HOST_ONLY" != "1" ]; then
+  echo "install.sh: ping every ${PING_INTERVAL}s; continue every ${CONTINUE_INTERVAL}s ($CONTINUE)"
+fi
 
 # Resolve the supervisor request (per-agent-kind). An explicit flag wins; else the
 # environment; else ask on a TTY — where the default is **yes**: a ready card with no
@@ -1003,7 +1076,7 @@ if [ -n "$SUPERVISOR" ] && [ -n "$supervisor_kinds_csv" ]; then
   elif [ "$SUPERVISOR" != "enable" ]; then
     echo "install.sh: supervisor: every loop kind in --target, so no stray is left"
   fi
-elif [ -n "$SUPERVISOR" ]; then
+elif [ -n "$SUPERVISOR" ] && [ "$SKILL_HOST_ONLY" != "1" ]; then
   echo "install.sh: supervisor: $SUPERVISOR — no loop actor kind to act on"
 fi
 
@@ -1023,7 +1096,18 @@ status=0
 summary=""
 
 for target in $TARGETS; do
-  installer="$ROOT/scripts/install/$target.sh"
+  # A personal-assistant skill host has no per-kind script: one surface installer reads the
+  # platform table and installs the same two skills into that surface's native directory.
+  skill_host_surface=""
+  case "$target" in
+    openclaw | workbuddy | doubao-gui)
+      installer="$ROOT/scripts/install/skill-host.sh"
+      skill_host_surface="$target"
+      ;;
+    *)
+      installer="$ROOT/scripts/install/$target.sh"
+      ;;
+  esac
   if [ ! -f "$installer" ]; then
     echo "install.sh: missing installer for target '$target': $installer" >&2
     summary="$summary
@@ -1076,6 +1160,8 @@ FAIL $target — installer not found"
       MEERKAT_TASKPANEL_SKIP_WEB_BUILD="$SKIP_WEB_BUILD" \
       MEERKAT_TASKPANEL_SERVER_REPORT="$SERVER_REPORT" \
       MEERKAT_TASKPANEL_RUNTIME_CHANGED="$SERVER_TREE_CHANGED" \
+      MEERKAT_TASKPANEL_SKILL_HOST="$skill_host_surface" \
+      MEERKAT_TASKPANEL_DOUBAO_PROFILE="$DOUBAO_PROFILE" \
       bash "$installer"; then
     if [ "$target" = "server" ]; then
       SERVER_INSTALLED=1
@@ -1089,6 +1175,15 @@ FAIL $target — installer not found"
       fi
       summary="$summary
 OK   server — $SERVER_ROOT"
+    elif [ -n "$skill_host_surface" ]; then
+      host_dir="$(skill_host_agent_dir "$target")"
+      if [ -n "$host_dir" ]; then
+        summary="$summary
+OK   $target — $TARGET_HOME/$host_dir/skills"
+      else
+        summary="$summary
+OK   $target — the active Doubao profile's .user_skills/"
+      fi
     else
       summary="$summary
 OK   $target — $TARGET_HOME"
@@ -1194,7 +1289,12 @@ fi
 # above). Non-fatal by design: a failed agent kind is already reported, and letting the
 # guard step abort the run would leave its message as the only explanation.
 echo
-if ! install_taskd_guard; then
+# A pure skill-host run reaches no daemon: there is no runtime tree for the guard to keep
+# alive, and the card's contract is zero service-manager calls on this path. A combined run
+# (`--target server,openclaw`) installs the guard with the runtime it belongs to.
+if [ "$SKILL_HOST_ONLY" = "1" ]; then
+  echo "taskd guard: skipped (a skill-host install creates no daemon)"
+elif ! install_taskd_guard; then
   echo "install.sh: the taskd guard step failed (see the message above)" >&2
 fi
 
@@ -1209,6 +1309,10 @@ else
   echo
   if [ -n "$DRY_RUN" ]; then
     echo "install.sh: dry run complete — nothing was changed"
+  elif [ "$SKILL_HOST_ONLY" = "1" ]; then
+    echo "install.sh: done. The skill host loads its two skills from the directory above; its agent"
+    echo "             runs \`taskctl\` from PATH, or with MEERKAT_TASKPANEL_ROOT/REPO set."
+    echo "             See docs/ops/install.md § Personal-assistant skill hosts."
   else
     echo "install.sh: done. Next step: register the agent's plugin/bundle (see docs/ops/install.md),"
     echo "             or point the agent at the installed skill directory."

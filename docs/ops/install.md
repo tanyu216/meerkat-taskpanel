@@ -77,6 +77,7 @@ npm install -g meerkat-taskpanel                         # or install the packag
 meerkat-taskpanel install                                # … and run the installer whenever needed
 npx meerkat-taskpanel install --target server            # server runtime + taskctl only
 npx meerkat-taskpanel install --target claude,server,pi  # server + those two agents
+npx meerkat-taskpanel install --target openclaw          # one personal-assistant skill host
 npx meerkat-taskpanel install --no-server                # agent-kind skills only
 ```
 
@@ -93,6 +94,7 @@ bash install.sh --target claude,server,pi   # server + those two agents
 bash install.sh --target all --no-server    # the agent-kind skills, no server
 bash install.sh --target server             # server runtime + taskctl only
 bash install.sh --target claude             # one agent, no server
+bash install.sh --target openclaw           # personal-assistant skill host (two skills)
 ```
 
 `all` is every agent **plus** the server; `--no-server` leaves the server out, and an
@@ -213,6 +215,10 @@ match the assignee the board uses for it; it defaults to `Worker`.
 | Claude Code | `claude` | `~/.claude/skills/meerkat` | `~/.claude/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.claude/skills/<role>` when the role is assigned there |
 | Codex | `codex` | `~/.codex/skills/meerkat` | `~/.codex/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.codex/skills/<role>` when the role is assigned there |
 | Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat` | `~/.agents/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.agents/skills/<role>` when the role is assigned there |
+
+Personal-assistant skill hosts (`openclaw`, `workbuddy`, `doubao-gui`) are a separate class:
+they get only `meerkat` and `meerkat-chat`, with no team layer, shim or unit — see
+[Personal-assistant skill hosts](#personal-assistant-skill-hosts).
 
 **The primary kind** is the explicit `--supervisor=enable` actor kind when one is named,
 else the first `claude|codex|pi` in normalized `--target` order — `--target all` → `claude`;
@@ -850,7 +856,8 @@ managed by the loop's own configuration and CLI.
 ## install.sh reference
 
 ```text
-install.sh [--target claude|codex|pi|server|all] [--prefix <home>]
+install.sh [--target claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all]
+           [--prefix <home>] [--profile <name>]
            [--agent-name <name>] [--no-automation]
            [--claim-unassigned=yes|no] [--assignee-only] [--recover-stale=yes|no]
            [--workflow=yes|no] [--reviewer <agent>]
@@ -863,9 +870,10 @@ install.sh [--target claude|codex|pi|server|all] [--prefix <home>]
 
 | Flag | Effect |
 |---|---|
-| `--target <agent-kind>` | Which agent kind(s) to install for, or `server` for the runtime tree. Default `all` — every agent plus the server. Repeatable, and a comma-separated list (`--target claude,server,pi`) works too. The **first** `claude|codex|pi` in the list is the primary kind and receives the team skills; the board skill goes to every selected kind. `--no-server` removes the server from whatever the selection resolves to. |
+| `--target <agent-kind>` | Which agent kind(s) to install for, or `server` for the runtime tree. Default `all` — every agent plus the server. Repeatable, and a comma-separated list (`--target claude,server,pi`) works too. The **first** `claude|codex|pi` in the list is the primary kind and receives the team skills; the board skill goes to every selected kind. `--no-server` removes the server from whatever the selection resolves to. `openclaw`, `workbuddy` and `doubao-gui` are personal-assistant skill hosts — explicit-only, never part of `all`; see [Personal-assistant skill hosts](#personal-assistant-skill-hosts). |
 | `--no-server` | Install the agent-kind skills only, leaving the runtime tree out (`--target all --no-server` is the old `all`). |
 | `--prefix <home>` | Install relative to `<home>` instead of `$HOME`; the server tree lands at `<home>/.meerkat-taskpanel`. |
+| `--profile <name>` | The Doubao GUI profile `--target doubao-gui` installs into. Default: the profile `Local State` records as last used (`profile.last_used`), else the profile whose `.user_skills/` was modified most recently. A profile that does not exist is refused, never created; using the flag without `doubao-gui` is a usage error. |
 | `--skip-web-build` | Never try to build `web/dist`. A server install without a prebuilt `web/dist` is then API-only (with a warning) instead of building it. |
 | `--agent-name <name>` | The agent's identity on the board, written into the claude/codex bundle and rendered into every scheduling unit as `--agent <name>` (default `Worker`). It is the loop's **writer** identity, not its claim set: what the loop claims for is every discovered worker-lane role plus every discovered reviewer-lane role. |
 | `--supervisor-actor-kinds <kind>` | With `--supervisor=enable`, which loop kind is the **primary** (one per machine). The normalized `--target` order, primary first, becomes `MEERKAT_TASKPANEL_AGENT_KIND_ORDER`; a kind the order omits is appended at discovery time, never excluded. |
@@ -884,7 +892,7 @@ install.sh [--target claude|codex|pi|server|all] [--prefix <home>]
 | `--supervisor-actor-kinds <list>` | Which loop agent kinds the `--supervisor` action applies to — a comma list ⊆ `{claude,codex,pi}`. For `enable` it must name exactly one kind (the primary kind); listing several is refused because one supervisor already holds every kind. `disable`/`status` default to every loop kind in `--target` and accept a narrowing list. A kind outside `--target` is named and dropped. Not `--actor-kind`: that is the loop's per-command identity flag. Any other kind is **rejected** (reason on stderr, exit 2). |
 | `--scheduler <auto\|launchd\|systemd\|cron>` | Which mechanism the `--supervisor` action acts on (default `auto`: launchd on macOS, systemd on Linux, cron elsewhere). Only one mechanism may be loaded per agent kind — see [`scheduling.md §The supervisor: enabled by default`](../scheduling.md#the-supervisor-enabled-by-default). |
 | `MEERKAT_TASKPANEL_SUPERVISOR=enable\|disable\|status\|none` | The non-interactive form of `--supervisor` (an explicit flag wins; default `enable`) — the same precedence style as `MEERKAT_TASKPANEL_CLAIM_UNASSIGNED`. |
-| `--link` | Symlink the **board** skill instead of copying it — edits to the repo take effect immediately. Recommended for a checkout. The director, chat console and role skills are always copied (standalone docs + decisions). For `--target server` it only warns: the runtime tree is always copied, because it must survive the checkout and the npx cache. |
+| `--link` | Symlink the **board** skill instead of copying it — edits to the repo take effect immediately. Recommended for a checkout. The director, chat console and role skills are always copied (standalone docs + decisions), and a personal-assistant skill host is always copied. For `--target server` it only warns: the runtime tree is always copied, because it must survive the checkout and the npx cache. |
 | `--force` | The **only** way to overwrite. Without it, an existing destination is left untouched (merge, never clobber) and the installer prints a `left unchanged — use --force to overwrite` notice, so a re-run is safe, idempotent, and exits 0. With it, managed files and managed config keys are re-rendered from the current flags — but operator data is kept: an installed `roles/` directory, an existing config-root `projects.json`, config keys the template does not carry, and the server `.env` / `.data`. An old skill-beside map is migrated into the config root rather than kept beside the skill. |
 | `--dry-run` | Print every path that would be written/changed and change nothing. It never prompts, even with `--interactive`. |
 | `--skip-node-check` | Skip the Node version check (see below). |
@@ -1078,6 +1086,119 @@ rm -rf ~/.agents/skills/meerkat ~/.agents/skills/{meerkat-director,meerkat-chat,
        ~/.agents/scheduling
 ```
 
+## Personal-assistant skill hosts
+
+A **skill host** is a personal-assistant agent that loads Agent Skills but is not a loop
+agent kind. It gets exactly two skills — the board contract `meerkat` and the human console
+`meerkat-chat` — copied into its own native skills directory. Nothing else: no director or
+role skills, no `taskctl` shim, no per-kind config, and **no scheduling unit of any kind**
+(`launchctl` / `systemctl` / `crontab` are never called on this path). `--target all` never
+includes a skill host; name it explicitly.
+
+| Surface | `--target` | Skills directory | How it loads |
+|---|---|---|---|
+| OpenClaw | `openclaw` | `<home>/.openclaw/skills/{meerkat,meerkat-chat}` | native Agent Skills scan (`openclaw skills install ./dir` would also work) |
+| WorkBuddy | `workbuddy` | `<home>/.workbuddy/skills/{meerkat,meerkat-chat}` | native scan; the desktop has a Bash/PowerShell channel |
+| Doubao Work GUI | `doubao-gui` | `<home>/Library/Application Support/Doubao/<profile>/.doubao/agent_mode/workspace/.user_skills/{meerkat,meerkat-chat}` | **local computer mode** loads `.user_skills/` when a conversation starts |
+
+```bash
+bash install.sh --target openclaw                  # one surface
+bash install.sh --target openclaw,workbuddy        # several, comma-separated
+bash install.sh --target doubao-gui --dry-run      # preview, write nothing
+bash install.sh --target doubao-gui --profile Work # a named Doubao profile
+bash install.sh --target openclaw --force          # overwrite the two installed skills
+```
+
+Idempotent like every other target: a re-run exits 0 and leaves the installed copies alone;
+`--force` is the only way to refresh them (a locally edited file survives a plain re-run);
+`--dry-run` prints the copy lines and writes nothing. The skills are always **copied**, never
+linked (`--link` names the agent-kind board skill only), and the target directory ends up
+holding exactly the two skill directories, byte-identical to `skills/`.
+
+### Doubao Work GUI: profile detection and local mode
+
+The GUI stores local-mode user skills as ordinary folders beside the system skills:
+
+```text
+~/Library/Application Support/Doubao/<profile>/.doubao/agent_mode/workspace/
+├── .skills/        # system-installed skills — never written by this installer
+└── .user_skills/   # user skills — meerkat/ and meerkat-chat/ land here
+```
+
+The **active profile** is resolved in this order, and the installer never creates or guesses
+one:
+
+1. `--profile <name>` (or `MEERKAT_TASKPANEL_DOUBAO_PROFILE`), which must already exist;
+2. the `profile.last_used` value in `~/Library/Application Support/Doubao/Local State`;
+3. the profile whose `.user_skills/` was modified most recently.
+
+A missing client or profile is a clear failure that writes nothing and names the import
+bundle below; an unknown `--profile` is refused rather than created, so a typo cannot put the
+skills into another profile. Only `.user_skills/meerkat` and `.user_skills/meerkat-chat` are
+written — existing user skills and everything under `.skills/` are left untouched.
+
+**The client registers the copied directories through its own user-skill sync, and loads the
+registered list when a conversation starts.** Copying the directories is therefore not
+instant availability: the client uploads and validates each new user skill on its own
+schedule (observed to take up to about a minute, and to pick up the two directories one at a
+time when they appear in the same run). If the assistant lists only one of the two skills,
+run the installer again with `--force` (it rewrites the same bytes, which gives the sync
+another pass) or restart the client, then open a **new conversation in local computer
+mode**. Cloud-computer mode uses the cloud skill store and cannot see these local skills,
+and it cannot reach a board on your machine; the board must be on the same machine or the
+same local network. The local agent's sandbox still asks you to approve command execution,
+local directories and network access — approve them for the `taskctl` calls the skills make.
+
+### Board connection
+
+The host's own agent runs `taskctl`; the installer does not put it on `PATH` and writes no
+shim. Either:
+
+- `taskctl` is on `PATH` — the npm global install, or an installed server tree's `bin/`; or
+- point at an installed runtime with `MEERKAT_TASKPANEL_ROOT=/path/to/meerkat-taskpanel` (or
+  `MEERKAT_TASKPANEL_REPO`, the key the installer records in a per-kind config).
+
+A remote board is configured through `--env-file <path>` (default `<program root>/.env`),
+with `TASKCTL_URL` / `TASKCTL_TOKEN` in that file; explicit `--url` / `--token` also work.
+The token is never written into the skill or the import bundle. Without `taskctl`,
+`meerkat`'s `scripts/run.mjs` resolves the runtime from `MEERKAT_TASKPANEL_ROOT` /
+`MEERKAT_TASKPANEL_REPO` first, so the env form is the fallback that always works. In the
+Doubao GUI the agent's sandbox must be allowed to read that path and run `taskctl`.
+
+### The fallback import bundle
+
+When the client cannot be reached from this machine, or you prefer to import by hand, the
+same two skills can be packaged from the single source (`skills/`) — generated on demand,
+never committed:
+
+```bash
+node scripts/install/lib/skill-bundle.mjs --out ./meerkat-skills.zip
+```
+
+The zip holds exactly two top-level directories, `meerkat/` and `meerkat-chat/`, with every
+file byte-identical to `skills/`; it carries no credential and no machine path. Import it
+through the GUI's user-skills directory (`.user_skills/`) and start a new local-mode
+conversation. The same limits apply: local computer mode only, new conversation to load, the
+sandbox permissions above — and no token inside the archive.
+
+### Uninstall
+
+There is no unit, config or shim to remove — delete the two directories:
+
+```bash
+rm -rf ~/.openclaw/skills/{meerkat,meerkat-chat}   # openclaw
+rm -rf ~/.workbuddy/skills/{meerkat,meerkat-chat}  # workbuddy
+rm -rf "$HOME/Library/Application Support/Doubao/<profile>/.doubao/agent_mode/workspace/.user_skills"/{meerkat,meerkat-chat}  # doubao-gui
+```
+
+### Security
+
+- Prefer a scoped token. A **full** token handed to a personal-assistant host lets every
+  skill that host loads act on the board as you.
+- A skill host may load third-party skills that can run commands in its tool channel; review
+  them before granting board access.
+- The generated import bundle carries no credential; keep it that way when sharing it.
+
 ## Agent integration: skill only
 
 > **The MCP integration has been removed — agent integration is skill-only.** The stdio
@@ -1180,6 +1301,9 @@ are removed by deleting their destinations:
 rm -rf ~/.claude/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker}  # claude
 rm -rf ~/.codex/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker}   # codex
 rm -rf ~/.agents/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker} # pi
+rm -rf ~/.openclaw/skills/{meerkat,meerkat-chat}   # openclaw skill host
+rm -rf ~/.workbuddy/skills/{meerkat,meerkat-chat}  # workbuddy skill host
+rm -rf "$HOME/Library/Application Support/Doubao/<profile>/.doubao/agent_mode/workspace/.user_skills"/{meerkat,meerkat-chat}  # doubao-gui skill host
 ```
 
 The loop's runtime state is separate: it lives at `<config root>/loop/`, so deleting the

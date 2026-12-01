@@ -220,6 +220,32 @@ director_skill_name() { printf '%s\n' "meerkat-director"; }
 setup_skill_name() { printf '%s\n' "setup-meerkat"; }
 coding_init_skill_name() { printf '%s\n' "coding-init"; }
 
+# skill_host_valid <surface> — is this a personal-assistant skill host target?
+#
+# A skill host is **not** an agent kind: it gets only the board contract (`meerkat`) and the
+# human console (`meerkat-chat`) — no team skills, no taskctl shim, no per-kind config and no
+# scheduling unit, because the host's own agent runs `taskctl` from PATH. One row per surface
+# here plus one row in docs/ops/install.md § Personal-assistant skill hosts.
+skill_host_valid() {
+  case "$1" in
+    openclaw | workbuddy | doubao-gui) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# skill_host_agent_dir <surface> — the agent config directory `install_skill` appends
+# `/skills/<name>` to, for the two surfaces whose skills live at `<home>/<dir>/skills/`.
+# doubao-gui prints nothing: its destination is the active Doubao profile inside the
+# application-support tree, resolved by scripts/install/lib/doubao-profile.mjs.
+skill_host_agent_dir() {
+  case "$1" in
+    openclaw) printf '%s\n' ".openclaw" ;;
+    workbuddy) printf '%s\n' ".workbuddy" ;;
+    doubao-gui) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # role_skill_names — the role skills this repository ships, discovered from
 # `role.json` under `skills/` (the same `meerkat-role` marker the supervisor and
 # the native-agent generator read). The list is data, not a second inventory: a
@@ -1337,23 +1363,32 @@ migrate_project_map() {
   return 0
 }
 
-# install_skill <agent_dir> <label> [skill] [copy-only]
+# install_skill <agent_dir> <label> [skill] [copy-only] [destination]
 #   <agent_dir>  the agent's config directory under the target home, e.g. ".claude"
 #   <label>      human-readable actor kind, e.g. "claude"
 #   <skill>      skill directory name under skills/ (default: the board skill)
 #   <copy-only>  "copy" to refuse `--link` for this skill (the loop uses it)
+#   [destination] install at this exact path instead of
+#                 `<target home>/<agent_dir>/skills/<skill>`. A surface whose skills do
+#                 not live under the install root (the Doubao GUI profile) uses it; the
+#                 legacy-directory migration is skipped because it keys on <agent_dir>.
 install_skill() {
   agent_dir="$1"
   label="$2"
   skill="${3:-$(board_skill_name)}"
   mode="${4:-}"
+  explicit_dest="${5:-}"
 
   # Node floor first: nothing is copied onto a runtime that cannot run it.
   require_node || return 1
 
   src="$(repo_root)/skills/$skill"
   target_home="$(target_home)"
-  dest="$target_home/$agent_dir/skills/$skill"
+  if [ -n "$explicit_dest" ]; then
+    dest="$explicit_dest"
+  else
+    dest="$target_home/$agent_dir/skills/$skill"
+  fi
 
   # `--link` names the **board** skill only (O6). The loop must always be a real copy:
   # a symlinked loop would put the checkout back in the load path of the very thing the
@@ -1372,7 +1407,9 @@ install_skill() {
     else
       echo "would copy  $src -> $dest"
     fi
-    migrate_legacy_skill "$agent_dir" "$label" "$skill" "$dest" "$link"
+    if [ -z "$explicit_dest" ]; then
+      migrate_legacy_skill "$agent_dir" "$label" "$skill" "$dest" "$link"
+    fi
     migrate_skill_file_names "$label" "$dest"
     return 0
   fi
@@ -1383,7 +1420,9 @@ install_skill() {
       # Idempotent: an existing skill is the desired end state, not an error. The
       # local edits are preserved (merge, never clobber); --force is the escape hatch.
       echo "$label: already installed: $dest (unchanged; re-run with --force to overwrite)"
-      migrate_legacy_skill "$agent_dir" "$label" "$skill" "$dest" "$link"
+      if [ -z "$explicit_dest" ]; then
+        migrate_legacy_skill "$agent_dir" "$label" "$skill" "$dest" "$link"
+      fi
       migrate_skill_file_names "$label" "$dest"
       return 0
     fi
@@ -1422,7 +1461,9 @@ install_skill() {
 
   # Last, and only for what the new directory still lacks: a legacy board-skill
   # directory is migrated after this install's own operator data was put back.
-  migrate_legacy_skill "$agent_dir" "$label" "$skill" "$dest" "$link"
+  if [ -z "$explicit_dest" ]; then
+    migrate_legacy_skill "$agent_dir" "$label" "$skill" "$dest" "$link"
+  fi
 }
 
 # install_team_skills <agent_dir> <label>
