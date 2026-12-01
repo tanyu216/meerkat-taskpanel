@@ -147,6 +147,22 @@ protection waiting.
 | 1 | Strict mode, and at least one unwaived High/Critical advisory or committed secret. |
 | 2 | Usage error, or no scanner report could be read at all. |
 
+**The CodeQL check-run threshold.** CodeQL is the SAST arm and is not part of the
+`security-success` verdict above. GitHub fails its pull-request check run on *new* security
+alerts at or above a repository setting; this repository records **High or higher** — GitHub's
+documented default — so High and Critical fail the check and Medium and below warn. The PR #7
+failure on 8 high alerts with no critical ones (2026-12-01) is consistent with that value and
+bounds the then-current setting at or below High. It matches TS-42's strict posture, while
+the enforcement point differs: TS-42's `SCAN_STRICT` switch is the scan gate's, and the CodeQL
+threshold is a repository setting (Settings → Code security → Code scanning → Protection
+rules), changed by hand. An alert is dispositioned in GitHub's code-scanning record with one
+of the three dismissal reasons — `false positive`, `won't fix`, `used in tests` — and a
+comment that is the recorded reason; the procedure is
+[`maintenance/codeql-triage.md`](maintenance/codeql-triage.md) and the decision is
+[ADR 0044](adr/0044-codeql-alert-threshold-matches-ts-42.md). Loosening the threshold is a
+security-posture change (E4) and a recorded decision, never a silent edit. CodeQL alerts are
+not covered by `scripts/security/waivers.json`, which waives dependency advisories only.
+
 **The review level.** The independent reviewer audits OWASP ASVS Tier 3 at **L2**, the target
 level this standard records. A change to the level is a recorded decision (TS-01).
 
