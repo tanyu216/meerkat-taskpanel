@@ -23,7 +23,7 @@ import { join } from "node:path";
 // this module was its first home and the loop tests import it from here.
 export { LIVE_STATUSES } from "../foundation/loop-state.mjs";
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
-import { LIVE_STATUSES } from "../foundation/loop-state.mjs";
+import { LEDGER_STATUS, LIVE_STATUSES } from "../foundation/loop-state.mjs";
 
 /** A completed ledger row is kept this long for audit/reconcile. */
 export const DEFAULT_COMPLETED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -107,7 +107,7 @@ export function upsertSubagent(ledger, record) {
     project: record.project ?? (index === -1 ? null : next.subagents[index].project ?? null),
     projectDir: record.projectDir ?? (index === -1 ? null : next.subagents[index].projectDir ?? null),
     workspace: record.workspace ?? (index === -1 ? null : next.subagents[index].workspace ?? null),
-    status: record.status ?? (index === -1 ? "spawned" : next.subagents[index].status ?? "spawned"),
+    status: record.status ?? (index === -1 ? LEDGER_STATUS.SPAWNED : next.subagents[index].status ?? LEDGER_STATUS.SPAWNED),
     startedAt: record.startedAt ?? (index === -1 ? new Date().toISOString() : next.subagents[index].startedAt),
     lastSeenAt: record.lastSeenAt ?? new Date().toISOString(),
     lastResult: record.lastResult ?? (index === -1 ? null : next.subagents[index].lastResult ?? null),

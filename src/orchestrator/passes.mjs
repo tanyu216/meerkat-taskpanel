@@ -1042,7 +1042,7 @@ export async function runPollOnce(opts, env = process.env) {
   const queued = readCards(stateDir).value.cards.filter(
     (card) =>
       (card.status === QUEUE_STATUS.PENDING || card.status === QUEUE_STATUS.PROCESSING) &&
-      String(card.queue_kind ?? "handoff") === "handoff",
+      String(card.queue_kind ?? QUEUE_KIND.HANDOFF) === QUEUE_KIND.HANDOFF,
   );
   const maxConcurrency = Number(opts.maxConcurrency ?? 8);
   const projectConcurrency = Number(opts.projectConcurrency ?? maxConcurrency);

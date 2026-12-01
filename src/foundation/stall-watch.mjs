@@ -132,7 +132,7 @@ function progressAt(task) {
 
 /** The queue row working this card, newest first; `null` when none is live. */
 function liveQueueRow(ref, queueRows) {
-  const statuses = new Set([QUEUE_STATUS.PENDING, "processing"]);
+  const statuses = new Set([QUEUE_STATUS.PENDING, QUEUE_STATUS.PROCESSING]);
   return (
     (Array.isArray(queueRows) ? queueRows : []).find(
       (row) => String(row?.card ?? "") === ref && statuses.has(String(row?.status ?? "")),

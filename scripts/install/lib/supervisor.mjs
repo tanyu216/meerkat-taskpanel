@@ -44,7 +44,10 @@ import { AGENT_DIRS, resolveKindConfigPath } from "../../../src/foundation/agent
 import { loadRoles } from "../../../src/foundation/roles.mjs";
 import { effectiveScanAgents } from "../../../src/orchestrator/options.mjs";
 import {
+  POOL_VERDICT,
   QUEUE_FILES,
+  QUEUE_KIND,
+  QUEUE_STATUS,
   poolVerdict,
 } from "../../../src/foundation/loop-state.mjs";
 
@@ -184,15 +187,15 @@ export function poolReport(stateDir, options = {}) {
   const cardsQueued = Array.isArray(cards?.cards)
     ? cards.cards.filter(
         (row) =>
-          (row?.status === "pending" || row?.status === "processing") &&
+          (row?.status === QUEUE_STATUS.PENDING || row?.status === QUEUE_STATUS.PROCESSING) &&
           // A question row is a director decision row, not a queued handoff.
-          String(row?.queue_kind ?? "handoff") === "handoff",
+          String(row?.queue_kind ?? QUEUE_KIND.HANDOFF) === QUEUE_KIND.HANDOFF,
       ).length
     : 0;
   if (sessions === null || typeof sessions !== "object") {
     return {
       live: false,
-      verdict: "gone",
+      verdict: POOL_VERDICT.GONE,
       pid: null,
       heartbeatAgeMs: null,
       runningSessions,
