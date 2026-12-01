@@ -282,7 +282,7 @@ function defaultOptions(env) {
     continue: undefined,
     continueState: null,
     session: false,
-    control: "internal",
+    control: CONTROL_MODE.INTERNAL,
     resident: "auto",
     sessionState: null,
     sessionMaxAge: undefined,
@@ -540,7 +540,7 @@ export function parseArgs(argv, env = process.env) {
   const resident = String(opts.resident ?? "auto").trim().toLowerCase();
   if (resident !== "auto" && resident !== "no") throw new Error("--resident must be auto or no");
   opts.resident = resident;
-  const control = String(opts.control ?? "internal").trim().toLowerCase();
+  const control = String(opts.control ?? CONTROL_MODE.INTERNAL).trim().toLowerCase();
   if (control !== CONTROL_MODE.INTERNAL && control !== CONTROL_MODE.EXTERNAL) {
     throw new Error("--control must be internal or external");
   }

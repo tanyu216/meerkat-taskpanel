@@ -55,7 +55,7 @@ export const DEFAULT_RECOVERY_MAX = 3;
  * claim cycle has no work left, and it must never spend an attempt, a timeout or
  * a recovery. The row stays for inspection until the ordinary retention prune.
  */
-const TERMINAL_CARD_STATUSES = new Set([QUEUE_STATUS.DONE, QUEUE_STATUS.FAILED, "interrupted"]);
+const TERMINAL_CARD_STATUSES = new Set([QUEUE_STATUS.DONE, QUEUE_STATUS.FAILED, QUEUE_STATUS.INTERRUPTED]);
 const isTerminalCard = (entry) => TERMINAL_CARD_STATUSES.has(String(entry?.status ?? ""));
 
 /**
@@ -222,7 +222,7 @@ function normaliseRow(row, id = undefined) {
     version: 1,
     ...row,
     id: id ?? row.id ?? `${row.card}-${row.role ?? ROLE_LANE.WORKER}`,
-    queue_kind: row.queue_kind ?? "handoff",
+    queue_kind: row.queue_kind ?? QUEUE_KIND.HANDOFF,
     role: row.role ?? ROLE_LANE.WORKER,
     ...continuityFields(row),
     // The board identity selected for this handoff (Jobs/Linus/Turing). It is
@@ -279,7 +279,7 @@ function enqueueCardUnlocked(stateDir, card) {
   const value = read.value;
   const key = cardKey(card);
   const existing = value.cards.find(
-    (entry) => cardKey(entry) === key && (entry.status === QUEUE_STATUS.PENDING || entry.status === "processing"),
+    (entry) => cardKey(entry) === key && (entry.status === QUEUE_STATUS.PENDING || entry.status === QUEUE_STATUS.PROCESSING),
   );
   if (existing !== undefined) {
     const sameRound = rowRound(existing) === rowRound(card);
@@ -297,7 +297,7 @@ function enqueueCardUnlocked(stateDir, card) {
       // that carries one fills a row queued without it (an older loop, a read
       // that failed). An existing packet is never overwritten.
       const fillsPacket =
-        existing.status !== "processing" &&
+        existing.status !== QUEUE_STATUS.PROCESSING &&
         (existing.decision_packet === undefined || existing.decision_packet === null) &&
         card.decision_packet !== undefined &&
         card.decision_packet !== null;
@@ -307,7 +307,7 @@ function enqueueCardUnlocked(stateDir, card) {
         merged.force_fresh !== (existing.force_fresh === true) ||
         fillsPacket;
       if (changed) {
-        if (existing.status === "processing") {
+        if (existing.status === QUEUE_STATUS.PROCESSING) {
           // An in-flight row is not rewritten; the flag waits for the next
           // round instead of being swallowed by a turn already running.
           return { ok: true, coalesced: true, replaced: false, superseded: true, error: null };
@@ -330,7 +330,7 @@ function enqueueCardUnlocked(stateDir, card) {
       }
       return { ok: true, coalesced: true, replaced: false, superseded: false, error: null };
     }
-    if (existing.status === "processing") {
+    if (existing.status === QUEUE_STATUS.PROCESSING) {
       return { ok: true, coalesced: true, replaced: false, superseded: true, error: null };
     }
     // A pending row for an older round/tree is superseded in place: one row per
@@ -379,7 +379,7 @@ function reownCardsUnlocked(stateDir, ids, options = {}) {
   const owned = [];
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
-    if (entry.status !== "processing") continue;
+    if (entry.status !== QUEUE_STATUS.PROCESSING) continue;
     entry.claimedBy = String(options.claimedBy ?? entry.claimedBy ?? UNKNOWN_VALUE);
     entry.claimedByPid = Number.isInteger(options.claimedByPid)
       ? options.claimedByPid
@@ -421,7 +421,7 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
   const failedIds = [];
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
-    if (entry.status !== "processing") continue;
+    if (entry.status !== QUEUE_STATUS.PROCESSING) continue;
     const recoveries = Number(entry.recoveries ?? 0) + 1;
     entry.recoveries = recoveries;
     entry.claimedAt = null;
@@ -485,8 +485,8 @@ function claimCardsUnlocked(stateDir, options = {}) {
     if (claimed.length >= limit) break;
     if (entry.status !== QUEUE_STATUS.PENDING) continue;
     if (wanted !== null && !wanted.has(String(entry.id))) continue;
-    if (queueKind !== null && String(entry.queue_kind ?? "handoff") !== queueKind) continue;
-    entry.status = "processing";
+    if (queueKind !== null && String(entry.queue_kind ?? QUEUE_KIND.HANDOFF) !== queueKind) continue;
+    entry.status = QUEUE_STATUS.PROCESSING;
     entry.claimedBy = claimedBy;
     entry.claimedByPid = Number.isInteger(options.pid) ? options.pid : null;
     entry.claimedAt = now;
@@ -561,7 +561,7 @@ function retireLegacyDispatchedUnlocked(stateDir) {
   const now = new Date().toISOString();
   let retired = 0;
   for (const entry of value.cards) {
-    if (entry.status !== "dispatched") continue;
+    if (entry.status !== QUEUE_STATUS.DISPATCHED) continue;
     entry.status = QUEUE_STATUS.DONE;
     entry.lastError = "background dispatch retired";
     entry.completedAt = now;
@@ -805,7 +805,7 @@ function recoverStaleCardsUnlocked(stateDir, options = {}) {
   const stale = [];
   const orphaned = [];
   for (const entry of value.cards) {
-    if (entry.status !== "processing") continue;
+    if (entry.status !== QUEUE_STATUS.PROCESSING) continue;
     // A live agent child still owns the work even when the pool that claimed it
     // is gone; re-queueing would start a second worker on the same card.
     const ownerIds = [entry.target_dir, entry.claimedBy, entry.worker_key]
@@ -859,7 +859,7 @@ function recoverStaleCardsUnlocked(stateDir, options = {}) {
 }
 
 /** Whether a row belongs to the director lane, which has its own clock. */
-const isQuestionRow = (row) => String(row?.queue_kind ?? "handoff") === QUEUE_KIND.QUESTION;
+const isQuestionRow = (row) => String(row?.queue_kind ?? QUEUE_KIND.HANDOFF) === QUEUE_KIND.QUESTION;
 
 /**
  * The dead-row judgement: a `processing` handoff row whose **process is gone**
@@ -911,7 +911,7 @@ export function planDeadRowRecovery(input = {}) {
   if (row === null || typeof row !== "object") {
     return { action: "skip", reason: "no row" };
   }
-  if (row.status !== "processing") {
+  if (row.status !== QUEUE_STATUS.PROCESSING) {
     return { action: "skip", reason: "not a processing row" };
   }
   if (isQuestionRow(row)) {
@@ -1046,7 +1046,7 @@ function recoverDeadRowsUnlocked(stateDir, options = {}) {
   const decisions = new Map();
   let scanned = 0;
   for (const row of read.value.cards) {
-    if (row.status !== "processing") continue;
+    if (row.status !== QUEUE_STATUS.PROCESSING) continue;
     if (skipIds.has(String(row.id))) continue;
     const key =
       typeof row.worker_key === "string" && row.worker_key !== "" ? row.worker_key : null;

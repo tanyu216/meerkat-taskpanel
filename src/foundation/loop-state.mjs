@@ -92,9 +92,6 @@ export const STATE_FILES = Object.freeze({
   interrupts: "interrupts",
 });
 
-/** Statuses a legacy ledger row may carry while it still claims a concurrency slot. */
-export const LIVE_STATUSES = Object.freeze(["spawned", "running", "reattaching"]);
-
 /**
  * The host CPU gate's two numbers. The window absorbs a momentary spike (a
  * build, an editor) without adding the hysteresis band the design rejects: the
@@ -233,6 +230,20 @@ export const LEDGER_STATUS = Object.freeze({
 export const LEDGER_STATUSES = Object.freeze(Object.values(LEDGER_STATUS));
 
 /**
+ * Statuses a legacy ledger row may carry while it still claims a concurrency slot.
+ *
+ * The two ordinary members derive from `LEDGER_STATUS`. `reattaching` has no writer in
+ * this tree: it is a live status an older pool could leave in `subagents.state.json`, kept
+ * readable (so such a row still holds its slot) without becoming a `LEDGER_STATUS` member
+ * a new writer could produce.
+ */
+export const LIVE_STATUSES = Object.freeze([
+  LEDGER_STATUS.SPAWNED,
+  LEDGER_STATUS.RUNNING,
+  "reattaching",
+]);
+
+/**
  * Who started the resident pool, as `sessions.state.json` records it — an observational
  * marker only. Not the `blocked_reason` `external`.
  */
@@ -352,19 +363,19 @@ export function poolVerdict(input = {}) {
   // Liveness is the pid and its start token. The heartbeat is deliberately not
   // part of this test.
   if (poolPid === null) {
-    return { ...base, verdict: "gone", live: false, reason: "no pool pid" };
+    return { ...base, verdict: POOL_VERDICT.GONE, live: false, reason: "no pool pid" };
   }
   if (!pidMatches(poolPid, input.poolPidStart ?? null, { isAlive })) {
-    return { ...base, verdict: "gone", live: false, reason: `pool pid ${poolPid} is gone` };
+    return { ...base, verdict: POOL_VERDICT.GONE, live: false, reason: `pool pid ${poolPid} is gone` };
   }
 
-  if (phase === "starting") {
+  if (phase === POOL_VERDICT.STARTING) {
     if (startAge === null || startAge <= POOL_START_BUDGET_MS) {
-      return { ...base, verdict: "starting", live: true, reason: null };
+      return { ...base, verdict: POOL_VERDICT.STARTING, live: true, reason: null };
     }
     return {
       ...base,
-      verdict: "wedged",
+      verdict: POOL_VERDICT.WEDGED,
       live: true,
       reason: `starting for ${Math.round(startAge / 1000)}s`,
     };
@@ -373,7 +384,7 @@ export function poolVerdict(input = {}) {
   if (heartbeatAge === null || heartbeatAge > POOL_STALE_MS) {
     return {
       ...base,
-      verdict: "unresponsive",
+      verdict: POOL_VERDICT.UNRESPONSIVE,
       live: true,
       reason:
         heartbeatAge === null
@@ -381,7 +392,7 @@ export function poolVerdict(input = {}) {
           : `heartbeat ${Math.round(heartbeatAge / 1000)}s old`,
     };
   }
-  return { ...base, verdict: "running", live: true, reason: null };
+  return { ...base, verdict: POOL_VERDICT.RUNNING, live: true, reason: null };
 }
 
 /** A timestamp as canonical ISO, or `null` when it is not a time. */
@@ -454,11 +465,11 @@ export function wedgeKillAction(input = {}) {
 
   // Only a stuck start is a kill. A running pool is alive and its heartbeat
   // stalling is a display fact (`unresponsive`), never a signal to stop it.
-  if (input.phase !== "starting") {
+  if (input.phase !== POOL_VERDICT.STARTING) {
     return none("the pool is not starting");
   }
 
-  const wedge = "starting";
+  const wedge = POOL_VERDICT.STARTING;
   const startedAt = isoOf(input.startStartedAt);
   const age = ageMs(input.startStartedAt, nowMs);
   if (age === null || startedAt === null) {

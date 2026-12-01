@@ -127,6 +127,40 @@ the substitution, and the do-not-bind names the trap.
 A word not in this list can still be a shared meaning — read the ownership map first. A word
 in two rows above is never one constant: each row's meaning is its own source.
 
+### The loop vocabularies — the outside-gate guard (TP-0540)
+
+`QUEUE_STATUS`, `LEDGER_STATUS`, `QUEUE_KIND`, `CONTROL_MODE`, `POOL_VERDICT` and
+`SUPERVISOR_VERDICT` (all `src/foundation/loop-state.mjs`) are **foundation-only**: the
+business-strings checker deliberately does not make their internals candidates, so its baseline
+cannot see a call site that re-spells `processing` or `handoff`. The outside-the-gate guard is
+`test/verify/loop-vocabulary-literals.test.mjs`: it derives the members from `loop-state.mjs`,
+scans the JS source of `src/`, `web/src/` and `scripts/install/`, and fails on any literal that
+is not its allow-list. That allow-list is the do-not-bind register for these spellings — bind
+the loop meaning to its constant, keep the local meaning spelled.
+
+| Spelling | Loop meaning — bind to | Local meaning kept — meaning at this site |
+|---|---|---|
+| `interrupted` | queue row `QUEUE_STATUS.INTERRUPTED` / ledger row `LEDGER_STATUS.INTERRUPTED` | the card-turn outcome `ok`/`failed`/`interrupted` (the `card_turn` log) |
+| `stale` | ledger row `LEDGER_STATUS.STALE` | worker-record phase after a failed resume; patrol alert type; dropped-ref reason; TaskPanel guard state |
+| `running` | ledger row `LEDGER_STATUS.RUNNING`; pool `POOL_VERDICT.RUNNING`; supervisor `SUPERVISOR_VERDICT.RUNNING` | worker/session record phase; board `running` / `presence.running`; continue-lock acquisition reason |
+| `done` | queue row `QUEUE_STATUS.DONE` | card status `STATUS_DONE`; CLI flag / message word; watch outcome; browser mirror |
+| `starting` | pool `POOL_VERDICT.STARTING` | subscriber connection state; TaskPanel guard state; continue-lock reason |
+| `absent` | supervisor `SUPERVISOR_VERDICT.ABSENT` | lane landing state; close-out card state; peer-liveness evidence; role-record state; cron unit presence |
+| `question` | queue kind `QUEUE_KIND.QUESTION` | `COMMENT_KIND.QUESTION`; waiting-reason kind; CLI flag / wire field name |
+| `pending` | queue row `QUEUE_STATUS.PENDING` | `INTAKE_STATUS.PENDING`; acceptance report row status |
+| `busy` | supervisor `SUPERVISOR_VERDICT.BUSY` | the cards-queue file lock's busy reason |
+| `partial` | supervisor `SUPERVISOR_VERDICT.PARTIAL` | `ACCEPTANCE_STATUS.PARTIAL` |
+| `external` | control mode `CONTROL_MODE.EXTERNAL` | the `BLOCKED_REASON.EXTERNAL` declaration |
+| `handoff`, `processing`, `dispatched`, `spawned`, `completed`, `gone`, `unresponsive`, `wedged`, `configured-idle`, `internal` | their one loop constant | none in the tree; a new local meaning needs a recorded allow-list row |
+
+`LIVE_STATUSES` keeps `reattaching` as a plain literal: it is a legacy live-status a stale
+`subagents.state.json` row may carry, with no writer in this tree. It is **not** a
+`LEDGER_STATUS` member — adding one would invite new writers — while `spawned` and `running`
+derive from the frozen members.
+
+The guard compares spelling and cannot tell two meanings apart, so an allow-list row is a
+recorded decision, not a hole to widen casually.
+
 ## Language-necessary exemptions — four categories, five positions
 
 A string can be spelled somewhere without being a second source of the value. These are the

@@ -318,7 +318,7 @@ export async function takeOver(opts, deps = {}) {
   const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const spawnFn = deps.spawn ?? spawn;
   const report = probeSupervisor(opts, deps);
-  if (report.verdict !== "absent") {
+  if (report.verdict !== SUPERVISOR_VERDICT.ABSENT) {
     return { ok: false, reason: `supervisor is ${report.verdict}` };
   }
 
