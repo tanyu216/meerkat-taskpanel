@@ -4,7 +4,7 @@
 project happen in". There is **one file per installation**, at the machine-local config
 root: `<config root>/projects.json`, where the config root is
 `MEERKAT_TASKPANEL_CONFIG_DIR` (resolved against the current directory) or else the
-program root — the checkout, `/app` in the image, or `~/.meerkat-taskpanel` for an
+program root — the checkout, the image's application directory, or `~/.meerkat-taskpanel` for an
 installed tree. It sits beside the per-kind configs (`.env.<kind>`) and, like them, is
 never sent to the board.
 
