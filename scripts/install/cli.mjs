@@ -10,6 +10,7 @@
  *   npx meerkat-taskpanel                 # server + taskctl + every agent-kind skill
  *   npx meerkat-taskpanel install --target server
  *   npx meerkat-taskpanel install --target claude,server,pi
+ *   npx meerkat-taskpanel install --target openclaw   # personal-assistant skill host
  *   npx meerkat-taskpanel install --no-server
  */
 
@@ -32,7 +33,8 @@ Piped input, --dry-run and --yes never prompt and keep the defaults below.
 
 Options:
   --target <list>     agent kinds to install (claude,codex,pi),
-                      "server", or "all" (default: every agent + the server)
+                      "server", "all" (default: every agent + the server), or a
+                      personal-assistant skill host (openclaw,workbuddy,doubao-cli)
   --no-server         install only the agent-kind skills
   --prefix <home>     install under <home> instead of $HOME
   -i, --interactive   ask every option in a wizard (works with piped answers)

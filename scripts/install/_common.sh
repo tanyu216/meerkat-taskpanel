@@ -220,6 +220,22 @@ director_skill_name() { printf '%s\n' "meerkat-director"; }
 setup_skill_name() { printf '%s\n' "setup-meerkat"; }
 coding_init_skill_name() { printf '%s\n' "coding-init"; }
 
+# skill_host_agent_dir <surface> — a personal-assistant skill host's config directory under
+# the install root. It is the same first argument `install_skill` takes (which appends
+# `/skills/<name>`), so the skills land in `<home>/<dir>/skills/{meerkat,meerkat-chat}`. A skill
+# host is **not** an agent kind: it gets only those two skills — no team skills, no taskctl
+# shim, no per-kind config and no scheduling unit, because the host's own agent runs
+# `taskctl` from PATH. One row per surface — a new host is one arm here plus one row in
+# docs/ops/install.md § Personal-assistant skill hosts.
+skill_host_agent_dir() {
+  case "$1" in
+    openclaw) printf '%s\n' ".openclaw" ;;
+    workbuddy) printf '%s\n' ".workbuddy" ;;
+    doubao-cli) printf '%s\n' "Doubao" ;;
+    *) return 1 ;;
+  esac
+}
+
 # role_skill_names — the role skills this repository ships, discovered from
 # `role.json` under `skills/` (the same `meerkat-role` marker the supervisor and
 # the native-agent generator read). The list is data, not a second inventory: a

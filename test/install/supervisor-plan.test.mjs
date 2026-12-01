@@ -789,17 +789,15 @@ describe("supervisor: the docs and the implementation agree", () => {
     }
   });
 
-  it("OpenClaw is not an install target and the docs do not recommend it", () => {
+  it("OpenClaw is a skill host, never a loop kind", () => {
+    // A personal-assistant skill host is a --target, but it has no supervisor, no
+    // scheduling unit and no role placement: the scheduling page must stay silent.
     const scheduling = doc("docs/scheduling.md");
-    assert.doesNotMatch(scheduling, /--target openclaw/, "scheduling must not present OpenClaw as a target");
+    assert.doesNotMatch(scheduling, /--target openclaw/, "scheduling must not present OpenClaw as a loop target");
     assert.doesNotMatch(scheduling, /OpenClaw/i);
 
-    for (const relative of [
-      "README.md",
-      "README.zh-CN.md",
-      "docs/ops/install.md",
-      "docs/ops/publishing.md",
-    ]) {
+    assert.match(doc("docs/ops/install.md"), /OpenClaw/i, "the install docs name the supported skill host");
+    for (const relative of ["README.md", "README.zh-CN.md", "docs/ops/publishing.md"]) {
       assert.doesNotMatch(doc(relative), /openclaw/i, `${relative} must carry no OpenClaw narrative`);
     }
 
