@@ -791,16 +791,36 @@ describe("supervisor: the docs and the implementation agree", () => {
 
   it("OpenClaw is a skill host, never a loop kind", () => {
     // A personal-assistant skill host is a --target, but it has no supervisor, no
-    // scheduling unit and no role placement: the scheduling page must stay silent.
+    // scheduling unit and no role placement: the scheduling page must stay silent,
+    // and the READMEs may name it only as an explicit skill-host target.
     const scheduling = doc("docs/scheduling.md");
     assert.doesNotMatch(scheduling, /--target openclaw/, "scheduling must not present OpenClaw as a loop target");
     assert.doesNotMatch(scheduling, /OpenClaw/i);
 
     assert.match(doc("docs/ops/install.md"), /OpenClaw/i, "the install docs name the supported skill host");
-    for (const relative of ["README.md", "README.zh-CN.md", "docs/ops/publishing.md"]) {
-      assert.doesNotMatch(doc(relative), /openclaw/i, `${relative} must carry no OpenClaw narrative`);
+
+    /** The slice from a `## heading` to the next top-level heading. */
+    const section = (text, heading) => {
+      const start = text.indexOf(heading);
+      assert.notEqual(start, -1, `the READMEs must carry the ${heading} section`);
+      const next = text.indexOf("\n## ", start + heading.length);
+      return text.slice(start, next === -1 ? text.length : next);
+    };
+
+    for (const [relative, heading] of [
+      ["README.md", "## Scheduling across agent platforms"],
+      ["README.zh-CN.md", "## 跨 agent 平台调度"],
+    ]) {
+      const text = doc(relative);
+      assert.match(text, /--target openclaw/, `${relative} documents the skill host target`);
+      assert.doesNotMatch(
+        section(text, heading),
+        /openclaw/i,
+        `${relative} must not present OpenClaw as a loop target`,
+      );
     }
 
+    assert.doesNotMatch(doc("docs/ops/publishing.md"), /openclaw/i, "publishing.md must carry no OpenClaw narrative");
     assert.ok(!LOOP_KINDS.includes("openclaw"));
   });
 });
