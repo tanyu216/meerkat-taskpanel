@@ -34,7 +34,7 @@ Piped input, --dry-run and --yes never prompt and keep the defaults below.
 Options:
   --target <list>     agent kinds to install (claude,codex,pi),
                       "server", "all" (default: every agent + the server), or a
-                      personal-assistant skill host (openclaw,workbuddy,doubao-cli)
+                      personal-assistant skill host (openclaw,workbuddy,doubao-gui)
   --no-server         install only the agent-kind skills
   --prefix <home>     install under <home> instead of $HOME
   -i, --interactive   ask every option in a wizard (works with piped answers)

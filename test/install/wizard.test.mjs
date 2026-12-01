@@ -305,7 +305,7 @@ describe("wizard_targets — two-step target selection", () => {
   it("offers the three personal-assistant skill hosts by name and index", () => {
     assert.equal(call("wizard_targets skills openclaw '' /tmp/home", "\n\n").out, "openclaw");
     const hosts = call("wizard_targets skills claude '' /tmp/home", "\n4,5,6\n");
-    assert.equal(hosts.out, "openclaw,workbuddy,doubao-cli");
+    assert.equal(hosts.out, "openclaw,workbuddy,doubao-gui");
     assert.match(hosts.stderr, /skill host/);
   });
 });
