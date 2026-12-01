@@ -28,7 +28,9 @@ both levels — `make -n <target>` for the delegation, and the stack's own manif
 files it runs must exist in the tree. Report a command that does not resolve as a blocked row
 for the scaffold step; never write it into the entry. On an existing project, bind
 the standard its own documents or recorded path already name; improve the baseline in place and
-regenerate only when the package asks. The standard is `docs/tech-spec.md`; point at it.
+regenerate only when the package asks. **The standard is `docs/tech-spec.md`: the `init` call must
+carry a pointer to it and state, in the entry itself, that a session reads it before writing code
+and uses it as the technical standard.** A pointer that does not say this is not the baseline.
 
 This is the **agent-instruction baseline** every session reads first; its drift trigger is a
 change to the command, a gate or the layout.
@@ -40,8 +42,9 @@ change to the command, a gate or the layout.
    check`, `make test`, `make test-full`, `make build`, `make run`) and only the non-obvious
    variant a fresh session cannot guess (single-file test, required glob); entry points and
    top-level directories, one line each; `docs/architecture.md` owns the tree.
-3. **Conventions and gates** — `docs/tech-spec.md` owns the rules; carry the logging contract, the
-   local gate path, the coverage floor and the security arms (`n/a — <reason>` when absent).
+3. **Conventions and gates** — `docs/tech-spec.md` owns the rules: read it before writing code
+   and treat it as the technical standard; carry the logging contract, the local gate path, the
+   coverage floor and the security arms (`n/a — <reason>` when absent).
 4. **Design principles** — all six, one line each, with their conflict ordering; every agent is
    bound by them, and a violation is a recorded decision.
 5. **Working agreement** — decompose before executing; test-first; verify where the project
@@ -79,5 +82,7 @@ change to the command, a gate or the layout.
 ## Done when
 
 The baseline resolves every path and command, carries the eight sections above, points at
-`docs/agents/`, names every scenario file by name with its `Applies to:` summary, passes
-`scripts/agent-entry.mjs --check`, and keeps every line the entry already had.
+`docs/tech-spec.md` and states that a session reads it before writing code and uses it as the
+technical standard, points at `docs/agents/`, names every scenario file by name with its
+`Applies to:` summary, passes `scripts/agent-entry.mjs --check`, and keeps every line the entry
+already had.

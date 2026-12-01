@@ -67,11 +67,12 @@ up before merging it with consent. This step is the only writer of project revie
 ## 5. Initialize the agent instructions
 
 Follow `references/agent-instructions.md` and call the host's `init` step once to write
-`CLAUDE.md` or `AGENTS.md`. The entry points at the `docs/agents/` rules written in Step 4,
-names every `review-scenarios/` file by name with the file's `Applies to:` line as its summary
-(`scripts/agent-entry.mjs --print` emits the bullets; `--check` proves the entry is in sync),
-points card work at the `meerkat` board skill, carries every line the existing entry already
-has, and resolves every command and path it states.
+`CLAUDE.md` or `AGENTS.md`. The entry points at `docs/tech-spec.md` and states that a session
+reads it before writing code and uses it as the technical standard; it also points at the
+`docs/agents/` rules written in Step 4, names every `review-scenarios/` file by name with the
+file's `Applies to:` line as its summary (`scripts/agent-entry.mjs --print` emits the bullets;
+`--check` proves the entry is in sync), points card work at the `meerkat` board skill, carries
+every line the existing entry already has, and resolves every command and path it states.
 
 ## 6. Install the security toolchain
 
