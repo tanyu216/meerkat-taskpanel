@@ -24,9 +24,10 @@ without evidence is not met.
 - **C7. Documents.** README, GLOSSARY, CONTRIBUTING and CHANGELOG exist; the community set exists
   or records `n/a`; no fact is owned twice.
 - **C8. Agent instructions.** The host's `init` step wrote the baseline; every command and pointer
-  resolves; the entry points at `docs/agents/` and names every `review-scenarios/` file by name
-  with its `Applies to:` summary, and `scripts/agent-entry.mjs --check` passes; every line the
-  entry already carried is still there.
+  resolves; the entry points at `docs/tech-spec.md` and states that a session reads it before
+  writing code and uses it as the technical standard; it points at `docs/agents/` and names every
+  `review-scenarios/` file by name with its `Applies to:` summary, and
+  `scripts/agent-entry.mjs --check` passes; every line the entry already carried is still there.
 - **C9. Security toolchain.** Four arms with tool, version floor, command, report path and waiver
   policy; `security-tools.mjs --check` passes, or the arm records `n/a — offline`.
 - **C10. CI.** The remote push runs install → lint/format/typecheck → full tests with coverage →
