@@ -1137,12 +1137,17 @@ bundle below; an unknown `--profile` is refused rather than created, so a typo c
 skills into another profile. Only `.user_skills/meerkat` and `.user_skills/meerkat-chat` are
 written — existing user skills and everything under `.skills/` are left untouched.
 
-**The client loads the skill list at conversation start.** After installing, open a **new
-conversation in local computer mode** (or restart the client). Cloud-computer mode uses the
-cloud skill store and cannot see these local skills, and it cannot reach a board on your
-machine; the board must be on the same machine or the same local network. The local agent's
-sandbox still asks you to approve command execution, local directories and network access —
-approve them for the `taskctl` calls the skills make.
+**The client registers the copied directories through its own user-skill sync, and loads the
+registered list when a conversation starts.** Copying the directories is therefore not
+instant availability: the client uploads and validates each new user skill on its own
+schedule (observed to take up to about a minute, and to pick up the two directories one at a
+time when they appear in the same run). If the assistant lists only one of the two skills,
+run the installer again with `--force` (it rewrites the same bytes, which gives the sync
+another pass) or restart the client, then open a **new conversation in local computer
+mode**. Cloud-computer mode uses the cloud skill store and cannot see these local skills,
+and it cannot reach a board on your machine; the board must be on the same machine or the
+same local network. The local agent's sandbox still asks you to approve command execution,
+local directories and network access — approve them for the `taskctl` calls the skills make.
 
 ### Board connection
 
