@@ -43,7 +43,7 @@ import { createInstallHarness } from "./helpers/install-harness.mjs";
 
 import { READY_TIMEOUT_MS, TASKD_LABEL, TASKD_TEMPLATE_FILES, TASKD_UNIT, enablePlan, exitCode, guardPaths, installGuard, isOurBoard, plistEnvBlock, servedBoard, systemdEnvBlock, systemdUserDir, unitBoard, unitEnv, unitPath, unitVars, waitForHealth } from "../../scripts/install/lib/taskd-guard.mjs";
 import { render } from "../../scripts/install/lib/apply.mjs";
-import { AUTOSTART_TIMEOUT_MS } from "../../src/foundation/constants.mjs";
+import { AUTOSTART_TIMEOUT_MS, WRITER_LOCK_FILENAME } from "../../src/foundation/constants.mjs";
 
 // The guard's own install path is what this suite exercises, so the taskd bypass stays
 // unset; the loop supervisor must still never reach the real service manager.
@@ -673,6 +673,47 @@ describe("install.sh: the taskd guard", () => {
     assert.ok(readFileSync(install.bin.log, "utf8").includes(expectedLoadLine(paths)), "loaded the way the contract says");
   });
 
+  it("owns the board before the agent kinds, and the board starts cleanly (TP-0549)", async () => {
+    // The install order the card fixes: **server → taskd guard → agent kinds**. The fake
+    // manager starts a *real* taskd on the guard's load — the process the unit runs — so
+    // the write lock, the runtime pointer and `<dataDir>/logs/taskd.log` are real. The
+    // old order loaded the guard last, after the supervisor's first `taskctl` had already
+    // lazily started a board; the guard's daemon then died `BOARD_ALREADY_RUNNING`.
+    const prefix = makeTempDir();
+    const dataDir = join(prefix, ".meerkat-taskpanel", ".data");
+    const bin = fakeManagerBin();
+    const env = guardEnv(prefix, dataDir, bin, {
+      MEERKAT_TASKPANEL_SKIP_WEB_BUILD: "1",
+      FAKE_BOARD_ENTRY: join(prefix, ".meerkat-taskpanel", "src", "server", "main.mjs"),
+      FAKE_POINTER: join(dataDir, "runtime.json"),
+      FAKE_DATA_DIR: dataDir,
+    });
+
+    try {
+      const run = runInstall(["--target", "server,claude", "--prefix", prefix], env);
+      assert.equal(run.status, 0, `${run.stderr}\n${run.stdout}`);
+
+      const serverAt = run.stdout.indexOf("install.sh: server");
+      const guardAt = run.stdout.indexOf("taskd guard: enabled");
+      const claudeAt = run.stdout.indexOf("install.sh: claude");
+      assert.ok(serverAt !== -1 && guardAt !== -1 && claudeAt !== -1, run.stdout);
+      assert.ok(serverAt < guardAt, "the guard runs after the server tree exists");
+      assert.ok(guardAt < claudeAt, "the board is owned before any supervisor unit is installed");
+
+      // One writer, and it is the process the guard started.
+      const lock = JSON.parse(readFileSync(join(dataDir, WRITER_LOCK_FILENAME), "utf8"));
+      const pointer = JSON.parse(readFileSync(join(dataDir, "runtime.json"), "utf8"));
+      assert.equal(lock.pid, pointer.pid, "the lock holder is the board the guard owns");
+      assert.match(run.stdout, new RegExp(`taskd guard: enabled \\(${TASKD_LABEL}, pid ${pointer.pid}\\)`));
+
+      const log = readFileSync(join(dataDir, "logs", "taskd.log"), "utf8");
+      assert.doesNotMatch(log, /BOARD_ALREADY_RUNNING/, "no second daemon lost the lock");
+      assert.doesNotMatch(log, /startup_failed/, "the board came up cleanly");
+    } finally {
+      stopFakeBoard(bin);
+    }
+  });
+
   it("reports a loaded-but-not-serving unit as loaded, never as enabled", async () => {
     // The defect this hardening closes: `launchctl print` answers a pid for a job that
     // has already died (the exit-127 loop), and the old report called that `enabled`.
@@ -1153,6 +1194,161 @@ describe("taskd guard: the readiness gate", () => {
 });
 
 // ---------------------------------------------------------------------------
+// 8 — one owner of the data directory, and a guard that takes itself back out
+//     (TP-0549)
+// ---------------------------------------------------------------------------
+
+describe("taskd guard: one owner of the data directory (TP-0549)", () => {
+  /** A `spawnSync`-shaped manager (either platform) that tracks load/unload and probes. */
+  function manager() {
+    const state = { loaded: false, loads: 0, calls: [] };
+    const run = (command, args) => {
+      const line = `${command} ${args.join(" ")}`;
+      state.calls.push(line);
+      if (/\b(bootstrap|load)\b|enable --now/.test(line)) {
+        state.loads += 1;
+        state.loaded = true;
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      if (line.startsWith("launchctl bootout") || /disable/.test(line)) {
+        state.loaded = false;
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      if (command === "launchctl") {
+        return state.loaded
+          ? { status: 0, stdout: `\tpid = ${FAKE_PID}\n`, stderr: "" }
+          : { status: 1, stdout: "", stderr: "not found" };
+      }
+      if (args.includes("is-active")) return state.loaded ? { status: 0, stdout: "active\n", stderr: "" } : { status: 3, stdout: "inactive\n", stderr: "" };
+      return { status: 0, stdout: `${state.loaded ? FAKE_PID : 0}\n`, stderr: "" };
+    };
+    return { state, run };
+  }
+
+  it("does not load over a board that holds the write lock but has not written its pointer", async () => {
+    // The window the card measured: the write lock is taken before `listen`, the runtime
+    // pointer is written after it. A one-shot pointer knock in that window said "no
+    // board", so the guard started a second taskd that could only lose the lock — and
+    // KeepAlive restarted it every 10 s.
+    const prefix = makeTempDir();
+    const dataDir = makeTempDir();
+    const lines = [];
+    const fake = manager();
+    writeFileSync(join(dataDir, WRITER_LOCK_FILENAME), JSON.stringify({ pid: process.pid }));
+
+    const report = await installGuard({
+      prefix,
+      platform: "darwin",
+      uid: 501,
+      home: prefix,
+      env: { ...process.env, TASKD_DATA_DIR: dataDir },
+      runner: fake.run,
+      log: (line) => lines.push(line),
+      pidWaitMs: 20,
+      lockWaitMs: 40,
+      healthWaitMs: 20,
+      healthPollMs: 5,
+      readPointerFn: () => null,
+      healthProbe: async () => false,
+    });
+
+    assert.equal(report.state, "locked");
+    assert.equal(report.ready, false);
+    assert.equal(fake.state.loads, 0, "a second taskd is never loaded beside the lock holder");
+    assert.ok(lines.some((line) => /write lock .* not answering \/health/.test(line)), lines.join("\n"));
+  });
+
+  it("waits out the window and reuses the board that publishes its address", async () => {
+    const prefix = makeTempDir();
+    const dataDir = makeTempDir();
+    const lines = [];
+    const fake = manager();
+    writeFileSync(join(dataDir, WRITER_LOCK_FILENAME), JSON.stringify({ pid: process.pid }));
+
+    let reads = 0;
+    const report = await installGuard({
+      prefix,
+      platform: "darwin",
+      uid: 501,
+      home: prefix,
+      env: { ...process.env, TASKD_DATA_DIR: dataDir },
+      runner: fake.run,
+      log: (line) => lines.push(line),
+      pidWaitMs: 20,
+      lockWaitMs: 1_000,
+      healthWaitMs: 20,
+      healthPollMs: 5,
+      // Nothing on the first pass; the address appears while the guard waits.
+      readPointerFn: () => (++reads > 2 ? { url: "http://127.0.0.1:9527", pid: 777, dataDir } : null),
+      healthProbe: async () => true,
+    });
+
+    assert.equal(report.state, "running");
+    assert.equal(report.url, "http://127.0.0.1:9527");
+    assert.equal(fake.state.loads, 0, "the board behind the lock is reused, not doubled");
+  });
+
+  it("unloads the unit it just loaded when another board is already serving — both platforms", async () => {
+    // The load itself collides: the guard's process cannot take the lock, dies
+    // `BOARD_ALREADY_RUNNING`, and `KeepAlive` / `Restart=always` would turn that into an
+    // endless restart loop. The stray board becomes visible *after* the load — the race.
+    for (const platform of ["darwin", "linux"]) {
+      const uid = platform === "darwin" ? 501 : (process.getuid?.() ?? 0);
+      const prefix = makeTempDir();
+      const dataDir = makeTempDir();
+      const lines = [];
+      const fake = manager();
+      let strayServing = false;
+      const run = (command, args) => {
+        const result = fake.run(command, args);
+        if (/\b(bootstrap|load)\b|enable --now/.test(`${command} ${args.join(" ")}`)) strayServing = true;
+        return result;
+      };
+
+      const report = await installGuard({
+        prefix,
+        platform,
+        uid,
+        home: prefix,
+        env: {
+          ...process.env,
+          TASKD_DATA_DIR: dataDir,
+          TASKD_RUNTIME_POINTER: join(makeTempDir(), "machine-wide.json"),
+        },
+        runner: run,
+        log: (line) => lines.push(line),
+        pidWaitMs: 20,
+        lockWaitMs: 0,
+        healthWaitMs: 40,
+        healthPollMs: 5,
+        readPointerFn: ({ path }) =>
+          path.startsWith(dataDir) ? null : { url: "http://127.0.0.1:7777", pid: 777 },
+        healthProbe: async () => strayServing,
+      });
+
+      assert.equal(report.state, "unloaded", platform);
+      assert.equal(fake.state.loads, 1, `${platform}: the guard loaded once…`);
+      const unload = platform === "darwin"
+        ? `launchctl bootout gui/${uid}/${TASKD_LABEL}`
+        : `systemctl --user disable --now ${TASKD_UNIT}`;
+      assert.ok(fake.state.calls.includes(unload), `${platform}: ${fake.state.calls.join("\n")}`);
+      assert.equal(
+        fake.state.calls.filter((line) => line === unload).length,
+        1,
+        `${platform}: one unload — nothing keeps restarting it`,
+      );
+      assert.equal(fake.state.loaded, false, `${platform}: the job is no longer loaded`);
+      assert.ok(
+        lines.some(
+          (line) => /not loaded — a board is already serving http:\/\/127\.0\.0\.1:7777/.test(line) && /stop it and re-run/.test(line),
+        ),
+        `${platform}: ${lines.join("\n")}`,
+      );
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
 
@@ -1255,9 +1451,12 @@ function fakeManagerBin() {
     'printf "launchctl %s\\n" "$*" >> "$FAKE_LOG"',
     'if [ "${FAKE_FAIL:-}" = "1" ]; then echo "fake launchctl: refusing" >&2; exit 1; fi',
     'case "$1" in',
-    '  print) if [ -f "$FAKE_STATE" ]; then printf "\\tpid = 4242\\n"; exit 0; fi; exit 1 ;;',
-    '  bootstrap|load) : > "$FAKE_STATE"; if [ -n "${FAKE_POINTER:-}" ]; then printf \'{"url":"%s","pid":4242,"dataDir":"%s"}\\n\' "$FAKE_POINTER_URL" "$FAKE_DATA_DIR" > "$FAKE_POINTER"; fi; exit 0 ;;',
-    '  bootout) rm -f "$FAKE_STATE"; exit 0 ;;',
+    // `FAKE_BOARD_ENTRY` makes the load start a *real* taskd (the one the unit would
+    // run), so the install exercises the real lock, pointer and log; otherwise the
+    // fake writes a pointer to the test's `/health` server.
+    '  print) if [ -f "$FAKE_STATE" ]; then if [ -f "$FAKE_STATE.pid" ]; then printf "\\tpid = %s\\n" "$(cat "$FAKE_STATE.pid")"; else printf "\\tpid = 4242\\n"; fi; exit 0; fi; exit 1 ;;',
+    '  bootstrap|load) : > "$FAKE_STATE"; if [ -n "${FAKE_BOARD_ENTRY:-}" ]; then TASKD_DATA_DIR="$FAKE_DATA_DIR" TASKD_RUNTIME_POINTER="$FAKE_POINTER" TASKD_PORT=0 TASKD_HOST=127.0.0.1 node "$FAKE_BOARD_ENTRY" >/dev/null 2>&1 & echo $! > "$FAKE_STATE.pid"; elif [ -n "${FAKE_POINTER:-}" ]; then printf \'{"url":"%s","pid":4242,"dataDir":"%s"}\\n\' "$FAKE_POINTER_URL" "$FAKE_DATA_DIR" > "$FAKE_POINTER"; fi; exit 0 ;;',
+    '  bootout) rm -f "$FAKE_STATE" "$FAKE_STATE.pid"; exit 0 ;;',
     "esac",
     "exit 0",
     "",
@@ -1269,9 +1468,9 @@ function fakeManagerBin() {
     'if [ "${FAKE_FAIL:-}" = "1" ]; then echo "fake systemctl: refusing" >&2; exit 1; fi',
     'case "$*" in',
     '  *is-active*) if [ -f "$FAKE_STATE" ]; then echo active; exit 0; fi; exit 3 ;;',
-    "  *\"enable --now\"*) : > \"$FAKE_STATE\"; if [ -n \"${FAKE_POINTER:-}\" ]; then printf '{\"url\":\"%s\",\"pid\":4242,\"dataDir\":\"%s\"}\\n' \"$FAKE_POINTER_URL\" \"$FAKE_DATA_DIR\" > \"$FAKE_POINTER\"; fi; exit 0 ;;",
-    '  *" show "*) if [ -f "$FAKE_STATE" ]; then echo 4242; else echo 0; fi; exit 0 ;;',
-    '  *disable*) rm -f "$FAKE_STATE"; exit 0 ;;',
+    "  *\"enable --now\"*) : > \"$FAKE_STATE\"; if [ -n \"${FAKE_BOARD_ENTRY:-}\" ]; then TASKD_DATA_DIR=\"$FAKE_DATA_DIR\" TASKD_RUNTIME_POINTER=\"$FAKE_POINTER\" TASKD_PORT=0 TASKD_HOST=127.0.0.1 node \"$FAKE_BOARD_ENTRY\" >/dev/null 2>&1 & echo $! > \"$FAKE_STATE.pid\"; elif [ -n \"${FAKE_POINTER:-}\" ]; then printf '{\"url\":\"%s\",\"pid\":4242,\"dataDir\":\"%s\"}\\n' \"$FAKE_POINTER_URL\" \"$FAKE_DATA_DIR\" > \"$FAKE_POINTER\"; fi; exit 0 ;;",
+    '  *" show "*) if [ -f "$FAKE_STATE" ]; then if [ -f "$FAKE_STATE.pid" ]; then cat "$FAKE_STATE.pid"; else echo 4242; fi; else echo 0; fi; exit 0 ;;',
+    '  *disable*) rm -f "$FAKE_STATE" "$FAKE_STATE.pid"; exit 0 ;;',
     "esac",
     "exit 0",
     "",
@@ -1283,6 +1482,16 @@ function fakeManagerBin() {
     chmodSync(path, 0o755);
   }
   return { dir, state, log };
+}
+
+/** Stop the real taskd a fake manager started for `FAKE_BOARD_ENTRY`, if any. */
+function stopFakeBoard(bin) {
+  try {
+    const pid = Number(readFileSync(`${bin.state}.pid`, "utf8").trim());
+    if (Number.isInteger(pid) && pid > 0) process.kill(pid, "SIGTERM");
+  } catch {
+    /* not started, or already gone */
+  }
 }
 
 /** How many times the manager was asked to *load* (rather than probed). */

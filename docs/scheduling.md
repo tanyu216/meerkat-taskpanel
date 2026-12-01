@@ -810,6 +810,18 @@ coexist by the write lock: a lazily started board is the same process family, an
 the guard is a service-manager action, never a `kill`. The keepalive exists so a board crash
 is a restart, not an outage the loop must notice.
 
+**The write lock, not the runtime pointer, answers "is a board already there?"** A daemon
+takes the lock *before* it opens the database and `listen`s, and writes the runtime pointer
+only *after* it is listening — so for the short start window a starting board is visible only
+through the lock. Both start sources read it (the guard before loading a unit, `ensureBoard`
+before spawning a lazy one) and give the holder a bounded wait to publish an address; a
+holder that never answers is reported, never loaded over or spawned beside. In
+`install.sh` this is also why a server install runs **server → taskd guard → agent kinds**:
+the supervisor units an agent kind enables call `taskctl`, and the guard must own the board
+before the first of them can try to start one (TP-0549). A guard that was just loaded into a
+board that is already serving is unloaded again (`launchctl bootout` /
+`systemctl --user disable --now`), so KeepAlive cannot turn the collision into a restart loop.
+
 ### One guard per machine
 
 One guard per machine and one writer per data directory. The guard and the CLI resolve the

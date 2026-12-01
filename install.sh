@@ -1092,8 +1092,36 @@ if [ "$HAS_KIND_TARGET" = "1" ]; then
   seed_env_file
 fi
 
+# install_taskd_guard_step — write and load the taskd guard (one per machine).
+#
+# When a server target is installed it runs **between** the server and the agent
+# kinds: an agent kind's `enable` loads the supervisor's session/subscribe units, and
+# the first `taskctl` those units run calls `ensureBoard` — which used to lazily start
+# a *second* taskd. With the guard installed afterwards, that lazy board took the write
+# lock first and the guard's own daemon died `BOARD_ALREADY_RUNNING`, restarted every
+# 10 s by KeepAlive (TP-0549). So a server install runs `server → taskd guard → agent
+# kinds`. A run with no server target (an agent-only install, or a failed server
+# target) keeps the guard at the end, exactly as before.
+install_taskd_guard_step() {
+  # Non-fatal by design: a failed agent kind is already reported, and letting the
+  # guard step abort the run would leave its message as the only explanation.
+  echo
+  # A pure skill-host run reaches no daemon: there is no runtime tree for the guard to
+  # keep alive, and the card's contract is zero service-manager calls on this path. A
+  # combined run (`--target server,openclaw`) installs the guard with the runtime it
+  # belongs to.
+  if [ "$SKILL_HOST_ONLY" = "1" ]; then
+    echo "taskd guard: skipped (a skill-host install creates no daemon)"
+  elif ! install_taskd_guard; then
+    echo "install.sh: the taskd guard step failed (see the message above)" >&2
+  fi
+}
+
 status=0
 summary=""
+# Set once the guard step has run mid-loop (after the server target). The tail runs it
+# only when no server target was installed — see the function above.
+guard_installed=0
 
 for target in $TARGETS; do
   # A personal-assistant skill host has no per-kind script: one surface installer reads the
@@ -1175,6 +1203,10 @@ FAIL $target — installer not found"
       fi
       summary="$summary
 OK   server — $SERVER_ROOT"
+      # server → taskd guard → agent kinds (TP-0549): the supervisor units an agent
+      # kind loads must find a board the guard already owns and serves.
+      install_taskd_guard_step
+      guard_installed=1
     elif [ -n "$skill_host_surface" ]; then
       host_dir="$(skill_host_agent_dir "$target")"
       if [ -n "$host_dir" ]; then
@@ -1276,26 +1308,19 @@ for kind in claude openclaw codex pi; do
 done
 
 # The hub is not a unit, so no service manager can restart it: stop the one the
-# previous code started. This runs BEFORE the taskd guard — the stop resolves the
-# board like every consumer does, and the guard may be restarting (or have just
-# restarted) the very board it needs. Non-fatal, like the guard step.
+# previous code started. It stays after the retired-key strip above (an old shared
+# `.env` would make the resolving CLI refuse to load), and a server install has
+# already loaded the guard by now, so the board it resolves is the new one. Non-fatal.
 echo
 if ! stop_local_hub; then
   echo "install.sh: the hub stop step failed (see the message above)" >&2
 fi
 
-# The taskd keepalive guard, once for the machine rather than once per agent kind, and
-# after the agent kinds so its report closes the install's own work (see the function
-# above). Non-fatal by design: a failed agent kind is already reported, and letting the
-# guard step abort the run would leave its message as the only explanation.
-echo
-# A pure skill-host run reaches no daemon: there is no runtime tree for the guard to keep
-# alive, and the card's contract is zero service-manager calls on this path. A combined run
-# (`--target server,openclaw`) installs the guard with the runtime it belongs to.
-if [ "$SKILL_HOST_ONLY" = "1" ]; then
-  echo "taskd guard: skipped (a skill-host install creates no daemon)"
-elif ! install_taskd_guard; then
-  echo "install.sh: the taskd guard step failed (see the message above)" >&2
+# No server target installed (an agent-only run, or a server target that failed):
+# the guard still runs here, at the end, as it always did. A server install already
+# ran it between the server and the agent kinds — see install_taskd_guard_step.
+if [ "$guard_installed" != "1" ]; then
+  install_taskd_guard_step
 fi
 
 echo

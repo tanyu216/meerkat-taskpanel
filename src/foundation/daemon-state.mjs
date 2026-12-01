@@ -181,6 +181,24 @@ export function pidMatches(pid, token, options = {}) {
 }
 
 /**
+ * The live owner recorded in a JSON lock file, or `null`.
+ *
+ * The generic "who holds this lock right now?" reader: the file is
+ * `{pid, pidStart, …}` (the shape `acquireLock` and the board's write lock both
+ * write), and an owner counts only while `pidMatches` says it is the same live
+ * process. A missing, junk or fossil file is `null` — the caller's next step
+ * (take it over, or treat the resource as unowned) is its own decision.
+ *
+ * @param {string} path
+ * @returns {{pid: number, path: string}|null}
+ */
+export function liveLockHolder(path) {
+  const lock = readJsonFile(path);
+  if (lock === null || !pidMatches(lock.pid, lock.pidStart)) return null;
+  return { pid: lock.pid, path };
+}
+
+/**
  * Claim a mutex with `O_EXCL`. Returns `{ok:false}` when another owner holds it.
  *
  * @param {string} path
