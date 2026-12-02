@@ -45,6 +45,9 @@ added. Its 48 fields are the full list below without those three; the additions 
 |---|---|---|
 | `acceptance_count` | number | derived — the length of the frozen acceptance baseline, so a queue can say "3 items" without the content |
 | `evolution_cadence` | object | derived — `{max_rounds, slice_rounds}`, the evolution brief's cadence, defaults `12`/`12` off an evolution card |
+| `subtask_canceled` | number | derived — non-archived direct children in `canceled` |
+| `subtask_done` | number | derived — non-archived direct children in `done` |
+| `subtask_total` | number | derived — non-archived direct children, batched for the page |
 <!-- wire-card-summary-fields:end -->
 
 A summary is bounded: a card whose description is 64 KiB still answers under 4 KiB, because the
