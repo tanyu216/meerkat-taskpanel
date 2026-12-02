@@ -53,9 +53,10 @@ change to the command, a gate or the layout.
    that advances only by merging the integration branch after confirmation, the ref a change
    starts from and the ref acceptance lands into (the project map declares the same values), the
    release-record rule (`CHANGELOG.md` is written only on the release branch, never on the
-   integration branch), what must be confirmed, the commit rule and the cleanup order;
-   `CONTRIBUTING.md` owns the detail and `docs/agents/branch-worktree-workflow.md` owns the
-   project's worktree rules.
+   integration branch; a project with no release line records `n/a — no release line`), what
+   must be confirmed, the commit rule and the cleanup order; `CONTRIBUTING.md` carries the steps
+   a person executes, and the branch & worktree rule in `docs/agents/` owns the workflow rules
+   themselves.
 7. **Operational invariants** — one writer per surface, the identity and configuration roots, and
    generated artifacts stay generated; point at the standard.
 8. **Pointers** — the standard first, then `docs/architecture.md`, `GLOSSARY.md`,
