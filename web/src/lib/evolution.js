@@ -329,7 +329,7 @@ export function evolutionProgressOf(task, context = {}) {
   const children = Array.isArray(context.children) ? context.children : [];
   // The server's count is the honest one when the board pages: a round's child
   // can sit in a column whose page is not loaded. The array stays as the
-  // fallback for a caller that holds the whole reading (the drawer) or a test.
+  // fallback for a caller that holds the children (a test, an older server).
   const increment = Number.isInteger(context.childCount) ? context.childCount : children.length;
   return {
     round: Math.max(0, Math.trunc(Number(task?.delivery_round) || 0)),

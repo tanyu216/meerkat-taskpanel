@@ -1,10 +1,11 @@
 /**
  * The board data store (M6b · S3/S4).
  *
- * The single place that talks to `services/api.js` and holds the working set:
- * projects (in the **server's** order — never re-sorted here), the current
- * project's tasks, the actor roster, the label roster, filters, the open
- * task's detail, and the live cursor.
+ * The single place that talks to `services/api.js` and holds the current
+ * project's reading: projects (in the **server's** order — never re-sorted
+ * here), the seven columns' loaded pages and their cursors, the non-terminal
+ * queue set, the actor/label rosters, filters, the open task's detail, and the
+ * live cursor.
  *
  * Two rules this store exists to enforce:
  *
@@ -269,7 +270,16 @@ export const board = reactive({
 
 /* --------------------------------------------------------- column paging */
 
-/** One column's first page. The reader scrolls for the rest. */
+/**
+ * One column's first page. The reader scrolls for the rest.
+ *
+ * **Measured bound** (live board copy, 2026-12-02, initial wire bytes including
+ * the queue read): QuantTrader 853,781 → 211,817 B (976 tasks, 1 active),
+ * TaskPanel 819,476 → 184,116 B (543 tasks, 2 active), QuantStrategy
+ * 463,534 → 400,641 B (234 tasks, 27 active — the queue read is the residual).
+ * The initial read is at most 700 column summaries plus the active set, where
+ * the retired read was a 500-row page plus a possible active supplement.
+ */
 export const COLUMN_PAGE = 100;
 /**
  * The active read's cap. The waiting and acceptance queues need every
@@ -560,9 +570,11 @@ function passesAssignee(task) {
 }
 
 /**
- * The cards the board shows: the whole reading narrowed by the bar's conditions.
- * There is no second, hidden dimension — the Kind control's `all` is the whole
- * reading, review cards included (TP-0261).
+ * The cards the board shows: the loaded pages narrowed by the bar's conditions.
+ * There is no second, hidden dimension — the Kind control's `all` is every
+ * loaded card, review cards included (TP-0261). The server applies the same
+ * conditions when it cuts each page; this client pass is what makes a filter
+ * press take effect before the re-read lands.
  */
 export const visibleTasks = computed(() => {
   const { search, priority, label } = board.filters;
@@ -702,10 +714,10 @@ export const acceptanceTasks = computed(() => acceptanceWaitingTasks(queueTasks.
 /**
  * The acceptance rows the assignee narrowing leaves.
  *
- * The **derivation** above runs over the whole reading (it needs children and
- * review cards no filter was asked to show); the narrowing is applied to its
- * result, never to its input — filtering the input would let a child assigned to
- * someone else count as resolved (`lib/waiting-queue.js#acceptanceRowsFrom`).
+ * The **derivation** above runs over the queue reading; the narrowing is applied
+ * to its result, never to its input — filtering the input would let a child
+ * assigned to someone else count as resolved
+ * (`lib/waiting-queue.js#acceptanceRowsFrom`).
  *
  * Only the assignee condition applies — the same `passesAssignee` predicate the
  * question half uses (TP-0021): an acceptance is not a board column, so a
@@ -837,9 +849,14 @@ export const reporterRoster = computed(() => {
  * candidate filter below compares against the board's own task ids, and reading
  * them off the roster is what lets that filter be one expression rather than a
  * second lookup into `board.tasks`.
+ *
+ * The loaded pages come first (live status wins); the non-terminal queue read
+ * supplies the rest, so an active card beyond a column's page can still be
+ * chosen without scrolling that column. Terminal cards beyond the pages are
+ * not offered until their page is read — the residual bound of a paged board.
  */
 export const taskRoster = computed(() =>
-  board.tasks.map((task) => ({
+  mergeById(board.tasks, board.activeTasks).map((task) => ({
     id: task.id,
     name: task.identifier,
     identifier: task.identifier,
@@ -1116,8 +1133,8 @@ async function loadColumnPage(status, projectId, token) {
  *
  * The seven first pages are requested in parallel and merged into
  * `board.tasks`; each column's cursor and true total live in `columnPages`.
- * `board.loaded` is set only after all seven settle, so the skeleton covers the
- * whole reading and a cold board never claims emptiness halfway through.
+ * `board.loaded` is set only after all seven settle, so the skeleton covers
+ * every first page and a cold board never claims emptiness halfway through.
  *
  * The non-terminal queue read (`loadActiveTasks`) starts once per project, not
  * once per filter: the queues are not a function of the board's filters.
@@ -1200,6 +1217,10 @@ export async function loadMoreColumn(status) {
   const projectId = board.currentProjectId;
   const query = columnQuery(status);
   if (!projectId || query === null) return;
+  // The cursor belongs to the reading that produced it. A filter change starts
+  // a new reading; a scroll that arrives before its debounce would pair the new
+  // query with the old offset — wait for the re-read to re-key the column.
+  if (board.readKey !== boardFilterKey()) return;
   const total = Math.max(page.total, loadedCountOf(status));
   if (page.offset >= total) return;
 
@@ -1771,13 +1792,10 @@ let detailToken = 0;
  *
  * An evolution's criteria verdicts belong to the review that closed the round,
  * and that verdict lives on the **review card's** own report — a card the
- * detail fan-out does not carry (reports are per card). Two reads, both
- * best-effort and bounded to an evolution open:
- *
- *   1. the card's reviews through the route's existing `review_of` filter —
- *      not the board page, which is a capped working set;
- *   2. the matched review card's reports, latest round last (`parseReviewVerdict`
- *      reads the reviewer's last word that way).
+ * detail fan-out does not carry (reports are per card). The open's reviews read
+ * (`review_of`, one request for every card) supplies the review row; this then
+ * reads that review card's reports, latest round last (`parseReviewVerdict`
+ * reads the reviewer's last word that way).
  *
  * Any failure returns `null`: the drawer falls back to the delivery report,
  * which is the documented reading when no review report exists. The read is
@@ -1785,12 +1803,12 @@ let detailToken = 0;
  * picked up on the next open.
  *
  * @param {object} task the open card, as the single-card route served it
+ * @param {object[]} reviews the open's `review_of` rows
  * @returns {Promise<object|null>}
  */
-async function readReviewReport(task) {
+async function readReviewReport(task, reviews) {
   if (!isEvolution(task) || typeof task.identifier !== "string") return null;
-  const listing = await api.tasks({ review_of: task.identifier, limit: 200 }).catch(() => null);
-  const review = currentReviewRoundOf(task, listing?.tasks ?? []);
+  const review = currentReviewRoundOf(task, Array.isArray(reviews) ? reviews : []);
   if (review === null) return null;
   const data = await api.taskReports(review.identifier).catch(() => null);
   const reports = [...(data?.reports ?? [])].sort((a, b) => (a.round ?? 0) - (b.round ?? 0));
@@ -1842,19 +1860,38 @@ export async function openDetail(identifier, { tab, focus } = {}) {
     // direct collections (`comments`, `reports`, `relations`, `sessions`,
     // `attachments`). Only the audit trail stays a separate read: it is an
     // unbounded stream and no item payload carries it.
-    const [taskData, activities] = await Promise.all([
+    const [taskData, activities, reviews] = await Promise.all([
       // The drawer reads its 200-row trail; the item route's default is the
       // list-shaped 50.
       api.task(identifier, { comment_limit: DETAIL_COMMENT_LIMIT }),
       // Newest first: `limit` with ASC returned the OLDEST 50 rows.
       api.taskActivities(identifier, { limit: 50, order: "desc" }).catch(() => ({ activities: [] })),
+      // ADR 0014 — the open card's reviews, beyond the board's loaded pages.
+      // The Acceptance panel and an evolution's round verdict both need them;
+      // the route's `review_of` filter is the one read. A failure is `null`, so
+      // the panel falls back to the loaded board reading rather than claiming
+      // the card has no reviews.
+      api.tasks({ review_of: identifier, limit: 200 }).catch(() => null),
     ]);
     if (!current()) return;
     // TP-0352 — the evolution ledger's verdict authority is this round's review
-    // report, which rides the review card, not this one. Read after the card
-    // lands (only an evolution pays for it), before the drawer is shown, so the
-    // ledger never flashes the delivery-only reading first.
-    const reviewReport = await readReviewReport(taskData.task);
+    // report, which rides the review card, not this one. The earlier increments
+    // are found by `meta.evolution_of` (a replan detaches the parent edge), so
+    // the drawer asks for them too. Both reads are evolution-only and run in
+    // parallel; a failure is `null`, never a claim that none exist.
+    const [reviewReport, evolutionHistory] = await Promise.all([
+      readReviewReport(taskData.task, reviews?.tasks ?? []),
+      isEvolution(taskData.task) && typeof taskData.task.identifier === "string"
+        ? api
+            .tasks({
+              project_id: board.currentProjectId,
+              meta: `evolution_of=${taskData.task.identifier}`,
+              limit: 500,
+            })
+            .then((data) => data.tasks ?? [])
+            .catch(() => null)
+        : Promise.resolve(null),
+    ]);
     if (!current()) return;
     board.detail = {
       task: taskData.task,
@@ -1864,6 +1901,8 @@ export async function openDetail(identifier, { tab, focus } = {}) {
       sessions: taskData.sessions ?? [],
       reports: taskData.reports ?? [],
       reviewReport,
+      reviews: reviews === null ? null : (reviews.tasks ?? []),
+      evolutionHistory,
       comments: taskData.comments ?? [],
       // T-20261014-212017-4 / G2 — the attachment rows come from the
       // `attachments` **table**, not from `task.meta`. A card with none answers
@@ -2027,7 +2066,12 @@ function handleActivity(activity, revision) {
       // The old client derivation read the whole `board.tasks` and got this for
       // free; with the board as the one derivation, both ends are re-read
       // (signals, not payloads — the timer dedupes a burst).
-      const self = board.tasks.find((item) => item.id === target);
+      // The target may sit beyond a column's loaded page; the non-terminal
+      // queue read holds it when the card is still active, which is when the
+      // acceptance_ready counterpart matters.
+      const self =
+        board.tasks.find((item) => item.id === target) ??
+        board.activeTasks.find((item) => item.id === target);
       for (const id of [self?.review_of_id, self?.parent_id]) {
         if (typeof id === "string" && id !== "") scheduleTaskRefresh(id);
       }

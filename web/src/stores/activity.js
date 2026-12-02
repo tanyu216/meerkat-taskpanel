@@ -325,11 +325,19 @@ export async function loadActivities() {
  */
 export async function loadTaskActivities(identifier) {
   if (typeof identifier !== "string" || identifier === "" || identifier === "all") return { ok: false };
-  const task = board.tasks.find((entry) => entry.identifier === identifier);
-  // The board-wide task list is the discovery set (its 500-card cap is the known
-  // scale residual); a task it does not hold has no internal id to ask for.
-  if (!task?.id) return { ok: false };
   if (taskLoaded.has(identifier) || taskPending.has(identifier)) return { ok: true, cached: true };
+  // The internal id the activity route takes. The board's loaded pages hold
+  // most cards, but a card beyond a column's page is not there; the item route
+  // accepts the identifier and answers the id, so the task filter does not
+  // depend on the reader scrolling the right column first.
+  let task =
+    board.tasks.find((entry) => entry.identifier === identifier) ??
+    board.activeTasks.find((entry) => entry.identifier === identifier);
+  if (!task?.id) {
+    const detail = await api.task(identifier).catch(() => null);
+    task = detail?.task ?? null;
+  }
+  if (!task?.id) return { ok: false };
 
   const epoch = taskEpoch;
   const projectId = activity.projectId;

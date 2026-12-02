@@ -124,16 +124,20 @@ resource model — and one CLI surface. It **consumes** nothing third-party at r
   by weight, then done/canceled by finish time) without changing the default. The web board
   reads **one `board=1&limit=100` first page per stage**, not one project-wide page, and asks
   for that stage's next page as the reader scrolls it — so a column's cost is its own length,
-  not the board's. Three opt-in scope reads keep a caller from paying for a page of history:
+  not the board's. The waiting and acceptance queues separately read the non-terminal set
+  (`status=<six stages>&limit=5000`) because the card that waits may sit beyond a column's
+  page; a capped or failed queue read is stated by the shell, never hidden. Three opt-in scope
+  reads keep a caller from paying for a page of history:
   `active=1` narrows to the non-terminal half, `identifier=<ref>` (repeated) is one batched read
   of refs the caller already holds, and `counts=1` adds `{status: n}` over the whole scoped set
   (with `limit=0`, an aggregate-only read). `counts` is returned only when asked, so every
   existing response is unchanged.
 - A card has **two wire shapes** (TP-0475, ADR 0043). The collection (`GET /api/v1/tasks`,
   `issue list`) is a *summary*: identity and `title`, routing and status, the actor/claim
-  fields, the derived readiness facts, `acceptance_count`, `evolution_cadence` and the batched
-  direct-child counts (`subtask_total` / `subtask_done` / `subtask_canceled`) — never
-  `description`, `acceptance[]` or `evolution`, and `meta` without its two acceptance seeds.
+  fields, the derived readiness facts, `acceptance_count`, `evolution_cadence`, the batched
+  direct-child counts (`subtask_total` / `subtask_done` / `subtask_canceled`) and the resolved
+  `review_target` row — never `description`, `acceptance[]` or `evolution`, and `meta` without
+  its two acceptance seeds.
   The item (`GET /api/v1/tasks/:ref`, `issue get`) carries the full card plus its direct
   collections — `comments[]`, `reports[]`, `relations{}`, `sessions[]`, `attachments[]` — in
   one read; the comment trail is capped by `comment_limit` (route default 50, `0` = no cap;

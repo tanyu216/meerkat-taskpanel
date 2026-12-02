@@ -1174,6 +1174,22 @@ describe("web/board — per-status column pages", () => {
     assert.equal(columnPages.todo.offset, 7, "the other cursor did not move");
   });
 
+  it("does not page a column whose reading no longer matches the filters", async () => {
+    const { board, loadMoreColumn, loadTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    const calls = serveColumns({ todo: 250 });
+    await loadTasks();
+    await settle();
+    const before = calls.length;
+
+    // The filter change has not reached the server yet (the view debounces it);
+    // paging now would pair the new query with the old offset.
+    board.filters.search = "flaky";
+    await loadMoreColumn("todo");
+
+    assert.equal(calls.length, before, "no request until the new first page lands");
+  });
+
   it("keeps the cards on screen and merges a filter re-read into them", async () => {
     const { board, loadTasks } = await freshBoard();
     board.currentProjectId = "p1";

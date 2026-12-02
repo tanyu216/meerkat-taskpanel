@@ -314,12 +314,16 @@ export function registerTaskRoutes(router, surface) {
     // summary states the server's count rather than the page's guess
     // (`subtask_total` / `subtask_done` / `subtask_canceled`).
     const childCounts = repos.relations.childStatusCounts(tasks.map((task) => task.id));
+    // The review target's readable row, likewise batched: the reviewed card may
+    // sit in a column whose page is not loaded.
+    const reviewTargets = repos.tasks.reviewTargetsOf(tasks.map((task) => task.id));
     return {
       tasks: tasks.map((task) =>
         taskWire(repos, task, {
           parentId: parents.get(task.id) ?? null,
           liveSession: liveSessions.has(task.id),
           childCounts: childCounts.get(task.id) ?? null,
+          reviewTarget: reviewTargets.get(task.id) ?? null,
           // TP-0475 — a collection answers status and routing only. The content
           // fields and their collections are the item read's.
           view: "summary",

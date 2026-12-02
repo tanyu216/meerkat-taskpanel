@@ -146,6 +146,12 @@ watch(view, closeMoveMenu);
 /** One keystroke per pause, not one board read per letter. */
 const RELOAD_DEBOUNCE_MS = 250;
 let reloadTimer = null;
+/**
+ * A re-read was asked for while one was already in flight. It must not be lost:
+ * the in-flight read is for the *old* filters, and dropping the request would
+ * leave the board with pages and totals no one asked for.
+ */
+let reloadPending = false;
 
 /**
  * Re-read the seven columns for the current filters. The board is server-filtered
@@ -157,9 +163,17 @@ function scheduleBoardReload() {
   if (reloadTimer !== null) clearTimeout(reloadTimer);
   reloadTimer = setTimeout(() => {
     reloadTimer = null;
-    if (view.value !== "board" || board.loading) return;
+    if (view.value !== "board") return;
+    if (board.loading) {
+      reloadPending = true;
+      return;
+    }
     // A project switch or a view entry may have started the same read already.
-    if (board.readKey === boardFilterKey()) return;
+    if (board.readKey === boardFilterKey()) {
+      reloadPending = false;
+      return;
+    }
+    reloadPending = false;
     loadTasks({ keep: true }).catch(() => {
       // `board.error` is the shell's B17 surface.
     });
@@ -170,13 +184,27 @@ watch(boardFilterKey, () => {
   if (view.value === "board") scheduleBoardReload();
 });
 
+/** A re-read held back by an in-flight one runs as soon as that read ends. */
+watch(
+  () => board.loading,
+  (loading) => {
+    if (loading || !reloadPending) return;
+    reloadPending = false;
+    if (view.value === "board" && board.readKey !== boardFilterKey()) scheduleBoardReload();
+  },
+);
+
 /**
  * The list view's filters are server-side too and do not touch the board's
  * reading. Entering the board therefore re-reads only when its own reading was
  * taken under different filters.
  */
 watch(view, (next) => {
-  if (next !== "board" || board.loading) return;
+  if (next !== "board") return;
+  if (board.loading) {
+    reloadPending = true;
+    return;
+  }
   if (board.readKey !== boardFilterKey()) scheduleBoardReload();
 });
 

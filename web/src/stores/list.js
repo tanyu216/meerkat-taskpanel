@@ -1,17 +1,17 @@
 /**
  * The list view's own data plane (TP-0094).
  *
- * The board and the list stopped sharing one reading when the board became a
- * **working set** (TP-0092: every active card plus the newest terminals, capped
- * at 500). The list therefore pages the server: `limit=200&offset=N` over the
- * filtered set, keeping the weight order. Its state is deliberately separate
- * from `board.tasks`, because paging the list must never change what the
- * waiting queue, the acceptance queue or the activity feed read.
+ * The board pages by status (one 100-card first page per column) and the list
+ * pages the whole filtered set (`limit=200&offset=N`, keeping the weight
+ * order). Its state is deliberately separate from `board.tasks`, because paging
+ * the list must never change what the waiting queue, the acceptance queue or
+ * the activity feed read.
  *
  * Filtering is pushed to the server, so pages are cut from the **filtered**
- * set — the same mapping the board's client-side filters use, expressed in the
- * query `/api/v1/tasks` accepts (`q`, `priority`, repeated `status`, `label`,
- * `assignee` / `assignee_kind`). The one exception is `priority=none`: it is the
+ * set — the same mapping the board's columns use (`stores/board.js#boardQuery`,
+ * built from `lib/task-query.js`), expressed in the query `/api/v1/tasks`
+ * accepts (`q`, `priority`, repeated `status`, `label`, `assignee` /
+ * `assignee_kind`). The one exception is `priority=none`: it is the
  * priority control's display band for an unset value, the column is NOT NULL
  * with a four-value CHECK, so no stored card can carry it. `loadFirst()` answers
  * it with an empty result instead of a request the server would refuse.
@@ -216,8 +216,8 @@ export async function loadMore() {
 /**
  * Schedule the debounced reload a search keystroke asks for.
  *
- * Only the list view owns this timer: on the board the search is a client-side
- * filter over the working set, and a keystroke must not start a server read.
+ * Only the list view owns this timer: the board has its own debounced column
+ * reload (`Board.vue`), and two timers over one keystroke would double the read.
  * The timer is restarted on every keystroke, and a timer that fires after the
  * reader left the list is dropped.
  */

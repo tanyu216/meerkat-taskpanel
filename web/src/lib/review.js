@@ -6,9 +6,11 @@
  * answers "what has audited this card, and how did each round end?" — so it
  * needs the review cards *of* the open card, oldest round first.
  *
- * Derived from the whole board reading (`board.tasks`), never a second request:
- * `loadTasks` keeps reviews in the list even while the board and list hide
- * them, precisely so the waiting queue, the roster and this panel can read them.
+ * Derived from the loaded board reading (`board.tasks`): the rows the reader's
+ * columns have actually read. The board pages by status, so an older review can
+ * sit beyond a loaded page — the target row itself no longer depends on the
+ * page (`review_target` rides the wire), but the list of rounds is bounded by
+ * what `board.tasks` holds until the review card's own page is loaded.
  *
  * The marker is the identity. A row matches when its internal `review_of_id`
  * names the open card, or — the documented legacy fallback — when its wire
@@ -33,18 +35,20 @@ function roundOf(task) {
  * The card this review audits — the card line's and the drawer's "Reviews
  * <ref> · Round <n>" projection (TP-0339).
  *
- * `review_of_id` is the authority: when the loaded reading holds the row, the
- * line carries its identifier, title and live status. A review whose target is
- * off the page falls back to the `review_of` mirror, which still names the
- * card but can prove nothing else — title and status stay empty rather than
- * guessing. When neither marker resolves, there is no target: the line is not
- * rendered at all, and the internal `td_…` id never reaches a person.
+ * The wire's `review_target` row is preferred: it is resolved by the server for
+ * both the summary and the item shape, so the title and live status do not
+ * depend on the reviewed card sitting in a loaded column page. Without it (an
+ * older server, a legacy row), the `review_of_id` row in the loaded reading is
+ * next, then the `review_of` mirror — which still names the card but can prove
+ * nothing else, so title and status stay empty rather than guessing. When no
+ * marker resolves, there is no target: the line is not rendered at all, and the
+ * internal `td_…` id never reaches a person.
  *
  * `kind` is deliberately not the predicate, as in `reviewRoundsFor`: an
  * unresolvable legacy mirror stays `kind='task'` and still shows its reference.
  *
  * @param {object|null|undefined} task the review card
- * @param {object[]|null|undefined} tasks the whole board reading
+ * @param {object[]|null|undefined} tasks the loaded board reading
  * @returns {{id: string, identifier: string, title: string, status: string,
  *   round: number|null}|null}
  */
@@ -52,6 +56,27 @@ export function reviewTargetOf(task, tasks) {
   if (task === null || typeof task !== "object") return null;
   const taskId = typeof task.id === "string" ? task.id : undefined;
   const taskRef = typeof task.identifier === "string" ? task.identifier : undefined;
+
+  // The wire's resolved target row is the authority when present: the board
+  // pages by status, so the reviewed card is routinely not in the loaded
+  // reading, and this is the only way its title and live status reach a card.
+  const served = task.review_target;
+  if (
+    served !== null &&
+    typeof served === "object" &&
+    typeof served.identifier === "string" &&
+    served.identifier !== ""
+  ) {
+    if (served.identifier === taskRef) return null;
+    if (typeof served.id === "string" && served.id !== "" && served.id === taskId) return null;
+    return {
+      id: typeof served.id === "string" ? served.id : "",
+      identifier: served.identifier,
+      title: typeof served.title === "string" ? served.title : "",
+      status: typeof served.status === "string" ? served.status : "",
+      round: roundOf(task),
+    };
+  }
 
   const mirror = typeof task.review_of === "string" && task.review_of !== "" ? task.review_of : null;
   const markedId = typeof task.review_of_id === "string" && task.review_of_id !== "" ? task.review_of_id : null;
@@ -89,7 +114,7 @@ export function reviewTargetOf(task, tasks) {
  * Every card that reviews `task`, oldest round first.
  *
  * @param {{id?: string, identifier?: string}|null|undefined} task the open card
- * @param {object[]|null|undefined} tasks the whole board reading
+ * @param {object[]|null|undefined} tasks the loaded board reading
  * @returns {{id: string, identifier: string, round: number|null, status: string,
  *   role: string, title: string, assignee: string}[]}
  */
@@ -133,7 +158,7 @@ export function reviewRoundsFor(task, tasks) {
  *
  * `reviews` is the card's own review reading — the store fetches it with
  * `GET /tasks?review_of=<ref>` — not the whole board page: a review card may
- * be older than the board's working set, and this answer must not depend on
+ * be older than the board's loaded pages, and this answer must not depend on
  * that cap. The marker rule is still `reviewRoundsFor`'s, so the panel and this
  * reader can never disagree about which cards are reviews.
  *

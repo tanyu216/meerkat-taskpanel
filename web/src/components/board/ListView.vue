@@ -48,9 +48,9 @@ import { listState, setListState, view } from "../../stores/ui.js";
  * independent `v-if`s cannot promise (contract R6).
  *
  * TP-0094 — the read is the **list's own** server-paged read (`limit=200`), not
- * `board.loadTasks`: the board's working set and the list's complete pagination
- * are different readings now. The wait is the read's, not a fixed beat: whatever
- * the transport takes is how long the skeleton shows.
+ * `board.loadTasks`: the board's per-status pages and the list's whole-set
+ * pagination are different readings. The wait is the read's, not a fixed beat:
+ * whatever the transport takes is how long the skeleton shows.
  */
 watch(
   view,
@@ -72,7 +72,8 @@ watch(
  * The list's filters are **server-side**: a change is a new first page. The
  * search box debounces (250 ms, the timer lives in the store); every other
  * control resets at once. Both only act while the list is the active view — the
- * board keeps its own client-side filtering of the working set.
+ * board reloads its own columns from the same filter state (with its own
+ * debounce) when it is visible.
  *
  * The watcher reads the store's one `filterReloadKey()`, not its own list of
  * filter names: a filter that `queryFor()` turns into a request reloads the

@@ -58,8 +58,8 @@ export const AWAITING = STATUS.AWAITING;
 export const COLUMN_STATUSES = Object.freeze(STATUSES.filter((status) => status !== AWAITING));
 
 /**
- * The finished statuses — the board's working set puts them **after** every
- * active card, newest completion first. Mirrors
+ * The finished statuses — the board's per-status order puts them **after**
+ * every active card, newest completion first. Mirrors
  * `src/core/domain/status.mjs#TERMINAL_STATUSES`;
  * `test/web/enums.drift.test.mjs` keeps the two in lockstep.
  */

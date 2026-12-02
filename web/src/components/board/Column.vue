@@ -4,9 +4,10 @@
  *
  * Every column carries the identical hook set (C02), so a drop handler never
  * special-cases one. `[data-column-progress]` sits directly under the header and
- * reads this column's share of the board (`value` = the column's filtered total,
- * `max` = the board's filtered total, never 0). The empty state stays a drop
- * target.
+ * keeps B06's reading: `value` = the cards this column is showing, `max` = the
+ * board's visible total, never 0. The count badge states the column's filtered
+ * total (the server's number), so a reader can see that more cards exist below
+ * the loaded page. The empty state stays a drop target.
  *
  * The body pages: the store loads 100 cards per column, and a sentinel at the
  * end of the body asks for the next page of **this** column when the reader
@@ -15,7 +16,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
-import { totalMatching } from "../../stores/board.js";
+import { totalVisible } from "../../stores/board.js";
 import Card from "./Card.vue";
 
 const props = defineProps({
@@ -36,7 +37,9 @@ const body = ref(null);
 const sentinel = ref(null);
 /** The column's filtered total — the server's count, not the loaded page. */
 const count = computed(() => (props.loading ? 0 : props.column.total ?? props.column.tasks.length));
-const progressMax = computed(() => Math.max(totalMatching.value, 1));
+/** What the column is actually showing; B06's progress bar reads this. */
+const shown = computed(() => (props.loading ? 0 : props.column.tasks.length));
+const progressMax = computed(() => Math.max(totalVisible.value, 1));
 
 /**
  * The next page is fetched when the sentinel comes within 200px of the body's
@@ -127,7 +130,7 @@ function onDrop(event) {
     <!-- daisyUI `progress`; `progress-xs` is the 4px bar the design uses. The bar
          is decoration — the count badge and `[data-column-count]` already state
          the number — so it is hidden from assistive technology. -->
-    <progress class="progress progress-xs mb-2 h-1 accent-(--status-color)" data-column-progress aria-hidden="true" :value="count" :max="progressMax"></progress>
+    <progress class="progress progress-xs mb-2 h-1 accent-(--status-color)" data-column-progress aria-hidden="true" :value="shown" :max="progressMax"></progress>
 
     <div ref="body" class="flex min-h-[120px] flex-col gap-2 mt-1 overflow-y-auto p-0.5" data-column-body @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
       <!-- The project-switch skeleton. It is the design's own loading card

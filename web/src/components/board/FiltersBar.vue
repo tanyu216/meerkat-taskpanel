@@ -117,7 +117,7 @@ const countText = computed(() => {
   // TP-0094 — the list is server-paged: its count is the loaded page against
   // the server's filtered total, whether or not a filter is active. The board
   // now reads the same way, one column at a time. TP-0261 — there is no hidden
-  // dimension: the denominator is the whole reading, review included.
+  // dimension: the denominator is the whole filtered set, review included.
   if (view.value === "list") {
     return list.loaded
       ? t("filters.count.filtered", list.tasks.length, list.total)

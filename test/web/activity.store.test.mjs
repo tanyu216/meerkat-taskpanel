@@ -274,14 +274,33 @@ describe("web/activity — the selected task's own history", () => {
     assert.deepEqual(await loadTaskActivities("TD-1"), { ok: true }, "the failure did not poison the cache");
   });
 
-  it("does nothing for `all` or a task the board list does not hold", async () => {
+  it("resolves a task beyond the loaded pages, and `all` costs no read", async () => {
     board.tasks = [wireTask("TD-1", "p1")];
     const calls = installFetch({
+      "GET /api/v1/tasks/TD-999": () => ok({ task: wireTask("TD-999", "p1") }),
       "GET /api/v1/activities": () => ok({ activities: [] }),
     });
     assert.deepEqual(await loadTaskActivities("all"), { ok: false });
-    assert.deepEqual(await loadTaskActivities("TD-999"), { ok: false });
-    assert.equal(calls.length, 0);
+    assert.equal(calls.length, 0, "`all` issues no read");
+
+    // The board pages by status, so the selected task may not be in the loaded
+    // cards; the item route accepts the identifier and names the internal id.
+    assert.deepEqual(await loadTaskActivities("TD-999"), { ok: true });
+    assert.ok(
+      calls.some((call) => call.url.startsWith("/api/v1/tasks/TD-999")),
+      "the task was resolved by ref, not skipped",
+    );
+  });
+
+  it("gives up only when the ref resolves to no card", async () => {
+    board.tasks = [];
+    installFetch({
+      "GET /api/v1/tasks/NOPE-1": () => ({
+        status: 404,
+        json: async () => ({ ok: false, error: { code: "NOT_FOUND", message: "no", http: 404, details: {} } }),
+      }),
+    });
+    assert.deepEqual(await loadTaskActivities("NOPE-1"), { ok: false });
   });
 
   it("clears the task cache on reset", async () => {

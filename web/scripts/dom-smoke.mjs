@@ -1936,6 +1936,83 @@ export async function run() {
         : [`the banner's data-truncated-kind is ${boardWorkingSet.bannerKind}, expected active`]),
     );
 
+    /**
+     * Column paging — the real scroll path, not the store's unit test.
+     *
+     * p3's backlog holds 220 cards, so the first page is 100. Scrolling that
+     * column's body to its end must fetch **its** next page (`status=backlog`,
+     * `offset=100`) and no other column's, while the header badge already states
+     * the server's total (220).
+     */
+    const switchBoardProject = async (name) => {
+      await page.click("[data-project-switcher] > summary");
+      await page.waitForTimeout(120);
+      await page.click(`[data-project-option="${name}"]`);
+    };
+    await switchBoardProject("Site Refresh");
+    await page.waitForFunction(
+      () =>
+        document.querySelector("[data-board-view]")?.getAttribute("data-view-loading") === "false" &&
+        document.querySelectorAll('[data-column][data-status="backlog"] [data-card]').length === 100,
+      null,
+      { timeout: 15_000 },
+    );
+    const backlogBadge = await page.evaluate(() =>
+      document.querySelector('[data-column][data-status="backlog"] [data-column-count]')?.textContent.trim(),
+    );
+    boardSetFailures.push(
+      ...(backlogBadge === "220"
+        ? []
+        : [`the backlog badge reads ${JSON.stringify(backlogBadge)}, expected the server total 220`]),
+    );
+    const scrollReadsStart = taskListRequests.length;
+    await page.evaluate(() => {
+      const body = document.querySelector('[data-column][data-status="backlog"] [data-column-body]');
+      body.scrollTop = body.scrollHeight;
+    });
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-column][data-status="backlog"] [data-card]').length >= 200,
+      null,
+      { timeout: 15_000 },
+    );
+    const scrollReads = taskListRequests
+      .slice(scrollReadsStart)
+      .map((raw) => new URL(raw))
+      .filter((url) => url.searchParams.get("project_id") === "p3" && url.searchParams.get("board") === "1");
+    const backlogMore = scrollReads.filter(
+      (url) => url.searchParams.getAll("status")[0] === "backlog" && url.searchParams.get("offset") === "100",
+    );
+    const otherMore = scrollReads.filter(
+      (url) => url.searchParams.getAll("status")[0] !== "backlog" && url.searchParams.get("offset") !== "0",
+    );
+    const backlogCards = await page.evaluate(
+      () => document.querySelectorAll('[data-column][data-status="backlog"] [data-card]').length,
+    );
+    boardSetFailures.push(
+      ...(backlogMore.length === 1
+        ? []
+        : [`the backlog scroll issued ${backlogMore.length} offset=100 reads, expected 1`]),
+      ...(backlogMore.every((url) => url.searchParams.get("limit") === "100")
+        ? []
+        : ["the backlog second page is not limit=100"]),
+      ...(otherMore.length === 0
+        ? []
+        : [`the scroll also re-read ${otherMore.length} other column(s)`]),
+      ...(backlogCards >= 200 && backlogCards <= 220
+        ? []
+        : [`the backlog column holds ${backlogCards} cards after the scroll, expected 200–220`]),
+    );
+
+    // Back to the populated project: every later leg reads p1.
+    await switchBoardProject("MeerkatTaskPanel");
+    await page.waitForFunction(
+      () =>
+        document.querySelector("[data-board-view]")?.getAttribute("data-view-loading") === "false" &&
+        document.querySelector('[data-card][data-identifier="TD-1"]') !== null,
+      null,
+      { timeout: 15_000 },
+    );
+
     /* TP-0440 — the card's platform badge reads the card's **own** assignee
      * snapshot (`assignee.kind`) and nothing else. On an agent card it states
      * the platform the snapshot names — and then carries that platform in

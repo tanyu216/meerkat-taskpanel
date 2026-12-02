@@ -1,22 +1,19 @@
 /**
  * The epic card's Web projection (TP-0339).
  *
- * An epic is a container: its subtasks are the cards whose `parent_id` names it
- * in the loaded board reading. The card states "N subtasks · M done" with a
- * progress meter, derived here rather than fetched — the same shape the
- * evolution card's increment already uses (`lib/evolution.js`), and for the same
- * reason: the list read already carries `parent_id` on every card, so a count is
- * a filter, not a request.
+ * An epic is a container: its subtasks are the cards whose `parent_id` names it.
+ * The card states "N subtasks · M done" with a progress meter. The summary and
+ * item wires now carry the server's batched `subtask_*` counts, so the card and
+ * drawer read those; this projection is the fallback for a row without them (a
+ * test fixture, an older server).
  *
  * **One level.** Only a container kind may be a parent (`src/core/domain/
  * relation.mjs`), so the epic's direct children are its whole subtree's first
  * level; a grandchild names its own parent and is not counted here.
  *
- * **What the board reading cannot prove.** The board loads one page plus the
- * non-terminal cards (`web/src/stores/board.js`), so a terminal child that fell
- * off that page is not counted. This is the same bound the evolution card's
- * increment carries; closing it would need a server-side count, which TP-0339
- * deliberately does not add.
+ * **The fallback's bound.** With only the loaded reading, a child in a column
+ * whose page has not been read is not counted; the server counts close that
+ * gap for every surface that carries them.
  *
  * Pure: no Vue, no DOM, no clock.
  */

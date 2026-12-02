@@ -44,6 +44,7 @@ import {
   uploadAttachment,
 } from "../../stores/board.js";
 import { acceptanceRowsFor, deliverySummaryOf } from "../../lib/acceptance.js";
+import { mergeById } from "../../lib/board-merge.js";
 import { ACCEPTANCE_MODE, COMMENT_KIND, ERROR_CODE, PRIORITY, SESSION_STATUS, STATUS, TASK_KIND } from "../../lib/board-enums.js";
 import { askConfirm } from "../../stores/confirm.js";
 import { reviewRoundsFor, reviewTargetOf } from "../../lib/review.js";
@@ -556,15 +557,29 @@ const isEvolution = computed(() => kindValue.value === TASK_KIND.EVOLUTION);
  */
 const isContainer = computed(() => isEvolution.value || isEpic.value);
 /**
- * The card's **direct** children in the loaded reading. An evolution counts
- * its current increment from here; any other card with children states its
- * subtask ratio from here (`lib/card-progress.js`). A child that is a parent
- * itself rolls its own meter, so a grandchild is never counted twice.
+ * The card's **direct** children in the loaded reading. This is the fallback
+ * for progress: the item read now carries the same batched `subtask_*` counts
+ * the board card uses, so the two surfaces state one number even when a child
+ * sits in a column whose page is not loaded. A child that is a parent itself
+ * rolls its own meter, so a grandchild is never counted twice.
  */
 const cardChildren = computed(() => {
   const current = task.value;
   if (!current) return [];
   return board.tasks.filter((item) => item.parent_id === current.id);
+});
+/**
+ * The server's batched direct-child counts from the item read, or `null` for a
+ * row that predates them.
+ */
+const servedChildCounts = computed(() => {
+  const total = task.value?.subtask_total;
+  if (!Number.isInteger(total)) return null;
+  return {
+    total,
+    done: Number.isInteger(task.value.subtask_done) ? task.value.subtask_done : 0,
+    canceled: Number.isInteger(task.value.subtask_canceled) ? task.value.subtask_canceled : 0,
+  };
 });
 /**
  * TP-0352 — the criterion ledger's verdict authority is the current round's
@@ -591,6 +606,7 @@ const evolutionProgress = computed(() =>
     report: latestReport.value,
     reviewReport: detail.value?.reviewReport ?? null,
     children: cardChildren.value,
+    childCount: servedChildCounts.value?.total ?? null,
   }),
 );
 /**
@@ -599,7 +615,11 @@ const evolutionProgress = computed(() =>
  * `done / total` line in the Evolution section's own shape. The evolution
  * container keeps its round/criteria block, so the two can never double up.
  */
-const subtaskProgress = computed(() => subtaskProgressOf(cardChildren.value));
+const subtaskProgress = computed(() =>
+  servedChildCounts.value === null
+    ? subtaskProgressOf(cardChildren.value)
+    : { total: servedChildCounts.value.total, done: servedChildCounts.value.done },
+);
 const showSubtaskProgress = computed(() => !isEvolution.value && subtaskProgress.value.total > 0);
 /**
  * TP-0368 — the Acceptance tab's list. An evolution renders the ledger's
@@ -653,12 +673,15 @@ const evolutionStatusKey = (status) => EVOLUTION_STATUS_KEYS[status] ?? "evo.sta
  */
 const deliverySummary = computed(() => deliverySummaryOf(latestReport.value));
 /**
- * ADR 0014 — the reviews that audited this card, oldest round first. Read from
- * the whole board reading: a review card is hidden by the board/list switch but
- * `board.tasks` keeps it, so the panel needs no second request and follows the
- * live stream when a review lands or changes status.
+ * ADR 0014 — the reviews that audited this card, oldest round first. The open's
+ * own `review_of` read (`detail.reviews`) supplies reviews beyond the loaded
+ * column pages; the board rows come **first** so a live event's newer status
+ * wins over the snapshot. `null` (the read failed) falls back to the loaded
+ * board reading alone.
  */
-const reviewRounds = computed(() => reviewRoundsFor(task.value, board.tasks));
+const reviewRounds = computed(() =>
+  reviewRoundsFor(task.value, mergeById(board.tasks, detail.value?.reviews ?? [])),
+);
 /**
  * Does this card still owe a human the acceptance act?
  *
@@ -725,6 +748,13 @@ const reviewOfRow = computed(() => reviewTargetOf(task.value, board.tasks));
 // events. An off-page descendant falls back to the row the server sent.
 const childRows = computed(() => descendantRows(detail.value?.relations?.descendants, rosterLookup));
 /**
+ * The evolution reading: the loaded board pages plus the open's own
+ * `meta.evolution_of` read, board rows first so a live status wins. The extra
+ * read is what keeps earlier increments visible when they sit in columns whose
+ * pages are not loaded.
+ */
+const evolutionReading = computed(() => mergeById(board.tasks, detail.value?.evolutionHistory ?? []));
+/**
  * The Children group as the Relations area states it. An evolution's children
  * carry the round that planned them — the current increment through the parent
  * edge, every earlier increment through `meta.evolution_of` + `meta.plan_round`
@@ -733,7 +763,7 @@ const childRows = computed(() => descendantRows(detail.value?.relations?.descend
  * label. The rows are the same shape either way: identifier, title, stage.
  */
 const childGroups = computed(() => {
-  if (isEvolution.value) return evolutionChildGroupsOf(task.value, childRows.value, board.tasks);
+  if (isEvolution.value) return evolutionChildGroupsOf(task.value, childRows.value, evolutionReading.value);
   return childRows.value.length > 0 ? [{ round: null, cards: childRows.value }] : [];
 });
 const relatedRows = computed(() => relatedRowsOf(relationEdges.value, task.value?.id, rosterLookup));
