@@ -1,6 +1,6 @@
 ---
 name: coding-init
-description: Meerkat TaskPanel command — project initialization. Use after the architecture package is approved to scaffold a project and its Makefile build entry, initialize its documents, its docs/agents project rules (card scope and acceptance mode, tracker files, epic graphs, reviewer scenarios, the director's decision policy), its agent instructions, the branch & worktree workflow and guard a development project needs, the security toolchain, and the CI gates, then record release/deploy and verify. Human-invoked, never a card role.
+description: Meerkat TaskPanel command — project initialization. Use after the architecture package is approved to scaffold a project and its Makefile build entry, initialize its documents, its docs/agents project rules (card scope and acceptance mode, tracker files, epic graphs, reviewer scenarios, the director's decision policy), its agent instructions, the branch & worktree workflow and guard for a development project, the security toolchain, and the CI gates, then record release/deploy and verify. Human-invoked, never a card role.
 disable-model-invocation: true
 ---
 
@@ -49,7 +49,7 @@ constants and enumerations, logging, build and manifests, **the `Makefile` build
 `assets/build/Makefile`, quality tooling, tests, local run, container, ignore rules. Each target
 delegates to the stack's own command; `make check` is the local gate. An existing project is
 improved in place; a substitution is a recorded decision. Every row ends with its artifact or
-`n/a — <reason>`, and `make check` resolves.
+`n/a — <reason>`, and `make check` resolves, or a stack without `make` records `n/a — <reason>`.
 
 ## 3. Initialize the project documents
 
@@ -97,10 +97,12 @@ names its tool, command, report path and waiver policy.
 
 Follow `references/ci-gates.md`: one gate list as `make` targets, three local layers from
 `assets/hooks/` (pre-commit staged-only, pre-push = `make check`, a tag push = `make
-release-check`), installed with `make install-hooks`, and the full CI behind one required
-aggregate check — `assets/ci/github-test.yml` for GitHub, Gitea and Forgejo,
-`assets/ci/gitlab-ci.yml` for GitLab, composed at that moment for any other host. CI runs on a
-remote push; it is not a lane step. Done when every gate names its command and failure probe.
+release-check`), installed with `make install-hooks`, and the full CI behind required checks:
+`ci-success` for the full-suite workflow plus every security arm's own check on GitHub (the arms
+are separate workflows, one file per arm), the host's equivalent elsewhere — `assets/ci/github-test.yml`
+for GitHub, Gitea and Forgejo, `assets/ci/gitlab-ci.yml` for GitLab, composed at that moment for
+any other host. CI runs on a remote push; it is not a lane step. Done when every gate names its
+command and failure probe.
 
 ## 8. Record release and deploy
 
@@ -109,7 +111,8 @@ rollback and post-deploy check a deploy requires.
 
 ## 9. Initialize the branch & worktree workflow and guard, then verify
 
-The project type recorded in step 1 decides this step; it is not decided again here.
+The project type recorded in step 1 decides this step; it is not decided again here. Default:
+only a development project initializes branch management.
 
 **Development.** Follow `references/branch-worktree-workflow.md`, **after every other
 primary-checkout write**: ask which branch cards should start from (default: the branch already

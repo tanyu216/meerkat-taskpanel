@@ -66,5 +66,6 @@ Start from `assets/build/Makefile` and adapt it to the recorded stack:
 
 ## Done when
 
-Every row above resolves to an artifact or a recorded `n/a`, `make check` runs, the smoke test
-boots the skeleton, and the local run works from a clean checkout.
+Every row above resolves to an artifact or a recorded `n/a`; `make check` runs, or a stack
+without `make` records the build entry and its hook layers `n/a — <reason>`; the smoke test boots
+the skeleton, and the local run works from a clean checkout.
