@@ -76,19 +76,32 @@ jobs:
           if [ -n "$INPUT_COMMIT" ]; then
             commit="$(git rev-parse "${INPUT_COMMIT}^{commit}")"
           else
-            commit="$(git rev-list -n1 --grep="^chore(release): v\?${VERSION}\$" origin/main)"
-          fi
-
-          if [ -z "$commit" ]; then
-            # A hand-made release (no `chore(release)` commit) is still taggable:
-            # main itself is the release, as long as it carries the version.
-            main_version="$(git show origin/main:package.json | node -e 'let raw="";process.stdin.on("data",(d)=>raw+=d).on("end",()=>process.stdout.write(JSON.parse(raw).version))')"
-            if [ "$main_version" != "$VERSION" ]; then
-              echo "release-tag: no 'chore(release): ${VERSION}' commit and main carries '${main_version}'" >&2
-              exit 1
+            release_commit="$(git rev-list -n1 --grep="^chore(release): v\?${VERSION}\$" origin/main)"
+            if [ -z "$release_commit" ]; then
+              # A hand-made release (no `chore(release)` commit) is still taggable:
+              # main itself is the release, as long as it carries the version.
+              main_version="$(git show origin/main:package.json | node -e 'let raw="";process.stdin.on("data",(d)=>raw+=d).on("end",()=>process.stdout.write(JSON.parse(raw).version))')"
+              if [ "$main_version" != "$VERSION" ]; then
+                echo "release-tag: no 'chore(release): ${VERSION}' commit and main carries '${main_version}'" >&2
+                exit 1
+              fi
+              commit="$(git rev-parse origin/main)"
+              echo "release-tag: no release commit; using main's tip"
+            else
+              # The human editor may add the release-notes wording after the bump, so
+              # the release PR tip is the tree to tag. Accept it only while the delta
+              # since the release commit is the changelog alone: anything else means
+              # main moved after the release PR, and an explicit commit= is required.
+              tip="$(git rev-parse origin/main)"
+              changed="$(git diff --name-only "$release_commit" "$tip")"
+              if [ -n "$changed" ] && [ "$changed" != "CHANGELOG.md" ]; then
+                echo "release-tag: main carries changes beyond CHANGELOG.md since ${release_commit}:" >&2
+                echo "$changed" | sed 's/^/  /' >&2
+                echo "release-tag: pass commit=<sha> to tag the reviewed release commit explicitly" >&2
+                exit 1
+              fi
+              commit="$tip"
             fi
-            commit="$(git rev-parse origin/main)"
-            echo "release-tag: no release commit; using main's tip"
           fi
 
           if ! git merge-base --is-ancestor "$commit" origin/main; then
@@ -185,4 +198,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: gh workflow run release.yml --ref main -f "tag=v${VERSION}"
+        # `release.yml` defaults `dry_run` to true; the real publish must be asked
+        # for here, or the tag is cut and nothing is uploaded.
+        run: gh workflow run release.yml --ref main -f "tag=v${VERSION}" -f dry_run=false
