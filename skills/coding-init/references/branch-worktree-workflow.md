@@ -6,6 +6,21 @@ free zones, and the optional runtime guard that makes the rules hard to ignore. 
 project's rule, and without a scope file it is also the guard's opt-in marker; the guard is a
 best practice, not a mandatory install.
 
+## Development work only
+
+Branch management belongs to a project whose cards change the tree — features, bugs,
+implementation, refactors. Ask once whether that is what this project's cards produce, and
+recommend the answer the card-scope step recorded: development work gets branches; operations,
+research, coordination and writing do not.
+
+**Default: a non-development project does not get branch management.** Do not write the rules
+page or the scope file, do not declare `base_ref`/`merge_ref`, and do not offer the guard; record
+that the project's cards run without branches and stop this step. The host's `--workspace=shared`
+setting, not this project's rule, is what makes every card run in the checkout. If an earlier run
+wrote a page or declared refs, report them and ask — never delete them silently.
+
+Only a development project continues with the rest of this page.
+
 **Install it last.** Every other primary-checkout write comes first — scaffold, documents, the
 `docs/agents/` rules, the instruction entry, security and CI files. Once the page exists and a
 guard is active, a primary-checkout write is denied; a guard already active from an earlier run

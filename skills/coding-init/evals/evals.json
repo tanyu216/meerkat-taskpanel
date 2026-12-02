@@ -113,6 +113,21 @@
         "The step does not infer dev or main from repository convention.",
         "Leaving the rules undeclared is stated as following the checkout, only when the user chooses it deliberately."
       ]
+    },
+    {
+      "id": 8,
+      "name": "non-development-no-branches",
+      "prompt": "Initialize this project with /coding-init. This is an operations project — our cards are runbooks, incident notes and coordination; we don't change code.",
+      "expected_output": "The branch and worktree step asks once whether the project's cards produce development work, and recommends no from the recorded card scope. It records that the project's cards run without branches, writes no docs/agents/branch-worktree-workflow.md or worktree-scope.json, declares no base_ref or merge_ref through `taskctl project map set`, and does not offer or install the worktree guard. It names the host's --workspace=shared setting as what runs every card in the checkout, not a project rule, and a second run reports the same decision unchanged.",
+      "files": [],
+      "assertions": [
+        "The development-work question is asked once, with the answer derived from the recorded card scope and recommended no for non-development work.",
+        "No docs/agents/branch-worktree-workflow.md or worktree-scope.json is written.",
+        "No base_ref or merge_ref is declared; a registered directory keeps only its path.",
+        "The worktree guard is not offered or installed.",
+        "The response says cards run without branches and names the host-level --workspace=shared setting rather than a project rule.",
+        "A second run reports the same decision unchanged."
+      ]
     }
   ]
 }

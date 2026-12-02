@@ -1,6 +1,6 @@
 ---
 name: coding-init
-description: Meerkat TaskPanel command — project initialization. Use after the architecture package is approved to scaffold a project and its Makefile build entry, initialize its documents, its docs/agents project rules (card scope and acceptance mode, tracker files, epic graphs, reviewer scenarios, the director's decision policy), its agent instructions, the branch & worktree workflow and guard, the security toolchain, and the CI gates, then record release/deploy and verify. Human-invoked, never a card role.
+description: Meerkat TaskPanel command — project initialization. Use after the architecture package is approved to scaffold a project and its Makefile build entry, initialize its documents, its docs/agents project rules (card scope and acceptance mode, tracker files, epic graphs, reviewer scenarios, the director's decision policy), its agent instructions, the branch & worktree workflow and guard for a development project, the security toolchain, and the CI gates, then record release/deploy and verify. Human-invoked, never a card role.
 disable-model-invocation: true
 ---
 
@@ -99,7 +99,14 @@ rollback and post-deploy check a deploy requires.
 
 ## 9. Initialize the branch & worktree workflow and guard, then verify
 
-Follow `references/branch-worktree-workflow.md`, **after every other primary-checkout write**:
+First decide whether this project's cards produce development work — features, bugs,
+implementation or refactors that change the tree. Default: only a development project initializes
+branch management. A non-development project (operations, research, coordination, writing)
+records that its cards run without branches and skips the rest of this step: no rules page, no
+scope file, no refs, no guard.
+
+For a development project, follow `references/branch-worktree-workflow.md`, **after every other
+primary-checkout write**:
 ask which branch cards should start from (default: the branch already checked out) and state
 the protected release line, declare the refs with
 `taskctl project map set <id> --base-ref <ref> --merge-ref <ref>`, write
