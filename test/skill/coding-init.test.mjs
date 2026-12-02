@@ -107,6 +107,20 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(template, /make check/);
     assert.match(template, /ci-success:/);
     assert.match(template, /contains\(needs\.\*\.result, 'failure'\)/);
+
+    const skill = read();
+    const stepSeven = skill.slice(
+      skill.indexOf("## 7. Initialize the CI"),
+      skill.indexOf("## 8. Record release"),
+    );
+    assert.match(stepSeven, /ci-success/, "step 7 names the suite's aggregate check");
+    assert.match(stepSeven, /every security arm's own check/i, "step 7 requires each arm's check");
+    assert.match(stepSeven, /separate workflow/i, "step 7 says the arms are separate workflows");
+    assert.doesNotMatch(
+      stepSeven,
+      /behind one required aggregate check/i,
+      "step 7 does not claim one check covers the security arms",
+    );
   });
 
   it("generates a Makefile build entry that delegates", () => {
@@ -234,7 +248,11 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(instructions, /never write it into the entry/i, "an unresolved command is a blocked row, not entry content");
     assert.match(instructions, /Change and integration policy/i, "the worktree policy is carried, not pointed at");
     assert.match(instructions, /\.worktrees\//, "the entry isolates parallel work under .worktrees/");
-    assert.match(instructions, /branch-worktree-workflow\.md/, "the entry names the project rules page");
+    assert.match(
+      instructions,
+      /branch (&|and) worktree rule in `docs\/agents\/`/,
+      "the entry points at the project rule page without naming its file",
+    );
     assert.match(instructions, /project map declares\s+the\s+same values/i, "the map is the refs' authority");
     const release = read("references/release-deploy.md");
     assert.match(release, /healthcheck/i);
@@ -382,6 +400,58 @@ describe("coding-init: a command-only project-initialization skill", () => {
       skill,
       /earlier run's `docs\/agents\/worktrees\.md`[\s\S]{0,160}conflict/i,
       "step 9 names the page migration",
+    );
+  });
+
+  it("keeps the six internally consistent rules the audit named", () => {
+    const instructions = read("references/agent-instructions.md");
+    assert.doesNotMatch(
+      instructions,
+      /docs\/agents\/[a-z0-9-]+\.md/,
+      "§6 names no rule file beside the directory pointer",
+    );
+    assert.match(
+      instructions,
+      /`n\/a — no release line`/,
+      "§6 records n/a for a project with no release line",
+    );
+
+    const check = read("references/self-check.md");
+    assert.match(check, /`n\/a — no release line`/, "C14 records the same n/a");
+    const c5 = check.slice(check.indexOf("- **C5."), check.indexOf("- **C6."));
+    const c10 = check.slice(check.indexOf("- **C10."), check.indexOf("- **C11."));
+    const c15 = check.slice(check.indexOf("- **C15."), check.indexOf("## Delivery"));
+    assert.match(
+      c10,
+      /ci-success[\s\S]{0,120}every security arm's own check/i,
+      "C10 states the same required checks as step 7",
+    );
+    assert.match(c5, /n\/a — <reason>/, "C5 allows the build entry's n/a");
+    assert.match(c15, /n\/a — <reason>/, "C15 allows the same n/a when make or hooks are absent");
+
+    const scaffold = read("references/scaffold.md");
+    const scaffoldDone = scaffold.slice(scaffold.indexOf("## Done when"));
+    assert.match(scaffoldDone, /n\/a — <reason>/, "the scaffold's Done when accepts the same n/a");
+
+    const skill = read();
+    const stepTwo = skill.slice(skill.indexOf("## 2. Scaffold"), skill.indexOf("## 3. Initialize"));
+    assert.match(stepTwo, /make check` resolves, or/, "step 2 accepts a stack without make");
+
+    const rules = read("references/project-rules.md");
+    assert.match(
+      rules,
+      /documents it owns[\s\S]{0,160}optional and skippable/i,
+      "optionality is scoped to the documents this step owns",
+    );
+    assert.match(rules, /Step 9's, not this step's/, "the branch page is step 9's, not this step's");
+
+    const docs = read("references/project-documents.md");
+    assert.match(docs, /`CONTRIBUTING\.md`\*\*[^\n]*steps a person executes/i, "CONTRIBUTING carries human steps");
+    assert.match(docs, /points at the branch & worktree rule page/i, "CONTRIBUTING points at the rule page");
+    assert.doesNotMatch(
+      docs,
+      /the ref a change starts from and the ref acceptance lands into/,
+      "the refs are not restated beside the pointer",
     );
   });
 

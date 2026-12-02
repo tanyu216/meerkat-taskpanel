@@ -42,7 +42,7 @@ constants and enumerations, logging, build and manifests, **the `Makefile` build
 `assets/build/Makefile`, quality tooling, tests, local run, container, ignore rules. Each target
 delegates to the stack's own command; `make check` is the local gate. An existing project is
 improved in place; a substitution is a recorded decision. Every row ends with its artifact or
-`n/a — <reason>`, and `make check` resolves.
+`n/a — <reason>`, and `make check` resolves, or a stack without `make` records `n/a — <reason>`.
 
 ## 3. Initialize the project documents
 
@@ -85,10 +85,12 @@ names its tool, command, report path and waiver policy.
 
 Follow `references/ci-gates.md`: one gate list as `make` targets, three local layers from
 `assets/hooks/` (pre-commit staged-only, pre-push = `make check`, a tag push = `make
-release-check`), installed with `make install-hooks`, and the full CI behind one required
-aggregate check — `assets/ci/github-test.yml` for GitHub, Gitea and Forgejo,
-`assets/ci/gitlab-ci.yml` for GitLab, composed at that moment for any other host. CI runs on a
-remote push; it is not a lane step. Done when every gate names its command and failure probe.
+release-check`), installed with `make install-hooks`, and the full CI behind required checks:
+`ci-success` for the full-suite workflow plus every security arm's own check on GitHub (the arms
+are separate workflows, one file per arm), the host's equivalent elsewhere — `assets/ci/github-test.yml`
+for GitHub, Gitea and Forgejo, `assets/ci/gitlab-ci.yml` for GitLab, composed at that moment for
+any other host. CI runs on a remote push; it is not a lane step. Done when every gate names its
+command and failure probe.
 
 ## 8. Record release and deploy
 

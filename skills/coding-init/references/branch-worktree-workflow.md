@@ -31,8 +31,9 @@ writes: do them from `.worktrees/<slug>` and land them with the rest of step 9.
 
 ## The branches
 
-The entry states these for orientation; the project map holds the values and `CONTRIBUTING.md`
-owns the steps.
+The entry states these for orientation; the project map holds the values and this page owns the
+rules and the landing steps. `CONTRIBUTING.md` carries only the steps a person executes and
+points here for the workflow rules.
 
 - The integration branch is the only development branch, and both the ref a change starts from
   and the ref it lands on.

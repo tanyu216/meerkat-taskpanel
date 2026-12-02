@@ -31,8 +31,9 @@ without evidence is not met.
 - **C9. Security toolchain.** Four arms with tool, version floor, command, report path and waiver
   policy; `security-tools.mjs --check` passes, or the arm records `n/a — offline`.
 - **C10. CI.** The remote push runs install → lint/format/typecheck → full tests with coverage →
-  contract checks → build → four security arms; one aggregate check is required (or the host's
-  equivalent is configured); every gate has a command and a failure probe.
+  contract checks → build → four security arms; `ci-success` for the full-suite workflow plus
+  every security arm's own check is required (or the host's equivalent is configured); every gate
+  has a command and a failure probe.
 - **C11. Release and deploy.** Both paths recorded or `n/a`; a deploy has healthcheck, rollback and
   post-deploy check; stored-data changes record recovery.
 - **C12. Hygiene.** No secret, host-absolute path or generated artifact is committed; generated
@@ -45,7 +46,8 @@ without evidence is not met.
   project map and does not copy the refs; `base_ref`/`merge_ref` were written only through
   `taskctl project map set`, and the refs the entry states equal the declared map values; the
   entry states that `CHANGELOG.md` is written only on the release branch, never on the
-  integration branch; an earlier run's `docs/agents/worktrees.md` was moved to the new name, or
+  integration branch, and records `n/a — no release line` when the project has none; an earlier
+  run's `docs/agents/worktrees.md` was moved to the new name, or
   its coexistence with it was reported as a conflict; when `docs/agents/worktree-scope.json`
   exists, `enforce` is a boolean and every `free` path is a repo-relative directory the page
   names; the guard reports
@@ -54,7 +56,9 @@ without evidence is not met.
 - **C15. Local layers.** `.githooks/` carries pre-commit (staged files only, never a rewrite),
   pre-push (`make check`, and `make release-check` for a tag ref) and pre-tag; `make
   install-hooks` wires them; each calls the same `make` target CI does, and the skip switch is
-  documented. A project with its own hook manager keeps it and wires the same targets.
+  documented. A project with its own hook manager keeps it and wires the same targets; a project
+  without `make` or git hooks records `n/a — <reason>` and keeps the stack's own commands as the
+  entry.
 
 ## Delivery
 

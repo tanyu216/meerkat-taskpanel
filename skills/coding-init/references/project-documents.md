@@ -9,9 +9,10 @@ One document owns each fact. A second copy is a drift source, not a convenience.
 - **`GLOSSARY.md`** — the codebase terms, plus a `## Product language` pointer to
   `design/glossary.md` (or a line saying product terms are not recorded). It does not copy
   product terms.
-- **`CONTRIBUTING.md`** — where parallel work is isolated, the protected line, the ref a change
-  starts from and the ref acceptance lands into, the confirmation gate, the commit rule, the
-  cleanup order and the local gate commands. It points at the standard for the rules.
+- **`CONTRIBUTING.md`** — the steps a person executes: getting a clone working, the local gate
+  commands and how to propose a change. It points at the branch & worktree rule page for where
+  parallel work is isolated, the refs, the confirmation gate, the commit rule and the cleanup
+  order, and at the standard for the rules.
 - **`CHANGELOG.md`** — one empty `## [Unreleased]` between releases and one
   `## [X.Y.Z] - YYYY-MM-DD` section per released version, written at the release merge. A feature
   branch leaves it unchanged unless the recorded release policy says otherwise.
