@@ -423,10 +423,10 @@ The executor sequences each one so a crash leaves a recoverable, re-plannable st
   per-card worktree lanes, a **landing** step runs first. The default `integration` strategy
   merges the lane in the project's own `.worktrees/.integration` worktree and advances the
   integration branch (`merge_ref`); the human's checkout is fast-forwarded only when it holds
-  that branch and the fast-forward touches none of the human's work (no tracked change, no
-  untracked file the delta writes), and is otherwise not written — a tracked change postpones
-  the landing instead (an environmental retry). `--landing=checkout` restores the old direct
-  merge into the project checkout. A **content conflict** is deterministic — re-planning
+  that branch and the fast-forward touches none of the human's work (no dirty path — tracked or
+  untracked — that the delta writes), and is otherwise not written — a path the delta writes
+  postpones the landing instead (an environmental retry). A dirty path outside the delta is left
+  in place. `--landing=checkout` restores the old direct merge into the project checkout. A **content conflict** is deterministic — re-planning
   re-runs the same merge — so the card is routed back for a merge-resolution round (see below);
   the environmental failures (a dirty checkout holding the integration branch, a checkout that
   cannot fast-forward, a detached or unreadable tree, a branch checked out in another worktree)
@@ -496,10 +496,10 @@ merges on the next tick and clears the hold.
 **The loop's own `.meerkat/` is not the human's work.** The board rewrites
 `.meerkat/<identifier>/card.md` from the event stream, so a project that tracks the export would
 otherwise read the board's own bookkeeping as an uncommitted change and defer every landing
-(TP-0392). The dirt predicate therefore drops a **tracked** path under `.meerkat/` unless the
-incoming delta writes it or the delta cannot be read — both fail closed — and the hold's path list
-names only the human's paths. A human path outside the directory blocks exactly as before, and a
-process-directory path the delta touches still defers (the merge would overwrite it). When the
+(TP-0392). The dirt predicate drops any tracked path the incoming delta does not write — the
+export and an unrelated in-flight edit alike (TP-0553) — and the hold's path list names only the
+paths the merge would touch. A process-directory path the delta touches still defers (the merge
+would overwrite it), and an unreadable delta or an unparseable status record still blocks. When the
 project tracks **no** path under `.meerkat/`, the first card write appends the whole directory to
 the clone's `info/exclude` — local, never committed, shared by every linked worktree. A project
 that tracks any path opts out of the exclude; `taskctl doctor` reports those paths as

@@ -685,11 +685,32 @@ describe("orchestrator/workspace — merge into the project branch", () => {
     assert.deepEqual(merge.argv.slice(2), ["merge", "--no-ff", "lane/TP-0001", "-m", "merge: TP-0001"]);
   });
 
-  it("refuses a tracked change, naming every tracked path and no harmless untracked one", () => {
+  it("merges past tracked changes outside the incoming delta, staged and unstaged", () => {
+    // Git itself is the authority: a fast-forward or merge succeeds over a
+    // tracked dirty file the incoming delta does not write. Only a path the
+    // delta writes blocks (the incident behind TP-0553: an unrelated bulk edit
+    // in `.claude/skills/` stalled every landing).
     const { run, calls } = recorder([
-      ["status --porcelain", OK(" M src/a.mjs\n M .worktrees/ignored.mjs\n")],
+      ["status --porcelain", OK("M  src/staged.mjs\0 M src/unstaged.mjs\0 M .worktrees/ignored.mjs\0")],
       ["ls-files --others", OK(".claude/settings.json\0")],
       ["diff --name-status", OK("A\0src/b.mjs\0")],
+      ["merge --no-ff", OK("Merge made by the 'ort' strategy.")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.ok, true, result.message);
+    const status = calls.find((call) => call.argv.includes("status"));
+    assert.equal(status.argv.includes("--porcelain=v1"), true, "the porcelain format is explicit");
+    assert.equal(status.argv.includes("-z"), true, "the tracked read is NUL-separated and verbatim");
+    assert.equal(calls.some((call) => call.argv.includes("merge")), true, "git is the final judge");
+  });
+
+  it("refuses tracked changes inside the incoming delta, staged and unstaged alike", () => {
+    const { run, calls } = recorder([
+      ["status --porcelain", OK("M  src/a.mjs\0 M src/b.mjs\0")],
+      ["diff --name-status", OK("M\0src/a.mjs\0M\0src/b.mjs\0")],
     ]);
     const result = ws.mergeWorkspace({
       workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
@@ -699,18 +720,17 @@ describe("orchestrator/workspace — merge into the project branch", () => {
     assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
     assert.deepEqual(
       result.dirty,
-      [" M src/a.mjs"],
-      "the human's tracked work blocks; the untracked .claude/ file is harmless, and " +
-        "the loop's own .worktrees/ is not dirt",
+      ["M  src/a.mjs", " M src/b.mjs"],
+      "every path the incoming diff writes is the human's to move",
     );
     assert.equal(calls.some((call) => call.argv.includes("merge")), false, "nothing was attempted");
   });
 
   it("names a tracked change and a colliding untracked file together", () => {
     const { run } = recorder([
-      ["status --porcelain", OK(" M a.txt\n")],
+      ["status --porcelain", OK(" M a.txt\0")],
       ["ls-files --others", OK("b.txt\0")],
-      ["diff --name-status", OK("A\0b.txt\0")],
+      ["diff --name-status", OK("M\0a.txt\0A\0b.txt\0")],
     ]);
     const result = ws.mergeWorkspace({
       workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
@@ -798,31 +818,83 @@ describe("orchestrator/workspace — merge into the project branch", () => {
     assert.deepEqual(result.dirty, ["?? old.txt"]);
   });
 
-  it("names the loop's own process directory as a runtime path and nothing beside it", () => {
-    assert.equal(ws.isRuntimePath(".meerkat"), true, "the directory itself is runtime state");
-    assert.equal(ws.isRuntimePath(".meerkat/PROJ-0001/card.md"), true);
-    assert.equal(ws.isRuntimePath(".meerkat/PROJ-0001/plan.md"), true);
-    assert.equal(ws.isRuntimePath(".meerkatx/card.md"), false, "a lookalike prefix is not the directory");
-    assert.equal(ws.isRuntimePath(".meerkat"), true);
-    assert.equal(ws.isRuntimePath("src/.meerkat/card.md"), false, "only the project root's directory");
-    assert.equal(ws.isRuntimePath(".worktrees/PROJ-0001"), false);
-    assert.equal(ws.isRuntimePath(""), false);
+  it("judges both ends of a tracked rename against the delta", () => {
+    const workspace = { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" };
+    // `-z` status puts the new path first and the origin in the next token.
+    const { run: cleanRun } = recorder([
+      ["status --porcelain", OK("R  src/new.txt\0src/old.txt\0")],
+      ["diff --name-status", OK("A\0src/other.mjs\0")],
+      ["merge --no-ff", OK("")],
+    ]);
+    const merged = ws.mergeWorkspace({ workspace, run: cleanRun });
+    assert.equal(merged.ok, true, "neither end is in the delta, so git may merge");
+
+    for (const end of ["src/old.txt", "src/new.txt"]) {
+      const { run } = recorder([
+        ["status --porcelain", OK("R  src/new.txt\0src/old.txt\0")],
+        ["diff --name-status", OK(`M\0${end}\0`)],
+      ]);
+      const blocked = ws.mergeWorkspace({ workspace, run });
+      assert.equal(blocked.code, "WORKSPACE_TARGET_DIRTY", `${end}: either end blocks`);
+      assert.deepEqual(blocked.dirty, ["R  src/old.txt -> src/new.txt"], "the human sees both ends");
+    }
   });
 
-  it("matches the process directory at the project's repo-root prefix", () => {
-    // Porcelain and diff paths are repo-root-relative: a project mapped to
-    // R/sub tracks `sub/.meerkat/<id>/card.md`, not `.meerkat/...` (TP-0392).
-    assert.equal(ws.isRuntimePath("sub/.meerkat/P-1/card.md", "sub/"), true);
-    assert.equal(ws.isRuntimePath("sub/.meerkat", "sub/"), true);
-    assert.equal(ws.isRuntimePath("sub/.meerkatx/card.md", "sub/"), false);
-    assert.equal(ws.isRuntimePath(".meerkat/P-1/card.md", "sub/"), false, "the repo root is not this project");
-    assert.equal(ws.isRuntimePath("sub/src/a.mjs", "sub/"), false);
-    assert.equal(ws.isRuntimePath("sub/.meerkat/P-1/card.md", "/"), false, "a slash-only prefix is empty");
+  it("judges both ends of a tracked copy against the delta", () => {
+    const workspace = { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" };
+    const { run } = recorder([
+      ["status --porcelain", OK("C  src/copy.txt\0src/orig.txt\0")],
+      ["diff --name-status", OK("M\0src/orig.txt\0")],
+    ]);
+    const blocked = ws.mergeWorkspace({ workspace, run });
+    assert.equal(blocked.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(blocked.dirty, ["C  src/orig.txt -> src/copy.txt"]);
+  });
+
+  it("compares a tracked name verbatim, not through porcelain quoting", () => {
+    const workspace = { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" };
+    const name = "docs/my notes 笔记.md";
+    const clean = ws.mergeWorkspace({
+      workspace,
+      run: recorder([
+        ["status --porcelain", OK(` M ${name}\0`)],
+        ["diff --name-status", OK("A\0src/b.mjs\0")],
+        ["merge --no-ff", OK("")],
+      ]).run,
+    });
+    assert.equal(clean.ok, true, "a name outside the delta is the human's in-flight work");
+    const blocked = ws.mergeWorkspace({
+      workspace,
+      run: recorder([
+        ["status --porcelain", OK(` M ${name}\0`)],
+        ["diff --name-status", OK(`M\0${name}\0`)],
+      ]).run,
+    });
+    assert.equal(blocked.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(blocked.dirty, [` M ${name}`], "the same bytes compare with the delta");
+  });
+
+  it("keeps an unparseable tracked record as a blocker, never a pass", () => {
+    // A quoted name (not `-z`), a newline (line-oriented output) or a record
+    // without the `XY path` shape is a path this reader cannot judge.
+    for (const record of [' M "docs/my file.txt"', " M src/a.mjs\n", "R  src/a.mjs"]) {
+      const { run, calls } = recorder([
+        ["status --porcelain", OK(`${record}\0`)],
+        ["diff --name-status", OK("A\0src/other.mjs\0")],
+      ]);
+      const result = ws.mergeWorkspace({
+        workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+        run,
+      });
+      assert.equal(result.code, "WORKSPACE_TARGET_DIRTY", `${JSON.stringify(record)} fails closed`);
+      assert.deepEqual(result.dirty, [record], "the raw record is what the human must inspect");
+      assert.equal(calls.some((call) => call.argv.includes("merge")), false);
+    }
   });
 
   it("merges past a tracked .meerkat/ change the incoming delta does not write", () => {
     const { run, calls } = recorder([
-      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\0")],
       ["diff --name-status", OK("A\0src/b.mjs\0")],
       ["merge --no-ff", OK("Merge made by the 'ort' strategy.")],
     ]);
@@ -836,7 +908,7 @@ describe("orchestrator/workspace — merge into the project branch", () => {
 
   it("refuses a tracked .meerkat/ change the incoming delta writes", () => {
     const { run, calls } = recorder([
-      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\0")],
       ["diff --name-status", OK("M\0.meerkat/PROJ-0001/card.md\0")],
     ]);
     const result = ws.mergeWorkspace({
@@ -850,7 +922,7 @@ describe("orchestrator/workspace — merge into the project branch", () => {
 
   it("refuses a tracked .meerkat/ change when the incoming delta cannot be read", () => {
     const { run } = recorder([
-      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\0")],
       ["diff --name-status", FAIL("fatal: bad revision", 128)],
     ]);
     const result = ws.mergeWorkspace({
@@ -861,23 +933,36 @@ describe("orchestrator/workspace — merge into the project branch", () => {
     assert.deepEqual(result.dirty, [" M .meerkat/PROJ-0001/card.md"], "fail closed");
   });
 
-  it("keeps the human's path and drops only the runtime one", () => {
+  it("blocks a tracked dirty path standing where the incoming diff writes a directory", () => {
     const { run } = recorder([
-      ["status --porcelain", OK(" M src/a.mjs\n M .meerkat/PROJ-0001/card.md\n")],
-      ["diff --name-status", OK("A\0src/b.mjs\0")],
+      ["status --porcelain", OK(" M notes\0")],
+      ["diff --name-status", OK("A\0notes/added.txt\0")],
     ]);
     const result = ws.mergeWorkspace({
       workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
       run,
     });
     assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
-    assert.deepEqual(result.dirty, [" M src/a.mjs"], "only the human's work is the hold's checklist");
+    assert.deepEqual(result.dirty, [" M notes"], "the merge would replace the file with a directory");
+  });
+
+  it("keeps a tracked path the delta writes and drops one outside it", () => {
+    const { run } = recorder([
+      ["status --porcelain", OK(" M src/a.mjs\0 M src/c.mjs\0")],
+      ["diff --name-status", OK("M\0src/c.mjs\0")],
+    ]);
+    const result = ws.mergeWorkspace({
+      workspace: { path: "/p/.worktrees/TP-0001", branch: "lane/TP-0001", project_dir: "/p", identifier: "TP-0001" },
+      run,
+    });
+    assert.equal(result.code, "WORKSPACE_TARGET_DIRTY");
+    assert.deepEqual(result.dirty, [" M src/c.mjs"], "only the path the merge would overwrite is the checklist");
   });
 
   it("exempts a subdirectory project's tracked runtime path", () => {
     const { run, calls } = recorder([
       ["rev-parse --show-prefix", OK("sub/\n")],
-      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\n")],
+      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\0")],
       ["diff --name-status", OK("A\0sub/src/b.mjs\0")],
       ["merge --no-ff", OK("Merge made by the 'ort' strategy.")],
     ]);
@@ -892,7 +977,7 @@ describe("orchestrator/workspace — merge into the project branch", () => {
   it("refuses a subdirectory project's runtime path the delta writes", () => {
     const { run } = recorder([
       ["rev-parse --show-prefix", OK("sub/\n")],
-      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\n")],
+      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\0")],
       ["diff --name-status", OK("M\0sub/.meerkat/P-1/card.md\0")],
     ]);
     const result = ws.mergeWorkspace({
@@ -933,7 +1018,7 @@ describe("orchestrator/workspace — merge into the project branch", () => {
   it("fails closed when the project's repository prefix cannot be read", () => {
     const { run } = recorder([
       ["rev-parse --show-prefix", FAIL("fatal: not a git repository", 128)],
-      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\n")],
+      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\0")],
       ["ls-files --others", OK("notes.txt\0")],
     ]);
     const result = ws.mergeWorkspace({
@@ -944,7 +1029,9 @@ describe("orchestrator/workspace — merge into the project branch", () => {
     assert.deepEqual(result.dirty, [" M sub/.meerkat/P-1/card.md", "?? notes.txt"]);
   });
 
-  it("treats an unclassifiable rename line as not runtime and keeps it", () => {
+  it("refuses a line-oriented status line fed to the NUL reader", () => {
+    // The old text form (`R  old -> new\n`) cannot be classified without
+    // guessing; the record is kept and the landing blocks (fail closed).
     const { run } = recorder([
       ["status --porcelain", OK("R  .meerkat/PROJ-0001/card.md -> src/card.md\n")],
       ["diff --name-status", OK("A\0src/b.mjs\0")],
@@ -1192,10 +1279,34 @@ describe("orchestrator/workspace — integration landing", () => {
     assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false);
   });
 
-  it("defers at publish when the checkout holding the branch has a tracked change", () => {
+  it("fast-forwards past a tracked change the fast-forward delta does not write", () => {
+    // `oldTip..merge` is exactly what the fast-forward writes; a tracked dirty
+    // file outside it survives the ff (the 2026-12-02 incident: a bulk
+    // `.claude/skills/` edit stalled every landing).
     const { run, calls } = recorder([
       ...baseResponses([{ path: "/p", branch: "dev" }]),
-      ["status --porcelain", OK(" M a.txt\n")],
+      ["status --porcelain", OK(" M a.txt\0")],
+      ["ls-files --others", OK("notes.txt\0")],
+      ["diff --name-status", OK("A\0b.txt\0")],
+      ["merge --ff-only", OK("")],
+    ]);
+    const result = ws.landWorkspace({
+      workspace,
+      entry: { merge_ref: "dev" },
+      run,
+      mkdir: () => {},
+      exists: () => false,
+    });
+    assert.equal(result.ok, true, result.message);
+    const ff = calls.find((call) => call.argv.includes("--ff-only"));
+    assert.deepEqual(ff.argv.slice(2), ["merge", "--ff-only", "merge111"]);
+    assert.equal(calls.some((call) => call.argv.includes("update-ref")), false);
+  });
+
+  it("defers at publish when the fast-forward delta writes a tracked change", () => {
+    const { run, calls } = recorder([
+      ...baseResponses([{ path: "/p", branch: "dev" }]),
+      ["status --porcelain", OK(" M b.txt\0")],
       ["ls-files --others", OK("notes.txt\0")],
       ["diff --name-status", OK("A\0b.txt\0")],
     ]);
@@ -1211,7 +1322,7 @@ describe("orchestrator/workspace — integration landing", () => {
     assert.match(result.message, /uncommitted/);
     assert.deepEqual(
       result.dirty,
-      [" M a.txt"],
+      [" M b.txt"],
       "the tracked path reaches the hold ledger; notes.txt is not in the fast-forward delta",
     );
     assert.equal(calls.some((call) => call.argv.includes("--ff-only")), false, "nothing is written");
@@ -1221,7 +1332,7 @@ describe("orchestrator/workspace — integration landing", () => {
   it("fast-forwards past a tracked .meerkat/ change the delta does not write", () => {
     const { run, calls } = recorder([
       ...baseResponses([{ path: "/p", branch: "dev" }]),
-      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\0")],
       ["diff --name-status", OK("A\0src/b.mjs\0")],
       ["merge --ff-only", OK("")],
     ]);
@@ -1239,7 +1350,7 @@ describe("orchestrator/workspace — integration landing", () => {
   it("defers when the delta writes a tracked .meerkat/ change", () => {
     const { run, calls } = recorder([
       ...baseResponses([{ path: "/p", branch: "dev" }]),
-      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\0")],
       ["diff --name-status", OK("M\0.meerkat/PROJ-0001/card.md\0")],
     ]);
     const result = ws.landWorkspace({
@@ -1257,7 +1368,7 @@ describe("orchestrator/workspace — integration landing", () => {
   it("defers when the delta cannot be read and a tracked .meerkat/ change is present", () => {
     const { run } = recorder([
       ...baseResponses([{ path: "/p", branch: "dev" }]),
-      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\n")],
+      ["status --porcelain", OK(" M .meerkat/PROJ-0001/card.md\0")],
       ["diff --name-status", FAIL("fatal: bad revision", 128)],
     ]);
     const result = ws.landWorkspace({
@@ -1275,7 +1386,7 @@ describe("orchestrator/workspace — integration landing", () => {
     const { run, calls } = recorder([
       ...baseResponses([{ path: "/r/sub", branch: "dev" }]),
       ["rev-parse --show-prefix", OK("sub/\n")],
-      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\n")],
+      ["status --porcelain", OK(" M sub/.meerkat/P-1/card.md\0")],
       ["diff --name-status", OK("A\0sub/src/b.mjs\0")],
       ["merge --ff-only", OK("")],
     ]);
@@ -2342,8 +2453,8 @@ describe("orchestrator/workspace — real git", () => {
 
   it("lands a subdirectory project past its own tracked .meerkat/ export", { skip: !gitAvailable }, () => {
     // QS-0014's shape at a project mapped to a repository subdirectory: every
-    // porcelain path is `sub/...`, and the runtime exemption has to use the
-    // project's repo-root prefix or it misses the directory entirely.
+    // porcelain path is `sub/...`, and the incoming delta must be compared in
+    // the same repository-root coordinates or the export reads as dirty.
     const root = mkdtempSync(join(tmpdir(), "meerkat-land-subdir-"));
     try {
       execFileSync("git", ["-C", root, "init", "-b", "dev"]);
@@ -2403,7 +2514,12 @@ describe("orchestrator/workspace — real git", () => {
   it("defers on a dirty checkout that holds the integration branch, writing nothing", { skip: !gitAvailable }, () => {
     const { root, project } = makeRepo("meerkat-land-dirty-");
     try {
-      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      // The lane rewrites a.txt too, so the human's tracked edit to it is in
+      // the fast-forward delta and blocks.
+      const lane = makeLane(project, (dir) => {
+        writeFileSync(join(dir, "b.txt"), "b\n");
+        writeFileSync(join(dir, "a.txt"), "a\nlane\n");
+      });
       writeFileSync(join(project, "notes.txt"), "human notes\n");
       writeFileSync(join(project, "a.txt"), "a\nhuman edit\n");
       const before = git(project, "rev-parse", "dev");
@@ -2423,6 +2539,26 @@ describe("orchestrator/workspace — real git", () => {
       const status = git(project, "status", "--porcelain");
       assert.ok(status.split("\n").includes("M a.txt"), "the human edit is still unstaged");
       assert.ok(status.split("\n").includes("?? notes.txt"), "the human file is still untracked");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lands over a tracked edit outside the delta and leaves it in place", { skip: !gitAvailable }, () => {
+    const { root, project } = makeRepo("meerkat-land-tracked-outside-");
+    try {
+      const lane = makeLane(project, (dir) => writeFileSync(join(dir, "b.txt"), "b\n"));
+      writeFileSync(join(project, "a.txt"), "a\nhuman edit\n");
+      const result = ws.landWorkspace({ workspace: lane, entry: { merge_ref: "dev" } });
+      assert.equal(result.ok, true, result.message);
+      assert.equal(git(project, "rev-parse", "dev"), result.sha, "the branch advanced");
+      assert.equal(
+        readFileSync(join(project, "a.txt"), "utf8"),
+        "a\nhuman edit\n",
+        "the tracked edit survives the fast-forward",
+      );
+      assert.ok(git(project, "status", "--porcelain").split("\n").includes("M a.txt"), "it is still dirty");
+      assert.equal(readFileSync(join(project, "b.txt"), "utf8"), "b\n", "the lane's work landed");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
