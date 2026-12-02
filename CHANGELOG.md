@@ -7,6 +7,27 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-02
+
+### Added
+
+- **cli:** nudge a project registration to declare its refs
+- **board:** read each status column in 100-card pages
+- **coding-init:** make the agent entry require reading tech-spec before coding
+- **coding-init:** require named constants or enums over bare string literals
+
+### Changed
+
+- **activity:** resolve a task filter with the batched identifier read
+- **web:** one task query builder for the board and list
+
+### Fixed
+
+- **board:** close the paging gaps and record the measured bound
+- **orchestrator:** block tracked dirty paths only inside the incoming delta (TP-0553)
+- **install:** one taskd owner — guard before kinds, lock-aware start (TP-0549)
+- **coverage:** isolate nested coverage runs and re-measure the Node 24 outer run
+
 ## [0.4.0] - 2026-12-01
 
 ### Added
@@ -601,5 +622,6 @@ First public release.
 [0.2.1]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.2.1
 [0.3.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.3.0
 [0.4.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.4.0
-[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.4.0...HEAD
+[0.4.1]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.4.1
+[Unreleased]: https://github.com/tanyu216/meerkat-taskpanel/compare/v0.4.1...HEAD
 [0.1.0]: https://github.com/tanyu216/meerkat-taskpanel/releases/tag/v0.1.0
