@@ -27,11 +27,10 @@
 
 import { computed, reactive } from "vue";
 
-import { HUMAN_KIND, STATUS } from "../lib/board-enums.js";
 import { mergeById } from "../lib/board-merge.js";
+import { taskQuery } from "../lib/task-query.js";
 import { api } from "../services/api.js";
 import {
-  AWAITING,
   assigneeFilterValue,
   board,
   kindFilterValue,
@@ -73,58 +72,23 @@ export const more = computed(() => list.offset < list.total);
  */
 
 /**
- * The server's status list for the board's status filter.
- *
- * The board's control offers the seven **stage** statuses; an `awaiting` card
- * keeps its stage (`in_progress`) but its own `status` is the overlay. Selecting
- * `in_progress` therefore asks the server for both, exactly as `stageOf` buckets
- * them client-side. The other statuses are sent as they are.
- *
- * @returns {string[]}
- */
-function serverStatuses() {
-  const statuses = statusFilterValues();
-  if (statuses.length === 0) return [];
-  return statuses.includes(STATUS.IN_PROGRESS) && !statuses.includes(AWAITING)
-    ? [...statuses, AWAITING]
-    : statuses;
-}
-
-/**
  * `board.filters` → the `/api/v1/tasks` query the list sends.
  *
- * One spelling per condition: `me` resolves to the local human's name, the two
- * categorical values go to `assignee_kind`, and any other value is a given name
- * sent to `assignee`. `all` is omitted rather than special-cased.
+ * The mapping lives once in `lib/task-query.js`, shared with the board's
+ * per-status pages, so the two surfaces cannot spell a filter differently.
  *
  * @returns {Record<string, string|number|string[]>}
  */
 export function queryFor() {
-  const { search, priority, label } = board.filters;
-  const query = { include_archived: 0 };
-
-  const q = String(search ?? "").trim();
-  if (q !== "") query.q = q;
-  // `none` cannot match a stored row (see the module note); `loadFirst`
-  // short-circuits it rather than sending a value the server refuses.
-  if (priority !== "all" && priority !== "none") query.priority = priority;
-  if (label !== "all") query.label = label;
-
-  const statuses = serverStatuses();
-  if (statuses.length > 0) query.status = statuses;
-
-  // TP-0234 — the Kind condition is the same value the board's client-side
-  // predicate reads; `/api/v1/tasks?kind=` filters the stored kind, so the two
-  // views narrow to the same cards.
-  const kind = kindFilterValue();
-  if (kind !== "all") query.kind = kind;
-
-  const assignee = assigneeFilterValue();
-  if (assignee === "me") query.assignee = ME;
-  else if (assignee === HUMAN_KIND || assignee === "agent") query.assignee_kind = assignee;
-  else if (assignee !== "all") query.assignee = assignee;
-
-  return query;
+  return taskQuery({
+    statuses: statusFilterValues(),
+    search: board.filters.search,
+    priority: board.filters.priority,
+    label: board.filters.label,
+    kind: kindFilterValue(),
+    assignee: assigneeFilterValue(),
+    me: ME,
+  });
 }
 
 /**
