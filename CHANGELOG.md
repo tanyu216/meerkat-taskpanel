@@ -11,13 +11,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **cli:** nudge a project registration to declare its refs
+- **cli:** warn when a project's directory is registered without `base_ref` / `merge_ref`, naming the command that declares them
 - **board:** read each status column in 100-card pages
-- **coding-init:** make the agent entry require reading tech-spec before coding
+- **coding-init:** require the agent entry to read `docs/tech-spec.md` before writing code
 - **coding-init:** require named constants or enums over bare string literals
 
 ### Changed
 
+- **coding-init:** ask which branch cards start from before writing the project map, defaulting to the checked-out branch
+- **meerkat:** ask for the branch beside the directory when registering a project
 - **activity:** resolve a task filter with the batched identifier read
 - **web:** one task query builder for the board and list
 
@@ -26,7 +28,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **board:** close the paging gaps and record the measured bound
 - **orchestrator:** block tracked dirty paths only inside the incoming delta (TP-0553)
 - **install:** one taskd owner — guard before kinds, lock-aware start (TP-0549)
-- **coverage:** isolate nested coverage runs and re-measure the Node 24 outer run
+- **coverage:** isolate nested coverage runs, re-measure a table-less outer run, and accept Node 22's wording for a failed collection
 
 ## [0.4.0] - 2026-12-01
 
