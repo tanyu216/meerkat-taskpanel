@@ -68,10 +68,12 @@ export function parentIdOf(repos, taskId) {
  *
  * @param {object} repos
  * @param {object} task
- * @param {{parentId?: string|null, liveSession?: boolean, view?: "full"|"summary"}} [options]
- *   `parentId` is the batched edge read when the caller has one; `liveSession`
- *   is the batched live set's answer, so a list costs one query instead of one
- *   per card; `view` selects the collection (`summary`) or item (`full`) shape.
+ * @param {{parentId?: string|null, liveSession?: boolean, childCounts?: {total: number, done: number, canceled: number}|null, reviewTarget?: {id: string, identifier: string, title: string, status: string}|null, view?: "full"|"summary"}} [options]
+ *   `parentId`, `liveSession`, `childCounts` and `reviewTarget` are the batched
+ *   reads when the caller has them; a list costs one query per derived fact
+ *   instead of one per card. Passing `null` is an answer ("none"); leaving the
+ *   option undefined asks this function to resolve it for the single card.
+ *   `view` selects the collection (`summary`) or item (`full`) shape.
  */
 export function taskWire(repos, task, options = {}) {
   const parentId = options.parentId === undefined ? parentIdOf(repos, task.id) : options.parentId;
@@ -79,11 +81,30 @@ export function taskWire(repos, task, options = {}) {
     options.liveSession === undefined
       ? liveSessionTaskIds(repos, [task.id]).has(task.id)
       : options.liveSession === true;
+  const childCounts =
+    options.childCounts === undefined
+      ? (repos.relations.childStatusCounts([task.id]).get(task.id) ?? null)
+      : options.childCounts;
+  let reviewTarget = options.reviewTarget;
+  if (reviewTarget === undefined) {
+    const target = task.reviewOfId === null || task.reviewOfId === undefined ? null : repos.tasks.get(task.reviewOfId);
+    reviewTarget =
+      target === null
+        ? null
+        : {
+            id: target.id,
+            identifier: target.identifier,
+            title: target.title,
+            status: target.status,
+          };
+  }
   return taskToWire(task, {
     lookup: lookupFor(repos),
     parentId,
     acceptanceReady: acceptanceReady({ repos }, task),
     liveSession,
+    childCounts,
+    reviewTarget,
     view: options.view,
   });
 }

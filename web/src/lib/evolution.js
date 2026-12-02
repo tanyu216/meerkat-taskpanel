@@ -298,9 +298,12 @@ export function evolutionAcceptanceRowsOf(task, reports = {}) {
  * it exists, the delivery report otherwise (TP-0352).
  *
  * @param {object} task
- * @param {{report?: object|null, reviewReport?: object|null, children?: object[]}} [context]
+ * @param {{report?: object|null, reviewReport?: object|null, children?: object[], childCount?: number|null}} [context]
  *   `children` is the current increment — the cards whose `parent_id` is this
- *   evolution's id in the loaded reading.
+ *   evolution's id in the loaded reading. `childCount` is the server's batched
+ *   direct-child total, which the board summary carries; when present it wins,
+ *   because the board pages by status and the loaded array may not hold every
+ *   child.
  * @returns {{round: number, maxRounds: number, sliceRounds: number, total: number, met: number, increment: number}}
  */
 export function evolutionProgressOf(task, context = {}) {
@@ -324,13 +327,17 @@ export function evolutionProgressOf(task, context = {}) {
         ? task.acceptance_count
         : ledger.total;
   const children = Array.isArray(context.children) ? context.children : [];
+  // The server's count is the honest one when the board pages: a round's child
+  // can sit in a column whose page is not loaded. The array stays as the
+  // fallback for a caller that holds the children (a test, an older server).
+  const increment = Number.isInteger(context.childCount) ? context.childCount : children.length;
   return {
     round: Math.max(0, Math.trunc(Number(task?.delivery_round) || 0)),
     maxRounds: positiveInt(cadence.max_rounds ?? evolution.max_rounds, EVOLUTION_MAX_ROUNDS_DEFAULT),
     sliceRounds: positiveInt(cadence.slice_rounds ?? evolution.slice_rounds, EVOLUTION_SLICE_ROUNDS_DEFAULT),
     total,
     met: ledger.met,
-    increment: children.length,
+    increment,
   };
 }
 

@@ -174,6 +174,26 @@ describe("install.sh: targets", () => {
     );
   });
 
+  it("--target server,claude runs the taskd guard step before the agent kind (TP-0549)", () => {
+    // The board's owner must exist before the agent kind's supervisor units can start
+    // their first `taskctl` (which would otherwise lazily start a second taskd). This
+    // suite skips the guard itself (it would load a real OS unit); the *step order* is
+    // what is asserted, and it is the fix's core.
+    const home = makeTempDir();
+    const run = runInstall(
+      ["--target", "server,claude", "--prefix", home],
+      { MEERKAT_TASKPANEL_SKIP_WEB_BUILD: "1" },
+    );
+    assert.equal(run.status, 0, run.stderr);
+
+    const serverAt = run.stdout.indexOf("install.sh: server");
+    const guardAt = run.stdout.indexOf("taskd guard: skipped");
+    const claudeAt = run.stdout.indexOf("install.sh: claude");
+    assert.ok(serverAt !== -1 && guardAt !== -1 && claudeAt !== -1, run.stdout);
+    assert.ok(serverAt < guardAt, "the server tree exists before the guard step");
+    assert.ok(guardAt < claudeAt, "the guard step runs before the agent kind is installed");
+  });
+
   it("--target all installs every agent and the server tree", () => {
     const home = makeTempDir();
     const run = runInstall(

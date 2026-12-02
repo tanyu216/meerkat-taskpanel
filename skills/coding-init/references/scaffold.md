@@ -51,6 +51,14 @@ Start from `assets/build/Makefile` and adapt it to the recorded stack:
   easier; ask the architecture owner.
 - **One source of truth.** The standard owns the rules; the README owns purpose and run; the
   architecture document owns the tree. Everything else points.
+- **A shared string value is named, never a bare string literal.** `docs/tech-spec.md` must
+  state that a string used by more than one module, or a member of a closed vocabulary, is a
+  named constant or an enum member; a value that differs per deployment is a configuration
+  key. Name the enforcement point that catches a duplicate.
+- **The standard is read before code.** When `docs/tech-spec.md` is written or updated, the
+  agent-instruction entry must point at it and state that a session reads it before writing code
+  and uses it as the technical standard; a standard nobody is told to read is not enforced
+  (`references/agent-instructions.md`).
 - **`n/a` is written.** An absent layer, contract or container path gets `n/a — <reason>` in the
   standard; an empty file is not a capability.
 - **Secrets and generated files stay out.** No credential, host-absolute path or generated

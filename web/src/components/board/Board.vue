@@ -23,13 +23,16 @@
  * **not** a member: it states that one column is bare, and counting it at the
  * view level would double it.
  */
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import {
   allowedTargets,
   board,
   boardEmpty,
+  boardFilterKey,
   columns,
+  loadMoreColumn,
+  loadTasks,
   moveTask,
   openDetail,
   projectLoading,
@@ -137,6 +140,84 @@ function clearFilters() {
 // The move menu belongs to the board view; leaving it (or the board emptying)
 // must not leave a floating menu behind.
 watch(view, closeMoveMenu);
+
+/* ---------------------------------------------------------- column paging */
+
+/** One keystroke per pause, not one board read per letter. */
+const RELOAD_DEBOUNCE_MS = 250;
+let reloadTimer = null;
+/**
+ * A re-read was asked for while one was already in flight. It must not be lost:
+ * the in-flight read is for the *old* filters, and dropping the request would
+ * leave the board with pages and totals no one asked for.
+ */
+let reloadPending = false;
+
+/**
+ * Re-read the seven columns for the current filters. The board is server-filtered
+ * since it pages by status: a filter change is a new reading, not a client-side
+ * narrowing of the pages already loaded. The debounce is the search box's (every
+ * other control is a single press, and 250 ms is invisible there).
+ */
+function scheduleBoardReload() {
+  if (reloadTimer !== null) clearTimeout(reloadTimer);
+  reloadTimer = setTimeout(() => {
+    reloadTimer = null;
+    if (view.value !== "board") return;
+    if (board.loading) {
+      reloadPending = true;
+      return;
+    }
+    // A project switch or a view entry may have started the same read already.
+    if (board.readKey === boardFilterKey()) {
+      reloadPending = false;
+      return;
+    }
+    reloadPending = false;
+    loadTasks({ keep: true }).catch(() => {
+      // `board.error` is the shell's B17 surface.
+    });
+  }, RELOAD_DEBOUNCE_MS);
+}
+
+watch(boardFilterKey, () => {
+  if (view.value === "board") scheduleBoardReload();
+});
+
+/** A re-read held back by an in-flight one runs as soon as that read ends. */
+watch(
+  () => board.loading,
+  (loading) => {
+    if (loading || !reloadPending) return;
+    reloadPending = false;
+    if (view.value === "board" && board.readKey !== boardFilterKey()) scheduleBoardReload();
+  },
+);
+
+/**
+ * The list view's filters are server-side too and do not touch the board's
+ * reading. Entering the board therefore re-reads only when its own reading was
+ * taken under different filters.
+ */
+watch(view, (next) => {
+  if (next !== "board") return;
+  if (board.loading) {
+    reloadPending = true;
+    return;
+  }
+  if (board.readKey !== boardFilterKey()) scheduleBoardReload();
+});
+
+onBeforeUnmount(() => {
+  if (reloadTimer !== null) clearTimeout(reloadTimer);
+});
+
+/** A column's sentinel asked for its next page. */
+function onMore(status) {
+  loadMoreColumn(status).catch(() => {
+    // The column keeps `column.error` and offers the retry seat.
+  });
+}
 </script>
 
 <template>
@@ -163,6 +244,7 @@ watch(view, closeMoveMenu);
         @dragstart="onDragStart"
         @dragend="onDragEnd"
         @add="openCreateTask"
+        @more="onMore"
       />
 
       <ul

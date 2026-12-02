@@ -77,6 +77,7 @@ never installed and a target project does not receive them.
 | [migration.md](maintenance/migration.md) | The append-only SQL schema gate, and the note recording the MCP integration's removal. |
 | [seams.md](maintenance/seams.md) | The loop's decision / execute / observe seams: which modules judge, which write, which only read, and the rule for a mixed module. |
 | [skill-budget.md](maintenance/skill-budget.md) | The `skills/meerkat/` markdown cap: the current bound, the raise history, and the over-cap rule (trim, or a recorded waiver — never a silent raise). |
+| [codeql-triage.md](maintenance/codeql-triage.md) | CodeQL alert triage: the alert ledger and its check-run annotations, the three dismissal reasons and when each applies, the check-run failure threshold and where it lives, the `security_events` requirement, and the re-run verification. |
 
 ## Design
 

@@ -1,17 +1,17 @@
 /**
  * The list view's own data plane (TP-0094).
  *
- * The board and the list stopped sharing one reading when the board became a
- * **working set** (TP-0092: every active card plus the newest terminals, capped
- * at 500). The list therefore pages the server: `limit=200&offset=N` over the
- * filtered set, keeping the weight order. Its state is deliberately separate
- * from `board.tasks`, because paging the list must never change what the
- * waiting queue, the acceptance queue or the activity feed read.
+ * The board pages by status (one 100-card first page per column) and the list
+ * pages the whole filtered set (`limit=200&offset=N`, keeping the weight
+ * order). Its state is deliberately separate from `board.tasks`, because paging
+ * the list must never change what the waiting queue, the acceptance queue or
+ * the activity feed read.
  *
  * Filtering is pushed to the server, so pages are cut from the **filtered**
- * set — the same mapping the board's client-side filters use, expressed in the
- * query `/api/v1/tasks` accepts (`q`, `priority`, repeated `status`, `label`,
- * `assignee` / `assignee_kind`). The one exception is `priority=none`: it is the
+ * set — the same mapping the board's columns use (`stores/board.js#boardQuery`,
+ * built from `lib/task-query.js`), expressed in the query `/api/v1/tasks`
+ * accepts (`q`, `priority`, repeated `status`, `label`, `assignee` /
+ * `assignee_kind`). The one exception is `priority=none`: it is the
  * priority control's display band for an unset value, the column is NOT NULL
  * with a four-value CHECK, so no stored card can carry it. `loadFirst()` answers
  * it with an empty result instead of a request the server would refuse.
@@ -27,17 +27,9 @@
 
 import { computed, reactive } from "vue";
 
-import { HUMAN_KIND, STATUS } from "../lib/board-enums.js";
 import { mergeById } from "../lib/board-merge.js";
 import { api } from "../services/api.js";
-import {
-  AWAITING,
-  assigneeFilterValue,
-  board,
-  kindFilterValue,
-  ME,
-  statusFilterValues,
-} from "./board.js";
+import { board, boardQuery } from "./board.js";
 import { view } from "./ui.js";
 
 /** One page of the list. */
@@ -73,58 +65,16 @@ export const more = computed(() => list.offset < list.total);
  */
 
 /**
- * The server's status list for the board's status filter.
- *
- * The board's control offers the seven **stage** statuses; an `awaiting` card
- * keeps its stage (`in_progress`) but its own `status` is the overlay. Selecting
- * `in_progress` therefore asks the server for both, exactly as `stageOf` buckets
- * them client-side. The other statuses are sent as they are.
- *
- * @returns {string[]}
- */
-function serverStatuses() {
-  const statuses = statusFilterValues();
-  if (statuses.length === 0) return [];
-  return statuses.includes(STATUS.IN_PROGRESS) && !statuses.includes(AWAITING)
-    ? [...statuses, AWAITING]
-    : statuses;
-}
-
-/**
  * `board.filters` → the `/api/v1/tasks` query the list sends.
  *
- * One spelling per condition: `me` resolves to the local human's name, the two
- * categorical values go to `assignee_kind`, and any other value is a given name
- * sent to `assignee`. `all` is omitted rather than special-cased.
+ * The mapping lives once in `stores/board.js#boardQuery` (built from
+ * `lib/task-query.js`), shared with the board's per-status pages, so the two
+ * surfaces cannot spell a filter differently.
  *
  * @returns {Record<string, string|number|string[]>}
  */
 export function queryFor() {
-  const { search, priority, label } = board.filters;
-  const query = { include_archived: 0 };
-
-  const q = String(search ?? "").trim();
-  if (q !== "") query.q = q;
-  // `none` cannot match a stored row (see the module note); `loadFirst`
-  // short-circuits it rather than sending a value the server refuses.
-  if (priority !== "all" && priority !== "none") query.priority = priority;
-  if (label !== "all") query.label = label;
-
-  const statuses = serverStatuses();
-  if (statuses.length > 0) query.status = statuses;
-
-  // TP-0234 — the Kind condition is the same value the board's client-side
-  // predicate reads; `/api/v1/tasks?kind=` filters the stored kind, so the two
-  // views narrow to the same cards.
-  const kind = kindFilterValue();
-  if (kind !== "all") query.kind = kind;
-
-  const assignee = assigneeFilterValue();
-  if (assignee === "me") query.assignee = ME;
-  else if (assignee === HUMAN_KIND || assignee === "agent") query.assignee_kind = assignee;
-  else if (assignee !== "all") query.assignee = assignee;
-
-  return query;
+  return boardQuery();
 }
 
 /**
@@ -144,7 +94,10 @@ export function queryFor() {
  * @returns {string}
  */
 export function filterReloadKey() {
-  const { q, ...filters } = queryFor();
+  // The board's key minus `q`: the search has its own 250 ms timer
+  // (`scheduleSearchLoad`), and a key that moved per keystroke would issue a
+  // second read beside it. Every other server filter reloads here.
+  const { q, ...filters } = boardQuery();
   return JSON.stringify([board.currentProjectId ?? null, filters, board.filters.priority === "none"]);
 }
 
@@ -263,8 +216,8 @@ export async function loadMore() {
 /**
  * Schedule the debounced reload a search keystroke asks for.
  *
- * Only the list view owns this timer: on the board the search is a client-side
- * filter over the working set, and a keystroke must not start a server read.
+ * Only the list view owns this timer: the board has its own debounced column
+ * reload (`Board.vue`), and two timers over one keystroke would double the read.
  * The timer is restarted on every keystroke, and a timer that fires after the
  * reader left the list is dropped.
  */

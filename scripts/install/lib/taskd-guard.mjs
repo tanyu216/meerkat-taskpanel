@@ -55,11 +55,22 @@
  * exactly the readiness test the CLI applies. A unit that is loaded but not
  * serving reports `loaded … /health did not answer` instead, with the log to read.
  *
- * **A board that is already running is not loaded over.** Before loading, the address the
- * runtime pointer names is knocked once. A `/health` answer means a second `taskd` would
- * only collide on that port (`EADDRINUSE`, a keepalive restart loop), so the units are
- * written and the load is skipped, with the running board named. The same rule applies to
- * the guard's own board lazily started by a CLI call: stop it and re-run to hand it over.
+ * **A board that is already running is not loaded over.** Before loading, the data
+ * directory's write lock is read: the lock is taken *before* the daemon `listen`s while
+ * the runtime pointer is written only *after* it, so the lock is the one reliable
+ * "a board exists" signal during a start (TP-0549). A live holder is given a bounded
+ * window (`LOCK_WAIT_MS`) to publish an address that answers `/health`; the pointer is
+ * knocked as the second signal. An answer means a second `taskd` could only lose the
+ * lock (`BOARD_ALREADY_RUNNING`) and be restarted forever, so the units are written and
+ * the load is skipped, with the running board named. A lock holder that never answers is
+ * reported the same way — never loaded over. The same rule applies to a board lazily
+ * started by a CLI call: stop it and re-run to hand it over.
+ *
+ * **A unit this run loaded into a collision is unloaded again.** If readiness fails and
+ * a board answers at the addresses after all (a different process owns the data
+ * directory), the just-loaded unit is taken back out — `launchctl bootout` /
+ * `systemctl --user disable --now` — because leaving it is exactly the endless
+ * `KeepAlive` restart loop. The unit files stay; the next run rewrites them.
  *
  * **The guard is one per machine, so a second install may have to refuse**
  * (`docs/scheduling.md § One guard per machine`). Because the label and the unit name
@@ -98,7 +109,9 @@ import {
   LOGS_DIRNAME,
   RUNTIME_FILENAME,
   RUNTIME_POINTER_ENV,
+  WRITER_LOCK_FILENAME,
 } from "../../../src/foundation/constants.mjs";
+import { liveLockHolder } from "../../../src/foundation/daemon-state.mjs";
 import { resolveDataDir, resolveRuntimePointerPath } from "../../../src/foundation/runtime-locator.mjs";
 import { probeHealth, readPointer } from "../../../src/foundation/transport/runtime.mjs";
 
@@ -143,6 +156,19 @@ export const TASKD_TEMPLATE_FILES = Object.freeze({
  * tolerates it and the honest report survives for boards that are really dead.
  */
 export const READY_TIMEOUT_MS = 10_000;
+
+/**
+ * How long the install treats a live **write lock** as "a board is starting".
+ *
+ * The lock is taken before the daemon opens the database and `listen`s; the runtime
+ * pointer is written only after `listen`. A board that is starting is therefore
+ * invisible to a pointer knock for a short window (the card measured it at ~100 ms),
+ * and a one-shot probe in that window is how the guard used to load a second taskd
+ * that could only lose the lock (TP-0549). Two seconds is the bounded patience for
+ * that window: if the holder has not answered by then, the honest answer is "a board
+ * holds this directory but is not serving", not "load another one".
+ */
+export const LOCK_WAIT_MS = 2_000;
 
 /** This checkout's root, from `<root>/scripts/install/lib/`. */
 function repoRoot() {
@@ -384,6 +410,8 @@ export function systemdUserDir(env = process.env, home = homedir()) {
  *            fallback?: {command: string, args: string[]},
  *            loadedProbe: {command: string, args: string[]},
  *            pidProbe: {command: string, args: string[]},
+ *            restart?: {command: string, args: string[]},
+ *            unload?: {command: string, args: string[]},
  *            stop: string[]} | null}
  */
 export function enablePlan(options) {
@@ -404,6 +432,11 @@ export function enablePlan(options) {
       // Re-run the loaded job as-is. `kickstart -k` deliberately does not re-read
       // the plist; only the code under the unit changed, so that is the right tool.
       restart: { command: "launchctl", args: ["kickstart", "-k", job] },
+      // Take a loaded job back out without deleting the unit files or the login
+      // registration: launchd reads those at the next login, when the stray board
+      // this guard collided with is gone. Used only when this run loaded a guard
+      // that can never serve (TP-0549).
+      unload: { command: "launchctl", args: ["bootout", job] },
       stop: [
         `launchctl bootout ${job}`,
         `rm ${launchdUnit}`,
@@ -420,6 +453,9 @@ export function enablePlan(options) {
       loadedProbe: { command: "systemctl", args: ["--user", "is-active", TASKD_UNIT] },
       pidProbe: { command: "systemctl", args: ["--user", "show", "--property", "MainPID", "--value", TASKD_UNIT] },
       restart: { command: "systemctl", args: ["--user", "restart", TASKD_UNIT] },
+      // Same as launchd's `bootout`: stop (and disable) the loaded job, keep the unit
+      // files, so the collision this run exposed is not restarted every 2 s.
+      unload: { command: "systemctl", args: ["--user", "disable", "--now", TASKD_UNIT] },
       stop: [`systemctl --user disable --now ${TASKD_UNIT}`, `rm ${join(unitDir, TASKD_UNIT)}`],
       systemdUnit,
       unitDir,
@@ -484,7 +520,7 @@ export function parsePid(plan, output) {
  * @param {{prefix?: string, repoRoot?: string, env?: NodeJS.ProcessEnv, platform?: string,
  *          uid?: number|null, home?: string, force?: boolean, runner?: typeof spawnSync,
  *          log?: (line: string) => void, pidWaitMs?: number, node?: string,
- *          healthWaitMs?: number, healthPollMs?: number, healthProbe?: Function,
+ *          lockWaitMs?: number, healthWaitMs?: number, healthPollMs?: number, healthProbe?: Function,
  *          readPointerFn?: Function, sleep?: (ms: number) => Promise<void>,
  *          restartIfChanged?: boolean}} [options]
  * @returns {Promise<object>} the report (see `report` below)
@@ -579,21 +615,50 @@ export async function installGuard(options = {}) {
   if (!already.ok) registerLoginUnit();
 
   // A board that is **already answering** owns the address this unit would bind. Loading
-  // the guard then does not create a keepalive — it starts a second server on an occupied
-  // port, which is an EADDRINUSE restart loop, not a board. The runtime pointer is the
-  // running board's own statement of its address, and `/health` is the same readiness test
-  // the CLI trusts, so one knock settles it. The unit files stay written (the operator can
-  // load them after stopping the board); nothing is loaded and nothing is claimed.
+  // the guard then does not create a keepalive — it starts a second server against the
+  // same data directory, which loses the write lock and is restarted by KeepAlive forever
+  // (TP-0549). Two signals, in the order they become readable:
+  //
+  //   1. **The write lock.** It is taken before the daemon `listen`s, so it is the only
+  //      reliable "a board exists" signal during the start window; a one-shot pointer
+  //      probe in that window is what let the guard load over a board that was already
+  //      starting. Wait the window out, then use the holder's address.
+  //   2. **The runtime pointer.** With no lock for this data directory, an answering
+  //      address is still a board (another data directory, or a pointer the lock owner
+  //      has not written). The same `/health` the CLI trusts settles it.
+  //
+  // The unit files stay written either way (the operator can load them after stopping
+  // the board); nothing is loaded and nothing is claimed.
+  const pointerCandidates = [paths.pointerFile, join(paths.dataDir, RUNTIME_FILENAME)];
+  const healthProbe = options.healthProbe ?? probeHealth;
+  const readPointerFn = options.readPointerFn ?? readPointer;
   if (!already.ok) {
-    const running = (options.readPointerFn ?? readPointer)({ path: paths.pointerFile });
-    const runningUrl = running !== null && typeof running.url === "string" ? running.url : null;
-    if (runningUrl !== null && (await (options.healthProbe ?? probeHealth)(runningUrl))) {
+    const holder = liveLockHolder(join(paths.dataDir, WRITER_LOCK_FILENAME));
+    const running = await waitForServingBoard({
+      pointers: pointerCandidates,
+      timeoutMs: holder === null ? 0 : (options.lockWaitMs ?? LOCK_WAIT_MS),
+      pollMs: options.healthPollMs ?? AUTOSTART_POLL_MS,
+      probe: healthProbe,
+      readPointerFn,
+      sleep: options.sleep,
+    });
+    if (running !== null) {
+      const runningUrl = running.url;
       report.state = "running";
       report.url = runningUrl;
       report.reason = `a board is already serving ${runningUrl}`;
       log(
         `taskd guard: not loaded — a board is already serving ${runningUrl}${running.pid ? ` (pid ${running.pid})` : ""}; stop it and re-run to install the guard`,
       );
+      return report;
+    }
+    // A live lock holder that never answers is not an absent board: loading here would
+    // start a second taskd that can only exit `BOARD_ALREADY_RUNNING`, and KeepAlive
+    // would turn that into the 10 s restart loop the pointer probe was blind to.
+    if (holder !== null) {
+      report.state = "locked";
+      report.reason = `a taskd (pid ${holder.pid}) holds the write lock for ${paths.dataDir} but is not answering /health`;
+      log(`taskd guard: not loaded — ${report.reason}; stop it and re-run to install the guard`);
       return report;
     }
   }
@@ -713,13 +778,13 @@ export async function installGuard(options = {}) {
     // a board is addressed when another live board already holds the machine-wide slot
     // (`runtime-pointer.mjs`). Asking only the first would call a healthy second board
     // unready.
-    pointers: [paths.pointerFile, join(paths.dataDir, RUNTIME_FILENAME)],
+    pointers: pointerCandidates,
     dataDir: paths.dataDir,
     pid: report.pid,
     timeoutMs: healthWaitMs,
     pollMs: options.healthPollMs ?? AUTOSTART_POLL_MS,
-    probe: options.healthProbe ?? probeHealth,
-    readPointerFn: options.readPointerFn ?? readPointer,
+    probe: healthProbe,
+    readPointerFn,
     sleep: options.sleep,
   });
   report.ready = readiness.ready;
@@ -728,6 +793,37 @@ export async function installGuard(options = {}) {
   if (readiness.ready) {
     log(`taskd guard: enabled (${TASKD_LABEL}, pid ${report.pid ?? "unknown"})`);
   } else {
+    // A unit **this run started** that can never serve is worse than no guard: the
+    // supervisor restarts it without end, and the install still says success (TP-0549).
+    // If, after the wait, a board answers at one of this board's addresses, that board
+    // owns the data directory — the guard's process can only be dying on the write
+    // lock. Take the just-loaded unit back out and leave that board alone; the report
+    // names it and the one way forward (stop it and re-run).
+    if ((state === "enabled" || state === "restarted") && plan.unload !== undefined) {
+      const other = await waitForServingBoard({
+        pointers: pointerCandidates,
+        timeoutMs: 0,
+        probe: healthProbe,
+        readPointerFn,
+        sleep: options.sleep,
+      });
+      if (other !== null) {
+        const unloaded = runStep(plan.unload, run);
+        if (unloaded.ok) {
+          report.state = "unloaded";
+          report.reason = `a board is already serving ${other.url}`;
+          log(
+            `taskd guard: not loaded — a board is already serving ${other.url}${other.pid ? ` (pid ${other.pid})` : ""}; ` +
+              `unloaded ${TASKD_LABEL} to stop the restart loop — stop it and re-run to install the guard`,
+          );
+          return report;
+        }
+        log(
+          `taskd guard: could not unload ${TASKD_LABEL} (${unloaded.status ?? "error"}); ` +
+            `it may keep restarting against the board already serving ${other.url}`,
+        );
+      }
+    }
     // Loaded, and the supervisor will keep restarting it — but it is not serving
     // yet. Saying `enabled` here is exactly the lie the exit-127 crash loop used
     // to get: a pid, a cheerful line, and no board.
@@ -820,6 +916,53 @@ export function isOurBoard(pointer, options = {}) {
   if (pid !== null && pointer.pid !== undefined && pointer.pid !== pid) return false;
   if (dataDir !== null && pointer.dataDir !== undefined && resolve(pointer.dataDir) !== resolve(dataDir)) return false;
   return true;
+}
+
+/**
+ * Is **any** board answering at one of these addresses? The pre-load question.
+ *
+ * Unlike `waitForHealth` this does not compare a pid: before loading there is no job
+ * pid to compare against, and the answer wanted is "will a second board collide with
+ * something?" — any live `/health` at this board's addresses means yes.
+ *
+ * `timeoutMs: 0` is a single pass (the ordinary pointer knock); a positive budget is
+ * the write-lock window, where the holder has taken the lock but has not yet written
+ * its pointer. The pointer is re-read every pass for exactly that reason, and a probe
+ * that throws is a board that is not answering, never a broken install.
+ *
+ * @param {{pointers: string[], timeoutMs?: number, pollMs?: number, probe?: Function,
+ *          readPointerFn?: Function, now?: () => number,
+ *          sleep?: (ms: number) => Promise<void>}} options
+ * @returns {Promise<object|null>}
+ */
+export async function waitForServingBoard(options) {
+  const {
+    pointers,
+    timeoutMs = 0,
+    pollMs = AUTOSTART_POLL_MS,
+    probe = probeHealth,
+    readPointerFn = readPointer,
+    now = () => Date.now(),
+    sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
+  } = options;
+
+  const deadline = now() + timeoutMs;
+  for (;;) {
+    for (const path of pointers) {
+      const pointer = readPointerFn({ path });
+      if (pointer === null || typeof pointer !== "object") continue;
+      if (typeof pointer.url !== "string" || pointer.url === "") continue;
+      let alive = false;
+      try {
+        alive = await probe(pointer.url);
+      } catch {
+        alive = false;
+      }
+      if (alive) return pointer;
+    }
+    if (now() >= deadline) return null;
+    await sleep(pollMs);
+  }
 }
 
 /**

@@ -10,7 +10,10 @@
  *      dead loopback address falls through to step 3; a dead remote address is
  *      an error (never start a local board behind it);
  *   3. the runtime pointer — if it names a board that answers `/health`, use it;
- *   4. otherwise start one (`TASKD_NO_AUTOSTART=1` forbids this).
+ *   4. otherwise start one (`TASKD_NO_AUTOSTART=1` forbids this) — unless a live
+ *      process already holds the data directory's write lock, in which case a
+ *      board is merely between lock and pointer: wait for it, never spawn a
+ *      second one that must lose the lock (TP-0549).
  *
  * Step 2 has two halves, because a board is not always the one holding the
  * machine-wide slot (R1, `core/storage/secrets/runtime-pointer.mjs`): a board
@@ -30,18 +33,22 @@
  */
 
 import { readFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import {
+  AUTOSTART_POLL_MS,
   AUTOSTART_TIMEOUT_MS,
   NO_AUTOSTART_ENV,
   PORT_ENV,
   RUNTIME_POINTER_ENV,
   URL_ENV,
+  WRITER_LOCK_FILENAME,
 } from "../constants.mjs";
+import { liveLockHolder } from "../daemon-state.mjs";
 import { parseEnvBool } from "../env-file.mjs";
 import { DomainError, ERROR_CODE } from "../errors.mjs";
 import {
+  logFilePath,
   resolveDataDir,
   resolveRuntimePointerPath,
   runtimePointerPathForDataDir,
@@ -147,6 +154,55 @@ export function readPointer({ env = process.env, path, dataDir = null, platform,
  */
 async function answers(pointer) {
   return pointer !== null && typeof pointer.url === "string" && (await probeHealth(pointer.url));
+}
+
+/**
+ * The live owner of `dataDir`'s write lock, or `null`.
+ *
+ * The lock is taken **before** the daemon opens the database and listens, while the
+ * runtime pointer is written **after** `listen` (server/main.mjs). So there is a
+ * window in which a healthy, starting board is visible here and nowhere else — and
+ * a lazy start that checked only the pointer would spawn a second daemon that can
+ * only lose the lock (`BOARD_ALREADY_RUNNING`) and exit (TP-0549).
+ *
+ * `pidMatches` (pid + start token) is the same liveness rule the lock itself uses,
+ * so a fossil lock is correctly *not* an owner and the normal autostart path takes
+ * it over on the daemon side.
+ *
+ * @param {string} dataDir
+ * @returns {{pid: number, path: string}|null}
+ */
+function liveWriterLock(dataDir) {
+  return liveLockHolder(join(dataDir, WRITER_LOCK_FILENAME));
+}
+
+/**
+ * Wait — bounded — for the board that holds the write lock to publish its address.
+ *
+ * The pointer is re-read each pass, because the holder writes it only after it
+ * listens; a single probe at the wrong moment is exactly how the guard used to
+ * mistake "starting" for "absent". Returns the answering pointer, or `null` when
+ * the budget runs out.
+ *
+ * @param {{read: () => object|null, timeoutMs: number, pollMs?: number,
+ *          sleep?: (ms: number) => Promise<void>, now?: () => number}} options
+ * @returns {Promise<object|null>}
+ */
+async function waitForLockedBoard(options) {
+  const {
+    read,
+    timeoutMs,
+    pollMs = AUTOSTART_POLL_MS,
+    sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
+    now = () => Date.now(),
+  } = options;
+  const deadline = now() + timeoutMs;
+  for (;;) {
+    const pointer = read();
+    if (await answers(pointer)) return pointer;
+    if (now() >= deadline) return null;
+    await sleep(pollMs);
+  }
 }
 
 /**
@@ -281,6 +337,33 @@ export async function ensureBoard(options = {}) {
   if (configured !== null && !hasText(env[PORT_ENV])) {
     const port = new URL(configured).port;
     if (port !== "") spawnEnv[PORT_ENV] = port;
+  }
+
+  // **Ownership before spawn** (TP-0549). Another start source — the OS keepalive
+  // guard, or a second client's lazy start — may already own this data directory.
+  // It takes the write lock *before* it listens and writes the pointer, so in that
+  // window the checks above see nothing. Spawning here cannot succeed: the child
+  // loses the lock and exits `BOARD_ALREADY_RUNNING`. Try the holder's address once
+  // it appears; refuse honestly if it never does.
+  const dataDir = resolveDataDir({ env });
+  const lockHolder = liveWriterLock(dataDir);
+  if (lockHolder !== null) {
+    const waited = await waitForLockedBoard({
+      read: () => readPointer(pointerPath === undefined ? { env, platform, home } : { env, path: pointerPath }),
+      timeoutMs: waitMs,
+    });
+    if (waited !== null) {
+      return { url: waited.url.replace(/\/+$/, ""), autostarted: false, pointer: waited };
+    }
+    throw ioError(
+      `another taskd (pid ${lockHolder.pid}) holds this board's write lock but is not answering /health`,
+      {
+        details: { pid: lockHolder.pid, lock: WRITER_LOCK_FILENAME, logFile: logFilePath(dataDir) },
+        hint: {
+          fix: `stop it (kill ${lockHolder.pid}) and retry, or read ${logFilePath(dataDir)}`,
+        },
+      },
+    );
   }
 
   const started = await spawnTaskd({

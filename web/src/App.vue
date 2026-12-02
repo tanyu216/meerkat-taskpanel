@@ -63,15 +63,15 @@ let uninstallLightDismiss = () => {};
 let uninstallAnchoredMenus = () => {};
 
 /**
- * TP-0092 — the board reads a **working set**, not every card. The banner is
- * shown where that fact can change what the reader does: the board itself, and
- * the waiting view (whose queue must be complete). It stays out of the List and
- * Activity views, which have their own surfaces. `tasksIncomplete` outranks
- * `tasksTruncated`: a missing active card is a correctness problem, a missing
- * old terminal card is a scope statement.
+ * The columns page, so the board is no longer a bounded working set. The one
+ * read that still has a ceiling is the non-terminal queue read the waiting and
+ * acceptance views need; if it hit that ceiling (or failed), those queues may be
+ * missing cards and the banner says so where the consequence is visible: the
+ * board and the waiting view. The list and activity views have their own
+ * surfaces.
  */
 const showTruncationBanner = computed(
-  () => (view.value === "board" || view.value === "waiting") && (board.tasksTruncated || board.tasksIncomplete),
+  () => (view.value === "board" || view.value === "waiting") && board.activeIncomplete,
 );
 
 /**
@@ -163,29 +163,26 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- TP-0092 · the working-set banner. The prototype has no network and so
-           no 500-card read; this is an implementation-only state, recorded as a
-           deviation rather than added to the design oracle. It renders hidden at
-           rest so the document always carries the same one hook; `data-truncated-kind`
-           tells a scope statement (`terminal`) from a correctness one (`active`). -->
+      <!-- The queue-read banner. The prototype has no network and no bounded
+           read; this is an implementation-only state, recorded as a deviation
+           rather than added to the design oracle. Since the board pages by
+           status, the only read that can be incomplete is the non-terminal
+           queue read, so the banner's kind has one value: `active`. It renders
+           hidden at rest so the document always carries the same one hook. -->
       <div
         class="flex flex-col gap-1 px-4 py-2 border border-warning/50 rounded-lg bg-warning/10"
         data-board-truncated
         role="status"
         :hidden="!showTruncationBanner"
-        :data-truncated-kind="board.tasksIncomplete ? 'active' : 'terminal'"
+        data-truncated-kind="active"
         :data-truncated-total="board.taskTotal"
         :data-truncated-active="board.activeTotal"
       >
         <strong class="text-[13px]" data-i18n="board.truncated.title">{{ $t("board.truncated.title") }}</strong>
-        <span class="text-[12px]" data-i18n="board.truncated.hint" :data-i18n-arg="board.taskTotal">
-          {{ $t("board.truncated.hint", board.taskTotal) }}
+        <span class="text-[12px]" data-i18n="board.truncated.hint" :data-i18n-arg="board.activeTotal">
+          {{ $t("board.truncated.hint", board.activeTotal) }}
         </span>
-        <span
-          class="text-[12px] text-(--brand-text-2)"
-          data-i18n="board.truncated.active"
-          :hidden="!board.tasksIncomplete"
-        >
+        <span class="text-[12px] text-(--brand-text-2)" data-i18n="board.truncated.active">
           {{ $t("board.truncated.active") }}
         </span>
       </div>

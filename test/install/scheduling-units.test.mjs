@@ -213,6 +213,27 @@ describe("install.sh: scheduling units", () => {
     assert.match(run.stdout + run.stderr, /launchctl|systemctl|crontab/);
   });
 
+  it("orders the taskd guard between the server and the agent kind's units (TP-0549)", () => {
+    // A combined install: the guard step runs after the server tree and *before* the
+    // agent kind writes/loads its loop units. A skipped guard is still a step in the
+    // sequence — this suite never loads a real OS unit.
+    const home = makeTempDir();
+    const bin = makeTempDir();
+    makeFakeCli(bin, "claude");
+    const run = runInstall(
+      ["--target", "server,claude", "--prefix", home],
+      { ...installEnv(home, bin), MEERKAT_TASKPANEL_SKIP_WEB_BUILD: "1" },
+    );
+    assert.equal(run.status, 0, run.stderr);
+
+    const serverAt = run.stdout.indexOf("install.sh: server");
+    const guardAt = run.stdout.indexOf("taskd guard: skipped");
+    const unitsAt = run.stdout.indexOf("claude: scheduling units installed under");
+    assert.ok(serverAt !== -1 && guardAt !== -1 && unitsAt !== -1, run.stdout);
+    assert.ok(serverAt < guardAt, "the server tree exists before the guard step");
+    assert.ok(guardAt < unitsAt, "the board is owned before the agent kind's units are installed");
+  });
+
   it("installs codex units", () => {
     const home = makeTempDir();
     const bin = makeTempDir();

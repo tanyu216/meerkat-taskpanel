@@ -81,6 +81,18 @@ function runGit(cmd, argv) {
   }
 }
 
+/**
+ * Is `dir` inside a git work tree, so a card lane can exist there?
+ *
+ * The refs are about card lanes; a local_path outside git has none, so the
+ * registration warning must stay quiet there. A probe that cannot answer is
+ * `false`: a missing git never invents a warning.
+ */
+function isInsideWorkTree(dir) {
+  const probe = runGit("git", ["-C", String(dir), "rev-parse", "--is-inside-work-tree"]);
+  return probe !== null && probe.status === 0 && String(probe.stdout ?? "").trim() === "true";
+}
+
 const REF_FLAGS = Object.freeze({ base_ref: "--base-ref", merge_ref: "--merge-ref" });
 
 /**
@@ -357,6 +369,27 @@ function runProjectMap(ctx) {
     });
     writeMap(file, updated.entries, map.root);
 
+    // A registration that leaves both rules unset is the "follow the checkout"
+    // answer by omission: card lanes base on whatever the directory holds when a
+    // lane is created, and land on whatever it holds at acceptance. That is a
+    // legitimate choice, but it must be a choice — say it once, at the write.
+    // A non-git local_path and a `--run-dir` are left out: they have no card
+    // lanes (or are only a launch directory), so the sentence would not be true.
+    const warnings = [];
+    if (
+      hasLocalPath &&
+      !noBaseRef &&
+      !noMergeRef &&
+      isInsideWorkTree(dir) &&
+      updated.entry.base_ref === undefined &&
+      updated.entry.merge_ref === undefined
+    ) {
+      warnings.push(
+        `project ${id}: base_ref/merge_ref undeclared — card lanes will follow the checkout; ` +
+          `set them with \`taskctl project map set ${id} --base-ref <ref> --merge-ref <ref>\``,
+      );
+    }
+
     const parts = [];
     if (hasLocalPath) parts.push(`local_path=${dir}`);
     if (hasRunDir) parts.push(`run_dir=${dir}`);
@@ -369,6 +402,7 @@ function runProjectMap(ctx) {
     return {
       data: { file, project: id, entry: updated.entry, dir, created: updated.created },
       human,
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
 

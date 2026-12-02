@@ -2,9 +2,10 @@
  * B07 · a card's subtask progress.
  *
  * A card that has child cards states how far its subtasks got, in the same
- * `done / total` shape the evolution drawer uses for its criteria. The
- * projection is pure and Vue-free: the board card feeds it the direct children
- * the board reading already carries, so the card makes no second request.
+ * `done / total` shape the evolution drawer uses for its criteria. The cards
+ * read the server's batched `subtask_*` counts (the board pages by status, so
+ * the loaded reading may not hold every child); this projection is the pure
+ * fallback for a row that carries only its direct children.
  *
  * **Direct children only.** A child that itself has children rolls up its own
  * meter; summing the whole tree here would count a grandchild twice and make

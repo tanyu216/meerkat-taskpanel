@@ -67,11 +67,12 @@ up before merging it with consent. This step is the only writer of project revie
 ## 5. Initialize the agent instructions
 
 Follow `references/agent-instructions.md` and call the host's `init` step once to write
-`CLAUDE.md` or `AGENTS.md`. The entry points at the `docs/agents/` rules written in Step 4,
-names every `review-scenarios/` file by name with the file's `Applies to:` line as its summary
-(`scripts/agent-entry.mjs --print` emits the bullets; `--check` proves the entry is in sync),
-points card work at the `meerkat` board skill, carries every line the existing entry already
-has, and resolves every command and path it states.
+`CLAUDE.md` or `AGENTS.md`. The entry points at `docs/tech-spec.md` and states that a session
+reads it before writing code and uses it as the technical standard; it also points at the
+`docs/agents/` rules written in Step 4, names every `review-scenarios/` file by name with the
+file's `Applies to:` line as its summary (`scripts/agent-entry.mjs --print` emits the bullets;
+`--check` proves the entry is in sync), points card work at the `meerkat` board skill, carries
+every line the existing entry already has, and resolves every command and path it states.
 
 ## 6. Install the security toolchain
 
@@ -97,7 +98,8 @@ rollback and post-deploy check a deploy requires.
 ## 9. Initialize the branch & worktree workflow and guard, then verify
 
 Follow `references/branch-worktree-workflow.md`, **after every other primary-checkout write**:
-state the integration branch and the protected release line, declare the refs with
+ask which branch cards should start from (default: the branch already checked out) and state
+the protected release line, declare the refs with
 `taskctl project map set <id> --base-ref <ref> --merge-ref <ref>`, write
 `docs/agents/worktree-scope.json` first when part of the repository stays outside the card
 workflow, move an earlier run's `docs/agents/worktrees.md` to the new name first (both names

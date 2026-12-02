@@ -89,7 +89,7 @@ export function isAcceptanceWaiting(task) {
  * The cards a human still has to accept, oldest first (the queue's own order
  * applies later).
  *
- * @param {object[]} tasks the whole board reading
+ * @param {object[]} tasks the queue reading (the non-terminal set)
  * @returns {object[]}
  */
 export function acceptanceWaitingTasks(tasks) {
@@ -367,8 +367,8 @@ export function acceptanceRowsFrom(tasks, now = Date.now()) {
 /**
  * The acceptance half of the queue, ordered with the awaiting half.
  *
- * @param {object[]} tasks the **whole** board reading (the derivation needs
- *   children and review cards, not only the cards it returns)
+ * @param {object[]} tasks the queue reading (the **whole** non-terminal set,
+ *   not only the cards it returns — `acceptance_ready` is the server's answer)
  * @param {number} [now]
  */
 export function acceptanceRows(tasks, now = Date.now()) {

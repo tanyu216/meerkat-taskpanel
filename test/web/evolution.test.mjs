@@ -454,6 +454,16 @@ describe("lib/evolution — progress", () => {
     });
   });
 
+  it("prefers the server's batched child count over the loaded array", () => {
+    // The board pages by status: a round's child may sit in a column whose
+    // page is not loaded, so the summary's `subtask_total` is the count.
+    const progress = evolutionProgressOf(evolutionTask(), {
+      children: [{ id: "td_1" }],
+      childCount: 5,
+    });
+    assert.equal(progress.increment, 5);
+  });
+
   it("counts only met criteria, from the report", () => {
     const progress = evolutionProgressOf(evolutionTask(), {
       report: {

@@ -1,10 +1,11 @@
 /**
  * The board data store (M6b · S3/S4).
  *
- * The single place that talks to `services/api.js` and holds the working set:
- * projects (in the **server's** order — never re-sorted here), the current
- * project's tasks, the actor roster, the label roster, filters, the open
- * task's detail, and the live cursor.
+ * The single place that talks to `services/api.js` and holds the current
+ * project's reading: projects (in the **server's** order — never re-sorted
+ * here), the seven columns' loaded pages and their cursors, the non-terminal
+ * queue set, the actor/label rosters, filters, the open task's detail, and the
+ * live cursor.
  *
  * Two rules this store exists to enforce:
  *
@@ -37,9 +38,9 @@ import {
   STATUS,
   STATUSES,
   TASK_KIND,
-  TERMINAL_STATUSES,
 } from "../lib/board-enums.js";
 import { mergeById } from "../lib/board-merge.js";
+import { taskQuery } from "../lib/task-query.js";
 import { cardKind, isEvolution } from "../lib/evolution.js";
 import { currentReviewRoundOf } from "../lib/review.js";
 
@@ -181,20 +182,37 @@ export const board = reactive({
   orderDebug: {},
   currentProjectId: null,
   /**
-   * The board's **working set**, not the whole project: the server sends every
-   * non-terminal card in the weight order, then done/canceled by finish time,
-   * and the read stops at `BOARD_TASK_LIMIT`. An active set larger than one page
-   * is fetched by a supplementary non-terminal read and merged (see `loadTasks`).
+   * The cards the board has read so far: the union of the seven columns' loaded
+   * pages, in the order the pages landed. Each column has its own cursor
+   * (`columnPages`), so this array grows one column at a time as the reader
+   * scrolls. It is not the project: a card beyond a column's loaded pages is
+   * simply not here yet.
    */
   tasks: [],
-  /** The scoped set's true size (all non-archived cards), or the loaded count on an older server. */
+  /**
+   * The **filtered** set's true size — the sum of the seven columns' server
+   * totals. With a status filter some columns are empty and contribute 0, so
+   * this is also the filtered total.
+   */
   taskTotal: 0,
-  /** The non-terminal slice of that set — the half the waiting/acceptance queues read. */
+  /**
+   * The non-terminal cards, read in full (up to `ACTIVE_READ_LIMIT`) for the
+   * waiting and acceptance queues. Those queues cannot be derived from the
+   * column pages: the card that waits may sit beyond a column's first page.
+   * `activeLoaded` is whether this read has landed; before that the queues fall
+   * back to the visible reading so a store test that seeds `tasks` still works.
+   */
+  activeTasks: [],
   activeTotal: 0,
-  /** Some terminal cards were left out of the working set (`taskTotal > tasks.length`). */
-  tasksTruncated: false,
-  /** The supplementary active read was truncated or failed — active cards may be missing. */
-  tasksIncomplete: false,
+  activeLoaded: false,
+  activeLoading: false,
+  /** The active read hit its cap (or failed) — the queues may be missing cards. */
+  activeIncomplete: false,
+  /**
+   * The project+filter key the loaded column pages describe. A view re-entry
+   * compares it with `boardFilterKey()` so only a stale reading is re-fetched.
+   */
+  readKey: "",
   // One actor list since 0019 (the `assignees`/`reporters` tables merged into
   // `actors`). Kept under the name the components already read; it now holds
   // every actor, not only assignees.
@@ -249,6 +267,44 @@ export const board = reactive({
    */
   waitingPending: 0,
 });
+
+/* --------------------------------------------------------- column paging */
+
+/**
+ * One column's first page. The reader scrolls for the rest.
+ *
+ * **Measured bound** (live board copy, 2026-12-02, initial wire bytes including
+ * the queue read): QuantTrader 853,781 → 211,817 B (976 tasks, 1 active),
+ * TaskPanel 819,476 → 184,116 B (543 tasks, 2 active), QuantStrategy
+ * 463,534 → 400,641 B (234 tasks, 27 active — the queue read is the residual).
+ * The initial read is at most 700 column summaries plus the active set, where
+ * the retired read was a 500-row page plus a possible active supplement.
+ */
+export const COLUMN_PAGE = 100;
+/**
+ * The active read's cap. The waiting and acceptance queues need every
+ * non-terminal card, so this is a ceiling on a queue read, never the board's
+ * display set — an active set this large is flagged (`activeIncomplete`), never
+ * silently cut.
+ */
+export const ACTIVE_READ_LIMIT = 5_000;
+
+/**
+ * Per-stage page state: where that column's cursor is, how many cards the
+ * server says the filtered column holds, and whether a read is in flight.
+ * The rows themselves live in `board.tasks`; this is the bookkeeping that lets
+ * one column page without disturbing the others.
+ *
+ * @type {Record<string, {total: number, offset: number, loaded: boolean, loading: boolean, loadingMore: boolean, error: Error|null}>}
+ */
+export const columnPages = reactive(
+  Object.fromEntries(
+    COLUMN_STATUSES.map((status) => [
+      status,
+      { total: 0, offset: 0, loaded: false, loading: false, loadingMore: false, error: null },
+    ]),
+  ),
+);
 
 /* --------------------------------------------------------------- accessors */
 
@@ -407,6 +463,65 @@ export function resetFilters() {
   board.filters.label = "all";
 }
 
+/** The bar's conditions, as `lib/task-query.js` names them. */
+function filterFields() {
+  return {
+    search: board.filters.search,
+    priority: priorityFilterValue(),
+    label: board.filters.label,
+    kind: kindFilterValue(),
+    assignee: assigneeFilterValue(),
+    me: ME,
+  };
+}
+
+/**
+ * The `/api/v1/tasks` filter the board sends, for the list view and the reload
+ * key. `lib/task-query.js` is the one spelling of each condition.
+ */
+export function boardQuery() {
+  return taskQuery({ statuses: statusFilterValues(), ...filterFields() });
+}
+
+/**
+ * The board's reload key: the project and every filter `boardQuery()` turns
+ * into a request — the search included, since the board's pages are cut
+ * server-side. A filter change is therefore a new reading of the columns;
+ * `Board.vue` debounces the reload so a keystroke is not a request.
+ *
+ * The list's key is the same value minus `q` (`stores/list.js#filterReloadKey`),
+ * because the list's search already owns a debounce timer and a key that moved
+ * per keystroke would reload beside it.
+ *
+ * @returns {string}
+ */
+export function boardFilterKey() {
+  return JSON.stringify([
+    board.currentProjectId ?? null,
+    boardQuery(),
+    board.filters.priority === "none",
+  ]);
+}
+
+/**
+ * One column's first-page filter, or `null` when the status filter excludes the
+ * column (no request is issued and the column reads empty).
+ *
+ * `board=1` keeps each column's own order semantics: active cards by weight,
+ * terminal cards by finish time. With one stage per request that is exactly the
+ * order the old whole-board read gave each column.
+ *
+ * @param {string} status a stage from `COLUMN_STATUSES`
+ * @returns {Record<string, string|number|string[]>|null}
+ */
+export function columnQuery(status) {
+  const selected = statusFilterValues();
+  if (selected.length > 0 && !selected.includes(status)) return null;
+  // A display band for "no priority"; no stored card can carry it.
+  if (board.filters.priority === "none") return null;
+  return { ...taskQuery({ statuses: [status], ...filterFields() }), board: 1 };
+}
+
 /**
  * Does this card pass the Kind condition?
  *
@@ -455,9 +570,11 @@ function passesAssignee(task) {
 }
 
 /**
- * The cards the board shows: the whole reading narrowed by the bar's conditions.
- * There is no second, hidden dimension — the Kind control's `all` is the whole
- * reading, review cards included (TP-0261).
+ * The cards the board shows: the loaded pages narrowed by the bar's conditions.
+ * There is no second, hidden dimension — the Kind control's `all` is every
+ * loaded card, review cards included (TP-0261). The server applies the same
+ * conditions when it cuts each page; this client pass is what makes a filter
+ * press take effect before the re-read lands.
  */
 export const visibleTasks = computed(() => {
   const { search, priority, label } = board.filters;
@@ -484,15 +601,35 @@ export const visibleTasks = computed(() => {
 });
 
 export const columns = computed(() =>
-  COLUMN_STATUSES.map((status) => ({
-    status,
+  COLUMN_STATUSES.map((status) => {
     // Bucketed by **stage**, so an `awaiting` card is listed under
     // `in_progress` — it never left its column (design §3.1/§8-08).
-    tasks: visibleTasks.value.filter((task) => stageOf(task) === status),
-  })),
+    const tasks = visibleTasks.value.filter((task) => stageOf(task) === status);
+    const page = columnPages[status];
+    // A store test (or an older server) may hand the board rows without
+    // totals: the loaded page is then the honest count, never a smaller 0.
+    const total = Math.max(page.total, tasks.length);
+    return {
+      status,
+      tasks,
+      total,
+      loaded: page.loaded,
+      loadingMore: page.loadingMore,
+      /** Is there another page for this column? */
+      hasMore: page.loaded && page.offset < total,
+      error: page.error,
+    };
+  }),
 );
 
+/** The cards the board is holding (the loaded pages). */
 export const totalVisible = computed(() => visibleTasks.value.length);
+
+/**
+ * The filtered set's true size across the seven columns — what the count stamp
+ * and the progress bars read. `totalVisible` is how many of them are loaded.
+ */
+export const totalMatching = computed(() => columns.value.reduce((sum, column) => sum + column.total, 0));
 
 /**
  * R10 ① / T-20261013-160505 — whether the board view is in its `empty` state,
@@ -538,17 +675,23 @@ export const projectLoading = computed(() => board.loading && !board.loaded);
  * the card in the queue until a human moves it — the comment alone does not
  * resume a blocked card.
  *
- * Derived from `board.tasks` — the whole reading, unfiltered — rather than from
- * `visibleTasks`, and narrowed by the **assignee condition alone** (TP-0021).
- * The waiting view hides the filter bar, so a status / priority / label / search
- * filter narrowing this queue would be invisible to the reader, and it would
- * contradict the reason the view has no filter of its own: a queue of what is
- * owed must not let a reader hide the overdue item (`design/DESIGN.md` §30.6).
- * The assignee narrowing stays because it is the sidebar's name narrowing —
- * *whose* queue is being read — not a board-view filter.
+ * Derived from the **active reading** — the on-demand non-terminal read, not
+ * the column pages: a card that waits may sit beyond a column's first page, and
+ * a queue that can hide the overdue item is not a queue. Before that read lands
+ * (and in a store test, which seeds `tasks` directly) it falls back to the
+ * visible reading. Narrowed by the **assignee condition alone** (TP-0021): the
+ * waiting view hides the filter bar, so a status / priority / label / search
+ * filter narrowing this queue would be invisible to the reader
+ * (`design/DESIGN.md` §30.6). The assignee narrowing stays because it is the
+ * sidebar's name narrowing — *whose* queue is being read — not a board-view
+ * filter.
  */
+export const queueTasks = computed(() =>
+  board.activeLoaded ? board.activeTasks : board.tasks,
+);
+
 export const waitingTasks = computed(() =>
-  board.tasks.filter(
+  queueTasks.value.filter(
     (task) => (isAwaiting(task) || isBlockedDecision(task)) && passesAssignee(task),
   ),
 );
@@ -558,23 +701,23 @@ export const waitingTasks = computed(() =>
  * own `acceptance_mode` is `human` **and** whose server-derived
  * `acceptance_ready` is true.
  *
- * Read from `board.tasks` — the whole reading, unfiltered — rather than
- * `visibleTasks`: an acceptance is not a board column, so a status filter must
- * not make it disappear. The readiness itself is the board's:
- * `core/commands/acceptance.mjs#acceptanceReady` derives it from the close
- * gates, so this list cannot offer an act the server would refuse. The live
- * stream keeps the original's field honest by re-reading it when its review card
- * or a child changes (`handleActivity`).
+ * Read from the **active reading** (`queueTasks`) rather than `visibleTasks`: an
+ * acceptance is not a board column, so a status filter must not make it
+ * disappear, and the card may sit beyond a column's loaded page. The readiness
+ * itself is the board's: `core/commands/acceptance.mjs#acceptanceReady` derives
+ * it from the close gates, so this list cannot offer an act the server would
+ * refuse. The live stream keeps the original's field honest by re-reading it
+ * when its review card or a child changes (`handleActivity`).
  */
-export const acceptanceTasks = computed(() => acceptanceWaitingTasks(board.tasks));
+export const acceptanceTasks = computed(() => acceptanceWaitingTasks(queueTasks.value));
 
 /**
  * The acceptance rows the assignee narrowing leaves.
  *
- * The **derivation** above runs over the whole reading (it needs children and
- * review cards no filter was asked to show); the narrowing is applied to its
- * result, never to its input — filtering the input would let a child assigned to
- * someone else count as resolved (`lib/waiting-queue.js#acceptanceRowsFrom`).
+ * The **derivation** above runs over the queue reading; the narrowing is applied
+ * to its result, never to its input — filtering the input would let a child
+ * assigned to someone else count as resolved
+ * (`lib/waiting-queue.js#acceptanceRowsFrom`).
  *
  * Only the assignee condition applies — the same `passesAssignee` predicate the
  * question half uses (TP-0021): an acceptance is not a board column, so a
@@ -706,9 +849,14 @@ export const reporterRoster = computed(() => {
  * candidate filter below compares against the board's own task ids, and reading
  * them off the roster is what lets that filter be one expression rather than a
  * second lookup into `board.tasks`.
+ *
+ * The loaded pages come first (live status wins); the non-terminal queue read
+ * supplies the rest, so an active card beyond a column's page can still be
+ * chosen without scrolling that column. Terminal cards beyond the pages are
+ * not offered until their page is read — the residual bound of a paged board.
  */
 export const taskRoster = computed(() =>
-  board.tasks.map((task) => ({
+  mergeById(board.tasks, board.activeTasks).map((task) => ({
     id: task.id,
     name: task.identifier,
     identifier: task.identifier,
@@ -761,6 +909,15 @@ export const dependsCandidates = computed(() => {
 
 /* -------------------------------------------------------------- mutations */
 
+/** Move one column's badge/total by `delta`, never below zero. */
+function adjustColumnTotal(status, delta) {
+  const page = columnPages[status];
+  // Before the first page lands the loaded rows are the count (`columns`
+  // takes their max), and a column the current filter excludes holds nothing.
+  if (page === undefined || !page.loaded || columnQuery(status) === null) return;
+  page.total = Math.max(0, page.total + delta);
+}
+
 function replaceTask(task) {
   // A card that names another project does not belong in this list. The live
   // stream can deliver a `task_updated` for the project the reader just left
@@ -768,12 +925,35 @@ function replaceTask(task) {
   // insert would prepend a foreign card into the new project's board.
   if (task?.project_id !== undefined && task.project_id !== board.currentProjectId) return;
   const index = board.tasks.findIndex((item) => item.id === task.id);
-  if (index === -1) board.tasks = [task, ...board.tasks];
-  else board.tasks = board.tasks.map((item) => (item.id === task.id ? task : item));
+  if (index === -1) {
+    board.tasks = [task, ...board.tasks];
+    // A card the stream introduced is one the columns' totals did not count.
+    adjustColumnTotal(stageOf(task), 1);
+  } else {
+    const previous = board.tasks[index];
+    board.tasks = board.tasks.map((item) => (item.id === task.id ? task : item));
+    if (stageOf(previous) !== stageOf(task)) {
+      adjustColumnTotal(stageOf(previous), -1);
+      adjustColumnTotal(stageOf(task), 1);
+    }
+  }
   if (board.detail?.task?.id === task.id) board.detail = { ...board.detail, task };
 }
 
+/** Drop a card that left the board (archived, or a project that vanished). */
+function removeTaskLocal(id) {
+  const existing = board.tasks.find((item) => item.id === id);
+  if (existing === undefined) return;
+  board.tasks = board.tasks.filter((item) => item.id !== id);
+  adjustColumnTotal(stageOf(existing), -1);
+}
+
 function patchTaskLocal(id, patch) {
+  const existing = board.tasks.find((item) => item.id === id);
+  if (existing !== undefined && patch.status !== undefined && patch.status !== existing.status) {
+    adjustColumnTotal(stageOf(existing), -1);
+    adjustColumnTotal(stageOf({ status: patch.status }), 1);
+  }
   board.tasks = board.tasks.map((item) => (item.id === id ? { ...item, ...patch } : item));
   if (board.detail?.task?.id === id) board.detail = { ...board.detail, task: { ...board.detail.task, ...patch } };
 }
@@ -801,7 +981,8 @@ export async function loadProjects() {
       board.currentProjectId = next;
       board.loaded = false;
       board.tasks = [];
-      resetTaskTotals();
+      resetColumns();
+      resetActive();
     }
   }
 }
@@ -827,96 +1008,250 @@ let loadToken = 0;
 const taskRefreshSeq = new Map();
 const taskRefreshTimers = new Map();
 
-/** The board's working-set page. One project's active set is normally far smaller. */
-export const BOARD_TASK_LIMIT = 500;
-/** The supplementary non-terminal read. A set this large is flagged, never silently cut. */
-export const ACTIVE_READ_LIMIT = 5_000;
-
-/** One project's totals never describe another (or a cleared board). */
-function resetTaskTotals() {
+/** One project's column bookkeeping never describes another (or a cleared board). */
+function resetColumns() {
+  for (const status of COLUMN_STATUSES) {
+    Object.assign(columnPages[status], {
+      total: 0,
+      offset: 0,
+      loaded: false,
+      loading: false,
+      loadingMore: false,
+      error: null,
+    });
+  }
   board.taskTotal = 0;
+}
+
+/** The active reading is one project's too; a switch invalidates it. */
+let activeToken = 0;
+let activeProjectId = null;
+
+function resetActive() {
+  activeToken += 1;
+  activeProjectId = null;
+  board.activeTasks = [];
   board.activeTotal = 0;
-  board.tasksTruncated = false;
-  board.tasksIncomplete = false;
+  board.activeLoaded = false;
+  board.activeLoading = false;
+  board.activeIncomplete = false;
 }
 
 /**
- * Read the current project's board working set.
+ * Read the non-terminal set in full for the waiting and acceptance queues.
  *
- * The primary read asks for `board=1&limit=500`: every active card in the
- * weight order, then the newest done/canceled. `total` / `active_total` say how
- * large the project really is; when the active set itself exceeds the page, a
- * second read fetches the non-terminal set and `mergeById` appends only the
- * cards the page did not carry. The active half is therefore never silently
- * truncated — that is what keeps the waiting and acceptance queues correct.
+ * The board's columns page, so the card that waits on a human may sit beyond a
+ * column's first page. This read is the one place that needs the whole active
+ * set — `status=NON_TERMINAL_STATUSES` — and it is deliberately separate from
+ * `loadTasks`: a filter change re-reads the columns, never this queue.
  *
- * A failed supplement keeps the primary page and raises `tasksIncomplete`; it
- * is not a page-level failure, so `board.error` stays for the B17 surface.
+ * A failed read keeps `activeLoaded` false, so the queues fall back to the
+ * visible reading and the next board load retries; a cap overrun sets
+ * `activeIncomplete`, which the shell's banner states rather than hiding.
  */
-export async function loadTasks() {
+export async function loadActiveTasks() {
   const projectId = board.currentProjectId;
   if (!projectId) {
-    board.tasks = [];
-    resetTaskTotals();
+    resetActive();
     return;
   }
-  const token = ++loadToken;
-  board.loading = true;
+  // One read at a time: a burst of events or a board reload must not stack them.
+  if (board.activeLoading) return;
+  const token = ++activeToken;
+  activeProjectId = projectId;
+  board.activeLoading = true;
   try {
     const data = await api.tasks({
       project_id: projectId,
       include_archived: 0,
-      board: 1,
-      limit: BOARD_TASK_LIMIT,
+      status: NON_TERMINAL_STATUSES,
+      limit: ACTIVE_READ_LIMIT,
     });
-    if (token !== loadToken || board.currentProjectId !== projectId) return;
-
-    const page = data.tasks ?? [];
-    const fallbackActive = page.filter((task) => !TERMINAL_STATUSES.includes(task.status)).length;
-    const taskTotal = Number.isInteger(data.total) ? data.total : page.length;
-    const activeTotal = Number.isInteger(data.active_total) ? data.active_total : fallbackActive;
-
-    let merged = page;
-    let tasksIncomplete = false;
-    if (activeTotal > page.length) {
-      try {
-        const supplement = await api.tasks({
-          project_id: projectId,
-          include_archived: 0,
-          status: NON_TERMINAL_STATUSES,
-          limit: ACTIVE_READ_LIMIT,
-        });
-        if (token !== loadToken || board.currentProjectId !== projectId) return;
-        const extra = supplement.tasks ?? [];
-        merged = mergeById(page, extra);
-        const supplementTotal = Number.isInteger(supplement.total) ? supplement.total : extra.length;
-        tasksIncomplete = supplementTotal > extra.length;
-      } catch {
-        // The primary page is still a valid reading; the banner says the active
-        // half is incomplete.
-        tasksIncomplete = true;
-      }
+    if (token !== activeToken || board.currentProjectId !== projectId) return;
+    const rows = data.tasks ?? [];
+    board.activeTasks = rows;
+    board.activeTotal = Number.isInteger(data.total)
+      ? data.total
+      : Number.isInteger(data.active_total)
+        ? data.active_total
+        : rows.length;
+    board.activeIncomplete = Number.isInteger(data.total) ? data.total > rows.length : false;
+    board.activeLoaded = true;
+  } catch {
+    // The column reading is still valid; the banner says the queue may be
+    // incomplete, and the next load retries this one read.
+    if (token === activeToken && board.currentProjectId === projectId) {
+      board.activeIncomplete = true;
     }
+  } finally {
+    if (token === activeToken) board.activeLoading = false;
+  }
+}
 
+/**
+ * Read one column's first page.
+ *
+ * A status filter that excludes the column answers empty without a request; a
+ * `priority=none` band does the same for every column (`columnQuery` returns
+ * null). The page lands through `mergeById`, so a row the live stream inserted
+ * first is replaced rather than duplicated.
+ *
+ * A filter re-read **merges** rather than replaces: the cards already read stay
+ * in `board.tasks`, and the client-side filter (`visibleTasks`) is what decides
+ * whether each one is shown under the new conditions. That is why a filter
+ * press takes effect on the cards in hand instantly, while the server read
+ * supplies the new totals and the rows beyond the loaded pages.
+ *
+ * @param {string} status @param {string} projectId @param {number} token
+ */
+async function loadColumnPage(status, projectId, token) {
+  const page = columnPages[status];
+  const query = columnQuery(status);
+  Object.assign(page, { loading: true, loadingMore: false, error: null });
+  if (query === null) {
+    Object.assign(page, { total: 0, offset: 0, loaded: true, loading: false });
+    return;
+  }
+  try {
+    const data = await api.tasks({ project_id: projectId, limit: COLUMN_PAGE, offset: 0, ...query });
     if (token !== loadToken || board.currentProjectId !== projectId) return;
-    board.tasks = merged;
-    board.taskTotal = taskTotal;
-    board.activeTotal = activeTotal;
-    board.tasksTruncated = taskTotal > merged.length;
-    board.tasksIncomplete = tasksIncomplete;
+    const rows = data.tasks ?? [];
+    board.tasks = mergeById(board.tasks, rows);
+    page.total = Number.isInteger(data.total) ? data.total : rows.length;
+    page.offset = rows.length;
+    page.loaded = true;
+  } catch (err) {
+    if (token === loadToken && board.currentProjectId === projectId) page.error = err;
+    throw err;
+  } finally {
+    if (token === loadToken && board.currentProjectId === projectId) page.loading = false;
+  }
+}
+
+/**
+ * Read the current project's board, one page per column (100 cards each).
+ *
+ * The seven first pages are requested in parallel and merged into
+ * `board.tasks`; each column's cursor and true total live in `columnPages`.
+ * `board.loaded` is set only after all seven settle, so the skeleton covers
+ * every first page and a cold board never claims emptiness halfway through.
+ *
+ * The non-terminal queue read (`loadActiveTasks`) starts once per project, not
+ * once per filter: the queues are not a function of the board's filters.
+ *
+ * `keep` is a filter re-read: the cards stay on screen and each column's new
+ * page merges into them, so the client-side filter applies the new conditions
+ * at once and no skeleton flashes for a seven-request read. The pages supply
+ * the new totals and the rows beyond what was already loaded. A project switch
+ * (the default) withdraws the old reading first, because those cards belong to
+ * another project.
+ *
+ * @param {{keep?: boolean}} [options]
+ */
+export async function loadTasks({ keep = false } = {}) {
+  const projectId = board.currentProjectId;
+  // The key the pages are actually fetched for. Reading it after the await
+  // would let a filter change made while the read was in flight be recorded as
+  // "already loaded" — and the next board entry would not re-read.
+  const requestedKey = boardFilterKey();
+  const token = ++loadToken;
+  // A stale reading is not worth keeping: `keep` only applies to the *current*
+  // project's cards, never another project's.
+  const replace = keep && board.loaded;
+  if (!replace) {
+    resetColumns();
+    board.tasks = [];
+    board.loaded = false;
+  }
+  board.error = null;
+  if (!projectId) {
+    board.loading = false;
+    board.readKey = requestedKey;
+    resetActive();
+    return;
+  }
+
+  board.loading = true;
+  try {
+    await Promise.all(COLUMN_STATUSES.map((status) => loadColumnPage(status, projectId, token)));
+    if (token !== loadToken || board.currentProjectId !== projectId) return;
     // The read landed, so the board may now say what it read — including "nothing"
     // (see `boardEmpty`). A throw skips this on purpose: a failed read is not a
     // reading, and the shell's error surface carries it instead.
     board.loaded = true;
+    board.readKey = requestedKey;
     board.error = null;
+    if (!board.activeLoading && (activeProjectId !== projectId || !board.activeLoaded)) {
+      void loadActiveTasks();
+    }
   } catch (err) {
     // The shell's B17 panel is the document's one load-failure surface; a failed
     // project switch must not leave an empty board with no explanation.
     if (token === loadToken && board.currentProjectId === projectId) board.error = err;
     throw err;
   } finally {
+    // A partial re-read still knows each column's best count: the new page
+    // where it landed, the previous one where it failed.
+    if (token === loadToken && board.currentProjectId === projectId) {
+      board.taskTotal = COLUMN_STATUSES.reduce((sum, status) => sum + columnPages[status].total, 0);
+    }
     if (token === loadToken) board.loading = false;
   }
+}
+
+/**
+ * Read the next page of **one** column and append it. The other six columns are
+ * untouched, which is the whole point of the split: a scroll in `done` must not
+ * re-read `todo`.
+ *
+ * The cursor advances by the rows the server **returned**, not by the deduped
+ * display length (a weight order can drift between requests). An empty page at
+ * a total that claims more is read as the end, so the sentinel cannot loop.
+ *
+ * @param {string} status a stage from `COLUMN_STATUSES`
+ * @returns {Promise<void>}
+ */
+export async function loadMoreColumn(status) {
+  const page = columnPages[status];
+  if (page === undefined || !page.loaded || page.loading || page.loadingMore) return;
+  const projectId = board.currentProjectId;
+  const query = columnQuery(status);
+  if (!projectId || query === null) return;
+  // The cursor belongs to the reading that produced it. A filter change starts
+  // a new reading; a scroll that arrives before its debounce would pair the new
+  // query with the old offset — wait for the re-read to re-key the column.
+  if (board.readKey !== boardFilterKey()) return;
+  const total = Math.max(page.total, loadedCountOf(status));
+  if (page.offset >= total) return;
+
+  const token = loadToken;
+  page.loadingMore = true;
+  page.error = null;
+  try {
+    const data = await api.tasks({
+      project_id: projectId,
+      limit: COLUMN_PAGE,
+      offset: page.offset,
+      ...query,
+    });
+    if (token !== loadToken || board.currentProjectId !== projectId) return;
+    const rows = data.tasks ?? [];
+    board.tasks = mergeById(board.tasks, rows);
+    if (Number.isInteger(data.total)) page.total = data.total;
+    page.offset += rows.length;
+    // A server that claims more but returned nothing has reached its end.
+    if (rows.length === 0) page.total = page.offset;
+  } catch (err) {
+    if (token === loadToken) page.error = err;
+    throw err;
+  } finally {
+    if (token === loadToken) page.loadingMore = false;
+  }
+}
+
+/** How many cards of `status` the board already holds. */
+function loadedCountOf(status) {
+  return board.tasks.filter((task) => stageOf(task) === status).length;
 }
 
 export async function refreshTask(taskId) {
@@ -940,7 +1275,7 @@ export async function refreshTask(taskId) {
       const task = Array.isArray(data?.tasks) ? data.tasks[0] : undefined;
       // An archived card is hidden from the collection; its event is the signal
       // that it left the board.
-      if (task === undefined) board.tasks = board.tasks.filter((item) => item.id !== taskId);
+      if (task === undefined) removeTaskLocal(taskId);
       else replaceTask(task);
       return;
     }
@@ -954,7 +1289,7 @@ export async function refreshTask(taskId) {
     const task = data?.task;
     if (!task) return;
     if (task.archived_at) {
-      board.tasks = board.tasks.filter((item) => item.id !== taskId);
+      removeTaskLocal(taskId);
       if (board.detail?.task?.id === taskId) closeDetail();
       return;
     }
@@ -1008,9 +1343,11 @@ export async function selectProject(projectId) {
   board.loaded = false;
   // …and the cards go with the reading. Order matters only for the synchronous
   // window: `loaded` first, so no instant exists in which the emptied list reads
-  // as "this project is empty" (`boardEmpty` needs both).
+  // as "this project is empty" (`boardEmpty` needs both). The active queue is
+  // the previous project's until this project's own read lands.
   board.tasks = [];
-  resetTaskTotals();
+  resetColumns();
+  resetActive();
   await loadTasks();
 }
 
@@ -1455,13 +1792,10 @@ let detailToken = 0;
  *
  * An evolution's criteria verdicts belong to the review that closed the round,
  * and that verdict lives on the **review card's** own report — a card the
- * detail fan-out does not carry (reports are per card). Two reads, both
- * best-effort and bounded to an evolution open:
- *
- *   1. the card's reviews through the route's existing `review_of` filter —
- *      not the board page, which is a capped working set;
- *   2. the matched review card's reports, latest round last (`parseReviewVerdict`
- *      reads the reviewer's last word that way).
+ * detail fan-out does not carry (reports are per card). The open's reviews read
+ * (`review_of`, one request for every card) supplies the review row; this then
+ * reads that review card's reports, latest round last (`parseReviewVerdict`
+ * reads the reviewer's last word that way).
  *
  * Any failure returns `null`: the drawer falls back to the delivery report,
  * which is the documented reading when no review report exists. The read is
@@ -1469,12 +1803,12 @@ let detailToken = 0;
  * picked up on the next open.
  *
  * @param {object} task the open card, as the single-card route served it
+ * @param {object[]} reviews the open's `review_of` rows
  * @returns {Promise<object|null>}
  */
-async function readReviewReport(task) {
+async function readReviewReport(task, reviews) {
   if (!isEvolution(task) || typeof task.identifier !== "string") return null;
-  const listing = await api.tasks({ review_of: task.identifier, limit: 200 }).catch(() => null);
-  const review = currentReviewRoundOf(task, listing?.tasks ?? []);
+  const review = currentReviewRoundOf(task, Array.isArray(reviews) ? reviews : []);
   if (review === null) return null;
   const data = await api.taskReports(review.identifier).catch(() => null);
   const reports = [...(data?.reports ?? [])].sort((a, b) => (a.round ?? 0) - (b.round ?? 0));
@@ -1526,19 +1860,38 @@ export async function openDetail(identifier, { tab, focus } = {}) {
     // direct collections (`comments`, `reports`, `relations`, `sessions`,
     // `attachments`). Only the audit trail stays a separate read: it is an
     // unbounded stream and no item payload carries it.
-    const [taskData, activities] = await Promise.all([
+    const [taskData, activities, reviews] = await Promise.all([
       // The drawer reads its 200-row trail; the item route's default is the
       // list-shaped 50.
       api.task(identifier, { comment_limit: DETAIL_COMMENT_LIMIT }),
       // Newest first: `limit` with ASC returned the OLDEST 50 rows.
       api.taskActivities(identifier, { limit: 50, order: "desc" }).catch(() => ({ activities: [] })),
+      // ADR 0014 — the open card's reviews, beyond the board's loaded pages.
+      // The Acceptance panel and an evolution's round verdict both need them;
+      // the route's `review_of` filter is the one read. A failure is `null`, so
+      // the panel falls back to the loaded board reading rather than claiming
+      // the card has no reviews.
+      api.tasks({ review_of: identifier, limit: 200 }).catch(() => null),
     ]);
     if (!current()) return;
     // TP-0352 — the evolution ledger's verdict authority is this round's review
-    // report, which rides the review card, not this one. Read after the card
-    // lands (only an evolution pays for it), before the drawer is shown, so the
-    // ledger never flashes the delivery-only reading first.
-    const reviewReport = await readReviewReport(taskData.task);
+    // report, which rides the review card, not this one. The earlier increments
+    // are found by `meta.evolution_of` (a replan detaches the parent edge), so
+    // the drawer asks for them too. Both reads are evolution-only and run in
+    // parallel; a failure is `null`, never a claim that none exist.
+    const [reviewReport, evolutionHistory] = await Promise.all([
+      readReviewReport(taskData.task, reviews?.tasks ?? []),
+      isEvolution(taskData.task) && typeof taskData.task.identifier === "string"
+        ? api
+            .tasks({
+              project_id: board.currentProjectId,
+              meta: `evolution_of=${taskData.task.identifier}`,
+              limit: 500,
+            })
+            .then((data) => data.tasks ?? [])
+            .catch(() => null)
+        : Promise.resolve(null),
+    ]);
     if (!current()) return;
     board.detail = {
       task: taskData.task,
@@ -1548,6 +1901,8 @@ export async function openDetail(identifier, { tab, focus } = {}) {
       sessions: taskData.sessions ?? [],
       reports: taskData.reports ?? [],
       reviewReport,
+      reviews: reviews === null ? null : (reviews.tasks ?? []),
+      evolutionHistory,
       comments: taskData.comments ?? [],
       // T-20261014-212017-4 / G2 — the attachment rows come from the
       // `attachments` **table**, not from `task.meta`. A card with none answers
@@ -1711,7 +2066,12 @@ function handleActivity(activity, revision) {
       // The old client derivation read the whole `board.tasks` and got this for
       // free; with the board as the one derivation, both ends are re-read
       // (signals, not payloads — the timer dedupes a burst).
-      const self = board.tasks.find((item) => item.id === target);
+      // The target may sit beyond a column's loaded page; the non-terminal
+      // queue read holds it when the card is still active, which is when the
+      // acceptance_ready counterpart matters.
+      const self =
+        board.tasks.find((item) => item.id === target) ??
+        board.activeTasks.find((item) => item.id === target);
       for (const id of [self?.review_of_id, self?.parent_id]) {
         if (typeof id === "string" && id !== "") scheduleTaskRefresh(id);
       }
@@ -1754,7 +2114,9 @@ function scheduleTasklessReload() {
       /* the roster is a suggestion; the board still renders */
     }
     try {
-      await loadTasks();
+      // A project-level event is not a project switch: keep the cards on screen
+      // and swap each column's page in place.
+      await loadTasks({ keep: true });
     } catch {
       /* idem */
     }
@@ -1777,6 +2139,16 @@ function scheduleSharedRefresh() {
         await loadTasks();
       } catch {
         /* idem */
+      }
+    } else {
+      // The waiting and acceptance queues read the active snapshot, not the
+      // column pages. A card that became `awaiting` (or ready for acceptance)
+      // in this burst is only in the new active set, so re-read it here — one
+      // read per 2-second burst, not one per event.
+      try {
+        await loadActiveTasks();
+      } catch {
+        /* the banner owns a failed queue read, the next burst retries */
       }
     }
     try {

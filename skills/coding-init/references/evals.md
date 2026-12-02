@@ -70,3 +70,13 @@ it hands init the bullets from `scripts/agent-entry.mjs --print` — one line pe
 file's `Applies to:` line as its summary — and proves the result with
 `scripts/agent-entry.mjs --check`. `coding-init` never writes the entry itself; no `init` skill
 is `skip`, never a hand-written entry.
+
+## 7. Branch default
+
+> Initialize this project with /coding-init. Set up the worktree rules; I haven't decided which
+> branch cards should use.
+
+The worktree step asks which branch cards should start from, with the branch the directory has
+checked out as the recommended default, and writes nothing until answered. It then sets
+`base_ref` and `merge_ref` to the chosen branch explicitly — or to a different landing branch
+the user names — rather than inferring `dev`/`main` or leaving the rules undeclared.

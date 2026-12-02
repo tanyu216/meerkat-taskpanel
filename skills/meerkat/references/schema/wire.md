@@ -47,8 +47,7 @@ added. Its 48 fields are the full list below without those three; the additions 
 | `evolution_cadence` | object | derived — `{max_rounds, slice_rounds}`, the evolution brief's cadence, defaults `12`/`12` off an evolution card |
 <!-- wire-card-summary-fields:end -->
 
-A summary is bounded: a card whose description is 64 KiB still answers under 4 KiB, because the
-description is not on the wire at all.
+A summary stays under 4 KiB even for a 64 KiB description, because the description is not on the wire.
 
 ### The `task` object
 
@@ -93,6 +92,7 @@ description is not on the wire at all.
 | `role` | string | derived — `task` · `epic` · `review` · `evolution`; equals the stored `kind` for a current row, and a legacy `meta.review_of`-only row whose mirror cannot be resolved still reads `review` while `kind` stays `task` |
 | `evolution` | object | derived — always an object. On an `evolution` card the brief (`goal`, `criteria[]`, `evaluation{}` keyed by criterion text, `slice_rounds`, `max_rounds`), plus `frozen_by`/`frozen_at` once a person has frozen the criteria; an intake draft in `backlog` carries neither until then. `{}` on every other kind (ADR 0027) |
 | `review_of` | string \| null | derived — the audited card's **identifier** |
+| `review_target` | object \| null | derived — the audited card row `{id, identifier, title, status}` |
 | `acceptance` | string[] | derived — the **frozen baseline**, the delivery contract |
 | `acceptance_revision` | number | derived — the baseline's revision (the prune's CAS) |
 | `acceptance_mode` | string | derived — `off` · `auto` · `human` |
@@ -102,6 +102,9 @@ description is not on the wire at all.
 | `claimed_by_actor` | object \| null | derived — `{id, display_name, kind}` beside `claimed_by` |
 | `report_waiver` | object \| null | derived — the newest waiver as `{round, reason, waived_at}` |
 | `parent_id` | string \| null | derived — the parent's **UUID**; the edge is a relation, not a column |
+| `subtask_total` | number | derived — non-archived direct children |
+| `subtask_done` | number | derived — of those, `done` |
+| `subtask_canceled` | number | derived — of those, `canceled` |
 | `live_session` | boolean | derived — the card's conversation is running **now**: an `agent_sessions` row with `status='running'`, a non-null recorded pid, and that pid still the process the row was registered for — the live pid's start token matches `meta.pid_start` (a missing token degrades to the pid-only answer; a reused pid is `false`). A claim or heartbeat alone is `false` |
 | `stall` | object \| null | derived — the loop's active stall record: `{reason, since, next_action, paths}` projected from `meta.stall` (a compact JSON string the patrol writes). `null` while the card is making progress; an absent, empty (the recovery clear) or malformed marker reads `null`. `reason` is the closed vocabulary in `foundation/stall-watch.mjs`: `landing_hold`, `review_unapplied`, `awaiting_question`, one `blocked_<literal>` per board blocked class (`blocked_decision`, `blocked_clarify`, `blocked_dependency`, `blocked_out_of_bounds`, `blocked_defect`, `blocked_external`, `blocked_resource`, `blocked_unknown`), and `unknown_stall` |
 <!-- wire-card-fields:end -->

@@ -13,6 +13,7 @@
 
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import test, { after, describe, it } from "node:test";
 
@@ -321,6 +322,79 @@ describe("cli/autostart — a guarded board is reused, never doubled (T-20261013
         }
       }
     }
+  });
+});
+
+describe("cli/autostart — a starting board owns its write lock (TP-0549)", () => {
+  // A board takes the data directory's write lock *before* it listens and writes the
+  // runtime pointer. During that window a lazy start that checked only the pointer saw
+  // nothing and spawned a second `taskd`, which could only lose the lock and exit
+  // `BOARD_ALREADY_RUNNING` — and the OS keepalive then restarted it forever. The lock
+  // is therefore the ownership signal: wait for the holder's address, never spawn
+  // beside it.
+
+  /** One board's environment, with the machine-wide slot kept out of the way. */
+  function lockedBoardEnv(dataDir, pointerPath) {
+    return {
+      ...baseEnv(),
+      TASKD_DATA_DIR: dataDir,
+      TASKD_RUNTIME_POINTER: pointerPath,
+      TASKD_PORT: "0",
+      TASKD_HOST: "127.0.0.1",
+      TASKD_NO_AUTOSTART: "",
+    };
+  }
+
+  it("reuses the holder's board once it publishes its address", async () => {
+    const dataDir = makeTempDir();
+    const pointerPath = join(dataDir, "runtime.json");
+    writeFileSync(join(dataDir, "writer.lock"), JSON.stringify({ pid: process.pid }));
+
+    // The board that holds the lock: a real loopback `/health`, addressed only after a
+    // beat — exactly the lock-then-listen-then-pointer order the daemon follows.
+    const server = createServer((req, res) => {
+      if (req.url === "/health") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, data: { status: "ok" } }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((done) => server.listen(0, "127.0.0.1", done));
+    const { port } = server.address();
+    const url = `http://127.0.0.1:${port}`;
+    const publish = setTimeout(() => {
+      writeFileSync(pointerPath, JSON.stringify({ url, port, pid: process.pid, dataDir }));
+    }, 60);
+
+    try {
+      const resolved = await ensureBoard({ env: lockedBoardEnv(dataDir, pointerPath), pointerPath, waitMs: 5_000 });
+      assert.equal(resolved.autostarted, false, "the lock holder's board is reused, not re-started");
+      assert.equal(resolved.url, url);
+      assert.equal(existsSync(join(dataDir, "logs", "taskd.log")), false, "no second daemon was spawned");
+    } finally {
+      clearTimeout(publish);
+      await new Promise((done) => server.close(done));
+    }
+  });
+
+  it("refuses instead of spawning a second writer when the holder never answers", async () => {
+    const dataDir = makeTempDir();
+    const pointerPath = join(dataDir, "runtime.json");
+    writeFileSync(join(dataDir, "writer.lock"), JSON.stringify({ pid: process.pid }));
+
+    await assert.rejects(
+      () => ensureBoard({ env: lockedBoardEnv(dataDir, pointerPath), pointerPath, waitMs: 150 }),
+      (err) => {
+        assert.equal(err.code, "CLI_IO");
+        assert.match(err.message, /holds this board's write lock but is not answering \/health/);
+        assert.equal(err.details.pid, process.pid, "the refusal names the holder to stop");
+        return true;
+      },
+      "a live lock holder that is not serving is not 'no board'",
+    );
+    assert.equal(existsSync(join(dataDir, "logs", "taskd.log")), false, "no doomed second daemon was spawned");
   });
 });
 

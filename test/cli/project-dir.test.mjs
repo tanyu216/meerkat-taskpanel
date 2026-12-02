@@ -321,6 +321,7 @@ describe("cli/project map — the local writer", () => {
       { env },
     );
     assert.equal(created.status, 0, created.stderr);
+    assert.doesNotMatch(created.stderr, /base_ref\/merge_ref undeclared/);
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {
       projects: [{ project: "demo", local_path: dir, base_ref: "dev", merge_ref: "dev" }],
     });
@@ -336,6 +337,44 @@ describe("cli/project map — the local writer", () => {
     const missing = runCli(["project", "map", "set", "demo", "--base-ref", "nope", "--json"], { env });
     assert.equal(missing.status, 1);
     assert.equal(errorOf(missing).code, "PROJECT_REF_UNRESOLVED");
+  });
+
+  gitIt("warns when a checkout is registered without refs", () => {
+    const { dir: target } = makeGitRepo();
+    const { env, file } = emptyConfig();
+
+    const created = runCli(
+      ["project", "map", "set", "demo", "--local-path", target, "--json"],
+      { env },
+    );
+    assert.equal(created.status, 0, created.stderr);
+    assert.match(created.stderr, /base_ref\/merge_ref undeclared/);
+    assert.match(created.stderr, /--base-ref <ref> --merge-ref <ref>/);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {
+      projects: [{ project: "demo", local_path: target }],
+    });
+  });
+
+  it("does not warn for a local path outside git", () => {
+    const target = makeTarget();
+    const { env } = emptyConfig();
+    const created = runCli(
+      ["project", "map", "set", "demo", "--local-path", target, "--json"],
+      { env },
+    );
+    assert.equal(created.status, 0, created.stderr);
+    assert.doesNotMatch(created.stderr, /base_ref\/merge_ref undeclared/);
+  });
+
+  it("does not warn for a run-dir registration", () => {
+    const target = makeTarget();
+    const { env } = emptyConfig();
+    const created = runCli(
+      ["project", "map", "set", "demo", "--run-dir", target, "--json"],
+      { env },
+    );
+    assert.equal(created.status, 0, created.stderr);
+    assert.doesNotMatch(created.stderr, /base_ref\/merge_ref undeclared/);
   });
 
   gitIt("writes merge_ref without warning when the checkout is on another branch", () => {
@@ -383,6 +422,7 @@ describe("cli/project map — the local writer", () => {
 
     const cleared = runCli(["project", "map", "set", "demo", "--no-base-ref", "--json"], { env });
     assert.equal(cleared.status, 0, cleared.stderr);
+    assert.doesNotMatch(cleared.stderr, /base_ref\/merge_ref undeclared/);
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).projects[0], {
       project: "demo",
       local_path: dir,

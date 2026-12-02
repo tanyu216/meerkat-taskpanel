@@ -270,6 +270,37 @@ describe("web/review — the card's and the drawer's review target (TP-0339)", (
     });
   });
 
+  it("prefers the wire's resolved target when the loaded reading lacks the row", () => {
+    // The board pages by status, so the reviewed card is often not in
+    // `board.tasks`; the summary's `review_target` is then the only row.
+    const served = {
+      ...review,
+      review_target: {
+        id: "td_1",
+        identifier: "TD-1",
+        title: "Draft the onboarding copy",
+        status: "in_review",
+      },
+    };
+    assert.deepEqual(reviewTargetOf(served, [served]), {
+      id: "td_1",
+      identifier: "TD-1",
+      title: "Draft the onboarding copy",
+      status: "in_review",
+      round: 1,
+    });
+  });
+
+  it("refuses a served target that names the review card itself", () => {
+    const selfServed = {
+      id: "rev",
+      identifier: "TD-R",
+      review_round: 1,
+      review_target: { id: "rev", identifier: "TD-R", title: "self", status: "done" },
+    };
+    assert.equal(reviewTargetOf(selfServed, [selfServed]), null);
+  });
+
   it("falls back to the review_of mirror when the audited card is off the page", () => {
     // The identity is settled by `review_of_id`; only the row is missing. The
     // mirror still names the card, so the line states the reference and says

@@ -26,6 +26,17 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { describe, it } from "node:test";
 
+// The failed-measurement vocabulary is shared with the outer CI runner
+// (`scripts/verify/coverage.mjs`), so the signature and the wording have one source.
+import {
+  COVERAGE_REPORTER_FAILED,
+  MAX_ATTEMPTS,
+  discardNestedCoverageEnv,
+  nestedCoverageEnv,
+  noTableReason,
+  stripReporterMarker,
+} from "../../scripts/verify/lib/coverage-policy.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 /**
@@ -112,28 +123,6 @@ function testFiles(dirs) {
 }
 
 /**
- * Node's test reporter prefixes every line of captured output with `ℹ ` (or a
- * `# ` comment marker). The coverage table has to be read through that.
- * @param {string} line
- */
-export function stripReporterMarker(line) {
-  return line.replace(/^\s*(?:[ℹ✔✖﹣│]+|#)\s?/, "");
-}
-
-/**
- * The environment for the nested run.
- *
- * A `node --test` started from inside a `node --test` is refused outright
- * ("run() is being called recursively"), so the marker variables that identify
- * this process as a test child are removed: the nested run is a normal run.
- */
-export function childEnv(env = process.env) {
-  const copy = { ...env };
-  for (const key of ["NODE_TEST_CONTEXT", "NODE_OPTIONS", "NODE_V8_COVERAGE"]) delete copy[key];
-  return copy;
-}
-
-/**
  * How much of the nested run's stdout/stderr is kept.
  *
  * `spawnSync` stops reading at 1 MiB by default and hands back a *truncated*
@@ -145,62 +134,43 @@ export function childEnv(env = process.env) {
  */
 const NESTED_OUTPUT_LIMIT = 64 * 1024 * 1024;
 
-/**
- * The signature of a coverage *collection* failure, as opposed to a coverage
- * *shortfall*.
- *
- * `TestCoverage.summary()` aggregates by `JSON.parse`-ing every
- * `coverage-*.json` in the run's temp directory — and every process in the
- * nested run's tree writes one there, including the children a suite spawns
- * itself. A gate whose suites start and kill processes is therefore exposed:
- * `src/core/commands` most of all (measured: 32 coverage files for 14 test
- * files — `test/concurrency/**` starts eight `node -e` claim racers per file, a
- * real `taskd`, and SIGKILLs lock holders), then `src/cli` / `src/server` via
- * the `taskctl`/`taskd` harness. Every recorded red of this class has been on
- * `src/core/commands`, the busiest of the three. A coverage file that is still
- * being written when the aggregation reads it makes `JSON.parse` throw, and one
- * unreadable file aborts the *whole* aggregation:
- *
- *   `# Warning: Could not report code coverage. SyntaxError: Expected ',' or
- *    '}' after property value in JSON at position 8192 (line 1 column 8193)`
- *   `# Warning: Could not report code coverage. Error [ERR_OPERATION_FAILED]:
- *    Operation failed: coverage file is empty:
- *    /tmp/node-coverage-FCe4eX/coverage-92477-1791939334932-0.json`
- *
- * No table is printed after that, so the gate would report "no coverage
- * summary" — a spurious below-floor red for a run whose tests all passed. The
- * file is incomplete because something was still writing it (the offsets other
- * lanes recorded — 8192, 12288, 49152 — are whole pages, i.e. partial writes),
- * which is why the red is load-dependent and clears on a second run. Which
- * process that is belongs to Node's aggregator and its descendants, not to this
- * gate, so the gate re-asks instead of reporting the loss as a shortfall.
+/*
+ * `COVERAGE_REPORTER_FAILED`, `MAX_ATTEMPTS`, `noTableReason` and
+ * `stripReporterMarker` are imported above. The collection-failure mechanism they
+ * encode — and why an unreadable coverage file in the nested run's temp directory
+ * aborts the whole aggregation — is documented once, in
+ * `scripts/verify/lib/coverage-policy.mjs`, because the outer CI runner shares it.
  */
-export const COVERAGE_REPORTER_FAILED = /Warning: Could not report code coverage\./;
-
-/** How many times a gate may be measured before the run is believed. */
-export const MAX_ATTEMPTS = 2;
 
 /** Run one coverage pass over a gate's suites and return its raw result. */
 function runGate(gate) {
   const files = testFiles(gate.tests).filter((file) => !file.endsWith("coverage-gate.test.mjs"));
   assert.ok(files.length > 0, `no tests selected for ${gate.label}`);
 
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--test",
-      "--experimental-test-coverage",
-      `--test-coverage-include=${gate.include}`,
-      `--test-coverage-lines=${THRESHOLD}`,
-      `--test-coverage-branches=${THRESHOLD}`,
-      `--test-coverage-functions=${THRESHOLD}`,
-      ...files,
-    ],
-    { cwd: ROOT, encoding: "utf8", env: childEnv(), maxBuffer: NESTED_OUTPUT_LIMIT },
-  );
+  // The nested run gets its own coverage directory: deleting `NODE_V8_COVERAGE` would make
+  // `child_process` propagate the *outer* one back in, and the nested run's files would then
+  // poison the outer aggregation (see `nestedCoverageEnv`).
+  const env = nestedCoverageEnv();
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--test",
+        "--experimental-test-coverage",
+        `--test-coverage-include=${gate.include}`,
+        `--test-coverage-lines=${THRESHOLD}`,
+        `--test-coverage-branches=${THRESHOLD}`,
+        `--test-coverage-functions=${THRESHOLD}`,
+        ...files,
+      ],
+      { cwd: ROOT, encoding: "utf8", env, maxBuffer: NESTED_OUTPUT_LIMIT },
+    );
 
-  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-  return { status: result.status, output, summary: parseSummary(output) };
+    const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+    return { status: result.status, output, summary: parseSummary(output) };
+  } finally {
+    discardNestedCoverageEnv(env);
+  }
 }
 
 /**
@@ -225,20 +195,6 @@ export function measure(gate, runOnce = runGate) {
     attempts.push(attempt);
   }
   return { ...attempt, attempts };
-}
-
-/**
- * One line saying why an attempt produced no table — the reporter's own words
- * when it spoke, the exit status when it did not.
- */
-export function noTableReason(attempt) {
-  const warned = attempt.output
-    .split("\n")
-    .map(stripReporterMarker)
-    .find((line) => COVERAGE_REPORTER_FAILED.test(line));
-  return warned
-    ? warned.trim()
-    : `the run exited ${attempt.status} without printing a coverage table`;
 }
 
 /**
