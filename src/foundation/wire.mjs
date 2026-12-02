@@ -145,9 +145,11 @@ function summaryMetaOf(meta) {
  * A task, as the CLI/HTTP surface shows it.
  *
  * @param {object} task a core Task DTO
- * @param {{lookup?: (kind: string, id: string) => object|null, parentId?: string|null, acceptanceReady?: boolean, liveSession?: boolean, view?: "full"|"summary"}} [options]
+ * @param {{lookup?: (kind: string, id: string) => object|null, parentId?: string|null, acceptanceReady?: boolean, liveSession?: boolean, childCounts?: {total: number, done: number, canceled: number}|null, reviewTarget?: {id: string, identifier: string, title: string, status: string}|null, view?: "full"|"summary"}} [options]
  *   `view` defaults to `full` (the item read). `summary` is the collection
- *   shape: status and routing only, plus `acceptance_count` / `evolution_cadence`.
+ *   shape: status and routing only, plus `acceptance_count` and
+ *   `evolution_cadence`. `childCounts` and `reviewTarget` are derived facts
+ *   both shapes carry.
  */
 export function taskToWire(task, options = {}) {
   const lookup = options.lookup ?? NO_LOOKUP;
@@ -178,6 +180,30 @@ export function taskToWire(task, options = {}) {
   // caller that holds the repository (the HTTP payload) replaces this with the
   // resolved identifier when only the id is stored. `null` for an ordinary card.
   out.review_of = identity.originalRef;
+  // The target as a card row, not just a reference. The board pages by status,
+  // so the reviewed card is routinely in a column whose page is not loaded; a
+  // caller with the repositories resolves it (batched for a page), and the card
+  // and drawer can state its title and live status. `null` for an ordinary card
+  // or a target whose row is gone.
+  const reviewTarget = options.reviewTarget ?? null;
+  out.review_target =
+    reviewTarget === null
+      ? null
+      : {
+          id: reviewTarget.id ?? null,
+          identifier: reviewTarget.identifier ?? null,
+          title: reviewTarget.title ?? null,
+          status: reviewTarget.status ?? null,
+        };
+  // The card's direct-child completion, batched by the caller. It is on **both**
+  // wire shapes: the board card and the drawer state the same progress line, and
+  // a board that pages cannot rely on every child being loaded. `done` and
+  // `canceled` stay separate because the epic line closes on both while the
+  // generic subtask meter counts `done` only.
+  const childCounts = options.childCounts ?? null;
+  out.subtask_total = childCounts === null ? 0 : Number(childCounts.total) || 0;
+  out.subtask_done = childCounts === null ? 0 : Number(childCounts.done) || 0;
+  out.subtask_canceled = childCounts === null ? 0 : Number(childCounts.canceled) || 0;
   // 0032 — the frozen baseline, not `meta.acceptance`. The revision is the
   // optimistic lock a prune sends back.
   out.acceptance = Array.isArray(task.acceptance) ? task.acceptance : [];

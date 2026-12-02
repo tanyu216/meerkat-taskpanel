@@ -62,13 +62,32 @@ const kind = computed(() => cardKind(props.task));
 const isEvolutionCard = computed(() => kind.value === TASK_KIND.EVOLUTION);
 const isEpicCard = computed(() => kind.value === TASK_KIND.EPIC);
 /**
- * The card's **direct** children in the loaded reading. Every kind is read the
- * same way: an evolution counts its current increment from here, and any other
- * card with children states its subtask ratio from here. The projection is
- * lazy — only the surfaces that render it pay for it.
+ * The card's **direct** children in the loaded reading — the fallback for a
+ * hand-built row (a unit test, a server that predates the summary fields). The
+ * board pages by status, so the loaded array cannot prove the total; the
+ * summary's batched `subtask_*` counts do.
  */
 const children = computed(() => board.tasks.filter((item) => item.parent_id === props.task.id));
-const progress = computed(() => evolutionProgressOf(props.task, { children: children.value }));
+/**
+ * The server's batched direct-child counts, or `null` when the row does not
+ * carry them. `subtask_done` and `subtask_canceled` are kept apart because the
+ * epic line closes on both and the generic meter counts `done` only.
+ */
+const childCounts = computed(() => {
+  const total = props.task.subtask_total;
+  if (!Number.isInteger(total)) return null;
+  return {
+    total,
+    done: Number.isInteger(props.task.subtask_done) ? props.task.subtask_done : 0,
+    canceled: Number.isInteger(props.task.subtask_canceled) ? props.task.subtask_canceled : 0,
+  };
+});
+const progress = computed(() =>
+  evolutionProgressOf(props.task, {
+    children: children.value,
+    childCount: childCounts.value?.total ?? null,
+  }),
+);
 /**
  * The subtask meter. An evolution card keeps its own round/criteria line (it is
  * a container, not a parent task), so the meter belongs to every *other* card
@@ -80,7 +99,11 @@ const progress = computed(() => evolutionProgressOf(props.task, { children: chil
  * meter counts `done` only, so drawing both would put two bars with different
  * numbers on one card. The epic keeps its line; this meter skips it.
  */
-const subtaskProgress = computed(() => subtaskProgressOf(children.value));
+const subtaskProgress = computed(() =>
+  childCounts.value === null
+    ? subtaskProgressOf(children.value)
+    : { total: childCounts.value.total, done: childCounts.value.done },
+);
 const hasSubtaskProgress = computed(
   () => !isEvolutionCard.value && !isEpicCard.value && subtaskProgress.value.total > 0,
 );
@@ -102,15 +125,21 @@ const metrics = computed(() => {
 });
 
 /**
- * TP-0339 — the epic's subtask progress. Derived from the loaded reading by the
- * same rule the evolution card uses for its increment: the list read already
- * carries `parent_id`, so the count is a filter and never a request. The
- * one-page bound (a terminal child off the load is not counted) is the same
- * one the increment carries and is stated in `lib/epic.js`.
+ * TP-0339 — the epic's subtask progress. The summary's batched `subtask_*`
+ * counts are the authority (the board pages by status, so a child in another
+ * column may not be loaded); a row without them — an older server or a unit
+ * test — falls back to the loaded reading via `lib/epic.js`.
  */
-const epicProgress = computed(() =>
-  isEpicCard.value ? epicProgressOf(props.task, board.tasks) : { total: 0, done: 0 },
-);
+const epicProgress = computed(() => {
+  if (!isEpicCard.value) return { total: 0, done: 0 };
+  if (childCounts.value !== null) {
+    return {
+      total: childCounts.value.total,
+      done: childCounts.value.done + childCounts.value.canceled,
+    };
+  }
+  return epicProgressOf(props.task, board.tasks);
+});
 const epicMetrics = computed(() =>
   [
     unit(epicProgress.value.total, "epic.subtasks.one", "epic.subtasks.many"),

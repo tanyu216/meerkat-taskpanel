@@ -296,6 +296,48 @@ export function createTasksRepository(db) {
     },
 
     /**
+     * The readable review target of each named card, batched.
+     *
+     * A review card carries `review_of_id` (authority) and a `meta.review_of`
+     * mirror. The board now pages by status, so reading the target out of the
+     * loaded cards would lose it whenever the reviewed card sits in a column
+     * whose page is not loaded. This is one join for the page: the review row's
+     * id keys the target's `{id, identifier, title, status}`.
+     *
+     * A non-review card and a review whose target row is gone simply have no
+     * entry, so a caller defaults to `null`.
+     *
+     * @param {string[]} taskIds
+     * @returns {Map<string, {id: string, identifier: string, title: string, status: string}>}
+     */
+    reviewTargetsOf(taskIds) {
+      const ids = [...new Set((taskIds ?? []).filter((id) => typeof id === "string" && id !== ""))];
+      if (ids.length === 0) return new Map();
+      const marks = ids.map(() => "?").join(", ");
+      const rows = db
+        .prepare(
+          `SELECT reviewer.id AS review_id,
+                  target.id AS id, target.identifier AS identifier,
+                  target.title AS title, target.status AS status
+             FROM tasks reviewer
+             JOIN tasks target ON target.id = reviewer.review_of_id
+            WHERE reviewer.id IN (${marks})`,
+        )
+        .all(...ids);
+      return new Map(
+        rows.map((row) => [
+          row.review_id,
+          {
+            id: String(row.id),
+            identifier: String(row.identifier),
+            title: String(row.title),
+            status: String(row.status),
+          },
+        ]),
+      );
+    },
+
+    /**
      * The non-terminal task holding `idem`, or `null`. This is the read half of
      * the creation guard; the partial unique index is the write half, and the
      * two must agree on "non-terminal only".
