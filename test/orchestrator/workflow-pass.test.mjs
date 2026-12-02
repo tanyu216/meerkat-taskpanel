@@ -394,6 +394,12 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
     git(projectDir, "commit", "-m", "init");
     const path = join(projectDir, ".worktrees", "PROJ-0001");
     git(projectDir, "worktree", "add", "-b", "lane/PROJ-0001", path, "dev");
+    // The lane has work to land, and it rewrites README.md, so a human edit to
+    // that file is inside the incoming delta and blocks the landing (TP-0553:
+    // a tracked change outside the delta no longer blocks).
+    writeFileSync(join(path, "README.md"), "# p\nlane edit\n");
+    git(path, "add", "README.md");
+    git(path, "commit", "-m", "lane: README");
     return { projectDir, path };
   }
 
@@ -435,9 +441,10 @@ gitDescribe("runWorkflowPass — a landing blocked on a dirty target", () => {
       const dir = tempDir();
       const { projectDir, path } = repository();
       seedRecord(dir, { projectDir, path });
-      // The project's shared checkout carries a tracked edit: the landing cannot
-      // publish, and `checkout` cannot merge at all. An untracked file sits
-      // beside it and is not itself a reason to defer (TP-0295).
+      // The project's shared checkout carries a tracked edit to a file the
+      // lane's delta writes: the landing cannot publish, and `checkout` cannot
+      // merge at all. An untracked file outside that delta sits beside it and
+      // is not itself a reason to defer (TP-0295, TP-0553).
       writeFileSync(join(projectDir, "README.md"), "# p\nhuman edit\n");
       writeFileSync(join(projectDir, "notes.txt"), "uncommitted\n");
 
@@ -610,7 +617,8 @@ gitDescribe("runWorkflowPass — QS-0014: the board's own .meerkat/ export", () 
     git(path, "commit", "-m", "lane work");
     // The hub rewrote the export after the lane was created. The file is
     // tracked and dirty in the checkout that holds the integration branch, and
-    // no merge_ref is declared: the incident's exact shape.
+    // no merge_ref is declared: the incident's exact shape. The lane's delta
+    // (lane.txt) does not write it, so the fast-forward is allowed (TP-0553).
     writeFileSync(join(projectDir, ".meerkat", "PROJ-0001", "card.md"), "# Card\n\n## Report\nnew\n");
     assert.match(git(projectDir, "status", "--porcelain"), /M \.meerkat\/PROJ-0001\/card\.md/);
 
