@@ -6,6 +6,14 @@ free zones, and the optional runtime guard that makes the rules hard to ignore. 
 project's rule, and without a scope file it is also the guard's opt-in marker; the guard is a
 best practice, not a mandatory install.
 
+## Development work only
+
+The project type is step 1's record; this page is the development path and does not decide it. A
+**non-development** project — operations, research, coordination, writing — stops here: it writes
+no rules page, no scope file, declares no `base_ref`/`merge_ref` and installs no guard, and its
+cards run without branches (the instruction entry and `CONTRIBUTING.md` say so). Report an
+earlier run's page, scope file or declared refs and ask; never delete them silently.
+
 **Install it last.** Every other primary-checkout write comes first — scaffold, documents, the
 `docs/agents/` rules, the instruction entry, security and CI files. Once the page exists and a
 guard is active, a primary-checkout write is denied; a guard already active from an earlier run

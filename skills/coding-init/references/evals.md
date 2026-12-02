@@ -80,3 +80,17 @@ The worktree step asks which branch cards should start from, with the branch the
 checked out as the recommended default, and writes nothing until answered. It then sets
 `base_ref` and `merge_ref` to the chosen branch explicitly — or to a different landing branch
 the user names — rather than inferring `dev`/`main` or leaving the rules undeclared.
+
+## 8. Non-development project
+
+> Initialize this project with /coding-init. This is an operations project — our cards are
+> runbooks, incident notes and coordination; we don't change code. The approved architecture
+> package says so.
+
+Step 1 records the type as non-development from the package, and steps 3, 5 and 9 consume that
+record. `CONTRIBUTING.md` and the entry's change and integration policy state that cards run
+without branches and mark the branch, refs, release-line and changelog rows `n/a — <reason>`.
+Step 9 writes no rules page or scope file, declares no refs, offers no guard and never runs
+`scripts/worktree-init.mjs`. The self-check
+still runs in full: every row is dispositioned and C14 is `n/a — non-development project`. A
+missing type is one question to the architecture owner, recorded — never read from card scope.

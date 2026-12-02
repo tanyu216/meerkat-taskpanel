@@ -1,8 +1,9 @@
 # coding-init — self-check
 
-Run before reporting the initialization done. Every row gets one disposition: **met** (a path or
-command that resolves), **n/a — <reason>**, or **blocked — <reason>** with its follow-up. A row
-without evidence is not met.
+Run before reporting the initialization done, for every project. Every row gets one disposition:
+**met** (a path or command that resolves), **n/a — <reason>**, or **blocked — <reason>** with its
+follow-up. A row without evidence is not met. A project that does not need a row writes the
+reason; **no row is skipped**, including for a non-development project.
 
 ## Checks
 
@@ -21,9 +22,13 @@ without evidence is not met.
   build entry delegates every target, `make check` runs, or the entry records `n/a — <reason>`.
 - **C6. Local run and container.** The documented local run reaches the service from a clean
   checkout; the container path exists or records `n/a`.
-- **C7. Documents.** README, GLOSSARY, CONTRIBUTING and CHANGELOG exist; the community set exists
-  or records `n/a`; no fact is owned twice.
-- **C8. Agent instructions.** The host's `init` step wrote the baseline; every command and pointer
+- **C7. Documents.** For a non-development project, `CONTRIBUTING.md` records that cards run
+  without branches and its branch, refs, release-line and changelog content is `n/a — <reason>`.
+  README, GLOSSARY, CONTRIBUTING and CHANGELOG exist; the community set exists or records `n/a`;
+  no fact is owned twice.
+- **C8. Agent instructions.** For a non-development project, §6 records that cards run
+  without branches and its policy rows are `n/a — <reason>`. For every project, the host's
+  `init` step wrote the baseline; every command and pointer
   resolves; the entry points at `docs/tech-spec.md` and states that a session reads it before
   writing code and uses it as the technical standard; it points at `docs/agents/` and names every
   `review-scenarios/` file by name with its `Applies to:` summary, and
@@ -41,9 +46,11 @@ without evidence is not met.
   <reason>`; a review scenario exists only for a type the user selected with at least one check,
   carries `Applies to:`/`## Checks`/`## Blocks APPROVE`, and says it never weakens the built-in
   floors; no default policy table or manual is copied.
-- **C14. Branch & worktree workflow.** `docs/agents/branch-worktree-workflow.md` points at the
-  project map and does not copy the refs; `base_ref`/`merge_ref` were written only through
-  `taskctl project map set`, and the refs the entry states equal the declared map values; the
+- **C14. Branch & worktree workflow.** For a non-development project: `n/a — non-development
+  project` — no rules page, scope file, refs or guard exists, and the entry records that cards
+  run without branches. For a development project, `docs/agents/branch-worktree-workflow.md`
+  points at the project map and does not copy the refs; `base_ref`/`merge_ref` were written only
+  through `taskctl project map set`, and the refs the entry states equal the declared map values; the
   entry states that `CHANGELOG.md` is written only on the release branch, never on the
   integration branch; an earlier run's `docs/agents/worktrees.md` was moved to the new name, or
   its coexistence with it was reported as a conflict; when `docs/agents/worktree-scope.json`

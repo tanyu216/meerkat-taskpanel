@@ -31,6 +31,16 @@ One document owns each fact. A second copy is a drift source, not a convenience.
 - **Secrets, dependencies and licences** are decisions; keep them out of the document set until a
   recorded decision names them.
 
+## Non-development projects
+
+The project type is step 1's record; this step consumes it and never decides it again. A project
+whose cards do not change the tree — operations, research, coordination, writing — writes a
+`CONTRIBUTING.md` that states **cards run without branches**. Its where-work-is-isolated,
+protected-line, `base_ref`/`merge_ref`, confirmation-gate and cleanup content, and its
+release-line and `CHANGELOG.md` rules, are each `n/a — <reason>`; the commit rule and the local
+gate commands stay. `CHANGELOG.md` follows the recorded release policy, or records
+`n/a — <reason>`.
+
 ## Done when
 
 Every document exists or has a recorded `n/a`, every pointer resolves, and no fact is owned twice.

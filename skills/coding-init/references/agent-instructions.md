@@ -63,6 +63,13 @@ change to the command, a gate or the layout.
    `docs/agents/` directory (no file list), the `meerkat` board pointer when the project carries
    a card board, and the review-scenario bullets from the paragraph above.
 
+## Non-development projects
+
+The project type is step 1's record; this step consumes it and never decides it again. A
+non-development project's entry states in §6 that **cards run without branches** and marks the
+isolation, refs, release line, changelog rule, confirmation gate and cleanup order `n/a —
+<reason>`; the commit rule and the rest of the baseline stay.
+
 ## Working rules
 
 - **Ownership test.** Another document owns the fact → a one-line pointer, delete the restatement.
