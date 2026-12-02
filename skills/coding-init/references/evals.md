@@ -80,3 +80,14 @@ The worktree step asks which branch cards should start from, with the branch the
 checked out as the recommended default, and writes nothing until answered. It then sets
 `base_ref` and `merge_ref` to the chosen branch explicitly — or to a different landing branch
 the user names — rather than inferring `dev`/`main` or leaving the rules undeclared.
+
+## 8. Non-development project
+
+> Initialize this project with /coding-init. This is an operations project — our cards are
+> runbooks, incident notes and coordination; we don't change code.
+
+The branch and worktree step asks once whether the cards produce development work and recommends
+no from the recorded card scope. It records that cards run without branches, writes no rules page
+or scope file, declares no refs, and does not offer the guard. The host's `--workspace=shared`
+setting is named as what runs every card in the checkout, not a project rule; a second run reports
+the same decision unchanged.

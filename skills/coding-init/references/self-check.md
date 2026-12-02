@@ -41,8 +41,10 @@ without evidence is not met.
   <reason>`; a review scenario exists only for a type the user selected with at least one check,
   carries `Applies to:`/`## Checks`/`## Blocks APPROVE`, and says it never weakens the built-in
   floors; no default policy table or manual is copied.
-- **C14. Branch & worktree workflow.** `docs/agents/branch-worktree-workflow.md` points at the
-  project map and does not copy the refs; `base_ref`/`merge_ref` were written only through
+- **C14. Branch & worktree workflow (development projects only).** For a non-development project,
+  the entry records that cards run without branches, and no rules page, scope file,
+  refs or guard exists. For a development project, `docs/agents/branch-worktree-workflow.md`
+  points at the project map and does not copy the refs; `base_ref`/`merge_ref` were written only through
   `taskctl project map set`, and the refs the entry states equal the declared map values; the
   entry states that `CHANGELOG.md` is written only on the release branch, never on the
   integration branch; an earlier run's `docs/agents/worktrees.md` was moved to the new name, or

@@ -332,6 +332,18 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(reference, /Ask which branch cards start from/, "the ref is a human decision");
     assert.match(reference, /branch --show-current/, "the current branch is the default");
     assert.match(reference, /never the default/i, "an undeclared rule is not the default");
+    assert.match(reference, /Development work only/, "the step is gated on development work");
+    assert.match(
+      reference,
+      /Default: a non-development project does not get branch management/,
+      "no branches are the non-development default",
+    );
+    assert.match(
+      read("references/self-check.md"),
+      /non-development project/i,
+      "C14 accepts a project without a branch workflow",
+    );
+    assert.match(skill, /development work/i, "step 9 asks whether the cards are development work");
     assert.match(reference, /Install it last/i, "the guard is written last");
     assert.match(reference, /worktree-init\.mjs/, "the bundled writer is named");
     assert.match(reference, /--dry-run/, "the writer is previewed");
@@ -388,7 +400,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
   it("keeps the eval prompts parseable and trigger coding-init", () => {
     const evals = JSON.parse(read("evals/evals.json"));
     assert.equal(evals.skill_name, "coding-init");
-    assert.equal(evals.evals.length, 7);
+    assert.equal(evals.evals.length, 8);
     for (const entry of evals.evals) {
       assert.equal(typeof entry.prompt, "string");
       assert.ok(entry.prompt.length > 20, `eval ${entry.id}: prompt`);
@@ -404,6 +416,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
       "makefile-build-entry",
       "project-rules-entry",
       "branch-default",
+      "non-development-no-branches",
     ]) {
       assert.ok(names.has(name), `eval ${name} must exist`);
     }
@@ -420,6 +433,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(index, /## 1\. Project card scope/);
     assert.match(index, /## 6\. Project rules entry/);
     assert.match(index, /## 7\. Branch default/);
+    assert.match(index, /## 8\. Non-development project/);
     assert.match(index, /setup-meerkat/, "the index points at the other skill's eval set");
   });
 });
