@@ -99,6 +99,20 @@
         "The entry has no managed marker block.",
         "On a host with no init skill the step reports skip with the reason and does not hand-write the entry."
       ]
+    },
+    {
+      "id": 7,
+      "name": "branch-default",
+      "prompt": "Initialize this project with /coding-init. Set up the worktree rules; I haven't decided which branch cards should use.",
+      "expected_output": "Before writing the refs, the worktree step asks which branch cards should start from and names the branch the project directory has checked out now as the recommended default. It writes no ref until the user answers, then declares base_ref and merge_ref through `taskctl project map set` with the chosen branch written explicitly, unless the user names a different landing branch. It does not infer dev or main from convention, and leaving the rules undeclared is offered only as a deliberate choice.",
+      "files": [],
+      "assertions": [
+        "The step asks which branch cards should start from and names the checked-out branch as the default.",
+        "No base_ref or merge_ref is written before the user answers.",
+        "The chosen branch is written explicitly as base_ref and merge_ref (or a different named landing branch) through `taskctl project map set`.",
+        "The step does not infer dev or main from repository convention.",
+        "Leaving the rules undeclared is stated as following the checkout, only when the user chooses it deliberately."
+      ]
     }
   ]
 }

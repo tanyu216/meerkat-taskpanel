@@ -126,12 +126,24 @@ taskctl project map show <id> --json          # read the entry and its refs
 taskctl project map set <id> --local-path <dir> --base-ref <ref> --merge-ref <ref>
 ```
 
-Recommend `base_ref = merge_ref =` the project's integration branch. Both are probed in the
-registered directory; a value that does not resolve is `PROJECT_REF_UNRESOLVED`, and `--no-dir`
-is refused while a rule is declared. A `merge_ref` the checkout is not on is written unchanged:
-the default `integration` landing advances it by ref and needs no checkout there. If the
-installed CLI predates these flags, say so and leave the refs undeclared; never hand-edit
-`projects.json`.
+**Ask which branch cards start from; do not adopt the checkout or a `main`/`dev` convention
+without asking.** Default to the branch the project directory has checked out now
+(`git -C <dir> branch --show-current`) and name that branch in the question, so a feature or
+release checkout is not adopted silently. Ask once: *Cards will be checked out from and land back
+on which branch? The checkout is on `<branch>`.* On a detached HEAD there is no default: list the
+local branches and ask. Write the answer as `base_ref`, and set `merge_ref` to the same branch
+unless the user names a different integration branch. Write the chosen branch explicitly: leaving
+a rule undeclared means the loop follows whatever the checkout holds at dispatch (base) or
+acceptance (merge), so it is a deliberate answer, never the default. `merge_ref` must be a local
+branch; only `base_ref` may be a remote-tracking ref. Do not ask when the entry already declares
+both rules (report them unchanged), when the user already named the branch, or for a project with
+no directory.
+
+Both are probed in the registered directory; a value that does not resolve is
+`PROJECT_REF_UNRESOLVED`, and `--no-dir` is refused while a rule is declared. A `merge_ref` the
+checkout is not on is written unchanged: the default `integration` landing advances it by ref and
+needs no checkout there. If the installed CLI predates these flags, say so and leave the refs
+undeclared; never hand-edit `projects.json`.
 
 ## The guard
 
