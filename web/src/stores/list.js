@@ -28,15 +28,8 @@
 import { computed, reactive } from "vue";
 
 import { mergeById } from "../lib/board-merge.js";
-import { taskQuery } from "../lib/task-query.js";
 import { api } from "../services/api.js";
-import {
-  assigneeFilterValue,
-  board,
-  kindFilterValue,
-  ME,
-  statusFilterValues,
-} from "./board.js";
+import { board, boardQuery } from "./board.js";
 import { view } from "./ui.js";
 
 /** One page of the list. */
@@ -74,21 +67,14 @@ export const more = computed(() => list.offset < list.total);
 /**
  * `board.filters` → the `/api/v1/tasks` query the list sends.
  *
- * The mapping lives once in `lib/task-query.js`, shared with the board's
- * per-status pages, so the two surfaces cannot spell a filter differently.
+ * The mapping lives once in `stores/board.js#boardQuery` (built from
+ * `lib/task-query.js`), shared with the board's per-status pages, so the two
+ * surfaces cannot spell a filter differently.
  *
  * @returns {Record<string, string|number|string[]>}
  */
 export function queryFor() {
-  return taskQuery({
-    statuses: statusFilterValues(),
-    search: board.filters.search,
-    priority: board.filters.priority,
-    label: board.filters.label,
-    kind: kindFilterValue(),
-    assignee: assigneeFilterValue(),
-    me: ME,
-  });
+  return boardQuery();
 }
 
 /**
@@ -108,7 +94,10 @@ export function queryFor() {
  * @returns {string}
  */
 export function filterReloadKey() {
-  const { q, ...filters } = queryFor();
+  // The board's key minus `q`: the search has its own 250 ms timer
+  // (`scheduleSearchLoad`), and a key that moved per keystroke would issue a
+  // second read beside it. Every other server filter reloads here.
+  const { q, ...filters } = boardQuery();
   return JSON.stringify([board.currentProjectId ?? null, filters, board.filters.priority === "none"]);
 }
 

@@ -89,7 +89,14 @@ const isEmpty = computed(() => rows.value.length === 0);
  * `isEmpty` on its own would announce "nothing is waiting on you" for a project
  * that has simply not been read.
  */
-const loadingNow = computed(() => projectLoading.value || board.waitingPending > 0);
+const loadingNow = computed(
+  () =>
+    projectLoading.value ||
+    // The queue's own source read: the columns page, so the non-terminal set
+    // lands separately (`activeLoading`). Until it has, the queue is not read.
+    (board.activeLoading && !board.activeLoaded) ||
+    board.waitingPending > 0,
+);
 
 /**
  * The row body is the pointer's affordance and `[data-waiting-open]` its keyboard

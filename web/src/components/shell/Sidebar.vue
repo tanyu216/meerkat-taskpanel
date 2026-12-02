@@ -85,8 +85,12 @@ const projects = computed(() =>
 // platform in first-appearance order (the reading the grouped rows had), and
 // `Array.prototype.sort` is stable, so roster order survives inside a platform.
 const agents = computed(() => {
+  // The columns page, so a busy agent's card may sit beyond a loaded page. The
+  // non-terminal queue read is the complete set; before it lands, the visible
+  // reading is the best available answer.
+  const reading = board.activeLoaded ? board.activeTasks : board.tasks;
   const busy = new Set(
-    board.tasks
+    reading
       .filter((task) => task.status === STATUS.IN_PROGRESS || task.status === STATUS.IN_REVIEW)
       .map((task) => task.assignee?.display_name)
       .filter(Boolean),

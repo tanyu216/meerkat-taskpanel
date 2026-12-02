@@ -1380,8 +1380,9 @@ const BLOCKS = [
         kind: "manual",
         note:
           "[data-column-progress] is a daisyUI progress element directly under the header: " +
-          "`value` is the column's visible count and `max` is the board's total visible count, " +
-          "so it reads that column's share of the board. The single writer never emits `max=\"0\"`.",
+          "`value` is the column's filtered total (the server's count, not the loaded page) and " +
+          "`max` is the board's filtered total, so it reads that column's share of the board. " +
+          "The single writer never emits `max=\"0\"`.",
       },
     ],
   },

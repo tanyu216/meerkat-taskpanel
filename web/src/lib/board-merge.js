@@ -1,20 +1,21 @@
 /**
- * Merge the board's supplementary active read into its main page.
+ * Append the rows a page read returned to the rows already on screen.
  *
- * The board's primary read (`board=1&limit=500`) already carries every active
- * card when the project has 500 or fewer of them. When it has more, the store
- * fetches the non-terminal set separately; the two lists overlap, and the
- * primary one is the page the reader is looking at. So the rule is:
  *
- *   - the primary page's order is the board's order and is never re-sorted;
+ * The board grows one column page at a time (`loadMoreColumn`) and the list
+ * grows one page at a time; a live event can also replace or insert a row
+ * between reads, so a page may carry a card the display already holds. The
+ * reader is looking at the existing order, so the rule is:
+ *
+ *   - the existing order is the display's order and is never re-sorted;
  *   - duplicates are dropped by `id` (the wire's identity), first occurrence wins;
- *   - only cards the page does not carry are appended, in supplement order.
+ *   - only rows the display does not carry are appended, in page order.
  *
  * Pure and Vue-free, so the ordering rule can be tested without a browser.
  *
  * @template {{id: string}} T
- * @param {T[]} [page] the primary read's cards
- * @param {T[]} [supplement] the supplementary read's cards
+ * @param {T[]} [page] the rows already on screen
+ * @param {T[]} [supplement] the page's rows
  * @returns {T[]} a new array
  */
 export function mergeById(page = [], supplement = []) {

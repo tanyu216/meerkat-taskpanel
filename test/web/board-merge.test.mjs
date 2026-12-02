@@ -1,13 +1,11 @@
 /**
- * `lib/board-merge.js` — the board's supplementary active read merges into the
- * main page without reordering it.
+ * `lib/board-merge.js` — a page's rows join the display without reordering it.
  *
- * The board reads `board=1&limit=500`, whose first page is the non-terminal
- * cards in the weight order. When the project holds more active cards than that
- * page, a second read (`status=<non-terminal>`) fetches them; every card the
- * first read already carries must stay where it was, and only the new ones are
- * appended. Deduplication is by `id` because that is the wire's identity — an
- * identifier is only unique within a project.
+ * The board reads one 100-card page per column and appends more as the reader
+ * scrolls; the list pages the same way. Every row the display already carries
+ * must stay where it was, and only the new ones are appended. Deduplication is
+ * by `id` because that is the wire's identity — an identifier is only unique
+ * within a project — and a live event may have inserted the row first.
  *
  * Pure and browser-free, so it runs in the container as an ordinary unit test.
  */

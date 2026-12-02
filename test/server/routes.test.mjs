@@ -2440,6 +2440,13 @@ describe("server/routes — the two card shapes (TP-0475)", () => {
     assert.equal(row.title, "Two shapes");
     assert.equal(row.acceptance_count, 2);
     assert.deepEqual(row.evolution_cadence, { max_rounds: 12, slice_rounds: 12 });
+    // The card has no children; the batched count says so rather than omitting
+    // the fields (a consumer reads numbers, never presence).
+    assert.deepEqual(
+      [row.subtask_total, row.subtask_done, row.subtask_canceled],
+      [0, 0, 0],
+      "a childless summary states zero direct children",
+    );
     for (const field of ["description", "acceptance", "evolution"]) {
       assert.equal(Object.hasOwn(row, field), false, `a summary must not carry ${field}`);
     }
@@ -2449,6 +2456,47 @@ describe("server/routes — the two card shapes (TP-0475)", () => {
     for (const field of ["comments", "reports", "relations", "sessions", "attachments"]) {
       assert.equal(Object.hasOwn(row, field), false, `the collection must not carry ${field}`);
     }
+  });
+
+  it("states a card's direct-child progress from one batched read", async () => {
+    const parent = dataOf(
+      await call("POST", "/api/v1/tasks", { project_id: "shp", title: "A container", kind: "epic" }),
+    ).task;
+    const children = [];
+    for (const title of ["child one", "child two", "child three"]) {
+      const child = dataOf(
+        await call("POST", "/api/v1/tasks", { project_id: "shp", title }),
+      ).task;
+      // `create`'s `parent` feeds the idempotency key only; the edge is the
+      // relations route's (the same one the CLI's `relation add` writes).
+      dataOf(
+        await call("POST", `/api/v1/tasks/${parent.identifier}/relations`, {
+          type: "parent",
+          target: child.identifier,
+        }),
+      );
+      children.push(child);
+    }
+    // Cancel two of the three: the summary must keep `canceled` apart from
+    // `done`, because the epic line closes on both while the generic meter
+    // counts `done` only.
+    for (const child of children.slice(0, 2)) {
+      dataOf(
+        await call("POST", `/api/v1/tasks/${child.identifier}/move`, {
+          to: "canceled",
+          if_version: child.version,
+        }),
+      );
+    }
+
+    const list = dataOf(await call("GET", "/api/v1/tasks?project_id=shp"));
+    const row = list.tasks.find((task) => task.identifier === parent.identifier);
+    assert.ok(row, "the container is on the collection page");
+    assert.deepEqual(
+      [row.subtask_total, row.subtask_done, row.subtask_canceled],
+      [3, 0, 2],
+      "direct children by status, batched for the page",
+    );
   });
 
   it("keeps a summary under 4 KiB even when the description is 64 KiB", async () => {

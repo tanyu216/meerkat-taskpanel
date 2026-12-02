@@ -145,9 +145,10 @@ function summaryMetaOf(meta) {
  * A task, as the CLI/HTTP surface shows it.
  *
  * @param {object} task a core Task DTO
- * @param {{lookup?: (kind: string, id: string) => object|null, parentId?: string|null, acceptanceReady?: boolean, liveSession?: boolean, view?: "full"|"summary"}} [options]
+ * @param {{lookup?: (kind: string, id: string) => object|null, parentId?: string|null, acceptanceReady?: boolean, liveSession?: boolean, childCounts?: {total: number, done: number, canceled: number}|null, view?: "full"|"summary"}} [options]
  *   `view` defaults to `full` (the item read). `summary` is the collection
- *   shape: status and routing only, plus `acceptance_count` / `evolution_cadence`.
+ *   shape: status and routing only, plus `acceptance_count` /
+ *   `evolution_cadence` and the batched `subtask_*` counts.
  */
 export function taskToWire(task, options = {}) {
   const lookup = options.lookup ?? NO_LOOKUP;
@@ -229,6 +230,16 @@ export function taskToWire(task, options = {}) {
     for (const field of SUMMARY_OMITS) delete out[field];
     out.acceptance_count = Array.isArray(task.acceptance) ? task.acceptance.length : 0;
     out.evolution_cadence = evolutionCadenceOf(task);
+    // The card's direct-child completion, batched by the caller (the list route
+    // reads every page's parent edges in one statement). The board buckets by
+    // status, so a child in another column is routinely not loaded; a count
+    // derived from the loaded page would understate the card. `done` and
+    // `canceled` stay separate because the epic line closes on both while the
+    // generic subtask meter counts `done` only.
+    const childCounts = options.childCounts ?? null;
+    out.subtask_total = childCounts === null ? 0 : Number(childCounts.total) || 0;
+    out.subtask_done = childCounts === null ? 0 : Number(childCounts.done) || 0;
+    out.subtask_canceled = childCounts === null ? 0 : Number(childCounts.canceled) || 0;
   }
   return out;
 }

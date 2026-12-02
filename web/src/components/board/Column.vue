@@ -4,13 +4,18 @@
  *
  * Every column carries the identical hook set (C02), so a drop handler never
  * special-cases one. `[data-column-progress]` sits directly under the header and
- * reads this column's share of the board (`value` = the column's visible cards,
- * `max` = the board's visible total, never 0). The empty state stays a drop
+ * reads this column's share of the board (`value` = the column's filtered total,
+ * `max` = the board's filtered total, never 0). The empty state stays a drop
  * target.
+ *
+ * The body pages: the store loads 100 cards per column, and a sentinel at the
+ * end of the body asks for the next page of **this** column when the reader
+ * scrolls it into view. The sentinel is always in the document (`hidden` while
+ * the column has no more), so the observer has one stable node.
  */
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
-import { totalVisible } from "../../stores/board.js";
+import { totalMatching } from "../../stores/board.js";
 import Card from "./Card.vue";
 
 const props = defineProps({
@@ -24,11 +29,42 @@ const props = defineProps({
    */
   loading: { type: Boolean, default: false },
 });
-const emit = defineEmits(["open", "drop", "add", "dragstart", "dragend"]);
+const emit = defineEmits(["open", "drop", "add", "dragstart", "dragend", "more"]);
 
 const dragOver = ref(false);
-const count = computed(() => (props.loading ? 0 : props.column.tasks.length));
-const progressMax = computed(() => Math.max(totalVisible.value, 1));
+const body = ref(null);
+const sentinel = ref(null);
+/** The column's filtered total — the server's count, not the loaded page. */
+const count = computed(() => (props.loading ? 0 : props.column.total ?? props.column.tasks.length));
+const progressMax = computed(() => Math.max(totalMatching.value, 1));
+
+/**
+ * The next page is fetched when the sentinel comes within 200px of the body's
+ * bottom. The guard lives in the store (`loadMoreColumn`), so a burst of
+ * observer callbacks while a page is in flight is a no-op.
+ */
+let observer = null;
+function observeSentinel() {
+  observer?.disconnect();
+  if (typeof IntersectionObserver !== "function" || body.value === null || sentinel.value === null) return;
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) emit("more", props.column.status);
+    },
+    { root: body.value, rootMargin: "200px 0px" },
+  );
+  observer.observe(sentinel.value);
+}
+onMounted(observeSentinel);
+onBeforeUnmount(() => observer?.disconnect());
+
+/** A new reading (project switch, filter change) starts each column at its top. */
+watch(
+  () => props.loading,
+  (loading) => {
+    if (loading && body.value !== null) body.value.scrollTop = 0;
+  },
+);
 
 // The prototype's own loading demo (B18 `[data-loading-state]`,
 // `design/prototype/index.html`): two skeleton cards' title-line widths, plus one
@@ -93,7 +129,7 @@ function onDrop(event) {
          the number — so it is hidden from assistive technology. -->
     <progress class="progress progress-xs mb-2 h-1 accent-(--status-color)" data-column-progress aria-hidden="true" :value="count" :max="progressMax"></progress>
 
-    <div class="flex min-h-[120px] flex-col gap-2 mt-1 overflow-y-auto p-0.5" data-column-body @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
+    <div ref="body" class="flex min-h-[120px] flex-col gap-2 mt-1 overflow-y-auto p-0.5" data-column-body @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
       <!-- The project-switch skeleton. It is the design's own loading card
            (`.td-skel-card`, B18's `[data-loading-state]` demo) rather than a new
            object, and it carries **no** `[data-card]`: that hook means "a real
@@ -158,6 +194,27 @@ function onDrop(event) {
           {{ $t("column.empty.hint", $t(`status.${column.status}`)) }}
         </span>
         <button type="button" class="btn btn-outline btn-sm" data-i18n="column.empty.add" @click="emit('add', column.status)">{{ $t("column.empty.add") }}</button>
+      </div>
+
+      <!-- The page sentinel: the observer asks for this column's next page
+           when it scrolls into view. It is not a card and carries no
+           `[data-card]`; when a read fails, the same seat offers the retry so
+           the queue cannot dead-end silently. -->
+      <div
+        ref="sentinel"
+        class="flex flex-none items-center justify-center gap-1 py-1 min-h-1"
+        data-column-sentinel
+        :data-column-has-more="column.hasMore ? 'true' : 'false'"
+        :hidden="loading || !column.hasMore"
+      >
+        <span v-if="column.loadingMore" class="loading loading-spinner loading-xs" data-column-loading-more aria-hidden="true"></span>
+        <button
+          v-else-if="column.error"
+          type="button"
+          class="btn btn-ghost btn-xs"
+          data-column-retry
+          @click="emit('more', column.status)"
+        >{{ $t("list.more") }}</button>
       </div>
 
       <div v-if="dragOver" class="h-1.5 rounded-[999px] bg-(--brand-border-strong)" data-drop-placeholder></div>

@@ -246,6 +246,77 @@ export function createRelationsRepository(db) {
       return counts;
     },
 
+    /**
+     * The batched **child progress** of a page: per parent, how many direct
+     * children it has and how each one ended.
+     *
+     * The board renders a card's `N subtasks · M done` line from the list read
+     * alone. Deriving it client-side from the loaded cards is a page-bound
+     * guess once the board pages by status: a child in another column may not
+     * be loaded at all. This is the same batched shape as `openEdgeCounts` —
+     * one statement for the whole page, joined to the children's status — so
+     * the card can state a number the page cannot contradict.
+     *
+     * `done` counts `done`; `canceled` is separate because the epic card closes
+     * on `done + canceled` while the generic subtask meter counts `done` only.
+     * A missing id in the map means "no children", so a caller defaults to
+     * zeros rather than `undefined`.
+     *
+     * @param {string[]} taskIds
+     * @returns {Map<string, {total: number, done: number, canceled: number}>}
+     */
+    childStatusCounts(taskIds) {
+      const ids = [...new Set((taskIds ?? []).filter((id) => typeof id === "string" && id !== ""))];
+      const counts = new Map(ids.map((id) => [id, { total: 0, done: 0, canceled: 0 }]));
+      if (ids.length === 0) return counts;
+
+      const marks = ids.map(() => "?").join(", ");
+      const rows = db
+        .prepare(
+          `SELECT r.source_task_id AS parent, child.status AS status
+             FROM task_relations r
+             JOIN tasks child ON child.id = r.target_task_id
+            WHERE r.relation_type = 'parent'
+              AND child.archived_at IS NULL
+              AND r.source_task_id IN (${marks})`,
+        )
+        .all(...ids);
+
+      for (const row of rows) {
+        const entry = counts.get(row.parent);
+        if (entry === undefined) continue;
+        entry.total += 1;
+        if (row.status === STATUS.DONE) entry.done += 1;
+        else if (row.status === STATUS.CANCELED) entry.canceled += 1;
+      }
+      return counts;
+    },
+
+    /**
+     * The parent of each named card, as `target → source` (child → parent).
+     *
+     * The list route fills `parent_id` for a page; scoping the read to the page's
+     * own ids is one index lookup, where `listParentEdges(projectId)` reads the
+     * whole project's edge set on every request. The board now issues one read
+     * per column, so that difference is paid seven times.
+     *
+     * @param {string[]} taskIds
+     * @returns {Map<string, string>}
+     */
+    parentIdsOf(taskIds) {
+      const ids = [...new Set((taskIds ?? []).filter((id) => typeof id === "string" && id !== ""))];
+      if (ids.length === 0) return new Map();
+      const marks = ids.map(() => "?").join(", ");
+      const rows = db
+        .prepare(
+          `SELECT source_task_id AS source, target_task_id AS target
+             FROM task_relations
+            WHERE relation_type = 'parent' AND target_task_id IN (${marks})`,
+        )
+        .all(...ids);
+      return new Map(rows.map((row) => [row.target, row.source]));
+    },
+
     /** @param {string} [projectId] all `parent` edges (for the pure validators) */
     listParentEdges(projectId) {
       const sql =

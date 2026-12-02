@@ -1809,9 +1809,9 @@ export async function run() {
     });
     page.on("pageerror", (err) => pageErrors.push(String(err)));
     /**
-     * TP-0092 — the board's task reads. The list request is the one the board
-     * issues on entry; the assertion below reads its `board=1&limit=500` mode
-     * from the wire, not from the store's internal state.
+     * The board's task reads. The board issues one `board=1&limit=100` first
+     * page per status; the assertion below reads those requests from the wire,
+     * not from the store's internal state.
      */
     const taskListRequests = [];
     page.on("request", (request) => {
@@ -1887,12 +1887,11 @@ export async function run() {
 
     const boardResults = await evaluateRuleSet(boardRules);
 
-    // TP-0092 — the board reads a working set: `board=1&limit=500`, the active
-    // cards first, then done/canceled by finish time (TD-11 10-05 → TD-12 10-03
-    // → TD-EVO-REV 10-02 → TD-REV 10-01 → TD-10 09-28). The fixture's p1 is
-    // smaller than the page, so every card loads and the banner stays down.
-    // Since TP-0261 a done review card is an ordinary row, so TD-REV and
-    // TP-0352's TD-EVO-REV are in the done column's order.
+    // The board pages by status: seven `board=1&limit=100` reads, one per
+    // column, each keeping its own per-status order (active cards by weight,
+    // done/canceled by finish time — TD-11 10-05 → TD-12 10-03 → TD-EVO-REV
+    // 10-02 → TD-REV 10-01 → TD-10 09-28). The fixture's p1 has fewer than 100
+    // cards per column, so every card loads and the queue banner stays down.
     const boardWorkingSet = await page.evaluate(() => {
       const columnIds = (status) =>
         [...document.querySelectorAll(`[data-column][data-status="${status}"] [data-card]`)].map((card) =>
@@ -1909,17 +1908,19 @@ export async function run() {
         bannerTotal: banner?.getAttribute("data-truncated-total") ?? null,
       };
     });
-    const boardRead = taskListRequests
+    const boardReads = taskListRequests
       .map((url) => new URL(url))
-      .find((url) => url.searchParams.get("board") === "1");
+      .filter((url) => url.searchParams.get("board") === "1");
+    const boardStatuses = boardReads.map((url) => url.searchParams.getAll("status")[0]);
     boardSetFailures.push(
-      ...(boardRead === undefined
-        ? ["the board never requested `board=1`"]
-        : [
-            ...(boardRead.searchParams.get("limit") === "500"
-              ? []
-              : [`the board read's limit is ${boardRead.searchParams.get("limit")}, expected 500`]),
-          ]),
+      ...(boardReads.length === 7 ? [] : [`the board issued ${boardReads.length} column reads, expected 7`]),
+      ...(JSON.stringify([...boardStatuses].sort()) ===
+      JSON.stringify(["backlog", "blocked", "canceled", "done", "in_progress", "in_review", "todo"])
+        ? []
+        : [`the board's column statuses are [${boardStatuses.join(", ")}]`]),
+      ...(boardReads.every((url) => url.searchParams.get("limit") === "100" && url.searchParams.get("offset") === "0")
+        ? []
+        : ["a column read is not a first 100-card page"]),
       ...(boardWorkingSet.firstStatus !== null && !["done", "canceled"].includes(boardWorkingSet.firstStatus)
         ? []
         : [`the first card's status is ${boardWorkingSet.firstStatus}, expected an active one`]),
@@ -1929,10 +1930,10 @@ export async function run() {
       ...(JSON.stringify(boardWorkingSet.canceled) === JSON.stringify(["TD-11"])
         ? []
         : [`the canceled column is [${boardWorkingSet.canceled.join(", ")}], expected [TD-11]`]),
-      ...(boardWorkingSet.bannerHidden ? [] : ["the working-set banner is visible on a board smaller than one page"]),
-      ...(boardWorkingSet.bannerKind === "terminal"
+      ...(boardWorkingSet.bannerHidden ? [] : ["the queue banner is visible on a fully-read board"]),
+      ...(boardWorkingSet.bannerKind === "active"
         ? []
-        : [`the banner's data-truncated-kind is ${boardWorkingSet.bannerKind}, expected terminal`]),
+        : [`the banner's data-truncated-kind is ${boardWorkingSet.bannerKind}, expected active`]),
     );
 
     /* TP-0440 — the card's platform badge reads the card's **own** assignee
@@ -10255,13 +10256,13 @@ if (isEntryPoint) run().then(
         );
       }
       if (report.workingSet.failures.length > 0) {
-        console.log(`TP-0092 (board working set) — ${report.workingSet.failures.length} failed:`);
+        console.log(`board paging — ${report.workingSet.failures.length} failed:`);
         for (const failure of report.workingSet.failures) console.log(`  ✗ ${failure}`);
       } else {
         console.log(
-          `TP-0092 (board working set) — the board reads board=1&limit=500, the first card is active, ` +
+          `board paging — the board reads seven board=1&limit=100 first pages, the first card is active, ` +
             `done is [${report.workingSet.done.join(", ")}] and canceled is [${report.workingSet.canceled.join(", ")}] (finish-time DESC), ` +
-            `and the banner stays down (${report.workingSet.bannerKind}) on a board smaller than one page`,
+            `and the queue banner stays down (${report.workingSet.bannerKind}) on a fully-read board`,
         );
       }
       if (report.cardBadge.failures.length > 0) {

@@ -2166,13 +2166,14 @@ function compareTerminalByFinish(left, right) {
  * page sliced. Ordering the `LIMIT 200` page would be "the wrong page, very
  * neatly sorted" — the defect the contract names.
  *
- * **Board mode** (`board: true`, the web board's working set) keeps the
+ * **Board mode** (`board: true`, the web board's per-status pages) keeps the
  * non-terminal cards in the weight order and appends the terminal ones by
  * finish time. It is a read mode on this one route, never a second list order:
  * the default read — `/tasks` without `board`, the CLI and the supervisor's
  * candidates — is unchanged. The page order is no longer the weight order, so
  * `order_debug` is ignored in this mode rather than projecting a different
- * sequence than the caller received.
+ * sequence than the caller received. The web board sends it with one status per
+ * request, so each column keeps the order while paging independently.
  *
  * The relation counts come from one batched read (`relations.openEdgeCounts`),
  * never one per card.

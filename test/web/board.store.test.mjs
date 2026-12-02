@@ -63,6 +63,33 @@ function installFetch(routes) {
   return calls;
 }
 
+const queryOf = (url) => new URL(url, "http://board.test").searchParams;
+/** The seven column first-page reads (limit=100). */
+const columnCalls = (calls) => calls.filter((call) => queryOf(call.url).get("limit") === "100");
+/** The non-terminal queue read (limit=5000). */
+const activeCalls = (calls) => calls.filter((call) => queryOf(call.url).get("limit") === "5000");
+
+/**
+ * A fake `/tasks` route that holds every request for a project until `release`
+ * is called. The board issues seven column reads plus the queue read, so a
+ * hand-driven test must release them as a group, not one deferred per URL.
+ */
+function installDeferredTasks() {
+  const waiters = new Map();
+  const calls = installFetch({
+    "GET /api/v1/tasks": (call) =>
+      new Promise((resolve) => {
+        const projectId = queryOf(call.url).get("project_id") ?? "";
+        if (!waiters.has(projectId)) waiters.set(projectId, []);
+        waiters.get(projectId).push(resolve);
+      }),
+  });
+  const release = (projectId, body) => {
+    for (const resolve of waiters.get(projectId) ?? []) resolve(ok(body));
+  };
+  return { calls, waiters, release };
+}
+
 const json = (status, body) => ({ status, json: async () => body });
 const ok = (data, status = 200) => json(status, { ok: true, data });
 const failure = (status, code, message = code, details) =>
@@ -1012,9 +1039,11 @@ describe("web/board — loads", () => {
     assert.equal(boardEmpty.value, false, "0 visible cards is not yet a finding");
 
     // A read that lands with nothing in it is the finding.
-    const calls = installFetch({ "GET /api/v1/tasks": () => ok({ tasks: [] }) });
+    const calls = installFetch({ "GET /api/v1/tasks": () => ok({ tasks: [], total: 0 }) });
     await loadTasks();
-    assert.equal(calls.length, 1);
+    await settle();
+    assert.equal(columnCalls(calls).length, 7, "one first page per column");
+    assert.equal(activeCalls(calls).length, 1, "plus the non-terminal queue read");
     assert.equal(board.loaded, true);
     assert.equal(boardEmpty.value, true);
 
@@ -1034,160 +1063,298 @@ describe("web/board — loads", () => {
   });
 });
 
-/* --------------------------------------------------- the 500-card working set */
+/* ------------------------------------------------ per-status column pages */
 
-describe("web/board — the 500-card working set", () => {
-  const queryOf = (url) => new URL(url, "http://board.test").searchParams;
+describe("web/board — per-status column pages", () => {
   const ids = (tasks) => tasks.map((task) => task.id);
+  const statusCalls = (calls) => columnCalls(calls).map((call) => queryOf(call.url).getAll("status")[0]);
 
-  it("reads board=1&limit=500 and records the project totals", async () => {
-    const { board, loadTasks } = await freshBoard();
-    board.currentProjectId = "p1";
-    const calls = installFetch({
-      "GET /api/v1/tasks": () =>
-        ok({ tasks: [{ id: "a", status: "todo" }], total: 7, active_total: 1 }),
+  /**
+   * A `/tasks` route that behaves like the server's page: rows for one status,
+   * `total` for the filtered set, `offset` sliced from that. The queue read
+   * (limit=5000) answers empty unless `active` is given.
+   */
+  function serveColumns(totals, { active = null } = {}) {
+    return installFetch({
+      "GET /api/v1/tasks": (call) => {
+        const params = queryOf(call.url);
+        if (params.get("limit") === "5000") {
+          return active === null ? ok({ tasks: [], total: 0 }) : active();
+        }
+        const status = params.getAll("status")[0];
+        const total = totals[status] ?? 0;
+        const offset = Number(params.get("offset") ?? 0) || 0;
+        const rows = [];
+        for (let index = offset; index < Math.min(total, offset + 100); index += 1) {
+          rows.push({ id: `${status}-${index}`, status, project_id: "p1" });
+        }
+        return ok({ tasks: rows, total });
+      },
     });
+  }
+
+  it("reads one 100-card page per column and records each column's true total", async () => {
+    const { board, columnPages, columns, loadTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    const calls = serveColumns({ backlog: 3, todo: 7, in_progress: 1, in_review: 0, blocked: 0, done: 120, canceled: 5 });
 
     await loadTasks();
+    await settle();
 
-    assert.equal(calls.length, 1);
-    assert.equal(queryOf(calls[0].url).get("board"), "1");
-    assert.equal(queryOf(calls[0].url).get("limit"), "500");
-    assert.equal(board.taskTotal, 7);
-    assert.equal(board.activeTotal, 1);
-    assert.equal(board.tasksTruncated, true, "seven cards in the project, one loaded");
-    assert.equal(board.tasksIncomplete, false);
+    assert.equal(columnCalls(calls).length, 7, "one first page per column");
+    const firstPage = new Map(
+      columnCalls(calls).map((call) => [queryOf(call.url).getAll("status")[0], queryOf(call.url)]),
+    );
+    for (const params of firstPage.values()) {
+      assert.equal(params.get("board"), "1", "each column keeps the board's per-status order");
+      assert.equal(params.get("offset"), "0");
+      assert.equal(params.get("limit"), "100");
+    }
+    assert.deepEqual(
+      firstPage.get("in_progress").getAll("status"),
+      ["in_progress", "awaiting"],
+      "the awaiting overlay is requested with the in_progress column",
+    );
+    assert.equal(board.taskTotal, 136, "the sum of the seven server totals");
+    assert.equal(board.tasks.length, 116, "loaded pages only: 3 + 7 + 1 + 100 + 5");
+    assert.equal(columnPages.todo.offset, 7);
+    assert.equal(columnPages.done.total, 120);
+    assert.equal(columnPages.done.offset, 100);
+    assert.equal(columns.value.find((column) => column.status === "done").hasMore, true);
+    assert.equal(columns.value.find((column) => column.status === "todo").hasMore, false);
+    assert.equal(board.loaded, true);
+    assert.equal(board.error, null);
+  });
+
+  it("applies every board filter to the column query", async () => {
+    const { board, loadTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    board.filters.search = "  flaky  ";
+    board.filters.priority = "high";
+    board.filters.label = "Bug";
+    board.filters.kind = "task";
+    board.filters.assignee = "agent";
+    const calls = serveColumns({ todo: 1 });
+
+    await loadTasks();
+    await settle();
+
+    assert.equal(columnCalls(calls).length, 7);
+    for (const call of columnCalls(calls)) {
+      const params = queryOf(call.url);
+      assert.equal(params.get("q"), "flaky");
+      assert.equal(params.get("priority"), "high");
+      assert.equal(params.get("label"), "Bug");
+      assert.equal(params.get("kind"), "task");
+      assert.equal(params.get("assignee_kind"), "agent");
+    }
+  });
+
+  it("loads more of one column, at that column's cursor, without touching the others", async () => {
+    const { board, columnPages, columns, loadMoreColumn, loadTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    const calls = serveColumns({ todo: 7, done: 120 });
+
+    await loadTasks();
+    await settle();
+    const before = columnCalls(calls).length;
+
+    await loadMoreColumn("done");
+    await settle();
+
+    const extra = columnCalls(calls).slice(before);
+    assert.equal(extra.length, 1, "exactly one more request");
+    assert.deepEqual(queryOf(extra[0].url).getAll("status"), ["done"], "only the scrolled column");
+    assert.equal(queryOf(extra[0].url).get("offset"), "100");
+    assert.equal(queryOf(extra[0].url).get("board"), "1");
+    assert.equal(columnPages.done.offset, 120);
+    assert.equal(columnPages.done.total, 120);
+    assert.equal(columns.value.find((column) => column.status === "done").hasMore, false);
+    assert.equal(board.tasks.filter((task) => task.status === "done").length, 120);
+    assert.equal(columnPages.todo.offset, 7, "the other cursor did not move");
+  });
+
+  it("keeps the cards on screen and merges a filter re-read into them", async () => {
+    const { board, loadTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    serveColumns({ todo: 2, done: 1 });
+    await loadTasks();
+    await settle();
+    assert.equal(board.tasks.length, 3);
+
+    board.filters.search = "flaky";
+    const { release } = installDeferredTasks();
+    const pending = loadTasks({ keep: true });
+    assert.equal(board.loaded, true, "the reading stays on screen");
+    assert.equal(board.tasks.length, 3, "no skeleton for a filter re-read");
+    assert.equal(board.loading, true);
+
+    release("p1", { tasks: [{ id: "fresh", status: "todo", project_id: "p1" }], total: 1 });
+    await pending;
+    assert.equal(board.loaded, true);
+    assert.deepEqual(
+      ids(board.tasks).sort(),
+      ["done-0", "fresh", "todo-0", "todo-1"],
+      "the page merges into the cards already read; the client filter decides what shows",
+    );
+    assert.equal(board.taskTotal, 7, "seven columns each answered total=1");
+  });
+
+  it("does not record a filter change made while the read was in flight as loaded", async () => {
+    const { board, boardFilterKey, loadTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    const { release } = installDeferredTasks();
+
+    const pending = loadTasks();
+    board.filters.search = "changed-mid-flight";
+    release("p1", { tasks: [], total: 0 });
+    await pending;
+
+    assert.notEqual(board.readKey, boardFilterKey(), "the pages were fetched under the old filters");
     assert.equal(board.loaded, true);
   });
 
-  it("supplements the non-terminal set when the active cards exceed the page, and merges without reordering", async () => {
-    const { board, loadTasks } = await freshBoard();
+  it("does not re-fetch a column whose page is exhausted", async () => {
+    const { board, loadMoreColumn, loadTasks } = await freshBoard();
     board.currentProjectId = "p1";
-    const calls = installFetch({
-      "GET /api/v1/tasks": (call) =>
-        queryOf(call.url).get("board") === "1"
-          ? ok({ tasks: [{ id: "a", status: "todo" }, { id: "b", status: "in_progress" }], total: 4, active_total: 4 })
-          : ok({
-              tasks: [
-                { id: "a", status: "todo" },
-                { id: "b", status: "in_progress" },
-                { id: "c", status: "blocked" },
-                { id: "d", status: "todo" },
-              ],
-              total: 4,
-              active_total: 4,
-            }),
-    });
-
+    const calls = serveColumns({ todo: 3 });
     await loadTasks();
+    await settle();
+    const before = calls.length;
 
-    assert.equal(calls.length, 2);
-    const supplement = queryOf(calls[1].url);
-    assert.equal(supplement.get("limit"), "5000");
-    assert.equal(supplement.get("board"), null);
-    assert.deepEqual(
-      supplement.getAll("status"),
-      ["backlog", "todo", "in_progress", "in_review", "blocked", "awaiting"],
-      "the supplement asks for exactly the non-terminal statuses",
-    );
-    assert.deepEqual(ids(board.tasks), ["a", "b", "c", "d"], "the page keeps its order; new cards follow");
-    assert.equal(board.taskTotal, 4);
-    assert.equal(board.tasksTruncated, false);
-    assert.equal(board.tasksIncomplete, false);
+    await loadMoreColumn("todo");
+
+    assert.equal(calls.length, before, "the offset already reached the total");
   });
 
-  it("keeps the primary page when the supplement fails, and says the active half is incomplete", async () => {
-    const { board, loadTasks } = await freshBoard();
+  it("issues no request for a column the status filter excludes", async () => {
+    const { board, columnPages, loadTasks } = await freshBoard();
     board.currentProjectId = "p1";
-    installFetch({
-      "GET /api/v1/tasks": (call) =>
-        queryOf(call.url).get("board") === "1"
-          ? ok({ tasks: [{ id: "a", status: "todo" }], total: 3, active_total: 2 })
-          : failure(500, "INTERNAL", "boom"),
-    });
+    board.filters.status = "todo";
+    const calls = serveColumns({ todo: 5, done: 9 });
 
     await loadTasks();
+    await settle();
 
-    assert.deepEqual(ids(board.tasks), ["a"]);
-    assert.equal(board.tasksIncomplete, true, "the banner names the missing active half");
-    assert.equal(board.error, null, "a supplement failure is not a page-level failure");
+    assert.deepEqual(statusCalls(calls), ["todo"], "one request, for the chosen stage");
+    assert.equal(board.taskTotal, 5);
+    assert.equal(columnPages.done.loaded, true, "the excluded column is read as empty");
+    assert.equal(columnPages.done.total, 0);
+  });
+
+  it("short-circuits the priority=none display band without a column request", async () => {
+    const { board, boardEmpty, loadTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    board.filters.priority = "none";
+    const calls = serveColumns({ todo: 5 });
+
+    await loadTasks();
+    await settle();
+
+    assert.equal(columnCalls(calls).length, 0);
+    assert.equal(board.taskTotal, 0);
+    assert.equal(board.loaded, true);
+    assert.equal(boardEmpty.value, true);
+  });
+
+  it("reads the whole non-terminal set for the queues and flags a capped read", async () => {
+    const { board, loadTasks, waitingTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    const waiting = {
+      id: "wait",
+      identifier: "TD-9",
+      status: "awaiting",
+      awaiting_reason: "E1",
+      project_id: "p1",
+      labels: [],
+    };
+    const calls = serveColumns({}, { active: () => ok({ tasks: [waiting], total: 6000 }) });
+
+    await loadTasks();
+    await settle();
+
+    assert.equal(activeCalls(calls).length, 1, "one queue read, never one per column");
+    assert.deepEqual(
+      queryOf(activeCalls(calls)[0].url).getAll("status"),
+      ["backlog", "todo", "in_progress", "in_review", "blocked", "awaiting"],
+      "the queue's own scope is the non-terminal set",
+    );
+    assert.equal(board.activeLoaded, true);
+    assert.equal(board.activeTotal, 6000);
+    assert.equal(board.activeIncomplete, true, "a capped queue read is stated, not hidden");
+    assert.deepEqual(ids(waitingTasks.value), ["wait"]);
+  });
+
+  it("keeps the column reading when the queue read fails and states it may be incomplete", async () => {
+    const { board, loadTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    serveColumns({ todo: 2 }, { active: () => failure(500, "INTERNAL", "boom") });
+
+    await loadTasks();
+    await settle();
+
+    assert.equal(board.activeLoaded, false);
+    assert.equal(board.activeIncomplete, true, "the shell's banner names the missing queue");
+    assert.equal(board.error, null, "a queue failure is not a page-level failure");
+    assert.deepEqual(ids(board.tasks), ["todo-0", "todo-1"]);
     assert.equal(board.loading, false);
   });
 
-  it("marks the active half incomplete when the supplement is itself truncated", async () => {
-    const { board, loadTasks } = await freshBoard();
+  it("falls back to the loaded rows when an older server sends no totals", async () => {
+    const { board, columnPages, loadTasks } = await freshBoard();
     board.currentProjectId = "p1";
     installFetch({
-      "GET /api/v1/tasks": (call) =>
-        queryOf(call.url).get("board") === "1"
-          ? ok({ tasks: [{ id: "a", status: "todo" }], total: 3, active_total: 2 })
-          : ok({ tasks: [{ id: "a", status: "todo" }, { id: "b", status: "todo" }], total: 3 }),
+      "GET /api/v1/tasks": (call) => {
+        if (queryOf(call.url).get("limit") === "5000") return ok({ tasks: [] });
+        const status = queryOf(call.url).getAll("status")[0];
+        return ok({ tasks: status === "todo" ? [{ id: "a", status: "todo", project_id: "p1" }] : [] });
+      },
     });
 
     await loadTasks();
+    await settle();
 
-    assert.deepEqual(ids(board.tasks), ["a", "b"]);
-    assert.equal(board.tasksIncomplete, true, "the active half is incomplete");
-    assert.equal(board.tasksTruncated, true, "and the project still holds a third card");
+    assert.equal(board.taskTotal, 1);
+    assert.equal(columnPages.todo.total, 1);
+    assert.equal(columnPages.todo.offset, 1);
+    assert.equal(board.loaded, true);
   });
 
-  it("falls back to the loaded rows when an older server sends no totals", async () => {
-    const { board, loadTasks } = await freshBoard();
-    board.currentProjectId = "p1";
-    const calls = installFetch({
-      "GET /api/v1/tasks": () =>
-        ok({ tasks: [{ id: "a", status: "todo" }, { id: "b", status: "done" }] }),
-    });
-
-    await loadTasks();
-
-    assert.equal(calls.length, 1, "no supplement without an `active_total`");
-    assert.equal(board.taskTotal, 2);
-    assert.equal(board.activeTotal, 1);
-    assert.equal(board.tasksTruncated, false);
-    assert.equal(board.tasksIncomplete, false);
-  });
-
-  it("resets the totals when the project is cleared", async () => {
-    const { board, loadTasks } = await freshBoard();
+  it("resets the columns and the queue when the project is cleared", async () => {
+    const { board, columnPages, loadTasks } = await freshBoard();
     board.currentProjectId = null;
     board.taskTotal = 9;
     board.activeTotal = 4;
-    board.tasksTruncated = true;
-    board.tasksIncomplete = true;
+    board.activeLoaded = true;
+    board.activeIncomplete = true;
+    columnPages.done.total = 7;
+    columnPages.done.loaded = true;
     installFetch({});
 
     await loadTasks();
 
     assert.equal(board.taskTotal, 0);
     assert.equal(board.activeTotal, 0);
-    assert.equal(board.tasksTruncated, false);
-    assert.equal(board.tasksIncomplete, false);
+    assert.equal(board.activeLoaded, false);
+    assert.equal(board.activeIncomplete, false);
+    assert.equal(columnPages.done.total, 0);
+    assert.equal(columnPages.done.loaded, false);
   });
 
-  it("does not append a late supplement to a project the board has already left", async () => {
+  it("does not append a late column page to a project the board has already left", async () => {
     const { board, loadTasks } = await freshBoard();
     board.currentProjectId = "p1";
-    let releaseMain;
-    let releaseSupplement;
-    let supplementStarted = false;
-    installFetch({
-      "GET /api/v1/tasks": (call) =>
-        queryOf(call.url).get("board") === "1"
-          ? new Promise((resolve) => (releaseMain = resolve))
-          : ((supplementStarted = true), new Promise((resolve) => (releaseSupplement = resolve))),
-    });
+    const { calls, release } = installDeferredTasks();
 
     const pending = loadTasks();
-    releaseMain(ok({ tasks: [{ id: "a", status: "todo" }], total: 2, active_total: 2 }));
     await settle();
-    assert.equal(supplementStarted, true, "the supplement is in flight");
+    assert.equal(columnCalls(calls).length, 7, "seven pages are in flight");
 
     board.currentProjectId = "p2";
-    releaseSupplement(ok({ tasks: [{ id: "a", status: "todo" }, { id: "b", status: "todo" }], total: 2 }));
+    release("p1", { tasks: [{ id: "a", status: "todo", project_id: "p1" }], total: 1 });
     await pending;
 
-    assert.deepEqual(board.tasks, [], "the left project's supplement never repaints the board");
+    assert.deepEqual(board.tasks, [], "the left project's page never repaints the board");
     assert.equal(board.taskTotal, 0);
     assert.equal(board.loaded, false);
   });
@@ -1207,9 +1374,9 @@ describe("web/board — the loading window", () => {
     board.tasks = [{ id: "old", project_id: "p1" }];
     board.loaded = true;
 
-    let release;
+    const resolvers = [];
     const calls = installFetch({
-      "GET /api/v1/tasks": () => new Promise((resolve) => (release = resolve)),
+      "GET /api/v1/tasks": () => new Promise((resolve) => resolvers.push(resolve)),
     });
 
     const pending = selectProject("p2");
@@ -1218,11 +1385,12 @@ describe("web/board — the loading window", () => {
     assert.deepEqual(board.tasks, [], "the previous project's cards are gone at once");
     assert.equal(board.loading, true);
     assert.equal(projectLoading.value, true);
-    assert.equal(calls.length, 1);
-    assert.match(calls[0].url, /project_id=p2/);
+    assert.equal(columnCalls(calls).length, 7, "the skeleton covers all seven columns");
+    for (const call of columnCalls(calls)) assert.match(call.url, /project_id=p2/);
 
-    release(ok({ tasks: [{ id: "t2", project_id: "p2" }] }));
+    for (const resolve of resolvers) resolve(ok({ tasks: [{ id: "t2", project_id: "p2" }], total: 1 }));
     await pending;
+    await settle();
     assert.equal(board.loading, false);
     assert.equal(board.loaded, true);
     assert.equal(projectLoading.value, false);
@@ -1248,28 +1416,23 @@ describe("web/board — the loading window", () => {
     board.currentProjectId = "p1";
     board.loaded = true;
 
-    const releases = {};
-    installFetch({
-      "GET /api/v1/tasks": (call) =>
-        new Promise((resolve) => {
-          // `call.url` is the app's own relative URL (`/api/v1/tasks?project_id=…`).
-          releases[new URL(call.url, "http://board.test").searchParams.get("project_id")] = resolve;
-        }),
-    });
+    const { release } = installDeferredTasks();
 
     const toP2 = selectProject("p2");
     const toP3 = selectProject("p3");
 
     // p3 lands first: it is the current project, so it owns the board.
-    releases.p3(ok({ tasks: [{ id: "t3", project_id: "p3" }] }));
+    release("p3", { tasks: [{ id: "t3", project_id: "p3" }], total: 1 });
     await toP3;
+    await settle();
     assert.equal(board.loaded, true);
     assert.equal(board.loading, false);
     assert.equal(projectLoading.value, false);
 
     // …and p2's stale response arrives afterwards: it must change nothing.
-    releases.p2(ok({ tasks: [{ id: "t2", project_id: "p2" }] }));
+    release("p2", { tasks: [{ id: "t2", project_id: "p2" }], total: 1 });
     await toP2;
+    await settle();
     assert.deepEqual(board.tasks.map((task) => task.id), ["t3"]);
     assert.equal(board.loaded, true);
     assert.equal(board.loading, false);

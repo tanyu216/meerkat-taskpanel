@@ -50,9 +50,9 @@ export const EXTRA = {
     // it cannot demonstrate a truncated read; these states are implementation
     // only. The hint states the project's real size; the active line is reserved
     // for the stronger case (the non-terminal read itself was incomplete).
-    "board.truncated.title": "Board shows a working set, not every card",
-    "board.truncated.hint": "All active cards plus the newest done/canceled; %s non-archived tasks in total.",
-    "board.truncated.active": "The active cards could not all be read — waiting and acceptance may be incomplete.",
+    "board.truncated.title": "Some active cards could not be read",
+    "board.truncated.hint": "The waiting and acceptance queues may be incomplete — %s active tasks are known.",
+    "board.truncated.active": "Reload the board to try again.",
     // TP-0094 — the list's server pagination. The prototype has no network, so
     // it has no "show more" control to copy; the label is implementation only.
     "list.more": "Show more",
@@ -374,9 +374,9 @@ export const EXTRA = {
       "若 loop 正在执行，它的 turn 会被中断，下次认领会使用全新会话。已取消的卡可以重开到待办。",
     "confirm.cancelCard.action": "取消卡片",
     "confirm.keep": "保留卡片",
-    "board.truncated.title": "看板只显示工作集，不是全部卡片",
-    "board.truncated.hint": "显示全部活动卡 + 最新的 done/canceled；项目共 %s 个未归档任务。",
-    "board.truncated.active": "活动卡未能完整读取 —— 等你回复与验收可能不完整。",
+    "board.truncated.title": "部分活动卡未能读取",
+    "board.truncated.hint": "「等你回复」与验收队列可能不完整 —— 已知 %s 个活动任务。",
+    "board.truncated.active": "刷新看板以重试。",
     "list.more": "显示更多",
     "toast.moveFailed": "无法移动 %s —— 该状态迁移不被允许",
     "toast.projectCreateFailed": "无法创建项目",

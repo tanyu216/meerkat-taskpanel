@@ -66,9 +66,11 @@ const LIST_QUERY = shape({
   limit: str(),
   offset: str(),
   order_debug: str(),
-  // Board mode: the web board's 500-card working set — non-terminal cards in
-  // the weight order, then done/canceled by finish time. A read mode, not a
-  // second order for `/tasks`: omitting it keeps the weight order unchanged.
+  // Board mode: the web board's per-status page order — active cards in the
+  // weight order, then done/canceled by finish time. A read mode, not a second
+  // order for `/tasks`: omitting it keeps the weight order unchanged. The board
+  // sends it with one `status` per request, so each column keeps this order
+  // while paging.
   board: str(),
 });
 
@@ -300,18 +302,24 @@ export function registerTaskRoutes(router, surface) {
     });
     // One batched edge read: `parent_id` rides on every card so a client can
     // derive "is this a child?" without a second request (the waiting view does
-    // exactly that). Scoped to the project when the read is.
-    const parents = new Map(
-      repos.relations.listParentEdges(filter.projectId).map((edge) => [edge.target, edge.source]),
-    );
+    // exactly that). Scoped to the page's own ids — the board issues one read per
+    // column, so reading the project's whole edge set seven times would be the
+    // wrong page's work.
+    const parents = repos.relations.parentIdsOf(tasks.map((task) => task.id));
     // TP-0260 — one read for the page's live sessions, however many cards it
     // holds. The predicate is the same one the single-card read uses.
     const liveSessions = liveSessionTaskIds(repos, tasks.map((task) => task.id));
+    // One batched child-progress read, for the same reason: the board pages by
+    // status, so a card's children may live in a column that is not loaded. The
+    // summary states the server's count rather than the page's guess
+    // (`subtask_total` / `subtask_done` / `subtask_canceled`).
+    const childCounts = repos.relations.childStatusCounts(tasks.map((task) => task.id));
     return {
       tasks: tasks.map((task) =>
         taskWire(repos, task, {
           parentId: parents.get(task.id) ?? null,
           liveSession: liveSessions.has(task.id),
+          childCounts: childCounts.get(task.id) ?? null,
           // TP-0475 — a collection answers status and routing only. The content
           // fields and their collections are the item read's.
           view: "summary",

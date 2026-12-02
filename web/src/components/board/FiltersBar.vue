@@ -96,6 +96,7 @@ import {
   resetFilters,
   STATUS_FILTER_KEYS,
   statusFilterValues,
+  totalMatching,
   totalVisible,
   writeAssigneeFilter,
   writeKindFilter,
@@ -107,25 +108,25 @@ import { boardArea, filtersOpen, pushToast, view } from "../../stores/ui.js";
 import { t } from "../../i18n/index.js";
 
 /**
- * The board is a **working set** (TP-0092): `board.tasks` holds every active
- * card plus the newest terminal ones, so its length is not the project's size.
- * Unfiltered, the count states the scoped total the server reported (with the
- * loaded length as an older-server fallback); filtered, it states how much of
- * the loaded working set matched.
+ * The board pages by status: each column's badge (and `totalMatching`) is the
+ * **server's** filtered count, while `totalVisible` is how many of those cards
+ * are loaded. So the bar can say both honestly — "showing 100 of 250" until the
+ * reader scrolls — without pretending the loaded page is the project.
  */
 const countText = computed(() => {
   // TP-0094 — the list is server-paged: its count is the loaded page against
   // the server's filtered total, whether or not a filter is active. The board
-  // keeps its working-set reading (unfiltered: the project's real size;
-  // filtered: how much of the loaded working set matched). TP-0261 — there is
-  // no hidden dimension: the denominator is the whole reading, review included.
+  // now reads the same way, one column at a time. TP-0261 — there is no hidden
+  // dimension: the denominator is the whole reading, review included.
   if (view.value === "list") {
     return list.loaded
       ? t("filters.count.filtered", list.tasks.length, list.total)
       : t("filters.count.initial");
   }
-  const total = board.tasks.length;
-  if (activeFilterCount.value > 0) return t("filters.count.filtered", totalVisible.value, total);
+  const total = totalMatching.value;
+  if (activeFilterCount.value > 0 || totalVisible.value < total) {
+    return t("filters.count.filtered", totalVisible.value, total);
+  }
   return total === 1 ? t("filters.count.one") : t("filters.count.many", total);
 });
 

@@ -68,10 +68,12 @@ export function parentIdOf(repos, taskId) {
  *
  * @param {object} repos
  * @param {object} task
- * @param {{parentId?: string|null, liveSession?: boolean, view?: "full"|"summary"}} [options]
+ * @param {{parentId?: string|null, liveSession?: boolean, childCounts?: {total: number, done: number, canceled: number}|null, view?: "full"|"summary"}} [options]
  *   `parentId` is the batched edge read when the caller has one; `liveSession`
  *   is the batched live set's answer, so a list costs one query instead of one
- *   per card; `view` selects the collection (`summary`) or item (`full`) shape.
+ *   per card; `childCounts` is the batched direct-child aggregate (the summary
+ *   shape only); `view` selects the collection (`summary`) or item (`full`)
+ *   shape.
  */
 export function taskWire(repos, task, options = {}) {
   const parentId = options.parentId === undefined ? parentIdOf(repos, task.id) : options.parentId;
@@ -84,6 +86,7 @@ export function taskWire(repos, task, options = {}) {
     parentId,
     acceptanceReady: acceptanceReady({ repos }, task),
     liveSession,
+    childCounts: options.childCounts ?? null,
     view: options.view,
   });
 }
