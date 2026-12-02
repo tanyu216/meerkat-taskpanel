@@ -67,10 +67,33 @@ describe("release-tag: the gates", () => {
   });
 });
 
+describe("release-tag: which commit", () => {
+  it("tags the merged release tree, allowing only the changelog after the bump", async () => {
+    const text = code(await read());
+    assert.match(text, /release_commit=/, "the release commit anchors the guard");
+    assert.match(text, /tip="\$\(git rev-parse origin\/main\)"/, "main's tip is the merged tree");
+    assert.match(
+      text,
+      /git diff --name-only "\$release_commit" "\$tip"/,
+      "the delta since the release commit is inspected",
+    );
+    assert.match(text, /!= "CHANGELOG\.md"/, "any other file refuses the default");
+    assert.match(
+      text,
+      /pass commit=/,
+      "an unexpected delta asks for an explicit commit instead of tagging plain main",
+    );
+  });
+});
+
 describe("release-tag: the handoff", () => {
   it("dispatches release.yml because a GITHUB_TOKEN tag push is silent", async () => {
     const text = code(await read());
-    assert.match(text, /gh workflow run release\.yml --ref main -f "tag=v\$\{VERSION\}"/);
+    assert.match(
+      text,
+      /gh workflow run release\.yml --ref main -f "tag=v\$\{VERSION\}" -f dry_run=false/,
+      "the dispatch must ask for the real publish; release.yml defaults to a dry run",
+    );
     assert.match(text, /if: \$\{\{ !inputs\.dry_run \}\}/);
   });
 
