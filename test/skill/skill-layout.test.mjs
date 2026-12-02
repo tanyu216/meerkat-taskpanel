@@ -258,7 +258,7 @@ describe("board skill: the scenario layout", () => {
       execute: ["heartbeat", "--no-report", "depends_on", "evidence[n]"],
       review: ["review_of_id", "VERDICT: APPROVE", "move neither card"],
       wait: ["issue wait", "E1", "blocked"],
-      setup: ["projects.json", "export watch", "session id"],
+      setup: ["projects.json", "export watch", "session id", "--base-ref"],
     };
     for (const [name, list] of Object.entries(phrases)) {
       const text = read(join(SCENARIOS, `${name}.md`));

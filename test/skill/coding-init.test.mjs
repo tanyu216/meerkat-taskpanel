@@ -329,6 +329,9 @@ describe("coding-init: a command-only project-initialization skill", () => {
     );
     assert.match(reference, /taskctl project map set/);
     assert.match(reference, /never hand-edit\s+`projects\.json`/, "the map is the only writer");
+    assert.match(reference, /Ask which branch cards start from/, "the ref is a human decision");
+    assert.match(reference, /branch --show-current/, "the current branch is the default");
+    assert.match(reference, /never the default/i, "an undeclared rule is not the default");
     assert.match(reference, /Install it last/i, "the guard is written last");
     assert.match(reference, /worktree-init\.mjs/, "the bundled writer is named");
     assert.match(reference, /--dry-run/, "the writer is previewed");
@@ -385,7 +388,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
   it("keeps the eval prompts parseable and trigger coding-init", () => {
     const evals = JSON.parse(read("evals/evals.json"));
     assert.equal(evals.skill_name, "coding-init");
-    assert.equal(evals.evals.length, 6);
+    assert.equal(evals.evals.length, 7);
     for (const entry of evals.evals) {
       assert.equal(typeof entry.prompt, "string");
       assert.ok(entry.prompt.length > 20, `eval ${entry.id}: prompt`);
@@ -400,6 +403,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
       "existing-tracker",
       "makefile-build-entry",
       "project-rules-entry",
+      "branch-default",
     ]) {
       assert.ok(names.has(name), `eval ${name} must exist`);
     }
@@ -415,6 +419,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
     const index = read("references/evals.md");
     assert.match(index, /## 1\. Project card scope/);
     assert.match(index, /## 6\. Project rules entry/);
+    assert.match(index, /## 7\. Branch default/);
     assert.match(index, /setup-meerkat/, "the index points at the other skill's eval set");
   });
 });

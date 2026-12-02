@@ -367,7 +367,9 @@ describe("coverage runner against the real Node test runner", () => {
 
     assert.equal(result.attempts.length, 2);
     assert.equal(result.attempts[0].hasTable, false);
-    assert.match(result.attempts[0].warning, /coverage file is empty/);
+    // Node words the same failed collection differently: `coverage file is empty` on 24,
+    // `Unexpected end of JSON input` on 22. The reporter's signature is the stable part.
+    assert.match(result.attempts[0].warning, /Could not report code coverage/);
     assert.equal(result.attempts[1].hasTable, true);
     assert.equal(result.status, 0);
     assert.match(out.warnings(), /re-measuring/);
@@ -381,7 +383,7 @@ describe("coverage runner against the real Node test runner", () => {
     assert.equal(result.attempts[1].hasTable, false);
     assert.equal(result.status, 1);
     assert.match(out.warnings(), /FAILED MEASUREMENT after 2 attempts/);
-    assert.match(out.warnings(), /coverage file is empty/);
+    assert.match(out.warnings(), /Could not report code coverage/);
     assert.doesNotMatch(out.warnings(), /below|does not meet/i);
   });
 });
