@@ -18,21 +18,23 @@
  *     merged into, so an uncommitted change cannot block the *merge* and never
  *     leaves a conflict there. Publishing writes the checkout only when it
  *     holds the integration branch **and the write touches none of the human's
- *     work** (`git merge --ff-only`): a tracked change, or an untracked file
- *     inside the incoming delta, defers as `TARGET_BUSY` (an environmental
- *     retry) and writes nothing. An untracked file outside that delta is left
- *     in place. When the checkout holds another branch the ref is moved with
- *     an old-value-checked `update-ref` and no checkout is written. A branch
- *     checked out in a *third* worktree is left alone
+ *     work** (`git merge --ff-only`): a tracked change or an untracked file
+ *     the incoming delta writes defers as `TARGET_BUSY` (an environmental
+ *     retry) and writes nothing. Any dirty path outside that delta — tracked
+ *     or untracked — is left in place. When the checkout holds another branch
+ *     the ref is moved with an old-value-checked `update-ref` and no checkout
+ *     is written. A branch checked out in a *third* worktree is left alone
  *     (`WORKSPACE_TARGET_IN_USE`).
  *   * `checkout` — the old behaviour, kept for a project that wants it: merge
  *     directly in the project checkout, refusing a tracked change or an
- *     untracked file the incoming diff writes (`WORKSPACE_TARGET_DIRTY`).
+ *     untracked file the incoming diff would overwrite (`WORKSPACE_TARGET_DIRTY`).
  *
  * Both strategies ask the same question of the same predicate
- * (`landingBlockers`): a tracked change always blocks, and an untracked file
- * blocks only where the incoming diff would write it. Git's own "untracked
- * working tree file would be overwritten" is the last safety net.
+ * (`landingBlockers`): a dirty path — tracked or untracked — blocks only where
+ * the incoming diff would write it. A tracked change outside the delta is the
+ * human's in-flight work the merge does not touch; git's own "local changes
+ * would be overwritten" / "untracked working tree file would be overwritten"
+ * refusal is the last safety net.
  *
  * Every landing failure is a coded result with its own retry semantics: a merge
  * conflict is rework (the lane must merge the integration branch), while
@@ -767,63 +769,89 @@ export function removeWorkspace({ workspace, run = runGit, removeDir = removeDir
   return { ok: true, worktreeRemoved: true, branchRemoved: true, cleared, reason: null };
 }
 
-/**
- * The porcelain lines that name a real uncommitted change.
- *
- * The loop's own `.worktrees/` is ignored: a project that does not gitignore it
- * would otherwise look permanently dirty, and that directory is the loop's
- * workspace root, not a teammate's work.
- *
- * @param {string} stdout
- * @returns {string[]}
- */
-function dirtyPaths(stdout) {
-  return String(stdout ?? "")
-    .split("\n")
-    .map((line) => line.replace(/\s+$/, ""))
-    .filter((line) => line !== "")
-    .filter((line) => {
-      const path = line.slice(3).replace(/^"|"$/g, "");
-      return !(path === ".worktrees" || path.startsWith(".worktrees/"));
-    });
+/** The one tracked-status read; `-z` is what makes its paths parseable. */
+const TRACKED_STATUS_ARGS = Object.freeze([
+  "status",
+  "--porcelain=v1",
+  "-z",
+  "--untracked-files=no",
+]);
+
+/** Is this path inside the loop's own `.worktrees/` root? */
+function isWorktreesPath(path) {
+  return path === ".worktrees" || path.startsWith(".worktrees/");
+}
+
+/** Is this a path form `-z` never emits — quoted, empty or line-separated? */
+function quotedPath(value) {
+  return value === "" || value.includes("\n") || value.startsWith('"');
 }
 
 /**
- * Is this path inside the loop's own per-task process directory?
+ * The tracked changes a `git status --porcelain=v1 -z --untracked-files=no`
+ * read names: one entry per record, `{ line, paths }`.
  *
- * `.meerkat/` is the loop's runtime state — the hub rewrites `card.md` there on
- * every event — not the project's source. A landing must not be blocked by the
- * board's own bookkeeping, so the dirty predicate exempts this directory
- * (unless the incoming delta writes the path; see `landingBlockers`). The text
- * comes from `MEERKAT_PROCESS_DIR`, the same constant the writers use.
+ * `-z` is what makes the read safe to compare with a diff: names arrive
+ * verbatim — a space, a quote or a non-ASCII byte is itself — and a rename or a
+ * copy carries its two paths as consecutive NUL-terminated tokens (the new path
+ * in the record, the origin in the next token). `line` is what a hold shows a
+ * human (`XY path`, or `XY old -> new`); `paths` are the repo-root-relative
+ * names the incoming delta is compared with — both ends of a rename or copy.
  *
- * `prefix` is the project directory's path inside its repository
- * (`git rev-parse --show-prefix`, e.g. `sub/`), because porcelain and diff paths
- * are **repo-root-relative**: a project mapped to `R/sub` tracks
- * `sub/.meerkat/<id>/card.md`, which a bare `.meerkat/` match would miss. The
- * default `""` is the repo-root project.
+ * A record this reader cannot judge is kept with `paths: []`, which the caller
+ * treats as blocking: a quoted name (a line-oriented, quoted text form was fed
+ * to the NUL reader), a record containing a newline, or a record without the
+ * `XY path` shape. Not guessing is the fail-closed direction.
  *
- * @param {unknown} path a repo-root-relative path
- * @param {string} [prefix] the project's repo-root prefix (`""` or `sub/`)
- * @returns {boolean}
+ * The loop's own `.worktrees/` is not dirt: a project that does not gitignore it
+ * would otherwise look permanently dirty, and that directory is the loop's
+ * workspace root. An entry is dropped only when every path it names is there.
+ *
+ * @param {string} stdout
+ * @returns {{line: string, paths: string[]}[]}
  */
-export function isRuntimePath(path, prefix = "") {
-  const value = String(path ?? "");
-  if (value === "") return false;
-  const root = String(prefix ?? "").replace(/\/+$/g, "");
-  const dir = root === "" ? MEERKAT_PROCESS_DIR : `${root}/${MEERKAT_PROCESS_DIR}`;
-  return value === dir || value.startsWith(`${dir}/`);
+function trackedChanges(stdout) {
+  const tokens = String(stdout ?? "").split("\0");
+  const changes = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const record = tokens[i];
+    if (record === "") continue;
+    if (record.length < 4 || record[2] !== " ") {
+      changes.push({ line: record, paths: [] });
+      continue;
+    }
+    const status = record.slice(0, 2);
+    const path = record.slice(3);
+    if (status.includes("R") || status.includes("C")) {
+      const origin = tokens[i + 1];
+      // The origin path is part of this record; never read it as a record.
+      if (origin !== undefined) i += 1;
+      if (quotedPath(path) || origin === undefined || quotedPath(origin)) {
+        changes.push({ line: record, paths: [] });
+        continue;
+      }
+      if (isWorktreesPath(path) && isWorktreesPath(origin)) continue;
+      changes.push({ line: `${status} ${origin} -> ${path}`, paths: [origin, path] });
+      continue;
+    }
+    if (quotedPath(path)) {
+      changes.push({ line: record, paths: [] });
+      continue;
+    }
+    if (isWorktreesPath(path)) continue;
+    changes.push({ line: record, paths: [path] });
+  }
+  return changes;
 }
 
 /**
  * The project directory's path inside its repository, with a trailing slash —
  * `""` at the repo root, `sub/` for `R/sub` — or `null` when git cannot answer.
  *
- * The two reads this predicate combines disagree on their base: porcelain and
- * `git diff` are repo-root-relative, while `git ls-files` without
- * `--full-name` is **cwd-relative**. Normalising both to the prefix is what lets
- * them be compared on one coordinate system, for the runtime exemption and for
- * the untracked collision rule alike.
+ * `git status --porcelain` and `git diff` are repo-root-relative, while
+ * `git ls-files` without `--full-name` is **cwd-relative**. Normalising both to
+ * the prefix is what lets the untracked paths be compared on the delta's
+ * coordinate system.
  */
 function repoPrefixOf({ projectDir, run }) {
   const read = run("git", ["-C", String(projectDir), "rev-parse", "--show-prefix"]);
@@ -838,38 +866,11 @@ function rootRelative(prefix, path) {
 }
 
 /**
- * The path a porcelain v1 line names, or `null` when the line cannot be read
- * without guessing.
- *
- * A rename or copy carries two paths in one line, and a name git had to quote
- * carries escapes; slicing such a line would produce a path the delta never
- * names. Both are `null`, which the caller treats as "not runtime" — the
- * conservative direction, where a real change still blocks the landing.
- *
- * @param {string} line
- * @returns {string|null}
- */
-function porcelainPath(line) {
-  const status = line.slice(0, 2);
-  if (status.includes("R") || status.includes("C")) return null;
-  let raw = line.slice(3);
-  if (raw.includes('\\"') || raw.includes("\\\\")) return null;
-  if (raw.startsWith('"') && raw.endsWith('"')) raw = raw.slice(1, -1);
-  return raw === "" ? null : raw;
-}
-
-/** The runtime path a tracked porcelain line names, or `null`. */
-function runtimePathOfLine(line, prefix) {
-  const path = porcelainPath(line);
-  return path !== null && isRuntimePath(path, prefix) ? path : null;
-}
-
-/**
  * Does the incoming delta write this path, beneath it, or in a parent directory?
  *
- * An unreadable delta answers `true`: a runtime change the loop cannot judge is
- * kept, which defers the landing instead of risking a file the loop does not
- * own.
+ * The one question tracked and untracked dirty paths both answer. An unreadable
+ * delta answers `true`: a change the loop cannot judge blocks, which defers the
+ * landing instead of risking a file the loop does not own.
  */
 function pathInDelta(path, incoming) {
   if (!(incoming instanceof Set)) return true;
@@ -884,32 +885,36 @@ function pathInDelta(path, incoming) {
 /**
  * The status lines that actually block a landing.
  *
- * A **tracked** change outside the loop's process directory is the human's work
- * and always blocks. A tracked change **under `.meerkat/`** is the loop's own
- * runtime state and is dropped, unless the incoming delta writes that path (the
- * merge would touch it) or the delta cannot be read — both fail closed. An
- * **untracked** file is only unsafe when the incoming diff writes it — its
- * path, a path beneath it, or a path it stands in the way of as a directory.
- * Anything else is left where it is: git's own "untracked working tree file
- * would be overwritten" stays the last safety net.
+ * One predicate, `pathInDelta`, decides tracked and untracked alike: a dirty
+ * path blocks only when the incoming delta writes it, a path beneath it, or a
+ * path it stands in the way of as a directory. A **tracked** change outside the
+ * delta is the human's in-flight work the merge does not touch, so it is left
+ * in place; that rule also lets the loop's own `.meerkat/` export and any
+ * unrelated edit (a bulk `.claude/skills/` update, TP-0553) land. An
+ * **untracked** file follows the same rule (TP-0295).
  *
- * An unreadable untracked set answers with the tracked lines when there are any
- * (the landing is refused either way), `null` otherwise. An unreadable
- * **prefix** is the same class: without it a repo-root-relative porcelain path
- * cannot be told from a project-relative one, so every tracked line is kept and
- * every untracked path blocks — the conservative direction.
+ * Anything the loop cannot judge fails closed: a tracked record the reader
+ * cannot parse is kept; an unreadable delta answers "in the delta" for every
+ * path; an unreadable untracked set answers with the tracked lines when there
+ * are any (the landing is refused either way), `null` otherwise; an unreadable
+ * **prefix** keeps every tracked line and blocks every untracked path, because
+ * without it a repo-root-relative path cannot be told from a project-relative
+ * one.
  *
  * @param {{
- *   projectDir: string, range: string, tracked: string[], run: Function,
+ *   projectDir: string, range: string,
+ *   tracked: {line: string, paths: string[]}[], run: Function,
  * }} input
  * @returns {string[]|null} porcelain-style lines, or `null` when git cannot
  *   answer the untracked question
  */
 function landingBlockers({ projectDir, range, tracked, run }) {
   const loose = untrackedPaths({ projectDir, run });
-  if (loose === null) return tracked.length > 0 ? tracked : null;
+  if (loose === null) return tracked.length > 0 ? tracked.map((change) => change.line) : null;
   const prefix = repoPrefixOf({ projectDir, run });
-  if (prefix === null) return [...tracked, ...loose.map((path) => `?? ${path}`)];
+  if (prefix === null) {
+    return [...tracked.map((change) => change.line), ...loose.map((path) => `?? ${path}`)];
+  }
   // Both reads now speak the repository root's coordinates.
   const untracked = loose.map((path) => rootRelative(prefix, path));
   let incoming = null;
@@ -921,14 +926,16 @@ function landingBlockers({ projectDir, range, tracked, run }) {
     }
     return incoming;
   };
-  const keptTracked = [];
-  for (const line of tracked) {
-    const runtime = runtimePathOfLine(line, prefix);
-    if (runtime === null || pathInDelta(runtime, delta())) keptTracked.push(line);
-  }
+  // A record with no parsed path is one the reader could not judge: keep it,
+  // so an unreadable path blocks instead of passing.
+  const keptTracked = tracked
+    .filter(
+      (change) => change.paths.length === 0 || change.paths.some((path) => pathInDelta(path, delta())),
+    )
+    .map((change) => change.line);
   if (untracked.length === 0) return keptTracked;
   const written = delta();
-  const blocked = untracked.filter((path) => untrackedBlocks(path, written)).map((path) => `?? ${path}`);
+  const blocked = untracked.filter((path) => pathInDelta(path, written)).map((path) => `?? ${path}`);
   return [...keptTracked, ...blocked];
 }
 
@@ -939,7 +946,7 @@ function landingBlockers({ projectDir, range, tracked, run }) {
  * status text: `git status --porcelain` quotes a path with a space or a
  * non-ASCII byte, and matching that quoted text would defer a landing for a
  * file the incoming diff never writes (TP-0295). The loop's own `.worktrees/`
- * is excluded here for the same reason `dirtyPaths` excludes it.
+ * is excluded here for the same reason `trackedChanges` excludes it.
  *
  * @returns {string[]|null} `null` when git cannot read the untracked set
  */
@@ -948,20 +955,7 @@ function untrackedPaths({ projectDir, run }) {
   if (read === null || read.status !== 0) return null;
   return String(read.stdout ?? "")
     .split("\0")
-    .filter((path) => path !== "" && path !== ".worktrees" && !path.startsWith(".worktrees/"));
-}
-
-/** Does this untracked path collide with one the incoming diff writes? */
-function untrackedBlocks(path, incoming) {
-  // An unreadable diff blocks: the landing defers rather than overwrite a file
-  // the loop does not own.
-  if (!(incoming instanceof Set)) return true;
-  for (const candidate of incoming) {
-    if (candidate === path) return true;
-    if (candidate.startsWith(`${path}/`)) return true;
-    if (path.startsWith(`${candidate}/`)) return true;
-  }
-  return false;
+    .filter((path) => path !== "" && !isWorktreesPath(path));
 }
 
 /**
@@ -1004,14 +998,15 @@ function incomingPaths({ projectDir, range, run }) {
 /**
  * Merge the lane branch into the project's checked-out branch.
  *
- * The project checkout must carry **no tracked change**: that is a human's work
- * in progress, and merging into a tree someone else is editing is the same
- * class of accident this module exists to prevent. An untracked file blocks
- * only when the incoming diff writes its path — anything else is left where it
- * is, so an editor or agent runtime's own dot-directory cannot stall a landing
- * (TP-0295; the deliberate narrowing of the old "any dirty line" rule). A
- * conflict is aborted and reported with its files; the lane branch and the
- * worktree survive for a human, and the caller must not move the card to `done`.
+ * The checkout must carry no change the **incoming diff writes** — a tracked
+ * change or an untracked file at, beneath or above a path the lane changes.
+ * Merging over that would overwrite a human's work in progress. A dirty path
+ * outside the diff is left where it is: an unrelated tracked edit (a bulk
+ * tooling update, TP-0553) or a runtime's own dot-directory (TP-0295) is not a
+ * reason to stall the landing, and `git merge` refuses anything it would
+ * overwrite if this precheck ever misses one. A conflict is aborted and
+ * reported with its files; the lane branch and the worktree survive for a
+ * human, and the caller must not move the card to `done`.
  *
  * @param {{workspace: object, run?: Function, entry?: object|null}} input
  * @returns {{ok: true, merged: true} | {ok: false, code: string, message: string, conflicts?: string[]}}
@@ -1023,7 +1018,7 @@ export function mergeWorkspace({ workspace, run = runGit, entry = null }) {
 
   // Tracked change and untracked collision are two reads: status answers the
   // first, `ls-files` (verbatim) the second.
-  const status = run("git", ["-C", projectDir, "status", "--porcelain", "--untracked-files=no"]);
+  const status = run("git", ["-C", projectDir, ...TRACKED_STATUS_ARGS]);
   if (status === null || status.status !== 0) {
     return {
       ok: false,
@@ -1034,7 +1029,7 @@ export function mergeWorkspace({ workspace, run = runGit, entry = null }) {
   const dirty = landingBlockers({
     projectDir,
     range: `HEAD...${branch}`,
-    tracked: dirtyPaths(status.stdout),
+    tracked: trackedChanges(status.stdout),
     run,
   });
   if (dirty === null) {
@@ -1438,18 +1433,19 @@ export function integrateWorkspace(input) {
 
   if (primaryHoldsTarget) {
     // The human's checkout is not written, and the one allowance is a
-    // fast-forward that touches none of their work: no tracked change (moving
-    // HEAD and the index under an edit is exactly what this rule prevents) and
-    // no untracked file inside the incoming delta. An untracked file outside
-    // that delta is left untouched and does not defer the landing — the
-    // deliberate narrowing of the old "must be completely clean" rule
-    // (TP-0295): a runtime's `.claude/` or an editor's scratch file is not a
-    // reason to stall an approved card for hours.
+    // fast-forward that touches none of their work: no tracked change and no
+    // untracked file inside the incoming delta. A dirty path outside that delta
+    // is left untouched and does not defer the landing — the deliberate
+    // narrowing of the old "must be completely clean" rule (TP-0295, then
+    // TP-0553 for tracked paths): a runtime's `.claude/`, an editor's scratch
+    // file or an unrelated bulk edit is not a reason to stall an approved card
+    // for hours. `git merge --ff-only` refuses anything the delta would
+    // overwrite, so a precheck that misses a path still writes nothing.
     //
-    // `.worktrees/` is excluded by the untracked read because the loop's own
+    // `.worktrees/` is excluded by both dirty reads because the loop's own
     // integration tree lives there: a project that missed the ignore entry must
     // not read as permanently dirty.
-    const status = run("git", ["-C", projectDir, "status", "--porcelain", "--untracked-files=no"]);
+    const status = run("git", ["-C", projectDir, ...TRACKED_STATUS_ARGS]);
     if (status === null || status.status !== 0) {
       return {
         ok: false,
@@ -1458,11 +1454,11 @@ export function integrateWorkspace(input) {
       };
     }
     // The delta this fast-forward writes is the target tip against the merge
-    // commit; an untracked file outside it is none of the landing's business.
+    // commit; a dirty path outside it is none of the landing's business.
     const dirty = landingBlockers({
       projectDir,
       range: `${oldTip}..${sha}`,
-      tracked: dirtyPaths(status.stdout),
+      tracked: trackedChanges(status.stdout),
       run,
     });
     if (dirty === null) {
