@@ -277,17 +277,19 @@ describe("web/activity — the selected task's own history", () => {
   it("resolves a task beyond the loaded pages, and `all` costs no read", async () => {
     board.tasks = [wireTask("TD-1", "p1")];
     const calls = installFetch({
-      "GET /api/v1/tasks/TD-999": () => ok({ task: wireTask("TD-999", "p1") }),
+      "GET /api/v1/tasks": () => ok({ tasks: [wireTask("TD-999", "p1")] }),
       "GET /api/v1/activities": () => ok({ activities: [] }),
     });
     assert.deepEqual(await loadTaskActivities("all"), { ok: false });
     assert.equal(calls.length, 0, "`all` issues no read");
 
     // The board pages by status, so the selected task may not be in the loaded
-    // cards; the item route accepts the identifier and names the internal id.
+    // cards; the batched identifier read names the internal id.
     assert.deepEqual(await loadTaskActivities("TD-999"), { ok: true });
     assert.ok(
-      calls.some((call) => call.url.startsWith("/api/v1/tasks/TD-999")),
+      calls.some(
+        (call) => call.url.startsWith("/api/v1/tasks?") && call.url.includes("identifier=TD-999"),
+      ),
       "the task was resolved by ref, not skipped",
     );
   });
@@ -295,7 +297,7 @@ describe("web/activity — the selected task's own history", () => {
   it("gives up only when the ref resolves to no card", async () => {
     board.tasks = [];
     installFetch({
-      "GET /api/v1/tasks/NOPE-1": () => ({
+      "GET /api/v1/tasks": () => ({
         status: 404,
         json: async () => ({ ok: false, error: { code: "NOT_FOUND", message: "no", http: 404, details: {} } }),
       }),

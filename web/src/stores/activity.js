@@ -334,8 +334,16 @@ export async function loadTaskActivities(identifier) {
     board.tasks.find((entry) => entry.identifier === identifier) ??
     board.activeTasks.find((entry) => entry.identifier === identifier);
   if (!task?.id) {
-    const detail = await api.task(identifier).catch(() => null);
-    task = detail?.task ?? null;
+    // The summary's batched identifier read: one row, not the card's five
+    // collections.
+    const data = await api
+      .tasks({
+        project_id: board.currentProjectId,
+        identifier: [identifier],
+        limit: 1,
+      })
+      .catch(() => null);
+    task = data?.tasks?.[0] ?? null;
   }
   if (!task?.id) return { ok: false };
 
