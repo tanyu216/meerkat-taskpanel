@@ -1744,7 +1744,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     }
   });
 
-  it("points every card-operation passage at the meerkat board skill", () => {
+  it("points every card-operation passage at the meerkat-cli board skill", () => {
     // The role files are read by workers that may never see the board skill in a skill
     // list. A pointer that names it is what makes the delegation executable under every
     // actor kind, including codex and pi. Worker's fallback prose is asserted separately.
@@ -1780,7 +1780,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       assert.match(
         text,
         /`meerkat-cli`[^\n]*(board skill|card operation|card brief)/i,
-        `${role}/${rel} mentions a card operation but does not point at the meerkat board skill`,
+        `${role}/${rel} mentions a card operation but does not point at the meerkat-cli board skill`,
       );
     }
   });

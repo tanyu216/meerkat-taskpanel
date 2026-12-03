@@ -2,7 +2,7 @@
  * `role list|sync|record|migrate` — the local role catalog and role placement.
  *
  * The supervisor publishes the roles it discovered through `role sync`; humans
- * and the `meerkat` skill read them with `role list`. `role record` and
+ * and the `meerkat-cli` skill read them with `role list`. `role record` and
  * `role migrate` are meerkat-setup's writers: they persist the approved
  * placement and move one role between platforms. Every verb is **local by
  * construction** (`local: true`): no board, no token, no identity. The board

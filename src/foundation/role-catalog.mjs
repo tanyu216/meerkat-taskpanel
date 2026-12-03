@@ -1,6 +1,6 @@
 /**
  * The local role catalog — the discovered roles, projected for humans and the
- * `meerkat` skill. A **local projection**, never board state.
+ * `meerkat-cli` skill. A **local projection**, never board state.
  *
  * The supervisor is the discovery authority: it scans each installed kind's
  * `skills/* /role.json`, routes by that result, and publishes the set it will

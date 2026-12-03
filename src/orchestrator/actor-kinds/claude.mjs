@@ -94,7 +94,7 @@ function subagentIdOf(event) {
 }
 
 /**
- * The skill name a slash command expands to: `/meerkat`, `/plugin:meerkat`.
+ * The skill name a slash command expands to: `/meerkat-cli`, `/plugin:meerkat-cli`.
  * Built-in commands (`/help`, `/clear`) are not filtered here — the pool holds
  * the catalog and decides whether the name is a skill.
  *

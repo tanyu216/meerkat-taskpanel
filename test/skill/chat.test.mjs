@@ -125,7 +125,7 @@ describe("chat skill: the description reaches the human's questions", () => {
   });
 
   it("hands board mechanics and decisions to their own skills", () => {
-    assert.match(description, /`?meerkat`? skill|board operations/i);
+    assert.match(description, /`?meerkat-cli`? skill|board operations/i);
     assert.match(description, /director/i);
   });
 });

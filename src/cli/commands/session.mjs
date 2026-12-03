@@ -84,7 +84,7 @@ function telemetryBody(flags) {
       parsed = JSON.parse(flags.skills);
     } catch {
       throw usageError("session: --skills must be a JSON array", {
-        fix: "pass the evidence array as JSON, e.g. --skills '[{\"name\":\"meerkat\",\"sources\":[\"skill-tool\"]}]'",
+        fix: "pass the evidence array as JSON, e.g. --skills '[{\"name\":\"meerkat-cli\",\"sources\":[\"skill-tool\"]}]'",
       });
     }
     if (!Array.isArray(parsed)) {
