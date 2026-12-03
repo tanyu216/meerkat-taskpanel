@@ -39,7 +39,13 @@ import {
   VERSION,
 } from "../foundation/constants.mjs";
 import { loadEnvFile } from "../foundation/env-config.mjs";
-import { createFileSink, createLogger, levelFromEnv, stderrSink } from "../foundation/log.mjs";
+import {
+  createFileSink,
+  createLogger,
+  envPositiveInt,
+  levelFromEnv,
+  stderrSink,
+} from "../foundation/log.mjs";
 import { logFilePath, repoRoot } from "../foundation/runtime-locator.mjs";
 import {
   installEntryCrashGuard,
@@ -49,19 +55,15 @@ import {
 import { createTaskd } from "./index.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 
-/** A positive integer from the environment, else the default. `0` means "unset". */
-function positiveInt(raw, fallback) {
-  if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) return fallback;
-  const value = Number.parseInt(raw, 10);
-  return value > 0 ? value : fallback;
-}
-
 /**
  * The daemon's logger: stderr for the console, `<dataDir>/logs/taskd.log` for
  * the durable record, rotated by size.
  *
  * The application owns the file. The service manager and the CLI's lazy start
  * deliberately do not redirect into it any more — one writer, one history.
+ *
+ * The level and the rotation bound are re-derived per config reload
+ * (`env-config.mjs`), so this constructor only states the start-time values.
  *
  * @param {NodeJS.ProcessEnv} env
  * @param {string} dataDir
@@ -74,8 +76,8 @@ export function createDaemonLogger(env, dataDir) {
       stderrSink,
       createFileSink({
         path: logFilePath(dataDir),
-        maxBytes: positiveInt(env[LOG_MAX_BYTES_ENV], LOG_MAX_BYTES_DEFAULT),
-        keep: positiveInt(env[LOG_KEEP_ENV], LOG_KEEP_DEFAULT),
+        maxBytes: envPositiveInt(env[LOG_MAX_BYTES_ENV], LOG_MAX_BYTES_DEFAULT),
+        keep: envPositiveInt(env[LOG_KEEP_ENV], LOG_KEEP_DEFAULT),
       }),
     ],
     meta: { service: "taskd", version: VERSION, pid: process.pid, data_dir: dataDir },
@@ -107,12 +109,16 @@ export async function main(env = process.env, options = {}) {
   // `.env` is a *server* input too: host/port/data dir/allow-list.
   // The process environment wins key by key, so an operator's override is
   // unchanged. The raw `env` is kept separately for the two readers whose
-  // `source` the Access panel shows.
-  const config = loadEnvFile({
-    env,
-    root: repoRoot(),
-    ...(options.envFile === undefined ? {} : { flag: options.envFile }),
-  });
+  // `source` the Access panel shows. The load is a value so the hot reload
+  // (TP-0561) repeats exactly this shape — same path resolution, same
+  // strictness — rather than a near-copy that could drift.
+  const loadConfig = () =>
+    loadEnvFile({
+      env,
+      root: repoRoot(),
+      ...(options.envFile === undefined ? {} : { flag: options.envFile }),
+    });
+  const config = loadConfig();
   const effectiveEnv = config.env;
 
   // R1 — the write lock comes first: it must be held *before* a second
@@ -138,6 +144,7 @@ export async function main(env = process.env, options = {}) {
       // seeded one still gets a writable policy file.
       envFile: config.file,
       envVars: config.vars,
+      reloadEnv: loadConfig,
       logger,
       ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }),
     });

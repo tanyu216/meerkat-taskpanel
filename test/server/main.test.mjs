@@ -27,6 +27,8 @@ import {
 import { createShutdown, main, portFromEnv } from "../../src/server/main.mjs";
 import { acquireWriterLock, readRuntimePointer } from "../../src/core/index.mjs";
 import {
+  ALLOW_CIDRS_ENV,
+  ALLOW_LIST_ENABLED_ENV,
   DEFAULT_PORT,
   LABEL_GC_INTERVAL_MS,
   LABEL_TTL_DAYS_DEFAULT,
@@ -747,5 +749,41 @@ describe("server/main — the URL a client is told to use", () => {
     assert.equal(boardUrl("127.0.0.1", 0), "http://127.0.0.1:0");
     assert.equal(boardUrl("::1", 4321), "http://[::1]:4321");
     assert.equal(boardUrl("board.local", 80), "http://board.local:80");
+  });
+});
+
+describe("server/main — the config hot reload (TP-0561)", () => {
+  it("a hand edit of the config file lands on the running daemon", async () => {
+    const dir = tempDir();
+    const envFile = join(dir, ".env");
+    writeFileSync(envFile, `${ALLOW_LIST_ENABLED_ENV}=true\n${ALLOW_CIDRS_ENV}=10.0.0.0/8\n`);
+    const env = {
+      TASKD_DATA_DIR: dir,
+      TASKD_RUNTIME_POINTER: join(dir, "runtime.json"),
+      TASKD_PORT: "0",
+      TASKD_HOST: "127.0.0.1",
+      MEERKAT_TASKPANEL_ENV_FILE: envFile,
+    };
+    const taskd = await main(env, { register: false });
+    try {
+      const access = async () => (await (await fetch(`${taskd.url}/api/v1/access`)).json()).data;
+      assert.deepEqual((await access()).allow_list.cidrs, ["10.0.0.0/8"]);
+
+      writeFileSync(envFile, `${ALLOW_LIST_ENABLED_ENV}=true\n${ALLOW_CIDRS_ENV}=192.168.0.0/16\n`);
+      const deadline = Date.now() + 5_000;
+      let landed = false;
+      while (!landed && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        landed = JSON.stringify((await access()).allow_list.cidrs) === '["192.168.0.0/16"]';
+      }
+      assert.equal(landed, true, "the reload applied within the poll bound, no restart");
+      assert.match(
+        readFileSync(logFilePath(dir), "utf8"),
+        /event=config_reloaded/,
+        "the reload is on the durable record",
+      );
+    } finally {
+      if (taskd.server.listening) await taskd.close();
+    }
   });
 });

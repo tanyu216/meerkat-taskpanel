@@ -89,7 +89,7 @@ the inventory.
 | TS-26 | A key the application reads but the inventory omits is a defect; a key the inventory lists that nothing reads is dead configuration. | `test/contract/config-keys.test.mjs` |
 | TS-27 | One loader (`src/foundation/env-config.mjs`) and one load order: flag → process environment → per-kind file → shared `.env` → built-in default. A module that reads the environment directly is a second source of truth. | review + `test/install/env-seed.test.mjs` |
 | TS-28 | Startup validates the resolved values and fails loudly on an unknown or malformed key; no required key falls back silently. | `src/foundation/env-config.mjs`, `test/**` |
-| TS-29 | Hot reload is a policy, not a side effect: only the SLA table and the access policy are re-read while the process runs; every other key is restart-required. There is no `LOG_FORMAT` key — the format is fixed logfmt. | review |
+| TS-29 | Hot reload is a policy, not a side effect: a running `taskd` stats the install-root `.env` (and the token file it serves) once a second and re-applies a change through the same setters a panel save and a rotate use — the live state lands where a restart would put it, and the reload is the one mechanism. The four process-location keys (`TASKD_HOST`, `TASKD_PORT`, `TASKD_DATA_DIR`, `TASKD_DB`) are the recorded exceptions and stay restart-required; an invalid edit or a vanished file declines the whole reload, keeps the last applied values and logs `config_reload_failed`. There is no `LOG_FORMAT` key — the format is fixed logfmt. | review + `test/server/config-watch.test.mjs` |
 | TS-30 | The env file is gitignored; a token file is `0600`; a real secret never appears in `.env.example`, a log or a response. | `test/scaffold.test.mjs`, review |
 
 ## Logging
