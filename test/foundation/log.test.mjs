@@ -19,6 +19,7 @@ import {
   createFileSink,
   createLogger,
   currentLogContext,
+  envPositiveInt,
   formatLogRecord,
   levelFromEnv,
   parseLogLevel,
@@ -140,6 +141,13 @@ describe("log — the callable contract", () => {
       // TP-0344 — a declared resource bound was hit and the stream degraded: the
       // process carries on, so it is a warning, not an exception boundary.
       sse_stream_limited: "warn",
+      // TP-0561 — the config hot reload: applying a change is ordinary progress,
+      // a declined reload keeps the last applied values and says so at warn.
+      config_watch_scheduled: "info",
+      config_reloaded: "info",
+      token_reloaded: "info",
+      config_reload_failed: "warn",
+      token_reload_failed: "warn",
     };
     for (const [name, level] of Object.entries(operational)) {
       assert.equal(EVENT_LEVELS[name], level, `${name} is catalogued at ${level}`);
@@ -212,6 +220,32 @@ describe("log — filtering", () => {
     const { lines, logger } = capture();
     logger({ event: "x", level: "chatty" });
     assert.equal(levelOf(lines[0]), "info");
+  });
+
+  it("setLevel moves the threshold a live reload asked for", () => {
+    const { lines, logger } = capture({ level: "warn" });
+    logger.info("before");
+    logger.setLevel("debug");
+    assert.equal(logger.level, "debug");
+    assert.equal(logger.isLevelEnabled("debug"), true);
+    logger.info("after");
+    logger.debug("now-visible");
+    logger.setLevel("off");
+    logger.error("silenced");
+    assert.equal(logger.level, "off");
+    // The emitted line carries its own record level ("info"); the threshold
+    // decides only whether it passes.
+    assert.deepEqual(lines.map(levelOf), ["info", "debug"]);
+  });
+
+  it("setLevel re-evaluates the debug stack rule", () => {
+    const { lines, logger } = capture({ level: "info" });
+    logger.error({ event: "x", error: new Error("boom") });
+    logger.setLevel("debug");
+    logger.error({ event: "y", error: new Error("boom") });
+    // The stack rides inside the quoted JSON `error` value.
+    assert.ok(!lines[0].includes('"stack'), "no stack at the info threshold");
+    assert.ok(lines[1].includes('"stack'), "the stack follows the debug threshold");
   });
 });
 
@@ -388,5 +422,37 @@ describe("log — the rotating file sink", () => {
     writeFileSync(path, "i am a file, not a directory");
     const sink = createFileSink({ path: join(path, "taskd.log") });
     assert.doesNotThrow(() => sink("nope"));
+  });
+
+  it("setParams re-points rotation at a hot-reloaded value", () => {
+    const root = dir();
+    const path = join(root, "taskd.log");
+    const sink = createFileSink({ path, maxBytes: 100, keep: 5 });
+    sink("12345");
+    // The config watcher's reload: the next write judges against the new bound.
+    sink.setParams({ maxBytes: 10, keep: 1 });
+    sink("67890");
+    sink("abcde");
+    assert.equal(readFileSync(`${path}.1`, "utf8"), "67890\n");
+    assert.equal(readFileSync(path, "utf8"), "abcde\n");
+    sink("fghij");
+    sink("klmno");
+    // keep: 1 holds exactly one rotated generation — the `.1` just rotated out.
+    assert.equal(readFileSync(`${path}.1`, "utf8"), "fghij\n");
+    assert.equal(existsSync(`${path}.2`), false);
+    assert.equal(readFileSync(path, "utf8"), "klmno\n");
+  });
+});
+
+describe("log — envPositiveInt", () => {
+  it("accepts a positive integer string and rejects the rest", () => {
+    assert.equal(envPositiveInt("42", 7), 42);
+    assert.equal(envPositiveInt(" 42 ", 7), 42);
+    assert.equal(envPositiveInt("0", 7), 7);
+    assert.equal(envPositiveInt("-1", 7), 7);
+    assert.equal(envPositiveInt("abc", 7), 7);
+    assert.equal(envPositiveInt("12.5", 7), 7);
+    assert.equal(envPositiveInt(undefined, 7), 7);
+    assert.equal(envPositiveInt("", 7), 7);
   });
 });

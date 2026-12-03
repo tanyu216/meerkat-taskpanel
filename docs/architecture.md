@@ -163,9 +163,12 @@ subsets of the inventory:
 
 Resolution order per key: flag → process environment → per-kind file → shared `.env` → built-in
 default. The loader validates at startup, refuses an unknown key in our namespaces and fails
-loudly rather than falling back silently. Reload policy: the SLA table and the access policy are
-re-read per pass/request; every other key needs a restart. Operator topology:
-[`docs/ops/install.md`](ops/install.md).
+loudly rather than falling back silently. Reload policy: a running `taskd` watches the shared
+`.env` (and the token file it serves) and applies a change within one second — the live state
+lands where a restart would put it; the process-location keys (`TASKD_HOST`, `TASKD_PORT`,
+`TASKD_DATA_DIR`, `TASKD_DB`) are the recorded exceptions and need a restart, and a declined
+reload keeps the last applied values. The SLA table is additionally re-read per pass/request.
+Operator topology: [`docs/ops/install.md`](ops/install.md).
 
 ## Logging and observability
 

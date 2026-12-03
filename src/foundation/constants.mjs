@@ -541,6 +541,19 @@ export const LABEL_GC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const LABEL_MAX_LEN = 64;
 
 // ---------------------------------------------------------------------------
+// Configuration hot reload (TP-0561)
+// ---------------------------------------------------------------------------
+
+/**
+ * How often `taskd` stats the install-root `.env` (and the token file it
+ * serves) for a change (1 s). A deliberate constant, not a config key: the
+ * bound within which a hand edit applies is stated in `.env.example` and
+ * docs/ops/install.md, and the poll itself costs one stat per tick. Tests
+ * shrink it through `createTaskd`'s `configWatchIntervalMs`.
+ */
+export const CONFIG_WATCH_INTERVAL_MS = 1_000;
+
+// ---------------------------------------------------------------------------
 // Sessions — the board's own dead-row reaper (ADR 0035)
 // ---------------------------------------------------------------------------
 
