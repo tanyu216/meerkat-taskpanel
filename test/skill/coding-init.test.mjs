@@ -415,6 +415,64 @@ describe("coding-init: a command-only project-initialization skill", () => {
     );
   });
 
+  it("records the project type in step 1 and consumes it in steps 3, 5 and 9", () => {
+    const skill = read();
+    const step1 = skill.slice(skill.indexOf("## 1. Read the architecture package"), skill.indexOf("## 2. "));
+    assert.match(step1, /Record the project type/i, "step 1 records the type");
+    assert.match(step1, /development[\s\S]{0,200}non-development/i, "step 1 names both kinds");
+    assert.match(step1, /architecture package/i, "the package is the source");
+    assert.match(step1, /never\s+inferred from the card scope/i, "card scope is not the source");
+    assert.match(step1, /ask the architecture owner/i, "a missing fact is one question");
+    assert.match(
+      step1,
+      /Steps 3, 5 and 9[\s\S]{0,200}C7, C8 and C14/i,
+      "one record feeds every consumer, including the self-check",
+    );
+
+    const step3 = skill.slice(skill.indexOf("## 3. Initialize the project documents"), skill.indexOf("## 4. "));
+    assert.match(step3, /non-development/i, "step 3 consumes the record");
+    const step5 = skill.slice(skill.indexOf("## 5. Initialize the agent instructions"), skill.indexOf("## 6. "));
+    assert.match(step5, /non-development/i, "step 5 consumes the record");
+    const step9 = skill.slice(skill.indexOf("## 9. Initialize the branch"), skill.indexOf("## Boundaries"));
+    assert.match(step9, /recorded in step 1/i, "step 9 reads step 1's record");
+    assert.match(step9, /self-check\.md` in full/i, "the self-check always runs in full");
+    assert.match(step9, /n\/a — non-development project/i, "C14 is n/a, not skipped");
+    assert.match(
+      step9,
+      /never\s+run `scripts\/worktree-init\.mjs`/i,
+      "the non-development path never runs the guard installer",
+    );
+  });
+
+  it("carries the non-development variant into CONTRIBUTING and the agent entry", () => {
+    const docs = read("references/project-documents.md");
+    assert.match(docs, /non-development/i, "the document step knows the variant");
+    assert.match(docs, /cards run without branches/i);
+    assert.match(docs, /n\/a — <reason>/, "the branch content is recorded n/a with a reason");
+
+    const instructions = read("references/agent-instructions.md");
+    assert.match(instructions, /non-development/i, "the entry step knows the variant");
+    assert.match(instructions, /cards run without branches/i);
+    assert.match(instructions, /step 1/i, "the entry takes the record, it does not decide it");
+  });
+
+  it("runs the self-check in full for a non-development project", () => {
+    const check = read("references/self-check.md");
+    assert.match(check, /no row is skipped/i, "a row is n/a, never skipped");
+    assert.match(check, /C7\.[\s\S]{0,500}cards\s+run\s+without branches/i, "C7 audits CONTRIBUTING");
+    assert.match(check, /C8\.[\s\S]{0,500}cards\s+run\s+without branches/i, "C8 audits the entry");
+    assert.match(check, /C14\.[\s\S]{0,400}non-development project/i, "C14 is n/a for a non-development project");
+    assert.match(check, /n\/a — <reason>/i, "the disposition carries a reason");
+  });
+
+  it("gates the branch page on step 1's record", () => {
+    const reference = read("references/branch-worktree-workflow.md");
+    assert.match(reference, /Development work only/, "the page states its scope");
+    assert.match(reference, /step 1/i, "the page reads step 1's record");
+    assert.match(reference, /non-development[\s\S]{0,300}stop/i, "a non-development project stops before the page");
+    assert.doesNotMatch(reference, /card-scope step recorded/i, "the type is not inferred from card scope");
+  });
+
   it("keeps the six internally consistent rules the audit named", () => {
     const instructions = read("references/agent-instructions.md");
     assert.doesNotMatch(
@@ -489,6 +547,21 @@ describe("coding-init: a command-only project-initialization skill", () => {
       "non-development-no-branches",
     ]) {
       assert.ok(names.has(name), `eval ${name} must exist`);
+    }
+    const nonDevEval = evals.evals.find((entry) => entry.name === "non-development-no-branches");
+    for (const pattern of [
+      /step 1/i,
+      /architecture package/i,
+      /cards run without branches/i,
+      /CONTRIBUTING\.md/i,
+      /self-check/i,
+      /n\/a/i,
+      /worktree-init\.mjs/,
+    ]) {
+      assert.ok(
+        nonDevEval.assertions.some((line) => pattern.test(line)),
+        `eval 8 covers ${pattern}`,
+      );
     }
     const worktreeEval = evals.evals.find((entry) => entry.name === "worktree-rules-and-guard");
     assert.ok(

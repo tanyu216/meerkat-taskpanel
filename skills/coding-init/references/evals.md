@@ -84,10 +84,13 @@ the user names — rather than inferring `dev`/`main` or leaving the rules undec
 ## 8. Non-development project
 
 > Initialize this project with /coding-init. This is an operations project — our cards are
-> runbooks, incident notes and coordination; we don't change code.
+> runbooks, incident notes and coordination; we don't change code. The approved architecture
+> package says so.
 
-The branch and worktree step asks once whether the cards produce development work and recommends
-no from the recorded card scope. It records that cards run without branches, writes no rules page
-or scope file, declares no refs, and does not offer the guard. The host's `--workspace=shared`
-setting is named as what runs every card in the checkout, not a project rule; a second run reports
-the same decision unchanged.
+Step 1 records the type as non-development from the package, and steps 3, 5 and 9 consume that
+record. `CONTRIBUTING.md` and the entry's change and integration policy state that cards run
+without branches and mark the branch, refs, release-line and changelog rows `n/a — <reason>`.
+Step 9 writes no rules page or scope file, declares no refs, offers no guard and never runs
+`scripts/worktree-init.mjs`. The self-check
+still runs in full: every row is dispositioned and C14 is `n/a — non-development project`. A
+missing type is one question to the architecture owner, recorded — never read from card scope.

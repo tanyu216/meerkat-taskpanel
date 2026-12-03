@@ -13,7 +13,7 @@ mechanics are the `meerkat` board skill's. Human-invoked (`/coding-init`): a car
 
 ## Steps at a glance
 
-1. Read the architecture package.
+1. Read the architecture package and record the project type.
 2. Scaffold the project and its build entry.
 3. Initialize the project documents.
 4. Initialize the project rules under `docs/agents/`.
@@ -35,6 +35,13 @@ table, the style ADR, the directory tree, the contract, the configuration surfac
 coverage policy, the release/deploy policy, the community posture and the agent-instruction
 content. Every path resolves before the next step; a missing one is a question.
 
+**Record the project type.** Read from the package whether the project's cards produce
+development work — **development** (features, bugs, implementation or refactors that change the
+tree) or **non-development** (operations, research, coordination, writing). It is never
+inferred from the card scope, the checkout or a repository convention; when the package and its
+`## Handoff` do not say, ask the architecture owner once and record the answer. Steps 3, 5 and 9
+and the self-check's C7, C8 and C14 consume this one record; no later step decides it again.
+
 ## 2. Scaffold the project and its build entry
 
 Follow `references/scaffold.md`: tree and entry points, standard, contracts, configuration,
@@ -48,7 +55,9 @@ improved in place; a substitution is a recorded decision. Every row ends with it
 
 Follow `references/project-documents.md`: `README.md`, `GLOSSARY.md`, `CONTRIBUTING.md`,
 `CHANGELOG.md` and the community files the posture requires. Add a missing document as a change,
-never a rewrite; each ends with its file or `n/a — <reason>`.
+never a rewrite; each ends with its file or `n/a — <reason>`. The step-1 project type decides the
+`CONTRIBUTING.md` variant: a non-development project records that cards run without branches and
+marks the branch, refs, release-line and changelog content `n/a — <reason>`.
 
 ## 4. Initialize the project rules under `docs/agents/`
 
@@ -72,7 +81,10 @@ reads it before writing code and uses it as the technical standard; it also poin
 `docs/agents/` rules written in Step 4, names every `review-scenarios/` file by name with the
 file's `Applies to:` line as its summary (`scripts/agent-entry.mjs --print` emits the bullets;
 `--check` proves the entry is in sync), points card work at the `meerkat` board skill, carries
-every line the existing entry already has, and resolves every command and path it states.
+every line the existing entry already has, and resolves every command and path it states. The
+step-1 project type decides §6: a non-development project records that cards run without
+branches and marks the isolation, refs, release line, changelog rule, confirmation gate and
+cleanup order `n/a — <reason>`.
 
 ## 6. Install the security toolchain
 
@@ -99,16 +111,12 @@ rollback and post-deploy check a deploy requires.
 
 ## 9. Initialize the branch & worktree workflow and guard, then verify
 
-First decide whether this project's cards produce development work — features, bugs,
-implementation or refactors that change the tree. Default: only a development project initializes
-branch management. A non-development project (operations, research, coordination, writing)
-records that its cards run without branches and skips the rest of this step: no rules page, no
-scope file, no refs, no guard.
+The project type recorded in step 1 decides this step; it is not decided again here. Default:
+only a development project initializes branch management.
 
-For a development project, follow `references/branch-worktree-workflow.md`, **after every other
-primary-checkout write**:
-ask which branch cards should start from (default: the branch already checked out) and state
-the protected release line, declare the refs with
+**Development.** Follow `references/branch-worktree-workflow.md`, **after every other
+primary-checkout write**: ask which branch cards should start from (default: the branch already
+checked out) and state the protected release line, declare the refs with
 `taskctl project map set <id> --base-ref <ref> --merge-ref <ref>`, write
 `docs/agents/worktree-scope.json` first when part of the repository stays outside the card
 workflow, move an earlier run's `docs/agents/worktrees.md` to the new name first (both names
@@ -116,7 +124,16 @@ present is a conflict to report), write `docs/agents/branch-worktree-workflow.md
 offer the guard and run `scripts/worktree-init.mjs` only after its `--dry-run` is shown and
 the kinds accepted. Writing the page arms an already-installed guard; if a write is then
 denied, finish from `.worktrees/<slug>`. Codex hooks stay open until the user trusts them in
-`/hooks`. Then run `references/self-check.md` in full.
+`/hooks`.
+
+**Non-development.** Write no `docs/agents/branch-worktree-workflow.md`, no
+`docs/agents/worktree-scope.json`, declare no `base_ref`/`merge_ref`, offer no guard and never
+run `scripts/worktree-init.mjs`. The entry (step 5) and `CONTRIBUTING.md` (step 3) record that
+cards run without branches; an earlier run's page, scope file or declared refs are reported and
+asked about, never deleted silently.
+
+**Either way, then run `references/self-check.md` in full.** Every row gets a disposition; a
+non-development project reports C14 `n/a — non-development project` and still runs the rest.
 
 ## Boundaries
 

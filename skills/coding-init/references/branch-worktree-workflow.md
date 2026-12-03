@@ -8,14 +8,14 @@ best practice, not a mandatory install.
 
 ## Development work only
 
+The project type is step 1's record; this page is the development path and does not decide it.
 Branch management belongs to a project whose cards change the tree — features, bugs,
-implementation, refactors. Ask once whether that is what this project's cards produce, and
-recommend the answer the card-scope step recorded: development work gets branches; operations,
-research, coordination and writing do not.
+implementation, refactors.
 
-**Default: a non-development project does not get branch management.** Do not write the rules
-page or the scope file, do not declare `base_ref`/`merge_ref`, and do not offer the guard; record
-that the project's cards run without branches and stop this step. The host's `--workspace=shared`
+**Default: a non-development project does not get branch management.** A **non-development**
+project — operations, research, coordination, writing — stops here: it writes no rules page, no
+scope file, declares no `base_ref`/`merge_ref` and installs no guard, and its cards run without
+branches (the instruction entry and `CONTRIBUTING.md` say so). The host's `--workspace=shared`
 setting, not this project's rule, is what makes every card run in the checkout. If an earlier run
 wrote a page or declared refs, report them and ask — never delete them silently.
 
