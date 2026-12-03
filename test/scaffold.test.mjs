@@ -174,7 +174,7 @@ describe("skill definitions", () => {
       "meerkat-cli",
       "meerkat-chat",
       "meerkat-director",
-      "setup-meerkat",
+      "meerkat-setup",
       "coding-init",
       "jobs",
       "linus",

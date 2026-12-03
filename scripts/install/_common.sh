@@ -7,7 +7,7 @@
 #
 #   * `meerkat-cli` — the board. Every agent kind installs it (`install_skill`). It was
 #     `meerkat-taskpanel` before the rename; `install_skill` migrates a legacy directory.
-#   * `meerkat-director`, `meerkat-chat`, `setup-meerkat`, `coding-init` — the team layer.
+#   * `meerkat-director`, `meerkat-chat`, `meerkat-setup`, `coding-init` — the team layer.
 #     They follow the **primary** agent kind (`install_team_skills`): the explicit
 #     `--supervisor=enable` actor kind when one is named, else the first claude|codex|pi in
 #     normalized --target order.
@@ -217,7 +217,7 @@ resolve_agent_cli_dir() {
 board_skill_name() { printf '%s\n' "meerkat-cli"; }
 chat_skill_name() { printf '%s\n' "meerkat-chat"; }
 director_skill_name() { printf '%s\n' "meerkat-director"; }
-setup_skill_name() { printf '%s\n' "setup-meerkat"; }
+setup_skill_name() { printf '%s\n' "meerkat-setup"; }
 coding_init_skill_name() { printf '%s\n' "coding-init"; }
 
 # skill_host_valid <surface> — is this a personal-assistant skill host target?
@@ -1184,7 +1184,7 @@ ensure_agent_config_keys() {
 # keep_unlisted_env_keys <saved> <target> — re-append KEY=VALUE lines from <saved>
 #   whose key is absent from <target>. This installer owns the keys its template
 #   carries; every other key in the file belongs to the operator, or to the tool that
-#   wrote it — `setup-meerkat` records the team list here. A forced rewrite must not
+#   wrote it — `meerkat-setup` records the team list here. A forced rewrite must not
 #   delete those. Requires TP_ACTOR_KIND for the report line.
 keep_unlisted_env_keys() {
   saved="$1"
@@ -1239,7 +1239,7 @@ migrate_legacy_agent_config() {
 write_agent_config() {
   migrate_legacy_agent_config
   # A forced reinstall re-renders this file from the installer's template, so every
-  # key the template does not carry — the team list `setup-meerkat` writes, an
+  # key the template does not carry — the team list `meerkat-setup` writes, an
   # operator's own setting — would be deleted with it. Carry those across. A forced
   # run skips the migration above, so the legacy file is the only copy when the
   # program-root one does not exist yet.
@@ -1445,7 +1445,7 @@ install_skill() {
       return 0
     fi
     # Two things in a skill directory are authored by the operator, never shipped by
-    # this installer: the roles root (`setup-meerkat` writes it) and `projects.json`
+    # this installer: the roles root (`meerkat-setup` writes it) and `projects.json`
     # (the project → directory map). A forced reinstall replaces the skill, not them.
     # (A linked skill is skipped: moving through it would move the source's files.)
     if [ -d "$dest" ] && [ ! -L "$dest" ]; then

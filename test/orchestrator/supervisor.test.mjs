@@ -3625,7 +3625,7 @@ describe("parseArgs — the writer identity and roles root", () => {
   });
 
   it("falls back to one default writer identity when nothing names one", () => {
-    // setup-meerkat is optional: without TASKCTL_AGENT the loop still needs one
+    // meerkat-setup is optional: without TASKCTL_AGENT the loop still needs one
     // identity to write as. The empty config path is the point of the temp home —
     // a developer's installed agent config must not leak in. The config root is
     // *not* `--home`: unset, it falls back to the program root, so pin it.

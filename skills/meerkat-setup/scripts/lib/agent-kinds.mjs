@@ -3,7 +3,7 @@
  *
  * The setup skill runs from the installed skill directory, where the toolkit's `src/`
  * tree is not a sibling, so it cannot import the shared table. The map is therefore
- * duplicated here; `test/skill/setup-meerkat.test.mjs` asserts the loop subset matches
+ * duplicated here; `test/skill/meerkat-setup.test.mjs` asserts the loop subset matches
  * the toolkit's own table.
  */
 

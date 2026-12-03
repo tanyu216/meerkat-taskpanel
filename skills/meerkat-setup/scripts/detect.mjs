@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Read-only detection for `/setup-meerkat`.
+ * Read-only detection for `/meerkat-setup`.
  *
  * It answers: what is installed, which board is this CLI pointed at, is that
  * board local or remote, which skills/loop state/supervisor exist, which role
@@ -451,7 +451,9 @@ function discoverRoles(home, primaryKind, kindOrder) {
 function legacyRoles(home, project, kind, env, explicitDir = null) {
   const found = [];
   const loopSkill = skillDir(home, kind, "meerkat-loop");
-  if (existsSync(loopSkill)) found.push({ kind: "skill", path: loopSkill });
+  if (existsSync(loopSkill)) found.push({ kind: "skill", path: loopSkill, note: "the current skills replace it" });
+  const setupSkill = skillDir(home, kind, "setup-meerkat");
+  if (existsSync(setupSkill)) found.push({ kind: "skill", path: setupSkill, note: "the skill installed as `meerkat-setup` now" });
   for (const [label, path] of [
     ["loop-skill-roles", join(loopSkill, "roles")],
     ["project-roles", join(project, ".meerkat", "roles")],
@@ -677,18 +679,18 @@ async function main(argv) {
     : { reachable: false, health: null, error: "network probe disabled" };
   const taskctl = detectTaskctl(opts, checkout, opts.home, kind, env);
   const skills = {
-    board: detectSkill(opts.home, kind, "meerkat"),
+    board: detectSkill(opts.home, kind, "meerkat-cli"),
     chat: detectSkill(opts.home, kind, "meerkat-chat"),
     director: detectSkill(opts.home, kind, "meerkat-director"),
-    setup: detectSkill(opts.home, kind, "setup-meerkat"),
+    setup: detectSkill(opts.home, kind, "meerkat-setup"),
   };
   const skillsByKind = {};
   for (const candidate of Object.keys(AGENT_KINDS)) {
     skillsByKind[candidate] = {
-      board: detectSkill(opts.home, candidate, "meerkat").installed,
+      board: detectSkill(opts.home, candidate, "meerkat-cli").installed,
       chat: detectSkill(opts.home, candidate, "meerkat-chat").installed,
       director: detectSkill(opts.home, candidate, "meerkat-director").installed,
-      setup: detectSkill(opts.home, candidate, "setup-meerkat").installed,
+      setup: detectSkill(opts.home, candidate, "meerkat-setup").installed,
     };
   }
   const stateDir = loopStateDir(programRoot.dir ?? serverRoot(opts.home));
@@ -731,7 +733,7 @@ async function main(argv) {
     }
   }
   roles.kindOrder = kindOrder;
-  // The install record is a projection setup-meerkat maintains. Detection never
+  // The install record is a projection meerkat-setup maintains. Detection never
   // lets it override the disk discovery; it only reports how far the intent has
   // drifted, and which recorded roles no longer exist (orphans).
   const catalogPath = join(primaryConfigRoot.dir ?? serverRoot(opts.home), ROLE_CATALOG_FILENAME);
@@ -836,7 +838,7 @@ async function main(argv) {
       );
     } else {
       warnings.push(
-        `${retired.path} is a retired ${retired.kind === "skill" ? "meerkat-loop skill" : "roles tree"}; role skills under <kind>/skills/<role>/ replace it — reported only, nothing was deleted`,
+        `${retired.path} is a retired ${retired.kind === "skill" ? `skill — ${retired.note}` : "roles tree; role skills under <kind>/skills/<role>/ replace it"} — reported only, nothing was deleted`,
       );
     }
   }

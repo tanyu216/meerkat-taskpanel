@@ -72,12 +72,12 @@
 #                                                     (an upgrade refreshes a role
 #                                                      on the kind(s) that already
 #                                                      carry it, within --target)
-#   setup-meerkat      install/repair + migration   → the primary kind only
+#   meerkat-setup      install/repair + migration   → the primary kind only
 #   coding-init        project initialization        → the primary kind only
 #
 # The primary kind is the explicit --supervisor=enable actor kind when one was named,
 # else the first claude|codex|pi in normalized --target order (`--target all` → claude).
-# Move a role later with /setup-meerkat; the runtime finds meerkat-director wherever its
+# Move a role later with /meerkat-setup; the runtime finds meerkat-director wherever its
 # skill is installed.
 
 set -eu
@@ -257,13 +257,14 @@ director, the human console, the setup command, the system-initialization comman
 role skill (`skills/*/role.json`) — go to the **primary kind only**: the first claude|codex|pi
 in --target order (`--target all` → claude).
 
-  primary    <home>/<agent-dir>/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init,<roles>}
+  primary    <home>/<agent-dir>/skills/{meerkat-director,meerkat-chat,meerkat-setup,coding-init,<roles>}
   others     — the board skill only. An upgrade refreshes a role on every kind that
               already carries it and is in --target; a role whose only home is outside
               --target is reported and left alone.
 
-`/setup-meerkat` migrates a role between agent kinds and reports an old `meerkat-loop`
-roles tree as deprecated; a forced reinstall carries an existing one across untouched.
+`/meerkat-setup` migrates a role between agent kinds and reports retired leftovers — an old
+`meerkat-loop` roles tree, or a `setup-meerkat` directory from before that skill's rename —
+as deprecated; a forced reinstall carries an existing one across untouched.
 `install.sh` never deletes a copy it did not put in this run's target set.
 
 The team skills are always **copied**, never symlinked: --link names the board skill only,
@@ -1014,7 +1015,7 @@ EOF
             case " $carriers " in
               *" $kind "*) ;;
               *)
-                echo "install.sh: note: role $role is recorded on $kind but not on disk — disk wins (re-add it with /setup-meerkat)" >&2
+                echo "install.sh: note: role $role is recorded on $kind but not on disk — disk wins (re-add it with /meerkat-setup)" >&2
                 ;;
             esac
           done
@@ -1031,7 +1032,7 @@ EOF
         case " $TARGETS " in
           *" $kind "*) assigned="$assigned $kind" ;;
           *)
-            echo "install.sh: note: role $role lives on $kind, which is not in --target — left unrefreshed (add $kind to --target, or move it with /setup-meerkat)" >&2
+            echo "install.sh: note: role $role lives on $kind, which is not in --target — left unrefreshed (add $kind to --target, or move it with /meerkat-setup)" >&2
             ;;
         esac
       done

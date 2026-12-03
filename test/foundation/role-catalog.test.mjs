@@ -302,7 +302,7 @@ describe("role-catalog — the install record", () => {
   it("normalizes record metadata, drops empty orphans and keeps the rest", () => {
     const catalog = catalogOf([], {
       updated_at: "2026-01-01T00:00:00.000Z",
-      updated_by: "setup-meerkat",
+      updated_by: "meerkat-setup",
       orphans: [
         { id: "old", agent: "Old", recorded_on: ["codex"] },
         { id: "empty", agent: "Empty", recorded_on: [] },
@@ -310,7 +310,7 @@ describe("role-catalog — the install record", () => {
       ],
     });
     assert.equal(catalog.record.updated_at, "2026-01-01T00:00:00.000Z");
-    assert.equal(catalog.record.updated_by, "setup-meerkat");
+    assert.equal(catalog.record.updated_by, "meerkat-setup");
     assert.deepEqual(catalog.record.orphans, [{ id: "old", agent: "Old", recorded_on: ["codex"] }]);
   });
 
@@ -320,7 +320,7 @@ describe("role-catalog — the install record", () => {
         catalogRole("jobs", "Jobs", ["claude"], ["claude"]),
         catalogRole("old", "Old", ["codex"], ["codex"]),
       ],
-      { updated_at: "2026-01-01T00:00:00.000Z", updated_by: "setup-meerkat", orphans: [] },
+      { updated_at: "2026-01-01T00:00:00.000Z", updated_by: "meerkat-setup", orphans: [] },
     );
     const discovered = catalogOf([catalogRole("jobs", "Jobs", ["claude"])]);
     const merged = mergeDiscoveredCatalog({
@@ -330,7 +330,7 @@ describe("role-catalog — the install record", () => {
     });
     assert.deepEqual(merged.roles[0].recorded_on, ["claude"]);
     assert.deepEqual(merged.record.orphans, [{ id: "old", agent: "Old", recorded_on: ["codex"] }]);
-    assert.equal(merged.record.updated_by, "setup-meerkat");
+    assert.equal(merged.record.updated_by, "meerkat-setup");
     assert.equal(merged.updated_at, "2026-02-02T00:00:00.000Z");
   });
 
@@ -354,7 +354,7 @@ describe("role-catalog — the install record", () => {
       entries: [{ id: "jobs", recorded_on: ["codex"] }],
       diskRoles,
       now: new Date("2026-02-02T00:00:00.000Z"),
-      updatedBy: "setup-meerkat",
+      updatedBy: "meerkat-setup",
     });
     assert.equal(result.changed, true);
     assert.deepEqual(result.unknown, []);
@@ -363,7 +363,7 @@ describe("role-catalog — the install record", () => {
     assert.deepEqual(jobs.installed_on, ["codex"]);
     assert.deepEqual(jobs.recorded_on, ["codex"]);
     assert.deepEqual(linus.recorded_on, ["claude"]);
-    assert.equal(result.catalog.record.updated_by, "setup-meerkat");
+    assert.equal(result.catalog.record.updated_by, "meerkat-setup");
   });
 
   it("records a role with no disk carrier as an orphan, and forget clears it", () => {
@@ -372,7 +372,7 @@ describe("role-catalog — the install record", () => {
       catalog,
       entries: [{ id: "old", recorded_on: ["codex"] }],
       diskRoles: new Map(),
-      updatedBy: "setup-meerkat",
+      updatedBy: "meerkat-setup",
     });
     assert.equal(moved.catalog.roles.length, 0);
     assert.deepEqual(moved.catalog.record.orphans, [{ id: "old", agent: "Old", recorded_on: ["codex"] }]);
@@ -381,7 +381,7 @@ describe("role-catalog — the install record", () => {
       catalog: moved.catalog,
       forget: ["old"],
       diskRoles: new Map(),
-      updatedBy: "setup-meerkat",
+      updatedBy: "meerkat-setup",
     });
     assert.deepEqual(forgotten.catalog.record.orphans, []);
   });
@@ -389,7 +389,7 @@ describe("role-catalog — the install record", () => {
   it("is idempotent: an unchanged patch keeps the record timestamp", () => {
     const catalog = catalogOf(
       [catalogRole("jobs", "Jobs", ["claude"], ["claude"])],
-      { updated_at: "2026-01-01T00:00:00.000Z", updated_by: "setup-meerkat", orphans: [] },
+      { updated_at: "2026-01-01T00:00:00.000Z", updated_by: "meerkat-setup", orphans: [] },
     );
     const diskRoles = new Map([["jobs", { ...projectRole(role()), installed_on: ["claude"] }]]);
     const result = applyRoleRecord({
@@ -397,7 +397,7 @@ describe("role-catalog — the install record", () => {
       entries: [{ id: "jobs", recorded_on: ["claude"] }],
       diskRoles,
       now: new Date("2026-02-02T00:00:00.000Z"),
-      updatedBy: "setup-meerkat",
+      updatedBy: "meerkat-setup",
     });
     assert.equal(result.changed, false);
     assert.equal(result.catalog.record.updated_at, "2026-01-01T00:00:00.000Z");
@@ -424,7 +424,7 @@ describe("role-catalog — the install record", () => {
   it("validates the role record payload strictly", () => {
     const ok = normalizeRoleRecordPayload({
       schema: ROLE_RECORD_SCHEMA,
-      updated_by: "setup-meerkat",
+      updated_by: "meerkat-setup",
       roles: [{ id: "jobs", recorded_on: ["claude"] }],
       forget: ["old"],
     });

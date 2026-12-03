@@ -918,7 +918,7 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
   });
 
   it("scans the public pool as the discovered Worker role, not as the writer identity", () => {
-    // setup-meerkat may never have run, so no scan-set key exists — none is needed:
+    // meerkat-setup may never have run, so no scan-set key exists — none is needed:
     // the Worker role skill is what owns the public pool. The writer identity
     // (`pollbot`, from USER) must not become claimable by accident.
     const dir = tempDir("tp-entry-poll-worker-");

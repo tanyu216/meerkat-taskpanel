@@ -157,11 +157,11 @@ When a worker cannot decide something, it asks the director; the director decide
 
 The five roles that ship with the board — `jobs`, `linus`, `turing`, `reviewer` and `worker` — describe one process: software development. That is the system's default scenario, not the board's limit. On the board everything is a card, a role or a graph, so a different business process is just a different set of roles plus a graph that orders them. Write your stages into `docs/agents/epic-graphs.md` ([Define your own task orchestration](#define-your-own-task-orchestration) shows the format), install one role per stage, and the same lifecycle — claim, deliver with evidence, independent review, acceptance — carries your process with the same append-only trail. Research pipelines, editorial review, data operations, release runbooks: anything you can state as stages with acceptance criteria runs here.
 
-`/setup-meerkat` builds a role from the shipped template. You give it an id, choose what work it takes — `worker` claims ordinary cards, `reviewer` takes only reviews — and describe the scope it owns. It writes only into an installed kind's skills tree, and `taskctl role list` then shows the new assignee. The two halves fit together: a graph names a role per stage and card creation is refused until every role in it is installed, so install the roles your graph needs first.
+`/meerkat-setup` builds a role from the shipped template. You give it an id, choose what work it takes — `worker` claims ordinary cards, `reviewer` takes only reviews — and describe the scope it owns. It writes only into an installed kind's skills tree, and `taskctl role list` then shows the new assignee. The two halves fit together: a graph names a role per stage and card creation is refused until every role in it is installed, so install the roles your graph needs first.
 
 ```text
-/setup-meerkat add an assignee role: data migration
-/setup-meerkat move the reviewer role to codex
+/meerkat-setup add an assignee role: data migration
+/meerkat-setup move the reviewer role to codex
 ```
 
 ## Repository layout
@@ -182,7 +182,7 @@ meerkat-taskpanel/
 ├── skills/                       # meerkat (board), meerkat-director (decisions),
 │                                 #   meerkat-chat (the human's live console),
 │                                 #   jobs/linus/turing/reviewer/worker (roles),
-│                                 #   setup-meerkat (four steps; primary-kind copy),
+│                                 #   meerkat-setup (four steps; primary-kind copy),
 │                                 #   coding-init (project initialization; primary-kind copy)
 ├── .claude-plugin/               # marketplace + the board plugin manifest (plugin root = the repo root)
 ├── .pi/                          # the Pi extension (declared by package.json's `pi` field)

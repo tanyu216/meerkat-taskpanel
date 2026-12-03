@@ -1,5 +1,5 @@
 /**
- * The setup-meerkat skill's deterministic surface.
+ * The meerkat-setup skill's deterministic surface.
  *
  * The scripts are standalone (Node builtins only), so the tests drive them as child
  * processes against throwaway HOMEs and projects. Detection must never write: it reports
@@ -28,14 +28,14 @@ import { describe, it } from "node:test";
 import { AGENT_DIRS } from "../../src/orchestrator/options.mjs";
 import { normalizeRoleRecordPayload, roleRecordDrift } from "../../src/foundation/role-catalog.mjs";
 import { baseEnv } from "../helpers/base-env.mjs";
-import { LOOP_KINDS } from "../../skills/setup-meerkat/scripts/lib/agent-kinds.mjs";
+import { LOOP_KINDS } from "../../skills/meerkat-setup/scripts/lib/agent-kinds.mjs";
 import {
   buildRecordPayload,
   roleDrift,
-} from "../../skills/setup-meerkat/scripts/lib/role-catalog-read.mjs";
+} from "../../skills/meerkat-setup/scripts/lib/role-catalog-read.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const SKILL = join(ROOT, "skills", "setup-meerkat");
+const SKILL = join(ROOT, "skills", "meerkat-setup");
 const DETECT = join(SKILL, "scripts", "detect.mjs");
 const CONFIGURE = join(SKILL, "scripts", "configure-env.mjs");
 
@@ -89,7 +89,7 @@ describe("skill frontmatter and the four-step shape", () => {
   it("is a command-only skill with a substantial description", () => {
     const text = readFileSync(join(SKILL, "SKILL.md"), "utf8");
     assert.match(text, /^---\r?\n/);
-    assert.match(text, /\nname: setup-meerkat\n/);
+    assert.match(text, /\nname: meerkat-setup\n/);
     assert.match(text, /\ndisable-model-invocation: true\n/);
     const description = text.match(/\ndescription: ([^\n]+)/)?.[1] ?? "";
     assert.ok(description.length >= 20);
@@ -275,7 +275,7 @@ describe("skill frontmatter and the four-step shape", () => {
 
   it("keeps the skill-creator eval prompts parseable", () => {
     const evals = JSON.parse(readFileSync(join(SKILL, "evals", "evals.json"), "utf8"));
-    assert.equal(evals.skill_name, "setup-meerkat");
+    assert.equal(evals.skill_name, "meerkat-setup");
     assert.equal(evals.evals.length, 10);
     for (const entry of evals.evals) {
       assert.equal(typeof entry.prompt, "string");
@@ -410,8 +410,10 @@ describe("detect.mjs — read-only discovery", () => {
   it("reports retired role trees without reading or deleting them", (t) => {
     const home = temp(t);
     const project = temp(t);
-    // A retired loop skill, a project roles tree and the retired env pointer.
+    // A retired loop skill, the setup skill's pre-rename directory, a project roles
+    // tree and the retired env pointer.
     mkdirSync(join(home, ".claude", "skills", "meerkat-loop", "roles"), { recursive: true });
+    mkdirSync(join(home, ".claude", "skills", "setup-meerkat"), { recursive: true });
     mkdirSync(join(project, ".meerkat", "roles"), { recursive: true });
     const retired = join(project, ".meerkat", "roles");
     const before = tree(retired);
@@ -423,7 +425,12 @@ describe("detect.mjs — read-only discovery", () => {
     );
     assert.equal(result.status, 0, result.stderr);
     const kinds = result.body.legacy.map((entry) => entry.kind).sort();
-    assert.deepEqual(kinds, ["loop-skill-roles", "project-roles", "roles-dir-env", "skill"]);
+    assert.deepEqual(kinds, ["loop-skill-roles", "project-roles", "roles-dir-env", "skill", "skill"]);
+    assert.match(
+      result.body.warnings.join("\n"),
+      /setup-meerkat.*installed as `meerkat-setup` now/s,
+      "the pre-rename setup directory is reported with its replacement",
+    );
     assert.ok(result.body.actions.includes("report-retired-role-trees"));
     assert.match(result.body.warnings.join("\n"), /retired/);
     assert.deepEqual(tree(retired), before, "detection never reads or deletes a retired tree");
@@ -593,7 +600,7 @@ describe("detect.mjs — the install record", () => {
         updated_at: null,
         record: {
           updated_at: "2026-01-01T00:00:00.000Z",
-          updated_by: "setup-meerkat",
+          updated_by: "meerkat-setup",
           orphans: [{ id: "old", agent: "Old", recorded_on: ["pi"] }],
         },
         roles: [
@@ -613,7 +620,7 @@ describe("detect.mjs — the install record", () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.body.record.present, true);
     assert.equal(result.body.record.usable, true);
-    assert.equal(result.body.record.updated_by, "setup-meerkat");
+    assert.equal(result.body.record.updated_by, "meerkat-setup");
     assert.deepEqual(result.body.roles.list[0].recordedOn, ["codex"]);
     assert.deepEqual(result.body.roles.list[0].drift, {
       state: "drift",
@@ -669,14 +676,14 @@ describe("detect.mjs — the install record", () => {
     assert.equal(result.status, 0, result.stderr);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.schema, "meerkat-role-record/1");
-    assert.equal(payload.updated_by, "setup-meerkat");
+    assert.equal(payload.updated_by, "meerkat-setup");
     assert.deepEqual(payload.roles, [{ id: "jobs", recorded_on: ["claude"] }]);
     assert.equal(result.stdout.includes("reachable"), false, "no detection report and no probe");
     assert.equal(existsSync(join(configDir, "roles.json")), false, "the payload is read-only");
   });
 });
 
-describe("setup-meerkat role record reader — parity with the toolkit", () => {
+describe("meerkat-setup role record reader — parity with the toolkit", () => {
   it("mirrors the toolkit's drift for the same fixtures", () => {
     for (const fixture of [
       { installed_on: ["claude"], recorded_on: ["claude"] },
@@ -729,6 +736,9 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
     director("codex");
     chat("claude");
     chat("codex");
+    const board = join(home, ".claude", "skills", "meerkat-cli");
+    mkdirSync(board, { recursive: true });
+    writeFileSync(join(board, "SKILL.md"), "# board\n");
     role("claude", "jobs", "Jobs");
     role("claude", "linus", "Linus");
     role("claude", "reviewer", "Reviewer", ["reviewer"]);
@@ -757,6 +767,7 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
 
     const claude = result.body.platforms.claude;
     assert.equal(claude.skills.director, true);
+    assert.equal(claude.skills.board, true, "the board skill is detected at its installed name");
     assert.equal(claude.skills.chat, true, "the human console is part of the bundle");
     assert.ok(claude.skills.names.includes("tdd"), "the installed skill names are reported");
     assert.ok(claude.skills.names.includes("jobs"), "the installed role skill is named");
@@ -878,7 +889,7 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
   });
 
   it("is deterministic and never forces a split: one platform, or none", async () => {
-    const { recommendRolePlatforms } = await import("../../skills/setup-meerkat/scripts/detect.mjs");
+    const { recommendRolePlatforms } = await import("../../skills/meerkat-setup/scripts/detect.mjs");
     const roles = [
       { id: "jobs", agent: "Jobs", lanes: ["worker"] },
       { id: "linus", agent: "Linus", lanes: ["worker"] },

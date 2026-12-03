@@ -269,7 +269,7 @@ describe("role-sync — through poll", () => {
         updated_at: "2026-01-01T00:00:00.000Z",
         record: {
           updated_at: "2026-01-01T00:00:00.000Z",
-          updated_by: "setup-meerkat",
+          updated_by: "meerkat-setup",
           orphans: [],
         },
         roles: [
@@ -285,7 +285,7 @@ describe("role-sync — through poll", () => {
     const data = JSON.parse(readFileSync(catalog, "utf8"));
     assert.deepEqual(data.roles.map((entry) => entry.id), ["jobs"]);
     assert.deepEqual(data.roles[0].recorded_on, ["claude"], "the poll keeps the record");
-    assert.equal(data.record.updated_by, "setup-meerkat");
+    assert.equal(data.record.updated_by, "meerkat-setup");
     assert.deepEqual(data.record.orphans, [{ id: "old", agent: "Old", recorded_on: ["codex"] }]);
   });
 });

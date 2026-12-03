@@ -5,7 +5,7 @@
  * A role is a skill; some agent kinds can also address a role by a native agent
  * name (Claude `.claude/agents/<name>.md`, Codex `.codex/agents/<name>.toml`,
  * Pi `.pi/agent/agents/<name>.md`). Those definitions used to be static templates
- * copied by setup-meerkat; they are now derived from the same `role.json` the
+ * copied by meerkat-setup; they are now derived from the same `role.json` the
  * supervisor reads, so a role edit cannot leave a stale definition behind.
  *
  * Written files carry a marker line. A file without the marker is somebody
@@ -225,7 +225,7 @@ function main(argv) {
   for (const path of result.written) console.log(`${opts.dryRun ? "would write" : "wrote"} ${path}`);
   for (const path of result.unchanged) console.log(`unchanged ${path}`);
   for (const path of result.stale) {
-    console.log(`stale ${path} (role not carried on ${opts.kind}; left in place — /setup-meerkat can move it)`);
+    console.log(`stale ${path} (role not carried on ${opts.kind}; left in place — /meerkat-setup can move it)`);
   }
   for (const path of result.conflicts) {
     console.error(`conflict ${path}: a file without the generated marker; re-run with --force to replace it`);

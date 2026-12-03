@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Instantiates an approved architecture package. The package is the input: the command writes what
 it records and never re-decides it — a missing or contradictory fact is a question for the
-architecture owner. Board installation, configuration and roles are `setup-meerkat`'s; card
+architecture owner. Board installation, configuration and roles are `meerkat-setup`'s; card
 mechanics are the `meerkat-cli` board skill's. Human-invoked (`/coding-init`): a card never calls it.
 
 ## Steps at a glance
@@ -141,7 +141,7 @@ non-development project reports C14 `n/a — non-development project` and still 
   implementation owner.
 - Show any host-changing plan before it runs; install only what is missing.
 - Keep secrets out of files, logs and commands; a credential is a finding.
-- Leave board installation and roles to `setup-meerkat` and card mechanics to the board skill.
+- Leave board installation and roles to `meerkat-setup` and card mechanics to the board skill.
 
 ## Files
 

@@ -1,5 +1,5 @@
 /**
- * `taskctl role record` — setup-meerkat's placement writer.
+ * `taskctl role record` — meerkat-setup's placement writer.
  *
  * The verb patches the record in `<config root>/roles.json`; it never changes
  * routing. `installed_on` is recomputed from the disk scan, a role with no disk
@@ -107,7 +107,7 @@ describe("cli/role record", () => {
         source: "skills",
         primary_kind: "claude",
         updated_at: "2026-01-01T00:00:00.000Z",
-        record: { updated_at: "2026-01-01T00:00:00.000Z", updated_by: "setup-meerkat", orphans: [] },
+        record: { updated_at: "2026-01-01T00:00:00.000Z", updated_by: "meerkat-setup", orphans: [] },
         roles: [
           { id: "jobs", agent: "Jobs", lanes: ["worker"], installed_on: ["codex"], recorded_on: ["codex"] },
           { id: "linus", agent: "Linus", lanes: ["worker"], installed_on: ["claude"], recorded_on: ["claude"] },
@@ -137,7 +137,7 @@ describe("cli/role record", () => {
         source: "skills",
         primary_kind: "claude",
         updated_at: null,
-        record: { updated_at: null, updated_by: "setup-meerkat", orphans: [] },
+        record: { updated_at: null, updated_by: "meerkat-setup", orphans: [] },
         roles: [
           { id: "old", agent: "Old", lanes: ["worker"], installed_on: ["codex"], recorded_on: ["codex"] },
         ],

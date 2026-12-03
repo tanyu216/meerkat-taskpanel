@@ -1433,7 +1433,7 @@ export function runSupervisorAction(options) {
     log(
       scan.source === "discovered"
         ? `supervisor:   scan set: ${scan.agents.join(",")} (discovered worker and reviewer roles)`
-        : "supervisor:   scan set: none — no role skill is installed (run setup-meerkat)",
+        : "supervisor:   scan set: none — no role skill is installed (run meerkat-setup)",
     );
     const names = scheduler === "auto" ? ["launchd", "systemd", "cron"] : [requested];
     let subscribeUnitLoaded = null;

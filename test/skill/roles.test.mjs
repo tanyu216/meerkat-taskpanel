@@ -1,7 +1,7 @@
 /**
  * The five standalone role skills — Jobs, Linus, Turing, Reviewer and Worker.
  *
- * They used to live as a team template under `skills/setup-meerkat/assets/team/`.
+ * They used to live as a team template under `skills/meerkat-setup/assets/team/`.
  * Each is now a skill in its own right: `SKILL.md` (the workflow entry), `role.json`
  * (the machine-readable identity the setup detector discovers) and `references/`
  * (branch workflows, self-checks, reviewer protocol and security material).
@@ -194,7 +194,7 @@ describe("role skills: identity, discovery and model invocation", () => {
     ]) {
       assert.match(text, pattern, `the role shapes route ${shape}`);
     }
-    const setup = readFileSync(join(SKILLS, "setup-meerkat", "SKILL.md"), "utf8");
+    const setup = readFileSync(join(SKILLS, "meerkat-setup", "SKILL.md"), "utf8");
     assert.match(setup, /exactly one\s+accountable role/i, "one accountable role per shape");
     assert.match(setup, /shape none describes goes to \*\*Worker\*\*/i, "Worker is the fallback");
     assert.match(setup, /reviewer must be\s+independent/i, "the reviewer is independent");
@@ -950,7 +950,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     // architecture flow leaves it alone rather than duplicating it.
     const arch = read("linus", "references/architecture-workflow.md");
     const check = arch; // the architecture audit leaves the task entry to the install
-    const setup = readFileSync(join(SKILLS, "setup-meerkat", "SKILL.md"), "utf8");
+    const setup = readFileSync(join(SKILLS, "meerkat-setup", "SKILL.md"), "utf8");
 
     const step5 = initRef("references/agent-instructions.md");
     const step4 = arch.slice(arch.indexOf("### 4."), arch.indexOf("### 5."));
@@ -971,7 +971,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const linusIdentity = roleJson("linus");
     const impl = read("linus", "references/work.md");
     const check = read("linus", "references/work.md");
-    const setup = readFileSync(join(SKILLS, "setup-meerkat", "SKILL.md"), "utf8");
+    const setup = readFileSync(join(SKILLS, "meerkat-setup", "SKILL.md"), "utf8");
     const rounds = readFileSync(
       join(SKILLS, "meerkat-director", "references", "rounds.md"),
       "utf8",
@@ -1089,7 +1089,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const turingCheck = read("turing", "references/self-check.md");
     const reviewer = read("reviewer");
     const prompt = read("reviewer", "references/reviewer-handoff.md");
-    const setup = readFileSync(join(SKILLS, "setup-meerkat", "SKILL.md"), "utf8");
+    const setup = readFileSync(join(SKILLS, "meerkat-setup", "SKILL.md"), "utf8");
 
     assert.match(jobs, /## Handoff/);
     assert.match(jobs, /design\/specs\/<content-slug>\.md/);

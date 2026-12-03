@@ -3,7 +3,7 @@
 Run each prompt with the skill and without it (baseline), using a throwaway HOME and
 project. The machine-readable twin is `evals/evals.json`; this page is the human-readable
 index. Board installation, configuration and role placement have their own eval set in the
-`setup-meerkat` skill.
+`meerkat-setup` skill.
 
 ## 1. Project card scope
 

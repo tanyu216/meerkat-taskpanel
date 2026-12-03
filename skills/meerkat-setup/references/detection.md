@@ -103,7 +103,7 @@ the per-kind config `TASKCTL_HUMAN` / `MEERKAT_TASKPANEL_HUMAN_NAME`, the render
                     "singlePlatform": "claude", "singlePlatformAgents": ["Jobs", "Linus", "Turing", "Reviewer"],
                     "assignments": [{"roleId": "turing", "agent": "Turing", "platform": "codex", "tags": ["tests"]}]},
   "record": {"path": "…/roles.json", "present": true, "usable": true, "error": null,
-             "updated_at": "…", "updated_by": "setup-meerkat",
+             "updated_at": "…", "updated_by": "meerkat-setup",
              "orphans": [{"id": "old", "agent": "Old", "recorded_on": ["pi"]}],
              "drift": [{"id": "jobs", "state": "drift", "missing": ["codex"], "unrecorded": ["claude"]}]},
   "loopState": {"installed": true, "path": "…"},

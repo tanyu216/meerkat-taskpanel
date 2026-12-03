@@ -1,10 +1,10 @@
 ---
-name: setup-meerkat
-description: Install, upgrade, configure and extend Meerkat TaskPanel on this machine, one capability at a time — taskctl/taskd install and upgrade, taskctl/taskd configuration and conflict repair, moving Jobs/Linus/Turing/custom roles between agent platforms, and creating a new role from the shipped template. Use whenever the user runs /setup-meerkat or asks to set up, upgrade, repair, configure, migrate or extend Meerkat TaskPanel, even if they do not name the skill. Project initialization — scaffold, build entry, documents, docs/agents rules, worktrees — is coding-init's.
+name: meerkat-setup
+description: Install, upgrade, configure and extend Meerkat TaskPanel on this machine, one capability at a time — taskctl/taskd install and upgrade, taskctl/taskd configuration and conflict repair, moving Jobs/Linus/Turing/custom roles between agent platforms, and creating a new role from the shipped template. Use whenever the user runs /meerkat-setup or asks to set up, upgrade, repair, configure, migrate or extend Meerkat TaskPanel, even if they do not name the skill. Project initialization — scaffold, build entry, documents, docs/agents rules, worktrees — is coding-init's.
 disable-model-invocation: true
 ---
 
-# setup-meerkat
+# meerkat-setup
 
 Four capabilities, worked as **four steps in a fixed order**, one step at a time:
 
@@ -199,7 +199,7 @@ unmarked operator file is kept and reported). A differing target needs a separat
 ```bash
 install.sh --target <kind>
 node <skill-dir>/scripts/detect.mjs --role-record-payload \
-  | taskctl role record --file - --home <home> --updated-by setup-meerkat
+  | taskctl role record --file - --home <home> --updated-by meerkat-setup
 ```
 
 Then read `taskctl loop`; the scan set must name Worker and every role whose cards are
@@ -286,7 +286,7 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
 ## Files
 
 ```text
-skills/setup-meerkat/
+skills/meerkat-setup/
 ├── SKILL.md
 ├── references/{detection,install-upgrade,config,roles-platforms,new-role,evals}.md
 ├── assets/role-template/{SKILL.md,role.json,references/{workflow,self-check,reviewer-handoff}.md}

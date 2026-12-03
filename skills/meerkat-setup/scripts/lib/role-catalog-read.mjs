@@ -5,7 +5,7 @@
  * `src/` tree is not a sibling, so it cannot import `src/foundation/role-catalog.mjs`.
  * This module is the minimal mirror of the parts detection needs: the record,
  * the drift between `recorded_on` and the discovered `installed_on`, and the
- * payload `taskctl role record --file -` accepts. `test/skill/setup-meerkat.test.mjs`
+ * payload `taskctl role record --file -` accepts. `test/skill/meerkat-setup.test.mjs`
  * compares its answers with the toolkit's for the same fixtures.
  *
  * Read-only. Node builtins only.
@@ -147,7 +147,7 @@ export function readInstallRecord(file) {
  * @param {string} [updatedBy]
  * @returns {{schema: string, updated_by: string, roles: Array<{id: string, recorded_on: string[]}>}}
  */
-export function buildRecordPayload(roles, updatedBy = "setup-meerkat") {
+export function buildRecordPayload(roles, updatedBy = "meerkat-setup") {
   return {
     schema: ROLE_RECORD_SCHEMA,
     updated_by: updatedBy,

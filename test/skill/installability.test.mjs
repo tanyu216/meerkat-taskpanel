@@ -167,9 +167,9 @@ describe("installed skills: self-contained references", () => {
 
   it("keeps the role scaffold's question path board-mediated", () => {
     const surfaces = [
-      ["role template", join(SKILLS, "setup-meerkat", "assets", "role-template", "SKILL.md")],
-      ["role template identity", join(SKILLS, "setup-meerkat", "assets", "role-template", "role.json")],
-      ["scaffold", join(SKILLS, "setup-meerkat", "scripts", "scaffold-role.mjs")],
+      ["role template", join(SKILLS, "meerkat-setup", "assets", "role-template", "SKILL.md")],
+      ["role template identity", join(SKILLS, "meerkat-setup", "assets", "role-template", "role.json")],
+      ["scaffold", join(SKILLS, "meerkat-setup", "scripts", "scaffold-role.mjs")],
     ];
     for (const [name, file] of surfaces) {
       const text = readFileSync(file, "utf8");

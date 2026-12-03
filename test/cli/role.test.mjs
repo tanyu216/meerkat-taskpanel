@@ -255,12 +255,12 @@ describe("cli/role — sync", () => {
     assert.equal(codeOf(wrongSchema), "CLI_USAGE");
   });
 
-  it("preserves the record setup-meerkat wrote", () => {
+  it("preserves the record meerkat-setup wrote", () => {
     const dir = configDir();
     const file = join(dir, "roles.json");
     const seeded = {
       ...payload([role("jobs", "Jobs")]),
-      record: { updated_at: "2026-01-02T00:00:00.000Z", updated_by: "setup-meerkat", orphans: [] },
+      record: { updated_at: "2026-01-02T00:00:00.000Z", updated_by: "meerkat-setup", orphans: [] },
     };
     seeded.roles[0].recorded_on = ["claude"];
     writeFileSync(file, JSON.stringify(seeded), "utf8");
@@ -273,7 +273,7 @@ describe("cli/role — sync", () => {
 
     const after = JSON.parse(readFileSync(file, "utf8"));
     assert.deepEqual(after.roles[0].recorded_on, ["claude"]);
-    assert.equal(after.record.updated_by, "setup-meerkat");
+    assert.equal(after.record.updated_by, "meerkat-setup");
   });
 
   it("moves a vanished recorded role to orphans instead of erasing it", () => {
@@ -281,7 +281,7 @@ describe("cli/role — sync", () => {
     const file = join(dir, "roles.json");
     const seeded = {
       ...payload([role("jobs", "Jobs"), role("old", "Old")]),
-      record: { updated_at: null, updated_by: "setup-meerkat", orphans: [] },
+      record: { updated_at: null, updated_by: "meerkat-setup", orphans: [] },
     };
     seeded.roles.find((entry) => entry.id === "jobs").recorded_on = ["claude"];
     const old = seeded.roles.find((entry) => entry.id === "old");

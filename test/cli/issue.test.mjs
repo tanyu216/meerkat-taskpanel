@@ -1651,7 +1651,7 @@ describe("cli/issue — claim and stale recovery", () => {
   });
 
   it("claims an unassigned card as a name the board has never seen, and records the route", async () => {
-    // No setup-meerkat, no team: the only thing a fresh agent has is its own
+    // No meerkat-setup, no team: the only thing a fresh agent has is its own
     // name. An empty assignee is the open pool, so the claim must be accepted —
     // and it records the claimant as the route, so a claimed card is never left
     // unowned. (A card already routed elsewhere keeps its assignee.)

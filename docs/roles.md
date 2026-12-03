@@ -109,7 +109,7 @@ set it discovered, and the file exists for humans and the skills.
 ## The install record
 
 `roles.json` also carries the **install record**: `recorded_on` per role (the placement
-setup-meerkat approved) and `record.orphans` (recorded roles with no disk carrier). It is a
+meerkat-setup approved) and `record.orphans` (recorded roles with no disk carrier). It is a
 projection, not a second routing source:
 
 - `installed_on` is the disk discovery and the only routing/assignee input;

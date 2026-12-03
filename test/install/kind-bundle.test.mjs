@@ -820,7 +820,7 @@ describe("agent bundle: --force preserves operator data", () => {
 
     const config = join(kindConfigDirFor(home), ".env.claude");
     const before = readFileSync(config, "utf8");
-    // An operator-owned key (written through `/setup-meerkat` or by hand) that the
+    // An operator-owned key (written through `/meerkat-setup` or by hand) that the
     // installer's template does not carry must survive a forced rewrite.
     writeFileSync(config, `${before}MEERKAT_TASKPANEL_SLA_LEADER=alice\n`, "utf8");
 

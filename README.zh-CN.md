@@ -157,11 +157,11 @@ Worker 拿不定主意时会先问 director；director 能决定就直接决定�
 
 看板自带五个角色 —— `jobs`、`linus`、`turing`、`reviewer` 和 `worker` —— 它们合起来描述的是软件研发这一种流程。那只是系统默认场景，不是看板的边界。看板上的一切无非卡、角色和图：换一套业务流程，就是换一组角色，再加一张规定先后顺序的图。把需要的阶段写进 `docs/agents/epic-graphs.md`（格式见[定义自己的任务编排](#定义自己的任务编排)），为每个阶段装好角色，同一套「认领 → 交付证据 → 独立评审 → 验收」的生命周期就会带着同样只增不改的轨迹跑你的流程 —— 调研流水线、内容审校、数据运营、发布手册，只要你能说清阶段和验收标准，就能建到看板上跑。
 
-`/setup-meerkat` 会按自带模板创建一个角色。你给它一个 id，选定它接哪类工作（`worker` 认领普通卡，`reviewer` 只接评审卡），再说明它负责的范围；它只会写进已安装平台的 skills 树，之后用 `taskctl role list` 就能看到它。两者是配合关系：图里每个阶段都要指名一个角色，角色没装好建卡会被拒绝，所以先把图需要的角色装好。
+`/meerkat-setup` 会按自带模板创建一个角色。你给它一个 id，选定它接哪类工作（`worker` 认领普通卡，`reviewer` 只接评审卡），再说明它负责的范围；它只会写进已安装平台的 skills 树，之后用 `taskctl role list` 就能看到它。两者是配合关系：图里每个阶段都要指名一个角色，角色没装好建卡会被拒绝，所以先把图需要的角色装好。
 
 ```text
-/setup-meerkat 新增一个角色：数据迁移
-/setup-meerkat 把 reviewer 角色迁到 codex
+/meerkat-setup 新增一个角色：数据迁移
+/meerkat-setup 把 reviewer 角色迁到 codex
 ```
 
 ## 仓库结构
@@ -182,7 +182,7 @@ meerkat-taskpanel/
 ├── skills/                       # meerkat（看板）、meerkat-director（决策）、
 │                                 #   meerkat-chat（人的实时对话台）、
 │                                 #   jobs/linus/turing/reviewer/worker（角色）、
-│                                 #   setup-meerkat（四个轮次；复制给主平台）、
+│                                 #   meerkat-setup（四个轮次；复制给主平台）、
 │                                 #   coding-init（项目初始化；复制给主平台）
 ├── .claude-plugin/               # marketplace + board 插件清单（插件根 = 仓根）
 ├── .pi/                          # Pi 扩展（由 package.json 的 `pi` 字段声明）
