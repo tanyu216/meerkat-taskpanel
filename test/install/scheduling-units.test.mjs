@@ -267,7 +267,7 @@ describe("install.sh: scheduling units", () => {
     assert.equal(existsSync(join(home, ".codex", "scheduling")), false);
     assert.equal(existsSync(join(home, ".codex", "meerkat-taskpanel-claim.sh")), false);
     // The skill, AGENTS.md and shim are unaffected.
-    assert.ok(existsSync(join(home, ".codex", "skills", "meerkat", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".codex", "skills", "meerkat-cli", "SKILL.md")));
     assert.ok(existsSync(join(home, ".codex", "AGENTS.md")));
   });
 
@@ -287,7 +287,7 @@ describe("install.sh: scheduling units", () => {
     assert.equal(run.status, 0, run.stderr);
     assert.equal(existsSync(join(home, ".codex", "scheduling")), false, "no scheduling units");
     assert.equal(existsSync(join(home, ".codex", "meerkat-taskpanel-claim.sh")), false, "no claim trigger");
-    assert.ok(existsSync(join(home, ".codex", "skills", "meerkat", "SKILL.md")), "the skill is unaffected");
+    assert.ok(existsSync(join(home, ".codex", "skills", "meerkat-cli", "SKILL.md")), "the skill is unaffected");
   });
 
   it("is idempotent: a re-run changes no scheduling file", () => {
@@ -456,7 +456,7 @@ describe("install.sh: the team skills' distribution", () => {
 
     // The board skill still lands on every install target.
     for (const agentDir of [".claude", ".codex", ".agents"]) {
-      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat", "SKILL.md")), `${agentDir} board`);
+      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat-cli", "SKILL.md")), `${agentDir} board`);
     }
     assert.equal(existsSync(join(home, ".openclaw")), false, ".openclaw is not an install target");
   });
@@ -564,7 +564,7 @@ describe("install.sh: the team skills' distribution", () => {
     const run = runInstall(["--target", "claude", "--link"], installEnv(home, bin));
     assert.equal(run.status, 0, run.stderr);
 
-    const board = join(home, ".claude", "skills", "meerkat");
+    const board = join(home, ".claude", "skills", "meerkat-cli");
 
     // The board skill is the one --link names: a symlink, because the docs recommend it
     // for a checkout (the wrapper resolves the CLI relative to itself).

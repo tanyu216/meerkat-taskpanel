@@ -34,10 +34,10 @@ import { identifierFor, isValidIdentifier as domainValid } from "../../src/core/
 import { CARD_KEY_ORDER } from "../../src/core/storage/md/export.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const DOC_PATH = join(ROOT, "skills/meerkat/references/schema/identifiers.md");
+const DOC_PATH = join(ROOT, "skills/meerkat-cli/references/schema/identifiers.md");
 const DOC = readFileSync(DOC_PATH, "utf8");
 const RECORDS = readFileSync(
-  join(ROOT, "skills/meerkat/references/schema/records.md"),
+  join(ROOT, "skills/meerkat-cli/references/schema/records.md"),
   "utf8",
 );
 

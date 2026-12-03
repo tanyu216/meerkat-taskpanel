@@ -7,7 +7,7 @@
  *      create manual, the board skill and `taskctl doctor` no longer demand it;
  *   2. a project's `docs/agents/epic-graphs.md` is the only content source, and it is
  *      absent by default — `coding-init` installs a default only after a user says yes;
- *   3. the `meerkat` skill's epic page owns the mechanics: read the graph, create the
+ *   3. the `meerkat-cli` skill's epic page owns the mechanics: read the graph, create the
  *      epic, create `backlog` children with `--parent` + `--target`, add explicit edges,
  *      release to `todo`, then read the whole graph back.
  *
@@ -25,9 +25,9 @@ import { describe, it } from "node:test";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
 
-const MEERKAT = read("skills/meerkat/SKILL.md");
-const CREATE = read("skills/meerkat/references/scenarios/create.md");
-const EPIC = read("skills/meerkat/references/lifecycle/epic-splitting.md");
+const MEERKAT = read("skills/meerkat-cli/SKILL.md");
+const CREATE = read("skills/meerkat-cli/references/scenarios/create.md");
+const EPIC = read("skills/meerkat-cli/references/lifecycle/epic-splitting.md");
 const DOC = read("docs/agents/epic-graphs.md");
 const ASSET = read("skills/coding-init/assets/epic-graphs.md");
 const TRIAGE = read("skills/meerkat-director/references/triage.md");
@@ -98,7 +98,7 @@ describe("epic graph: one source, absent by default", () => {
     assert.match(EPIC, /Do not validate a project column/);
   });
 
-  it("keeps the graph's content out of the meerkat skill", () => {
+  it("keeps the graph's content out of the meerkat-cli skill", () => {
     assert.doesNotMatch(EPIC, /^## dev-verify$/m, "no graph is built into the recipe");
     assert.doesNotMatch(EPIC, /^## requirement$/m);
     assert.doesNotMatch(EPIC, /\| design \| Jobs \| human \|/);

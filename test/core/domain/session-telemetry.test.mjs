@@ -93,7 +93,7 @@ describe("domain/session-telemetry — normalise", () => {
     const out = normalizeSessionTelemetry({
       skills: [
         {
-          name: "meerkat",
+          name: "meerkat-cli",
           sources: ["skill-tool", "file-read", "skill-tool"],
           invocations: 2,
           reads: 1,
@@ -103,12 +103,12 @@ describe("domain/session-telemetry — normalise", () => {
           catalog: true,
           extra: "dropped",
         },
-        { name: "meerkat", sources: ["file-read"] },
+        { name: "meerkat-cli", sources: ["file-read"] },
       ],
     });
     assert.deepEqual(out.skills, [
       {
-        name: "meerkat",
+        name: "meerkat-cli",
         sources: ["skill-tool", "file-read"],
         invocations: 2,
         reads: 1,

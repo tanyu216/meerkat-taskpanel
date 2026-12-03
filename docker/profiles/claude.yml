@@ -2,7 +2,7 @@
 actor_kind: claude
 label: Claude Code
 installer: scripts/install/claude.sh
-target_dir: .claude/skills/meerkat
+target_dir: .claude/skills/meerkat-cli
 skill_entry: SKILL.md
 wrapper: scripts/run.mjs
 # Distribution bundle this agent kind installs from, and what the detector must report.

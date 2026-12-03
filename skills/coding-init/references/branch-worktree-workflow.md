@@ -243,7 +243,7 @@ After the write:
    pi has no `--cwd`; the launch directory is the only reliable pin, and the extension is a
    guardrail.
 3. **Verify:** run `taskctl worktree status` from the project and paste one sample payload
-   through the guard (the reference in the `meerkat` skill's `references/cli.md` has the exact
+   through the guard (the reference in the `meerkat-cli` skill's `references/cli.md` has the exact
    shapes).
 4. **Report** each kind as `written` / `unchanged` / `skipped` / `conflict`, and name the Codex
    trust step as still open until the user confirms it.

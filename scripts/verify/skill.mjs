@@ -25,7 +25,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 /** The non-role skills shipped from `skills/`, in the order this checker reports them. */
 const STATIC_SKILLS = Object.freeze([
-  "meerkat",
+  "meerkat-cli",
   "meerkat-chat",
   "meerkat-director",
   "setup-meerkat",

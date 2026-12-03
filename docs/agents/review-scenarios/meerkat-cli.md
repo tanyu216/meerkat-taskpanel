@@ -13,7 +13,7 @@ skill's project-rules step, never by a role or a card by hand.
   `node scripts/verify/route-request.mjs` compares the declared request schema with what the
   handler reads, and `node scripts/verify/cli-contract.mjs` freezes the CLI. A new route, error
   code or wire field updates `test/fixtures/contract/api.snapshot.json`; an error code also
-  touches `ERROR_CODES` and its bucket. `skills/meerkat/references/cli.md` names every frozen
+  touches `ERROR_CODES` and its bucket. `skills/meerkat-cli/references/cli.md` names every frozen
   command and flag.
 - **Data.** Migrations are append-only (`node scripts/verify/migrations.mjs`); a DB-first
   invariant is a trigger/CHECK mirrored by a domain check and tested under `test/contract/**`.

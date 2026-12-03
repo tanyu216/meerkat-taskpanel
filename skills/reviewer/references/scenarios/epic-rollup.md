@@ -1,7 +1,7 @@
 # Scenario — epic / evolution / rollup
 
 Refines the universal floor in `SKILL.md` and `references/review-protocol.md`; read those first.
-Board operations are the `meerkat` board skill's contract.
+Board operations are the `meerkat-cli` board skill's contract.
 
 **Applies to:** an epic, an evolution, a rollup of child cards, or a parent whose conclusion
 depends on its children.

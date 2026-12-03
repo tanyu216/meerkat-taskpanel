@@ -1,6 +1,6 @@
 # The board skill's markdown budget
 
-`test/skill/skill-layout.test.mjs` holds the markdown under `skills/meerkat/` to one size bound
+`test/skill/skill-layout.test.mjs` holds the markdown under `skills/meerkat-cli/` to one size bound
 — currently **246,000 B**. The test comment names only the current cap; this page owns the
 history and the rule.
 

@@ -1,5 +1,5 @@
 ---
-name: meerkat
+name: meerkat-cli
 description: Operate a Meerkat TaskPanel card via `taskctl` — claim, heartbeat, comment, answer an awaiting question, read the brief or re-export `card.md`, create or split cards with a plan attachment, move status, deliver with a report, accept or review, export the task board. Also on a task board, task card, `export md`, brief, deliver, heartbeat, acceptance, review, awaiting, a supervisor handoff or role workflow. Progress questions are `meerkat-chat`.
 ---
 
@@ -27,8 +27,8 @@ A **selector, not a reading list**: open the page before writing.
 ## Running the CLI
 
 ```bash
-node scripts/run.mjs --help          # the launcher
-taskctl --help                       # when the shim is on PATH
+node scripts/run.mjs --help      # the launcher
+taskctl --help                   # when the shim is on PATH
 ```
 
 `--actor-kind` is required except on `--help`, `--version`, `board` and `project map`; a human

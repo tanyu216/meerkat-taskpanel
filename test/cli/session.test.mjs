@@ -305,12 +305,12 @@ describe("cli/session — telemetry flags (TP-0416)", () => {
       const set = dataOf(
         run([
           "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "claude", "--owner", "linus",
-          "--skills", '[{"name":"meerkat","sources":["skill-tool"],"invocations":2}]',
+          "--skills", '[{"name":"meerkat-cli","sources":["skill-tool"],"invocations":2}]',
           "--json",
         ]),
       );
       assert.deepEqual(set.session.telemetry.skills, [
-        { name: "meerkat", sources: ["skill-tool"], invocations: 2, reads: 0, partial_reads: 0, last_at: null, via: [], catalog: true },
+        { name: "meerkat-cli", sources: ["skill-tool"], invocations: 2, reads: 0, partial_reads: 0, last_at: null, via: [], catalog: true },
       ]);
 
       for (const bad of ["not-json", '{"name":"x"}']) {

@@ -179,7 +179,7 @@ describe("skill frontmatter and the four-step shape", () => {
     const boardVerb = /\bissue (?:create|move|get|update|deliver|heartbeat|assign)\b|\bcomment add\b|\brelation add\b|\battachment (?:download|list)\b/;
     const text = readFileSync(join(SKILL, "SKILL.md"), "utf8");
     assert.doesNotMatch(text, boardVerb, "SKILL.md must not restate a board verb");
-    assert.match(text, /`meerkat`[^\n]*(board skill|card operation)/i, "it points at the board skill");
+    assert.match(text, /`meerkat-cli`[^\n]*(board skill|card operation)/i, "it points at the board skill");
     for (const keyword of ["/meerkat", "card", "claim", "heartbeat", "deliver", "in_review", "done"]) {
       assert.ok(text.includes(keyword), `the skill keeps the keyword ${keyword}`);
     }

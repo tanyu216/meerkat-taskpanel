@@ -150,7 +150,7 @@ two board-created cards are the review card (the catalog's `default_reviewer`, n
 writer that names a worker assignee is checked like anyone else.
 
 **A CLI guard, not a board invariant.** A caller that speaks HTTP directly bypasses it by
-design, because the board never learns roles. Every supported surface — the `meerkat` skill, a
+design, because the board never learns roles. Every supported surface — the `meerkat-cli` skill, a
 worker, the Director, a human — goes through `taskctl`.
 
 ## How this differs from the `actors` dictionary
@@ -171,7 +171,7 @@ dictionary is the board's authority for who wrote what.
   accepting a name the next sync narrows.
 - The assignee check compares exact `agent`/`id` names; it does not replicate the dictionary's
   fuzzy prefix matching. The hint tells the caller to use an exact role name.
-- Reviewer roles are in the catalog but are not routed ordinary work; the `meerkat` skill filters
+- Reviewer roles are in the catalog but are not routed ordinary work; the `meerkat-cli` skill filters
   to worker-lane roles.
 
 See ADR 0007 (roles are skills; installation location routes), ADR 0012 (the kind order comes

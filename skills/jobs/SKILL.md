@@ -7,9 +7,9 @@ description: Meerkat TaskPanel role — Jobs (product design). Use whenever the 
 
 You take a plain task, a plan, a requirement or a card through one of three scenarios: product
 planning, UI design and prototyping, or product acceptance. A card adds the brief, frozen
-acceptance and attachments via `meerkat`.
+acceptance and attachments via `meerkat-cli`.
 
-Board operations are the `meerkat` board skill's contract. The role recommends; an unauthorized
+Board operations are the `meerkat-cli` board skill's contract. The role recommends; an unauthorized
 question becomes an agent `question` comment, and the card **holds** for the answer through the
 board.
 
@@ -40,9 +40,9 @@ brief; the director's triage decides the split.
 
 ## Before work — the plan
 
-With a card, call the `meerkat` board skill to read the card and its brief; the frozen
+With a card, call the `meerkat-cli` board skill to read the card and its brief; the frozen
 `acceptance` is the baseline. An existing `.meerkat/<id>/plan.md` is this card's plan: extend it,
-folding in an attached plan. Otherwise call the `meerkat` board skill to read the card's
+folding in an attached plan. Otherwise call the `meerkat-cli` board skill to read the card's
 **attachments** and adopt `plan.md` (transcribing a non-text plan), or, with **no plan attached**,
 write it from the card and its frozen acceptance. With no card, the handed task, plan or
 requirement is the plan source.
@@ -127,7 +127,7 @@ docs and fixtures are one child, not one card per layer.
 
 When the card is a stage in a project epic graph the downstream cards already exist and
 `Downstream cards:` names them; otherwise **the director creates the downstream card** from the
-round's latest report — it triages, creates, seeds and links it, per the `meerkat` board skill's
+round's latest report — it triages, creates, seeds and links it, per the `meerkat-cli` board skill's
 card and plan lifecycle.
 
 ## Review ownership

@@ -58,7 +58,7 @@ function run(args) {
 describe("readScenarios", () => {
   it("reads every markdown file, sorted, with its Applies to line", () => {
     const { dir } = project({
-      "meerkat.md": SCENARIO("every card reviewed in this repository."),
+      "meerkat-cli.md": SCENARIO("every card reviewed in this repository."),
       "evolution.md": SCENARIO("a `kind: evolution` card's synthesis review."),
       "notes.txt": "not a scenario",
     });
@@ -66,7 +66,7 @@ describe("readScenarios", () => {
     assert.equal(result.ok, true);
     assert.deepEqual(
       result.files.map((file) => file.name),
-      ["evolution.md", "meerkat.md"],
+      ["evolution.md", "meerkat-cli.md"],
     );
     assert.equal(result.files[0].summary, "a `kind: evolution` card's synthesis review.");
   });
@@ -88,7 +88,7 @@ describe("readScenarios", () => {
 describe("renderBlock", () => {
   it("renders one bullet per file with the summary verbatim in backticks", () => {
     const { root, dir } = project({
-      "meerkat.md": SCENARIO("every card reviewed in this repository."),
+      "meerkat-cli.md": SCENARIO("every card reviewed in this repository."),
       "evolution.md": SCENARIO("a `kind: evolution` card's synthesis review."),
     });
     const block = renderBlock(readScenarios(dir).files, root);
@@ -96,7 +96,7 @@ describe("renderBlock", () => {
       block,
       [
         "- `docs/agents/review-scenarios/evolution.md` — a `kind: evolution` card's synthesis review.",
-        "- `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.",
+        "- `docs/agents/review-scenarios/meerkat-cli.md` — every card reviewed in this repository.",
       ].join("\n"),
     );
   });
@@ -104,31 +104,31 @@ describe("renderBlock", () => {
 
 describe("checkEntry", () => {
   it("passes when every file is named with its summary", () => {
-    const { root, dir } = project({ "meerkat.md": SCENARIO("every card reviewed in this repository.") });
+    const { root, dir } = project({ "meerkat-cli.md": SCENARIO("every card reviewed in this repository.") });
     const entry = [
       "## Rules",
-      "- `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.",
+      "- `docs/agents/review-scenarios/meerkat-cli.md` — every card reviewed in this repository.",
     ].join("\n");
     assert.deepEqual(checkEntry(entry, readScenarios(dir).files, root).problems, []);
   });
 
   it("normalises whitespace, so a reflowed line still matches", () => {
-    const { root, dir } = project({ "meerkat.md": SCENARIO("every card reviewed in this repository.") });
-    const entry = "- docs/agents/review-scenarios/meerkat.md — every card   reviewed in this repository.";
+    const { root, dir } = project({ "meerkat-cli.md": SCENARIO("every card reviewed in this repository.") });
+    const entry = "- docs/agents/review-scenarios/meerkat-cli.md — every card   reviewed in this repository.";
     assert.deepEqual(checkEntry(entry, readScenarios(dir).files, root).problems, []);
   });
 
   it("fails a file the entry never names", () => {
-    const { root, dir } = project({ "meerkat.md": SCENARIO("every card reviewed in this repository.") });
+    const { root, dir } = project({ "meerkat-cli.md": SCENARIO("every card reviewed in this repository.") });
     const result = checkEntry("## Rules\n- nothing here\n", readScenarios(dir).files, root);
-    assert.match(result.problems.join("\n"), /not named: docs\/agents\/review-scenarios\/meerkat\.md/);
+    assert.match(result.problems.join("\n"), /not named: docs\/agents\/review-scenarios\/meerkat-cli\.md/);
   });
 
   it("fails a stale summary — the file's Applies to line is the source", () => {
-    const { root, dir } = project({ "meerkat.md": SCENARIO("every card reviewed in this repository.") });
-    const entry = "- `docs/agents/review-scenarios/meerkat.md` — only frontend cards.";
+    const { root, dir } = project({ "meerkat-cli.md": SCENARIO("every card reviewed in this repository.") });
+    const entry = "- `docs/agents/review-scenarios/meerkat-cli.md` — only frontend cards.";
     const result = checkEntry(entry, readScenarios(dir).files, root);
-    assert.match(result.problems.join("\n"), /summary differs: docs\/agents\/review-scenarios\/meerkat\.md/);
+    assert.match(result.problems.join("\n"), /summary differs: docs\/agents\/review-scenarios\/meerkat-cli\.md/);
   });
 
   it("fails an entry that names a file no longer in the directory", () => {
@@ -139,10 +139,10 @@ describe("checkEntry", () => {
   });
 
   it("does not treat a directory-only mention as a scenario pointer", () => {
-    const { root, dir } = project({ "meerkat.md": SCENARIO("every card reviewed in this repository.") });
+    const { root, dir } = project({ "meerkat-cli.md": SCENARIO("every card reviewed in this repository.") });
     const entry = [
       "Reviewer scenarios live in `docs/agents/review-scenarios/`.",
-      "- `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.",
+      "- `docs/agents/review-scenarios/meerkat-cli.md` — every card reviewed in this repository.",
     ].join("\n");
     assert.deepEqual(checkEntry(entry, readScenarios(dir).files, root).problems, []);
   });
@@ -150,18 +150,18 @@ describe("checkEntry", () => {
 
 describe("main", () => {
   it("--print emits the block and exits 0", () => {
-    const { root } = project({ "meerkat.md": SCENARIO("every card reviewed in this repository.") });
+    const { root } = project({ "meerkat-cli.md": SCENARIO("every card reviewed in this repository.") });
     const result = run(["--print", "--project", root]);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       result.stdout.trim(),
-      "- `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.",
+      "- `docs/agents/review-scenarios/meerkat-cli.md` — every card reviewed in this repository.",
     );
   });
 
   it("--check passes on a synced entry and fails a drifted one", () => {
-    const { root } = project({ "meerkat.md": SCENARIO("every card reviewed in this repository.") }, [
-      "- `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.",
+    const { root } = project({ "meerkat-cli.md": SCENARIO("every card reviewed in this repository.") }, [
+      "- `docs/agents/review-scenarios/meerkat-cli.md` — every card reviewed in this repository.",
     ].join("\n"));
     const ok = run(["--check", "--project", root]);
     assert.equal(ok.status, 0, ok.stderr);
@@ -174,8 +174,8 @@ describe("main", () => {
   });
 
   it("checks every entry a host reads; a drifted AGENTS.md fails beside a synced CLAUDE.md", () => {
-    const { root } = project({ "meerkat.md": SCENARIO("every card reviewed in this repository.") }, [
-      "- `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.",
+    const { root } = project({ "meerkat-cli.md": SCENARIO("every card reviewed in this repository.") }, [
+      "- `docs/agents/review-scenarios/meerkat-cli.md` — every card reviewed in this repository.",
     ].join("\n"));
     writeFileSync(join(root, "AGENTS.md"), "- nothing\n");
     const result = run(["--check", "--project", root]);
@@ -184,9 +184,9 @@ describe("main", () => {
   });
 
   it("reports ok across both entries when both are in sync", () => {
-    const entry = "- `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.\n";
+    const entry = "- `docs/agents/review-scenarios/meerkat-cli.md` — every card reviewed in this repository.\n";
     const { root } = project(
-      { "meerkat.md": SCENARIO("every card reviewed in this repository.") },
+      { "meerkat-cli.md": SCENARIO("every card reviewed in this repository.") },
       entry,
     );
     writeFileSync(join(root, "AGENTS.md"), entry);
@@ -196,7 +196,7 @@ describe("main", () => {
   });
 
   it("--check is the default and exits 3 when scenarios exist with no entry", () => {
-    const { root } = project({ "meerkat.md": SCENARIO("every card reviewed in this repository.") });
+    const { root } = project({ "meerkat-cli.md": SCENARIO("every card reviewed in this repository.") });
     const result = run(["--project", root]);
     assert.equal(result.status, 3);
     assert.match(result.stderr, /no CLAUDE\.md or AGENTS\.md/);

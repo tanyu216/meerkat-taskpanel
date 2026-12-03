@@ -828,14 +828,14 @@ test("11. the external restarter brings the supervisor pool back; lock, rows and
   const lockPath = join(stateDir, SESSION_LOCK_FILE);
   for (const one of [
     join(home, ".claude", "skills", "meerkat-director"),
-    join(home, ".claude", "skills", "meerkat"),
+    join(home, ".claude", "skills", "meerkat-cli"),
     stateDir,
     projectDir,
   ]) {
     mkdirSync(one, { recursive: true });
   }
   writeFileSync(join(home, ".claude", "skills", "meerkat-director", "SKILL.md"), "---\nname: meerkat-director\n---\n");
-  writeFileSync(join(home, ".claude", "skills", "meerkat", "SKILL.md"), "---\nname: meerkat\n---\n");
+  writeFileSync(join(home, ".claude", "skills", "meerkat-cli", "SKILL.md"), "---\nname: meerkat\n---\n");
 
   // The dead pool that left the queue row behind.
   const deadPool = await startSleeper();

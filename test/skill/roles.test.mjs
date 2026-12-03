@@ -212,7 +212,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       assert.match(section, /attachments?/i, `${role} reads the card's attachments`);
       assert.match(
         section,
-        /`meerkat`[^\n]*(board skill|card operation|card brief)/i,
+        /`meerkat-cli`[^\n]*(board skill|card operation|card brief)/i,
         `${role} points the download at the board skill`,
       );
       assert.match(section, /adopt|fold/i, `${role} adopts an attached plan`);
@@ -242,7 +242,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.match(plan, /attachments?/i, "test design reads the card's attachments");
     assert.match(
       plan,
-      /`meerkat`[^\n]*(board skill|card operation|card brief)/i,
+      /`meerkat-cli`[^\n]*(board skill|card operation|card brief)/i,
       "test design points attachment handling at the board skill",
     );
     assert.match(plan, /adopt|fold/i, "test design adopts an attached plan");
@@ -1406,7 +1406,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       if (/card|acceptance|deliver|claim|heartbeat|brief/i.test(text)) {
         assert.match(
           text,
-          /`meerkat`[^\n]*(board skill|card operation|card brief)/i,
+          /`meerkat-cli`[^\n]*(board skill|card operation|card brief)/i,
           `${name} points at the board skill`,
         );
       }
@@ -1479,7 +1479,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     for (const [name, text] of Object.entries(texts)) {
       assert.match(
         text,
-        /`meerkat`[^\n]*(board skill|card operation|card brief)/i,
+        /`meerkat-cli`[^\n]*(board skill|card operation|card brief)/i,
         `${name} delegates card operations to the board skill`,
       );
       assert.doesNotMatch(
@@ -1514,10 +1514,10 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.ok(check.split("\n").length <= 35, "the pre-verdict audit stays concise");
     assert.match(
       workflow,
-      /`meerkat`[^\n]*(board skill|card operation)/,
+      /`meerkat-cli`[^\n]*(board skill|card operation)/,
       "card operations are delegated to the board skill",
     );
-    assert.match(protocol, /`meerkat`[^\n]*(board skill|card operation)/, "the protocol delegates too");
+    assert.match(protocol, /`meerkat-cli`[^\n]*(board skill|card operation)/, "the protocol delegates too");
     assert.match(check, /security-checklist\.md/, "the audit walks the checklist");
   });
 
@@ -1555,7 +1555,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       assert.match(text, /## Blocks APPROVE/, `${name} names what blocks`);
       assert.match(
         text,
-        /`meerkat`[^\n]*(board skill|card operation)/,
+        /`meerkat-cli`[^\n]*(board skill|card operation)/,
         `${name} delegates card operations`,
       );
     }
@@ -1680,7 +1680,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       ["code review", /code review/i],
       ["the security checklist", /security checklist/i],
     ]) assert.match(development, pattern, `the development floor names ${subject}`);
-    const project = readFileSync(join(ROOT, "docs/agents/review-scenarios/meerkat.md"), "utf8");
+    const project = readFileSync(join(ROOT, "docs/agents/review-scenarios/meerkat-cli.md"), "utf8");
     for (const command of [
       "scripts/verify/contract.mjs",
       "route-request.mjs",
@@ -1779,7 +1779,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       if (!/card\.md|acceptance|deliver|claim|heartbeat|brief/i.test(text)) continue;
       assert.match(
         text,
-        /`meerkat`[^\n]*(board skill|card operation|card brief)/i,
+        /`meerkat-cli`[^\n]*(board skill|card operation|card brief)/i,
         `${role}/${rel} mentions a card operation but does not point at the meerkat board skill`,
       );
     }
@@ -1799,7 +1799,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
   it("runs the Worker fallback through plan, adopt, audit, execute, self-check and deliver", () => {
     const worker = read("worker");
     assert.match(worker, /plan, adopt the plan, execute, self-check and deliver/i);
-    assert.match(worker, /Board operations[\s\S]{0,200}`meerkat`\s+board skill/i, "it delegates the board");
+    assert.match(worker, /Board operations[\s\S]{0,200}`meerkat-cli`\s+board skill/i, "it delegates the board");
     assert.match(worker, /Write or adopt the plan/i);
     assert.match(worker, /Audit the plan before work/i);
     assert.match(worker, /Execute the smallest correct change/i);

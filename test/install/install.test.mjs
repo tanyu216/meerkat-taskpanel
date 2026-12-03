@@ -46,7 +46,7 @@ describe("install.sh: targets", () => {
 
     assert.equal(run.status, 0, run.stderr);
     for (const agentDir of [".claude", ".codex"]) {
-      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat", "SKILL.md")), `${agentDir} install missing`);
+      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat-cli", "SKILL.md")), `${agentDir} install missing`);
     }
     for (const agentDir of [".openclaw", ".agents"]) {
       assert.equal(existsSync(join(home, agentDir)), false, `${agentDir} must not be installed`);
@@ -61,7 +61,7 @@ describe("install.sh: targets", () => {
 
     assert.equal(run.status, 0, run.stderr);
     for (const agentDir of [".agents", ".codex"]) {
-      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat", "SKILL.md")), `${agentDir} install missing`);
+      assert.ok(existsSync(join(home, agentDir, "skills", "meerkat-cli", "SKILL.md")), `${agentDir} install missing`);
     }
     for (const agentDir of [".claude"]) {
       assert.equal(existsSync(join(home, agentDir)), false, `${agentDir} must not be installed`);
@@ -104,7 +104,7 @@ describe("install.sh: targets", () => {
     // in its native directory and is covered in depth by skill-host.test.mjs.
     const run = runInstall(["--target", "openclaw", "--dry-run"]);
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /would copy .*\.openclaw[/\\]skills[/\\]meerkat$/m);
+    assert.match(run.stdout, /would copy .*\.openclaw[/\\]skills[/\\]meerkat-cli$/m);
   });
 
   it("installs the runtime tree for --target server and no agent kind", () => {
@@ -132,7 +132,7 @@ describe("install.sh: targets", () => {
     // The agent home's config root and the server tree are different installs; moving
     // one into the other would hide the map from the agent-only CLI that used it.
     const home = makeTempDir();
-    const agentMap = join(home, ".claude", "skills", "meerkat", "projects.json");
+    const agentMap = join(home, ".claude", "skills", "meerkat-cli", "projects.json");
     mkdirSync(dirname(agentMap), { recursive: true });
     writeFileSync(agentMap, '{"projects":[{"project":"Agent","local_path":"/tmp/agent"}]}');
 
@@ -205,7 +205,7 @@ describe("install.sh: targets", () => {
     assert.ok(existsSync(join(tree, "src", "server", "main.mjs")), "all includes the server");
     for (const agentDir of [".claude", ".codex", ".agents"]) {
       assert.ok(
-        existsSync(join(home, agentDir, "skills", "meerkat", "SKILL.md")),
+        existsSync(join(home, agentDir, "skills", "meerkat-cli", "SKILL.md")),
         `${agentDir} must be installed`,
       );
     }
@@ -217,7 +217,7 @@ describe("install.sh: targets", () => {
     const run = runInstall(["--target", "all", "--no-server", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(existsSync(join(home, ".meerkat-taskpanel")), false);
-    assert.ok(existsSync(join(home, ".claude", "skills", "meerkat", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".claude", "skills", "meerkat-cli", "SKILL.md")));
   });
 
   it("--target claude,server,pi selects exactly those three", () => {

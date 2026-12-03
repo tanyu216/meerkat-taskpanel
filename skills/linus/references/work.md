@@ -3,7 +3,7 @@
 A feature inside the recorded architecture, a behaviour change, or a bug fix: make the smallest
 correct change and prove it; the pre-delivery audit runs in both modes, on **every branch**.
 
-Board operations are the `meerkat` board skill's contract; an unauthorized question holds the card
+Board operations are the `meerkat-cli` board skill's contract; an unauthorized question holds the card
 until the board answers.
 
 ## Steps at a glance
@@ -79,7 +79,7 @@ coverage recorded; the scope selected and why excluded suites are unaffected.
 **Purpose.** Audit the evidence before delivery.
 
 **Watch for.** This is the role's **pre-delivery audit**, not the delivery itself, and not
-the `## Handoff` block (a producer card's transfer, Jobs design and Linus architecture). Call the `meerkat` board skill to refresh the card brief, then audit against the current
+the `## Handoff` block (a producer card's transfer, Jobs design and Linus architecture). Call the `meerkat-cli` board skill to refresh the card brief, then audit against the current
 card. Run the Shared checks, Step 3's gates, then the branch section:
 `architecture-workflow.md` §4 for architecture and reconstruction, `refactor-workflow.md` §4 for
 the refactor items. The evidence table lives in `plan.md` and grows as you work; this audits it, not memory. A no-card run's evidence lives in its own artifacts; a card-only item is
@@ -99,7 +99,7 @@ downstream follow-up card: outside an epic graph a card without one sets
 `meta.stage_handoff=required`; inside a graph the stage exists. A defect follow-up stands on its
 own card.
 
-**Essentials.** Commit the tree; call the `meerkat` board skill to deliver at `in_review` with what
+**Essentials.** Commit the tree; call the `meerkat-cli` board skill to deliver at `in_review` with what
 changed, the tests and gates, the evidence anchors, acceptance mapping, the `## Handoff` if any, and
 leftovers.
 
@@ -154,7 +154,7 @@ IDs: `S` shared, `A` architecture, `R` reconstruction/audit, `I` implementation,
 The report gives every baseline item its status and falsifiable evidence, and each leftover its
 owner and follow-up: `plan.md` projected onto the acceptance, not a rewritten narrative. An open omission, a red gate or an unanswered question blocks delivery:
 close and re-run, or ask and keep the card open; **a red acceptance item is fixed inside this
-turn**, not shipped as a `not_met` note. Nothing was merged, rebased or pushed from this card. Call the `meerkat` board skill to deliver
+turn**, not shipped as a `not_met` note. Nothing was merged, rebased or pushed from this card. Call the `meerkat-cli` board skill to deliver
 at `in_review`; the reviewer is independent.
 
 A no-card run stops here: it records `E5 pending` and writes no board state.

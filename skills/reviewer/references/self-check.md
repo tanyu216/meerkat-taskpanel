@@ -2,7 +2,7 @@
 
 The pre-verdict audit: it proves the verdict rests on what you observed, not on what you
 remember reading. It moves nothing — the loop applies the verdict. Board operations are the
-`meerkat` board skill's contract.
+`meerkat-cli` board skill's contract.
 ## Checks
 
 1. Ledger complete: every requirement is a row with an acceptance item and an implementation.

@@ -1008,9 +1008,9 @@ describe("session pool", () => {
     // director skill is installed under codex, so the director conversation must be
     // a codex session (inline skill, not Claude's /meerkat-director opener).
     const f = fixture(t);
-    const board = join(f.dir, ".claude", "skills", "meerkat");
+    const board = join(f.dir, ".claude", "skills", "meerkat-cli");
     mkdirSync(board, { recursive: true });
-    writeFileSync(join(board, "SKILL.md"), "---\nname: meerkat\n---\n", "utf8");
+    writeFileSync(join(board, "SKILL.md"), "---\nname: meerkat-cli\n---\n", "utf8");
     const skillDir = join(f.dir, ".codex", "skills", "meerkat-director");
     mkdirSync(join(skillDir, "references"), { recursive: true });
     writeFileSync(join(skillDir, "SKILL.md"), "---\nname: meerkat-director\n---\n", "utf8");
@@ -2661,7 +2661,7 @@ describe("session pool", () => {
   it("returns 2 with a pool_start_failed record when start() throws", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "meerkat-director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -2700,7 +2700,7 @@ describe("session pool", () => {
   it("starts and stops cleanly once both skills are present", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "meerkat-director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -2718,9 +2718,9 @@ describe("session pool", () => {
   it("starts when the director skill lives on another kind", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    const board = join(home, ".claude", "skills", "meerkat");
+    const board = join(home, ".claude", "skills", "meerkat-cli");
     mkdirSync(board, { recursive: true });
-    writeFileSync(join(board, "SKILL.md"), "---\nname: meerkat\n---\n");
+    writeFileSync(join(board, "SKILL.md"), "---\nname: meerkat-cli\n---\n");
     const director = join(home, ".codex", "skills", "meerkat-director");
     mkdirSync(join(director, "references"), { recursive: true });
     writeFileSync(join(director, "SKILL.md"), "---\nname: meerkat-director\n---\n");
@@ -2779,7 +2779,7 @@ describe("session pool", () => {
   async function startSessionChild(t, { control } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "tp-session-pool-child-"));
     const home = join(dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "meerkat-director"]) {
       const skillDir = join(home, ".claude", "skills", name);
       mkdirSync(skillDir, { recursive: true });
       writeFileSync(join(skillDir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -2829,7 +2829,7 @@ describe("session pool", () => {
   async function startCliSessionChild(t) {
     const dir = mkdtempSync(join(tmpdir(), "tp-session-pool-cli-"));
     const home = join(dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "meerkat-director"]) {
       const skillDir = join(home, ".claude", "skills", name);
       mkdirSync(skillDir, { recursive: true });
       writeFileSync(join(skillDir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4085,7 +4085,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
   it("runSession publishes phase:starting before pool.start() can be refused", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "meerkat-director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4258,7 +4258,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     const f = fixture(t);
     const home = join(f.dir, "home");
     recordCli(f);
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "meerkat-director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4335,7 +4335,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     const f = fixture(t);
     const home = join(f.dir, "home");
     recordCli(f);
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "meerkat-director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4658,7 +4658,7 @@ describe("pool shutdown — the in-flight tick is drained, never abandoned", () 
   it("stops within the drain bound when a turn never settles", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "meerkat-director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -5493,7 +5493,7 @@ describe("a claim-cycle exit stops the turn (TP-0125)", () => {
   it("startup drains markers before reattach can resume them", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "meerkat-director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -6290,7 +6290,7 @@ describe("dead rows are recovered at once (TP-0277)", () => {
   /** `runSession` needs both board skills present before it will start. */
   function skillsHome(f) {
     const home = join(f.dir, "home");
-    for (const name of ["meerkat", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "meerkat-director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -6603,9 +6603,9 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
   it("aggregates structured skill evidence by name and never credits a failed or path-only call", async (t) => {
     const f = fixture(t);
     installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
-    const meerkatDir = join(f.dir, ".claude", "skills", "meerkat");
+    const meerkatDir = join(f.dir, ".claude", "skills", "meerkat-cli");
     mkdirSync(meerkatDir, { recursive: true });
-    writeFileSync(join(meerkatDir, "SKILL.md"), "---\nname: meerkat\n---\n\n# Meerkat\n", "utf8");
+    writeFileSync(join(meerkatDir, "SKILL.md"), "---\nname: meerkat-cli\n---\n\n# Meerkat\n", "utf8");
     const outsideDir = join(f.dir, "outside", "custom");
     mkdirSync(outsideDir, { recursive: true });
     writeFileSync(join(outsideDir, "SKILL.md"), "# Custom\n", "utf8");
@@ -6614,9 +6614,9 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     fake = fakePool({
       behavior: async ({ handle }) => {
         const emit = (event) => fake.onEvent?.({ sessionId: handle.sessionId, ...event });
-        emit({ type: "skill", source: "skill-tool", name: "meerkat", via: "main" });
-        emit({ type: "skill", source: "skill-tool", name: "meerkat", via: "main" });
-        emit({ type: "skill", source: "slash", name: "meerkat", via: "main" });
+        emit({ type: "skill", source: "skill-tool", name: "meerkat-cli", via: "main" });
+        emit({ type: "skill", source: "skill-tool", name: "meerkat-cli", via: "main" });
+        emit({ type: "skill", source: "slash", name: "meerkat-cli", via: "main" });
         // A built-in command shares the marker but is not a skill.
         emit({ type: "skill", source: "slash", name: "help", via: "main" });
         emit({ type: "skill", source: "file-read", path: join(meerkatDir, "SKILL.md"), partial: true, via: "main" });
@@ -6649,7 +6649,7 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     assert.equal(role.invocations, 0);
     assert.match(role.last_at, /^\d{4}-\d{2}-\d{2}T/, "the observation is stamped");
 
-    const meerkat = byName.get("meerkat");
+    const meerkat = byName.get("meerkat-cli");
     assert.deepEqual([...meerkat.sources].sort(), ["file-read", "skill-tool", "slash"], "one entry, every source");
     assert.equal(meerkat.invocations, 3, "two Skill calls and one slash");
     assert.equal(meerkat.reads, 1);

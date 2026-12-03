@@ -1,7 +1,7 @@
 /**
  * Personal-assistant skill hosts: `--target openclaw|workbuddy|doubao-gui`.
  *
- * A skill host gets exactly two skill directories — the board contract (`meerkat`) and the
+ * A skill host gets exactly two skill directories — the board contract (`meerkat-cli`) and the
  * human console (`meerkat-chat`) — copied byte-for-byte into its own native skills
  * directory. It is not a loop kind: no team skills, no taskctl shim, no per-kind config, and
  * no daemon unit of any kind. The daemon assertion is the point of the fake-service-manager
@@ -37,7 +37,7 @@ const SIMPLE = {
   workbuddy: join(".workbuddy", "skills"),
 };
 
-const HOSTED = ["meerkat", "meerkat-chat"];
+const HOSTED = ["meerkat-cli", "meerkat-chat"];
 
 const doubaoBase = (home) => join(home, "Library", "Application Support", "Doubao");
 const doubaoWorkspace = (home, profile = "Default") =>
@@ -201,7 +201,7 @@ describe("install.sh: personal-assistant skill hosts", () => {
     assert.equal(readFileSync(existing, "utf8"), "mine\n");
     assert.deepEqual(
       readdirSync(doubaoUserSkills(home)).sort(),
-      ["meerkat", "meerkat-chat", "my-own-skill"].sort(),
+      ["meerkat-cli", "meerkat-chat", "my-own-skill"].sort(),
     );
   });
 
@@ -221,7 +221,7 @@ describe("install.sh: personal-assistant skill hosts", () => {
     makeDoubaoHome(home);
     assert.equal(runInstall(args).status, 0);
 
-    const skillFile = join(doubaoUserSkills(home), "meerkat", "SKILL.md");
+    const skillFile = join(doubaoUserSkills(home), "meerkat-cli", "SKILL.md");
     const before = readFileSync(skillFile);
     const again = runInstall(args);
 
@@ -235,7 +235,7 @@ describe("install.sh: personal-assistant skill hosts", () => {
     const args = ["--target", "openclaw", "--prefix", home];
     assert.equal(runInstall(args).status, 0);
 
-    const skillFile = join(home, SIMPLE.openclaw, "meerkat", "SKILL.md");
+    const skillFile = join(home, SIMPLE.openclaw, "meerkat-cli", "SKILL.md");
     const source = readFileSync(skillFile);
     writeFileSync(skillFile, "local edit\n", "utf8");
 
@@ -252,7 +252,7 @@ describe("install.sh: personal-assistant skill hosts", () => {
     const run = runInstall(["--target", "workbuddy", "--prefix", home, "--dry-run"]);
 
     assert.equal(run.status, 0, run.stderr);
-    const dest = join(home, SIMPLE.workbuddy, "meerkat");
+    const dest = join(home, SIMPLE.workbuddy, "meerkat-cli");
     assert.ok(
       run.stdout.split("\n").some((line) => line.startsWith("would copy") && line.endsWith(dest)),
       "the dry run must name the destination it would copy to",
@@ -266,7 +266,7 @@ describe("install.sh: personal-assistant skill hosts", () => {
     const run = runInstall(["--target", "doubao-gui", "--prefix", home, "--dry-run"]);
 
     assert.equal(run.status, 0, run.stderr);
-    const dest = join(doubaoUserSkills(home), "meerkat");
+    const dest = join(doubaoUserSkills(home), "meerkat-cli");
     assert.ok(
       run.stdout.split("\n").some((line) => line.startsWith("would copy") && line.endsWith(dest)),
       "the dry run must name the profile destination",
@@ -279,7 +279,7 @@ describe("install.sh: personal-assistant skill hosts", () => {
     const run = runInstall(["--target", "claude,openclaw", "--prefix", home]);
 
     assert.equal(run.status, 0, run.stderr);
-    assert.ok(existsSync(join(home, ".claude", "skills", "meerkat", "SKILL.md")), "the agent kind still installs");
+    assert.ok(existsSync(join(home, ".claude", "skills", "meerkat-cli", "SKILL.md")), "the agent kind still installs");
     assert.deepEqual(readdirSync(join(home, SIMPLE.openclaw)).sort(), [...HOSTED].sort());
     for (const skill of HOSTED) assertTreeEqual(join(home, SIMPLE.openclaw, skill), join(SKILLS, skill));
   });
@@ -302,7 +302,7 @@ describe("install.sh: personal-assistant skill hosts", () => {
     // directories, and a re-install must recreate exactly them.
     const home = makeTempDir();
     assert.equal(runInstall(["--target", "workbuddy", "--prefix", home]).status, 0);
-    rmSync(join(home, SIMPLE.workbuddy, "meerkat"), { recursive: true, force: true });
+    rmSync(join(home, SIMPLE.workbuddy, "meerkat-cli"), { recursive: true, force: true });
     rmSync(join(home, SIMPLE.workbuddy, "meerkat-chat"), { recursive: true, force: true });
 
     const run = runInstall(["--target", "workbuddy", "--prefix", home]);

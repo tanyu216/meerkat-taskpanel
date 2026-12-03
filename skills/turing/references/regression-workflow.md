@@ -8,7 +8,7 @@
 4. Evidence
 
 Verifies a development fix, including a **production bug**: does the fix remove the defect without
-breaking what surrounds it? Board operations are the `meerkat` board skill's contract; the shared
+breaking what surrounds it? Board operations are the `meerkat-cli` board skill's contract; the shared
 contract in `SKILL.md` (Delivery and Hard boundaries) applies.
 
 Verify against the defect, the reproduction, the frozen acceptance and the baseline, not the design

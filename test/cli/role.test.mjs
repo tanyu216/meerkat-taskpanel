@@ -3,7 +3,7 @@
  *
  * Both verbs are local by construction: no board, no token, no identity. `sync`
  * is the supervisor's writer (stdin, full replacement, idempotent by content);
- * `list` is the reader the `meerkat` skill uses as the assignee range.
+ * `list` is the reader the `meerkat-cli` skill uses as the assignee range.
  *
  * Run with: node --test
  */

@@ -200,7 +200,7 @@ describe("cli/commands — the registry", () => {
       // and a read-only surface for a human. `events` is the live activity
       // stream the loop's subscriber consumes; it is the one NDJSON command.
       // `role` is the local role catalog the supervisor publishes for humans and
-      // the `meerkat` skill: host-local state, never a board request.
+      // the `meerkat-cli` skill: host-local state, never a board request.
       // `worktree` is the session half of the loop's isolation: local git state,
       // never a board request.
       // `intake` is 0007's free-text work request: the web composer's write, the

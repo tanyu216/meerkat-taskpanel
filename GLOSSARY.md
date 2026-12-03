@@ -339,7 +339,7 @@ _Avoid_: 史诗, milestone, theme, umbrella
 A project's optional `docs/agents/epic-graphs.md`: an epic-level acceptance mode and named
 stages with their role, mode, dependencies and acceptance items for a multi-role epic. It is
 guidance, not board data — `taskd` never reads it and nothing is stored or inherited; the
-`meerkat` skill's epic recipe instantiates it.
+`meerkat-cli` skill's epic recipe instantiates it.
 _中文_: epic 图
 _Avoid_: template, workflow, pipeline, DAG
 
@@ -567,7 +567,7 @@ _Avoid_: team manifest, role prompt, subagent definition
 **Role catalog**:
 The **local** projection of the discovered roles at `<config root>/roles.json`, written by
 `taskctl role sync` and read by `taskctl role list`. It is the assignee range humans and the
-`meerkat` skill use; it is never board state and never the routing source (the supervisor
+`meerkat-cli` skill use; it is never board state and never the routing source (the supervisor
 routes by the set it discovered). Besides `installed_on` it carries the install record
 (`recorded_on`, `record.orphans`), preserved by every sync and maintained by
 `taskctl role record` / `taskctl role migrate`. `MEERKAT_TASKPANEL_CONFIG_DIR` relocates it.

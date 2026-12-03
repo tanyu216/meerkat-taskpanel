@@ -104,7 +104,7 @@ function markdownDefinition(role, kind) {
     "",
     role.summary ? `${role.summary}` : "",
     "",
-    "Board operations are the `meerkat` skill's contract; decisions are the",
+    "Board operations are the `meerkat-cli` skill's contract; decisions are the",
     "`meerkat-director` skill's. Never move a card to `done` yourself.",
     "",
   ].join("\n");

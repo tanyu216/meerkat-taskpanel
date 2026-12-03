@@ -55,7 +55,7 @@ rl.on("line", (line) => {
     // Prose names a skill and the tool list carries the string: neither is a call.
     assistant([{ type: "text", text: "I will load \\"meerkat\\"; the tool list says \\"name\\":\\"Skill\\"." }]);
     assistant([
-      { type: "tool_use", id: "t1", name: "Skill", input: { skill: "meerkat" } },
+      { type: "tool_use", id: "t1", name: "Skill", input: { skill: "meerkat-cli" } },
       { type: "tool_use", id: "t2", name: "Read", input: { file_path: "/skills/pdf/SKILL.md", limit: 20 } },
       { type: "tool_use", id: "t3", name: "Read", input: { file_path: "/skills/failed/SKILL.md" } },
       { type: "tool_use", id: "t4", name: "Bash", input: { command: "cat /skills/tdd/SKILL.md" } },
@@ -75,8 +75,8 @@ rl.on("line", (line) => {
       { type: "tool_result", tool_use_id: "t8", is_error: false },
     ]);
     // One command, two markers: one slash event.
-    user([{ type: "text", text: "<command-name>/meerkat</command-name>" }], {
-      toolUseResult: { commandName: "/meerkat" },
+    user([{ type: "text", text: "<command-name>/meerkat-cli</command-name>" }], {
+      toolUseResult: { commandName: "/meerkat-cli" },
     });
     // A built-in command is emitted; the pool's catalog decides it is no skill.
     user([{ type: "text", text: "<command-name>/help</command-name>" }]);
@@ -637,10 +637,10 @@ describe("claude session telemetry — the skill evidence (TP-0419)", () => {
       "file-read:/skills/full/SKILL.md",
       "file-read:/skills/pdf/SKILL.md(partial)",
       "file-read:/skills/tdd/SKILL.md",
-      "skill-tool:meerkat",
+      "skill-tool:meerkat-cli",
       "skill-tool:superpowers@subagent",
       "slash:help",
-      "slash:meerkat",
+      "slash:meerkat-cli",
     ]);
   });
 });

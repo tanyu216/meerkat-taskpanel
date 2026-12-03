@@ -124,7 +124,7 @@ describe("director skill: SKILL.md", () => {
     assert.match(text, /references\/core\.md/);
     assert.match(
       text,
-      /Call the `meerkat` board skill/,
+      /Call the `meerkat-cli` board skill/,
       "the board contract is a call, not a passive reference",
     );
   });
@@ -424,7 +424,7 @@ describe("director skill: references", () => {
 });
 
 describe("board skill: the description covers indirect card operations", () => {
-  const text = readFileSync(join(ROOT, "skills", "meerkat", "SKILL.md"), "utf8");
+  const text = readFileSync(join(ROOT, "skills", "meerkat-cli", "SKILL.md"), "utf8");
 
   it("triggers on the briefing and delivery language the loop and roles use", () => {
     // A loop handoff or a role workflow rarely says "claim a card"; it says "read the
@@ -451,7 +451,7 @@ describe("board skill: the description covers indirect card operations", () => {
 });
 
 describe("board skill: references resolve where the skill is installed", () => {
-  const skillDir = join(ROOT, "skills/meerkat");
+  const skillDir = join(ROOT, "skills/meerkat-cli");
   const references = readdirSync(join(skillDir, "references"))
     .filter((name) => name.endsWith(".md"))
     .map((name) => `references/${name}`);
@@ -606,7 +606,7 @@ describe("board skill: the status whitelist matches the domain", () => {
   }
 
   it("has one home and re-encodes ALLOWED_TRANSITIONS with the epic overlay", () => {
-    const skill = readFileSync(join(ROOT, "skills/meerkat/SKILL.md"), "utf8");
+    const skill = readFileSync(join(ROOT, "skills/meerkat-cli/SKILL.md"), "utf8");
     assert.equal(
       skill.includes("<!-- status-whitelist:begin -->"),
       false,
@@ -614,7 +614,7 @@ describe("board skill: the status whitelist matches the domain", () => {
     );
     assert.match(skill, /lifecycle\/transitions\.md#2-the-whitelist/);
 
-    const raw = block(readFileSync(join(ROOT, "skills/meerkat", file), "utf8"), file);
+    const raw = block(readFileSync(join(ROOT, "skills/meerkat-cli", file), "utf8"), file);
     const { table, epic } = parse(raw, file);
     for (const status of STATUSES) {
       assert.deepEqual(
@@ -635,8 +635,8 @@ describe("board skill: the acceptance matrix has one home", () => {
   const BEGIN = "<!-- acceptance-matrix:begin -->";
   const END = "<!-- acceptance-matrix:end -->";
   const copies = [
-    ["lifecycle/acceptance.md", join(ROOT, "skills/meerkat/references/lifecycle/acceptance.md")],
-    ["lifecycle/review.md", join(ROOT, "skills/meerkat/references/lifecycle/review.md")],
+    ["lifecycle/acceptance.md", join(ROOT, "skills/meerkat-cli/references/lifecycle/acceptance.md")],
+    ["lifecycle/review.md", join(ROOT, "skills/meerkat-cli/references/lifecycle/review.md")],
     ["docs/acceptance.md", join(ROOT, "docs/acceptance.md")],
   ];
 
@@ -722,7 +722,7 @@ describe("board skill: the acceptance matrix has one home", () => {
 });
 
 describe("board skill: the acceptance list rule", () => {
-  const text = readFileSync(join(ROOT, "skills/meerkat/SKILL.md"), "utf8");
+  const text = readFileSync(join(ROOT, "skills/meerkat-cli/SKILL.md"), "utf8");
 
   it("reads the card as JSON and derives only when the list is empty", () => {
     assert.match(text, /issue get <ref> --json/);
@@ -734,7 +734,7 @@ describe("board skill: the acceptance list rule", () => {
 
   it("says an epic's acceptance is its children", () => {
     const epic = readFileSync(
-      join(ROOT, "skills/meerkat/references/lifecycle/epic-splitting.md"),
+      join(ROOT, "skills/meerkat-cli/references/lifecycle/epic-splitting.md"),
       "utf8",
     );
     assert.match(epic, /epic[^\n]*child/i);
@@ -743,7 +743,7 @@ describe("board skill: the acceptance list rule", () => {
 });
 
 describe("board skill: the language of a card", () => {
-  const text = readFileSync(join(ROOT, "skills/meerkat/SKILL.md"), "utf8");
+  const text = readFileSync(join(ROOT, "skills/meerkat-cli/SKILL.md"), "utf8");
   const section = text.slice(
     text.indexOf("## The language of a card"),
     text.indexOf("## Claim one card"),
@@ -807,7 +807,7 @@ describe("board skill: the language of a card", () => {
     // word for word, so the reviewer — not the board — chooses the words the next
     // worker reads.
     const review = readFileSync(
-      join(ROOT, "skills/meerkat/references/lifecycle/review.md"),
+      join(ROOT, "skills/meerkat-cli/references/lifecycle/review.md"),
       "utf8",
     );
     assert.match(review, /plain words/i);
@@ -817,11 +817,11 @@ describe("board skill: the language of a card", () => {
 
 describe("board skill: the container decision", () => {
   const manual = readFileSync(
-    join(ROOT, "skills/meerkat/references/scenarios/create.md"),
+    join(ROOT, "skills/meerkat-cli/references/scenarios/create.md"),
     "utf8",
   );
   const lifecycle = readFileSync(
-    join(ROOT, "skills/meerkat/references/lifecycle/containers.md"),
+    join(ROOT, "skills/meerkat-cli/references/lifecycle/containers.md"),
     "utf8",
   );
 
@@ -844,7 +844,7 @@ describe("board skill: the container decision", () => {
 
   it("names the shape limits where the card schema defines them", () => {
     const schema = readFileSync(
-      join(ROOT, "skills/meerkat/references/schema/records.md"),
+      join(ROOT, "skills/meerkat-cli/references/schema/records.md"),
       "utf8",
     );
     assert.match(schema, /\*\*32\*\*\s+children/);

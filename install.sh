@@ -21,7 +21,7 @@
 # <home>/.meerkat-taskpanel. `--no-server` leaves the server out.
 #
 # Three targets are **personal-assistant skill hosts** — openclaw, workbuddy and doubao-gui.
-# A skill host is not a loop agent kind: it gets only the two skills `meerkat` and
+# A skill host is not a loop agent kind: it gets only the two skills `meerkat-cli` and
 # `meerkat-chat`, copied into its native skills directory, and nothing else (no team
 # skills, no shim, no config, no scheduling unit). `all` never includes them. The Doubao
 # GUI writes into the active profile's local-mode `.user_skills/`; `--profile <name>`
@@ -136,7 +136,7 @@ Options:
                     `server` materializes the runtime at <home>/.meerkat-taskpanel
                     and provides bin/taskd + bin/taskctl.
                     The last three are personal-assistant skill hosts: each gets
-                    only the `meerkat` and `meerkat-chat` skills, copied into its
+                    only the `meerkat-cli` and `meerkat-chat` skills, copied into its
                     native directory — no team skills, no shim, no supervisor and
                     no daemon unit. `all` never includes them. `doubao-gui` writes
                     into the active Doubao profile's local-mode .user_skills/.
@@ -233,15 +233,15 @@ The check runs before anything is installed; a missing or older `node` is an
 error. Pass --skip-node-check to bypass it.
 
 Destinations:
-  claude     <home>/.claude/skills/meerkat
-  codex      <home>/.codex/skills/meerkat
-  pi         <home>/.agents/skills/meerkat
+  claude     <home>/.claude/skills/meerkat-cli
+  codex      <home>/.codex/skills/meerkat-cli
+  pi         <home>/.agents/skills/meerkat-cli
 
-  Personal-assistant skill hosts (exactly meerkat + meerkat-chat, always copied):
-  openclaw   <home>/.openclaw/skills/{meerkat,meerkat-chat}
-  workbuddy  <home>/.workbuddy/skills/{meerkat,meerkat-chat}
+  Personal-assistant skill hosts (exactly meerkat-cli + meerkat-chat, always copied):
+  openclaw   <home>/.openclaw/skills/{meerkat-cli,meerkat-chat}
+  workbuddy  <home>/.workbuddy/skills/{meerkat-cli,meerkat-chat}
   doubao-gui <home>/Library/Application Support/Doubao/<profile>/.doubao/
-             agent_mode/workspace/.user_skills/{meerkat,meerkat-chat}
+             agent_mode/workspace/.user_skills/{meerkat-cli,meerkat-chat}
              (profile = Local State's profile.last_used; --profile overrides)
 
 A skill host's own agent runs `taskctl` from PATH, or with MEERKAT_TASKPANEL_ROOT /
@@ -1275,8 +1275,7 @@ if [ "$HAS_KIND_TARGET" = "1" ]; then
   for kind_dir in .claude .openclaw .codex .agents; do
     kind="${kind_dir#.}"
     [ "$kind" = "agents" ] && kind="pi"
-    skill="$TARGET_HOME/$kind_dir/skills/meerkat"
-    legacy="$TARGET_HOME/$kind_dir/skills/meerkat-taskpanel"
+    skill="$TARGET_HOME/$kind_dir/skills/meerkat-cli"
 
     if [ -L "$skill" ]; then
       link_target="$(cd "$skill" 2>/dev/null && pwd -P || true)"
@@ -1294,7 +1293,11 @@ if [ "$HAS_KIND_TARGET" = "1" ]; then
 
     # A legacy directory that is itself a link is left alone; a real one is operator
     # data in the agent home and its map is migrated even for a linked board skill.
-    [ -L "$legacy" ] || migrate_project_map "$kind" "$legacy/projects.json" || true
+    # Every retired name, newest first — the same inventory `install_skill` migrates.
+    for legacy_name in $(legacy_board_skill_names "$(board_skill_name)"); do
+      legacy="$TARGET_HOME/$kind_dir/skills/$legacy_name"
+      [ -L "$legacy" ] || migrate_project_map "$kind" "$legacy/projects.json" || true
+    done
   done
 fi
 

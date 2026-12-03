@@ -9,7 +9,7 @@ disable-model-invocation: true
 Instantiates an approved architecture package. The package is the input: the command writes what
 it records and never re-decides it — a missing or contradictory fact is a question for the
 architecture owner. Board installation, configuration and roles are `setup-meerkat`'s; card
-mechanics are the `meerkat` board skill's. Human-invoked (`/coding-init`): a card never calls it.
+mechanics are the `meerkat-cli` board skill's. Human-invoked (`/coding-init`): a card never calls it.
 
 ## Steps at a glance
 
@@ -63,7 +63,7 @@ marks the branch, refs, release-line and changelog content `n/a — <reason>`.
 
 Follow `references/project-rules.md`: `create-card.md` and the tracker files through
 `references/matt-pocock.md`, then `epic-graphs.md` from `assets/epic-graphs.md` and
-`review-scenarios/<type>.md`, both only on request. Read the installed `meerkat`/`reviewer`
+`review-scenarios/<type>.md`, both only on request. Read the installed `meerkat-cli`/`reviewer`
 manual first; when it is absent, say so and use the built-in default.
 
 Only when the project changes one of the director's five decision areas, follow
@@ -80,7 +80,7 @@ Follow `references/agent-instructions.md` and call the host's `init` step once t
 reads it before writing code and uses it as the technical standard; it also points at the
 `docs/agents/` rules written in Step 4, names every `review-scenarios/` file by name with the
 file's `Applies to:` line as its summary (`scripts/agent-entry.mjs --print` emits the bullets;
-`--check` proves the entry is in sync), points card work at the `meerkat` board skill, carries
+`--check` proves the entry is in sync), points card work at the `meerkat-cli` board skill, carries
 every line the existing entry already has, and resolves every command and path it states. The
 step-1 project type decides §6: a non-development project records that cards run without
 branches and marks the isolation, refs, release line, changelog rule, confirmation gate and

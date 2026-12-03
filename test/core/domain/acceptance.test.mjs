@@ -232,7 +232,7 @@ describe("domain/acceptance — unmatched-key diagnostics", () => {
     assert.equal(mismatch.at, typo.indexOf(".meekat") + ".mee".length);
     assert.match(mismatch.hint, /spelling difference/);
     assert.match(mismatch.hint, /meekat/);
-    assert.match(mismatch.hint, /meerkat/);
+    assert.match(mismatch.hint, /meerkat-cli/);
   });
 
   it("adds no mismatch for a key that matches after normalisation", () => {

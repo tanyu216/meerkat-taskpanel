@@ -654,7 +654,7 @@ export function fixtureApi() {
           role_skill: "linus",
           role_skill_source: "host-inject",
           skills: [
-            { name: "meerkat", sources: ["skill-tool", "file-read"], invocations: 2, reads: 1, partial_reads: 0, last_at: minutes(62), via: ["main"], catalog: true },
+            { name: "meerkat-cli", sources: ["skill-tool", "file-read"], invocations: 2, reads: 1, partial_reads: 0, last_at: minutes(62), via: ["main"], catalog: true },
             { name: "pdf", sources: ["file-read"], invocations: 0, reads: 1, partial_reads: 1, last_at: minutes(63), via: ["main"], catalog: true },
             { name: "superpowers", sources: ["file-read"], invocations: 0, reads: 1, partial_reads: 0, last_at: minutes(65), via: ["subagent"], catalog: true },
             { name: "claude-api", sources: ["skill-tool"], invocations: 1, reads: 0, partial_reads: 0, last_at: minutes(66), via: ["main"], catalog: true },

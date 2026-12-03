@@ -3,7 +3,7 @@
 Restructure code that already works. The design freedom is in the shape, never in what it does:
 a caller must be unable to tell the refactor happened.
 
-Board operations are the `meerkat` board skill's contract. The role recommends; an unauthorized
+Board operations are the `meerkat-cli` board skill's contract. The role recommends; an unauthorized
 question holds the card, and the answer returns through the board.
 
 ## Steps at a glance
@@ -112,7 +112,7 @@ migrations unchanged; the updated glossary/ADR.
 delivery gate (`DELIVERY_NEEDS_COMMIT`) refuses a report that does not. Deliver the committed
 tree; the supervisor's acceptance pass merges, rebases, pushes and cleans up.
 
-**Essentials.** Commit the delivered tree; call the `meerkat` board skill to deliver at `in_review`
+**Essentials.** Commit the delivered tree; call the `meerkat-cli` board skill to deliver at `in_review`
 with the before/after map, the pinning tests, the gates, the acceptance mapping, the `## Handoff`
 when the card has one, and the leftovers. State what did not change — that is the claim being
 reviewed.

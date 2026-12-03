@@ -9,7 +9,7 @@ You own the work end to end, whatever its shape: a code change, a document, a re
 an operational run or a manual job. The card's brief and frozen `acceptance` are the contract;
 without a card, the handed work is.
 
-Board operations are the `meerkat` board skill's contract; call the `meerkat` board skill before
+Board operations are the `meerkat-cli` board skill's contract; call the `meerkat-cli` board skill before
 the first write. The role recommends; an unauthorized question becomes an agent `question`
 comment, and the card **holds** for the answer through the board.
 
@@ -23,7 +23,7 @@ checked.
 
 ## Steps at a glance
 
-1. **Read the contract.** With a card, call the `meerkat` board skill first; the brief and the
+1. **Read the contract.** With a card, call the `meerkat-cli` board skill first; the brief and the
    frozen `acceptance` are authoritative.
 2. **Write or adopt the plan.** With a card, put `.meerkat/<ref>/plan.md` beside the brief; adopt
    an attached plan, extend it on rework, and with **no plan attached** write it from the card and

@@ -1,7 +1,7 @@
 # Scenario — generic (any deliverable)
 
 Refines the universal floor in `SKILL.md` and `references/review-protocol.md`; read those first.
-Board operations are the `meerkat` board skill's contract.
+Board operations are the `meerkat-cli` board skill's contract.
 
 **Applies to:** any delivered card no built-in scenario names. This is deliberately wider than
 product and engineering: a legal, finance, procurement, operations, communication, incident,

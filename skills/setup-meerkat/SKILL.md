@@ -15,7 +15,7 @@ Four capabilities, worked as **four steps in a fixed order**, one step at a time
 
 Load only the reference a step needs; detection runs once, before Step 1. This skill is
 **command-only** (`disable-model-invocation: true`) because it installs software and writes
-files. Card operations are the `meerkat` board skill's contract. **Project initialization is
+files. Card operations are the `meerkat-cli` board skill's contract. **Project initialization is
 `coding-init`'s**: the scaffold and its Makefile build entry, the project documents, the
 `docs/agents/` project rules, the agent-instruction baseline, the branch & worktree workflow and
 guard, and the security toolchain. This skill installs and configures, points at `coding-init` for those,
@@ -246,7 +246,7 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
 - **One accountable role per work shape.** A shape none describes goes to **Worker**; the
   reviewer must be independent of the producer. Outside the roles is outside the board: a
   question, a lookup, a one-off command or a scratch experiment is not a card.
-- **Card operations belong to the `meerkat` board skill.** A card is created and claimed
+- **Card operations belong to the `meerkat-cli` board skill.** A card is created and claimed
   through it, kept alive with a heartbeat, and delivered to `in_review`; acceptance moves it
   to `done`. Never restate its verbs here or invent a side-channel queue.
 - **The decision ladder is worker → director → human**, and its round protocol and recording
@@ -266,7 +266,7 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
 
 1. Re-run `detect.mjs --json`; report every discovered role with `installedOn`, `effective`
    and `fallback`, and the platform facts each step touched.
-2. Check that the `meerkat` skill is installed on every kind the user expects to use.
+2. Check that the `meerkat-cli` skill is installed on every kind the user expects to use.
 3. Read-only check only: show the installer's plan with
    `bash <checkout>/install.sh --target <primary-kind> --dry-run` if a plan is needed, and
    read `taskctl loop --actor-kind <kind>`: the scan set must name Worker and every

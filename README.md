@@ -116,7 +116,7 @@ The acceptance mode is set at creation and never changes. It decides whether a f
 | `human` | yes — the review still runs | a person, after the review |
 | `off` | no review | the deliverer |
 
-Record in `docs/agents/create-card.md` when a card should be `human` or `off`; a review card is always `off`, and `/coding-init`'s project-rules step creates the file. Write only what this project changes — anything unstated follows the `meerkat` skill's manual. A director escalation during the run parks a card in `awaiting` for an answer — that is an answer, not acceptance.
+Record in `docs/agents/create-card.md` when a card should be `human` or `off`; a review card is always `off`, and `/coding-init`'s project-rules step creates the file. Write only what this project changes — anything unstated follows the `meerkat-cli` skill's manual. A director escalation during the run parks a card in `awaiting` for an answer — that is an answer, not acceptance.
 
 ### Define your own task orchestration
 
@@ -124,7 +124,7 @@ An orchestration is a template for a batch of cards: who does what, in what orde
 
 - **Where**: `docs/agents/epic-graphs.md`, one `##` section per graph.
 - **What**: an `Epic mode` line (how the epic is accepted); a stage table listing stage, role, acceptance mode and dependencies; and a Title/Acceptance block for each stage.
-- **How to use it**: tell the agent "build the cards from the requirement graph"; the `meerkat` skill creates the epic and its children and wires the dependencies.
+- **How to use it**: tell the agent "build the cards from the requirement graph"; the `meerkat-cli` skill creates the epic and its children and wires the dependencies.
 - **Prerequisite**: every role in the graph must already be installed, or creating the cards is refused. A graph has at most eight stages.
 
 A minimal graph looks like this:
@@ -218,9 +218,9 @@ Run it in a terminal and an interactive wizard walks you through every setting; 
 
 | Agent kind | `--target` | Skill directory | Bundle |
 |---|---|---|---|
-| Claude Code | `claude` | `~/.claude/skills/meerkat` | `.claude-plugin/plugin.json` (plugin root = the repository root) |
-| Codex | `codex` | `~/.codex/skills/meerkat` | the same root bundle, through the marketplace |
-| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat` | the root `package.json`'s `pi` field |
+| Claude Code | `claude` | `~/.claude/skills/meerkat-cli` | `.claude-plugin/plugin.json` (plugin root = the repository root) |
+| Codex | `codex` | `~/.codex/skills/meerkat-cli` | the same root bundle, through the marketplace |
+| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat-cli` | the root `package.json`'s `pi` field |
 
 Every bundle write merges into what is already there and is safe to repeat: a second install exits 0, leaves each managed file and key as it was, and prints `left unchanged — use --force to overwrite`. Only `--force` overwrites anything, and `--agent-name <name>` sets the agent's identity on the board (default `Worker`). The team skills — director, chat, setup, init and every role — are installed for one primary agent kind, while all kinds share the repository's single `skills/` tree. How that kind is chosen, and every other flag, is in [`docs/ops/install.md`](docs/ops/install.md).
 
@@ -230,7 +230,7 @@ Configuration is one `.env` at the install root. The process environment wins ke
 
 The kinds above run the loop. Personal-assistant agents such as **OpenClaw**, **WorkBuddy**
 and **Doubao Work GUI** already have a chat/IM window and can load Agent Skills, so they can
-be the human side of the board. Install the two skills — `meerkat` (the board contract) and
+be the human side of the board. Install the two skills — `meerkat-cli` (the board contract) and
 `meerkat-chat` (your console) — into the assistant's own skills directory:
 
 ```bash

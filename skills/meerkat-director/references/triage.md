@@ -48,7 +48,7 @@ says so.
 
 Resolve the project directory and read `<dir>/docs/agents/epic-graphs.md`. It is the project's
 only source for multi-role epic shapes; the generic mechanics and the exact commands are the
-`meerkat` skill's `references/scenarios/create.md` and its `references/lifecycle/epic-splitting.md`.
+`meerkat-cli` skill's `references/scenarios/create.md` and its `references/lifecycle/epic-splitting.md`.
 
 1. Match the producer to one graph and stage by role and delivery shape — a delivered Jobs
    design card is `requirement`'s `design`.

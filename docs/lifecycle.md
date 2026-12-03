@@ -8,9 +8,9 @@ workflow channel that joins them.
 
 It is a design page, not a procedure. The state model is stated here; the installed board
 skill ships the board's side of it as its **deployed contracts**
-([`lifecycle/transitions.md`](../skills/meerkat/references/lifecycle/transitions.md) and its
+([`lifecycle/transitions.md`](../skills/meerkat-cli/references/lifecycle/transitions.md) and its
 sibling `lifecycle/` pages, including
-[`lifecycle/review.md`](../skills/meerkat/references/lifecycle/review.md)), and the `reviewer`
+[`lifecycle/review.md`](../skills/meerkat-cli/references/lifecycle/review.md)), and the `reviewer`
 role skill ships the reviewer's own protocol. The acceptance model
 is [acceptance.md](acceptance.md); when the passes run is [scheduling.md](scheduling.md); the
 wait-time watcher is [sla.md](sla.md). This page states what each mechanism guarantees, where
@@ -713,7 +713,7 @@ reason and the review-card refusal → 4. acceptance authority → 5. children t
 
 The installed board skill publishes the refusal table, with the HTTP status of each code, as
 its **deployed contract**
-([`lifecycle/refusals.md` §9](../skills/meerkat/references/lifecycle/refusals.md#9-refusals)). The
+([`lifecycle/refusals.md` §9](../skills/meerkat-cli/references/lifecycle/refusals.md#9-refusals)). The
 point of the order is not the list but the property: the first refusal wins, so a caller gets
 the same actionable answer for the same state every time.
 
@@ -822,13 +822,13 @@ while identity stays in the marker so every claim/heartbeat/report path remains 
 | What happens after a delivery? | `src/core/domain/workflow.mjs` |
 | Who performs the writes? | `src/orchestrator/runners.mjs` |
 | When do the passes run? | [scheduling.md](scheduling.md) |
-| What does the agent do? | Its **deployed contracts**: [`lifecycle/transitions.md`](../skills/meerkat/references/lifecycle/transitions.md) and its sibling `lifecycle/` pages (including [`lifecycle/review.md`](../skills/meerkat/references/lifecycle/review.md)), [`cli.md`](../skills/meerkat/references/cli.md) |
+| What does the agent do? | Its **deployed contracts**: [`lifecycle/transitions.md`](../skills/meerkat-cli/references/lifecycle/transitions.md) and its sibling `lifecycle/` pages (including [`lifecycle/review.md`](../skills/meerkat-cli/references/lifecycle/review.md)), [`cli.md`](../skills/meerkat-cli/references/cli.md) |
 
 ## See also
 
 - [`../GLOSSARY.md`](../GLOSSARY.md) — the canonical vocabulary: status, claim, delivery round,
   review card.
-- [`../skills/meerkat/SKILL.md`](../skills/meerkat/SKILL.md) — the board rules an agent follows.
+- [`../skills/meerkat-cli/SKILL.md`](../skills/meerkat-cli/SKILL.md) — the board rules an agent follows.
 - [acceptance.md](acceptance.md) — who closes a card, and the known limits.
 - [evolutions.md](evolutions.md) — the `evolution` container: its round, gate, replan
   and budget.

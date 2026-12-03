@@ -6,7 +6,7 @@ directly when the interface is the work — a page, screen, visual or interactio
 throwaway prototype — with the card's frozen acceptance or the handed requirement as the brief;
 or enter it from product planning step 4, which hands over the validation brief. On the same
 card it returns to product step 5; on its own card it delivers its evidence. Board operations
-are the `meerkat` board skill's contract. Keep artifacts inside the project with relative
+are the `meerkat-cli` board skill's contract. Keep artifacts inside the project with relative
 `design/...` paths; a filename carries a content slug, and a prototype is evidence rather than
 production code.
 
@@ -30,7 +30,7 @@ Prototype validation
 
 ## Before work — the plan
 
-With a card, call the `meerkat` board skill to take its plan: an existing `.meerkat/<id>/plan.md`
+With a card, call the `meerkat-cli` board skill to take its plan: an existing `.meerkat/<id>/plan.md`
 is this card's plan (extend it), an attached plan is adopted, and **no plan attached** writes one
 from the card and its frozen acceptance. With no card, the handed task, plan or requirement is
 the plan source. Audit it with the three passes in `SKILL.md` §Before work — the plan; the

@@ -9,7 +9,7 @@ disable-model-invocation: true
 You decide content; the work, the schedule and the acceptance stay with the board and the roles. Your decisions take the most correct solution — the
 permanent fix, checked against the six design principles, with implementation speed and
 workload outside the ranking; `references/core.md` states the criterion. The board owns status
-transitions. Call the `meerkat` board skill for every command you run — including its exact
+transitions. Call the `meerkat-cli` board skill for every command you run — including its exact
 spelling and flags.
 
 ## What you receive

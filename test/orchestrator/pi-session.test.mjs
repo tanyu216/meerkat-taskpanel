@@ -52,8 +52,8 @@ rl.on("line", (line) => {
       send({ type: "tool_execution_end", toolCallId: "r1", toolName: "read", args: { path: ".agents/skills/pdf/SKILL.md", limit: 10 }, isError: false });
       send({ type: "tool_execution_start", toolCallId: "r2", toolName: "read", args: { path: ".agents/skills/failed/SKILL.md" } });
       send({ type: "tool_execution_end", toolCallId: "r2", toolName: "read", args: { path: ".agents/skills/failed/SKILL.md" }, isError: true });
-      send({ type: "tool_execution_start", toolCallId: "b1", toolName: "bash", args: { command: "head -n 20 .agents/skills/meerkat/SKILL.md" } });
-      send({ type: "tool_execution_end", toolCallId: "b1", toolName: "bash", args: { command: "head -n 20 .agents/skills/meerkat/SKILL.md" }, isError: false });
+      send({ type: "tool_execution_start", toolCallId: "b1", toolName: "bash", args: { command: "head -n 20 .agents/skills/meerkat-cli/SKILL.md" } });
+      send({ type: "tool_execution_end", toolCallId: "b1", toolName: "bash", args: { command: "head -n 20 .agents/skills/meerkat-cli/SKILL.md" }, isError: false });
       send({ type: "tool_execution_start", toolCallId: "b2", toolName: "bash", args: { command: "grep name .agents/skills/grep/SKILL.md" } });
       send({ type: "tool_execution_end", toolCallId: "b2", toolName: "bash", args: { command: "grep name .agents/skills/grep/SKILL.md" }, isError: false });
       send({ type: "message_end", message: { role: "system", content: "Available skills: pdf, meerkat." } });
@@ -412,7 +412,7 @@ describe("pi session telemetry — the skill evidence (TP-0419)", () => {
       .map((event) => `${event.source}:${event.name ?? event.path}${event.partial === true ? "(partial)" : ""}`)
       .sort();
     assert.deepEqual(evidence, [
-      "file-read:.agents/skills/meerkat/SKILL.md",
+      "file-read:.agents/skills/meerkat-cli/SKILL.md",
       "file-read:.agents/skills/pdf/SKILL.md(partial)",
       "slash:pdf",
     ]);

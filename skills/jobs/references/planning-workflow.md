@@ -1,7 +1,7 @@
 # Product planning — the six-step flow
 
 This scenario turns a handed task, plan, requirement or card into an evidenced brief, one
-product direction, the validation brief and the PRD. Board operations are the `meerkat` board skill's
+product direction, the validation brief and the PRD. Board operations are the `meerkat-cli` board skill's
 contract; `SKILL.md` carries the rules the three scenarios share, and this file carries the
 product flow's own steps. Artifact paths: `SKILL.md` § Artifacts.
 
@@ -141,7 +141,7 @@ the prototype card, path and `commit`; the reviewer reads that anchor, or you fo
 into the spec/PRD appendix and commit it here. When the card is a stage in a project epic graph,
 the downstream cards already exist: name them in the `## Handoff` (`Downstream cards:`) and
 leave `stage_handoff` unset for them. Otherwise the director's triage decision creates
-downstream cards; propose the delivery shape and next scopes, per the `meerkat` board skill's
+downstream cards; propose the delivery shape and next scopes, per the `meerkat-cli` board skill's
 card and plan lifecycle. Stop at `in_review`; acceptance is not yours. Deliver the committed
 tree; the supervisor's acceptance pass merges, rebases, pushes and lands it.
 

@@ -5,7 +5,7 @@
 #
 # The skills are distributed by kind, and each agent kind takes the ones that fit it:
 #
-#   * `meerkat` — the board. Every agent kind installs it (`install_skill`). It was
+#   * `meerkat-cli` — the board. Every agent kind installs it (`install_skill`). It was
 #     `meerkat-taskpanel` before the rename; `install_skill` migrates a legacy directory.
 #   * `meerkat-director`, `meerkat-chat`, `setup-meerkat`, `coding-init` — the team layer.
 #     They follow the **primary** agent kind (`install_team_skills`): the explicit
@@ -214,7 +214,7 @@ resolve_agent_cli_dir() {
 # board_skill_name / chat_skill_name / director_skill_name / setup_skill_name /
 # coding_init_skill_name — the skills this installer distributes. coding-init is the
 # command-only system-initialization skill; it follows the primary kind with the team layer.
-board_skill_name() { printf '%s\n' "meerkat"; }
+board_skill_name() { printf '%s\n' "meerkat-cli"; }
 chat_skill_name() { printf '%s\n' "meerkat-chat"; }
 director_skill_name() { printf '%s\n' "meerkat-director"; }
 setup_skill_name() { printf '%s\n' "setup-meerkat"; }
@@ -222,7 +222,7 @@ coding_init_skill_name() { printf '%s\n' "coding-init"; }
 
 # skill_host_valid <surface> — is this a personal-assistant skill host target?
 #
-# A skill host is **not** an agent kind: it gets only the board contract (`meerkat`) and the
+# A skill host is **not** an agent kind: it gets only the board contract (`meerkat-cli`) and the
 # human console (`meerkat-chat`) — no team skills, no taskctl shim, no per-kind config and no
 # scheduling unit, because the host's own agent runs `taskctl` from PATH. One row per surface
 # here plus one row in docs/ops/install.md § Personal-assistant skill hosts.
@@ -269,10 +269,13 @@ role_skill_names() {
   done
 }
 
-# legacy_board_skill_name <skill> — the directory the board skill had before it was
-# renamed to `meerkat`. Empty for the other two skills, which were never renamed.
-legacy_board_skill_name() {
+# legacy_board_skill_names <skill> — the directories the board skill had before its
+# current name, newest first. Empty for the other skills, which were never renamed.
+# A machine can carry any of them: the `meerkat-taskpanel` era is still out there
+# behind the `meerkat-cli` one.
+legacy_board_skill_names() {
   [ "$1" = "$(board_skill_name)" ] || return 0
+  printf '%s\n' "meerkat"
   printf '%s\n' "meerkat-taskpanel"
 }
 
@@ -1269,13 +1272,14 @@ write_agent_config() {
 # ---------------------------------------------------------------------------
 
 # migrate_legacy_skill <agent_dir> <label> <skill> <dest> <link>
-#   The board skill used to install as `skills/meerkat-taskpanel/`; it installs as
-#   `skills/meerkat/` now. An upgrade must not leave the old directory behind to shadow
-#   the new one, but the operator's `roles/` must survive: it moves in, and only where
-#   the new directory does not already hold it (the newer copy wins). A
-#   `projects.json` there is machine-local and belongs at the config root now, so it
-#   is *merged* into that root (target wins, unknown keys kept) and then removed —
-#   never moved into the skill, where the next `rm -rf` would delete it.
+#   The board skill was renamed twice — `meerkat-taskpanel/`, then `meerkat/`, now
+#   `meerkat-cli/` — and an upgrade must not leave any old directory behind to shadow
+#   the new one. Every legacy name gets the same treatment: the operator's `roles/`
+#   moves into the new directory, and only where the new directory does not already
+#   hold it (the newer copy wins). A `projects.json` there is machine-local and
+#   belongs at the config root now, so it is *merged* into that root (target wins,
+#   unknown keys kept) and then removed — never moved into the skill, where the next
+#   `rm -rf` would delete it.
 #   A linked install is left alone: moving through the symlink would write into the
 #   checkout the link points at.
 migrate_legacy_skill() {
@@ -1285,8 +1289,22 @@ migrate_legacy_skill() {
   dest="$4"
   link="${5:-}"
 
-  legacy_name="$(legacy_board_skill_name "$skill")"
-  [ -n "$legacy_name" ] || return 0
+  # Newest first; a machine can carry any subset of the old names. The names are
+  # literals without spaces, so word splitting is the whole loop.
+  for legacy_name in $(legacy_board_skill_names "$skill"); do
+    migrate_one_legacy_skill "$agent_dir" "$label" "$dest" "$link" "$legacy_name"
+  done
+}
+
+# migrate_one_legacy_skill <agent_dir> <label> <dest> <link> <legacy_name>
+#   The migration body for one legacy directory name.
+migrate_one_legacy_skill() {
+  agent_dir="$1"
+  label="$2"
+  dest="$3"
+  link="$4"
+  legacy_name="$5"
+
   legacy="$target_home/$agent_dir/skills/$legacy_name"
   [ -e "$legacy" ] || [ -L "$legacy" ] || return 0
 

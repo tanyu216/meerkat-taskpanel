@@ -112,7 +112,7 @@ describe("business-strings — the candidate values are derived", () => {
 
   it("takes the configuration inventory and the CLI name", () => {
     const values = candidateValues();
-    for (const value of ["TASKD_PORT", "TASKD_DB", "taskctl", "meerkat"]) {
+    for (const value of ["TASKD_PORT", "TASKD_DB", "taskctl", "meerkat-cli"]) {
       assert.ok(values.has(value), `${value} must come from constants.mjs`);
       assert.ok(values.get(value).has("src/foundation/constants.mjs"));
     }

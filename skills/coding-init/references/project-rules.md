@@ -21,9 +21,9 @@ Create `docs/agents/` when it is missing.
 ### `docs/agents/create-card.md`
 
 The project's two choices, in one page: **what work becomes a card** and **how its creators
-choose an acceptance mode**. Read the installed `meerkat` skill's `references/scenarios/create.md`
+choose an acceptance mode**. Read the installed `meerkat-cli` skill's `references/scenarios/create.md`
 first — it holds the create runbook and is what this page overrides. The installed copy is
-`<home>/<agent-dir>/skills/meerkat/references/scenarios/create.md`; when several kinds are installed
+`<home>/<agent-dir>/skills/meerkat-cli/references/scenarios/create.md`; when several kinds are installed
 and their copies differ, say so before choosing one. When the board skill is not installed, the
 built-in default applies: say that, and ask rather than inventing one. Then ask the user the
 questions and write **only their answers**. Do not copy the manual, its commands or its epic
@@ -43,16 +43,16 @@ patterns; a page that restates them drifts from them.
   **`auto`** for every other card (closed after a passing review). **`human`** — a person
   closes at each delivery — is the word this page exists to declare: record which cards are
   `human` and why. Do not invent a default and do not claim the board reads this page.
-Link only to installed material (the `meerkat` skill) or project pages the user has. Do not
+Link only to installed material (the `meerkat-cli` skill) or project pages the user has. Do not
 link to a repository-only design page.
 
 ### `docs/agents/epic-graphs.md` (optional)
 
-The project's multi-role epic shapes. The board and the `meerkat` skill carry no graph: a
+The project's multi-role epic shapes. The board and the `meerkat-cli` skill carry no graph: a
 project gets one only by choosing it. Show this skill's `assets/epic-graphs.md` — the default
 template with `dev-verify` and `requirement` — and ask which graphs to keep or change. **Write
 only on an explicit yes**; the file is absent by default. A re-run reports `written` /
-`unchanged` / `conflict`, and never creates the default silently. The `meerkat` skill's
+`unchanged` / `conflict`, and never creates the default silently. The `meerkat-cli` skill's
 `references/scenarios/create.md` and `references/lifecycle/epic-splitting.md` read this file at
 creation time; `coding-init` only installs it.
 
@@ -94,7 +94,7 @@ with consent.
 
 The tracker integration's per-repository outputs. Follow `references/matt-pocock.md`: if the
 Matt skill is available, it writes its own outputs; if not, write project-neutral versions
-that point at the installed `meerkat`/`taskctl` surface. Never create board labels — the
+that point at the installed `meerkat-cli`/`taskctl` surface. Never create board labels — the
 label registry grows when a card first names a label.
 
 ## Documents from an earlier run
@@ -103,7 +103,7 @@ A project set up by an earlier run has `docs/agents/acceptance-mode.md` and
 `docs/agents/epic-cards.md`. When those exist and `docs/agents/create-card.md` does not, read
 them, carry over **only what differs from the manual** as the user's starting answers, and
 offer the single page. Back the old files up as `<file>.bak-<timestamp>`; remove them only with
-consent. The `meerkat` skill reads `create-card.md` only, so leaving the old pair in place would
+consent. The `meerkat-cli` skill reads `create-card.md` only, so leaving the old pair in place would
 silently retire its rules.
 
 ## Missed items

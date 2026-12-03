@@ -14,7 +14,7 @@ skill can invoke it. Two honest routes:
 2. **Read its `SKILL.md`** and follow the same process manually for the `docs/agents/`
    outputs only, with the user's agreement. Choose Section A = **Other** and describe the
    `taskctl` board: cards, comments, relations and the board status workflow, with the command
-   surface left to the `meerkat` board skill. Keep the default triage labels if the `triage`
+   surface left to the `meerkat-cli` board skill. Keep the default triage labels if the `triage`
    skill is installed; use single-context domain docs unless the repository is a monorepo.
    The tracker's own agent-skills block in the project instruction entry is not written here;
    that entry belongs to the `init` skill (`references/agent-instructions.md`).
@@ -35,7 +35,7 @@ Existing tracker candidates, in order:
 3. `team/issue-tracer.md`
 4. `team/issue-tracker.md`
 
-- Contains `meerkat` / `taskctl` / `taskpanel` → already integrated; report it `unchanged`
+- Contains `meerkat-cli` / `taskctl` / `taskpanel` → already integrated; report it `unchanged`
   and do not ask.
 - Exists and unrelated → ask before overwriting; back up to
   `<file>.bak-<timestamp>`. `--yes` does **not** authorize this.

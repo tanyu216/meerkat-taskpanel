@@ -33,7 +33,7 @@ project-rules step, never by a role or a card by hand.
 - **The container, not a claimable card.** The card was started by the workflow pass, never
   claimed; a `backlog` draft or a held (`blocked` with an `evolution_*` code) card is not a
   reviewable delivery.
-- **The project floor still applies.** `docs/agents/review-scenarios/meerkat.md` (contracts,
+- **The project floor still applies.** `docs/agents/review-scenarios/meerkat-cli.md` (contracts,
   data, design, security, evidence, coverage) and the declared gate run as for any card.
 
 ## Blocks APPROVE
