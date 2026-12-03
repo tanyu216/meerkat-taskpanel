@@ -1328,7 +1328,7 @@ export function buildQuestionPrompt(rows, input = {}) {
         `   Resolve the project directory with \`taskctl project dir ${projectId} --json\`, then read`,
         "   `<dir>/docs/agents/epic-graphs.md` first. The project's canonical multi-role shape is",
         "   there: adopt this producer as its matching stage, reuse an existing instance, and create",
-        "   only the missing epic, stages and edges with the graph's `Epic mode` and the meerkat",
+        "   only the missing epic, stages and edges with the graph's `Epic mode` and the meerkat-cli",
         "   skill's epic recipe (`--parent <epic> --target <stage-id>`, the same idempotency",
         "   convention). When no graph matches, keep the per-deliverable behavior below.",
         `   Existing downstream cards for this handoff:`,

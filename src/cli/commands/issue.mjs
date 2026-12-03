@@ -44,7 +44,7 @@ const metaOf = (flags) => flags.meta;
 /**
  * The local role catalog is the assignee range — a **CLI guard**, not a board
  * invariant. `taskd` never learns roles, so a caller that speaks HTTP directly
- * bypasses this by design; every supported surface (the `meerkat` skill, the
+ * bypasses this by design; every supported surface (the `meerkat-cli` skill, the
  * worker, the director, a human) goes through `taskctl`.
  *
  * The guard looks at the **assignee**, never the writer: `Board` is the writer

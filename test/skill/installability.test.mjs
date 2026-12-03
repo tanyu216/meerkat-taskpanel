@@ -106,7 +106,7 @@ describe("installed skills: self-contained references", () => {
     assert.deepEqual(findRepositoryOnlyRefs("docs/ops/install.md"), ["docs/ops/install.md"]);
   });
 
-  it("uses the runtime-neutral call form for the meerkat board skill", () => {
+  it("uses the runtime-neutral call form for the meerkat-cli board skill", () => {
     // Codex and pi have no `Skill` tool: their skills are reached by
     // `$name`, `/skill:name` or a read, and the Claude worker/reviewer lanes do
     // not carry the tool either. The shared call is therefore "Call the
