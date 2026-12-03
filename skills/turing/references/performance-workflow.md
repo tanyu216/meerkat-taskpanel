@@ -7,7 +7,7 @@
 3. Gate
 
 Optional: only when the card, the acceptance or the director asks, and only with a
-threshold. Board operations are the `meerkat` board skill's contract; the shared contract in
+threshold. Board operations are the `meerkat-cli` board skill's contract; the shared contract in
 `SKILL.md` (Delivery and Hard boundaries) applies; performance is a decision aid, not a
 correctness gate.
 

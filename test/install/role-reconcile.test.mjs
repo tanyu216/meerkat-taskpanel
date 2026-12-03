@@ -31,7 +31,7 @@ function seedRecord(home, roles, orphans = []) {
     source: "skills",
     primary_kind: "claude",
     updated_at: null,
-    record: { updated_at: null, updated_by: "setup-meerkat", orphans },
+    record: { updated_at: null, updated_by: "meerkat-setup", orphans },
     roles,
   }, null, 2);
   writeFileSync(file, body, "utf8");

@@ -1,10 +1,10 @@
 ---
-name: setup-meerkat
-description: Install, upgrade, configure and extend Meerkat TaskPanel on this machine, one capability at a time — taskctl/taskd install and upgrade, taskctl/taskd configuration and conflict repair, moving Jobs/Linus/Turing/custom roles between agent platforms, and creating a new role from the shipped template. Use whenever the user runs /setup-meerkat or asks to set up, upgrade, repair, configure, migrate or extend Meerkat TaskPanel, even if they do not name the skill. Project initialization — scaffold, build entry, documents, docs/agents rules, worktrees — is coding-init's.
+name: meerkat-setup
+description: Install, upgrade, configure and extend Meerkat TaskPanel on this machine, one capability at a time — taskctl/taskd install and upgrade, taskctl/taskd configuration and conflict repair, moving Jobs/Linus/Turing/custom roles between agent platforms, and creating a new role from the shipped template. Use whenever the user runs /meerkat-setup or asks to set up, upgrade, repair, configure, migrate or extend Meerkat TaskPanel, even if they do not name the skill. Project initialization — scaffold, build entry, documents, docs/agents rules, worktrees — is coding-init's.
 disable-model-invocation: true
 ---
 
-# setup-meerkat
+# meerkat-setup
 
 Four capabilities, worked as **four steps in a fixed order**, one step at a time:
 
@@ -15,7 +15,7 @@ Four capabilities, worked as **four steps in a fixed order**, one step at a time
 
 Load only the reference a step needs; detection runs once, before Step 1. This skill is
 **command-only** (`disable-model-invocation: true`) because it installs software and writes
-files. Card operations are the `meerkat` board skill's contract. **Project initialization is
+files. Card operations are the `meerkat-cli` board skill's contract. **Project initialization is
 `coding-init`'s**: the scaffold and its Makefile build entry, the project documents, the
 `docs/agents/` project rules, the agent-instruction baseline, the branch & worktree workflow and
 guard, and the security toolchain. This skill installs and configures, points at `coding-init` for those,
@@ -199,7 +199,7 @@ unmarked operator file is kept and reported). A differing target needs a separat
 ```bash
 install.sh --target <kind>
 node <skill-dir>/scripts/detect.mjs --role-record-payload \
-  | taskctl role record --file - --home <home> --updated-by setup-meerkat
+  | taskctl role record --file - --home <home> --updated-by meerkat-setup
 ```
 
 Then read `taskctl loop`; the scan set must name Worker and every role whose cards are
@@ -246,7 +246,7 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
 - **One accountable role per work shape.** A shape none describes goes to **Worker**; the
   reviewer must be independent of the producer. Outside the roles is outside the board: a
   question, a lookup, a one-off command or a scratch experiment is not a card.
-- **Card operations belong to the `meerkat` board skill.** A card is created and claimed
+- **Card operations belong to the `meerkat-cli` board skill.** A card is created and claimed
   through it, kept alive with a heartbeat, and delivered to `in_review`; acceptance moves it
   to `done`. Never restate its verbs here or invent a side-channel queue.
 - **The decision ladder is worker → director → human**, and its round protocol and recording
@@ -266,7 +266,7 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
 
 1. Re-run `detect.mjs --json`; report every discovered role with `installedOn`, `effective`
    and `fallback`, and the platform facts each step touched.
-2. Check that the `meerkat` skill is installed on every kind the user expects to use.
+2. Check that the `meerkat-cli` skill is installed on every kind the user expects to use.
 3. Read-only check only: show the installer's plan with
    `bash <checkout>/install.sh --target <primary-kind> --dry-run` if a plan is needed, and
    read `taskctl loop --actor-kind <kind>`: the scan set must name Worker and every
@@ -286,7 +286,7 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
 ## Files
 
 ```text
-skills/setup-meerkat/
+skills/meerkat-setup/
 ├── SKILL.md
 ├── references/{detection,install-upgrade,config,roles-platforms,new-role,evals}.md
 ├── assets/role-template/{SKILL.md,role.json,references/{workflow,self-check,reviewer-handoff}.md}

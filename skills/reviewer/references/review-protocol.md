@@ -1,7 +1,7 @@
 # Reviewer protocol — the nine mandatory steps
 
 `SKILL.md` carries the stance, router and one verdict rule; this file is what you do. Read it
-in full before Step 0. Board operations are the `meerkat` board skill's contract. Every step is
+in full before Step 0. Board operations are the `meerkat-cli` board skill's contract. Every step is
 a floor: record each extra check and skip; an extra finding blocks `APPROVE`. An unlisted type
 is not exempt.
 

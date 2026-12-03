@@ -4,7 +4,7 @@ Meerkat TaskPanel ships as **a local server**, **the board, director, chat conso
 role skills**, and **one plugin root** — the repository itself, which every harness reads in
 place:
 
-- **`meerkat`** (`skills/meerkat/`) — the board. Installed for every selected agent kind.
+- **`meerkat-cli`** (`skills/meerkat-cli/`) — the board. Installed for every selected agent kind.
 - **`meerkat-director`** (`skills/meerkat-director/`) — the decision hub and the
   supervisor's operator skill: assignment, worker questions and reserved-matter escalation. Installed
   on the **primary kind** (the explicit `--supervisor=enable` kind when one is named, else
@@ -18,7 +18,7 @@ place:
   A fresh install puts them on the primary kind; on an upgrade each role is refreshed on the
   kind(s) that already carry it and are in `--target`. Installation location is the platform
   the role runs on.
-- **`setup-meerkat`** (`skills/setup-meerkat/`) — the user-invoked `/setup-meerkat`
+- **`meerkat-setup`** (`skills/meerkat-setup/`) — the user-invoked `/meerkat-setup`
   command: it detects what is installed, repairs what is missing, and moves role skills
   between platforms. Project initialization — the scaffold, the `docs/agents/` project rules
   and the worktree guard — is `/coding-init`. The bash installer
@@ -54,7 +54,7 @@ There are three layers, and it is worth keeping them straight:
    plugin root (`.claude-plugin/plugin.json`), which is what lets every harness share the
    one `skills/` tree instead of receiving a copy. The marketplace has a single entry —
    `meerkat-taskpanel`, sourced at `./`. `meerkat-director`, `meerkat-chat`, the role skills,
-   `setup-meerkat` and `coding-init` are **not** separate marketplace plugins: the root bundle
+   `meerkat-setup` and `coding-init` are **not** separate marketplace plugins: the root bundle
    carries them from the same tree, and `install.sh` copies the director, chat console, setup
    command, system-initialization command and roles into the **primary** agent kind's skill
    directory only.
@@ -187,9 +187,11 @@ the legacy file untouched — it is no longer read. An existing new file always 
 (for example agent-only, then `--target all`) does not migrate the old program root's file;
 copy `<old root>/.env.<kind>` to the new tree by hand.
 
-**Migrating from `<agent-dir>/skills/meerkat-taskpanel/`.** The board skill installed under
-that directory before it was renamed `meerkat`. The next `install.sh` writes the new
-directory, moves the operator's `roles/` into it where the new directory does not already
+**Migrating from `<agent-dir>/skills/meerkat/` or `<agent-dir>/skills/meerkat-taskpanel/`.**
+The board skill was named `meerkat-taskpanel` before its first rename and `meerkat` before
+the second; it installs as `meerkat-cli` now. The next `install.sh` writes the new
+directory, gives every retired directory the same treatment — moves the operator's `roles/`
+into it where the new directory does not already
 hold it (the newer copy wins), and removes the old directory. A `projects.json` there is
 machine-local and moves to the config root instead — merged into an existing map (the
 config-root entry wins, source-only entries are added) and then removed; a file that is not
@@ -212,18 +214,18 @@ match the assignee the board uses for it; it defaults to `Worker`.
 
 | Agent | `--target` | Board skill | Director + chat + setup + init | Role skills |
 |---|---|---|---|---|
-| Claude Code | `claude` | `~/.claude/skills/meerkat` | `~/.claude/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.claude/skills/<role>` when the role is assigned there |
-| Codex | `codex` | `~/.codex/skills/meerkat` | `~/.codex/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.codex/skills/<role>` when the role is assigned there |
-| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat` | `~/.agents/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init}` **when primary** | `~/.agents/skills/<role>` when the role is assigned there |
+| Claude Code | `claude` | `~/.claude/skills/meerkat-cli` | `~/.claude/skills/{meerkat-director,meerkat-chat,meerkat-setup,coding-init}` **when primary** | `~/.claude/skills/<role>` when the role is assigned there |
+| Codex | `codex` | `~/.codex/skills/meerkat-cli` | `~/.codex/skills/{meerkat-director,meerkat-chat,meerkat-setup,coding-init}` **when primary** | `~/.codex/skills/<role>` when the role is assigned there |
+| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat-cli` | `~/.agents/skills/{meerkat-director,meerkat-chat,meerkat-setup,coding-init}` **when primary** | `~/.agents/skills/<role>` when the role is assigned there |
 
 Personal-assistant skill hosts (`openclaw`, `workbuddy`, `doubao-gui`) are a separate class:
-they get only `meerkat` and `meerkat-chat`, with no team layer, shim or unit — see
+they get only `meerkat-cli` and `meerkat-chat`, with no team layer, shim or unit — see
 [Personal-assistant skill hosts](#personal-assistant-skill-hosts).
 
 **The primary kind** is the explicit `--supervisor=enable` actor kind when one is named,
 else the first `claude|codex|pi` in normalized `--target` order — `--target all` → `claude`;
 `--target codex,pi` → `codex`. It is the same primary `--supervisor=enable` acts on. The
-director, the chat console, `setup-meerkat`, `coding-init` and a fresh install's role skills go
+director, the chat console, `meerkat-setup`, `coding-init` and a fresh install's role skills go
 there, and nowhere else. `--supervisor=disable`/`status` name no primary, so the first loop kind leads.
 
 **Roles on an upgrade.** `install.sh` scans `<home>/{.claude,.codex,.agents}/skills/<role>/`
@@ -231,7 +233,7 @@ for each role. Every kind that already carries the role **and is in `--target`**
 the primary kind is not given a second copy. A role whose only home is outside `--target` is
 named on stderr and left alone — the write scope is exactly the declared targets. A role the
 repository adds later has no installed home, so it defaults to the primary kind. Roles are
-never deleted; move one between kinds with `/setup-meerkat` (`taskctl role migrate`).
+never deleted; move one between kinds with `/meerkat-setup` (`taskctl role migrate`).
 
 **The install record.** The installer also reads `<config root>/roles.json` (read-only) and
 reconciles it with the disk scan: `recorded_on` says where setup approved a role. Disk wins;
@@ -306,7 +308,7 @@ agent kind**: two agents on one installation share it.
 It is maintained **only through `taskctl project map`** — `list`, `show <id>`,
 `set <id> --local-path <dir>` / `--run-dir <dir>` / `--no-dir`, and `remove <id>` — and
 read through `taskctl project dir <id>`. The reference,
-[`projects-json.md`](../../skills/meerkat/references/projects-json.md), documents the schema
+[`projects-json.md`](../../skills/meerkat-cli/references/projects-json.md), documents the schema
 and the validation codes: an entry names the board `project`, may name a directory
 (`local_path`, or the `run_dir` launch directory for a project that has none of its own),
 and may carry other keys the CLI copies through unchanged. Those commands are
@@ -318,7 +320,7 @@ clobber" rule as the rest of the install — and it is git- and docker-ignored a
 because it holds host paths.
 
 **Upgrading from the skill-beside copy.** An older install kept the map inside each
-installed board skill (`<agent-dir>/skills/meerkat/projects.json`) and could point at
+installed board skill (`<agent-dir>/skills/meerkat-cli/projects.json`) and could point at
 another file with `MEERKAT_TASKPANEL_PROJECTS_JSON` / `--projects-json`. Both are retired.
 The next `install.sh` merges every such file into the config root (the config-root entry
 wins on the same project, source-only entries are added), removes the old file, and strips
@@ -351,8 +353,8 @@ claimable.
 | Artefact | Where | What |
 |---|---|---|
 | director skill | `<primary-agent-dir>/skills/meerkat-director/` | the decision hub as a skill: its `SKILL.md` plus the decision policy and operator view. The execution body is `taskctl run` in the runtime tree, not a copy. Always **copied**, never symlinked; the runtime finds it wherever it is installed |
-| chat skill | `<primary-agent-dir>/skills/meerkat-chat/` | the human's console as a skill: its `SKILL.md` router plus the status, answer, accept, health and edit pages and the console and watch deep references. It carries no execution body; every write is the `meerkat` board skill's command. Always **copied**, never symlinked |
-| setup skill | `<primary-agent-dir>/skills/setup-meerkat/` | `/setup-meerkat`: detect, repair, and move a role between kinds. Always **copied**, never symlinked |
+| chat skill | `<primary-agent-dir>/skills/meerkat-chat/` | the human's console as a skill: its `SKILL.md` router plus the status, answer, accept, health and edit pages and the console and watch deep references. It carries no execution body; every write is the `meerkat-cli` board skill's command. Always **copied**, never symlinked |
+| setup skill | `<primary-agent-dir>/skills/meerkat-setup/` | `/meerkat-setup`: detect, repair, and move a role between kinds. Always **copied**, never symlinked |
 | init skill | `<primary-agent-dir>/skills/coding-init/` | `/coding-init`: scaffold, project documents and `docs/agents/` rules, agent instructions, branch & worktree workflow and guard, security toolchain and CI gates. Always **copied**, never symlinked |
 | role skills | `<agent-dir>/skills/<role>/` for every discovered role (the standard five are jobs, linus, turing, reviewer, worker) | each role's workflow, `role.json` and references. The list is data (`scripts/install/lib/role-skills.mjs`), not a hard-coded set. Always **copied**; where a role is installed is the platform that runs it |
 | loop state | `<config root>/loop/` | the loop's runtime state — queue, ledger, locks, `sessions.state.json`, worker transcripts, `continue.state.json` (see [`scheduling.md §The loop's state directory`](../scheduling.md#the-loops-state-directory)) |
@@ -987,8 +989,8 @@ Uninstall:
 claude plugin uninstall meerkat-taskpanel@meerkat-taskpanel-marketplace   # if you installed it
 claude plugin uninstall meerkat-taskpanel@meerkat-taskpanel-marketplace
 claude plugin marketplace remove meerkat-taskpanel-marketplace
-rm -rf ~/.claude/skills/meerkat ~/.claude/skills/{meerkat-director,meerkat-chat} ~/.claude/skills/{jobs,linus,turing,reviewer,worker} \
-       ~/.claude/skills/{setup-meerkat,coding-init} \
+rm -rf ~/.claude/skills/meerkat-cli ~/.claude/skills/{meerkat-director,meerkat-chat} ~/.claude/skills/{jobs,linus,turing,reviewer,worker} \
+       ~/.claude/skills/{meerkat-setup,coding-init} \
        ~/.claude/commands/{board,claim,deliver}.md \
        ~/.claude/hooks/meerkat-taskpanel-session-start.sh ~/.claude/bin/taskctl \
        ~/.claude/scheduling
@@ -1024,7 +1026,7 @@ Uninstall:
 ```bash
 codex plugin remove meerkat-taskpanel
 codex plugin marketplace remove meerkat-taskpanel-marketplace
-rm -rf ~/.codex/skills/meerkat ~/.codex/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init} ~/.codex/skills/{jobs,linus,turing,reviewer,worker} \
+rm -rf ~/.codex/skills/meerkat-cli ~/.codex/skills/{meerkat-director,meerkat-chat,meerkat-setup,coding-init} ~/.codex/skills/{jobs,linus,turing,reviewer,worker} \
        ~/.codex/bin/taskctl \
        ~/.codex/scheduling ~/.codex/meerkat-taskpanel
 ```
@@ -1082,14 +1084,14 @@ Uninstall:
 
 ```bash
 pi remove "$PWD"
-rm -rf ~/.agents/skills/meerkat ~/.agents/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init} ~/.agents/skills/{jobs,linus,turing,reviewer,worker} \
+rm -rf ~/.agents/skills/meerkat-cli ~/.agents/skills/{meerkat-director,meerkat-chat,meerkat-setup,coding-init} ~/.agents/skills/{jobs,linus,turing,reviewer,worker} \
        ~/.agents/scheduling
 ```
 
 ## Personal-assistant skill hosts
 
 A **skill host** is a personal-assistant agent that loads Agent Skills but is not a loop
-agent kind. It gets exactly two skills — the board contract `meerkat` and the human console
+agent kind. It gets exactly two skills — the board contract `meerkat-cli` and the human console
 `meerkat-chat` — copied into its own native skills directory. Nothing else: no director or
 role skills, no `taskctl` shim, no per-kind config, and **no scheduling unit of any kind**
 (`launchctl` / `systemctl` / `crontab` are never called on this path). `--target all` never
@@ -1097,9 +1099,9 @@ includes a skill host; name it explicitly.
 
 | Surface | `--target` | Skills directory | How it loads |
 |---|---|---|---|
-| OpenClaw | `openclaw` | `<home>/.openclaw/skills/{meerkat,meerkat-chat}` | native Agent Skills scan (`openclaw skills install ./dir` would also work) |
-| WorkBuddy | `workbuddy` | `<home>/.workbuddy/skills/{meerkat,meerkat-chat}` | native scan; the desktop has a Bash/PowerShell channel |
-| Doubao Work GUI | `doubao-gui` | `<home>/Library/Application Support/Doubao/<profile>/.doubao/agent_mode/workspace/.user_skills/{meerkat,meerkat-chat}` | **local computer mode** loads `.user_skills/` when a conversation starts |
+| OpenClaw | `openclaw` | `<home>/.openclaw/skills/{meerkat-cli,meerkat-chat}` | native Agent Skills scan (`openclaw skills install ./dir` would also work) |
+| WorkBuddy | `workbuddy` | `<home>/.workbuddy/skills/{meerkat-cli,meerkat-chat}` | native scan; the desktop has a Bash/PowerShell channel |
+| Doubao Work GUI | `doubao-gui` | `<home>/Library/Application Support/Doubao/<profile>/.doubao/agent_mode/workspace/.user_skills/{meerkat-cli,meerkat-chat}` | **local computer mode** loads `.user_skills/` when a conversation starts |
 
 ```bash
 bash install.sh --target openclaw                  # one surface
@@ -1134,7 +1136,7 @@ one:
 
 A missing client or profile is a clear failure that writes nothing and names the import
 bundle below; an unknown `--profile` is refused rather than created, so a typo cannot put the
-skills into another profile. Only `.user_skills/meerkat` and `.user_skills/meerkat-chat` are
+skills into another profile. Only `.user_skills/meerkat-cli` and `.user_skills/meerkat-chat` are
 written — existing user skills and everything under `.skills/` are left untouched.
 
 **The client registers the copied directories through its own user-skill sync, and loads the
@@ -1161,7 +1163,7 @@ shim. Either:
 A remote board is configured through `--env-file <path>` (default `<program root>/.env`),
 with `TASKCTL_URL` / `TASKCTL_TOKEN` in that file; explicit `--url` / `--token` also work.
 The token is never written into the skill or the import bundle. Without `taskctl`,
-`meerkat`'s `scripts/run.mjs` resolves the runtime from `MEERKAT_TASKPANEL_ROOT` /
+`meerkat-cli`'s `scripts/run.mjs` resolves the runtime from `MEERKAT_TASKPANEL_ROOT` /
 `MEERKAT_TASKPANEL_REPO` first, so the env form is the fallback that always works. In the
 Doubao GUI the agent's sandbox must be allowed to read that path and run `taskctl`.
 
@@ -1186,9 +1188,9 @@ sandbox permissions above — and no token inside the archive.
 There is no unit, config or shim to remove — delete the two directories:
 
 ```bash
-rm -rf ~/.openclaw/skills/{meerkat,meerkat-chat}   # openclaw
-rm -rf ~/.workbuddy/skills/{meerkat,meerkat-chat}  # workbuddy
-rm -rf "$HOME/Library/Application Support/Doubao/<profile>/.doubao/agent_mode/workspace/.user_skills"/{meerkat,meerkat-chat}  # doubao-gui
+rm -rf ~/.openclaw/skills/{meerkat-cli,meerkat-chat}   # openclaw
+rm -rf ~/.workbuddy/skills/{meerkat-cli,meerkat-chat}  # workbuddy
+rm -rf "$HOME/Library/Application Support/Doubao/<profile>/.doubao/agent_mode/workspace/.user_skills"/{meerkat-cli,meerkat-chat}  # doubao-gui
 ```
 
 ### Security
@@ -1233,7 +1235,7 @@ npm run verify:docker                     # the full container suite, all three 
 
 That run includes `scripts/verify/profiles.mjs`, which for each agent kind installs into a
 throwaway home and asserts: the skill lands at the agent kind's destination, `SKILL.md`
-frontmatter still names `meerkat`, the wrapper resolves back to this checkout, the
+frontmatter still names `meerkat-cli`, the wrapper resolves back to this checkout, the
 manifest parses, and the bundle is recognized with a loadable skill. Run one agent kind
 on its own with:
 
@@ -1298,12 +1300,12 @@ Each agent kind's section above lists the plugin/bundle removal command. The ski
 are removed by deleting their destinations:
 
 ```bash
-rm -rf ~/.claude/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker}  # claude
-rm -rf ~/.codex/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker}   # codex
-rm -rf ~/.agents/skills/{meerkat,meerkat-director,meerkat-chat,setup-meerkat,coding-init,jobs,linus,turing,reviewer,worker} # pi
-rm -rf ~/.openclaw/skills/{meerkat,meerkat-chat}   # openclaw skill host
-rm -rf ~/.workbuddy/skills/{meerkat,meerkat-chat}  # workbuddy skill host
-rm -rf "$HOME/Library/Application Support/Doubao/<profile>/.doubao/agent_mode/workspace/.user_skills"/{meerkat,meerkat-chat}  # doubao-gui skill host
+rm -rf ~/.claude/skills/{meerkat-cli,meerkat-director,meerkat-chat,meerkat-setup,coding-init,jobs,linus,turing,reviewer,worker}  # claude
+rm -rf ~/.codex/skills/{meerkat-cli,meerkat-director,meerkat-chat,meerkat-setup,coding-init,jobs,linus,turing,reviewer,worker}   # codex
+rm -rf ~/.agents/skills/{meerkat-cli,meerkat-director,meerkat-chat,meerkat-setup,coding-init,jobs,linus,turing,reviewer,worker} # pi
+rm -rf ~/.openclaw/skills/{meerkat-cli,meerkat-chat}   # openclaw skill host
+rm -rf ~/.workbuddy/skills/{meerkat-cli,meerkat-chat}  # workbuddy skill host
+rm -rf "$HOME/Library/Application Support/Doubao/<profile>/.doubao/agent_mode/workspace/.user_skills"/{meerkat-cli,meerkat-chat}  # doubao-gui skill host
 ```
 
 The loop's runtime state is separate: it lives at `<config root>/loop/`, so deleting the
@@ -1323,8 +1325,12 @@ those directories, and nothing is sent over the network — see [`PRIVACY.md`](.
   or delete the destination first for a clean slate. See
   [Idempotence](#idempotence-re-running-and-force).
 - **`skill source not found`** — run `install.sh` from this checkout (it resolves
-  `skills/meerkat/` relative to itself); a `dist/` bundle must be unpacked first.
+  `skills/meerkat-cli/` relative to itself); a `dist/` bundle must be unpacked first.
 - **An older install still has `skills/meerkat-loop/`** — that skill is retired; the
   `meerkat-director` skill, the `meerkat-chat` console and the five role skills replace it. Nothing deletes the old
   directory for you (it may contain a roles tree someone edited), and detection reports it as
   legacy. Re-run the install, verify the new skills, then remove the old directory yourself.
+- **An older install still has `skills/setup-meerkat/`** — that skill installed as
+  `meerkat-setup` before its rename (the same `meerkat-cli` story as the board skill above).
+  Nothing deletes the old directory for you (it may hold local edits), and detection reports
+  it as legacy. Re-run the install, verify `/meerkat-setup`, then remove the old directory.

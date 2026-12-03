@@ -1,7 +1,7 @@
 # Scenario — product prototype
 
 Refines the universal floor in `SKILL.md` and `references/review-protocol.md`; read those first.
-Board operations are the `meerkat` board skill's contract.
+Board operations are the `meerkat-cli` board skill's contract.
 
 **Applies to:** a prototype, a UI/UX page, a visual or interaction design, or a delivery whose
 product is an artefact a person will see and use.

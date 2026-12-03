@@ -3,7 +3,7 @@
  *
  * The supervisor publishes the roles it discovered through `role sync`; humans
  * and the `meerkat` skill read them with `role list`. `role record` and
- * `role migrate` are setup-meerkat's writers: they persist the approved
+ * `role migrate` are meerkat-setup's writers: they persist the approved
  * placement and move one role between platforms. Every verb is **local by
  * construction** (`local: true`): no board, no token, no identity. The board
  * never learns roles — this file is host-local state, and the supervisor speaks
@@ -14,7 +14,7 @@
  * record; they are reconciled with disk, never a second routing source.
  *
  * `sync` is a full replacement of the discovered set, but it preserves the
- * record: the supervisor's poll must not erase what setup-meerkat recorded. An
+ * record: the supervisor's poll must not erase what meerkat-setup recorded. An
  * unchanged sync leaves `updated_at` alone; a malformed or missing file is
  * rebuilt from the new discovery, which is how a hand-broken projection heals.
  */
@@ -470,7 +470,7 @@ export const COMMANDS = [
         key: "updatedBy",
         as: "string",
         value: "<name>",
-        summary: "The writer recorded in roles.json (default: setup-meerkat).",
+        summary: "The writer recorded in roles.json (default: meerkat-setup).",
       },
       { flag: "dry-run", key: "dryRun", as: "boolean", summary: "Print the change and write nothing." },
     ],

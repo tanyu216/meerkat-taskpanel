@@ -1,7 +1,7 @@
 # Scenario — test execution
 
 Refines the universal floor in `SKILL.md` and `references/review-protocol.md`; read those first.
-Adopt a matching review skill through `SKILL.md` §Craft. Board operations are the `meerkat` board skill's contract.
+Adopt a matching review skill through `SKILL.md` §Craft. Board operations are the `meerkat-cli` board skill's contract.
 
 **Applies to:** a test run, a regression proof, a performance result, or any delivery whose
 evidence is a command's output.

@@ -3,7 +3,7 @@
  *
  * A developer machine has `TASKCTL_*` / `TASKD_*` exported (installed shims, a
  * running board, a `.env` in the checkout), and a test that inherits them stops
- * testing what it names: `setup-meerkat` reads the caller's identity, a CLI test
+ * testing what it names: `meerkat-setup` reads the caller's identity, a CLI test
  * talks to the caller's board. Every suite that spawns a process therefore builds
  * its environment here — PATH and HOME survive, board configuration does not.
  *

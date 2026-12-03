@@ -251,7 +251,7 @@ describe("per-kind config — migration", () => {
     assert.equal(run.status, 0, run.stderr);
     const text = readFileSync(join(programRoot, ".env.claude"), "utf8");
     // The template is re-rendered, but a key it does not carry belongs to the operator
-    // (or to `setup-meerkat`), so --force re-appends it rather than dropping it.
+    // (or to `meerkat-setup`), so --force re-appends it rather than dropping it.
     assert.match(text, /^MEERKAT_TASKPANEL_CUSTOM=kept$/m, "force keeps keys the template does not carry");
     assert.ok(existsSync(legacy), "the legacy file is still untouched");
   });

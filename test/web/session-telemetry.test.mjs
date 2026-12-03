@@ -123,7 +123,7 @@ describe("web/session-telemetry — skills", () => {
   it("carries an invocation count, a read, and the partial marker in the title", () => {
     const view = telemetrySkillView({
       skills: [
-        { name: "meerkat", sources: ["skill-tool", "file-read"], invocations: 2, reads: 1, last_at: "2026-11-24T19:08:00.000Z", via: ["main"], catalog: true },
+        { name: "meerkat-cli", sources: ["skill-tool", "file-read"], invocations: 2, reads: 1, last_at: "2026-11-24T19:08:00.000Z", via: ["main"], catalog: true },
         { name: "pdf", sources: ["file-read"], reads: 1, partial_reads: 1, catalog: true },
       ],
     });

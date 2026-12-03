@@ -9,7 +9,7 @@ flow produces. A feature, module or behaviour change inside the recorded archite
 `work.md`. The architecture direction is **E5**: it travels the ladder, and an
 unsure choice reaches the human. Product behaviour belongs to the implementation branch.
 
-Board operations are the `meerkat` board skill's contract. The role recommends; an unauthorized
+Board operations are the `meerkat-cli` board skill's contract. The role recommends; an unauthorized
 question holds the card, and the answer returns through the board.
 
 ## Steps at a glance
@@ -256,7 +256,7 @@ decision as `E5 pending`, not on a card.
 style and stack ADRs, the recorded standard, the boundaries, the external contract, the
 configuration surface, the directory design, the gate and coverage policy, the security posture,
 the release and deploy policy, the community posture and the agent-instruction content. The human
-records the E5 decision; the board routes the escalation and the `meerkat` board skill carries the
+records the E5 decision; the board routes the escalation and the `meerkat-cli` board skill carries the
 mechanics. Record the decision on the card before implementation starts.
 
 ### 6. Deliver
@@ -269,7 +269,7 @@ supervisor's acceptance pass merges, rebases, pushes and cleans up. The triage c
 implementation card. The initialization is `coding-init`'s and is human-invoked;
 name the run in the handoff rather than writing the scaffold here.
 
-**Essentials.** Commit the delivered tree on the card's branch. Call the `meerkat` board skill
+**Essentials.** Commit the delivered tree on the card's branch. Call the `meerkat-cli` board skill
 to deliver at `in_review`. In the delivery report's `conclusion`, write the architecture
 `## Handoff`: the standard path, the architecture document, the card-local delta, the style and
 stack ADR paths, the contract artifact, the configuration surface, the directory design, the gate
@@ -277,7 +277,7 @@ and coverage policy, the security posture, the release and deploy policy, the co
 the agent-instruction content, the acceptance source, the delivery shape (one task, or an epic
 with children) and the proposed implementation cards; name `/coding-init` as the initialization
 run. Mark the handoff required
-(`meta.stage_handoff=required`; the `meerkat` board skill writes the metadata). A no-card
+(`meta.stage_handoff=required`; the `meerkat-cli` board skill writes the metadata). A no-card
 conformance audit writes artifacts only: no board state, no `in_review`, and E5 is pending.
 
 ## Boundaries

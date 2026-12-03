@@ -27,8 +27,8 @@ import { describe, it } from "node:test";
 import { readFrontmatterField } from "../../scripts/verify/lib/frontmatter.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const SKILL = readFileSync(join(ROOT, "skills/meerkat/SKILL.md"), "utf8");
-const CLI = readFileSync(join(ROOT, "skills/meerkat/references/cli/files.md"), "utf8");
+const SKILL = readFileSync(join(ROOT, "skills/meerkat-cli/SKILL.md"), "utf8");
+const CLI = readFileSync(join(ROOT, "skills/meerkat-cli/references/cli/files.md"), "utf8");
 
 /** The minimal description template, in the reading order the create page teaches. */
 const TEMPLATE = ["## 目标", "## 背景", "## 范围", "## 约束", "## 验收"];
@@ -58,11 +58,11 @@ function section(text, heading) {
 
 describe("board skill: creating a card", () => {
   const create = readFileSync(
-    join(ROOT, "skills/meerkat/references/scenarios/create.md"),
+    join(ROOT, "skills/meerkat-cli/references/scenarios/create.md"),
     "utf8",
   );
   const splitting = readFileSync(
-    join(ROOT, "skills/meerkat/references/lifecycle/epic-splitting.md"),
+    join(ROOT, "skills/meerkat-cli/references/lifecycle/epic-splitting.md"),
     "utf8",
   );
 
@@ -160,7 +160,7 @@ describe("board skill: creating a card", () => {
 
   it("names both container kinds as never claimable", () => {
     const transitions = readFileSync(
-      join(ROOT, "skills/meerkat/references/lifecycle/transitions.md"),
+      join(ROOT, "skills/meerkat-cli/references/lifecycle/transitions.md"),
       "utf8",
     );
     assert.match(transitions, /`epic` and `evolution` are never claimable/);

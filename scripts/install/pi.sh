@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install Meerkat TaskPanel for Pi / Agent Skills: ~/.agents/skills/meerkat, plus the
+# Install Meerkat TaskPanel for Pi / Agent Skills: ~/.agents/skills/meerkat-cli, plus the
 # team skills (director/chat/setup when pi is the primary kind, and the assigned roles).
 #
 # Pi has no timer, so it also gets the external supervisor's scheduling

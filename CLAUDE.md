@@ -32,10 +32,10 @@ cost, never a silent drift.
 ## How to work here
 
 - Work the card by the role skill it names, the installed `SKILL.md` authoritative; card
-  operations go through the `meerkat` board skill. Project rules live in `docs/agents/`.
+  operations go through the `meerkat-cli` board skill. Project rules live in `docs/agents/`.
 - Reviewer scenarios live in `docs/agents/review-scenarios/`; the reviewer reads every file
   there at the delivered sha and applies those whose `Applies to:` line matches the card:
-  - `docs/agents/review-scenarios/meerkat.md` — every card reviewed in this repository.
+  - `docs/agents/review-scenarios/meerkat-cli.md` — every card reviewed in this repository.
   - `docs/agents/review-scenarios/evolution.md` — a `kind: evolution` card's synthesis review for one `delivery_round`.
 - Card scope is the work a role owns. Outside the roles is outside the board: a question, a
   lookup, a one-off command, a scratch experiment or the change already being made in this
@@ -121,7 +121,7 @@ these matter:
 - **Contracts are explicit.** A route, error code or wire-field change updates
   `test/fixtures/contract/api.snapshot.json` via `scripts/verify/contract.mjs --update` (a new
   `DomainError` code also touches `ERROR_CODES` and its bucket). A CLI change updates the CLI
-  snapshot via `cli-contract.mjs --update`, and `skills/meerkat/references/cli.md` must name the
+  snapshot via `cli-contract.mjs --update`, and `skills/meerkat-cli/references/cli.md` must name the
   frozen surface.
 - **Commit with explicit paths:** `git commit -- <path>`, never `git commit -a`.
 - **Layering and errors:** `cli|server -> core -> foundation` (nothing imports from `cli`/`server`;

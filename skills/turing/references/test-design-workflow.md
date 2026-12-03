@@ -11,7 +11,7 @@
 
 Builds or refreshes the test inventory for a landed implementation; the supervisor lands it on
 acceptance, and the red-green cycle belongs to the implementation card. Board operations are the
-`meerkat` board skill's contract; the shared contract in `SKILL.md` (Delivery and Hard boundaries)
+`meerkat-cli` board skill's contract; the shared contract in `SKILL.md` (Delivery and Hard boundaries)
 applies; for a feature or behaviour change, the `## Handoff` block (or the project epic graph's
 stage row when `meta.epic_graph` is set) names the archived spec/PRD, the acceptance source and the
 **named report**; read that report. Add `docs/tech-spec.md`, the architecture document and the ADRs
@@ -20,7 +20,7 @@ when they exist.
 ### 1. Plan (adopt and audit)
 
 Purpose: settle what the tests must prove; leave behind `plan.md` and `test-plan.md`. Extend an
-existing plan; otherwise call the `meerkat` board skill to adopt the plan `attachments`;
+existing plan; otherwise call the `meerkat-cli` board skill to adopt the plan `attachments`;
 **no plan attached**: write it from the card and its frozen acceptance; with no card, the handed
 task, plan or requirement is the plan source. Settle the branch `frontier` in one decision round
 and record the answers in `test-plan.md`. **Audit the plan** in the three passes of `SKILL.md`

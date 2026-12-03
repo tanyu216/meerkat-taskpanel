@@ -1,7 +1,7 @@
 # Scenario — development
 
 Refines the universal floor in `SKILL.md` and `references/review-protocol.md`; read those first.
-Adopt a matching review skill through `SKILL.md` §Craft. Board operations are the `meerkat` board skill's contract.
+Adopt a matching review skill through `SKILL.md` §Craft. Board operations are the `meerkat-cli` board skill's contract.
 
 **Applies to:** architecture, implementation, refactoring, a bug fix, technical docs about the
 code, an operation or release that changes code or configuration, or a mixed delivery that

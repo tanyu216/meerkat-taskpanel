@@ -16,7 +16,7 @@ with an existing role. Compare the proposed `shapes` with every existing role's 
 - a shape no role describes goes to **Worker**;
 - the reviewer must be independent of the producer.
 
-The target kind must already carry the `meerkat` board skill. If it does not, install the
+The target kind must already carry the `meerkat-cli` board skill. If it does not, install the
 board skill first; a role without it has no board contract.
 
 ## The interview
@@ -102,7 +102,7 @@ The script uses the symlink-safe entry guard and writes **only into an installed
 
 The generated `SKILL.md` must say:
 
-- board operations are the `meerkat` skill's contract;
+- board operations are the `meerkat-cli` skill's contract;
 - the role recommends; an unauthorized question holds the card, and the answer returns
   through the board;
 - the role's craft is expert work; it adopts a matching skill the session offers, with this

@@ -8,7 +8,7 @@ description: Meerkat TaskPanel role — Example (Example role). Use when a card 
 This sample shows the shape of a custom role skill. A real role is generated from a spec by
 `scripts/scaffold-role.mjs`; this directory is the model to read when writing that spec.
 
-Board operations are the `meerkat` skill's contract. The role recommends; an unauthorized
+Board operations are the `meerkat-cli` skill's contract. The role recommends; an unauthorized
 question becomes an agent `question` comment, and the card holds for the answer through the
 board. Record a human decision as the human's.
 

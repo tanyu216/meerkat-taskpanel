@@ -86,8 +86,8 @@ describe("coding-init: a command-only project-initialization skill", () => {
     ]) {
       assert.ok(existsSync(join(SKILL, rel)), `${rel} ships with coding-init`);
     }
-    assert.equal(existsSync(join(ROOT, "skills", "setup-meerkat", "assets", "epic-graphs.md")), false);
-    assert.equal(existsSync(join(ROOT, "skills", "setup-meerkat", "scripts", "worktree-init.mjs")), false);
+    assert.equal(existsSync(join(ROOT, "skills", "meerkat-setup", "assets", "epic-graphs.md")), false);
+    assert.equal(existsSync(join(ROOT, "skills", "meerkat-setup", "scripts", "worktree-init.mjs")), false);
   });
 
   it("makes the remote push the full-suite and security gate", () => {
@@ -577,6 +577,6 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(index, /## 6\. Project rules entry/);
     assert.match(index, /## 7\. Branch default/);
     assert.match(index, /## 8\. Non-development project/);
-    assert.match(index, /setup-meerkat/, "the index points at the other skill's eval set");
+    assert.match(index, /meerkat-setup/, "the index points at the other skill's eval set");
   });
 });

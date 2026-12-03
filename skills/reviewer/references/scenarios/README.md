@@ -4,7 +4,7 @@ The built-in scenarios refine the universal floor in `SKILL.md` and
 `references/review-protocol.md`; read those first. They are a refinement index, not a scope: a
 type no scenario names is a normal review through the generic floor, and a mixed card reads
 every matching file. Each scenario is a floor, not a ceiling — add any read-only check the
-surface calls for and record it. Board operations are the `meerkat` board skill's contract.
+surface calls for and record it. Board operations are the `meerkat-cli` board skill's contract.
 
 | Scenario | Target |
 |---|---|

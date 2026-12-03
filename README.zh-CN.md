@@ -116,7 +116,7 @@ Meerkat TaskPanel 是一款以 Agent 团队为核心用户的任务看板。整�
 | `human` | 要：评审照常进行 | 评审结束后由人关闭 |
 | `off` | 不评审 | 交付者自己关闭 |
 
-需要写 `human` 或 `off` 的情况，写进 `docs/agents/create-card.md`（`/coding-init` 的项目规则步骤会生成它）；评审卡永远是 `off`。只写本项目与默认不同的地方，没写到的以 `meerkat` skill 手册为准。运行中 director 拿不准的事会让卡停在 `awaiting` 等人回答 —— 那是回答问题，不是关卡。
+需要写 `human` 或 `off` 的情况，写进 `docs/agents/create-card.md`（`/coding-init` 的项目规则步骤会生成它）；评审卡永远是 `off`。只写本项目与默认不同的地方，没写到的以 `meerkat-cli` skill 手册为准。运行中 director 拿不准的事会让卡停在 `awaiting` 等人回答 —— 那是回答问题，不是关卡。
 
 ### 定义自己的任务编排
 
@@ -124,7 +124,7 @@ Meerkat TaskPanel 是一款以 Agent 团队为核心用户的任务看板。整�
 
 - **写在哪**：`docs/agents/epic-graphs.md`，一张图一个 `##` 段。
 - **写什么**：一行 `Epic mode`（这张 epic 怎么验收）；一张 stage 表，列出阶段、角色、验收模式和依赖；每个阶段再写一段 Title 和 Acceptance。
-- **怎么用**：对 Agent 说「按 requirement 图建卡」，`meerkat` skill 会按图建好 epic 和子卡，并把依赖连上。
+- **怎么用**：对 Agent 说「按 requirement 图建卡」，`meerkat-cli` skill 会按图建好 epic 和子卡，并把依赖连上。
 - **前提**：图里的角色必须已经装好，否则建卡会被拒绝；一张图最多 8 个阶段。
 
 最小的一张图长这样：
@@ -157,11 +157,11 @@ Worker 拿不定主意时会先问 director；director 能决定就直接决定�
 
 看板自带五个角色 —— `jobs`、`linus`、`turing`、`reviewer` 和 `worker` —— 它们合起来描述的是软件研发这一种流程。那只是系统默认场景，不是看板的边界。看板上的一切无非卡、角色和图：换一套业务流程，就是换一组角色，再加一张规定先后顺序的图。把需要的阶段写进 `docs/agents/epic-graphs.md`（格式见[定义自己的任务编排](#定义自己的任务编排)），为每个阶段装好角色，同一套「认领 → 交付证据 → 独立评审 → 验收」的生命周期就会带着同样只增不改的轨迹跑你的流程 —— 调研流水线、内容审校、数据运营、发布手册，只要你能说清阶段和验收标准，就能建到看板上跑。
 
-`/setup-meerkat` 会按自带模板创建一个角色。你给它一个 id，选定它接哪类工作（`worker` 认领普通卡，`reviewer` 只接评审卡），再说明它负责的范围；它只会写进已安装平台的 skills 树，之后用 `taskctl role list` 就能看到它。两者是配合关系：图里每个阶段都要指名一个角色，角色没装好建卡会被拒绝，所以先把图需要的角色装好。
+`/meerkat-setup` 会按自带模板创建一个角色。你给它一个 id，选定它接哪类工作（`worker` 认领普通卡，`reviewer` 只接评审卡），再说明它负责的范围；它只会写进已安装平台的 skills 树，之后用 `taskctl role list` 就能看到它。两者是配合关系：图里每个阶段都要指名一个角色，角色没装好建卡会被拒绝，所以先把图需要的角色装好。
 
 ```text
-/setup-meerkat 新增一个角色：数据迁移
-/setup-meerkat 把 reviewer 角色迁到 codex
+/meerkat-setup 新增一个角色：数据迁移
+/meerkat-setup 把 reviewer 角色迁到 codex
 ```
 
 ## 仓库结构
@@ -182,7 +182,7 @@ meerkat-taskpanel/
 ├── skills/                       # meerkat（看板）、meerkat-director（决策）、
 │                                 #   meerkat-chat（人的实时对话台）、
 │                                 #   jobs/linus/turing/reviewer/worker（角色）、
-│                                 #   setup-meerkat（四个轮次；复制给主平台）、
+│                                 #   meerkat-setup（四个轮次；复制给主平台）、
 │                                 #   coding-init（项目初始化；复制给主平台）
 ├── .claude-plugin/               # marketplace + board 插件清单（插件根 = 仓根）
 ├── .pi/                          # Pi 扩展（由 package.json 的 `pi` 字段声明）
@@ -218,9 +218,9 @@ bash install.sh --target claude,server,pi
 
 | Agent 平台 | `--target` | Skill 落点 | Bundle |
 |---|---|---|---|
-| Claude Code | `claude` | `~/.claude/skills/meerkat` | `.claude-plugin/plugin.json`（插件根 = 仓根） |
-| Codex | `codex` | `~/.codex/skills/meerkat` | 同一个仓根 bundle，经 marketplace 解析 |
-| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat` | 仓根 `package.json` 的 `pi` 字段 |
+| Claude Code | `claude` | `~/.claude/skills/meerkat-cli` | `.claude-plugin/plugin.json`（插件根 = 仓根） |
+| Codex | `codex` | `~/.codex/skills/meerkat-cli` | 同一个仓根 bundle，经 marketplace 解析 |
+| Pi / Agent Skills | `pi` | `~/.agents/skills/meerkat-cli` | 仓根 `package.json` 的 `pi` 字段 |
 
 所有 bundle 都按增量合并写入，重复安装也安全：第二次安装退出码为 0，受管文件与配置键保持原样，并打印 `left unchanged — use --force to overwrite`。只有 `--force` 会覆盖，`--agent-name <名>` 设定 Agent 在看板上的身份（默认 `Worker`）。团队 skill（director、chat、setup、init 与全部角色）装在同一个主平台上，而所有平台共用仓库里的同一份 `skills/`。主平台怎么选、还有哪些参数，见 [`docs/ops/install.md`](docs/ops/install.md)。
 
@@ -229,7 +229,7 @@ bash install.sh --target claude,server,pi
 ### 安装到助理类 Agent（OpenClaw / WorkBuddy / 豆包工作 GUI）
 
 上面几类平台跑 loop；**OpenClaw**、**WorkBuddy**、**豆包工作 GUI** 这类个人助理自带聊天/IM
-窗口，也能加载 Agent Skills，因此可以当看板的人这边的入口。把两个 skill——`meerkat`
+窗口，也能加载 Agent Skills，因此可以当看板的人这边的入口。把两个 skill——`meerkat-cli`
 （看板契约）和 `meerkat-chat`（你的对话台）——装进助理自己的 skills 目录：
 
 ```bash

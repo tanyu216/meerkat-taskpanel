@@ -9,11 +9,11 @@
 
 A product-acceptance card is a stage in a project epic graph. It answers one question: does
 the delivered build satisfy every accepted PRD Must? It produces evidence, not code. Board
-operations are the `meerkat` board skill's contract.
+operations are the `meerkat-cli` board skill's contract.
 
 ## 1. Read the accepted PRD and the upstream reports
 
-With a card, call the `meerkat` board skill to read the card and its brief. Work from the
+With a card, call the `meerkat-cli` board skill to read the card and its brief. Work from the
 frozen acceptance and this card's plan, the upstream design card's `## Handoff`
 and the delivered reports of the implementation and test cards. A graph stage's `design input:
 yes` means the PRD is the contract; a missing or unresolvable archived path is a question, not a

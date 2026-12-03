@@ -238,7 +238,7 @@ describe("cli/role migrate", () => {
         updated_at: null,
         record: {
           updated_at: null,
-          updated_by: "setup-meerkat",
+          updated_by: "meerkat-setup",
           orphans: [{ id: "old", agent: "Old", recorded_on: ["pi"] }],
         },
         roles: [],

@@ -21,7 +21,7 @@
 # <home>/.meerkat-taskpanel. `--no-server` leaves the server out.
 #
 # Three targets are **personal-assistant skill hosts** — openclaw, workbuddy and doubao-gui.
-# A skill host is not a loop agent kind: it gets only the two skills `meerkat` and
+# A skill host is not a loop agent kind: it gets only the two skills `meerkat-cli` and
 # `meerkat-chat`, copied into its native skills directory, and nothing else (no team
 # skills, no shim, no config, no scheduling unit). `all` never includes them. The Doubao
 # GUI writes into the active profile's local-mode `.user_skills/`; `--profile <name>`
@@ -72,12 +72,12 @@
 #                                                     (an upgrade refreshes a role
 #                                                      on the kind(s) that already
 #                                                      carry it, within --target)
-#   setup-meerkat      install/repair + migration   → the primary kind only
+#   meerkat-setup      install/repair + migration   → the primary kind only
 #   coding-init        project initialization        → the primary kind only
 #
 # The primary kind is the explicit --supervisor=enable actor kind when one was named,
 # else the first claude|codex|pi in normalized --target order (`--target all` → claude).
-# Move a role later with /setup-meerkat; the runtime finds meerkat-director wherever its
+# Move a role later with /meerkat-setup; the runtime finds meerkat-director wherever its
 # skill is installed.
 
 set -eu
@@ -136,7 +136,7 @@ Options:
                     `server` materializes the runtime at <home>/.meerkat-taskpanel
                     and provides bin/taskd + bin/taskctl.
                     The last three are personal-assistant skill hosts: each gets
-                    only the `meerkat` and `meerkat-chat` skills, copied into its
+                    only the `meerkat-cli` and `meerkat-chat` skills, copied into its
                     native directory — no team skills, no shim, no supervisor and
                     no daemon unit. `all` never includes them. `doubao-gui` writes
                     into the active Doubao profile's local-mode .user_skills/.
@@ -233,15 +233,15 @@ The check runs before anything is installed; a missing or older `node` is an
 error. Pass --skip-node-check to bypass it.
 
 Destinations:
-  claude     <home>/.claude/skills/meerkat
-  codex      <home>/.codex/skills/meerkat
-  pi         <home>/.agents/skills/meerkat
+  claude     <home>/.claude/skills/meerkat-cli
+  codex      <home>/.codex/skills/meerkat-cli
+  pi         <home>/.agents/skills/meerkat-cli
 
-  Personal-assistant skill hosts (exactly meerkat + meerkat-chat, always copied):
-  openclaw   <home>/.openclaw/skills/{meerkat,meerkat-chat}
-  workbuddy  <home>/.workbuddy/skills/{meerkat,meerkat-chat}
+  Personal-assistant skill hosts (exactly meerkat-cli + meerkat-chat, always copied):
+  openclaw   <home>/.openclaw/skills/{meerkat-cli,meerkat-chat}
+  workbuddy  <home>/.workbuddy/skills/{meerkat-cli,meerkat-chat}
   doubao-gui <home>/Library/Application Support/Doubao/<profile>/.doubao/
-             agent_mode/workspace/.user_skills/{meerkat,meerkat-chat}
+             agent_mode/workspace/.user_skills/{meerkat-cli,meerkat-chat}
              (profile = Local State's profile.last_used; --profile overrides)
 
 A skill host's own agent runs `taskctl` from PATH, or with MEERKAT_TASKPANEL_ROOT /
@@ -257,13 +257,14 @@ director, the human console, the setup command, the system-initialization comman
 role skill (`skills/*/role.json`) — go to the **primary kind only**: the first claude|codex|pi
 in --target order (`--target all` → claude).
 
-  primary    <home>/<agent-dir>/skills/{meerkat-director,meerkat-chat,setup-meerkat,coding-init,<roles>}
+  primary    <home>/<agent-dir>/skills/{meerkat-director,meerkat-chat,meerkat-setup,coding-init,<roles>}
   others     — the board skill only. An upgrade refreshes a role on every kind that
               already carries it and is in --target; a role whose only home is outside
               --target is reported and left alone.
 
-`/setup-meerkat` migrates a role between agent kinds and reports an old `meerkat-loop`
-roles tree as deprecated; a forced reinstall carries an existing one across untouched.
+`/meerkat-setup` migrates a role between agent kinds and reports retired leftovers — an old
+`meerkat-loop` roles tree, or a `setup-meerkat` directory from before that skill's rename —
+as deprecated; a forced reinstall carries an existing one across untouched.
 `install.sh` never deletes a copy it did not put in this run's target set.
 
 The team skills are always **copied**, never symlinked: --link names the board skill only,
@@ -1014,7 +1015,7 @@ EOF
             case " $carriers " in
               *" $kind "*) ;;
               *)
-                echo "install.sh: note: role $role is recorded on $kind but not on disk — disk wins (re-add it with /setup-meerkat)" >&2
+                echo "install.sh: note: role $role is recorded on $kind but not on disk — disk wins (re-add it with /meerkat-setup)" >&2
                 ;;
             esac
           done
@@ -1031,7 +1032,7 @@ EOF
         case " $TARGETS " in
           *" $kind "*) assigned="$assigned $kind" ;;
           *)
-            echo "install.sh: note: role $role lives on $kind, which is not in --target — left unrefreshed (add $kind to --target, or move it with /setup-meerkat)" >&2
+            echo "install.sh: note: role $role lives on $kind, which is not in --target — left unrefreshed (add $kind to --target, or move it with /meerkat-setup)" >&2
             ;;
         esac
       done
@@ -1275,8 +1276,7 @@ if [ "$HAS_KIND_TARGET" = "1" ]; then
   for kind_dir in .claude .openclaw .codex .agents; do
     kind="${kind_dir#.}"
     [ "$kind" = "agents" ] && kind="pi"
-    skill="$TARGET_HOME/$kind_dir/skills/meerkat"
-    legacy="$TARGET_HOME/$kind_dir/skills/meerkat-taskpanel"
+    skill="$TARGET_HOME/$kind_dir/skills/meerkat-cli"
 
     if [ -L "$skill" ]; then
       link_target="$(cd "$skill" 2>/dev/null && pwd -P || true)"
@@ -1294,7 +1294,11 @@ if [ "$HAS_KIND_TARGET" = "1" ]; then
 
     # A legacy directory that is itself a link is left alone; a real one is operator
     # data in the agent home and its map is migrated even for a linked board skill.
-    [ -L "$legacy" ] || migrate_project_map "$kind" "$legacy/projects.json" || true
+    # Every retired name, newest first — the same inventory `install_skill` migrates.
+    for legacy_name in $(legacy_board_skill_names "$(board_skill_name)"); do
+      legacy="$TARGET_HOME/$kind_dir/skills/$legacy_name"
+      [ -L "$legacy" ] || migrate_project_map "$kind" "$legacy/projects.json" || true
+    done
   done
 fi
 

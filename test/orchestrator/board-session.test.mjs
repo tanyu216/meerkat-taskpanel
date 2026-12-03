@@ -300,11 +300,11 @@ describe("board session writer — telemetry (TP-0416)", () => {
       card: "TP-1",
       seg: "worker",
       owner: "Linus",
-      telemetry: { model: "claude-opus-5-5", skills: [{ name: "meerkat", sources: ["skill-tool"] }] },
+      telemetry: { model: "claude-opus-5-5", skills: [{ name: "meerkat-cli", sources: ["skill-tool"] }] },
     });
     const joined = calls[0].args.join(" ");
     assert.match(joined, /--model claude-opus-5-5/);
-    assert.match(joined, /--skills \[\{"name":"meerkat","sources":\["skill-tool"\]\}\]/);
+    assert.match(joined, /--skills \[\{"name":"meerkat-cli","sources":\["skill-tool"\]\}\]/);
     assert.match(joined, /^session close TP-1 --seg worker --owner Linus/);
   });
 

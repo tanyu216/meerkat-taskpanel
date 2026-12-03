@@ -74,7 +74,7 @@ under `test/fixtures/contract/`. There is no OpenAPI document, by decision.
 | TS-21 | The application `code` is stable and independent of the HTTP status; a client switches on the code, never on the message. A new code touches `ERROR_CODES`, its bucket and the snapshot. | `scripts/verify/contract.mjs` |
 | TS-22 | Every failure is a `DomainError` with a registered code — never a bare `Error` — and a validation failure carries the offending `field`. | review + `test/contract/**` |
 | TS-23 | A route's **declared** request shape equals what its handler actually reads. The declaration is not a validator; domain validation is what refuses a bad body. This deviation from "one schema validator at the boundary" is recorded, and changing it is a contract change. | `scripts/verify/route-request.mjs` |
-| TS-24 | A route, error code or wire-field change updates `api.snapshot.json`; a command, positional or flag change updates `cli.snapshot.json` and is named in `skills/meerkat/references/cli.md`. | `scripts/verify/contract.mjs`, `scripts/verify/cli-contract.mjs` |
+| TS-24 | A route, error code or wire-field change updates `api.snapshot.json`; a command, positional or flag change updates `cli.snapshot.json` and is named in `skills/meerkat-cli/references/cli.md`. | `scripts/verify/contract.mjs`, `scripts/verify/cli-contract.mjs` |
 | TS-25 | Pagination has two recorded shapes and no third: offset (`limit` / `offset`) for card lists, cursor (`after` = the activity revision) for activities, comments, sessions and the SSE stream. An invalid page or cursor is a validation error, not an empty list. | `test/server/**`, `docs/maintenance/contract.md` |
 
 ## Configuration

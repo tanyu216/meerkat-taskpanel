@@ -1,7 +1,7 @@
 # Scenario — product planning
 
 Refines the universal floor in `SKILL.md` and `references/review-protocol.md`; read those first.
-Board operations are the `meerkat` board skill's contract.
+Board operations are the `meerkat-cli` board skill's contract.
 
 **Applies to:** a brief, PRD, requirement set, product glossary or ADR, a `product-acceptance`
 card, or any delivery whose product is a decision about what to build and why.

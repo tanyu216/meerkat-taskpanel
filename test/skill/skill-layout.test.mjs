@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const SKILL = join(ROOT, "skills/meerkat");
+const SKILL = join(ROOT, "skills/meerkat-cli");
 const SCENARIOS = join(SKILL, "references/scenarios");
 const SKILL_MD = join(SKILL, "SKILL.md");
 const CLI_MD = join(SKILL, "references/cli.md");
@@ -170,7 +170,7 @@ describe("board skill: the scenario layout", () => {
       const file = join(SKILL, path);
       assert.ok(
         existsSync(file) && statSync(file).isFile(),
-        `${path} resolves to a file under skills/meerkat`,
+        `${path} resolves to a file under skills/meerkat-cli`,
       );
     }
     for (const file of [

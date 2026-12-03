@@ -32,7 +32,7 @@ describe("agent-paths — the installed agent's directories", () => {
     const paths = agentPaths("/home/op", "claude");
     assert.equal(paths.agentDir, ".claude");
     assert.equal(paths.directorSkill, join("/home/op", ".claude", "skills", "meerkat-director"));
-    assert.equal(paths.boardSkill, join("/home/op", ".claude", "skills", "meerkat"));
+    assert.equal(paths.boardSkill, join("/home/op", ".claude", "skills", "meerkat-cli"));
     // The loop state is not an agent-home path anymore; it lives at the config root.
     assert.equal(Object.hasOwn(paths, "state"), false);
     assert.equal(Object.hasOwn(paths, "stateDir"), false);

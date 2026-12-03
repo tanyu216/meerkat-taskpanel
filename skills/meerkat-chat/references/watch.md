@@ -194,4 +194,4 @@ failed or degraded read as a live queue.
 ## More
 
 - Payload fields: [`console.md`](console.md).
-- The board commands and flags: [`../../meerkat/references/cli.md`](../../meerkat/references/cli.md).
+- The board commands and flags: [`../../meerkat-cli/references/cli.md`](../../meerkat-cli/references/cli.md).

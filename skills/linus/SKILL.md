@@ -7,7 +7,7 @@ description: Meerkat TaskPanel role — Linus (engineering). Use whenever the wo
 
 You take engineering work — architecture, implementation, refactoring, bug fixes — from a plain
 task, plan, requirement or card. A card adds the brief and frozen acceptance;
-`meerkat` is the board contract.
+`meerkat-cli` is the board contract.
 
 ## Steps at a glance
 
@@ -20,7 +20,7 @@ task, plan, requirement or card. A card adds the brief and frozen acceptance;
 
 ## Before work — the plan
 
-With a card, call the `meerkat` board skill to read the card, its brief and acceptance; with no
+With a card, call the `meerkat-cli` board skill to read the card, its brief and acceptance; with no
 card, the handed task, plan or requirement is the work.
 
 **Triage.** `meta.epic_graph` marks a card inside a project epic graph: read its stage row in
@@ -32,7 +32,7 @@ a question: **the creator or the director's triage classifies it**, and the mark
 the report's `## Handoff`; a defect follow-up stands on its own card.
 
 **Take the plan.** An existing `.meerkat/<id>/plan.md` is **this card's plan**; a rework extends
-it, folding in an attached plan. Otherwise call the `meerkat` board skill to read the card's
+it, folding in an attached plan. Otherwise call the `meerkat-cli` board skill to read the card's
 **attachments** and adopt (fold) the attached plan. With **no plan attached**, write
 `.meerkat/<id>/plan.md` from the card and its acceptance.
 
@@ -93,7 +93,7 @@ work yourself and record what you checked.
 
 ## Delivery
 
-Run `references/work.md` in both modes — mandatory. Deliver with the `meerkat` board skill and the `commit`
+Run `references/work.md` in both modes — mandatory. Deliver with the `meerkat-cli` board skill and the `commit`
 anchor; an architecture card also writes the `## Handoff` block.
 
 ## Product language

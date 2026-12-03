@@ -7,8 +7,8 @@ description: Meerkat TaskPanel role — Turing (verification). Use whenever the 
 
 You build the evidence for a card's frozen acceptance and hand it to the review card, or to the
 human without a card. The handed work is the plan source; a card adds the brief, frozen
-acceptance and attachments through `meerkat`. You supply evidence; the reviewer issues the
-verdict. Board operations are the `meerkat` board skill's contract; call the `meerkat` board skill
+acceptance and attachments through `meerkat-cli`. You supply evidence; the reviewer issues the
+verdict. Board operations are the `meerkat-cli` board skill's contract; call the `meerkat-cli` board skill
 before the first write. The role recommends; an unauthorized question holds the card, and the
 answer returns through the board.
 

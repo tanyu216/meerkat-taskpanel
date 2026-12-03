@@ -41,7 +41,7 @@ records it.
 
 ## The project's policy file
 
-Resolve the project the card belongs to from the project map the `meerkat` board skill owns,
+Resolve the project the card belongs to from the project map the `meerkat-cli` board skill owns,
 the directory's only source, and read `<project directory>/docs/agents/decision-policy.md`.
 There is no `decision-policy.md` in this skill's `references/`: the project's file is the only
 copy, and this skill states the default it refines.

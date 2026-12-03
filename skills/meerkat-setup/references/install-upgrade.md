@@ -97,7 +97,7 @@ shim's `exec node` line all name the installed tree, not the checkout.
 
 The first `claude|codex|pi` in `--target` is the primary kind and receives the team skills;
 an upgrade refreshes a role on the kind that already carries it. The default target set is
-the kind this skill runs on plus every kind where detection found the `meerkat` skill; ask
+the kind this skill runs on plus every kind where detection found the `meerkat-cli` skill; ask
 before widening it. A remote-board target set never includes `server`.
 
 Switches that need care, in plain language:
@@ -131,7 +131,7 @@ it; use the value-file form when the shell's process list is a concern.
 
 ## What the installer places
 
-`install.sh` copies `setup-meerkat`, `coding-init`, `meerkat-director` and `meerkat-chat` to
+`install.sh` copies `meerkat-setup`, `coding-init`, `meerkat-director` and `meerkat-chat` to
 the **primary kind**, and the board skill to every selected kind. Role skills go to the kinds
 that already carry them (a fresh role defaults to the primary kind).
 The runtime finds the director wherever it is installed, so its location is never a config

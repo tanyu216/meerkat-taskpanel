@@ -110,17 +110,17 @@ describe("installed skills: self-contained references", () => {
     // Codex and pi have no `Skill` tool: their skills are reached by
     // `$name`, `/skill:name` or a read, and the Claude worker/reviewer lanes do
     // not carry the tool either. The shared call is therefore "Call the
-    // `meerkat` board skill …", never a Claude mechanism name.
+    // `meerkat-cli` board skill …", never a Claude mechanism name.
     const old = [];
     const claudeOnly = [];
     let canonical = 0;
     for (const file of filesUnder(SKILLS)) {
       const text = readFileSync(file, "utf8");
       const rel = relative(ROOT, file);
-      if (/through the `meerkat` board skill/i.test(text)) old.push(rel);
+      if (/through the `meerkat-cli` board skill/i.test(text)) old.push(rel);
       if (/\bLoad it before the first write\b/i.test(text)) old.push(rel);
       if (/Skill tool/.test(text)) claudeOnly.push(rel);
-      canonical += (text.match(/call the `meerkat` board skill/gi) ?? []).length;
+      canonical += (text.match(/call the `meerkat-cli` board skill/gi) ?? []).length;
     }
     assert.deepEqual(old, [], "the old call-through wording is gone");
     assert.deepEqual(claudeOnly, [], "a shipped skill names a Claude-only tool");
@@ -167,9 +167,9 @@ describe("installed skills: self-contained references", () => {
 
   it("keeps the role scaffold's question path board-mediated", () => {
     const surfaces = [
-      ["role template", join(SKILLS, "setup-meerkat", "assets", "role-template", "SKILL.md")],
-      ["role template identity", join(SKILLS, "setup-meerkat", "assets", "role-template", "role.json")],
-      ["scaffold", join(SKILLS, "setup-meerkat", "scripts", "scaffold-role.mjs")],
+      ["role template", join(SKILLS, "meerkat-setup", "assets", "role-template", "SKILL.md")],
+      ["role template identity", join(SKILLS, "meerkat-setup", "assets", "role-template", "role.json")],
+      ["scaffold", join(SKILLS, "meerkat-setup", "scripts", "scaffold-role.mjs")],
     ];
     for (const [name, file] of surfaces) {
       const text = readFileSync(file, "utf8");

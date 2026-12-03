@@ -2,7 +2,7 @@
 # Install the Meerkat TaskPanel bundle for Claude Code.
 #
 # Deploys the complete Claude bundle, not just the board skill:
-#   1. board skill      → ~/.claude/skills/meerkat
+#   1. board skill      → ~/.claude/skills/meerkat-cli
 #   2. team skills      → director/chat/setup when claude is the primary kind, plus the
 #                         role skills install.sh assigned to this kind (copies)
 #   3. settings.json    → merged: env.TASKCTL_AGENT + a SessionStart hook, preserving

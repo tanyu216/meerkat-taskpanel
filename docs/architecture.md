@@ -25,7 +25,7 @@ driver. Positioning and rationale: [`README.md`](../README.md) § Why / What it 
   `taskctl`.
 - **Outside:** no hosted service, no external database, no message broker, no network at
   runtime. IM integration is planned, not built ([`docs/im-integration.md`](im-integration.md)).
-- **Consumers:** AI agents (through the `meerkat` skill), the loop, a human operator, and the
+- **Consumers:** AI agents (through the `meerkat-cli` skill), the loop, a human operator, and the
   browser board. The same state reaches all of them; none of them owns a private copy.
 
 **Quality attributes, in the order the design optimizes them:**
@@ -217,7 +217,7 @@ meerkat-taskpanel/
 │   └── .vendor/npm-cache/  # the committed offline cache the image's webbuild stage installs from
 ├── skills/             # authored skills — never generated: meerkat (board), meerkat-director,
 │                       #   meerkat-chat (the human's live console), jobs/linus/turing/reviewer/
-│                       #   worker (role skills), setup-meerkat, coding-init (project initialization)
+│                       #   worker (role skills), meerkat-setup, coding-init (project initialization)
 ├── scripts/            # build / install / release / verify / security checkers
 ├── docker/             # Dockerfile, compose files, verify-in-container.sh, profiles/
 ├── monitoring/         # the metrics sidecar (Prometheus / OTLP)

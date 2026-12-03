@@ -2,7 +2,7 @@
 
 This is the role's **pre-delivery audit**, not the delivery itself; it is not the `## Handoff` block.
 Run this audit in both modes — a card delivery or a standalone run; it is mandatory before the
-report. With a card, call the `meerkat` board skill to refresh the card brief first. Name the mode:
+report. With a card, call the `meerkat-cli` board skill to refresh the card brief first. Name the mode:
 product planning only, product planning plus UI on one card, a direct UI card, or standalone. The
 requirement → evidence table lives in `plan.md`; without a card there is no `plan.md`, so it
 lives in the artifact — the spec, or the PRD when one exists — and this check audits it there,

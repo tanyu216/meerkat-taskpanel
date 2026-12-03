@@ -454,7 +454,7 @@ of a domain value.
 | `label_gc` | `src/server/index.mjs` | the `label_gc` log event name | exempt — log-event vocabulary — the comment there names it: same word, another vocabulary than the `label_gc` activity row |
 | `low` | `src/foundation/sla-patrol.mjs` | the SLA origin's confidence | exempt — SLA confidence vocabulary — not `PRIORITY.LOW` |
 | `medium` | `web/src/components/create/CreateTaskModal.vue` | an example card-complexity key | exempt — local example vocabulary (`simple`/`medium`/`complex`) — not `PRIORITY.MEDIUM` |
-| `meerkat` | `src/foundation/agent-paths.mjs` | the board skill's directory name | bind `SKILL_NAME` |
+| `meerkat-cli` | `src/foundation/agent-paths.mjs` | the board skill's directory name | bind `SKILL_NAME` |
 | `met` | `src/core/commands/rollup.mjs` | an acceptance item's status (written, compared, or in an allowed set) | bind `ACCEPTANCE_STATUS.MET` |
 | `met` | `src/core/domain/acceptance.mjs` | an acceptance item's status (written, compared, or in an allowed set) | bind `ACCEPTANCE_STATUS.MET` |
 | `met` | `src/core/domain/evolution.mjs` | an acceptance item's status (written, compared, or in an allowed set) | bind `ACCEPTANCE_STATUS.MET` |

@@ -20,9 +20,9 @@ const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
 
 describe("team roles: the cross-file seams", () => {
   it("makes the reviewer's claim rule conditional on dispatch", () => {
-    assert.match(read("skills/meerkat/SKILL.md"), /already claimed by the loop/i);
+    assert.match(read("skills/meerkat-cli/SKILL.md"), /already claimed by the loop/i);
     assert.match(
-      read("skills/meerkat/references/lifecycle/review.md"),
+      read("skills/meerkat-cli/references/lifecycle/review.md"),
       /the loop already claimed it/i,
     );
     assert.match(read("skills/reviewer/SKILL.md"), /heartbeat it; you claim only one you pick up/i);
@@ -30,10 +30,10 @@ describe("team roles: the cross-file seams", () => {
   });
 
   it("keeps the producer/consumer handoff markers in one contract", () => {
-    const meerkat = read("skills/meerkat/SKILL.md");
-    assert.match(meerkat, /stage_handoff=required/);
-    assert.match(meerkat, /meta\.review_gate/);
-    assert.doesNotMatch(meerkat, /design_stage|product_change/, "the research markers left the generic layer");
+    const boardSkill = read("skills/meerkat-cli/SKILL.md");
+    assert.match(boardSkill, /stage_handoff=required/);
+    assert.match(boardSkill, /meta\.review_gate/);
+    assert.doesNotMatch(boardSkill, /design_stage|product_change/, "the research markers left the generic layer");
     assert.match(read("skills/reviewer/SKILL.md"), /stage_handoff=required/);
   });
 
@@ -74,8 +74,8 @@ describe("team roles: the cross-file seams", () => {
     const linus = read("skills/linus/SKILL.md");
     assert.match(linus, /downstream follow-up/i);
     assert.match(linus, /defect follow-up/i);
-    const meerkat = read("skills/meerkat/SKILL.md");
-    assert.match(meerkat, /defect follow-up[\s\S]{0,140}stands on its own/i);
+    const boardSkill = read("skills/meerkat-cli/SKILL.md");
+    assert.match(boardSkill, /defect follow-up[\s\S]{0,140}stands on its own/i);
     const implementation = read("skills/linus/references/work.md");
     assert.match(implementation, /downstream follow-up/i);
     assert.match(implementation, /defect follow-up/i);

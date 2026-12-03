@@ -31,7 +31,7 @@ approve, and say the cost plainly: a role installed on no available kind is **no
 all**. A kind reported `available: false` has no director skill, so it must not receive a
 role until the team skills are installed.
 
-`meerkat-director`, `meerkat-chat` and `setup-meerkat` follow the primary kind. Do not move
+`meerkat-director`, `meerkat-chat` and `meerkat-setup` follow the primary kind. Do not move
 them; `taskctl role migrate` handles role skills only.
 
 ## Moving a role
@@ -60,7 +60,7 @@ when nothing moved:
 
 ```bash
 node <skill-dir>/scripts/detect.mjs --role-record-payload \
-  | taskctl role record --file - --home <home> --updated-by setup-meerkat
+  | taskctl role record --file - --home <home> --updated-by meerkat-setup
 ```
 
 `--role-record-payload` is read-only and never probes the network. `role record` patches only

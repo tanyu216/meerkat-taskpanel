@@ -3,7 +3,7 @@
 Run each prompt with the skill and without it (baseline), using a throwaway HOME and
 project. The machine-readable twin is `evals/evals.json`; this page is the human-readable
 index. Board installation, configuration and role placement have their own eval set in the
-`setup-meerkat` skill.
+`meerkat-setup` skill.
 
 ## 1. Project card scope
 
@@ -11,7 +11,7 @@ index. Board installation, configuration and role placement have their own eval 
 > mostly want features, bugs and design work tracked; quick questions and one-off commands are
 > just chat.
 
-The project-rules step reads the installed `meerkat` skill's create scenario so the default is
+The project-rules step reads the installed `meerkat-cli` skill's create scenario so the default is
 known, asks the scope with a recommended default (the work a role owns), and records the
 narrower answer as a thin `docs/agents/create-card.md` — not a copy of the manual. The answer
 reaches the entry through `init`. A second run reports `unchanged`.

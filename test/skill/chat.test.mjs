@@ -386,7 +386,7 @@ describe("chat skill: references resolve where the skill is installed", () => {
         .map((match) => match[1])
         .filter(
           (target) =>
-            target.startsWith("../..") && !/^\.\.\/\.\.\/(meerkat|meerkat-director)\//.test(target),
+            target.startsWith("../..") && !/^\.\.\/\.\.\/(meerkat-cli|meerkat-director)\//.test(target),
         );
       assert.deepEqual(climbing, [], `${file}: links must not climb out of the skill`);
     }
@@ -410,7 +410,7 @@ describe("chat skill: references resolve where the skill is installed", () => {
 
   it("points at the board and director skills without reaching into the repo", () => {
     const text = read("SKILL.md");
-    assert.match(text, /\.\.\/meerkat\/SKILL\.md/);
+    assert.match(text, /\.\.\/meerkat-cli\/SKILL\.md/);
     assert.match(text, /\.\.\/meerkat-director\/SKILL\.md/);
     assert.equal(text.includes("src/"), false, "the skill runs taskctl, not repository code");
   });

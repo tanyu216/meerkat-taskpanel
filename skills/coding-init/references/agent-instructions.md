@@ -14,8 +14,8 @@ to `docs/agents/`, naming no rule file beside it** — the directory is the inve
 `Applies to:` line as its one-line summary**, so a reader routes to a scenario without opening
 the directory. The scenario list is the only file list the entry carries. Run `scripts/agent-entry.mjs --print` for the bullets and hand them to the init
 call; `scripts/agent-entry.mjs --check` proves the entry is in sync. When the project carries a
-card board, it also points card work at the `meerkat` board skill, and copies no card mechanics.
-The install skill (`setup-meerkat`) adds the board pointers it owns in its own run.
+card board, it also points card work at the `meerkat-cli` board skill, and copies no card mechanics.
+The install skill (`meerkat-setup`) adds the board pointers it owns in its own run.
 
 Read the existing entry first and **carry every line it already has**: another skill's pointers
 are not this step's to remove. An entry whose content differs is a separate yes; on a host with
@@ -61,7 +61,7 @@ change to the command, a gate or the layout.
    generated artifacts stay generated; point at the standard.
 8. **Pointers** — the standard first, then `docs/architecture.md`, `GLOSSARY.md`,
    `CONTRIBUTING.md`, `docs/adr/`, the contract artifact and the configuration surface; the
-   `docs/agents/` directory (no file list), the `meerkat` board pointer when the project carries
+   `docs/agents/` directory (no file list), the `meerkat-cli` board pointer when the project carries
    a card board, and the review-scenario bullets from the paragraph above.
 
 ## Non-development projects

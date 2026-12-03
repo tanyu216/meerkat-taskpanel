@@ -6,7 +6,7 @@ A card-only item is recorded `not_applicable — no card`. Every item ends with 
 closed and re-run; a `leftover` names its owner and its follow-up — the filing card, or
 why no card is needed. An out-of-scope defect is filed by its finder as a `todo` card (bug-labelled,
 `meta.fixes` = this card), linked in a `kind=defect` comment, and named in the report. Card
-operations (brief, report, delivery) are the `meerkat` board skill's contract; this file audits
+operations (brief, report, delivery) are the `meerkat-cli` board skill's contract; this file audits
 the work, not that contract.
 
 ## Contract and plan
