@@ -63,6 +63,7 @@ what a change must comply with.
 | [0042](0042-worktree-guard-scope-is-a-committed-project-file.md) | `docs/agents/worktree-scope.json` decides the worktree guard's scope: `enforce` arms or disarms the project, `free` names the repo-relative subtrees that stay writable; absent, the rules page remains the marker | Proposed |
 | [0043](0043-a-collection-answers-status-an-item-answers-content.md) | A collection (`issue list`) answers status and routing; an item (`issue get`) answers the full card plus its direct collections in one read; `--include` is removed | Proposed |
 | [0044](0044-codeql-alert-threshold-matches-ts-42.md) | The CodeQL check-run threshold stays at High or higher, matching TS-42's High/Critical posture; alerts are dispositioned in GitHub with a recorded reason | Proposed |
+| [0045](0045-one-inflight-run-per-card.md) | One in-flight run per card, enforced by the partial unique index `ux_sessions_one_inflight` (0014); a second dispatch is refused `SESSION_IN_FLIGHT`, and liveness stays the reaper's judgment | Proposed |
 
 ## Writing one
 

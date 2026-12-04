@@ -78,7 +78,9 @@ One owner per module, one reason to change:
   to the CLI it spawns. Its own state lives at `<config root>/loop/` (the queue,
   `sessions.state.json`, `workspaces.json`, locks and transcripts); the board-visible copy of a
   card's conversation (`agent_sessions`) is written through `taskctl session set|close`, one
-  stable row per card per lane, because the board — not the loop — owns that record. Its one
+  stable row per card per lane, because the board — not the loop — owns that record. One of
+  those rows may be `running` per card: the partial unique index
+  `ux_sessions_one_inflight` (0014) is the database's duplicate-dispatch guard (ADR 0045). Its one
   outbound HTTP call is the ping's read-only `GET /health` liveness probe, with the runtime
   pointer as the fallback URL (`src/orchestrator/runtime.mjs#probeBoardHealth`); no board
   mutation goes through it ([`scheduling.md`](scheduling.md#the-boards-own-health)).
