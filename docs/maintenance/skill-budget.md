@@ -1,7 +1,7 @@
 # The board skill's markdown budget
 
 `test/skill/skill-layout.test.mjs` holds the markdown under `skills/meerkat-cli/` to one size bound
-— currently **246,370 B**. The test comment names only the current cap; this page owns the
+— currently **246,000 B**. The test comment names only the current cap; this page owns the
 history and the rule.
 
 ## The rule
@@ -38,7 +38,7 @@ comment used to carry, kept here so a later raise has its precedent:
 | 242 → 245 KB | TP-0231 added the evolution evaluation gate (`--criterion-command`, `reject_evolution`) across four pages | 244,054 B |
 | 245 → 246 KB | merge `a6df0fe9` unioned `8898ba93` (244,593 B) and `d04da144` (244,636 B) into 245,175 B; neither parent crossed | 245,175 B |
 | 246 KB held | TP-0236 trimmed cross-file duplicates (command synopses in `cli/*.md`, the duplicated claim block, repeated ADR 0017 prose) to this size | 242,639 B |
-| 246 → 246.4 KB | TP-0594 documented the lane-gate refusal (`LANE_VERB_FORBIDDEN`) in `lifecycle/refusals.md` on a tree 1 B under; trim-first (row compression) reached only −83 B, so the bound follows the measured union | 246,370 B |
+| 246 KB held (again) | TP-0594's refusal row reached 370 B over on a tree 1 B under; r1 raised the bound and was rejected — a raise is a recorded E4 decision, not a work step. R2 trimmed instead: the `capabilities.md` §3a `issue wait` prose restated the deep row in `cli/issue.md` (−551 B), so the cap stands with no waiver | 245,819 B |
 
 ## Waivers
 
