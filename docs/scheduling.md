@@ -339,7 +339,10 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   the native session is gone, the pool replays a bounded, supervisor-owned transcript (the
   last 12 worker turns, ≤ 8 000 characters) and marks the record `resumed_by_replay`; if
   replay fails too, the row fails and the doctor raises it. The supervisor never silently
-  starts a second worker for a card whose session it could not restore.
+  starts a second worker for a card whose session it could not restore. Every transcript
+  row carries a `seq` allocated under the transcript's own file lock (TP-0580): a retry's
+  rows continue the previous attempt's numbering instead of restarting at 1, and the
+  replay renders the merged rows in seq order — the ordering key, not the row's timestamp.
 - **Rework continuity** — a rejection reuses the rejected round's worktree and branch and
   **rekeys the live worker process in place** (`r<n>` → `r<n+1>`): no spawn, no re-brief.
   If the process is gone, the bounded transcript is copied to the new key and replayed.
@@ -441,6 +444,25 @@ Without a pool the continue clock still runs patrol and workflow, but poll claim
 so no row ever reaches a lane. This is the one-shot (cron) shape: discovery and SLA still
 work; card dispatch is paused.
 
+### Pending delivery: the witness precedes the walk
+
+A card turn's terminal state — `completed` or `failed`, with its delivery report — is
+persisted to `loop/deliveries/<row id>.json` **inside the queue lock, before the queue row
+walks terminal** (TP-0576; ADR [0045](adr/0045-pending-delivery-store-is-files-not-sqlite.md),
+why files and not SQLite). The invariant: *a terminal row implies its record exists*. An
+`interrupted` turn needs no record here — its durable pre-walk witness is the interrupt
+request itself.
+
+The redelivery drain (补交付) consumes the records: once on the startup path, between the
+first interrupt drain and the reattach pass (so a finished handoff is never resumed as a new
+turn), then on the poll cadence for a record whose application failed transiently. Applying a
+record never advances a state twice: the queue walk skips terminal rows, the ledger upsert
+runs only when no terminal row exists for the session, a hold applies only while the card is
+still `in_progress`, and a record older than its row's round is dropped. Unlinking the record
+is the commit. Three walks carry a record — the completed settlement (with the report), the
+attempt-cap `failed` hold, and the unrestorable-session park; the directory is otherwise
+empty and self-cleaning.
+
 ### Failure modes
 
 | Symptom | Meaning | What the loop does |
@@ -489,6 +511,7 @@ names are one frozen list in `foundation/loop-state.mjs#STATE_FILES`.
 | `deferrals.json` | poll | admission holds and the backoff streak |
 | `landing-holds.json` | workflow | acceptance merges held by a dirty checkout |
 | `interrupts/` | supervisor | the cross-process turn-interrupt channel |
+| `deliveries/` | pool | the 待交付 (pending delivery) records a crash left behind (TP-0576) |
 | `worker-transcripts/` | pool | the bounded replay source |
 | `supervisor.state.json`, `continue.state.json`, `subscribe.state.json` | clocks | each entry's own cursor/state |
 | `supervisor.health.json`, `board-health.json`, `pool-wedge.json` | long-lived entries | boot ledger, `/health` streak, last wedge action |
