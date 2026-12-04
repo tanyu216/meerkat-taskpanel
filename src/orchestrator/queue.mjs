@@ -24,6 +24,8 @@ import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
 
+import { writeDeliveryRecord } from "./deliveries.mjs";
+
 // The names live in the shared foundation module now; re-exported because this
 // module was their first home and the loop tests import them from here.
 export { QUEUE_FILES } from "../foundation/loop-state.mjs";
@@ -57,6 +59,34 @@ export const DEFAULT_RECOVERY_MAX = 3;
  */
 const TERMINAL_CARD_STATUSES = new Set([QUEUE_STATUS.DONE, QUEUE_STATUS.FAILED, QUEUE_STATUS.INTERRUPTED]);
 const isTerminalCard = (entry) => TERMINAL_CARD_STATUSES.has(String(entry?.status ?? ""));
+
+/**
+ * Persist the 待交付 witness for one row that is about to walk terminal —
+ * TP-0576. The invariant this buys: *the row is terminal ⇒ the record exists*.
+ * A refused write skips the row's walk (the caller reports the error; the next
+ * tick retries the same terminal write), so no row is ever terminal without
+ * its record.
+ *
+ * @param {string} stateDir
+ * @param {object} entry the queue row
+ * @param {object|null} delivery the caller's payload (outcome, report, hold, …)
+ * @param {string} at the walk's timestamp
+ * @param {number} attempts the count the walk lands with (the witness quotes
+ *   the count the hold body will, post-increment for the attempt-cap arm)
+ * @returns {{ok: boolean, error: string|null}}
+ */
+function writeRowDeliveryRecord(stateDir, entry, delivery, at, attempts) {
+  if (delivery === null || delivery === undefined) return { ok: true, error: null };
+  return writeDeliveryRecord(stateDir, {
+    ...delivery,
+    id: entry.id,
+    card: entry.card,
+    role: entry.role,
+    round: rowRound(entry),
+    attempts,
+    at,
+  });
+}
 
 /**
  * @param {string} stateDir
@@ -581,9 +611,13 @@ function retireLegacyDispatchedUnlocked(stateDir) {
  * Finish claimed handoffs. `failed` entries stay visible for inspection; a
  * requeue is the caller's explicit next step.
  *
+ * `options.delivery` (TP-0576) writes the pending-delivery record before each
+ * row walks terminal; a refused record skips that row's walk, so the ordering
+ * invariant — terminal ⇒ record exists — never breaks.
+ *
  * @param {string} stateDir
  * @param {string[]} ids
- * @param {{status?: "done"|"failed"|"interrupted", error?: string|null, failureReason?: string|null, now?: string}} [options]
+ * @param {{status?: "done"|"failed"|"interrupted", error?: string|null, failureReason?: string|null, now?: string, delivery?: object|null}} [options]
  */
 export function completeCards(stateDir, ids, options = {}) {
   return locked(stateDir, { ok: false, error: null }, () =>
@@ -596,15 +630,26 @@ function completeCardsUnlocked(stateDir, ids, options = {}) {
   const read = readCards(stateDir);
   if (read.error !== null) return { ok: false, error: read.error };
   const value = read.value;
+  const now = options.now ?? new Date().toISOString();
+  let deliveryError = null;
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
     if (isTerminalCard(entry)) continue;
+    const witness = writeRowDeliveryRecord(stateDir, entry, options.delivery, now, Number(entry.attempts ?? 0));
+    if (witness.ok !== true) {
+      // No walk without a witness: the row stays live and the caller retries
+      // the same terminal write on its next pass.
+      deliveryError ??= witness.error;
+      continue;
+    }
     entry.status = options.status ?? QUEUE_STATUS.DONE;
     entry.lastError = options.error ?? null;
     entry.failure_reason = options.failureReason ?? null;
-    entry.completedAt = options.now ?? new Date().toISOString();
+    entry.completedAt = now;
   }
-  return writeCards(stateDir, value);
+  const written = writeCards(stateDir, value);
+  if (written.ok !== true) return { ok: false, error: written.error };
+  return { ok: deliveryError === null, error: deliveryError };
 }
 
 /** Terminal rows older than this are dropped; history lives on the board. */
@@ -653,9 +698,15 @@ function pruneCardsUnlocked(stateDir, options = {}) {
 /**
  * Return claimed handoffs to pending, or mark them failed past the attempt cap.
  *
+ * `options.delivery` (TP-0576) writes the pending-delivery record for the rows
+ * this call walks terminal — the attempt-cap `failed` arm — before the queue
+ * write; a refused record leaves that row unspent (still `processing`), so the
+ * caller retries the settle on its next pass. Rows requeued below the cap
+ * never produce a record: their walk is not terminal.
+ *
  * @param {string} stateDir
  * @param {string[]} ids
- * @param {{maxAttempts?: number, error?: string|null, retryAt?: string|null, failureReason?: string|null}} [options]
+ * @param {{maxAttempts?: number, error?: string|null, retryAt?: string|null, failureReason?: string|null, delivery?: object|null}} [options]
  * @returns {{ok: boolean, requeued: number, failed: number, failedIds: string[], attempts: Record<string, number>, error: string|null}}
  */
 export function requeueCards(stateDir, ids, options = {}) {
@@ -681,14 +732,32 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
     };
   }
   const value = read.value;
+  const now = new Date().toISOString();
+  const delivery = options.delivery
+    ? // The row's own failure reason fills the record unless the caller named one.
+      { error: options.error ?? null, ...options.delivery }
+    : null;
   let requeued = 0;
   let failed = 0;
   const failedIds = [];
   const attemptsById = {};
+  let deliveryError = null;
   for (const entry of value.cards) {
     if (!wanted.has(String(entry.id))) continue;
     if (isTerminalCard(entry)) continue;
     const attempts = Number(entry.attempts ?? 0) + 1;
+    const walksTerminal = attempts >= maxAttempts;
+    if (walksTerminal && delivery !== null) {
+      // The witness quotes the post-increment count the hold body will.
+      const witness = writeRowDeliveryRecord(stateDir, entry, delivery, now, attempts);
+      if (witness.ok !== true) {
+        // The attempt is not spent: the row stays `processing` (its in-memory
+        // counter below never moves) and the caller retries the settle, record
+        // first, exactly as before.
+        deliveryError ??= witness.error;
+        continue;
+      }
+    }
     entry.attempts = attempts;
     attemptsById[String(entry.id)] = attempts;
     entry.claimedAt = null;
@@ -696,7 +765,7 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
     entry.lastError = options.error ?? null;
     entry.failure_reason = options.failureReason ?? null;
     entry.retry_at = options.retryAt ?? null;
-    if (attempts >= maxAttempts) {
+    if (walksTerminal) {
       entry.status = QUEUE_STATUS.FAILED;
       failed += 1;
       failedIds.push(String(entry.id));
@@ -706,13 +775,14 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
     }
   }
   const written = writeCards(stateDir, value);
+  const error = written.error ?? deliveryError;
   return {
-    ok: written.ok,
+    ok: written.ok && deliveryError === null,
     requeued,
     failed,
     failedIds: written.ok ? failedIds : [],
     attempts: written.ok ? attemptsById : {},
-    error: written.error,
+    error,
   };
 }
 

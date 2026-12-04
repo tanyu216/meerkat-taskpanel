@@ -59,6 +59,7 @@ import {
   WORKER_SYSTEM_PROMPT_FALLBACK,
 } from "../foundation/scheduling.mjs";
 import { holdCard } from "./holds.mjs";
+import { readDeliveryRecords, removeDeliveryRecord } from "./deliveries.mjs";
 import {
   holdsClaim,
   INTERRUPT_TOMBSTONE_MS,
@@ -113,6 +114,7 @@ const loggedRoleWarnings = new Set();
 import {
   claimCards,
   completeCards,
+  DEFAULT_CARD_MAX_ATTEMPTS,
   ensureStateDir,
   pruneCards,
   readCards,
@@ -130,6 +132,7 @@ import {
   readLedger,
   upsertSubagent,
   writeLedger,
+  isLive,
 } from "./ledger.mjs";
 
 // The pool's timing and lock vocabulary is shared with the installer and the
@@ -2299,6 +2302,177 @@ export function createSessionPool(input = {}) {
   }
 
   /**
+   * TP-0576 — 补交付 (redelivery): consume the 待交付 (pending delivery)
+   * records a crash left behind.
+   *
+   * A record is the witness of a turn terminal state, written before the queue
+   * walked terminal. Its application finishes what the crash interrupted, in
+   * the live settlement's own order, and never advances a state twice: the
+   * walk skips terminal rows, the ledger upsert runs only when no terminal row
+   * exists for the session, and a hold applies only while the card is still
+   * `in_progress`. Unlinking the record is the commit — a crash before it
+   * replays idempotent steps; after it, nothing.
+   *
+   * The interrupted terminal state is deliberately absent here: its durable
+   * pre-walk witness is the interrupt marker itself (`interrupts/`), consumed
+   * by `drainInterrupts`. This drain runs once on the startup path — before
+   * `reattachOnStart`, so a finished handoff is never resumed as a new turn —
+   * and then on its own clock for a record whose application failed
+   * transiently (a busy queue lock, an unreadable board).
+   *
+   * @returns {Promise<{ok: boolean, applied: number, dropped: number, error: string|null}>}
+   */
+  async function drainDeliveries() {
+    const index = readDeliveryRecords(stateDir);
+    for (const file of index.corrupt) {
+      log(`session: discarded a corrupt delivery record (${file})`, { level: "warn" });
+    }
+    if (index.records.length === 0) return { ok: true, applied: 0, dropped: 0, error: null };
+    const read = readCards(stateDir);
+    if (read.error !== null) {
+      // A queue read failure keeps every record: the next pass retries.
+      return { ok: false, applied: 0, dropped: 0, error: read.error };
+    }
+    const rows = new Map(read.value.cards.map((entry) => [String(entry.id), entry]));
+    let applied = 0;
+    let dropped = 0;
+    for (const record of index.records) {
+      const row = rows.get(String(record.id));
+      if (row === undefined) {
+        // The queue is a work list, not a log: a pruned row's history lives on
+        // the board, and a record for a row no reader can match is noise.
+        removeDeliveryRecord(stateDir, record.id);
+        dropped += 1;
+        continue;
+      }
+      if (roundOf(row) > record.round) {
+        // A newer handoff owns the row: the stale record must never
+        // terminal-ize a round that is still live.
+        removeDeliveryRecord(stateDir, record.id);
+        dropped += 1;
+        continue;
+      }
+      if (record.outcome === "completed") {
+        if (isTerminalCardRow(row) !== true) {
+          const walked = completeCards(stateDir, [row.id]);
+          if (walked.ok !== true) continue;
+        }
+        upsertDeliveryLedger(record, row);
+        removeDeliveryRecord(stateDir, record.id);
+        applied += 1;
+        log(`session: redelivered the completed turn for ${row.card} (round ${record.round})`, {
+          event: "delivery_redelivered",
+          outcome: "completed",
+          card: row.card,
+          round: record.round,
+        });
+        continue;
+      }
+      // failed — the local walk first, then the hold it exists to witness.
+      if (isTerminalCardRow(row) !== true) {
+        const walked = completeCards(stateDir, [row.id], {
+          status: QUEUE_STATUS.FAILED,
+          error: record.error ?? "handoff failed",
+        });
+        if (walked.ok !== true) continue;
+      }
+      if (record.hold !== null) {
+        const live = revalidateCard === null ? null : await revalidateCard({ card: row.card, row });
+        if (live !== null && live?.ok !== true) {
+          // Fail-soft, like every board reader in the settle path: an
+          // unreadable board keeps the record for the next pass. The local
+          // walk above is already durable, so the retry re-checks only the
+          // hold.
+          continue;
+        }
+        if (live === null || live.status === STATUS_IN_PROGRESS) {
+          const held = holdCard(opts, log, row.card, {
+            code: record.hold.code,
+            reason: record.error ?? undefined,
+            blockedReason: record.hold.blockedReason,
+            body: deliveryHoldBody(record),
+          });
+          if (held.ok !== true) continue;
+        }
+      }
+      removeDeliveryRecord(stateDir, record.id);
+      applied += 1;
+      log(`session: redelivered the failed turn for ${row.card} (round ${record.round})`, {
+        event: "delivery_redelivered",
+        outcome: "failed",
+        card: row.card,
+        round: record.round,
+      });
+    }
+    return { ok: true, applied, dropped, error: null };
+  }
+
+  /**
+   * Rebuild the ledger row the live settlement would have written, without
+   * inventing a second one. A terminal row for the session means the crash
+   * landed after `writeLedgerState`: keep it verbatim — its subagent id is the
+   * one fact the record cannot carry. A live row merges through the upsert,
+   * which preserves its id; no row at all is the crash before the ledger
+   * write, and the record rebuilds it with a null id, exactly like
+   * `recordInterrupt` does for an interrupted turn.
+   */
+  function upsertDeliveryLedger(record, row) {
+    const sessionKey = record.sessionKey ?? row.worker_key ?? null;
+    const review = String(row.role ?? ROLE_LANE.WORKER) === "reviewer";
+    const settled = (ledger?.subagents ?? []).some(
+      (entry) =>
+        String(entry.sessionKey ?? "") === String(sessionKey ?? "") &&
+        String(entry.card ?? "") === String(row.card ?? "") &&
+        String(entry.role ?? ROLE_LANE.WORKER) === String(row.role ?? ROLE_LANE.WORKER) &&
+        isLive(entry) !== true,
+    );
+    if (settled) return;
+    ledger = upsertSubagent(ledger, {
+      sessionKey,
+      lane: review ? "reviewer" : ROLE_LANE.WORKER,
+      actorKind: record.actorKind ?? row.actor_kind ?? opts.actorKind,
+      subagentId: null,
+      role: row.role ?? ROLE_LANE.WORKER,
+      agentRole: row.agent_role ?? null,
+      card: row.card,
+      type: "card-session",
+      status: LEDGER_STATUS.COMPLETED,
+      lastResult: `${review ? "review" : ROLE_LANE.WORKER} session turn completed`,
+      queueId: row.id,
+      project: row.project ?? null,
+      projectDir: row.project_dir ?? null,
+      workspace: row.workspace?.path ?? row.target_dir ?? null,
+      round: roundOf(row),
+    });
+    writeLedgerState();
+  }
+
+  /**
+   * The hold body a redelivered hold carries — the same two texts the live
+   * park paths write (`settleFailedHandoff`'s attempt-cap hold and
+   * `parkCard`'s unrestorable session), chosen by the hold code.
+   */
+  function deliveryHoldBody(record) {
+    if (record.hold.code === "HANDOFF_FAILED") {
+      return [
+        `The loop stopped dispatching this card after ${record.attempts ?? DEFAULT_CARD_MAX_ATTEMPTS} failed handoff turn(s).`,
+        "",
+        String(record.error ?? "").slice(0, 500),
+        "",
+        "It will not be retried automatically. Fix the cause, then move this card back to `todo` (or `in_progress`).",
+      ].join("\n");
+    }
+    if (record.hold.code === "WORKER_SESSION_UNRESTORABLE" || record.hold.code === "REVIEW_SESSION_UNRESTORABLE") {
+      return [
+        `The loop could not restore this card's session (${record.error ?? "unrestorable session"}).`,
+        "",
+        "It will not be dispatched again automatically. Fix the cause (the agent CLI, the session, the workspace), then move this card back to `todo` or `in_progress`.",
+      ].join("\n");
+    }
+    return null;
+  }
+
+  /**
    * Answer the question lane: one project-session turn per directory.
    *
    * Questions ride the worker lane's conversation — it owns the card context,
@@ -3574,6 +3748,23 @@ export function createSessionPool(input = {}) {
       // One terminal row per card turn. A card session is the whole unit of
       // work now: the queue's processing row held the slot, so the ledger
       // records the finished turn and nothing live.
+      //
+      // TP-0576 — the walk carries its 待交付 witness (the terminal state and
+      // the delivery report), written before the row moves; the redelivery
+      // drain consumes it here within a beat, and from disk after a crash.
+      const walked = completeCards(stateDir, [row.id], {
+        delivery: {
+          outcome: "completed",
+          report: String(outcome.result ?? ""),
+          sessionKey: job.key,
+          actorKind: opts.actorKind,
+        },
+      });
+      if (walked.ok !== true) {
+        log(`session: ${job.key} could not walk its queue row terminal: ${walked.error ?? "unknown error"}`, {
+          level: "error",
+        });
+      }
       ledger = upsertSubagent(ledger, {
         sessionKey: job.key,
         lane: review ? "reviewer" : ROLE_LANE.WORKER,
@@ -3591,7 +3782,6 @@ export function createSessionPool(input = {}) {
         workspace: row.workspace?.path ?? row.target_dir,
         round: roundOf(row),
       });
-      completeCards(stateDir, [row.id]);
       entry.worker.status = "idle";
       entry.worker.planMode = "resume";
       entry.worker.resumeState =
@@ -3638,10 +3828,18 @@ export function createSessionPool(input = {}) {
       }
       entry.worker.status = "stale";
       entry.worker.blocked = true;
+      // TP-0576 — the row walks terminal and `parkCard` holds the card below;
+      // the record lets a crash between the two redeliver the hold.
       completeCards(stateDir, [row.id], {
         status: QUEUE_STATUS.FAILED,
         error: `worker session resume/replay failed: ${error}`,
         failureReason: classifyTurnError(error),
+        delivery: {
+          outcome: "failed",
+          report: error,
+          error: `worker session resume/replay failed: ${error}`,
+          hold: { code: "WORKER_SESSION_UNRESTORABLE", blockedReason: BLOCKED_REASON.RESOURCE },
+        },
       });
       log(`session: worker ${row.card} is blocked after a failed resume: ${error}`, {
         level: "error",
@@ -3889,7 +4087,7 @@ export function createSessionPool(input = {}) {
     // BM-03 — the failure_reason decides the retry. A whitelisted
     // infrastructure failure rides the attempt bound below; an agent, config
     // or unknown failure parks the card at once, because a retry re-spends a
-    // paid turn on a failure that will repeat (docs/adr/0045).
+    // paid turn on a failure that will repeat (docs/adr/0046).
     const reason = classifyTurnError(error);
     if (!isRetryableFailureReason(reason)) {
       // The park re-reads the card first: a card the human moved while the
@@ -3929,7 +4127,18 @@ export function createSessionPool(input = {}) {
       );
       return { terminal: true };
     }
-    const result = requeueCards(stateDir, [row.id], { error, failureReason: reason });
+    // TP-0576 — the cap arm walks the row terminal and then holds the card on
+    // the board; the record carries both facts so a crash between them is
+    // redelivered (the drain completes the walk and applies the hold).
+    const result = requeueCards(stateDir, [row.id], {
+      error,
+      failureReason: reason,
+      delivery: {
+        outcome: "failed",
+        report: error,
+        hold: { code: "HANDOFF_FAILED", blockedReason: BLOCKED_REASON.RESOURCE },
+      },
+    });
     if (result.ok !== true) {
       log(`session: ${label}${row.card} could not record the failure: ${result.error ?? "unknown error"}`, {
         level: "error",
@@ -4487,6 +4696,10 @@ export function createSessionPool(input = {}) {
     async drainInterrupts() {
       return drainInterrupts();
     },
+    /** TP-0576 — consume the pending-delivery records a crash left behind. */
+    async drainDeliveries() {
+      return drainDeliveries();
+    },
     async evictIdle() {
       return evictIdle();
     },
@@ -4537,7 +4750,8 @@ export function createSessionPool(input = {}) {
  * @param {object} opts
  * @param {{log?: (line: string, meta?: object) => void, kindPool?: object, now?: () => number,
  *   isAlive?: (pid: number) => boolean, signal?: AbortSignal, onFirstTick?: () => void,
- *   deadRowScanMs?: number, poolHeartbeatMs?: number, stopDrainMs?: number}} [deps]
+ *   deadRowScanMs?: number, poolHeartbeatMs?: number, stopDrainMs?: number,
+ *   deliveryScanMs?: number}} [deps]
  */
 export async function runSession(opts, deps = {}) {
   const log = deps.log ?? (() => {});
@@ -4693,6 +4907,28 @@ export async function runSession(opts, deps = {}) {
     interruptTick,
     Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs)),
   );
+  // TP-0576 — the redelivery clock, on the interrupt clock's cadence: the
+  // common pass is one readdir of an empty directory, and a record that could
+  // not be applied (a busy queue lock, an unreadable board) waits one beat,
+  // not a backoff curve. The boot drain below owns the restart path.
+  let drainingDeliveries = false;
+  let inFlightDeliveries = null;
+  const deliveryTick = () => {
+    if (stopping || drainingDeliveries) return;
+    drainingDeliveries = true;
+    inFlightDeliveries = pool
+      .drainDeliveries()
+      .catch((err) => log(`session: delivery tick failed: ${err.message}`, { level: "error" }))
+      .finally(() => {
+        drainingDeliveries = false;
+        inFlightDeliveries = null;
+      });
+  };
+  const deliveryScanMs =
+    Number.isFinite(deps.deliveryScanMs) && deps.deliveryScanMs > 0
+      ? deps.deliveryScanMs
+      : Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs));
+  const deliveryInterval = setInterval(deliveryTick, deliveryScanMs);
   // TP-0277 — the dead-row clock. It is armed only after the startup reattach
   // and post-drain pass have finished (inside the startup IIFE below), so it
   // never races the pass that owns the same rows. The pass is synchronous and
@@ -4728,6 +4964,12 @@ export async function runSession(opts, deps = {}) {
       await pool
         .drainInterrupts()
         .catch((err) => log(`session: startup interrupt drain failed: ${err?.message ?? String(err)}`, { level: "warn" }));
+      // TP-0576 — redeliver before reattach: a completed record settles its
+      // row here, so the reattach pass below never resumes a conversation
+      // whose handoff already ended.
+      await pool
+        .drainDeliveries()
+        .catch((err) => log(`session: startup delivery drain failed: ${err?.message ?? String(err)}`, { level: "warn" }));
       await pool
         .reattachOnStart()
         .catch((err) => log(`session: reattach failed: ${err?.message ?? String(err)}`, { level: "warn" }));
@@ -4756,6 +4998,7 @@ export async function runSession(opts, deps = {}) {
       clearInterval(interval);
       clearInterval(questionInterval);
       clearInterval(interruptInterval);
+      clearInterval(deliveryInterval);
       clearInterval(heartbeat);
       // The dead-row clock is armed asynchronously after reattach; it may still
       // be null here, and `stopping` keeps the startup IIFE from arming it late.
@@ -4768,6 +5011,7 @@ export async function runSession(opts, deps = {}) {
         drainInFlight(inFlightTick, drainMs),
         drainInFlight(inFlightQuestions, drainMs),
         drainInFlight(inFlightDrain, drainMs),
+        drainInFlight(inFlightDeliveries, drainMs),
       ]);
       if (drained.includes(false)) {
         log(`session: an in-flight pass outlived ${drainMs}ms — stopping anyway`, {

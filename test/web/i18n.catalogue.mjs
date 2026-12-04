@@ -11,30 +11,37 @@
  * ---------------------------------------------------------------------------
  * Measured counts (host-static, re-pinned after R17 · T-20261013-184457,
  * R14 · T-20261014-082533, T-20261014-212017-3, TP-0074, the
- * 2026-11-08 B16 Resume removal and TP-0415's B16 telemetry strip)
+ * 2026-11-08 B16 Resume removal, TP-0415's B16 telemetry strip and
+ * TP-0613's Active-agents design round)
  * ---------------------------------------------------------------------------
- *   prototype MESSAGES  en 340 / zh 340 (exact 1:1 mirror)
- *   this catalogue      en 321 / zh 321 — the 340 minus the 19 prototype-only
- *                       keys listed below, still an exact 1:1 mirror (identical
- *                       key sets, identical key order, no duplicates, no empty
- *                       values)
- *   `%s` placeholders  311 keys carry none, 25 carry one, 4 carry two — and the
- *                       histogram is identical for en and zh, key for key (no
- *                       prototype-only key carries a placeholder)
- *   data-i18n* hooks    894 in `design/prototype/index.html`:
- *                         586 `data-i18n=`
- *                         195 `data-i18n-arg=`
- *                          88 `data-i18n-aria-label=`
- *                          18 `data-i18n-title=`
+ *   prototype MESSAGES  en 354 / zh 354 (exact 1:1 mirror)
+ *   this catalogue      en 320 / zh 320 — the 354 minus the 34 prototype-only
+ *                       keys listed in `i18n.catalogue.test.mjs` (the 19 design
+ *                       demonstrations plus the 15 `agents.*` names of B28,
+ *                       whose consumer P4/TP-0614 has not shipped yet), still an
+ *                       exact 1:1 mirror (identical key sets, identical key
+ *                       order, no duplicates, no empty values)
+ *   `%s` placeholders  324 keys carry none, 26 carry one, 4 carry two — and the
+ *                       histogram is identical for en and zh, key for key
+ *   data-i18n* hooks    1004 in `design/prototype/index.html`:
+ *                         653 `data-i18n=`
+ *                         218 `data-i18n-arg=`
+ *                          94 `data-i18n-aria-label=`
+ *                          32 `data-i18n-title=`
  *                           7 `data-i18n-placeholder=`
  *
  * ---------------------------------------------------------------------------
  * Prototype-only keys (deliberately not shipped)
  * ---------------------------------------------------------------------------
- * Nineteen keys: the two `sidebar.*` demo entries (the B15 legend's label and
- * the B18 gallery opener), the twelve `states.*` strings of the gallery itself,
- * the three `toast.sample.*` static samples that only the gallery rendered, and
- * `drawer.resume` / `toast.resume` from the B16 Resume control. Terry's ruling
+ * Thirty-four keys. Nineteen of them: the two `sidebar.*` demo entries (the B15
+ * legend's label and the B18 gallery opener), the twelve `states.*` strings of
+ * the gallery itself, the three `toast.sample.*` static samples that only the
+ * gallery rendered, and `drawer.resume` / `toast.resume` from the B16 Resume
+ * control. The fifteen `nav.agents` / `agents.*` names of B28 (TP-0613's design
+ * round) hold the other seats: the prototype carries the role observability
+ * view's vocabulary, and its consumer — P4 (TP-0614) — has not shipped the view
+ * yet, so the keys stay prototype-only by the same ruling until that card lands
+ * (the list lives in `i18n.catalogue.test.mjs`, which names the removal move). Terry's ruling
  * of 2026-10-12: the legend and the gallery are **product-design
  * demonstrations, not functional requirements** — the shipped app renders
  * neither, so their vocabulary has no consumer. Terry's ruling of 2026-11-08
@@ -69,12 +76,13 @@
  * ---------------------------------------------------------------------------
  * Coverage: every hook the prototype's own markup authors resolves
  * ---------------------------------------------------------------------------
- * All 540 `data-i18n`, 84 `-aria-label`, 19 `-title` and 11 `-placeholder`
- * values are real catalogue keys — except the 18 prototype-only demo values the
- * shipped app does not render (17 of them on `data-i18n`, `states.close` on
- * `-aria-label`), which the suite tracks by name. Every key composed at runtime
+ * Every `data-i18n`, `-aria-label`, `-title` and `-placeholder` seat value
+ * resolves — in the catalogue, or in the prototype-only exclusion when the
+ * shipped app does not render the key yet (the design demonstrations, plus
+ * B28's `agents.*` names until P4 lands). The suite tracks the exclusions by
+ * name and re-measures the seats on each run. Every key composed at runtime
  * (`status.*`, `priority.*`, `access.theme.*`, `access.lang.short.*` in `app.js`)
- * exists too. `data-i18n-arg` is different in kind: its 188 values (45 distinct)
+ * exists too. `data-i18n-arg` is different in kind: its 218 values (54 distinct)
  * are arguments, not keys — the prototype resolves one with `text(arg)`, which
  * returns the argument verbatim when it is not itself a key. 38 of the 45 are
  * literals ("ci", "ux", "3", "TD-134"); the rest name keys. `translate()`
