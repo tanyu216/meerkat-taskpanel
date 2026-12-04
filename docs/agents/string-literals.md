@@ -112,6 +112,8 @@ the substitution, and the do-not-bind names the trap.
 | `human` | an actor's kind | `HUMAN_KIND` (`constants.mjs`) | `ACCEPTANCE_MODE.HUMAN`, `LANDING_TIER.HUMAN` |
 | `human` | a card's acceptance mode (a person closes) | `ACCEPTANCE_MODE.HUMAN` (`board-vocabulary.mjs`) | `HUMAN_KIND`, `LANDING_TIER.HUMAN` |
 | `human` | the landing ladder's last resort | `LANDING_TIER.HUMAN` (`board-vocabulary.mjs`) | `HUMAN_KIND`, `ACCEPTANCE_MODE.HUMAN` |
+| `off` | a card's acceptance mode (no review) | `ACCEPTANCE_MODE.OFF` (`board-vocabulary.mjs`) | `LABEL_GC_OFF` |
+| `off` | the `TASKD_LABEL_GC` switch word | `LABEL_GC_OFF` (`constants.mjs`, TP-0605) | `ACCEPTANCE_MODE.OFF` |
 | `assignee` | the dictionary role — which card column an actor fills | `DICTIONARY_KIND.ASSIGNEE` (`board-vocabulary.mjs`) | `LANDING_TIER.ASSIGNEE` |
 | `assignee` | a field name in a DTO / query path | a property key (field position — exempt) or the field's own string | `DICTIONARY_KIND.ASSIGNEE`, `LANDING_TIER.ASSIGNEE` |
 | `assignee` | the landing ladder's first rung | `LANDING_TIER.ASSIGNEE` (`board-vocabulary.mjs`) | `DICTIONARY_KIND.ASSIGNEE` |
@@ -489,7 +491,7 @@ of a domain value.
 | `off` | `src/foundation/log.mjs` | the log level name and its aliases | exempt — log-level vocabulary |
 | `off` | `src/foundation/scheduling.mjs` | the `off` acceptance mode | bind `ACCEPTANCE_MODE.OFF` |
 | `off` | `src/orchestrator/passes.mjs` | an on/off display word in the startup log | exempt — presentation word in a log line |
-| `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | exempt — the label-GC switch's two-word vocabulary |
+| `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | bound in this card: `LABEL_GC_OFF` imported from `constants.mjs` |
 | `off` | `web/src/components/combo/ComboField.vue` | the `autocomplete: "off"` HTML attribute value | exempt — language-necessary — an HTML attribute value |
 | `out_of_bounds` | `src/foundation/sla-patrol.mjs` | the blocked reason releasable by an assignee change | bind `BLOCKED_REASON.OUT_OF_BOUNDS` |
 | `parent` | `src/cli/commands/issue.mjs` | the table column label and the `--parent` flag/key | exempt — field / CLI / UI position |

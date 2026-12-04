@@ -83,6 +83,7 @@ import {
   ALL_CONFIG_KEYS,
   CLI_NAME,
   HUMAN_KIND,
+  LABEL_GC_OFF,
   SKILL_NAME,
   STATUS_AWAITING,
   STATUS_BACKLOG,
@@ -235,6 +236,10 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
       STATUS_DONE,
       STATUS_CANCELED,
       STATUS_AWAITING,
+      // TP-0605 — the `TASKD_LABEL_GC=off` switch word. It spells the acceptance mode's
+      // `off` with a different meaning, so the switch carries its own constant beside
+      // `LABEL_GC_ENV` (LABEL_GC_OFF); the declaration is a source, not a copy.
+      LABEL_GC_OFF,
     ]),
   }),
 ]);
