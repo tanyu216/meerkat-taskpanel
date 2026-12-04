@@ -1,8 +1,7 @@
 # `taskctl` CLI reference
 
-This is the **contract index**: every command and every declared flag. The prose behind
-each group is in the detail pages below; the index stays the frozen surface the CLI
-contract test reads.
+The **contract index**: every command and every declared flag. The prose is in the
+detail pages below; the index is the frozen surface the CLI contract test reads.
 
 - [cli/core.md](cli/core.md) — configuration, board start, `board`, `project`, `session`, `token`, `sla`, `events`.
 - [cli/issue.md](cli/issue.md) — cards, create, claim, deliver, the gate, awaiting/blocked, review.
@@ -13,21 +12,23 @@ contract test reads.
 
 | Option | Meaning |
 |---|---|
-| `--json` | Print `{"ok":true,"data":…}` on stdout. Failures print `{"ok":false,"error":{code,message,http,details,hint}}` on **stdout** too, so a pipe needs one stream. |
-| `--env-file <path>` | Config file. Default `<program root>/.env`; `$MEERKAT_TASKPANEL_ENV_FILE` overrides it. |
-| `--url <url>` | The board to talk to, as a **pin**: never probed, never autostarted. |
-| `--token <token>` | Access token. Priority: `--token` > `$TASKD_TOKEN` > `$TASKD_TOKEN_FILE` > the pointer's token file > none (loopback needs no token). Never echoed. |
-| `--if-version <n>` | Optimistic concurrency: refuse the write with `VERSION_CONFLICT` if the task moved on. |
-| `--actor-kind <name>` | The platform (`claude`, `codex`, `openclaw`, `pi`; automation uses `system`). **Required on every command that talks to the board** — `--help`, `--version`, the local read `board`, and every `project map` action need none. `human` is reserved and refused; use `--as-human`. |
-| `--as-human` | Write as the configured human (`$TASKCTL_HUMAN`). Use it when you are in a conversation with the human or the instruction explicitly came from them; never for the loop's or your own writes. Also satisfies the identity requirement. |
+| `--json` | Print `{"ok":true,"data":…}` on stdout. Failures print `{"ok":false,"error":{code,message,http,details,hint}}` on **stdout** too. |
+| `--debug` | Print the full error chain on stderr. Human mode only: `--json` already carries it. |
+| `--env-file <path>` | Config file (default `<program root>/.env`; `$MEERKAT_TASKPANEL_ENV_FILE` overrides). |
+| `--url <url>` | The board to talk to, as a **pin** — never probed, never autostarted. |
+| `--token <token>` | Access token. Priority: `--token` > `$TASKD_TOKEN` > `$TASKD_TOKEN_FILE` > the pointer's token file > none (loopback). Never echoed. |
+| `--if-version <n>` | Refuse the write with `VERSION_CONFLICT` if the task moved on. |
+| `--actor-kind <name>` | The platform (`claude`, `codex`, `openclaw`, `pi`; automation uses `system`). **Required on every command that talks to the board** (`--help`/`--version`, the local read `board`, and `project map` need none); `human` is reserved — use `--as-human`. |
+| `--as-human` | Write as the configured human (`$TASKCTL_HUMAN`) — for conversation with the human or their explicit instruction; never for the loop's or your own writes. Also satisfies the identity requirement. |
 | `--session-id <id>` | Agent session identifier. Requires `--actor-kind`. |
-| `--agent <name>` | The role/person recorded on writes (`jobs`, `linus`, `turing`, …). Defaults to `$TASKCTL_AGENT` / `$USER`; a team passes it per call. |
-| `--version` | Print the release version and exit. |
+| `--agent <name>` | The role/person recorded on writes (`jobs`, `linus`, …); defaults to `$TASKCTL_AGENT` / `$USER`. |
+| `--version` | Print the version and exit. |
 | `-h`, `--help` | Help for the CLI, a group, or one command. |
 
-**Exit codes:** `0` success · `1` runtime failure (including the delivery gate) · `2` usage
-error · `3` `export md --check` found stale cards · `78` permanent startup fault (`EX_CONFIG`:
-a missing skill, an unsupported Node) — a service manager must not restart it.
+**Exit codes**: `0` ok · `1` general (board faults) · `2` network · `3` auth · `4` not-found ·
+`5` validation · `6` notable outcome — a result, not a failure (read `outcome` from `--json`) ·
+`78` startup fault (`EX_CONFIG`; never restarted). A failure prints **one actionable line**
+(`CODE: message — try:/fix:`).
 
 ## Commands
 
@@ -106,10 +107,10 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 
 | Command | Purpose |
 |---|---|
-| `intake create --project <id> --file <path\|-> [--idem <key>]` | Submit a free-text work description; the board routes it by `project_id` to the supervisor that carries the project, whose decision lane files the cards. `--idem` makes a retried submit return the first request. |
-| `intake list [--status pending\|consumed\|failed] [--project <id>] [--limit <n>]` | Read requests oldest first; the supervisor's pending scan. |
+| `intake create --project <id> --file <path\|-> [--idem <key>]` | Submit a free-text work description; the board routes it to the carrying project's supervisor, whose decision lane files the cards. `--idem` makes a retried submit return the first request. |
+| `intake list [--status pending\|consumed\|failed] [--project <id>] [--limit <n>]` | Read requests oldest first (the supervisor's pending scan). |
 | `intake get <id>` | Read one request. |
-| `intake complete <id> --created <ref> [--created <ref>]…` | Record the cards a request produced (comma-separated lists are accepted). |
+| `intake complete <id> --created <ref> [--created <ref>]…` | Record the cards a request produced (comma lists accepted). |
 | `intake fail <id> --reason <text>` | Record that the description could not become work, and why. |
 ### `attachment`
 

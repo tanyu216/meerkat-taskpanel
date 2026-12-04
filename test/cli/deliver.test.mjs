@@ -40,23 +40,26 @@ async function readyBoard(fn, { identifier = null } = {}) {
 }
 
 describe("cli/deliver — the gate is visible (case 1)", () => {
-  it("refuses the move, exits 1, and prints the exact command that fixes it", async () => {
+  it("refuses the move, exits 5, and prints the exact command that fixes it", async () => {
     await readyBoard(async ({ run }) => {
       const result = run(["issue", "move", "DEMO-0001", "in_review"]);
-      assert.equal(result.status, 1);
+      assert.equal(result.status, 5);
       assert.equal(result.stdout, "", "human errors go to stderr");
       assert.match(result.stderr, /^REPORT_REQUIRED: cannot move DEMO-0001 to in_review/);
       assert.match(result.stderr, /round 1/);
       assert.match(result.stderr, /rounds on file: none/);
       assert.match(result.stderr, /try: taskctl issue deliver DEMO-0001 --report-file -/);
-      assert.match(result.stderr, /or: taskctl issue move DEMO-0001 in_review --no-report --reason/);
+      // The secondary route is a `--debug` fact now: one line by default.
+      assert.equal(result.stderr.includes("--no-report"), false);
+      const debugged = run(["issue", "move", "DEMO-0001", "in_review", "--debug"]);
+      assert.match(debugged.stderr, /debug: or: taskctl issue move DEMO-0001 in_review --no-report --reason/);
     });
   });
 
   it("says the same thing in --json, as a stable error code", async () => {
     await readyBoard(async ({ run }) => {
       const result = run(["issue", "move", "DEMO-0001", "in_review", "--json"]);
-      assert.equal(result.status, 1);
+      assert.equal(result.status, 5);
       const error = errorOf(result);
       assert.equal(error.code, "REPORT_REQUIRED");
       assert.equal(error.http, 422);
@@ -139,7 +142,7 @@ describe("cli/deliver — rounds do not leak (case 3)", () => {
 
       // Round 1's report is history now, and the gate says so.
       const stale = run(["issue", "move", "DEMO-0001", "in_review", "--json"]);
-      assert.equal(stale.status, 1);
+      assert.equal(stale.status, 5);
       const error = errorOf(stale);
       assert.equal(error.code, "REPORT_REQUIRED");
       assert.equal(error.details.round, 2);
@@ -149,7 +152,7 @@ describe("cli/deliver — rounds do not leak (case 3)", () => {
       const wrong = run(["issue", "deliver", "DEMO-0001", "--report-file", "-", "--json"], {
         input: JSON.stringify({ ...REPORT, round: 1 }),
       });
-      assert.equal(wrong.status, 1);
+      assert.equal(wrong.status, 5);
       assert.equal(errorOf(wrong).code, "REPORT_ROUND_MISMATCH");
 
       // A fresh report for round 2 delivers.
@@ -170,7 +173,7 @@ describe("cli/deliver — a bad report costs nothing (case 4)", () => {
       const bad = run(["issue", "deliver", "DEMO-0001", "--report-file", "-", "--json"], {
         input: JSON.stringify({ conclusion: "", acceptance: [], evidence: [] }),
       });
-      assert.equal(bad.status, 1);
+      assert.equal(bad.status, 5);
       const error = errorOf(bad);
       assert.equal(error.code, "REPORT_INVALID");
       assert.ok(Array.isArray(error.details.issues));
@@ -196,7 +199,7 @@ describe("cli/deliver — a bad report costs nothing (case 4)", () => {
       const result = run(["issue", "deliver", "DEMO-0001", "--report-file", "-", "--json"], {
         input: "{not json",
       });
-      assert.equal(result.status, 1);
+      assert.equal(result.status, 2);
       assert.equal(errorOf(result).code, "CLI_IO");
       assert.match(errorOf(result).message, /not valid JSON/);
     });
@@ -210,7 +213,7 @@ describe("cli/deliver — a bad report costs nothing (case 4)", () => {
       const result = run(["issue", "deliver", "DEMO-0001", "--report-file", "-", "--json"], {
         input: JSON.stringify({ ...REPORT, acceptance: [{ text: "cli works", status: "met" }] }),
       });
-      assert.equal(result.status, 1);
+      assert.equal(result.status, 5);
       const error = errorOf(result);
       assert.equal(error.code, "ACCEPTANCE_INCOMPLETE");
       assert.equal(error.details.source, "delivery");
@@ -291,7 +294,7 @@ describe("cli/deliver — the audited waiver (case 5, F-B1)", () => {
 
       for (const extra of [[], ["--reason", ""], ["--reason", "short"], ["--reason", "1234567"]]) {
         const result = run(["issue", "move", "DEMO-0001", "in_review", "--no-report", ...extra, "--json"]);
-        assert.equal(result.status, 1, JSON.stringify(extra));
+        assert.equal(result.status, 5, JSON.stringify(extra));
         const error = errorOf(result);
         assert.equal(error.code, "VALIDATION_FAILED");
         assert.equal(error.details.field, "reason");
@@ -308,16 +311,16 @@ describe("cli/deliver — the audited waiver (case 5, F-B1)", () => {
       const both = run(["issue", "deliver", "DEMO-0001", "--no-report", "--reason", REASON, "--report-file", "-", "--json"], {
         input: JSON.stringify(REPORT),
       });
-      assert.equal(both.status, 2, "a mutually exclusive pair is a usage error");
+      assert.equal(both.status, 5, "a mutually exclusive pair is a usage error");
       assert.equal(errorOf(both).code, "CLI_USAGE");
       assert.match(errorOf(both).message, /mutually exclusive/);
 
       const elsewhere = run(["issue", "move", "DEMO-0001", "blocked", "--no-report", "--reason", REASON, "--json"]);
-      assert.equal(elsewhere.status, 1);
+      assert.equal(elsewhere.status, 5);
       assert.equal(errorOf(elsewhere).code, "VALIDATION_FAILED");
 
       const neither = run(["issue", "deliver", "DEMO-0001", "--json"]);
-      assert.equal(neither.status, 2);
+      assert.equal(neither.status, 5);
       assert.match(errorOf(neither).message, /--report-file .* is required/);
     });
   });
@@ -329,7 +332,7 @@ describe("cli/deliver — the audited waiver (case 5, F-B1)", () => {
       assert.equal(rework.task.delivery_round, 2);
 
       const stale = run(["issue", "move", "DEMO-0001", "in_review", "--json"]);
-      assert.equal(stale.status, 1);
+      assert.equal(stale.status, 5);
       assert.equal(errorOf(stale).details.round, 2);
 
       const fresh = run(["issue", "move", "DEMO-0001", "in_review", "--no-report", "--reason", REASON, "--json"]);
@@ -374,7 +377,7 @@ describe("cli/deliver — the direct `done` edge (0038)", () => {
         ["issue", "deliver", "DEMO-0001", "--report-file", "-", "--to", "done", "--json"],
         { input: JSON.stringify(REPORT) },
       );
-      assert.equal(result.status, 1);
+      assert.equal(result.status, 5);
       // `in_progress → done` is the `off` card's pair and no one else's, so the
       // whitelist refuses it before the acceptance gate is reached.
       assert.equal(errorOf(result).code, "INVALID_TRANSITION");
@@ -388,13 +391,13 @@ describe("cli/deliver — the direct `done` edge (0038)", () => {
       const elsewhere = run(["issue", "deliver", "DEMO-0001", "--report-file", "-", "--to", "todo", "--json"], {
         input: JSON.stringify(REPORT),
       });
-      assert.equal(elsewhere.status, 2);
+      assert.equal(elsewhere.status, 5);
       assert.match(errorOf(elsewhere).message, /--to accepts only "done"/);
 
       const waived = run([
         "issue", "deliver", "DEMO-0001", "--no-report", "--reason", "hotfix: report follows later", "--to", "done", "--json",
       ]);
-      assert.equal(waived.status, 2);
+      assert.equal(waived.status, 5);
       assert.match(errorOf(waived).message, /--to done needs a report/);
     });
   });

@@ -84,25 +84,25 @@ describe("cli/dispatch — help", () => {
     assert.equal(run.stderr, "");
   });
 
-  it("explains an unknown group and an unknown command, exit 2", () => {
+  it("explains an unknown group and an unknown command, exit 5", () => {
     const bad = runCli(["nope"], { noUrl: true });
-    assert.equal(bad.status, 2);
+    assert.equal(bad.status, 5);
     assert.match(bad.stderr, /CLI_USAGE/);
     assert.match(bad.stderr, /unknown command "nope"/);
     assert.match(bad.stderr, /taskctl --help/);
 
     const worse = runCli(["issue", "nope"], { noUrl: true });
-    assert.equal(worse.status, 2);
+    assert.equal(worse.status, 5);
     assert.match(worse.stderr, /issue --help/);
   });
 
   it("explains an unknown flag, and refuses a missing required flag", () => {
     const unknown = runCli(["issue", "get", "X", "--bogus"], { noUrl: true });
-    assert.equal(unknown.status, 2);
+    assert.equal(unknown.status, 5);
     assert.match(unknown.stderr, /unknown option --bogus/);
 
     const missing = runCli(["issue", "create", "--title", "x"], { noUrl: true });
-    assert.equal(missing.status, 2);
+    assert.equal(missing.status, 5);
     assert.match(missing.stderr, /--project is required/);
   });
 });
@@ -120,7 +120,7 @@ describe("cli/dispatch — output routing", () => {
   it("puts --json failures on stdout as well, so a pipe only needs one stream", async () => {
     await withCli(async ({ run }) => {
       const result = run(["issue", "get", "NOPE-0001", "--json"]);
-      assert.equal(result.status, 1);
+      assert.equal(result.status, 4);
       assert.equal(result.stderr, "");
       const envelope = JSON.parse(result.stdout);
       assert.equal(envelope.ok, false);
@@ -132,7 +132,7 @@ describe("cli/dispatch — output routing", () => {
   it("keeps human failures on stderr and leaves stdout clean", async () => {
     await withCli(async ({ run }) => {
       const result = run(["issue", "get", "NOPE-0001"]);
-      assert.equal(result.status, 1);
+      assert.equal(result.status, 4);
       assert.equal(result.stdout, "");
       assert.match(result.stderr, /^NOT_FOUND: /);
     });
@@ -145,7 +145,7 @@ describe("cli/dispatch — output routing", () => {
     // *with* a secret in hand — the exact case a careless message leaks.
     for (const args of [["project", "list"], ["project", "list", "--json"]]) {
       const result = runCli(args, { url: dead, token });
-      assert.equal(result.status, 1, result.stderr);
+      assert.equal(result.status, 2, result.stderr);
       assert.equal(result.stdout.includes(token), false, `stdout leaked: ${result.stdout}`);
       assert.equal(result.stderr.includes(token), false, `stderr leaked: ${result.stderr}`);
     }
@@ -173,10 +173,10 @@ describe("cli/dispatch — output routing", () => {
     assert.equal(result.stdout.includes(token), false);
   });
 
-  it("fails clearly when the board is unreachable (CLI_IO, exit 1)", async () => {
+  it("fails clearly when the board is unreachable (CLI_IO, exit 2)", async () => {
     const dead = await closedPortUrl();
     const result = runCli(["project", "list", "--json"], { url: dead });
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 2);
     const envelope = JSON.parse(result.stdout);
     assert.equal(envelope.error.code, "CLI_IO");
     assert.equal(envelope.error.details.token_source, "none");

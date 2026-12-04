@@ -860,7 +860,7 @@ export const COMMANDS = [
           `wait ${ref}: no answer within ${Math.round((Date.now() - started) / 1000)}s — ` +
           "re-invoke once when the runtime allows it, then stop; the loop resumes this session " +
           "when the answer lands",
-        exit: CLI_EXIT.DIFFERENCES,
+        exit: CLI_EXIT.OUTCOME,
       });
 
       for (;;) {
@@ -926,7 +926,7 @@ export const COMMANDS = [
             outcome === "escalated"
               ? `wait ${ref}: escalated for a human (awaiting) — stop this turn; a human answer resumes the session`
               : `wait ${ref}: card is ${status ?? UNKNOWN_VALUE}${owner === null ? "" : ` (claimed by ${owner})`} — stop`,
-          exit: CLI_EXIT.DIFFERENCES,
+          exit: CLI_EXIT.OUTCOME,
         });
 
         if (status === STATUS.AWAITING) return show("escalated");

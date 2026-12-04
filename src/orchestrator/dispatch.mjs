@@ -23,6 +23,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { resolveKindConfigPath } from "../foundation/agent-paths.mjs";
+import { CLI_EXIT } from "../foundation/constants.mjs";
 import { STATE_FILES } from "../foundation/loop-state.mjs";
 import { parseEnvFile } from "../foundation/scheduling.mjs";
 import { resolveLoopState } from "../foundation/state-dir.mjs";
@@ -141,7 +142,7 @@ export async function runLoopVerb(ctx, verb, cliName = verb) {
   for (const forbidden of ["--as-human", "--session-id", "--if-version"]) {
     if (rest.some((token) => token === forbidden || token.startsWith(`${forbidden}=`))) {
       io.err(`${cliName}: ${forbidden} is not valid for the loop\n`);
-      return { streamed: true, exit: 2 };
+      return { streamed: true, exit: CLI_EXIT.VALIDATION };
     }
   }
 
@@ -179,7 +180,7 @@ export async function runLoopVerb(ctx, verb, cliName = verb) {
         `loop: refusing to write to the legacy loop state at ${loopState.dir}; ` +
           "re-run install.sh to migrate it (or pass --state-dir explicitly)\n",
       );
-      return { streamed: true, exit: 2 };
+      return { streamed: true, exit: CLI_EXIT.VALIDATION };
     }
   }
 
@@ -188,7 +189,7 @@ export async function runLoopVerb(ctx, verb, cliName = verb) {
   const MUTATING = new Set(["patrol", "workflow", "poll", "tick", "run", "subscribe", "session"]);
   if (MUTATING.has(verb) && !(ctx.flags?.actorKind ?? ctx.env?.TASKCTL_ACTOR_KIND)) {
     io.err(`${cliName}: --actor-kind is required for this verb\n`);
-    return { streamed: true, exit: 2 };
+    return { streamed: true, exit: CLI_EXIT.VALIDATION };
   }
 
   switch (verb) {
@@ -227,7 +228,7 @@ export async function runLoopVerb(ctx, verb, cliName = verb) {
       rest = cont.rest;
       if (ping.value && cont.value) {
         io.err(`${cliName}: choose --ping-once or --continue-once\n`);
-        return { streamed: true, exit: 2 };
+        return { streamed: true, exit: CLI_EXIT.VALIDATION };
       }
       if (ping.value) rest.push("--ping-only", "--once");
       if (cont.value) rest.push("--continue-only", "--once");
@@ -242,6 +243,6 @@ export async function runLoopVerb(ctx, verb, cliName = verb) {
 
     default:
       io.err(`${cliName}: unknown verb ${verb}\n`);
-      return { streamed: true, exit: 2 };
+      return { streamed: true, exit: CLI_EXIT.VALIDATION };
   }
 }

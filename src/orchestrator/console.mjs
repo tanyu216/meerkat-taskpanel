@@ -48,6 +48,7 @@ import {
   STATUS_TODO,
   UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
+import { CLI_EXIT } from "../foundation/constants.mjs";
 
 import {
   ACCEPTANCE_MODE,
@@ -553,8 +554,7 @@ export async function main(argv, env = process.env, deps = {}, io = {}) {
     );
   } catch (error) {
     writeErr(`console: ${error.message}\n`);
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   if (opts.help) {
     writeOut(`${USAGE}\n`);
     return 0;

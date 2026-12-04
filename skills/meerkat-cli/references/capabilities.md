@@ -18,7 +18,8 @@ taskctl --json --agent <agent> --actor-kind <kind> [--env-file <p>] [--url <u>] 
   question: the kind says *which class of writer*, the id (`--agent`) says *who*.
 - The token rides in `TASKD_TOKEN` in the child environment, never on argv.
 - stdout is `{ok:true,data}` or `{ok:false,error{code,message,http,details,hint}}`;
-  exits are 0 ok, 1 runtime, 2 usage, 3 `export md --check` differences.
+  exits: 0 ok · 1 general · 2 network · 3 auth · 4 not-found · 5 validation ·
+  6 notable outcome · 78 config (cli.md names the ladder).
 - **The event-stream commands are the exception**: `events tail` and
   `events follow` write newline-delimited JSON, not the envelope (see §8).
 

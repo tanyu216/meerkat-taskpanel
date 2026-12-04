@@ -71,11 +71,11 @@ is committed and `--commit <sha>` is passed.
 
 | Command | Purpose |
 |---|---|
-| `export md …` | Write markdown cards: every identifier into a directory, or only `<ref>` (id or identifier). `--out` defaults to the current directory. With `<ref>`, a `--out` ending in `.md` that is not an existing directory names the file itself; otherwise it is a directory and the card lands at `<dir>/<ID>.md`. `--project` cannot be combined with `<ref>` (usage error, exit 2). `--watch` registers the same detached brief watch as `export watch --detach` for one ref + one `.md` file; the hub writes the first snapshot before returning, and it cannot be combined with `--check` or `--project`. |
+| `export md …` | Write markdown cards: every identifier into a directory, or only `<ref>` (id or identifier). `--out` defaults to the current directory. With `<ref>`, a `--out` ending in `.md` that is not an existing directory names the file itself; otherwise it is a directory and the card lands at `<dir>/<ID>.md`. `--project` cannot be combined with `<ref>` (usage error, exit 5). `--watch` registers the same detached brief watch as `export watch --detach` for one ref + one `.md` file; the hub writes the first snapshot before returning, and it cannot be combined with `--check` or `--project`. |
 | `export watch …` | Keep a card brief fresh through the local event hub (or directly with `--standalone`). `--dir` names the `.meerkat/<identifier>/card.md` sugar; `--out` names one exact file for one ref (the path is authoritative and its parent is created). The two are mutually exclusive. Explicit refs only; there is no `.meerkat/` discovery. A registration ends at `done` or `canceled`. |
 
-`--check` writes nothing and exits **3** when a card is missing or differs; with `<ref>` it
-checks only that card. A single-file target must already have a parent directory (exit 2 in
+`--check` writes nothing and exits **6** when a card is missing or differs; with `<ref>` it
+checks only that card. A single-file target must already have a parent directory (exit 5 in
 both write and check mode). The service renders and the CLI writes; `POST /api/v1/export`
 never touches a caller-named path. Before overwriting an existing non-empty file the CLI
 applies the same `MD_GROWTH_FACTOR` (4×) guard as the core exporter: a rewrite that would grow
@@ -133,7 +133,7 @@ Foreground output is newline-delimited JSON, like `events tail`:
 `refresh` carries `changed:false` when the file was already current, `status` from the
 board, and an `error` object (the usual `{code,message,…}`) when one card could not be
 re-read; that failure is not fatal. Terminal lines are `done`, `ttl`, `idle`, `shutdown`,
-`eof` (exit 0) or `error` (exit 1), and always follow the last `refresh`.
+`eof` (exit 0) or `error` (exit 2), and always follow the last `refresh`.
 
 **`--detach` is the worker form.** It writes the first brief, registers the card with the
 hub, prints `{ok:true,data:{registration_id,running,cards,expires_at}}` and exits — no client
@@ -185,10 +185,10 @@ taskctl issue deliver PROJ-0007 --report-file -  # report + move to in_review
 ```
 
 The move path carries the state machine, the delivery gate and the claim lock, so a status
-write cannot side-step any of them. `issue update --status` is a usage error (exit 2). A move
+write cannot side-step any of them. `issue update --status` is a usage error (exit 5). A move
 can still be refused by the service — `INVALID_TRANSITION` (with `details.allowed`),
 `REPORT_REQUIRED` (with the fixing `issue deliver` hint), or a locally refused `awaiting` move
-(exit 2). `issue create --status <s>` sets the initial status; the creation table is in
+(exit 5). `issue create --status <s>` sets the initial status; the creation table is in
 [`lifecycle/transitions.md`](../lifecycle/transitions.md#8-creating-a-card-in-a-status).
 
 ### `priority` — one flag, one closed set

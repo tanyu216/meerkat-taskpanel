@@ -39,6 +39,7 @@ import {
   AGENT_ENV,
   BOARD_ACTOR_ID, DIRECTOR_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
+import { CLI_EXIT } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 import { createCpuSampler } from "../foundation/host-cpu.mjs";
@@ -4537,7 +4538,7 @@ export async function runSession(opts, deps = {}) {
     started = await pool.start();
   } catch (err) {
     // A throw used to escape as an unhandled rejection and kill the pool with
-    // no record. 2 is the "cannot run as invoked" code the missing-skill path
+    // no record. 5 is the "cannot run as invoked" code the missing-skill path
     // above already returns; the record names the failed phase.
     log(`session: pool start failed: ${err?.message ?? String(err)}`, {
       level: "error",
@@ -4550,8 +4551,7 @@ export async function runSession(opts, deps = {}) {
     } catch {
       /* the start failure is the one to report */
     }
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   if (!started.ok) {
     log(`session: ${started.error}`, { level: "error" });
     return 1;

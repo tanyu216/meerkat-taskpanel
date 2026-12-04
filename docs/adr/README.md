@@ -63,6 +63,7 @@ what a change must comply with.
 | [0042](0042-worktree-guard-scope-is-a-committed-project-file.md) | `docs/agents/worktree-scope.json` decides the worktree guard's scope: `enforce` arms or disarms the project, `free` names the repo-relative subtrees that stay writable; absent, the rules page remains the marker | Proposed |
 | [0043](0043-a-collection-answers-status-an-item-answers-content.md) | A collection (`issue list`) answers status and routing; an item (`issue get`) answers the full card plus its direct collections in one read; `--include` is removed | Proposed |
 | [0044](0044-codeql-alert-threshold-matches-ts-42.md) | The CodeQL check-run threshold stays at High or higher, matching TS-42's High/Critical posture; alerts are dispositioned in GitHub with a recorded reason | Proposed |
+| [0048](0048-taskctl-exit-codes-are-a-ladder.md) | `taskctl` exits are a ladder — 0 ok · 1 general · 2 network · 3 auth · 4 not-found · 5 validation · 6 notable outcome · 78 EX_CONFIG — mapped total from code then HTTP status; a failure prints one actionable line, `--debug` the full chain | Proposed |
 
 ## Writing one
 

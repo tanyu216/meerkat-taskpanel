@@ -30,6 +30,7 @@ import {
   SYSTEM_KIND,
   UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
+import { CLI_EXIT } from "../foundation/constants.mjs";
 import { BLOCKED_REASON, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
 import { QUESTION_LANE_ROLE, QUEUE_KIND, QUEUE_STATUS } from "../foundation/loop-state.mjs";
 import {
@@ -148,8 +149,7 @@ async function runEntry(name, argv, env, run, validate = null) {
     opts = parseArgs(argv, env);
   } catch (err) {
     process.stderr.write(`${name}: ${err.message}\n`);
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   if (opts.help) {
     process.stdout.write(USAGE);
     return 0;
@@ -158,8 +158,7 @@ async function runEntry(name, argv, env, run, validate = null) {
     const problem = validate(opts);
     if (problem !== null) {
       process.stderr.write(`${name}: ${problem}\n`);
-      return 2;
-    }
+      return CLI_EXIT.VALIDATION;    }
   }
   return run(opts, env);
 }

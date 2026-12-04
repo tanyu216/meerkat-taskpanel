@@ -45,6 +45,7 @@ import {
   ROUTE_UNASSIGNED_MS,
   UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
+import { CLI_EXIT } from "../foundation/constants.mjs";
 import {
   cycleVerdict,
   groupQueueRowsByCard,
@@ -2349,8 +2350,7 @@ export async function main(argv, env = process.env, deps = {}, io = {}) {
     );
   } catch (error) {
     writeErr(`doctor: ${error.message}\n`);
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   if (opts.help) {
     writeOut(`${USAGE}\n`);
     return 0;

@@ -91,7 +91,7 @@ describe("taskctl events tail", () => {
     });
 
     const { exit, stdout } = await invoke(["--url", url, "--json"]);
-    assert.equal(exit, 1);
+    assert.equal(exit, 5);
     const document = JSON.parse(stdout);
     assert.equal(document.ok, false);
     assert.equal(document.error.code, "VALIDATION_FAILED");
@@ -105,7 +105,7 @@ describe("taskctl events tail", () => {
     });
 
     const { exit, stdout } = await invoke(["--url", url, "--idle", "5000"]);
-    assert.equal(exit, 1);
+    assert.equal(exit, 2);
     const records = lines(stdout);
     assert.equal(records[0].type, "open");
     assert.equal(records[1].type, "event");
@@ -145,11 +145,11 @@ describe("taskctl events tail", () => {
 
   it("rejects a non-numeric or negative count as a usage error", async () => {
     const bad = await invoke(["--url", "http://127.0.0.1:1", "--after", "soon", "--json"]);
-    assert.equal(bad.exit, 2);
+    assert.equal(bad.exit, 5);
     assert.equal(JSON.parse(bad.stdout).error.code, "CLI_USAGE");
 
     const negative = await invoke(["--url", "http://127.0.0.1:1", "--idle", "-1", "--json"]);
-    assert.equal(negative.exit, 2);
+    assert.equal(negative.exit, 5);
     assert.equal(JSON.parse(negative.stdout).error.code, "CLI_USAGE");
   });
 });

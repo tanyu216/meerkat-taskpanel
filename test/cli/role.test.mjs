@@ -236,22 +236,22 @@ describe("cli/role — sync", () => {
     const codeOf = (result) => JSON.parse(result.stdout).error?.code ?? null;
 
     const missing = run(dir, ["role", "sync", "--json"]);
-    assert.equal(missing.status, 2, missing.stderr);
+    assert.equal(missing.status, 5, missing.stderr);
     assert.equal(codeOf(missing), "CLI_USAGE");
     assert.match(missing.stdout, /--file/);
 
     const notJson = run(dir, ["role", "sync", "--file", "-", "--json"], { input: "{nope" });
-    assert.equal(notJson.status, 1, notJson.stderr);
+    assert.equal(notJson.status, 2, notJson.stderr);
     assert.equal(codeOf(notJson), "CLI_IO");
 
     const unreadable = run(dir, ["role", "sync", "--file", join(dir, "missing.json"), "--json"]);
-    assert.equal(unreadable.status, 1, unreadable.stderr);
+    assert.equal(unreadable.status, 2, unreadable.stderr);
     assert.equal(codeOf(unreadable), "CLI_IO");
 
     const wrongSchema = run(dir, ["role", "sync", "--file", "-", "--json"], {
       input: JSON.stringify({ schema: "meerkat-role-catalog/2", roles: [] }),
     });
-    assert.equal(wrongSchema.status, 2, wrongSchema.stderr);
+    assert.equal(wrongSchema.status, 5, wrongSchema.stderr);
     assert.equal(codeOf(wrongSchema), "CLI_USAGE");
   });
 

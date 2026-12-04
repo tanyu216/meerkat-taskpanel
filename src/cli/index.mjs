@@ -48,6 +48,16 @@ export function wantsJson(argv) {
 }
 
 /**
+ * `--debug`, read from the raw argv like `--json`: a parse failure is exactly
+ * when the full chain is wanted, so the flag must survive the parser that
+ * refused the line.
+ * @param {string[]} argv
+ */
+export function wantsDebug(argv) {
+  return argv.some((token) => token === "--debug" || token.startsWith("--debug="));
+}
+
+/**
  * The `--version --json` payload.
  *
  * One construction, used by the CLI and read by the CLI contract checker: the
@@ -146,6 +156,7 @@ export async function run(argv, io) {
   const err = io.stderr;
   const env = io.env ?? process.env;
   const json = wantsJson(argv);
+  const debug = wantsDebug(argv);
   // The CLI is quiet unless asked: its stdout is the data plane and its stderr
   // is the product's error surface, so a log line is only wanted when someone
   // is diagnosing. `TASKD_LOG_LEVEL=debug` turns it on; every event below is
@@ -159,7 +170,7 @@ export async function run(argv, io) {
     parsed = parseArgv(argv, registry);
   } catch (failure) {
     log({ event: "cli_failure", command: null, code: failure?.code ?? null });
-    renderFailure(failure, { json, out, err });
+    renderFailure(failure, { json, debug, out, err });
     return exitCodeFor(failure);
   }
   log({
@@ -242,7 +253,7 @@ export async function run(argv, io) {
       return result.exit ?? CLI_EXIT.OK;
     } catch (failure) {
       log({ event: "cli_failure", command: parsed.command?.name ?? null, code: failure?.code ?? null });
-      renderFailure(failure, { json, out, err });
+      renderFailure(failure, { json, debug, out, err });
       return exitCodeFor(failure);
     }
   }
@@ -309,7 +320,7 @@ export async function run(argv, io) {
       failure.details = { ...(failure.details ?? {}), token_source: tokenSource };
     }
     log({ event: "cli_failure", command: parsed.command?.name ?? null, code: failure?.code ?? null });
-    renderFailure(failure, { json, out, err });
+    renderFailure(failure, { json, debug, out, err });
     return exitCodeFor(failure);
   }
 }

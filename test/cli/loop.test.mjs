@@ -58,7 +58,7 @@ describe("cli/commands/loop — the surface", () => {
     // No board, no identity: the refusal must come from dispatch, before any
     // transport code could run.
     const result = runCli(["patrol", "--dry-run"], { noIdentity: true });
-    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.status, 5, result.stderr);
     assert.match(result.stderr, /--actor-kind is required/);
   });
 
@@ -67,7 +67,7 @@ describe("cli/commands/loop — the surface", () => {
       const result = runCli(["--actor-kind", "claude", "poll", "--dry-run", flag], {
         noIdentity: true,
       });
-      assert.equal(result.status, 2, `${flag}: ${result.stderr}`);
+      assert.equal(result.status, 5, `${flag}: ${result.stderr}`);
       assert.match(result.stderr, /is not valid for the loop/);
     }
   });
@@ -86,7 +86,7 @@ describe("cli/commands/loop — the surface", () => {
       "--state-dir",
       stateDir,
     ]);
-    assert.notEqual(accepted.status, 2, accepted.stderr);
+    assert.notEqual(accepted.status, 5, accepted.stderr);
     assert.doesNotMatch(accepted.stderr, /unknown option --workspace/);
 
     const refused = runCli([
@@ -99,7 +99,7 @@ describe("cli/commands/loop — the surface", () => {
       "--state-dir",
       stateDir,
     ]);
-    assert.equal(refused.status, 2, refused.stderr);
+    assert.equal(refused.status, 5, refused.stderr);
     assert.match(refused.stderr, /worktree or shared/);
   });
 
@@ -136,7 +136,7 @@ describe("cli/commands/loop — the runtime verdict", () => {
 
   it("refuses the retired `loop status` spelling, naming `taskctl loop`", () => {
     const result = runCli(["loop", "status"], { noIdentity: true });
-    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.status, 5, result.stderr);
     assert.match(result.stderr, /taskctl loop\b/);
     assert.match(result.stderr, /install\.sh/);
   });
@@ -187,7 +187,7 @@ describe("cli/commands/loop — the legacy state directory", () => {
       ["loop", "--stop"],
     ]) {
       const result = runCli(argv, { actorKind: "claude", noUrl: true, env });
-      assert.equal(result.status, 2, `${argv.join(" ")}: ${result.stderr}`);
+      assert.equal(result.status, 5, `${argv.join(" ")}: ${result.stderr}`);
       assert.match(result.stderr, /refusing to write to the legacy loop state/);
       assert.match(result.stderr, /re-run install\.sh/);
       assert.ok(result.stderr.includes(legacy), `names the directory it refuses: ${result.stderr}`);
@@ -331,7 +331,7 @@ describe("cli/commands/loop — the moved entries", () => {
       ["run", "--ping-once", "--continue-once", "--state-dir", dir],
       { actorKind: "claude", noUrl: true },
     );
-    assert.equal(both.status, 2);
+    assert.equal(both.status, 5);
     assert.match(both.stderr, /choose --ping-once or --continue-once/);
   });
 
@@ -341,7 +341,7 @@ describe("cli/commands/loop — the moved entries", () => {
     assert.match(page.stdout, /^Usage: taskctl pool\b/m);
 
     const retired = runCli(["loop", "session"], { noIdentity: true });
-    assert.equal(retired.status, 2);
+    assert.equal(retired.status, 5);
     assert.match(retired.stderr, /taskctl pool/);
   });
 });
@@ -349,7 +349,7 @@ describe("cli/commands/loop — the moved entries", () => {
 describe("cli/commands/loop — the retired board-interface gate", () => {
   it("no longer answers `loop compat`", () => {
     const result = runCli(["loop", "compat"], { noIdentity: true });
-    assert.equal(result.status, 2, "an unknown word is usage, not a verdict");
+    assert.equal(result.status, 5, "an unknown word is usage, not a verdict");
     assert.match(result.stderr, /unexpected argument "compat"/);
   });
 
@@ -359,7 +359,7 @@ describe("cli/commands/loop — the retired board-interface gate", () => {
     assert.doesNotMatch(page.stdout, /\bcompat\b/);
 
     const quiet = runCli(["doctor", "--quiet"], { noIdentity: true });
-    assert.equal(quiet.status, 2);
+    assert.equal(quiet.status, 5);
     assert.match(quiet.stderr, /--quiet/);
   });
 });
