@@ -277,17 +277,25 @@ export function resolveWorkflowConfig(input = {}) {
     }
     return null;
   };
+  // TP-0595 — the three breaker bounds resolve **tighten-only**: a stored
+  // value at or below the constant is honored, anything above it clamps back
+  // to the constant. A breaker is constitution, not a tuning knob — once it
+  // can be loosened from configuration, it is loosened at the incident. Old
+  // deployments keep the keys (installed units still pass them); the domain
+  // readers clamp the same way, so a direct CLI/HTTP call gets the same rule.
   return {
     workflow:
       firstYesNo(flags.workflow, env.MEERKAT_TASKPANEL_WORKFLOW, file.MEERKAT_TASKPANEL_WORKFLOW) ?? true,
     // 0038 — the card's own acceptance mode is the whole decision; the loop no
     // longer carries an advisory copy of a board policy or a review-close flag.
-    maxActions:
+    maxActions: Math.min(
       firstPositive(
         flags.workflowMaxActions,
         env.MEERKAT_TASKPANEL_WORKFLOW_MAX_ACTIONS,
         file.MEERKAT_TASKPANEL_WORKFLOW_MAX_ACTIONS,
       ) ?? DEFAULT_WORKFLOW_MAX_ACTIONS,
+      DEFAULT_WORKFLOW_MAX_ACTIONS,
+    ),
     reviewAgingMs:
       (firstPositive(
         flags.reviewAgingMinutes,
@@ -297,18 +305,22 @@ export function resolveWorkflowConfig(input = {}) {
     // The board's breaker bound, resolved on the loop side so both read one
     // number: a card is held once `delivery_round` exceeds this many rounds
     // since its last hold epoch.
-    reworkMaxRounds:
+    reworkMaxRounds: Math.min(
       firstPositive(
         flags.reworkMaxRounds,
         env.MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS,
         file.MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS,
       ) ?? DEFAULT_REWORK_MAX_ROUNDS,
+      DEFAULT_REWORK_MAX_ROUNDS,
+    ),
     // ADR 0027 §6.3 / TP-0233 — the evolution **loop defaults**. They fill in
     // for a card whose frozen brief carries no value (legacy or hand-written);
     // a card's own `evolution_json` always wins, so an operator cannot raise a
     // person's safety cap from the environment. The slice is the checkpoint
-    // cadence [1,12]; `max_rounds` is the safety cap [1,64] and stays the only
-    // evolution budget.
+    // cadence [1,12]; `max_rounds` is the safety cap [1,64] — the band stays
+    // the schema and an out-of-band value still refuses, but the **default
+    // fill** clamps to 12 (TP-0595): 13..64 stays reachable only through a
+    // person's freeze on the card.
     evolutionSliceRounds: bounded(
       "evolution_slice_rounds",
       1,
@@ -318,14 +330,17 @@ export function resolveWorkflowConfig(input = {}) {
       env.MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS,
       file.MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS,
     ),
-    evolutionMaxRounds: bounded(
-      "evolution_max_rounds",
-      1,
-      EVOLUTION_MAX_ROUNDS_CAP,
+    evolutionMaxRounds: Math.min(
+      bounded(
+        "evolution_max_rounds",
+        1,
+        EVOLUTION_MAX_ROUNDS_CAP,
+        EVOLUTION_MAX_ROUNDS_DEFAULT,
+        flags.evolutionMaxRounds,
+        env.MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS,
+        file.MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS,
+      ),
       EVOLUTION_MAX_ROUNDS_DEFAULT,
-      flags.evolutionMaxRounds,
-      env.MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS,
-      file.MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS,
     ),
   };
 }
