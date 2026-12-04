@@ -239,7 +239,8 @@ function waitFor(predicate, timeoutMs, stepMs = 50) {
 class ClaudeSession {
   /**
    * @param {{opts: object, cwd: string, sessionId?: string|null, role?: string,
-   *   skillPath?: string|null, systemPrompt?: string|null, bin?: string,
+   *   skillPath?: string|null, systemPrompt?: string|null,
+   *   agentEnv?: object|null, bin?: string,
    *   log: (line: string) => void, onEvent?: (event: object) => void}} input
    */
   constructor(input) {
@@ -262,10 +263,12 @@ class ClaudeSession {
     this.pendingTools = new Map();
     // The session's own kind environment: its shim directory leads PATH and
     // TASKCTL_ACTOR_KIND is pinned, so a codex worker spawned by a claude
-    // supervisor still writes as codex.
+    // supervisor still writes as codex. `agentEnv` (TP-0567) overrides it last
+    // with the lane's own identity — the row's agent as TASKCTL_AGENT — while
+    // TP_NODE stays the process's, whatever the lane carries.
     this.child = spawn(input.bin ?? "claude", sessionArgs(input), {
       cwd: this.cwd,
-      env: { ...(input.env ?? process.env), TP_NODE: process.execPath },
+      env: { ...(input.env ?? process.env), ...(input.agentEnv ?? {}), TP_NODE: process.execPath },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child.stdout.setEncoding("utf8");
@@ -597,7 +600,7 @@ export function createClaudePool(input) {
     actorKind: "claude",
     /**
      * @param {{cwd: string, sessionId?: string|null, role?: string, skillPath?: string|null,
-     *   systemPrompt?: string|null}} options
+     *   systemPrompt?: string|null, agentEnv?: object|null}} options
      */
     openSession(options) {
       const session = new ClaudeSession({
@@ -607,6 +610,7 @@ export function createClaudePool(input) {
         role: options.role ?? ROLE_LANE.WORKER,
         skillPath: options.skillPath ?? null,
         systemPrompt: options.systemPrompt ?? null,
+        agentEnv: options.agentEnv ?? null,
         bin: input.bin,
         env: input.env,
         log: input.log,

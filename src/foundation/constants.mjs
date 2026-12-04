@@ -206,7 +206,12 @@ export const LABEL_GC_ENV = "TASKD_LABEL_GC";
 /** Env override for the label TTL, in days. */
 export const LABEL_TTL_DAYS_ENV = "TASKD_LABEL_TTL_DAYS";
 
-/** The agent identity a shim exports for its own writes (`--agent`'s fallback). */
+/**
+ * The agent identity a shim exports for its own writes (`--agent`'s fallback).
+ * A lane session's env pins it to the dispatching row's agent at spawn
+ * (`openWorkerSession`, TP-0567), so an omitted `--agent` resolves to the row,
+ * never to a shim default.
+ */
 export const AGENT_ENV = "TASKCTL_AGENT";
 /** The human identity `--as-human` writes under. */
 export const HUMAN_ENV = "TASKCTL_HUMAN";

@@ -27,6 +27,7 @@ const sid = at === -1 ? "pi-sid-1" : args[at + 1];
 appendFileSync(join(base, "pids"), process.pid + "\\n");
 appendFileSync(join(base, "argv.jsonl"), JSON.stringify(args) + "\\n");
 appendFileSync(join(base, "cwd"), process.cwd() + "\\n");
+appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT, path: process.env.PATH }) + "\\n");
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 
 const rl = createInterface({ input: process.stdin });
@@ -169,8 +170,19 @@ function fixture(t, source = FAKE) {
     pids: join(dir, "pids"),
     argv: join(dir, "argv.jsonl"),
     cwd: join(dir, "cwd"),
+    envFile: join(dir, "env.jsonl"),
     log: () => {},
   };
+}
+
+/**
+ * A host shell may carry its own `TASKCTL_AGENT`; the pool env under test must
+ * not, so an assertion proves injection rather than inheritance.
+ */
+function withoutAmbientAgent(env) {
+  const copy = { ...env };
+  delete copy.TASKCTL_AGENT;
+  return copy;
 }
 
 describe("pi session args", () => {
@@ -232,6 +244,47 @@ describe("pi session args", () => {
 });
 
 describe("pi resident session", () => {
+  // TP-0567 — the lane's agent identity rides the open options and lands in the
+  // spawned process's env, beside the pinned kind.
+  it("pins the row's agent beside the kind on the session process", async (t) => {
+    const f = fixture(t);
+    const pool = createPiPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "pi" }),
+    });
+    t.after(() => pool.close());
+    const session = pool.openSession({
+      cwd: f.project,
+      role: "reviewer",
+      agentEnv: { TASKCTL_AGENT: "Reviewer" },
+    });
+    const first = await session.send("one", { timeoutMs: 5000 });
+    assert.equal(first.ok, true, first.error);
+    const env = JSON.parse(readFileSync(f.envFile, "utf8").trim());
+    assert.equal(env.agent, "Reviewer", "the lane writes as the row's agent");
+    assert.equal(env.kind, "pi", "the kind stays pinned beside the agent");
+    await session.close();
+  });
+
+  it("injects no agent when the open options carry none", async (t) => {
+    const f = fixture(t);
+    const pool = createPiPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "pi" }),
+    });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.project, role: "worker" });
+    const first = await session.send("one", { timeoutMs: 5000 });
+    assert.equal(first.ok, true, first.error);
+    const env = JSON.parse(readFileSync(f.envFile, "utf8").trim());
+    assert.equal(env.agent, undefined, "no agentEnv, no TASKCTL_AGENT on the child");
+    await session.close();
+  });
+
   it("keeps one process across two turns", async (t) => {
     const f = fixture(t);
     const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log });

@@ -27,7 +27,7 @@ let sid = resume === -1 ? "sid-fake-1" : args[resume + 1];
 appendFileSync(join(base, "pids"), process.pid + "\\n");
 appendFileSync(join(base, "argv.jsonl"), JSON.stringify(args) + "\\n");
 appendFileSync(join(base, "cwd"), process.cwd() + "\\n");
-appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, path: process.env.PATH }) + "\\n");
+appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT, path: process.env.PATH }) + "\\n");
 
 process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "deepseek-flash", claude_code_version: "2.1.292" }) + "\\n");
 const rl = createInterface({ input: process.stdin });
@@ -193,6 +193,16 @@ function fixture(t) {
   };
 }
 
+/**
+ * A host shell may carry its own `TASKCTL_AGENT`; the pool env under test must
+ * not, so an assertion proves injection rather than inheritance.
+ */
+function withoutAmbientAgent(env) {
+  const copy = { ...env };
+  delete copy.TASKCTL_AGENT;
+  return copy;
+}
+
 describe("claude session environment", () => {
   it("spawns with the session's own kind environment, not the supervisor's", async (t) => {
     const f = fixture(t);
@@ -208,6 +218,46 @@ describe("claude session environment", () => {
     const env = JSON.parse(readFileSync(f.envFile, "utf8").trim());
     assert.equal(env.kind, "codex", "the session writes as its own kind");
     assert.match(env.path, /^\/role\/bin:/, "the kind's shim directory leads PATH");
+  });
+
+  // TP-0567 — the lane's agent identity rides the open options and lands in the
+  // spawned process's env, beside the pinned kind: the shim's `--agent` fallback
+  // then resolves to the row's agent even when the model omits the flag.
+  it("pins the row's agent beside the kind on the session process", async (t) => {
+    const f = fixture(t);
+    const pool = createClaudePool({
+      opts: {},
+      log: f.log,
+      bin: f.bin,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "claude" }),
+    });
+    const handle = pool.openSession({
+      cwd: f.project,
+      role: "reviewer",
+      agentEnv: { TASKCTL_AGENT: "Reviewer" },
+    });
+    await handle.send("hello");
+    await handle.close();
+    const env = JSON.parse(readFileSync(f.envFile, "utf8").trim());
+    assert.equal(env.agent, "Reviewer", "the lane writes as the row's agent");
+    assert.equal(env.kind, "claude", "the kind stays pinned beside the agent");
+  });
+
+  it("injects no agent when the open options carry none", async (t) => {
+    const f = fixture(t);
+    const pool = createClaudePool({
+      opts: {},
+      log: f.log,
+      bin: f.bin,
+      // Production pool env carries no TASKCTL_AGENT (kindEnvironment pins only
+      // the kind); the session env must not invent one.
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "claude" }),
+    });
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    await handle.send("hello");
+    await handle.close();
+    const env = JSON.parse(readFileSync(f.envFile, "utf8").trim());
+    assert.equal(env.agent, undefined, "no agentEnv, no TASKCTL_AGENT on the child");
   });
 });
 

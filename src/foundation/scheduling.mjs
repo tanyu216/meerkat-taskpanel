@@ -1098,8 +1098,10 @@ export function buildReviewHandoff(input) {
  * layer or the skill paths.
  *
  * `flags` is the attribution line for a lane whose skill was loaded inline: it
- * did not receive an opener message, so this envelope is the only place the
- * agent can learn the flags every write needs.
+ * did not receive an opener message, so this envelope names the flags every
+ * write needs. The authoritative identity is no longer only this line — the
+ * session env pins `TASKCTL_AGENT` to the row's agent at spawn (TP-0567), and
+ * the line remains for the writer to see and override explicitly.
  *
  * @param {{card?: object, roundsPath?: string|null, flags?: string|null}} input
  * @returns {string}

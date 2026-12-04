@@ -1,11 +1,14 @@
 /**
  * Codex's resident session adapter.
  *
- * One `codex app-server --listen stdio://` process serves the whole pool. Each
- * session is a **thread** (`thread/start`, or `thread/resume` with the stored
- * thread id), and a turn is `turn/start` → `turn/completed`. The protocol is
- * JSON-RPC 2.0 over LF-delimited stdio; responses carry the request `id`, and
- * progress arrives as notifications.
+ * A `codex app-server --listen stdio://` process serves the threads of **one
+ * lane identity**: `thread/start` carries no per-thread env (verified against
+ * codex-cli 0.173.0's schema), so the lane's `TASKCTL_AGENT` can only live in
+ * the server process's env, and the pool spawns one server per distinct agent
+ * (TP-0567). Each session is a **thread** (`thread/start`, or `thread/resume`
+ * with the stored thread id), and a turn is `turn/start` → `turn/completed`.
+ * The protocol is JSON-RPC 2.0 over LF-delimited stdio; responses carry the
+ * request `id`, and progress arrives as notifications.
  *
  * Subagents are **child threads** (`collabAgentToolCall`). The thread carries no
  * per-role tool surface, so a reviewer's one-shot review child (ADR 0019) uses
@@ -20,6 +23,7 @@ import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 import { ROLE_LANE } from "../../foundation/board-vocabulary.mjs";
+import { AGENT_ENV } from "../../foundation/constants.mjs";
 
 import { lineSplitter, writeJsonLine } from "../kind-session.mjs";
 import { skillDocumentPathsInCommand } from "../skill-catalog.mjs";
@@ -381,20 +385,21 @@ class CodexSession {
 }
 
 /**
- * One app-server process, shared by every thread.
+ * One app-server process, serving the threads of one lane identity.
  *
- * @param {{opts: object, log: (line: string) => void, bin?: string, onEvent?: (event: object) => void}} input
+ * @param {{opts: object, log: (line: string) => void, bin?: string,
+ *   onEvent?: (event: object) => void, env: object}} input
  */
-export function createCodexPool(input) {
-  const log = input.log ?? (() => {});
-  const opts = input.opts ?? {};
+function createCodexServer(input) {
+  const log = input.log;
+  const opts = input.opts;
   const sessions = new Set();
   let nextId = 1;
   const pending = new Map();
   let initError = null;
 
   const child = spawn(input.bin ?? "codex", ["app-server", "--listen", "stdio://"], {
-    env: { ...(input.env ?? process.env), TP_NODE: process.execPath },
+    env: input.env,
     stdio: ["pipe", "pipe", "pipe"],
   });
   child.stdout.setEncoding("utf8");
@@ -458,7 +463,7 @@ export function createCodexPool(input) {
     return requestRaw(method, params);
   };
 
-  const pool = {
+  const server = {
     actorKind: "codex",
     get pid() {
       return child.pid ?? null;
@@ -468,7 +473,7 @@ export function createCodexPool(input) {
     onEvent: input.onEvent ?? null,
     openSession(options) {
       const session = new CodexSession({
-        pool,
+        pool: server,
         opts,
         cwd: options.cwd,
         sessionId: options.sessionId ?? null,
@@ -536,5 +541,58 @@ export function createCodexPool(input) {
     }
   }));
 
-  return pool;
+  return server;
+}
+
+/**
+ * The codex kind pool: one app-server per distinct lane identity.
+ *
+ * @param {{opts: object, log: (line: string) => void, bin?: string, onEvent?: (event: object) => void}} input
+ */
+export function createCodexPool(input) {
+  const opts = input.opts ?? {};
+  // TP-0567 — `thread/start` carries no per-thread env, so the row's agent can
+  // only live in the server process's env: one shared server would write every
+  // codex lane as one agent. A server spawns lazily on the first session of its
+  // identity and is reused by later ones; `close()` reaps each. The bound is
+  // the deployment's distinct codex-lane agents — a handful, not per session.
+  const servers = new Map();
+  const serverFor = (agentEnv) => {
+    const key = String(agentEnv?.[AGENT_ENV] ?? "");
+    let server = servers.get(key);
+    if (server === undefined) {
+      server = createCodexServer({
+        opts,
+        log: input.log ?? (() => {}),
+        bin: input.bin,
+        onEvent: input.onEvent,
+        env: { ...(input.env ?? process.env), ...(agentEnv ?? {}), TP_NODE: process.execPath },
+      });
+      servers.set(key, server);
+    }
+    return server;
+  };
+  return {
+    actorKind: "codex",
+    get pid() {
+      return servers.get("")?.pid ?? null;
+    },
+    openSession(options) {
+      return serverFor(options.agentEnv).openSession({
+        cwd: options.cwd,
+        sessionId: options.sessionId ?? null,
+        role: options.role,
+        skillPath: options.skillPath ?? null,
+        systemPrompt: options.systemPrompt ?? null,
+      });
+    },
+    async close() {
+      for (const server of servers.values()) await server.close();
+    },
+    get size() {
+      let total = 0;
+      for (const server of servers.values()) total += server.size;
+      return total;
+    },
+  };
 }

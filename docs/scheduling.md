@@ -614,7 +614,10 @@ The role a card gets is selected from its lane and assignee at session open:
 
 Every kind loads the skill inside the adapter when the session opens, so no lane spends a
 model turn on a `/<role>` opener; the attribution the skill's writes need rides the envelope
-(or the card system prompt). The opener send path stays in the pool for a future kind with no
+(or the card system prompt), and the row's agent is pinned as `TASKCTL_AGENT` on the session
+process at spawn — the environment fact a write falls back to when the model omits `--agent`
+(TP-0567; codex serves each distinct agent with its own app-server, since `thread/start`
+carries no per-thread env). The opener send path stays in the pool for a future kind with no
 injection point.
 
 A reviewer never falls back to another role; a worker may fall back to the Worker role. The
