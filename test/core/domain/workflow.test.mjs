@@ -1993,6 +1993,92 @@ describe("loop breakers — a human release wins", () => {
 });
 
 // ---------------------------------------------------------------------------
+// The guard reads the record rows (TP-0597) — meta.review_rejects is the mirror
+// ---------------------------------------------------------------------------
+
+describe("loop breakers — the count derives from the record rows", () => {
+  const tick = (tasks, reworkRejectsByRef, config = {}) =>
+    planWorkflowTick({
+      tasks,
+      verdicts: {},
+      reportsByRef: {},
+      reworkRejectsByRef,
+      config: { ...CONFIG, ...config },
+      now: NOW,
+    });
+  const reject = { ok: true, verdict: "REJECT", findings: "- the gate is untested", report: REVIEWER_REPORT };
+  const evolutionCard = (fields = {}) =>
+    card({
+      id: "id-E-1",
+      identifier: "E-1",
+      title: "Evolve the thing",
+      status: "todo",
+      kind: "evolution",
+      assignee_id: null,
+      assignee: null,
+      evolution: {
+        goal: "reach the goal",
+        criteria: ["the gate is green", "the docs match"],
+        evaluation: { "the gate is green": "review", "the docs match": "review" },
+        slice_rounds: 12,
+        max_rounds: 12,
+        frozen_by: "Terry",
+        frozen_at: "2026-11-17T00:00:00.000Z",
+      },
+      ...fields,
+    });
+
+  it("holds on the record count when the stale mirror disagrees", () => {
+    // A legacy card whose mirror started mid-life: the record says four
+    // applied rejections, the mirror says zero. The record wins.
+    const result = tick(
+      [card({ status: "todo", delivery_round: 5, meta: { review_rejects: "0" } })],
+      { "T-1": 4 },
+    );
+    assert.equal(result.actions[0].type, "hold_card", "the record rows are the guard's source");
+    assert.equal(result.actions[0].marker.loop_hold_retry_base, "4", "the hold parks at the record count");
+  });
+
+  it("agrees with the mirror while the dual-source period lasts", () => {
+    const byMirror = tick([
+      card({ status: "todo", delivery_round: 5, meta: { review_rejects: "4", loop_hold_retry_base: "0" } }),
+    ]);
+    const byRecord = tick(
+      [card({ status: "todo", delivery_round: 5, meta: { review_rejects: "4", loop_hold_retry_base: "0" } })],
+      { "T-1": 4 },
+    );
+    assert.deepEqual(byRecord.actions, byMirror.actions, "both sources plan the same hold");
+  });
+
+  it("falls back to the mirror when the caller supplies no record count", () => {
+    const result = tick([
+      card({ status: "todo", delivery_round: 5, meta: { review_rejects: "4", loop_hold_retry_base: "0" } }),
+    ]);
+    assert.equal(result.actions[0].type, "hold_card", "the mirror read is the dual-source fallback");
+  });
+
+  it("seeds the mirror write from the record count", () => {
+    const result = outcomes({
+      tasks: [card({ meta: { review_rejects: "1" } }), reviewCard()],
+      verdicts: { "T-2": reject },
+      reworkRejectsByRef: { "T-1": 3 },
+      config: CONFIG,
+    });
+    assert.equal(result.actions[0].reviewRejects, 4, "the applied rejection extends the record count");
+    assert.equal(result.actions[0].held, undefined);
+  });
+
+  it("never reads the record count into an evolution's budget", () => {
+    const result = tick([evolutionCard({ delivery_round: 5 })], { "E-1": 99 });
+    assert.deepEqual(
+      result.actions.filter((action) => action.type === "hold_card"),
+      [],
+      "an evolution is replanned, never rework-parked (ADR 0027)",
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Landing resolutions — the verdict survives a semantic conflict
 // ---------------------------------------------------------------------------
 

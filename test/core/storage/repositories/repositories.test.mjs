@@ -15,6 +15,7 @@ import { normalizeCommentCreate } from "../../../../src/core/domain/comment.mjs"
 import { normalizeReportCreate } from "../../../../src/core/domain/report.mjs";
 import { createRepositories } from "../../../../src/core/storage/repositories/index.mjs";
 import { DomainError } from "../../../../src/foundation/errors.mjs";
+import { formatRejectRecordLine } from "../../../../src/foundation/reject-record.mjs";
 import {
   TS,
   TS2,
@@ -947,6 +948,41 @@ describe("repositories/comments", () => {
         repos.comments.list({ taskId: task.id, order: "desc", limit: 1 }).map((c) => c.id),
         ["c2"],
       );
+    });
+  });
+
+  it("counts the applied-rejection record rows per task", async () => {
+    await board(({ db, repos }) => {
+      ensureActor(db, "linus");
+      const task = makeTask(repos);
+      const other = makeTask(repos);
+      const add = (taskId, body, kind, id) =>
+        repos.comments.append(
+          normalizeCommentCreate(
+            { body, kind, author: { kind: "agent", id: "linus" } },
+            { now: TS, id, taskId },
+          ),
+        );
+      const line = (reviewRef, round) => formatRejectRecordLine({ reviewRef, round });
+
+      // Two applied rejections on the original, one on another card.
+      add(task.id, `${line("TP-0200", 1)}\n\nfindings one`, "change", "c1");
+      add(task.id, `${line("TP-0200", 2)}\n\nfindings two`, "change", "c2");
+      add(other.id, `${line("TP-0200", 1)}\n\nfindings`, "change", "c3");
+
+      // Not record rows: a human note quoting the verdict, a delta-review
+      // rejection (a different counter's record), and the reviewer's own
+      // verdict line (a report, never posted as a change comment here).
+      add(task.id, `The reviewer wrote VERDICT: REJECT (review X, round 1). mid-sentence`, "note", "c4");
+      add(task.id, `Delta review TP-0300 rejected this resolution.\n\nfindings`, "change", "c5");
+      add(task.id, "VERDICT: REJECT (review", "note", "c6");
+      add(task.id, `VERDICT: APPROVE (review TP-0200, round 1).`, "change", "c7");
+
+      const counts = repos.comments.countAppliedRejections([task.id, other.id]);
+      assert.equal(counts[task.id], 2, "only applied-rejection record lines count");
+      assert.equal(counts[other.id], 1);
+      assert.deepEqual(repos.comments.countAppliedRejections([]), {}, "no candidates, no rows");
+      assert.deepEqual(repos.comments.countAppliedRejections(["no-such-id"]), {}, "unknown ids count 0");
     });
   });
 });
