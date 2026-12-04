@@ -36,6 +36,7 @@ import {
   STATUS_IN_PROGRESS,
   STATUS_IN_REVIEW,
   STATUS_TODO,
+  AGENT_ENV,
   BOARD_ACTOR_ID, DIRECTOR_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
@@ -1019,12 +1020,21 @@ export function createSessionPool(input = {}) {
     // A resumed native session already carries the system prompt from the turn
     // that opened it; only a fresh or replayed native session is injected.
     const systemPrompt = plan.mode === "resume" ? null : options.systemPrompt ?? null;
+    // TP-0567 — the lane's identity is an environment fact, not a prompt
+    // convention: the row's agent is pinned as TASKCTL_AGENT on the session
+    // process at spawn, so a board write stays attributed when the model omits
+    // `--agent` (the shim's fallback must never win a lane write). Unlike the
+    // system prompt this survives a resume, which never re-sends the prompt. A
+    // row without an agent injects nothing — the ambient env decides.
+    const agentEnv =
+      typeof row?.agent === "string" && row.agent !== "" ? { [AGENT_ENV]: row.agent } : null;
     const handle = getKindPool(actorKind).openSession({
       cwd: options.cwd,
       sessionId: resumeId,
       role: laneRole,
       skillPath: options.skillPath ?? null,
       systemPrompt,
+      ...(agentEnv === null ? {} : { agentEnv }),
     });
     const entry = {
       key,

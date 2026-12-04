@@ -120,7 +120,8 @@ function assistantText(message) {
 class PiSession {
   /**
    * @param {{opts: object, cwd: string, sessionId?: string|null, role?: string,
-   *   skillPath?: string|null, systemPrompt?: string|null, bin?: string,
+   *   skillPath?: string|null, systemPrompt?: string|null,
+   *   agentEnv?: object|null, bin?: string,
    *   log: (line: string) => void, onEvent?: (event: object) => void}} input
    */
   constructor(input) {
@@ -147,9 +148,12 @@ class PiSession {
     // TP-0419 — one entry per `tool_execution_start`, resolved by its
     // `tool_execution_end`: a failed tool call is not a skill load.
     this.pendingTools = new Map();
+    // TP-0567 — `agentEnv` overrides the kind environment last with the lane's
+    // own identity (the row's agent as TASKCTL_AGENT); TP_NODE stays the
+    // process's, whatever the lane carries.
     this.child = spawn(input.bin ?? "pi", sessionArgs(input), {
       cwd: this.cwd,
-      env: { ...(input.env ?? process.env), TP_NODE: process.execPath },
+      env: { ...(input.env ?? process.env), ...(input.agentEnv ?? {}), TP_NODE: process.execPath },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child.stdout.setEncoding("utf8");
@@ -443,6 +447,10 @@ export function createPiPool(input) {
   const sessions = new Set();
   return {
     actorKind: "pi",
+    /**
+     * @param {{cwd: string, sessionId?: string|null, role?: string, skillPath?: string|null,
+     *   systemPrompt?: string|null, agentEnv?: object|null}} options
+     */
     openSession(options) {
       const session = new PiSession({
         opts: input.opts ?? {},
@@ -451,6 +459,7 @@ export function createPiPool(input) {
         role: options.role ?? ROLE_LANE.WORKER,
         skillPath: options.skillPath ?? null,
         systemPrompt: options.systemPrompt ?? null,
+        agentEnv: options.agentEnv ?? null,
         bin: input.bin,
         env: input.env,
         log: input.log,

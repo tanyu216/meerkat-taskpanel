@@ -30,6 +30,7 @@ import { createInterface } from "node:readline";
 const base = dirname(process.argv[1]);
 appendFileSync(join(base, "pids"), process.pid + "\\n");
 appendFileSync(join(base, "argv.jsonl"), JSON.stringify(process.argv.slice(2)) + "\\n");
+appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT }) + "\\n");
 
 let nextThread = 1;
 let threadCwd = process.cwd();
@@ -159,12 +160,23 @@ function fixture(t) {
     bin,
     pids: join(dir, "pids"),
     threads: join(dir, "threads.jsonl"),
+    envFile: join(dir, "env.jsonl"),
     log: () => {},
   };
 }
 
 function readLines(path) {
   return readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
+/**
+ * A host shell may carry its own `TASKCTL_AGENT`; the pool env under test must
+ * not, so an assertion proves injection rather than inheritance.
+ */
+function withoutAmbientAgent(env) {
+  const copy = { ...env };
+  delete copy.TASKCTL_AGENT;
+  return copy;
 }
 
 describe("codex session params", () => {
@@ -261,6 +273,84 @@ describe("codex resident session", () => {
     const threads = readLines(f.threads);
     assert.deepEqual(threads.map((row) => row.params.cwd).sort(), [f.app, f.api].sort());
     assert.ok(threads.every((row) => row.method === "thread/start"));
+  });
+
+  // TP-0567 — the app-server is the only codex process a lane's writes flow
+  // through (`thread/start` has no per-thread env), so the row's agent must be
+  // on the server's env, beside the pinned kind.
+  it("pins the lane's agent on the app-server it spawns", async (t) => {
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+    const session = pool.openSession({
+      cwd: f.app,
+      role: "reviewer",
+      agentEnv: { TASKCTL_AGENT: "Reviewer" },
+    });
+    assert.equal((await session.send("one", { timeoutMs: 5000 })).ok, true);
+    const [env] = readLines(f.envFile);
+    assert.equal(env.agent, "Reviewer", "the lane writes as the row's agent");
+    assert.equal(env.kind, "codex", "the kind stays pinned beside the agent");
+    await session.close();
+  });
+
+  it("spawns one app-server per distinct agent and reuses it for the same agent", async (t) => {
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+    const reviewer = pool.openSession({
+      cwd: f.app,
+      role: "reviewer",
+      agentEnv: { TASKCTL_AGENT: "Reviewer" },
+    });
+    const worker = pool.openSession({
+      cwd: f.api,
+      role: "worker",
+      agentEnv: { TASKCTL_AGENT: "Linus" },
+    });
+    const again = pool.openSession({
+      cwd: f.app,
+      role: "reviewer",
+      agentEnv: { TASKCTL_AGENT: "Reviewer" },
+    });
+    for (const session of [reviewer, worker, again]) {
+      assert.equal((await session.send("hello", { timeoutMs: 5000 })).ok, true);
+    }
+    const envs = readLines(f.envFile);
+    assert.deepEqual(
+      envs.map((row) => row.agent).sort(),
+      ["Linus", "Reviewer"],
+      "one server env per distinct agent",
+    );
+    assert.equal(new Set(readFileSync(f.pids, "utf8").trim().split("\n")).size, 2, "two processes");
+    assert.equal(pool.size, 3, "three live sessions across the two servers");
+    for (const session of [reviewer, worker, again]) await session.close();
+  });
+
+  it("spawns no agent env when the open options carry none", async (t) => {
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.app, role: "worker" });
+    assert.equal((await session.send("hello", { timeoutMs: 5000 })).ok, true);
+    const [env] = readLines(f.envFile);
+    assert.equal(env.agent, undefined, "no agentEnv, no TASKCTL_AGENT on the server");
+    await session.close();
   });
 
   it("keeps one thread across turns", async (t) => {

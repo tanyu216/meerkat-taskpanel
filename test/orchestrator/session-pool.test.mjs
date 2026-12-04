@@ -94,12 +94,15 @@ function fakePool({ behavior, idPrefix = "sid" } = {}) {
   let next = 1;
   return {
     opened,
-    openSession({ cwd, sessionId, role, skillPath, systemPrompt }) {
+    openSession({ cwd, sessionId, role, skillPath, systemPrompt, agentEnv }) {
       const handle = {
         cwd,
         role,
         skillPath: skillPath ?? null,
         systemPrompt: systemPrompt ?? null,
+        // TP-0567 — the lane identity the pool asked to inject, kept verbatim:
+        // `{TASKCTL_AGENT:…}` when the row names an agent, absent otherwise.
+        agentEnv,
         sessionId: sessionId ?? `${idPrefix}-${next++}`,
         // The native id the pool asked to resume (null = fresh), kept apart
         // from the id the fake invents so a test can prove `fresh`.
@@ -341,6 +344,56 @@ describe("session pool", () => {
     const cards = readCards(f.dir).value.cards;
     assert.equal(cards.filter((entry) => entry.status === "done").length, 2);
     assert.equal(pool.ledger.subagents.filter((entry) => entry.status === "completed").length, 2);
+    await pool.stop();
+  });
+
+  // TP-0567 — the lane identity is an environment fact, not a prompt convention:
+  // the row's agent rides the open options so every adapter can pin
+  // TASKCTL_AGENT on the session process at spawn.
+  it("hands the row's agent to the adapter as the session's agent env", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "reviewer", agent: "Reviewer", lanes: ["reviewer"] });
+    const fake = fakePool();
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(join(f.dir), {
+      ...card(f, "R-1", f.app, "reviewer"),
+      agent: "Reviewer",
+      round: 1,
+      review_of: "T-1",
+      review_round: 2,
+    });
+    await pool.tick();
+    const opened = fake.opened.filter((handle) => handle.role === "reviewer");
+    assert.equal(opened.length, 1);
+    assert.deepEqual(
+      opened[0].agentEnv,
+      { TASKCTL_AGENT: "Reviewer" },
+      "the reviewer lane's open options carry the row's agent",
+    );
+    await pool.stop();
+  });
+
+  it("carries no agent env when the row names no agent", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool();
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    const row = card(f, "T-1", f.app);
+    delete row.agent;
+    enqueueCard(join(f.dir), row);
+    await pool.tick();
+    const opened = fake.opened.filter((handle) => handle.role === "worker");
+    assert.equal(opened.length, 1);
+    assert.equal(
+      opened[0].agentEnv === undefined,
+      true,
+      "a row without an agent injects nothing — the open options lack the key",
+    );
     await pool.stop();
   });
 
