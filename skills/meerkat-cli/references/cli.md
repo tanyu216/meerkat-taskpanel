@@ -238,6 +238,21 @@ complete, not capped. `--trail-limit` bounds the comment-trail reads.
 | `role record --file <path\|-> [--home <dir>] [--updated-by <name>] [--dry-run]` | See [cli/ops.md](cli/ops.md). |
 | `role migrate <id> --to <kind> [--from <kind>] [--home <dir>] [--force] [--confirm-remove] [--dry-run]` | See [cli/ops.md](cli/ops.md). |
 
+### `skill`
+
+The foreign-skill origin ledger (`<config root>/skills.json`, host-local, never board state):
+`origin{type,url}` + the content hash at record time, so upstream drift, forks and dead sources
+are named states. All verbs local; `verify`/`refresh` resolve git origins (a shallow clone; a
+local path answers offline).
+
+| Command | Purpose |
+|---|---|
+| `skill list [--json]` | Recorded skills: origin, hash, stamps. |
+| `skill record <dir> --origin <url> [--type git] [--path <sub>] [--ref <ref>] [--updated-by <name>]` | Record, or re-record (adopt the current content as the baseline). |
+| `skill verify [<name>] [--json]` | Per skill: `current` / `upstream_update` / `local_fork` / `source_dead` / `missing`. |
+| `skill refresh <name>` | Swap content from the origin, identity kept; refuses a fork **before any request**. |
+| `skill forget <name>` | Drop the entry; the dir stays. |
+
 ### `worktree`
 
 | Command | Purpose |

@@ -17,6 +17,7 @@ import { ACCEPTANCE_MODE, ACTIVITY_EVENT, TASK_KIND } from "./board-vocabulary.m
 import { EVOLUTION_MAX_ROUNDS_DEFAULT, EVOLUTION_SLICE_ROUNDS_DEFAULT } from "./constants.mjs";
 import { projectPrefix } from "./ids.mjs";
 import { reviewIdentityOf } from "./review-identity.mjs";
+import { buildDeliveryReceipt } from "./skill-delivery.mjs";
 import { slaToWire } from "./sla-config.mjs";
 import { stallOf } from "./stall-watch.mjs";
 
@@ -481,6 +482,13 @@ export function sessionTelemetryToWire(session) {
     role_skill: session.roleSkill ?? null,
     role_skill_source: session.roleSkillSource ?? null,
     skills,
+    // TP-0589 · BM-15 — the dispatch receipt: the delivered skill list with its
+    // tri-state, derived here from the stored facts so no second projection
+    // can drift. `skills[]` entries carry the delivery-time `hash`; a row is
+    // `delivered` (hash taken), `not_verified` (observed, no hash) or — for the
+    // lane's role skill, which every dispatch expects — `not_delivered` when no
+    // observed entry carries its name.
+    delivery_receipt: buildDeliveryReceipt(session),
     tokens: {
       input: session.tokensInput ?? null,
       output: session.tokensOutput ?? null,

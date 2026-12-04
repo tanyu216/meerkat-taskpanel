@@ -1523,6 +1523,26 @@ export function createSessionPool(input = {}) {
   }
 
   /**
+   * The delivery-time content fingerprint for one skill name (TP-0589 · BM-15).
+   *
+   * A name the catalog knows resolves to its directory and hashes it — the
+   * catalog memoizes one fingerprint per dir per dispatch, so the receipt's
+   * hash is the content identity at delivery, not a per-observation walk. A
+   * name the catalog does not know (a raw path outside it, Codex's flat
+   * discovery) hashes to `null`: the receipt reads `not_verified`, which is
+   * the honest answer.
+   *
+   * @param {{byName?: Map<string, {path: string}>, dirHash?: (dir: string) => string|null}|null|undefined} catalog
+   * @param {string} name
+   * @returns {string|null}
+   */
+  function deliveryHashOf(catalog, name) {
+    const hit = catalog?.byName?.get(name);
+    if (hit === undefined || typeof catalog?.dirHash !== "function") return null;
+    return catalog.dirHash(dirname(hit.path)) ?? null;
+  }
+
+  /**
    * Add one structured observation to the conversation's skill evidence.
    *
    * @param {object} entry @param {{source: string, name?: string, path?: string,
@@ -1585,8 +1605,16 @@ export function createSessionPool(input = {}) {
         last_at: null,
         via: [],
         catalog: true,
+        // TP-0589 · BM-15 — the delivery-time content fingerprint, filled from
+        // the observation (the role skill's dispatch fingerprint) or the
+        // catalog's dir; `null` leaves the receipt honest (`not_verified`).
+        hash: null,
       };
       telemetry.skills.push(skill);
+    }
+    if (skill.hash === null) {
+      const hash = observation.hash ?? deliveryHashOf(catalog, name);
+      if (hash !== null) skill.hash = hash;
     }
     if (!skill.sources.includes(source)) skill.sources.push(source);
     if (source === "skill-tool" || source === "slash") {
@@ -1840,10 +1868,13 @@ export function createSessionPool(input = {}) {
       telemetry.roleSkillSource = job.skill.source ?? null;
       // The loop's own load is authoritative evidence: the adapter appended the
       // body to the system prompt (`host-inject`) or sent a `/<name>` opener.
+      // The dispatch already fingerprinted the skill dir for the reopen
+      // decision — that number is the delivery hash (TP-0589 · BM-15).
       recordSkillEvidence(entry, {
         source: typeof telemetry.roleSkillSource === "string" ? telemetry.roleSkillSource : "host-inject",
         name,
         via: "main",
+        hash: job.skill.fingerprint || undefined,
       });
     }
     return telemetry;

@@ -26,6 +26,7 @@ import { describe, it } from "node:test";
 
 import { baseEnv } from "../helpers/base-env.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
+import { skillFingerprint } from "../../src/foundation/roles.mjs";
 import { createClaudePool } from "../../src/orchestrator/actor-kinds/claude.mjs";
 import {
   QUEUE_FILES,
@@ -6725,6 +6726,15 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     assert.deepEqual(role.sources, ["host-inject"], "the loop's own load is authoritative evidence");
     assert.equal(role.invocations, 0);
     assert.match(role.last_at, /^\d{4}-\d{2}-\d{2}T/, "the observation is stamped");
+    // TP-0589 · BM-15 — the delivery-time fingerprint: the role skill's comes
+    // from the dispatch's own computation, a catalog-resolved load hashes its
+    // dir, and everything unverifiable stays `null` (the receipt's
+    // `not_verified` fact).
+    assert.equal(
+      role.hash,
+      skillFingerprint(join(f.dir, ".claude", "skills", "linus")),
+      "the role skill's delivery hash is the dispatch fingerprint",
+    );
 
     const meerkat = byName.get("meerkat-cli");
     assert.deepEqual([...meerkat.sources].sort(), ["file-read", "skill-tool", "slash"], "one entry, every source");
@@ -6733,14 +6743,17 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     assert.equal(meerkat.partial_reads, 1, "a partial read is still a read");
     assert.deepEqual(meerkat.via, ["main"]);
     assert.equal(meerkat.catalog, true);
+    assert.equal(meerkat.hash, skillFingerprint(meerkatDir), "a catalog hit hashes its dir at delivery");
 
     const outside = byName.get(join(outsideDir, "SKILL.md"));
     assert.ok(outside, "a path outside the catalog keeps its raw path");
     assert.equal(outside.catalog, false);
     assert.equal(outside.reads, 2);
+    assert.equal(outside.hash, null, "a path outside the catalog is not verified");
 
     const subagent = byName.get("superpowers");
     assert.deepEqual(subagent.via, ["subagent"]);
+    assert.equal(subagent.hash, null, "a name the catalog does not know carries no hash");
 
     const [record] = Object.values(pool.status().projects);
     assert.equal(record.telemetry.skills.length, skills.length, "the accumulator is the published snapshot");
