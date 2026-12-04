@@ -90,6 +90,11 @@ export const STATE_FILES = Object.freeze({
   // TP-0125 · the cross-process turn-interrupt channel (`orchestrator/
   // interrupts.mjs`). A directory, not a file: one request per card target.
   interrupts: "interrupts",
+  // TP-0576 · the 待交付 (pending delivery) store (`orchestrator/
+  // deliveries.mjs`). A directory, like `interrupts/`: one record per queue
+  // row, written before the row walks terminal, consumed by the
+  // 补交付 (redelivery) drain.
+  deliveries: "deliveries",
 });
 
 /**
