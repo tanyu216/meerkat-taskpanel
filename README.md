@@ -354,7 +354,7 @@ Ordered by priority; IM integration is the next planned item.
 | **Run steering** | Guide an agent mid-run — a reply can land in the current turn instead of the next one: the message persists as a supplement row with a per-run receipt (delivered / failed / retryable), agents never steer themselves, and one run accepts at most a few | *(planned)* |
 | **Autopilots** | Scheduled card creation — a cron trigger plus a runbook prompt and an assignee files a real card into the existing queue on each firing: offline-tolerant (the card persists until the loop claims it) and idempotent (a lease and a unique slot block double fires; late fires are abandoned), with scheduling state kept in the database | *(planned)* |
 | **Preview environments** | A repo declares how it runs in `environments.toml` (start / ready / stop / TTL); an agent pulls up a supervised preview with its own port segment — readiness probe, TTL-bounded lifetime that survives restart — and the card carries the URL, redacted log tails and crash excerpts, so reviewing a UI change becomes opening a link | *(planned)* |
-| **Epic view** | Visual view of epic hierarchy / progress / rollup — see an epic and how the statuses of its child cards aggregate | *(planned)* |
+| **Epic & evolution view** | Visual view of containers — the epic hierarchy with child-card status/progress rollup, and an evolution's round line: plan → execute → evaluate per delivery round, with synthesis reviews and the decision each round reached — so container work aggregates over both children and rounds | *(planned)* |
 | **Iteration management** | Iteration (sprint) cycle management: group tasks into iterations, with in-iteration progress and capacity | *(planned)* |
 
 ## License
