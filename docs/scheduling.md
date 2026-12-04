@@ -660,6 +660,41 @@ Admission failure is not a claim failure: the card is held unclaimed, recorded i
 `deferrals.json`, and retried with a bounded backoff (30 s → 1 h from the third failure).
 The doctor reports three consecutive failures even though no queue row exists.
 
+### Dispatch rejection codes
+
+Every refusal between "the scan saw the card" and "the worker is running" names one stable
+`DISPATCH_REJECT_REASON` (`src/foundation/loop-state.mjs`), decided **at the branch that
+refuses** — nothing downstream reverse-parses the prose to recover a reason (ADR 0046).
+The deferral ledger's `code`, the claim-identity plan, the authorize verdict and the dispatch
+refusals all carry a member; `ADMISSION_FAILED` is the deny-by-default fallback, and a card the
+loop finally parks takes the code onto `meta.loop_hold_code`, which `taskctl doctor`'s
+`looping.held` rows and the card wire read.
+
+| Code | The branch that names it |
+|---|---|
+| `ADMISSION_NO_PROJECT` | the card names no project |
+| `ADMISSION_CONCURRENCY_CAP` | the project is at its concurrency cap (backpressure, unaccounted) |
+| `ADMISSION_BRIEF_WATCH_FAILED` | the card brief watch could not be registered |
+| `ADMISSION_CARD_TERMINAL` | the card was written once and is already terminal |
+| `ADMISSION_PROJECT_DIR` | the project map refuses the card's project (the prose keeps which `PROJECT_DIR_*` cause) |
+| `ADMISSION_WORKSPACE` | the card's lane workspace is unusable (the prose keeps which `WORKSPACE_*` cause) |
+| `ADMISSION_FAILED` | an unmapped admission refusal — deny by default, never a new string |
+| `DISPATCH_FAILED` | the dispatch could not start a worker; the claim goes back (parked at the tighter bound, three) |
+| `REASSIGN_FAILED` | the audited Worker-fallback reassignment was refused |
+| `CLAIM_RELEASE_FAILED` | a claimed card could not be moved back to `todo` after a failed dispatch |
+| `WORKER_SESSION_UNRESTORABLE` | the card's worker session could not be restored; the recovery bound parked it |
+| `REVIEW_SESSION_UNRESTORABLE` | the card's reviewer session could not be restored |
+| `STALE_CLAIM_EXHAUSTED` | a dead row whose attempt bound ran out before a live owner appeared |
+| `CLAIM_IDENTITY_MISSING` | nobody can claim it: no scan/default identity, or an unreadable patrol age |
+| `REVIEW_UNASSIGNED` | an unassigned review card has no reviewer to run it |
+| `ASSIGNEE_HUMAN` | a person owns the card; the loop never claims or re-routes it |
+| `ASSIGNEE_WRONG_LANE` | the assignee names the other lane's role — a misroute for the director |
+| `HOLDER_ONLY_WINDOW` | inside the 10 min–6 h window only the live holder may re-claim (`stale_same`) |
+| `REVIEWER_ROLE_MISSING` | the review card's assignee is no installed reviewer-lane role |
+| `ROLE_NOT_INSTALLED` | the role that could run the card is not installed |
+| `ROLE_NO_PLATFORM` | the role is installed on no available kind (`actorKind === null`) |
+| `ASSIGNMENT_MISMATCH` | the dispatch would run as a role the card's assignee does not name (ADR 0015) |
+
 ## Where the supervisor runs
 
 One supervisor per machine, on a **primary actor kind**. It holds sessions of several kinds

@@ -28,6 +28,7 @@ import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
 // module was their first home and the loop tests import them from here.
 export { QUEUE_FILES } from "../foundation/loop-state.mjs";
 import {
+  DISPATCH_REJECT_REASON,
   LIVE_STATUSES,
   QUEUE_FILES,
   QUEUE_KIND,
@@ -938,8 +939,8 @@ export function planDeadRowRecovery(input = {}) {
         // like a worker (ADR 0009) instead of being replayed forever.
         code:
           String(row.role ?? ROLE_LANE.WORKER) === "reviewer"
-            ? "REVIEW_SESSION_UNRESTORABLE"
-            : "WORKER_SESSION_UNRESTORABLE",
+            ? DISPATCH_REJECT_REASON.REVIEW_SESSION_UNRESTORABLE
+            : DISPATCH_REJECT_REASON.WORKER_SESSION_UNRESTORABLE,
       };
     }
     return { action: "resume", reason: "the worker process is gone" };
@@ -957,7 +958,7 @@ export function planDeadRowRecovery(input = {}) {
       action: "park",
       reason: "stale claim recovery exhausted",
       parkedBy: "attempts",
-      code: "STALE_CLAIM_EXHAUSTED",
+      code: DISPATCH_REJECT_REASON.STALE_CLAIM_EXHAUSTED,
     };
   }
   return { action: "requeue", reason: "no session record and no live owner" };
@@ -1113,7 +1114,7 @@ function recoverDeadRowsUnlocked(stateDir, options = {}) {
       return {
         id: String(row.id),
         card: String(row.card ?? ""),
-        code: decision?.code ?? "DISPATCH_FAILED",
+        code: decision?.code ?? DISPATCH_REJECT_REASON.DISPATCH_FAILED,
         reason: decision?.reason ?? "recovery exhausted",
       };
     });

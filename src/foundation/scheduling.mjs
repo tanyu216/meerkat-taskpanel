@@ -37,6 +37,7 @@ import {
   HUMAN_KIND,
   STATUS_IN_PROGRESS,
 } from "./constants.mjs";
+import { DISPATCH_REJECT_REASON } from "./loop-state.mjs";
 import { renderDecisionPacket } from "./decision-packet.mjs";
 import { parseEnvBool, parseEnvText } from "./env-file.mjs";
 import { DomainError, ERROR_CODE } from "./errors.mjs";
@@ -394,9 +395,19 @@ function roleCanStart(role, input) {
   return platform.effective !== null;
 }
 
-/** A deferred candidate: the loop leaves the card alone this tick. */
-function defer(why) {
-  return { kind: "defer", why };
+/**
+ * A deferred candidate: the loop leaves the card alone this tick.
+ *
+ * The rejection code is decided here, at the branch that defers — a stable
+ * `DISPATCH_REJECT_REASON` beside the prose — so no consumer ever reverse-parses
+ * `why` to recover the reason (TP-0601). The code is the classification; `why`
+ * stays the human-readable detail.
+ *
+ * @param {string} code a `DISPATCH_REJECT_REASON` member
+ * @param {string} why the prose detail, naming the card's own facts
+ */
+function defer(code, why) {
+  return { kind: "defer", code, why };
 }
 
 /**
@@ -439,7 +450,7 @@ function defer(why) {
  *
  * @param {object|null} candidate a candidate from `issue candidates`
  * @param {{roleSet?: object|null, primaryKind?: string|null, kindOrder?: string|string[]|null, kindAvailable?: ((kind: string) => boolean)|null, defaultAgent?: string|null, scanAgent?: string|null}} [input]
- * @returns {{kind: "claim", agent: string, reassign?: {from: string, to: string, reason: string}}|{kind: "defer", why: string}}
+ * @returns {{kind: "claim", agent: string, reassign?: {from: string, to: string, reason: string}}|{kind: "defer", code: string, why: string}}
  */
 export function planClaimIdentity(candidate, input = {}) {
   const scanAgent = nonBlank(candidate?.agent) ?? nonBlank(input.scanAgent);
@@ -450,7 +461,9 @@ export function planClaimIdentity(candidate, input = {}) {
   //    identity (and the public pool's explicit default) byte-for-byte.
   if (candidate === null || typeof candidate !== "object" || !Object.hasOwn(candidate, "assignee")) {
     const agent = candidate?.reason === "unassigned" ? (defaultAgent ?? scanAgent) : scanAgent;
-    return agent === null ? defer("no claim identity") : { kind: "claim", agent };
+    return agent === null
+      ? defer(DISPATCH_REJECT_REASON.CLAIM_IDENTITY_MISSING, "no claim identity")
+      : { kind: "claim", agent };
   }
 
   const review = typeof candidate.review_of === "string" && candidate.review_of !== "";
@@ -458,9 +471,16 @@ export function planClaimIdentity(candidate, input = {}) {
 
   // 2. The public pool: an unassigned card is Worker's, explicitly.
   if (assignee === null) {
-    if (review) return defer("an unassigned review card has no reviewer to run it");
+    if (review) {
+      return defer(
+        DISPATCH_REJECT_REASON.REVIEW_UNASSIGNED,
+        "an unassigned review card has no reviewer to run it",
+      );
+    }
     const agent = defaultAgent ?? scanAgent;
-    if (agent === null) return defer("no claim identity");
+    if (agent === null) {
+      return defer(DISPATCH_REJECT_REASON.CLAIM_IDENTITY_MISSING, "no claim identity");
+    }
     // 2a. The holder-only window applies to the public pool too: inside
     //     10min–6h the board admits only the holder of an `in_progress` card,
     //     while the pool's designed executor is `defaultAgent` (Worker). When
@@ -470,6 +490,7 @@ export function planClaimIdentity(candidate, input = {}) {
     //     defect this decision removes. Past the bound `stale_any` frees it.
     if (candidate.reason === "stale_same" && scanAgent !== null && !sameName(agent, scanAgent)) {
       return defer(
+        DISPATCH_REJECT_REASON.HOLDER_ONLY_WINDOW,
         `stale_same: ${scanAgent} holds the live claim on this unassigned card, but the ` +
           `public pool claims as ${agent} (only the holder may re-claim it within 6 hours)`,
       );
@@ -479,7 +500,7 @@ export function planClaimIdentity(candidate, input = {}) {
 
   // 3. A person owns the card: the loop never claims or re-routes it.
   if (String(candidate.assignee_kind ?? "").trim().toLowerCase() === HUMAN_KIND) {
-    return defer(`assigned to a human (${assignee})`);
+    return defer(DISPATCH_REJECT_REASON.ASSIGNEE_HUMAN, `assigned to a human (${assignee})`);
   }
 
   const lane = review ? "reviewer" : ROLE_LANE.WORKER;
@@ -491,7 +512,10 @@ export function planClaimIdentity(candidate, input = {}) {
   // 4a. The name is a role, just not the lane this card needs: a misroute is a
   //     deferral for the director, never a quiet swap to another role.
   if (roleSet !== null && role === null && selectRole(roleSet, assignee, otherLane) !== null) {
-    return defer(`assignee ${assignee} is a ${otherLane}-lane role, not a ${lane}`);
+    return defer(
+      DISPATCH_REJECT_REASON.ASSIGNEE_WRONG_LANE,
+      `assignee ${assignee} is a ${otherLane}-lane role, not a ${lane}`,
+    );
   }
 
   // 5a. The board's holder-only window: only the holder may re-claim a
@@ -504,6 +528,7 @@ export function planClaimIdentity(candidate, input = {}) {
   const claimAgent = role === null ? assignee : role.agent;
   if (candidate.reason === "stale_same" && scanAgent !== null && !sameName(claimAgent, scanAgent)) {
     return defer(
+      DISPATCH_REJECT_REASON.HOLDER_ONLY_WINDOW,
       `stale_same: ${scanAgent} holds the live claim, but the card is assigned to ${assignee} ` +
         `(only the holder may re-claim it within 6 hours)`,
     );
@@ -514,10 +539,16 @@ export function planClaimIdentity(candidate, input = {}) {
   if (review) {
     // 6. A review is only ever run by its assigned reviewer role.
     if (role === null) {
-      return defer(`review card assignee ${assignee} is not an installed reviewer-lane role`);
+      return defer(
+        DISPATCH_REJECT_REASON.REVIEWER_ROLE_MISSING,
+        `review card assignee ${assignee} is not an installed reviewer-lane role`,
+      );
     }
     if (!roleCanStart(role, input)) {
-      return defer(`reviewer role ${role.agent} is installed on no available kind`);
+      return defer(
+        DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM,
+        `reviewer role ${role.agent} is installed on no available kind`,
+      );
     }
     return { kind: "claim", agent: role.agent };
   }
@@ -525,22 +556,41 @@ export function planClaimIdentity(candidate, input = {}) {
   // 5. The assignee's own role, when it can start, is the executor.
   if (role !== null && roleCanStart(role, input)) return { kind: "claim", agent: role.agent };
 
+  // Both facts come off the same branch: the prose and the code are decided
+  // here together, never re-derived from the text.
   const why = role === null ? "not installed" : "installed on no available kind";
+  const whyCode =
+    role === null
+      ? DISPATCH_REJECT_REASON.ROLE_NOT_INSTALLED
+      : DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM;
 
   // 8. Only a rotted stale work card is a recovery case that may be re-routed.
   if (candidate.reason !== "stale_any") {
-    return defer(`assignee ${assignee} is ${why}`);
+    return defer(whyCode, `assignee ${assignee} is ${why}`);
   }
 
   // 7. Worker is the explicit, audited fallback — a formal reassignment whose
-  //    comment names the old assignee and why it could not run.
+  //    comment names the old assignee and why it could not run. The fallback's
+  //    refusals name the same two codes the assignee's own role would (the
+  //    prose says it is the fallback that cannot run).
   const worker = selectWorkerRole(roleSet);
-  if (worker === null) return defer("no Worker role is installed for the fallback");
+  if (worker === null) {
+    return defer(
+      DISPATCH_REJECT_REASON.ROLE_NOT_INSTALLED,
+      "no Worker role is installed for the fallback",
+    );
+  }
   if (!roleCanStart(worker, input)) {
-    return defer(`Worker role ${worker.agent} is installed on no available kind`);
+    return defer(
+      DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM,
+      `Worker role ${worker.agent} is installed on no available kind`,
+    );
   }
   if (sameName(worker.agent, assignee) || sameName(worker.id, assignee)) {
-    return defer(`assignee ${assignee} has no available role and Worker is the assignee`);
+    return defer(
+      DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM,
+      `assignee ${assignee} has no available role and Worker is the assignee`,
+    );
   }
   return {
     kind: "claim",
@@ -575,11 +625,16 @@ export function planClaimIdentity(candidate, input = {}) {
  *
  * @param {object} task a wire Task DTO from `issue list`
  * @param {{ageMs?: number, roleSet?: object|null, primaryKind?: string|null, kindOrder?: string|string[]|null, kindAvailable?: ((kind: string) => boolean)|null, defaultAgent?: string|null, scanAgent?: string|null}} [input]
- * @returns {{kind: "claim", agent: string, reassign?: {from: string, to: string, reason: string}}|{kind: "defer", why: string}}
+ * @returns {{kind: "claim", agent: string, reassign?: {from: string, to: string, reason: string}}|{kind: "defer", code: string, why: string}}
  */
 export function planPatrolClaim(task, input = {}) {
   const ageMs = Number(input.ageMs);
-  if (!Number.isFinite(ageMs) || ageMs < 0) return defer("patrol heartbeat age is unreadable");
+  if (!Number.isFinite(ageMs) || ageMs < 0) {
+    return defer(
+      DISPATCH_REJECT_REASON.CLAIM_IDENTITY_MISSING,
+      "patrol heartbeat age is unreadable",
+    );
+  }
   return planClaimIdentity(
     {
       identifier: String(task?.identifier ?? ""),
