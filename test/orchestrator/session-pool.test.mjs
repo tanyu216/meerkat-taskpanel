@@ -35,10 +35,12 @@ import {
   requeueCards,
 } from "../../src/orchestrator/queue.mjs";
 import { readLedger, upsertSubagent, writeLedger } from "../../src/orchestrator/ledger.mjs";
+import { readDeliveryRecords, writeDeliveryRecord } from "../../src/orchestrator/deliveries.mjs";
 import { readInterruptRequestIndex, requestInterrupt } from "../../src/orchestrator/interrupts.mjs";
 import {
   appendWorkerTurn,
   readWorkerSessions,
+  readWorkerTranscript,
   transcriptFile,
   workerKey,
 } from "../../src/orchestrator/worker-session.mjs";
@@ -2114,6 +2116,15 @@ describe("session pool", () => {
     fail = false;
     await pool.tick();
     assert.equal(readCards(f.dir).value.cards.find((entry) => entry.card === "T-1").status, "done");
+    // TP-0580 — the two attempts' run records are one merged trail, ordered by
+    // a seq that continues across the requeue instead of restarting at 1.
+    const transcript = readWorkerTranscript(f.dir, workerKey("T-1", 1));
+    assert.deepEqual(
+      transcript.turns.map((turn) => turn.seq),
+      [1, 2, 3],
+      "attempt 2's rows follow attempt 1's with continuing seqs",
+    );
+    assert.equal(transcript.turns[1].kind, "dispatch", "attempt 2 opens after attempt 1's rows");
     await pool.stop();
   });
 
@@ -6989,6 +7000,331 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
       logs.some((entry) => entry.meta?.event === "card_turn" && entry.meta?.outcome === "ok"),
       `the turn still finished: ${JSON.stringify(logs.filter((e) => e.meta?.event === "card_turn"))}`,
     );
+    await pool.stop();
+  });
+});
+
+describe("pending delivery redelivery — TP-0576 待交付/补交付", () => {
+  const waitUntil = async (predicate, timeoutMs = 5000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return true;
+      await waitMs(10);
+    }
+    return predicate();
+  };
+
+  /** A `processing` worker row exactly as a crash mid-window leaves it. */
+  function claimedWorkerRow(f, over = {}) {
+    enqueueCard(join(f.dir), {
+      ...card(f, "T-1", f.app),
+      round: 1,
+      worker_key: workerKey("T-1", 1),
+      ...over,
+    });
+    claimCards(join(f.dir), { claimedBy: f.app, pid: 999999, limit: 1 });
+  }
+
+  function seedDelivery(f, over = {}) {
+    const seeded = writeDeliveryRecord(join(f.dir), {
+      id: "T-1-worker",
+      card: "T-1",
+      role: "worker",
+      round: 1,
+      outcome: "completed",
+      report: "did the work",
+      sessionKey: workerKey("T-1", 1),
+      actorKind: "claude",
+      ...over,
+    });
+    assert.equal(seeded.ok, true, seeded.error);
+    return seeded;
+  }
+
+  function seedResumableSession(f) {
+    writeFileSync(
+      join(f.dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        projects: {
+          [workerKey("T-1", 1)]: {
+            kind: "worker-session",
+            card: "T-1",
+            round: 1,
+            worktree: f.app,
+            cwd: f.app,
+            sessionId: "sid-old",
+            status: "running",
+            startedAt: new Date().toISOString(),
+            lastUsedAt: new Date().toISOString(),
+          },
+        },
+      }),
+    );
+  }
+
+  it("settles a completed record left in the crash window before reattach resumes the turn", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    seedResumableSession(f);
+    claimedWorkerRow(f);
+    seedDelivery(f);
+    // runSession owns the startup passes (drain → delivery drain → reattach):
+    // the in-process pool has no boot IIFE of its own.
+    const home = join(f.dir, "home");
+    for (const name of ["meerkat-cli", "meerkat-director"]) {
+      const dir = join(home, ".claude", "skills", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    }
+    const fake = fakePool();
+    const logs = [];
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const running = runSession(
+      { ...optsFor(f, { home }), sessionPollMs: 10_000 },
+      {
+        log: (line, meta) => logs.push({ line, meta }),
+        kindPool: fake,
+        signal: controller.signal,
+        // The delivery and dead-row clocks stay off: the boot IIFE owns this leg.
+        deliveryScanMs: 3_600_000,
+        deadRowScanMs: 3_600_000,
+        poolHeartbeatMs: 10_000,
+      },
+    );
+    assert.equal(
+      await waitFor(() => logs.some((entry) => /pool started/.test(entry.line))),
+      true,
+      logs.map((entry) => entry.line).join("\n"),
+    );
+
+    assert.equal(
+      await waitUntil(() => readCards(f.dir).value.cards[0].status === "done"),
+      true,
+      "the boot drain walked the row terminal from the record",
+    );
+    assert.equal(
+      fake.opened.filter((handle) => handle.role === "worker").length,
+      0,
+      "no turn was resumed for an already-finished handoff",
+    );
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, [], "the record is consumed");
+
+    const ledger = readLedger(join(f.dir)).value;
+    const rows = ledger.subagents.filter((entry) => entry.sessionKey === workerKey("T-1", 1));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, "completed", "the crash-cost ledger row is rebuilt");
+
+    controller.abort();
+    await running;
+  });
+
+  it("redelivering the same completed record twice advances the state once", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    claimedWorkerRow(f);
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f);
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(readCards(f.dir).value.cards[0].status, "done");
+
+    // The same terminal state, redelivered: the record re-seeded exactly as a
+    // crash after the consequences but before the unlink would leave it.
+    seedDelivery(f);
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(readCards(f.dir).value.cards[0].status, "done", "no second walk");
+    const rows = readLedger(join(f.dir)).value.subagents.filter(
+      (entry) => entry.sessionKey === workerKey("T-1", 1) && entry.status === "completed",
+    );
+    assert.equal(rows.length, 1, "no second ledger row");
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, []);
+    await pool.stop();
+  });
+
+  it("redelivers the attempt-cap hold once — a moved card is never held again", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    claimedWorkerRow(f);
+    // The board reads in_progress until our own hold moves it to blocked.
+    let boardReads = 0;
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+      revalidateCard: () => {
+        boardReads += 1;
+        return boardReads === 1
+          ? { ok: true, status: "in_progress", error: null }
+          : { ok: true, status: "blocked", error: null };
+      },
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f, {
+      outcome: "failed",
+      report: "spawn failed",
+      error: "spawn failed",
+      hold: { code: "HANDOFF_FAILED", blockedReason: "resource" },
+      attempts: 3,
+    });
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(readCards(f.dir).value.cards[0].status, "failed", "the walk is completed too");
+    const holds = () => calls().filter((argv) => argv.includes("T-1") && argv.includes("blocked")).length;
+    const comments = () => calls().filter((argv) => argv.includes("comment") && argv.includes("add")).length;
+    assert.ok(comments() >= 1, `the hold carries its comment: ${JSON.stringify(calls())}`);
+
+    seedDelivery(f, {
+      outcome: "failed",
+      report: "spawn failed",
+      error: "spawn failed",
+      hold: { code: "HANDOFF_FAILED", blockedReason: "resource" },
+      attempts: 3,
+    });
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(comments(), comments() === 0 ? 0 : 1, "no second hold comment");
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, [], "the moved card drops the record");
+    await pool.stop();
+  });
+
+  it("keeps a failed record while the board is unreadable, and applies it when the board returns", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    claimedWorkerRow(f);
+    let boardUp = false;
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+      revalidateCard: () =>
+        boardUp
+          ? { ok: true, status: "in_progress", error: null }
+          : { ok: false, status: null, error: "board down" },
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f, {
+      outcome: "failed",
+      error: "spawn failed",
+      hold: { code: "HANDOFF_FAILED", blockedReason: "resource" },
+    });
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(readCards(f.dir).value.cards[0].status, "failed", "the local walk still applies");
+    assert.equal(readDeliveryRecords(join(f.dir)).records.length, 1, "the hold waits for the board");
+    assert.equal(
+      calls().filter((argv) => argv.includes("move")).length,
+      0,
+      "an unreadable board never moves a card",
+    );
+
+    boardUp = true;
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.ok(
+      calls().some((argv) => argv.includes("move") && argv.includes("blocked")),
+      `the hold lands once the board is back: ${JSON.stringify(calls())}`,
+    );
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, []);
+    await pool.stop();
+  });
+
+  it("drops a record whose row moved to a newer round", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    claimedWorkerRow(f, { round: 2, worker_key: workerKey("T-1", 2) });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f, { round: 1 });
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.equal(readCards(f.dir).value.cards[0].status, "processing", "the live round is untouched");
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, [], "the stale record is dropped");
+    assert.equal(readLedger(join(f.dir)).value.subagents.length, 0);
+    await pool.stop();
+  });
+
+  it("drops a record whose queue row is gone", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f, { id: "GONE-worker", card: "GONE" });
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    assert.deepEqual(readDeliveryRecords(join(f.dir)).records, []);
+    await pool.stop();
+  });
+
+  it("never duplicates a ledger row the crash window already wrote", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    claimedWorkerRow(f);
+    const key = workerKey("T-1", 1);
+    writeLedger(join(f.dir), {
+      version: 1,
+      subagents: [
+        {
+          version: 1,
+          sessionKey: key,
+          actorKind: "claude",
+          subagentId: "sid-x",
+          role: "worker",
+          lane: "worker",
+          card: "T-1",
+          type: "card-session",
+          status: "completed",
+          startedAt: new Date().toISOString(),
+          lastSeenAt: new Date().toISOString(),
+          lastResult: "worker session turn completed",
+        },
+      ],
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    seedDelivery(f);
+    assert.equal((await pool.drainDeliveries()).ok, true);
+    const rows = readLedger(join(f.dir)).value.subagents;
+    assert.equal(rows.length, 1, "no second ledger row");
+    assert.equal(rows[0].subagentId, "sid-x", "the recorded session id survives");
+    await pool.stop();
+  });
+
+  it("a settled turn leaves its record for the drain to consume", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fakePool(),
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app), round: 1, worker_key: workerKey("T-1", 1) });
+    await pool.tick();
+    assert.equal(readCards(f.dir).value.cards[0].status, "done");
+    const [entry] = readDeliveryRecords(join(f.dir)).records;
+    assert.ok(entry, "the settlement wrote its witness");
+    assert.equal(entry.outcome, "completed");
+    assert.equal(entry.card, "T-1");
+    assert.equal(entry.sessionKey, workerKey("T-1", 1));
     await pool.stop();
   });
 });
