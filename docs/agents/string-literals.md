@@ -145,7 +145,7 @@ the loop meaning to its constant, keep the local meaning spelled.
 | `running` | ledger row `LEDGER_STATUS.RUNNING`; pool `POOL_VERDICT.RUNNING`; supervisor `SUPERVISOR_VERDICT.RUNNING` | worker/session record phase; board `running` / `presence.running`; continue-lock acquisition reason |
 | `done` | queue row `QUEUE_STATUS.DONE` | card status `STATUS_DONE`; CLI flag / message word; watch outcome; browser mirror |
 | `starting` | pool `POOL_VERDICT.STARTING` | subscriber connection state; TaskPanel guard state; continue-lock reason |
-| `absent` | supervisor `SUPERVISOR_VERDICT.ABSENT` | lane landing state; close-out card state; peer-liveness evidence; role-record state; cron unit presence; the config watcher's watched-file stat-signature state |
+| `absent` | supervisor `SUPERVISOR_VERDICT.ABSENT` | lane landing state; close-out card state; peer-liveness evidence; role-record state; cron unit presence; the config file's presence state |
 | `question` | queue kind `QUEUE_KIND.QUESTION` | `COMMENT_KIND.QUESTION`; waiting-reason kind; CLI flag / wire field name |
 | `pending` | queue row `QUEUE_STATUS.PENDING` | `INTAKE_STATUS.PENDING`; acceptance report row status |
 | `busy` | supervisor `SUPERVISOR_VERDICT.BUSY` | the cards-queue file lock's busy reason |
@@ -489,7 +489,7 @@ of a domain value.
 | `off` | `src/foundation/log.mjs` | the log level name and its aliases | exempt — log-level vocabulary |
 | `off` | `src/foundation/scheduling.mjs` | the `off` acceptance mode | bind `ACCEPTANCE_MODE.OFF` |
 | `off` | `src/orchestrator/passes.mjs` | an on/off display word in the startup log | exempt — presentation word in a log line |
-| `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | exempt — the label-GC switch's two-word vocabulary |
+| `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | exempt — the label-GC switch's two-word vocabulary (TP-0561's hot reload re-spells it; baseline 2 → 3) |
 | `off` | `web/src/components/combo/ComboField.vue` | the `autocomplete: "off"` HTML attribute value | exempt — language-necessary — an HTML attribute value |
 | `out_of_bounds` | `src/foundation/sla-patrol.mjs` | the blocked reason releasable by an assignee change | bind `BLOCKED_REASON.OUT_OF_BOUNDS` |
 | `parent` | `src/cli/commands/issue.mjs` | the table column label and the `--parent` flag/key | exempt — field / CLI / UI position |
