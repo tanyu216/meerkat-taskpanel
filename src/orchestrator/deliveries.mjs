@@ -21,13 +21,10 @@
 import { mkdirSync, readFileSync, readdirSync, rmSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { BLOCKED_REASON } from "../foundation/board-vocabulary.mjs";
-import { STATE_FILES } from "../foundation/loop-state.mjs";
+import { BLOCKED_REASON, ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { DELIVERY_OUTCOMES, STATE_FILES } from "../foundation/loop-state.mjs";
 
 import { WORKER_TRANSCRIPT_TURN_CHARS } from "./worker-session.mjs";
-
-/** The outcomes a record carries — the walks that have a consequence to lose. */
-export const DELIVERY_OUTCOMES = Object.freeze(["completed", "failed"]);
 
 /** The record file for one queue row id. */
 function deliveryFile(stateDir, id) {
@@ -63,7 +60,7 @@ function normaliseDeliveryRecord(record) {
     version: 1,
     id,
     card,
-    role: typeof value.role === "string" && value.role !== "" ? value.role : "worker",
+    role: typeof value.role === "string" && value.role !== "" ? value.role : ROLE_LANE.WORKER,
     round: Number.isFinite(Number(value.round)) && Number(value.round) > 0 ? Number(value.round) : 1,
     outcome,
     // The delivery report, clipped to the same bound as the transcript turn

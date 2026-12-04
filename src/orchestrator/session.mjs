@@ -151,6 +151,7 @@ import {
   CPU_SAMPLE_WINDOW_MS,
   DEAD_ROW_SCAN_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  DELIVERY_OUTCOME,
   LEDGER_STATUS,
   OPENER_TIMEOUT_MS,
   POOL_HEARTBEAT_MS,
@@ -2348,7 +2349,7 @@ export function createSessionPool(input = {}) {
         dropped += 1;
         continue;
       }
-      if (record.outcome === "completed") {
+      if (record.outcome === DELIVERY_OUTCOME.COMPLETED) {
         if (isTerminalCardRow(row) !== true) {
           const walked = completeCards(stateDir, [row.id]);
           if (walked.ok !== true) continue;
@@ -2358,7 +2359,7 @@ export function createSessionPool(input = {}) {
         applied += 1;
         log(`session: redelivered the completed turn for ${row.card} (round ${record.round})`, {
           event: "delivery_redelivered",
-          outcome: "completed",
+          outcome: DELIVERY_OUTCOME.COMPLETED,
           card: row.card,
           round: record.round,
         });
@@ -2395,7 +2396,7 @@ export function createSessionPool(input = {}) {
       applied += 1;
       log(`session: redelivered the failed turn for ${row.card} (round ${record.round})`, {
         event: "delivery_redelivered",
-        outcome: "failed",
+        outcome: DELIVERY_OUTCOME.FAILED,
         card: row.card,
         round: record.round,
       });
@@ -3750,7 +3751,7 @@ export function createSessionPool(input = {}) {
       // drain consumes it here within a beat, and from disk after a crash.
       const walked = completeCards(stateDir, [row.id], {
         delivery: {
-          outcome: "completed",
+          outcome: DELIVERY_OUTCOME.COMPLETED,
           report: String(outcome.result ?? ""),
           sessionKey: job.key,
           actorKind: opts.actorKind,
@@ -3830,7 +3831,7 @@ export function createSessionPool(input = {}) {
         status: QUEUE_STATUS.FAILED,
         error: `worker session resume/replay failed: ${error}`,
         delivery: {
-          outcome: "failed",
+          outcome: DELIVERY_OUTCOME.FAILED,
           report: error,
           error: `worker session resume/replay failed: ${error}`,
           hold: { code: "WORKER_SESSION_UNRESTORABLE", blockedReason: BLOCKED_REASON.RESOURCE },
@@ -4085,7 +4086,7 @@ export function createSessionPool(input = {}) {
     const result = requeueCards(stateDir, [row.id], {
       error,
       delivery: {
-        outcome: "failed",
+        outcome: DELIVERY_OUTCOME.FAILED,
         report: error,
         hold: { code: "HANDOFF_FAILED", blockedReason: BLOCKED_REASON.RESOURCE },
       },
