@@ -145,7 +145,7 @@ the loop meaning to its constant, keep the local meaning spelled.
 | `running` | ledger row `LEDGER_STATUS.RUNNING`; pool `POOL_VERDICT.RUNNING`; supervisor `SUPERVISOR_VERDICT.RUNNING` | worker/session record phase; board `running` / `presence.running`; continue-lock acquisition reason |
 | `done` | queue row `QUEUE_STATUS.DONE` | card status `STATUS_DONE`; CLI flag / message word; watch outcome; browser mirror |
 | `starting` | pool `POOL_VERDICT.STARTING` | subscriber connection state; TaskPanel guard state; continue-lock reason |
-| `absent` | supervisor `SUPERVISOR_VERDICT.ABSENT` | lane landing state; close-out card state; peer-liveness evidence; role-record state; cron unit presence |
+| `absent` | supervisor `SUPERVISOR_VERDICT.ABSENT` | lane landing state; close-out card state; peer-liveness evidence; role-record state; cron unit presence; the config file's presence state |
 | `question` | queue kind `QUEUE_KIND.QUESTION` | `COMMENT_KIND.QUESTION`; waiting-reason kind; CLI flag / wire field name |
 | `pending` | queue row `QUEUE_STATUS.PENDING` | `INTAKE_STATUS.PENDING`; acceptance report row status |
 | `busy` | supervisor `SUPERVISOR_VERDICT.BUSY` | the cards-queue file lock's busy reason |
