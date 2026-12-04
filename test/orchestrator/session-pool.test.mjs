@@ -194,20 +194,42 @@ function installRole(dir, { id, agent, lanes, kind = "claude", systemPrompt = nu
 }
 
 /** Stub the loop's `taskctl` child and return the argv it was called with. */
+/**
+ * The sentinel CLI. Every call appends one `{argv, input}` line to
+ * `calls.jsonl`; `calls()` reads the argv arrays (what nearly every assertion
+ * matches) and `calls.inputs()` reads the stdin bodies index-aligned with
+ * them — since TP-0563 a comment body no longer rides argv, it is piped
+ * behind `--file -` (the same shape the loop-entries sentinel records).
+ */
 function recordCli(f) {
   const calls = join(f.dir, "calls.jsonl");
   writeFileSync(
     join(f.dir, "cli.mjs"),
     [
-      'import { appendFileSync } from "node:fs";',
-      `appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+      'import { appendFileSync, readSync } from "node:fs";',
+      "const argv = process.argv.slice(2);",
+      // A body rides stdin (`--file -`): both runners hand the child a closed
+      // or /dev/null stdin when there is no input, so the loop ends at EOF.
+      "const chunks = [];",
+      "for (;;) {",
+      "  const buf = Buffer.alloc(65536);",
+      "  let n = 0;",
+      "  try { n = readSync(0, buf); } catch { break; }",
+      "  if (n <= 0) break;",
+      "  chunks.push(buf.subarray(0, n));",
+      "}",
+      'const input = Buffer.concat(chunks).toString("utf8");',
+      `appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ argv, input }) + "\\n");`,
       'process.stdout.write(JSON.stringify({ ok: true, data: {} }));',
     ].join("\n"),
   );
-  return () =>
+  const rows = () =>
     existsSync(calls)
       ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
       : [];
+  const read = () => rows().map((row) => row.argv);
+  read.inputs = () => rows().map((row) => row.input);
+  return read;
 }
 
 /** Force a queue row's attempt counter (a retry of a previous turn). */
@@ -6276,13 +6298,15 @@ describe("dead rows are recovered at once (TP-0277)", () => {
       ),
       `the card is held after the cap: ${JSON.stringify(recorded)}`,
     );
+    // TP-0563 — the hold comment's body rides stdin behind `--file -`, so the
+    // reason is matched in the recorded stdin input, never in argv.
+    const commentAt = recorded.findIndex(
+      (argv) => argv.includes("comment") && argv.includes("--file"),
+    );
     assert.ok(
-      recorded.some(
-        (argv) =>
-          argv.includes("comment") &&
-          argv.some((arg) => /worker session recovery exhausted/.test(arg)),
-      ),
-      `the hold names the reason: ${JSON.stringify(recorded)}`,
+      commentAt !== -1 &&
+        /worker session recovery exhausted/.test(calls.inputs()[commentAt] ?? ""),
+      `the hold names the reason: ${JSON.stringify(recorded)} inputs: ${JSON.stringify(calls.inputs())}`,
     );
   });
 
