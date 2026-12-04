@@ -32,6 +32,7 @@ import {
 } from "../foundation/board-vocabulary.mjs";
 import { QUESTION_LANE_ROLE, QUEUE_KIND } from "../foundation/loop-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
+import { formatRejectRecordLine } from "../foundation/reject-record.mjs";
 import { PROJECT_DIR_CODES } from "../foundation/project-dir.mjs";
 import {
   buildHandoff,
@@ -1144,7 +1145,9 @@ export async function runWorkflowTick(deps) {
           break;
 
         case "reject_task": {
-          const body = `VERDICT: REJECT (review ${action.review_ref}, round ${action.round}).\n\n${
+          // The record line is the rework breaker's count source (TP-0597):
+          // one composer, one shape, whatever the guard reads it back with.
+          const body = `${formatRejectRecordLine({ reviewRef: action.review_ref, round: action.round })}\n\n${
             action.findings === "" ? "(the reviewer recorded no findings)" : action.findings
           }`;
           // Marker first, note second: a refused move below is retried on the
@@ -1167,7 +1170,7 @@ export async function runWorkflowTick(deps) {
         }
 
         case "reject_epic": {
-          const body = `VERDICT: REJECT (review ${action.review_ref}, round ${action.round}).\n\n${
+          const body = `${formatRejectRecordLine({ reviewRef: action.review_ref, round: action.round })}\n\n${
             action.findings === "" ? "(the reviewer recorded no findings)" : action.findings
           }`;
           const created = await step(createFixChild, "create_fix_child", action);
@@ -1218,7 +1221,7 @@ export async function runWorkflowTick(deps) {
           const digest = action.digest ?? {};
           const mustFix = Array.isArray(action.must_fix) ? action.must_fix : [];
           const body = [
-            `VERDICT: REJECT (review ${action.review_ref}, round ${action.round}).`,
+            formatRejectRecordLine({ reviewRef: action.review_ref, round: action.round }),
             "",
             action.findings === "" ? "(the reviewer recorded no findings)" : action.findings,
             "",

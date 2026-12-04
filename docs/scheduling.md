@@ -214,6 +214,43 @@ changing with it; it does not parse prose.
 - A one-shot pass is bounded by its CLI child bound; an unreadable board fails the pass, not
   the process.
 
+### Guard counts: where each lives, and what the guard reads
+
+Every bounded cycle's counter and its bound are pinned by the recovery inventory
+(`test/contract/recovery-inventory.test.mjs`). This is where each count **lives** and what
+its guard **reads** — the audit-as-state-machine rule (TP-0597) is: when record rows already
+carry the count, the guard reads the rows, and a separate counter is at most a migration
+mirror.
+
+**Loop side** (JSON files under the loop state dir; a failed dispatch never reaches the
+board, so there is no record surface to derive from — building one is a recorded decision,
+not a drift):
+
+| Count | Lives in | Guard |
+|---|---|---|
+| delivery attempts | queue row `attempts` (`cards.queue.json`) | cap 3 → row `failed` + hold; `rowDispatches` bounds the director lane (2) |
+| crash recoveries | queue row `recoveries`, the session rows' own counters | cap 3 → park |
+| admission-deferral streak | `deferrals.json` `count` (plus `claim_refusals`) | alert 3, hold 5, dispatch 3 (`shouldHoldDeferral`) |
+| boot-failure streak | the boot ledger | `BOOT_FAILURE_THRESHOLD` 3 |
+
+**Board side** (SQLite; every write leaves a `task_activities` row and `comments` refuses
+UPDATE/DELETE, so the comment trail is an append-only record):
+
+| Count | Lives in | Guard reads |
+|---|---|---|
+| applied rework rejections | the `VERDICT: REJECT (review …, round …).` record comments (`foundation/reject-record.mjs` owns the shape) | **the record rows**, through `comments.countAppliedRejections` → `reviewRejectEpoch`; `meta.review_rejects` stays written as the mirror and retires after the dual-source period |
+| review re-dispatches | `meta.review_retry` on the review card | the mirror (the reopen note's body embeds prose, and the reopen moves are shared with human moves — a weaker record signature; the next candidate) |
+| landing-resolution rejections | `meta.landing_resolution_rejects` on the resolution card | the mirror (the `escalate` tier reset writes `0`, so the epoch needs a decision first) |
+| delivery/rework rounds | `delivery_round`, `meta.rework_round` | markers, not counters — already record-carried |
+| handoff round settlement | `meta.handoff_consumed_round` / `handoff_declined_round` | markers through the one reader (`foundation/handoff-round.mjs`) |
+
+The record read has one named failure mode: a crash between the rejection's `setMeta` and
+its comment leaves the mirror one ahead of the record, and the record wins — costing at most
+one extra rework round before the human hold, never a premature park (at-most-once is the
+deliberate bias). An evolution's rejection posts the same record line but is a **replan**
+(ADR [0027](adr/0027-evolution-is-a-card-kind.md)); the rework breaker never reads an
+evolution card, so the line's meaning is partitioned by the card's own kind.
+
 ### Settled levels
 
 `taskctl loop` (and `doctor`) report the pool's state from one shared verdict:
