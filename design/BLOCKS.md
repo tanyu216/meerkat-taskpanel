@@ -153,6 +153,14 @@ written, and **no removal control exists here or in the bar**. Pressing the name
 force** is a **no-op**: a dropdown does not close itself when the value it already states is
 picked again, so R13 seg2's clear-the-name toggle is withdrawn with the `✕` and the one removal
 path is the control's own `Assignee: All` row (B04).
+*(The Active-agents design round — TP-0613, 2026-12-04 — retired the write half too: a press
+on a name is now `setView("agents")` plus the name as the **role parameter**, the same move as
+the fifth nav row landed on that name. The control keeps its whole surface — four static rows,
+the named-value domain, the search rows, whose press is now the one writer of a named assignee
+value — and the capsule still renders from the control's value exactly as above. The name
+button's state attribute is `aria-current` (true when it names the role the Agents view is
+showing), not `aria-pressed`. `design/fidelity-r13.md` §11 is the retirement record; B28 below
+is the view it lands on. The shipped app runs the R13 修订 semantics until P4 lands.)*
 The R11 face is otherwise unchanged — no shell, no border, no padding at rest — and the name
 button takes its `:focus-visible` ring and answers `Enter`/`Space` by being a real button. In
 the ≤1023px rail the whole `.td-agent-text` span is hidden, the items go with it, and that is
@@ -1809,6 +1817,36 @@ separate properties, and the lifecycle shows up again in the activity feed
 are what the autocomplete offers, with the same kinds and platforms. The reporter roster is
 not declared — it is read off the cards' `data-reporter` at first pass, which today yields
 `Terry` alone. Neither roster is editable from the interface; both grow by being used.
+
+---
+
+## B28 · Agents view (the Active-agents design round, TP-0613)
+
+The sidebar's **fifth destination** (`[data-nav-item="agents"]`, the nav's count going 4 → 5,
+the same kind of frozen-baseline extension M1's `waiting` was) and the view it opens: the role
+observability page the parent epic (TP-0610) asked for — the Multica agent-page value (online
+status, recent runs, outcome rate, cost) on this board's own roster. **`prototype-only` until
+P4 (TP-0614) ships it**; `design/fidelity-agents-view.md` is the contract, `DESIGN.md` §38 the
+prose, and the sidebar half of the round (the press's retirement) is `design/fidelity-r13.md`
+§11.
+
+| Region | Hooks |
+|---|---|
+| Root | `[data-agents-view]` — `hidden` at rest; carries `data-agents-role` when a role is in force (**the one truth**: present = scoped, absent = the overview face) |
+| Head | `[data-agents-head]` → `[data-agents-title]` (`agents.title`) + the description (a `data-i18n` seat only, no hook of its own — B26/B27's rule) |
+| Roster | `[data-agents-roster]` → `[data-agents-row]` × roles — `data-agents-name` + `data-agents-platform`; the identity half is one real button `[data-agents-select]` (presence `[data-presence]` + the name + the platform badge + at most one `[data-agents-now]`, the read-only running-card pill), the metrics half is display-only |
+| Metrics | `[data-agents-metric]` × **5** per row — `turns | outcome | duration | cost | lastActive` (the domain, not the demo's shape); a cell with no data behind it renders an em dash and names the reason on `title` (P2's contract: missing data never becomes 0); cost is the claude platform's alone |
+| Runs | `[data-agents-runs]` → head (`[data-agents-runs-title]` with the scope chip `[data-agents-runs-role]`) · the unselected hint `[data-agents-runs-unselected]` · the empty state `[data-agents-runs-empty]` · the table `[data-agents-runs-body]` (column-head row + `[data-agents-run-group]` × roles → `[data-agents-run]` rows) |
+| Run row | `data-run-outcome` (`running | completed | failed`, the dot coloured through `--status-color`) · `[data-agents-run-id]` (platform badge + session id, the drawer segment's materials) · `[data-agents-run-duration]` · `[data-agents-run-cost]` · `[data-agents-run-started]` — read-only |
+
+The selection model is one writer and one reader: `selectAgentsRole()` writes the root's
+attribute, `renderAgentsView()` restates every row's `aria-current`, the scope chip and the one
+visible run face in a single pass. Two entries, one model: the nav row arrives with no role;
+a press on a sidebar roster name arrives with the name as the role parameter
+(`design/fidelity-r13.md` §11 — the press writes no filter value). The view's own rows select
+too, a repeat select is idempotent, and the demo's `linus` holds no runs in the window, so the
+empty state is reachable by press alone. `main.td-main`'s fifth child; with the script off the
+page is whole and merely `hidden`.
 
 ---
 
