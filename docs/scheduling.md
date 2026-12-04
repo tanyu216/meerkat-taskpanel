@@ -339,7 +339,10 @@ session pool (`taskctl pool`, one process, sessions keyed by actor kind)
   the native session is gone, the pool replays a bounded, supervisor-owned transcript (the
   last 12 worker turns, ≤ 8 000 characters) and marks the record `resumed_by_replay`; if
   replay fails too, the row fails and the doctor raises it. The supervisor never silently
-  starts a second worker for a card whose session it could not restore.
+  starts a second worker for a card whose session it could not restore. Every transcript
+  row carries a `seq` allocated under the transcript's own file lock (TP-0580): a retry's
+  rows continue the previous attempt's numbering instead of restarting at 1, and the
+  replay renders the merged rows in seq order — the ordering key, not the row's timestamp.
 - **Rework continuity** — a rejection reuses the rejected round's worktree and branch and
   **rekeys the live worker process in place** (`r<n>` → `r<n+1>`): no spawn, no re-brief.
   If the process is gone, the bounded transcript is copied to the new key and replayed.
