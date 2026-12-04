@@ -151,7 +151,9 @@ the loop meaning to its constant, keep the local meaning spelled.
 | `busy` | supervisor `SUPERVISOR_VERDICT.BUSY` | the cards-queue file lock's busy reason |
 | `partial` | supervisor `SUPERVISOR_VERDICT.PARTIAL` | `ACCEPTANCE_STATUS.PARTIAL` |
 | `external` | control mode `CONTROL_MODE.EXTERNAL` | the `BLOCKED_REASON.EXTERNAL` declaration |
-| `handoff`, `processing`, `dispatched`, `spawned`, `completed`, `gone`, `unresponsive`, `wedged`, `configured-idle`, `internal` | their one loop constant | none in the tree; a new local meaning needs a recorded allow-list row |
+| `completed` | ledger row `LEDGER_STATUS.COMPLETED` | the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`) — the redelivery drain's read/log and the `completeCards` witness in `session.mjs` |
+| `failed` | queue row `QUEUE_STATUS.FAILED` / ledger row `LEDGER_STATUS.FAILED` | the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`); the card-turn outcome, the CLI flag and the board/browser mirrors have their own rows |
+| `handoff`, `processing`, `dispatched`, `spawned`, `gone`, `unresponsive`, `wedged`, `configured-idle`, `internal` | their one loop constant | none in the tree; a new local meaning needs a recorded allow-list row |
 
 `LIVE_STATUSES` keeps `reattaching` as a plain literal: it is a legacy live-status a stale
 `subagents.state.json` row may carry, with no writer in this tree. It is **not** a
