@@ -3841,8 +3841,8 @@ export function createSessionPool(input = {}) {
     runCli(
       opts,
       BOARD_ACTOR_ID,
-      ["comment", "add", card, "--kind", COMMENT_KIND.NOTE, "--body", body],
-      { actorKind: SYSTEM_KIND },
+      ["comment", "add", card, "--kind", COMMENT_KIND.NOTE, "--file", "-"],
+      { actorKind: SYSTEM_KIND, input: body },
     );
   }
 

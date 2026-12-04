@@ -3,7 +3,8 @@
  *
  * Comments are append-only at the database level, so the two things worth
  * pinning are that `--kind` is honoured (a `decision` is what a reviewer reads)
- * and that there is nowhere to edit one.
+ * and that there is nowhere to edit one. Since TP-0563 the body's only source
+ * is `--file <path|->` — the inline `--body` flag is gone.
  */
 
 import assert from "node:assert/strict";
@@ -23,7 +24,9 @@ describe("cli/comment", () => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
 
-      const added = dataOf(run(["comment", "add", "DEMO-0001", "--body", "looks good", "--kind", "decision", "--json"]));
+      const body = join(makeTempDir(), "body.md");
+      writeFileSync(body, "looks good", "utf8");
+      const added = dataOf(run(["comment", "add", "DEMO-0001", "--file", body, "--kind", "decision", "--json"]));
       assert.equal(added.comment.kind, "decision");
       assert.equal(added.comment.body, "looks good");
       assert.equal(added.comment.author_kind, "human", "an unnamed caller is a local human");
@@ -50,9 +53,14 @@ describe("cli/comment", () => {
     await withCli(async ({ run }) => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
-      run(["comment", "add", "DEMO-0001", "--body", "first", "--kind", "note", "--json"]);
+
+      const first = join(makeTempDir(), "first.md");
+      const second = join(makeTempDir(), "second.md");
+      writeFileSync(first, "first", "utf8");
+      writeFileSync(second, "second", "utf8");
+      run(["comment", "add", "DEMO-0001", "--file", first, "--kind", "note", "--json"]);
       await new Promise((resolve) => setTimeout(resolve, 5));
-      run(["comment", "add", "DEMO-0001", "--body", "second", "--kind", "note", "--json"]);
+      run(["comment", "add", "DEMO-0001", "--file", second, "--kind", "note", "--json"]);
 
       const listed = dataOf(run(["comment", "list", "DEMO-0001", "--json"]));
       assert.deepEqual(listed.comments.map((c) => c.body), ["second", "first"]);
@@ -62,7 +70,7 @@ describe("cli/comment", () => {
     });
   });
 
-  it("reads the body from --file or stdin, and requires exactly one source", async () => {
+  it("reads the body only from --file <path|->, which is required", async () => {
     await withCli(async ({ run }) => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
@@ -78,14 +86,13 @@ describe("cli/comment", () => {
       assert.equal(fromStdin.comment.body, "from stdin");
 
       const neither = run(["comment", "add", "DEMO-0001", "--json"]);
-      assert.equal(neither.status, 2, "a comment with no body is a usage error");
+      assert.equal(neither.status, 2, "a comment with no --file is a usage error");
       assert.equal(errorOf(neither).code, "CLI_USAGE");
 
-      // The long-standing precedence: when both are given, `--file` is the body.
-      const both = dataOf(
-        run(["comment", "add", "DEMO-0001", "--body", "ignored", "--file", file, "--json"]),
-      );
-      assert.equal(both.comment.body, "from a file");
+      // The inline channel is gone, not optional: `--body` is an unknown flag.
+      const inline = run(["comment", "add", "DEMO-0001", "--body", "x", "--json"]);
+      assert.equal(inline.status, 2, "--body is no longer a flag");
+      assert.equal(errorOf(inline).code, "CLI_USAGE");
     });
   });
 
@@ -94,9 +101,11 @@ describe("cli/comment", () => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
 
+      const body = join(makeTempDir(), "body.md");
+      writeFileSync(body, "see the two anchors", "utf8");
       const added = dataOf(run([
         "comment", "add", "DEMO-0001",
-        "--body", "see the two anchors",
+        "--file", body,
         "--ref", "issue:DEMO-0002",
         "--ref", "commit:abc1234",
         "--json",
@@ -110,9 +119,11 @@ describe("cli/comment", () => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
 
+      const body = join(makeTempDir(), "body.md");
+      writeFileSync(body, "docs/plan.md is ready — please confirm the open items", "utf8");
       const added = dataOf(run([
         "comment", "add", "DEMO-0001",
-        "--body", "docs/plan.md is ready — please confirm the open items",
+        "--file", body,
         "--kind", "confirm_request",
         "--json",
       ]));
@@ -130,14 +141,16 @@ describe("cli/comment", () => {
 
       const added = dataOf(
         run(
-          ["comment", "add", "DEMO-0001", "--body", "ignored", "--file", "-", "--kind", "change", "--json"],
+          ["comment", "add", "DEMO-0001", "--file", "-", "--kind", "change", "--json"],
           { input: "body from stdin\n", env: {} },
         ),
       );
       assert.equal(added.comment.body, "body from stdin\n");
 
+      const stdinBody = join(makeTempDir(), "hi.md");
+      writeFileSync(stdinBody, "hi", "utf8");
       const asAgent = dataOf(
-        run(["comment", "add", "DEMO-0001", "--body", "hi", "--agent", "linus", "--json"]),
+        run(["comment", "add", "DEMO-0001", "--file", stdinBody, "--agent", "linus", "--json"]),
       );
       assert.equal(asAgent.comment.author.display_name, "linus");
     });
@@ -148,7 +161,9 @@ describe("cli/comment", () => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
 
-      const bad = run(["comment", "add", "DEMO-0001", "--body", "x", "--kind", "nonsense", "--json"]);
+      const body = join(dataDir, "body.md");
+      writeFileSync(body, "x", "utf8");
+      const bad = run(["comment", "add", "DEMO-0001", "--file", body, "--kind", "nonsense", "--json"]);
       assert.equal(bad.status, 1);
       assert.equal(errorOf(bad).code, "VALIDATION_FAILED");
 
@@ -160,7 +175,7 @@ describe("cli/comment", () => {
 });
 
 describe("cli/comment — reading the body from a file", () => {
-  it("reads --file from a real path, and refuses a body that is neither", async () => {
+  it("reads --file from a real path, and refuses a missing one as CLI_IO with the path", async () => {
     await withCli(async ({ run, dataDir }) => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
@@ -168,13 +183,16 @@ describe("cli/comment — reading the body from a file", () => {
       const fs = await import("node:fs");
       const file = `${dataDir}/body.md`;
       fs.writeFileSync(file, "# from a file\n");
-      const added = dataOf(run(["comment", "add", "DEMO-0001", "--body", "ignored", "--file", file, "--json"]));
+      const added = dataOf(run(["comment", "add", "DEMO-0001", "--file", file, "--json"]));
       assert.equal(added.comment.body, "# from a file\n");
 
-      // A `--file` that is not there is an IO failure, not a silent empty body.
-      const missing = run(["comment", "add", "DEMO-0001", "--body", "x", "--file", `${dataDir}/nope.md`, "--json"]);
+      // A `--file` that is not there is a named IO failure, not a silent empty
+      // body — the path is in the message (the parseReport precedent).
+      const missing = run(["comment", "add", "DEMO-0001", "--file", `${dataDir}/nope.md`, "--json"]);
       assert.equal(missing.status, 1);
-      assert.match(missing.stdout, /ENOENT|no such file/i);
+      assert.equal(errorOf(missing).code, "CLI_IO");
+      assert.match(errorOf(missing).message, /nope\.md/);
+      assert.match(errorOf(missing).message, /comment body/);
     });
   });
 });

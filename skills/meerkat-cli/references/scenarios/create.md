@@ -13,7 +13,7 @@ Splitting an epic is covered below; a project's multi-role epic shape is its
 Resolve the project's directory first: `taskctl project dir <id> --json`. `PROJECT_DIR_UNMAPPED`,
 `dir: null` or a path that does not exist means this machine cannot create the card locally. Do
 not call `issue create` — it would land a card no supervisor here can work. Submit an intake
-request instead: `taskctl intake create --project <id> --text "…" --idem "<key>"` — the CLI
+request instead: `taskctl intake create --project <id> --file <path|-> --idem "<key>"` — the CLI
 face of `POST /api/v1/intake` (`project_id`, `text`, `idem`). The board's `intake_requested`
 event routes it to the supervisor whose `projects.json` carries the project; it files the cards
 and answers `consumed` or `failed` with the reason — never a permanent `pending`. Read it with
@@ -72,9 +72,9 @@ exist. Never infer it from the kind or a defect. The INSERT gate:
 
 ## Write the description as Markdown
 
-`--description` takes any string; write it as Markdown: at least one `##` heading plus a
-list, a table or a code block — never one wall of plain text, never HTML. Commands, paths and
-logs go in fenced code. Template:
+`--description-file <path|->` carries it; any string is legal. Write Markdown with at least
+one `##` heading, a list, table or code block — never one wall of plain text, never HTML.
+Commands, paths and logs go in fenced code. Template:
 
 ```md
 ## 目标
@@ -146,11 +146,11 @@ nobody says "upload it". Attach it straight after the create; a plan is stored a
 
 ```bash
 taskctl --as-human issue create --project <p> --title "…" --kind task [--assignee <role>] --acceptance "…"
-taskctl attachment add <ref> --file <path> --name plan.md   # the plan's one name; create has no --file
+taskctl attachment add <ref> --file <path> --name plan.md   # the plan's one name
 ```
 
 Anything else keeps its own name. The worker reads the card, never this conversation: attach it
-and point `--description` at it. A file named without a path gets one question for the path —
+and point `--description-file` at it. A file named without a path gets one question for the path —
 never go hunting for a document nobody named.
 
 ## When the work is an epic

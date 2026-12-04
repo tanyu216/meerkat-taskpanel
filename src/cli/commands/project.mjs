@@ -34,6 +34,7 @@ import {
   writeProjectMap,
 } from "../../foundation/project-dir.mjs";
 import { fields, table } from "../output/human.mjs";
+import { readTextSource } from "./text-source.mjs";
 
 /** `--meta k=v` repeated, in order, as a plain object. */
 function metaOf(flags) {
@@ -680,9 +681,7 @@ export const COMMANDS = [
       }
       const text = ctx.flags.file === undefined
         ? ctx.flags.set
-        : ctx.flags.file === "-"
-          ? await ctx.readStdin()
-          : await ctx.readFile(ctx.flags.file);
+        : await readTextSource(ctx, ctx.flags.file);
       const { readme } = await ctx.client.put(`/api/v1/projects/${id}/readme`, { readme: text });
       return {
         data: { readme },

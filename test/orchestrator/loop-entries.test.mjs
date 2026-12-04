@@ -1428,9 +1428,19 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     writeFileSync(
       script,
       [
-        'import { appendFileSync } from "node:fs";',
+        'import { appendFileSync, readSync } from "node:fs";',
         "const argv = process.argv.slice(2);",
-        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        // The audit comment's body rides stdin (`--file -`), so both are logged.
+        "const chunks = [];",
+        "for (;;) {",
+        "  const buf = Buffer.alloc(65536);",
+        "  let n = 0;",
+        "  try { n = readSync(0, buf); } catch { break; }",
+        "  if (n <= 0) break;",
+        "  chunks.push(buf.subarray(0, n));",
+        "}",
+        'const input = Buffer.concat(chunks).toString("utf8");',
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify({ argv, input })}\\n`);",
         "const at = argv.indexOf('assign');",
         "let data = { candidates: [], tasks: [], actions: [], comments: [] };",
         "if (at !== -1) data = { task: { identifier: 'T-1', version: 4 } };",
@@ -1453,19 +1463,20 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     assert.equal(result.version, 4, "the post-assign version is handed to the claim");
 
     const all = calls(record);
-    const assign = all.find((call) => call.includes("assign"));
+    const assign = all.find((call) => call.argv.includes("assign"));
     assert.ok(assign, "the route is rewritten first");
-    assert.equal(assign[assign.indexOf("--assignee") + 1], "Worker");
-    assert.equal(assign[assign.indexOf("--if-version") + 1], "3", "the scan's version guards the reassignment");
-    assert.equal(assign[assign.indexOf("--agent") + 1], "Board");
-    assert.equal(assign[assign.indexOf("--actor-kind") + 1], "system");
+    assert.equal(assign.argv[assign.argv.indexOf("--assignee") + 1], "Worker");
+    assert.equal(assign.argv[assign.argv.indexOf("--if-version") + 1], "3", "the scan's version guards the reassignment");
+    assert.equal(assign.argv[assign.argv.indexOf("--agent") + 1], "Board");
+    assert.equal(assign.argv[assign.argv.indexOf("--actor-kind") + 1], "system");
 
-    const comment = all.find((call) => call.includes("comment") && call.includes("add"));
+    const comment = all.find((call) => call.argv.includes("comment") && call.argv.includes("add"));
     assert.ok(comment, "the fallback is auditable");
-    assert.equal(comment[comment.indexOf("--kind") + 1], "change");
-    assert.match(comment.join(" "), /Ghost/);
-    assert.match(comment.join(" "), /not installed/);
-    assert.equal(comment[comment.indexOf("--agent") + 1], "Board");
+    assert.equal(comment.argv[comment.argv.indexOf("--kind") + 1], "change");
+    assert.equal(comment.argv[comment.argv.indexOf("--file") + 1], "-", "the body rides stdin");
+    assert.match(comment.input, /Ghost/);
+    assert.match(comment.input, /not installed/);
+    assert.equal(comment.argv[comment.argv.indexOf("--agent") + 1], "Board");
   });
 
   it("claims a stale patrol card as the planned assignee, never the holder", () => {

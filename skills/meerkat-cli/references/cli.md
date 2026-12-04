@@ -54,7 +54,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | `issue list [--project] [--status <s>]… [--assignee <name>\|--assignee-id <id>] [--parent <ref>] [--kind <kind>] [--label <label>]… [--target <value>] [--meta <key>=<value>]… [--review-of <ref>] [--identifier <ref>]… [--active] [--counts] [--limit] [--include-archived] [--order-debug]` | See [cli/issue.md](cli/issue.md). |
 | `issue candidates --assignee <name> [--stale] [--include-unassigned] [--order-debug]` | See [cli/issue.md](cli/issue.md). Each row carries `assignee`/`assignee_id`/`assignee_kind`. |
 | `issue get <id\|identifier> [--limit <n>]` | See [cli/issue.md](cli/issue.md). Carries the full card plus its comments, reports, relations, sessions and attachments in one read. |
-| `issue update <ref> [--title] [--description] [--priority] [--kind] [--label]… [--meta k=v]… [--goal <text>] [--criterion <text>]… [--criterion-command <text>=<cmd>]… [--evolution-slice-rounds <n>] [--evolution-max-rounds <n>] [--evolution-freeze] [--acceptance <text>]… [--drop-acceptance <text>]… [--acceptance-revision <n>] [--acceptance-mode off\|auto\|human [--reason "<why>"]]` | See [cli/issue.md](cli/issue.md). |
+| `issue update <ref> [--title] [--description-file <path\|->] [--priority] [--kind] [--label]… [--meta k=v]… [--goal <text>] [--criterion <text>]… [--criterion-command <text>=<cmd>]… [--evolution-slice-rounds <n>] [--evolution-max-rounds <n>] [--evolution-freeze] [--acceptance <text>]… [--drop-acceptance <text>]… [--acceptance-revision <n>] [--acceptance-mode off\|auto\|human [--reason "<why>"]]` | See [cli/issue.md](cli/issue.md). |
 | `issue move <ref> <status> [--allow-steal --reason "<why>"] [--no-report --reason "<why>"] [--awaiting-reason E1..E5] [--question "<text>"] [--blocked-reason <word>]` | See [cli/issue.md](cli/issue.md). |
 | `issue reopen <ref> --reason "<why>"` | See [cli/issue.md](cli/issue.md). |
 | `issue claim <ref> [--check-blockers] [--allow-steal --reason "<why>"]` | See [cli/issue.md](cli/issue.md). |
@@ -75,7 +75,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | `--acceptance <text>` | See [cli/issue.md](cli/issue.md). |
 | `--assignee <text>` / `--assignee-id <id>` / `--assignee-kind <platform\|human>` | See [cli/issue.md](cli/issue.md). |
 | `--reporter <text>` / `--reporter-id <id>` / `--reporter-kind <platform\|human>` | See [cli/issue.md](cli/issue.md). |
-| `--description <md>` | See [cli/issue.md](cli/issue.md). |
+| `--description-file <path\|->` | See [cli/issue.md](cli/issue.md). |
 | `--priority <low\|medium\|high\|urgent>` | See [cli/issue.md](cli/issue.md). |
 | `--kind task\|epic\|review\|evolution` | See [cli/issue.md](cli/issue.md). |
 | `--goal <text>` | See [cli/issue.md](cli/issue.md). |
@@ -94,7 +94,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | Command | Purpose |
 |---|---|
 | `comment list <ref> [--kind <kind>] [--limit <n>]` | See [cli/files.md](cli/files.md). |
-| `comment add <ref> (--body <text> \| --file <path\|->) [--kind discuss\|decision\|confirm\|confirm_request\|change\|note\|defect\|question] [--ref <kind:id>]…` | See [cli/files.md](cli/files.md). |
+| `comment add <ref> --file <path\|-> [--kind discuss\|decision\|confirm\|confirm_request\|change\|note\|defect\|question] [--ref <kind:id>]…` | See [cli/files.md](cli/files.md). |
 ### `relation`
 
 | Command | Purpose |
@@ -106,7 +106,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 
 | Command | Purpose |
 |---|---|
-| `intake create --project <id> --text <text> [--idem <key>]` | Submit a free-text work description; the board routes it by `project_id` to the supervisor that carries the project, and that supervisor's decision lane files the cards. `--idem` makes a retried submit return the first request. |
+| `intake create --project <id> --file <path\|-> [--idem <key>]` | Submit a free-text work description; the board routes it by `project_id` to the supervisor that carries the project, whose decision lane files the cards. `--idem` makes a retried submit return the first request. |
 | `intake list [--status pending\|consumed\|failed] [--project <id>] [--limit <n>]` | Read requests oldest first; the supervisor's pending scan. |
 | `intake get <id>` | Read one request. |
 | `intake complete <id> --created <ref> [--created <ref>]…` | Record the cards a request produced (comma-separated lists are accepted). |

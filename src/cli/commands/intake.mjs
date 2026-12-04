@@ -16,6 +16,7 @@
  */
 
 import { table } from "../output/human.mjs";
+import { readTextSourceNamed } from "./text-source.mjs";
 
 /** `--created a,b --created c` → `["a","b","c"]`. */
 function createdRefs(value) {
@@ -37,17 +38,21 @@ export const COMMANDS = [
   {
     name: "create",
     summary: "Submit a free-text work description; the supervisor that carries the project files the cards.",
-    usage: "intake create --project <id> --text <text> [--idem <key>]",
+    usage: "intake create --project <id> --file <path|-> [--idem <key>]",
     positionals: [],
     flags: [
       { flag: "project", key: "project", as: "string", value: "<id>", required: true, summary: "The project the cards will belong to." },
-      { flag: "text", key: "text", as: "string", value: "<text>", required: true, summary: "What should be true when the work is done." },
+      { flag: "file", key: "file", as: "string", value: "<path|->", required: true, summary: "Read the work description from a file, or `-` for stdin; the only text source." },
       { flag: "idem", key: "idem", as: "string", value: "<key>", summary: "Client idempotency key; a retried submit returns the first request." },
     ],
     async run(ctx) {
+      // The description's only source is a file (TP-0563), like every other
+      // body text: the registry refuses a missing `--file`, an unreadable path
+      // is the named `CLI_IO`.
+      const text = await readTextSourceNamed(ctx, ctx.flags.file, "intake text");
       const { request } = await ctx.client.post("/api/v1/intake", {
         project_id: ctx.flags.project,
-        text: ctx.flags.text,
+        text,
         idem: ctx.flags.idem,
       });
       return { data: { request }, human: `submitted ${requestLine(request)}` };

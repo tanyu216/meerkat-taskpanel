@@ -10,9 +10,10 @@
  *
  * `repeat` and the coercion are *not* repeated here: both come from the field's
  * declared type, so a list field cannot be spelled as a scalar by accident. The
- * two places the CLI's own vocabulary wins are `--meta k=v` (a `kv` binding for
- * a field the wire calls an object) and `--report-file`, whose value is a path
- * the command reads and parses rather than the object it eventually sends.
+ * places the CLI's own vocabulary wins are `--meta k=v` (a `kv` binding for
+ * a field the wire calls an object) and the `--*-file` reads (`--report-file`,
+ * `--description-file`), whose value is a path the command reads and parses
+ * rather than the text or object it eventually sends.
  *
  * ## Why the CLI may import that module and not the core barrel
  *
@@ -65,7 +66,9 @@ export const SPELLING = Object.freeze({
   [TASK_OPS.create]: Object.freeze({
     project_id: { flag: "project", key: "project", value: "<id>", required: true },
     title: { value: "<text>", required: true },
-    description: { value: "<text>" },
+    // The body text arrives as a file (TP-0563): the flag names the path (or
+    // `-` for stdin), the command reads it, and the wire field stays a string.
+    description: { flag: "description-file", key: "descriptionFile", value: "<path|->" },
     status: { value: "<status>" },
     priority: { value: "<low|medium|high|urgent>" },
     kind: {
@@ -133,7 +136,9 @@ export const SPELLING = Object.freeze({
   }),
   [TASK_OPS.update]: Object.freeze({
     title: { value: "<text>" },
-    description: { value: "<text>" },
+    // Same read as create: the path (or `-`) is the flag's value, the text is
+    // read from it. An empty file clears the description.
+    description: { flag: "description-file", key: "descriptionFile", value: "<path|->" },
     priority: { value: "<priority>" },
     kind: { value: "<task|epic>" },
     labels: { flag: "label", value: "<label>" },

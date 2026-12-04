@@ -24,6 +24,20 @@ import {
 
 after(cleanupTempDirs);
 
+/** A file with `body` in it, for the file-only text channels. */
+function textFile(body, name = "description.md") {
+  const file = join(makeTempDir(), name);
+  writeFileSync(file, body, "utf8");
+  return file;
+}
+
+/** Seed one comment through the file-only body channel. */
+function commentFromFile(run, ref, kind, body, options = {}) {
+  const file = join(makeTempDir(), "comment.md");
+  writeFileSync(file, body, "utf8");
+  return run(["comment", "add", ref, "--kind", kind, "--file", file, "--json"], options);
+}
+
 /** A board with one project. */
 async function board(fn) {
   return withCli(async (ctx) => {
@@ -64,9 +78,11 @@ describe("cli/issue — wait holds for the ladder", () => {
       );
       const ref = created.task.identifier;
       dataOf(run(["issue", "claim", ref, "--agent", "alice", "--json"], { actorKind: "claude" }));
+      const question = join(makeTempDir(), "question.md");
+      writeFileSync(question, "Which option?", "utf8");
       const added = dataOf(
         run(
-          ["comment", "add", ref, "--kind", "question", "--body", "Which option?", "--agent", "alice", "--json"],
+          ["comment", "add", ref, "--kind", "question", "--file", question, "--agent", "alice", "--json"],
           { actorKind: "claude" },
         ),
       );
@@ -99,9 +115,11 @@ describe("cli/issue — wait holds for the ladder", () => {
       const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
 
       // The director's protocol: a note, then the release.
+      const decision = join(makeTempDir(), "decision.md");
+      writeFileSync(decision, "decision: B", "utf8");
       dataOf(
         run(
-          ["comment", "add", ref, "--kind", "note", "--body", "decision: B", "--agent", "alice", "--json"],
+          ["comment", "add", ref, "--kind", "note", "--file", decision, "--agent", "alice", "--json"],
           { actorKind: "claude" },
         ),
       );
@@ -246,7 +264,7 @@ describe("cli/issue — create, list, get", () => {
         "--acceptance", "gate visible",
         "--label", "infra",
         "--label", "m2",
-        "--description", "The long story.",
+        "--description-file", textFile("The long story."),
         "--meta", "team=panel",
         "--target", "repo-a",
       ]);
@@ -349,7 +367,7 @@ describe("cli/issue — create, list, get", () => {
   // CLI must not turn that into a crash.
   it("stops quietly when the reader closes the pipe early", async () => {
     await board(async ({ run, url, dataDir }) => {
-      const card = createIssue(run, ["--title", "big", "--description", "x".repeat(120_000)]);
+      const card = createIssue(run, ["--title", "big", "--description-file", textFile("x".repeat(120_000))]);
       const child = spawn(
         process.execPath,
         [
@@ -424,12 +442,19 @@ describe("cli/issue — `issue get` item read", () => {
     }
   }
 
+  /** Seed one comment through the file-only body channel. */
+  function seedComment(run, ref, kind, body) {
+    const file = join(makeTempDir(), "seed-comment.md");
+    writeFileSync(file, body, "utf8");
+    run(["comment", "add", ref, "--kind", kind, "--file", file, "--json"]);
+  }
+
   /** A card with comments, a report, a blocker edge and a session. */
   async function seeded(run) {
     const created = createIssue(run, ["--title", "Needs a progress answer"]);
     const ref = created.task.identifier;
-    run(["comment", "add", ref, "--kind", "note", "--body", "first note", "--json"]);
-    run(["comment", "add", ref, "--kind", "decision", "--body", "second note", "--json"]);
+    seedComment(run, ref, "note", "first note");
+    seedComment(run, ref, "decision", "second note");
     const blocker = createIssue(run, ["--title", "Blocker"]);
     run(["relation", "add", blocker.task.identifier, "--type", "blocks", "--target", ref, "--json"]);
     run([
@@ -691,7 +716,7 @@ describe("cli/issue — every flag the command declares", () => {
   it("create carries description, status, kind, labels, meta and both dictionary kinds", async () => {
     await board(async ({ run }) => {
       const created = createIssue(run, [
-        "--description", "a longer story",
+        "--description-file", textFile("a longer story"),
         "--status", "backlog",
         "--kind", "epic",
         "--priority", "urgent",
@@ -729,7 +754,7 @@ describe("cli/issue — every flag the command declares", () => {
       const updated = dataOf(
         run([
           "issue", "update", "DEMO-0001",
-          "--description", "d",
+          "--description-file", textFile("d"),
           "--priority", "low",
           "--kind", "epic",
           "--label", "one", "--label", "two",
@@ -1024,16 +1049,14 @@ describe("cli/issue — the evolution kind (ADR 0027)", () => {
       assert.equal(draft.task.status, "backlog");
       assert.equal(draft.task.evolution.frozen_at, undefined);
 
-      run(["comment", "add", draft.task.identifier, "--kind", "confirm_request", "--body", "confirm?", "--json"], {
-        actorKind: "agent",
-      });
+      commentFromFile(run, draft.task.identifier, "confirm_request", "confirm?", { actorKind: "agent" });
       const early = run(
         ["issue", "update", draft.task.identifier, "--evolution-freeze", "--json"],
         { actorKind: "agent" },
       );
       assert.equal(errorOf(early).code, "VALIDATION_FAILED");
 
-      run(["comment", "add", draft.task.identifier, "--kind", "confirm", "--body", "confirmed", "--json"]);
+      commentFromFile(run, draft.task.identifier, "confirm", "confirmed");
       const frozen = dataOf(
         run(["issue", "update", draft.task.identifier, "--evolution-freeze", "--json"], {
           actorKind: "agent",
@@ -2164,15 +2187,59 @@ describe("cli/issue — asking a question in awaiting (0034)", () => {
       dataOf(
         // No identity flags: the harness injects `--as-human`, and the board
         // treats that as the human's decision.
-        run([
-          "comment", "add", card.task.identifier,
-          "--kind", "confirm", "--body", "v2", "--json",
-        ]),
+        commentFromFile(run, card.task.identifier, "confirm", "v2"),
       );
       const after = dataOf(run(["issue", "get", card.task.identifier, "--json"]));
       assert.equal(after.task.status, "todo");
       assert.equal(after.task.delivery_round, 1, "an answer is not a reopen");
       assert.equal(after.task.claimed_by, null, "the dormant claim is released");
+    });
+  });
+});
+
+describe("cli/issue — the description rides a file (TP-0563)", () => {
+  it("create reads the description from stdin with `-`", async () => {
+    await board(async ({ run }) => {
+      const created = dataOf(
+        run(
+          ["issue", "create", "--project", "demo", "--title", "Piped", "--description-file", "-", "--json"],
+          { input: "described over stdin" },
+        ),
+      );
+      assert.equal(created.task.description, "described over stdin");
+    });
+  });
+
+  it("an empty file clears the description, and an absent flag leaves it untouched", async () => {
+    await board(async ({ run }) => {
+      createIssue(run, ["--description-file", textFile("first story")]);
+      assert.equal(dataOf(run(["issue", "get", "DEMO-0001", "--json"])).task.description, "first story");
+
+      const cleared = dataOf(
+        run(["issue", "update", "DEMO-0001", "--description-file", textFile(""), "--json"]),
+      );
+      assert.equal(cleared.task.description, "", "an empty file means an empty description");
+
+      const untouched = dataOf(run(["issue", "update", "DEMO-0001", "--title", "Renamed", "--json"]));
+      assert.equal(untouched.task.description, "", "no flag, no description key on the wire");
+      assert.equal(untouched.task.title, "Renamed");
+    });
+  });
+
+  it("refuses the inline --description flag, and a missing file is CLI_IO", async () => {
+    await board(async ({ run }) => {
+      createIssue(run);
+      const inline = run(["issue", "update", "DEMO-0001", "--description", "d", "--json"]);
+      assert.equal(inline.status, 2, "--description is no longer a flag");
+      assert.equal(errorOf(inline).code, "CLI_USAGE");
+
+      const missing = run(
+        ["issue", "update", "DEMO-0001", "--description-file", "nope.md", "--json"],
+      );
+      assert.equal(missing.status, 1);
+      assert.equal(errorOf(missing).code, "CLI_IO");
+      assert.match(errorOf(missing).message, /nope\.md/);
+      assert.match(errorOf(missing).message, /description/);
     });
   });
 });

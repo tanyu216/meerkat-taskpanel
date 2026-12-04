@@ -149,7 +149,7 @@ later child — start a *new* container instead.
 
 ```bash
 taskctl issue update <ref> --kind epic       # the card keeps its status
-taskctl comment add <ref> --kind note --body "split into N cards: …"
+taskctl comment add <ref> --kind note --file <path|->   # names the split
 taskctl issue create --project <p> --title "…" [--assignee <role>] --target <t> --acceptance "…"
 taskctl relation add <ref> --type parent --target <child>     # <ref> is the parent
 ```

@@ -127,7 +127,7 @@ function isoNow(now) {
  * Write the detector's records onto the board, once each.
  *
  * @param {{
- *   invoke: (args: string[]) => {ok: boolean, error?: string|null},
+ *   invoke: (args: string[], options?: object) => {ok: boolean, error?: string|null},
  *   stateDir: string, records?: object[], complete?: boolean,
  *   now?: number|string, log?: (line: string, meta?: object) => void,
  * }} input `complete: false` means the caller's board read was a page: an
@@ -161,7 +161,10 @@ export function announceStalls(input) {
       );
       continue;
     }
-    const wrote = invoke(["comment", "add", ref, "--kind", COMMENT_KIND.NOTE, "--body", stallCommentBody(record)]);
+    const wrote = invoke(
+      ["comment", "add", ref, "--kind", COMMENT_KIND.NOTE, "--file", "-"],
+      { input: stallCommentBody(record) },
+    );
     if (!wrote.ok) {
       log(
         `stall: could not write the ${record.reason ?? "stall"} note on ${ref} ` +

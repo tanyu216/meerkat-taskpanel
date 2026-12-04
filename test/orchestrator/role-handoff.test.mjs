@@ -230,9 +230,11 @@ describe("handoffs without a role stay byte-identical", () => {
     // Re-pinned when the example comment in Step 1 began naming the thing — the
     // acceptance checklist filled in when the card was picked up — instead of
     // board shorthand, matching the board skill's plain-words rule.
+    // Re-pinned for TP-0563: every body/comment example writes through the
+    // file channel (--file -), and the description create goes --description-file -.
     assert.equal(
       hash(buildHandoff(WORKER_INPUT)),
-      "8c1c449a2a2ee300f7abf8c9de50206e38f9595fdd35a8084e93e920e69ceef6",
+      "df91b559d430dc9107bb688e9158e04d78783b9398ca8bfbf86ebaf199055864",
     );
   });
 
@@ -252,9 +254,11 @@ describe("handoffs without a role stay byte-identical", () => {
     // the second container kind.
     // Re-pinned when a non-commit delivery began to verify at its artifact or
     // operation record: a worker's general result can leave git.
+    // Re-pinned for TP-0563: the Step 0 note writes through the file channel
+    // (--file -), one line with the body named in a trailing comment.
     assert.equal(
       hash(buildReviewHandoff(REVIEW_INPUT)),
-      "3c0bdfb09c584bd564f949579bedb33f16f2ab058a3621c9a56652861e710d5b",
+      "db72420979127186ac367abe6892454f395d562b69c140142ced25a52965addb",
     );
   });
 });

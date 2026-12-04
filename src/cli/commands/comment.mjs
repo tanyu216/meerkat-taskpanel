@@ -7,8 +7,8 @@
  */
 
 import { COMMENT_KINDS } from "../../foundation/board-vocabulary.mjs";
-import { usageError } from "../../foundation/transport/errors.mjs";
 import { table } from "../output/human.mjs";
+import { readTextSourceNamed } from "./text-source.mjs";
 
 export const COMMANDS = [
   {
@@ -46,13 +46,18 @@ export const COMMANDS = [
   {
     name: "add",
     summary: "Append a Markdown comment.",
-    usage:
-      "comment add <id|identifier> (--body <text> | --file <path|->) [--kind <kind>] [--ref <kind:id>]…",
+    usage: "comment add <id|identifier> --file <path|-> [--kind <kind>] [--ref <kind:id>]…",
     positionals: [{ name: "ref", summary: "Task id or identifier." }],
     flags: [
-      { flag: "body", key: "body", as: "string", value: "<text>", summary: "The comment text, as Markdown; or use --file." },
       { flag: "kind", key: "kind", as: "string", value: "<kind>", summary: `${COMMENT_KINDS.join("|")} (default: note)` },
-      { flag: "file", key: "file", as: "string", value: "<path|->", summary: "Read the Markdown body from a file or stdin." },
+      {
+        flag: "file",
+        key: "file",
+        as: "string",
+        value: "<path|->",
+        required: true,
+        summary: "Read the Markdown body from a file, or `-` for stdin; the only body source.",
+      },
       {
         flag: "ref",
         key: "refs",
@@ -63,19 +68,11 @@ export const COMMANDS = [
       },
     ],
     async run(ctx) {
-      // Two ways to name one value. `--file` wins when both are given (the
-      // long-standing precedence); neither is the one refusal worth making
-      // explicit, because the request would otherwise carry an empty body.
-      if (ctx.flags.body === undefined && ctx.flags.file === undefined) {
-        throw usageError("comment add needs --body or --file", {
-          hint: { fix: "pass --body <text>, or --file <path|-> to read it" },
-        });
-      }
-      const body = ctx.flags.file === undefined
-        ? ctx.flags.body
-        : ctx.flags.file === "-"
-          ? await ctx.readStdin()
-          : await ctx.readFile(ctx.flags.file);
+      // The body's only source is a file (TP-0563): write it once and pass the
+      // path, or pipe it — the text enters the transcript once either way. The
+      // registry refuses a missing `--file` before run, and a path that cannot
+      // be read is the named `CLI_IO`.
+      const body = await readTextSourceNamed(ctx, ctx.flags.file, "comment body");
       const { comment } = await ctx.client.post(
         `/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}/comments`,
         { body, kind: ctx.flags.kind, refs: ctx.flags.refs },

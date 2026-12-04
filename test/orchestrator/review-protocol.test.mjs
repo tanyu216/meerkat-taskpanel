@@ -89,12 +89,11 @@ describe("the review-card protocol", () => {
   });
 
   it("binds the free-text review fields in the --flag=value form", () => {
-    // TP-0401 — title, description, target and idem are free text too: a card's
-    // title or a target could grow a leading `--`, and the space form would
-    // read it as a new flag. Every free-text field uses the `=` form, one rule
-    // for all of them.
+    // TP-0401 — title, target and idem are free text: a card's title or a
+    // target could grow a leading `--`, and the space form would read it as a
+    // new flag. They use the `=` form, one rule for all of them.
     const args = reviewCreateArgs(ACTION);
-    for (const field of ["title", "description", "target", "idem"]) {
+    for (const field of ["title", "target", "idem"]) {
       const flag = `--${field}`;
       assert.equal(
         args.includes(flag),
@@ -106,9 +105,11 @@ describe("the review-card protocol", () => {
         `${flag} must be bound with =: ${JSON.stringify(args)}`,
       );
     }
+    // TP-0563 — the description no longer rides argv at all: the loop pipes it
+    // as stdin behind `--description-file -`, so no token can be misread.
+    assert.deepEqual(flagValue(args, "--description-file"), "-");
     const flags = tokenize(args).flags;
     assert.deepEqual(flags.get("title"), [ACTION.title]);
-    assert.deepEqual(flags.get("description"), [ACTION.description]);
     assert.deepEqual(flags.get("target"), [ACTION.target]);
     assert.deepEqual(flags.get("idem"), [ACTION.idem]);
   });
@@ -164,10 +165,14 @@ describe("the review-card protocol", () => {
       // Run as the loop does. The CLI harness otherwise injects `--as-human`,
       // which would give this card a human reporter and hide a regression.
       const created = dataOf(
-        ctx.run([...reviewCreateArgs(action), "--json"], { actorKind: "system" }),
+        ctx.run([...reviewCreateArgs(action), "--json"], {
+          actorKind: "system",
+          input: action.description,
+        }),
       );
 
       assert.equal(created.task.reporter, null, "an automated review card names no human");
+      assert.equal(created.task.description, action.description, "the piped description landed");
       assert.equal(created.task.review_of_id, original.task.id);
       assert.equal(created.task.review_round, 1);
       assert.equal(created.task.meta.review_of, original.task.identifier);
