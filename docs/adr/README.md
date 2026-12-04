@@ -63,7 +63,7 @@ what a change must comply with.
 | [0042](0042-worktree-guard-scope-is-a-committed-project-file.md) | `docs/agents/worktree-scope.json` decides the worktree guard's scope: `enforce` arms or disarms the project, `free` names the repo-relative subtrees that stay writable; absent, the rules page remains the marker | Proposed |
 | [0043](0043-a-collection-answers-status-an-item-answers-content.md) | A collection (`issue list`) answers status and routing; an item (`issue get`) answers the full card plus its direct collections in one read; `--include` is removed | Proposed |
 | [0044](0044-codeql-alert-threshold-matches-ts-42.md) | The CodeQL check-run threshold stays at High or higher, matching TS-42's High/Critical posture; alerts are dispositioned in GitHub with a recorded reason | Proposed |
-| [0045](0045-the-decision-lanes-board-surface-is-an-allowlist.md) | The decision lane's board surface is a fail-closed allowlist: the loop pins `TASKCTL_LANE` at spawn and the CLI refuses off-surface verbs with `LANE_VERB_FORBIDDEN` before any board contact | Accepted |
+| [0046](0046-the-decision-lanes-board-surface-is-an-allowlist.md) | The decision lane's board surface is a fail-closed allowlist: the loop pins `TASKCTL_LANE` at spawn and the CLI refuses off-surface verbs with `LANE_VERB_FORBIDDEN` before any board contact | Accepted |
 
 ## Writing one
 
