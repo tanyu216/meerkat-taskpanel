@@ -347,10 +347,11 @@ describe("install.sh: --supervisor=enable previews the lines it would install", 
     const path = `${bin}:${process.env.PATH}`;
     const loop = join(home, ".meerkat-taskpanel", "loop");
     const log = join(home, ".meerkat-taskpanel", "logs", "supervisor.log");
+    const notify = join(home, ".meerkat-taskpanel", "notify.mjs");
     const expected = [
       `PATH=${unitPath(NODE_DIR, { cliDir: bin, shimDir: join(home, ".claude", "bin"), scheduler: "cron" })}`,
       `* * * * * ${NODE} ${ROOT}/src/cli/index.mjs run --ping-once --actor-kind claude --agent alice --log ${log} --state-dir ${loop} >/dev/null 2>&1`,
-      `*/10 * * * * ${NODE} ${ROOT}/src/cli/index.mjs run --continue-once --actor-kind claude --agent alice --log ${log} --state-dir ${loop} >/dev/null 2>&1`,
+      `*/10 * * * * ${NODE} ${ROOT}/src/cli/index.mjs run --continue-once --actor-kind claude --agent alice --log ${log} --state-dir ${loop} --notify ${notify} >/dev/null 2>&1`,
     ];
 
     const dry = runInstall(

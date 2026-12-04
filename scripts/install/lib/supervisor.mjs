@@ -589,8 +589,10 @@ export function cronContentLines(paths) {
   const cronPath = env.TP_UNIT_PATH_CRON || unitPath(dirname(node), { scheduler: "cron" });
 
   // The unit runs `taskctl run …`; a bare shim needs no interpreter, a `.mjs`
-  // entry is named through the pinned node above.
-  const line = (schedule, once) =>
+  // entry is named through the pinned node above. The continue turn runs
+  // patrol + workflow, so it carries the alert notifier the units point at
+  // (`TP_NOTIFY`, exported beside the rest); ping emits no alerts.
+  const line = (schedule, once, notify) =>
     [
       schedule,
       ...(paths.cliNeedsNode ? [node, paths.cli] : [paths.cli]),
@@ -602,11 +604,16 @@ export function cronContentLines(paths) {
       `--agent ${paths.agent}`,
       `--log ${paths.log}`,
       `--state-dir ${paths.stateDir}`,
+      ...(notify ? [`--notify ${notify}`] : []),
       ">/dev/null 2>&1",
     ].join(" ");
   const pingCron = env.TP_PING_CRON || "* * * * *";
   const continueCron = env.TP_CONTINUE_CRON || "*/10 * * * *";
-  return [`PATH=${cronPath}`, line(pingCron, "--ping-once"), line(continueCron, "--continue-once")];
+  return [
+    `PATH=${cronPath}`,
+    line(pingCron, "--ping-once"),
+    line(continueCron, "--continue-once", env.TP_NOTIFY),
+  ];
 }
 
 /** The full cron block (markers + content lines). */
