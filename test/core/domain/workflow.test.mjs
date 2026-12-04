@@ -45,6 +45,7 @@ import {
   reviewIdemKey,
   reviewOf,
   reviewRoundOf,
+  reviewRejectEpoch,
   reworkIdemKey,
   roundOf,
 } from "../../../src/core/domain/workflow.mjs";
@@ -1994,6 +1995,135 @@ describe("loop breakers — a human release wins", () => {
 // ---------------------------------------------------------------------------
 // Landing resolutions — the verdict survives a semantic conflict
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Breakers are constitution (TP-0595) — config may tighten, never relax
+// ---------------------------------------------------------------------------
+
+describe("breakers are constitution (TP-0595)", () => {
+  const tick = (tasks, config = {}) =>
+    planWorkflowTick({ tasks, verdicts: {}, reportsByRef: {}, config: { ...CONFIG, ...config } });
+
+  it("clamps the rework bound the epoch reads", () => {
+    // `reviewRejectEpoch` is the one reader: the hold decision, the hold's
+    // marker and any display all see the same clamped number.
+    assert.equal(
+      reviewRejectEpoch(card({ meta: { review_rejects: "9" } }), { reworkMaxRounds: 99 }).max,
+      4,
+      "a configured 99 cannot buy a ninth rejection",
+    );
+    assert.equal(reviewRejectEpoch(card(), { reworkMaxRounds: 2 }).max, 2, "tightening is honored");
+    assert.equal(
+      reviewRejectEpoch(card(), { reworkMaxRounds: 0 }).max,
+      4,
+      "a non-positive bound is not a bound",
+    );
+    assert.equal(reviewRejectEpoch(card(), {}).max, 4);
+  });
+
+  it("parks at the constant however high the configured rework bound", () => {
+    const result = tick(
+      [card({ status: "todo", delivery_round: 5, meta: { review_rejects: "4", loop_hold_retry_base: "0" } })],
+      { reworkMaxRounds: 99 },
+    );
+    assert.deepEqual(types(result), ["hold_card"]);
+    assert.equal(result.actions[0].code, "rework_cap");
+    assert.equal(
+      result.actions[0].marker.loop_hold_retry_base,
+      "4",
+      "the epoch records the constant, not the requested bound",
+    );
+  });
+
+  it("caps one pass at 20 writes however high the configured cap", () => {
+    const tasks = Array.from({ length: 25 }, (_, index) =>
+      card({ identifier: `T-${index + 1}`, status_changed_at: `2026-10-19T09:00:0${index % 10}.000Z` }),
+    );
+    const result = planWorkflowTick({ tasks, config: { ...CONFIG, maxActions: 99 }, now: NOW });
+    assert.equal(result.actions.length, 20, "the write cap is the constant, not the config");
+    // All 25 deliveries are dispatches, so the overflow surfaces as
+    // `dispatch_capped` — and its cap is the clamped constant.
+    assert.equal(result.alerts.find((alert) => alert.type === "dispatch_capped")?.cap, 20);
+  });
+
+  it("caps dispatch planning at the same constant", () => {
+    const tasks = Array.from({ length: 25 }, (_, index) =>
+      card({ identifier: `T-${index + 1}`, status_changed_at: `2026-10-19T09:00:0${index % 10}.000Z` }),
+    );
+    const result = planReviewDispatch({ tasks, config: { ...CONFIG, maxActions: 99 } });
+    assert.ok(
+      result.actions.length <= 20,
+      `dispatch planned ${result.actions.length} writes past the clamped cap`,
+    );
+  });
+
+  it("keeps a zero tightening and clamps the reopen bound", () => {
+    // "Write nothing" is a legal tightening: 0 stays 0 instead of relaxing to 20.
+    const zero = planReviewDispatch({ tasks: [card()], config: { ...CONFIG, maxActions: 0 } });
+    assert.deepEqual(zero.actions, []);
+    // A configured 99 cannot buy a third verdict re-dispatch: retry 2 meets the
+    // clamped bound of 2 and the gap reaches the human.
+    const epic = card({ kind: "epic", identifier: "E-1" });
+    const child = card({ identifier: "T-9", status: "done", parent_id: "id-E-1" });
+    const review = reviewCard({
+      meta: { review_of: "E-1", flow: "B", review_round: 1, review_retry: "2" },
+    });
+    const exhausted = planReviewOutcomes({
+      tasks: [epic, child, review],
+      verdicts: { "T-2": { ok: true, verdict: "APPROVE", findings: "", report: REVIEWER_REPORT } },
+      reportsByRef: {},
+      config: { ...CONFIG, reviewReopenMax: 99 },
+    });
+    assert.deepEqual(exhausted.actions.map((action) => action.type), ["hold_card"]);
+    assert.equal(exhausted.actions[0].code, "review_reopen_exhausted");
+  });
+
+  it("clamps the evolution default fill to the safety cap", () => {
+    // The brief/evolutionCard shapes mirror the evolution describe above.
+    const brief = (fields = {}) => ({
+      goal: "reach the goal",
+      criteria: ["the gate is green", "the docs match"],
+      evaluation: { "the gate is green": "review", "the docs match": "review" },
+      slice_rounds: 12,
+      max_rounds: 12,
+      frozen_by: "Terry",
+      frozen_at: "2026-11-17T00:00:00.000Z",
+      ...fields,
+    });
+    const evolutionCard = (fields = {}) =>
+      card({
+        id: "id-E-1",
+        identifier: "E-1",
+        title: "Evolve the thing",
+        status: "todo",
+        kind: "evolution",
+        assignee_id: null,
+        assignee: null,
+        evolution: brief(),
+        ...fields,
+      });
+    const unset = { slice_rounds: undefined, max_rounds: undefined };
+
+    const relaxed = planWorkflowTick({
+      tasks: [evolutionCard({ delivery_round: 13, evolution: brief(unset) })],
+      config: { ...CONFIG, evolutionMaxRounds: 99 },
+      now: NOW,
+    });
+    assert.deepEqual(types(relaxed), ["hold_card"], "an operator default of 99 cannot unfreeze the cap");
+    assert.equal(relaxed.actions[0].code, "evolution_cap");
+
+    const frozen = planWorkflowTick({
+      tasks: [evolutionCard({ delivery_round: 13, evolution: brief({ slice_rounds: 12, max_rounds: 20 }) })],
+      config: { ...CONFIG, evolutionMaxRounds: 99 },
+      now: NOW,
+    });
+    assert.deepEqual(
+      types(frozen),
+      ["dispatch_evolution_plan"],
+      "a person's freeze wins above the constant; the clamp binds only the default fill",
+    );
+  });
+});
 
 describe("landing resolutions", () => {
   const approveDelta = {
