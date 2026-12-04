@@ -595,6 +595,7 @@ of a domain value.
 | `unknown` | `src/orchestrator/session.mjs` | the display fallback for an absent/unreadable field | bind `UNKNOWN_VALUE` |
 | `unknown` | `src/orchestrator/stall-notify.mjs` | the display fallback for an absent/unreadable field | bind `UNKNOWN_VALUE` |
 | `unknown` | `src/orchestrator/status.mjs` | the display fallback for an absent/unreadable field | bind `UNKNOWN_VALUE` |
+| `unknown` | `src/orchestrator/turn-errors.mjs` | the failure classifier's deny-by-default verdict (ADR 0046) | exempt — failure-reason vocabulary — a local word meaning 'nothing matched', `FAILURE_REASON.UNKNOWN`'s own declaration (TP-0578; baseline 1, TP-0633) |
 | `unknown` | `src/orchestrator/workspace.mjs` | the lane landing-state word | exempt — landing-state vocabulary (`landed`/`absent`/`open`/`unknown`) |
 | `unknown` | `src/orchestrator/workspace.mjs` | `CARD_STATE.UNKNOWN`'s declaration | exempt — card-state vocabulary — a second local enumeration in the same module |
 <!-- register:end -->
