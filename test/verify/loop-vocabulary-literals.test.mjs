@@ -218,6 +218,11 @@ const LOCAL_LITERALS = Object.freeze([
     value: "busy",
     meaning: "the cards-queue file lock's busy reason, not SUPERVISOR_VERDICT.BUSY",
   },
+  {
+    file: "src/server/config-watch.mjs",
+    value: "absent",
+    meaning: "the config file's presence state, not SUPERVISOR_VERDICT.ABSENT",
+  },
   // ---- alert / dropped-reason vocabularies -------------------------------------------------
   {
     file: "src/foundation/scheduling.mjs",
