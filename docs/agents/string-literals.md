@@ -489,7 +489,7 @@ of a domain value.
 | `off` | `src/foundation/log.mjs` | the log level name and its aliases | exempt — log-level vocabulary |
 | `off` | `src/foundation/scheduling.mjs` | the `off` acceptance mode | bind `ACCEPTANCE_MODE.OFF` |
 | `off` | `src/orchestrator/passes.mjs` | an on/off display word in the startup log | exempt — presentation word in a log line |
-| `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | exempt — the label-GC switch's two-word vocabulary |
+| `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | bind `LABEL_GC_OFF` — the label-GC switch's own constant |
 | `off` | `web/src/components/combo/ComboField.vue` | the `autocomplete: "off"` HTML attribute value | exempt — language-necessary — an HTML attribute value |
 | `out_of_bounds` | `src/foundation/sla-patrol.mjs` | the blocked reason releasable by an assignee change | bind `BLOCKED_REASON.OUT_OF_BOUNDS` |
 | `parent` | `src/cli/commands/issue.mjs` | the table column label and the `--parent` flag/key | exempt — field / CLI / UI position |
