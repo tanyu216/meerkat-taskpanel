@@ -26,6 +26,9 @@ import {
   retireLegacyDispatched,
   resumeCards,
 } from "../../src/orchestrator/queue.mjs";
+import {
+  readDeliveryRecords,
+} from "../../src/orchestrator/deliveries.mjs";
 
 function dirFor(t) {
   const dir = mkdtempSync(join(tmpdir(), "tp-queue-"));
@@ -982,4 +985,116 @@ describe("dead-row recovery — the process is gone, the row is work again", () 
       assert.match(result.error, /cards\.queue\.json/);
     });
   });
+});
+
+describe("pending delivery records — the walk writes the witness first", () => {
+  it("writes the record before a completed walk", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    const walked = completeCards(dir, ["T-1-worker"], {
+      delivery: { outcome: "completed", report: "did the work", sessionKey: "worker:T-1:r1" },
+    });
+    assert.equal(walked.ok, true, walked.error);
+    assert.equal(rowStatus(dir, "T-1-worker"), "done");
+    const index = readDeliveryRecords(dir);
+    assert.equal(index.records.length, 1);
+    const entry = index.records[0];
+    assert.equal(entry.id, "T-1-worker");
+    assert.equal(entry.card, "T-1");
+    assert.equal(entry.outcome, "completed");
+    assert.equal(entry.report, "did the work");
+    assert.equal(entry.sessionKey, "worker:T-1:r1");
+  });
+
+  it("writes the record with the hold witness before a failed-at-cap walk", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    bumpAttempts(dir, "T-1-worker", 2);
+    const requeued = requeueCards(dir, ["T-1-worker"], {
+      error: "spawn failed",
+      delivery: {
+        outcome: "failed",
+        report: "spawn failed",
+        hold: { code: "HANDOFF_FAILED", blockedReason: "resource" },
+      },
+    });
+    assert.equal(requeued.failed, 1, requeued.error);
+    assert.equal(rowStatus(dir, "T-1-worker"), "failed");
+    const [entry] = readDeliveryRecords(dir).records;
+    assert.equal(entry.outcome, "failed");
+    assert.deepEqual(entry.hold, { code: "HANDOFF_FAILED", blockedReason: "resource" });
+    assert.equal(entry.attempts, 3, "the record carries the count the hold body quotes");
+    assert.equal(entry.error, "spawn failed");
+  });
+
+  it("writes no record for a requeue below the attempt cap", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    const requeued = requeueCards(dir, ["T-1-worker"], {
+      error: "spawn failed",
+      delivery: { outcome: "failed", hold: { code: "HANDOFF_FAILED", blockedReason: "resource" } },
+    });
+    assert.equal(requeued.requeued, 1);
+    assert.equal(rowStatus(dir, "T-1-worker"), "pending");
+    assert.deepEqual(readDeliveryRecords(dir).records, []);
+  });
+
+  it("writes no record for a row that is already terminal", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    completeCards(dir, ["T-1-worker"], { delivery: { outcome: "completed" } });
+    const second = completeCards(dir, ["T-1-worker"], { delivery: { outcome: "completed" } });
+    assert.equal(second.ok, true);
+    assert.equal(readDeliveryRecords(dir).records.length, 1, "the first record still stands");
+  });
+
+  it("skips the walk when the record cannot be written — no walk without a witness", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    // A regular file where the records directory belongs: every write fails.
+    writeFileSync(join(dir, "deliveries"), "not a directory");
+    const walked = completeCards(dir, ["T-1-worker"], { delivery: { outcome: "completed" } });
+    assert.equal(walked.ok, false);
+    assert.match(walked.error, /deliveries/);
+    assert.equal(rowStatus(dir, "T-1-worker"), "pending", "the row never walked");
+  });
+
+  it("spends no attempt when the record cannot be written", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    claimCards(dir, { claimedBy: "/work/app", pid: 4242, limit: 1 });
+    bumpAttempts(dir, "T-1-worker", 2);
+    writeFileSync(join(dir, "deliveries"), "not a directory");
+    const requeued = requeueCards(dir, ["T-1-worker"], {
+      error: "spawn failed",
+      delivery: { outcome: "failed", hold: { code: "HANDOFF_FAILED", blockedReason: "resource" } },
+    });
+    assert.equal(requeued.ok, false);
+    const row = readCards(dir).value.cards.find((entry) => entry.id === "T-1-worker");
+    assert.equal(row.status, "processing", "the row stays live");
+    assert.equal(row.attempts, 2, "the skipped attempt is not spent on disk either");
+  });
+
+  it("writes nothing for a caller that passes no delivery", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    completeCards(dir, ["T-1-worker"]);
+    assert.deepEqual(readDeliveryRecords(dir).records, []);
+    assert.equal(rowStatus(dir, "T-1-worker"), "done");
+  });
+
+  function rowStatus(dir, id) {
+    return readCards(dir).value.cards.find((entry) => entry.id === id)?.status ?? null;
+  }
+
+  function bumpAttempts(dir, id, attempts) {
+    const read = readCards(dir);
+    const row = read.value.cards.find((entry) => entry.id === id);
+    row.attempts = attempts;
+    writeFileSync(
+      join(dir, "cards.queue.json"),
+      `${JSON.stringify(read.value, null, 2)}\n`,
+      "utf8",
+    );
+  }
 });

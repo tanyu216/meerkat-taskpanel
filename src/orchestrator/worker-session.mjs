@@ -21,6 +21,7 @@ import { join } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { QUEUE_KIND } from "../foundation/loop-state.mjs";
+import { withFileLock } from "../foundation/file-lock.mjs";
 
 import { readJsonFile, writeJsonFile } from "./queue.mjs";
 
@@ -326,6 +327,18 @@ export function transcriptFile(stateDir, key) {
   return join(String(stateDir), WORKER_TRANSCRIPT_DIR, `${digest}.json`);
 }
 
+/**
+ * The transcript's own interprocess lock (TP-0580). The append is a
+ * read-modify-write like the cards queue's, and the tick and the pool are two
+ * processes that can write one card's transcript, so the seq allocation needs
+ * the same advisory lock the queue mutations take.
+ *
+ * @param {string} stateDir @param {string} key
+ */
+export function transcriptLockFile(stateDir, key) {
+  return `${transcriptFile(stateDir, key)}.lock`;
+}
+
 /** @param {string} stateDir @param {string} key */
 export function readWorkerTranscript(stateDir, key) {
   const file = transcriptFile(stateDir, key);
@@ -338,26 +351,54 @@ export function readWorkerTranscript(stateDir, key) {
   return { version: 1, turns, error: null, file };
 }
 
-/** Append one bounded turn; older turns are dropped to keep replay cheap. */
+/**
+ * Append one bounded turn; older turns are dropped to keep replay cheap.
+ *
+ * Each row carries a `seq` allocated inside the lock (TP-0580): `max(seq)+1`
+ * over the stored rows, so a retry's rows continue the previous attempt's
+ * numbering instead of restarting at 1 and interleaving with it, and the
+ * newest row — which every trim keeps — pins the high-water mark. The whole
+ * read-allocate-append-write cycle runs under the transcript's lock, the same
+ * discipline the cards queue uses; a lock that cannot be taken refuses the
+ * write (`busy`) rather than racing a lost update, the failure shape the
+ * best-effort callers already tolerate.
+ */
 export function appendWorkerTurn(stateDir, key, turn = {}) {
-  const read = readWorkerTranscript(stateDir, key);
-  const turns = [
-    ...read.turns,
-    {
-      at: String(turn.at ?? new Date().toISOString()),
-      kind: String(turn.kind ?? "note"),
-      text: clip(turn.text, WORKER_TRANSCRIPT_TURN_CHARS),
+  const lockPath = transcriptLockFile(stateDir, key);
+  return withFileLock(
+    lockPath,
+    () => {
+      const read = readWorkerTranscript(stateDir, key);
+      const seq =
+        read.turns.reduce((high, entry) => Math.max(high, Number(entry?.seq ?? 0)), 0) + 1;
+      const turns = [
+        ...read.turns,
+        {
+          at: String(turn.at ?? new Date().toISOString()),
+          kind: String(turn.kind ?? "note"),
+          text: clip(turn.text, WORKER_TRANSCRIPT_TURN_CHARS),
+          seq,
+        },
+      ];
+      while (turns.length > WORKER_TRANSCRIPT_MAX_TURNS) turns.shift();
+      while (
+        turns.reduce((sum, entry) => sum + String(entry.text ?? "").length, 0) >
+        WORKER_TRANSCRIPT_MAX_CHARS
+      ) {
+        turns.shift();
+      }
+      const written = writeJsonFile(transcriptFile(stateDir, key), { version: 1, turns });
+      return { ok: written.ok, turns, error: written.error };
     },
-  ];
-  while (turns.length > WORKER_TRANSCRIPT_MAX_TURNS) turns.shift();
-  while (
-    turns.reduce((sum, entry) => sum + String(entry.text ?? "").length, 0) >
-    WORKER_TRANSCRIPT_MAX_CHARS
-  ) {
-    turns.shift();
-  }
-  const written = writeJsonFile(transcriptFile(stateDir, key), { version: 1, turns });
-  return { ok: written.ok, turns, error: written.error };
+    {
+      busy: () => ({
+        ok: false,
+        busy: true,
+        turns: [],
+        error: "worker transcript is locked by another loop process",
+      }),
+    },
+  );
 }
 
 /**
@@ -431,13 +472,23 @@ export function dropOlderWorkerRecords(stateDir, projects, card, round) {
   return { removed };
 }
 
-/** Render a stored transcript as the bounded replay block. */
+/**
+ * Render a stored transcript as the bounded replay block.
+ *
+ * The merged read orders by `seq` alone (TP-0580) — the same discipline as the
+ * merged records of two attempts: the rows render in seq order whatever order
+ * they carry in the file. Rows without a seq (an older loop's file) keep their
+ * file order at the tie; a stable sort never reorders them.
+ */
 export function renderReplay(transcript) {
-  const turns = Array.isArray(transcript)
+  const stored = Array.isArray(transcript)
     ? transcript
     : Array.isArray(transcript?.turns)
       ? transcript.turns
       : [];
+  const turns = [...stored].sort(
+    (one, two) => Number(one?.seq ?? 0) - Number(two?.seq ?? 0),
+  );
   const text = turns
     .map((turn) => `[${String(turn.kind ?? "note")}] ${String(turn.text ?? "")}`)
     .join("\n");

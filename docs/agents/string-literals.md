@@ -490,7 +490,7 @@ of a domain value.
 | `off` | `src/foundation/scheduling.mjs` | the `off` acceptance mode | bind `ACCEPTANCE_MODE.OFF` |
 | `off` | `src/orchestrator/passes.mjs` | an on/off display word in the startup log | exempt — presentation word in a log line |
 | `off` | `src/orchestrator/options.mjs` | the `MEERKAT_TASKPANEL_RUNTIME_GC=off` switch word (TP-0585) | exempt — the GC kill switch's two-word vocabulary, like the label-GC switch |
-| `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | exempt — the label-GC switch's two-word vocabulary |
+| `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | exempt — the label-GC switch's two-word vocabulary (TP-0561's hot reload re-spells it; baseline 2 → 3) |
 | `off` | `web/src/components/combo/ComboField.vue` | the `autocomplete: "off"` HTML attribute value | exempt — language-necessary — an HTML attribute value |
 | `out_of_bounds` | `src/foundation/sla-patrol.mjs` | the blocked reason releasable by an assignee change | bind `BLOCKED_REASON.OUT_OF_BOUNDS` |
 | `parent` | `src/cli/commands/issue.mjs` | the table column label and the `--parent` flag/key | exempt — field / CLI / UI position |
