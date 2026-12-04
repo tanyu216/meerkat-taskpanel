@@ -53,10 +53,13 @@ stdout is the data plane and its stderr is the product's error surface.
 | `report_written`, `task_delivered`, `task_reopened` | info | a report, a delivery (including a waived one), a terminal card back in work |
 | `label_gc_scheduled`, `label_gc_disabled` | info | the startup housekeeping policy |
 | `session_reaper_scheduled`, `session_reaper_disabled` | info | the dead-session reaper's startup policy (`interval_ms`, `grace_ms`) |
+| `config_watch_scheduled` | info | the config hot reload's poll schedule (`interval_ms`, `file`) — armed once at startup (TP-0561) |
+| `config_reloaded` | info | a `.env` change was applied to the running board; `changed` names the keys that moved. A no-op save (same bytes) is silent |
+| `token_reloaded` | info | the served token changed on disk (a hand edit taking a rotate's path); the file is named, the token never is |
 | `label_gc`, `container_sweep`, `session_reaped` | info | a sweep that changed something (an empty one is silent) |
 | `command` | debug | a command succeeded |
 | `command_failed` | warn (4xx) / error (5xx or unmapped) | a command was refused or failed |
-| `schema_stale`, `writer_lock_stale`, `writer_lock_release_failed`, `label_gc_mismatch`, `reattach_timeout`, `allow_list_invalid`, `sla_config_invalid`, `log_level_invalid` | warn | recovered, deferred or suspicious, but the process carries on |
+| `schema_stale`, `writer_lock_stale`, `writer_lock_release_failed`, `label_gc_mismatch`, `reattach_timeout`, `allow_list_invalid`, `sla_config_invalid`, `log_level_invalid`, `config_reload_failed`, `token_reload_failed` | warn | recovered, deferred or suspicious, but the process carries on |
 | `request_failed`, `startup_failed`, `shutdown_failed`, `board_open_failed`, `migration_failed`, `sse_stream_failed`, `label_gc_failed`, `container_sweep_failed`, `session_reaper_failed`, `pool_heartbeat_failed`, `health_probe_failed`, `server_error` | error | an exception boundary |
 | `process_crash` | error | the process-level boundary caught an escaped exception or rejection; one record, then exit 1 |
 | `crash_loop` | error | a long-lived loop entry has failed more than three boots without completing a first tick; the `supervisor.health.json` record is written and the restart is delayed 5/15/60/300 s |
