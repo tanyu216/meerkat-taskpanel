@@ -20,6 +20,7 @@ import {
   BOARD_ACTOR_ID, SYSTEM_KIND,
 } from "../foundation/constants.mjs";
 
+import { DISPATCH_REJECT_REASON } from "../foundation/loop-state.mjs";
 import { BLOCKED_REASON, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
 import { runCli } from "./runtime.mjs";
 
@@ -27,18 +28,23 @@ import { runCli } from "./runtime.mjs";
  * @param {object} opts
  * @param {(line: string, meta?: object) => void} log
  * @param {string} ref card identifier
- * @param {{code?: string, reason?: string, blockedReason?: string, body?: string|null}} [options]
+ * @param {{code?: string, reason?: string, blockedReason?: string, body?: string|null,
+ *   now?: () => string}} [options]
  * @returns {{ok: boolean, dryRun?: boolean, error?: string|null}}
  */
 export function holdCard(opts, log, ref, options = {}) {
   const card = String(ref ?? "");
   if (card === "") return { ok: false, error: "no card to hold" };
   if (opts?.dryRun) return { ok: true, dryRun: true };
-  const code = typeof options.code === "string" && options.code !== "" ? options.code : "DISPATCH_FAILED";
+  const code =
+    typeof options.code === "string" && options.code !== ""
+      ? options.code
+      : DISPATCH_REJECT_REASON.DISPATCH_FAILED;
   const blockedReason =
     typeof options.blockedReason === "string" && options.blockedReason !== ""
       ? options.blockedReason
       : BLOCKED_REASON.RESOURCE;
+  const now = typeof options.now === "function" ? options.now : () => new Date().toISOString();
   const body =
     typeof options.body === "string" && options.body !== ""
       ? options.body
@@ -73,8 +79,28 @@ export function holdCard(opts, log, ref, options = {}) {
   );
   if (moved.ok !== true) {
     log(`hold ${card}: move failed: ${moved.error ?? "unknown error"}`, { level: "warn" });
+    return { ok: false, error: moved.error ?? "unknown error" };
   }
-  return moved.ok ? { ok: true } : { ok: false, error: moved.error ?? "unknown error" };
+  // The hold's code becomes machine-readable on the card: `meta.loop_hold_code`
+  // is the loop-hold marker the doctor's `looping.held` rows and the wire read
+  // (TP-0601). No `loop_hold_round`: a dispatch hold is not a workflow epoch,
+  // so every round-scoped workflow reader skips it by construction. A failed
+  // marker write does not undo the hold — the board status is the fact, the
+  // code is evidence (the same story the session hold's marker has).
+  const marked = runCli(
+    opts,
+    BOARD_ACTOR_ID,
+    [
+      "issue", "meta", card,
+      "--meta", `loop_hold_code=${code}`,
+      "--meta", `loop_hold_at=${now()}`,
+    ],
+    { actorKind: SYSTEM_KIND },
+  );
+  if (!marked.ok) {
+    log(`hold ${card}: the hold marker could not be written (${marked.error})`, { level: "warn" });
+  }
+  return { ok: true };
 }
 
 /**
