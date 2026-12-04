@@ -292,10 +292,7 @@ export function reviewRejectEpoch(task, config = {}) {
   // stays there, so the next hold lands a full bound later — a fresh epoch, not
   // an unbounded one.
   const base = rawBase;
-  const max =
-    Number.isFinite(config.reworkMaxRounds) && config.reworkMaxRounds > 0
-      ? config.reworkMaxRounds
-      : DEFAULT_REWORK_MAX_ROUNDS;
+  const max = breakerBound(config.reworkMaxRounds, DEFAULT_REWORK_MAX_ROUNDS);
   return { rejects, base, max, releasedByHuman };
 }
 
@@ -420,6 +417,20 @@ function intOrNull(value) {
   if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
   if (typeof value === "string" && /^\d+$/.test(value.trim())) return Number.parseInt(value, 10);
   return null;
+}
+
+/**
+ * A breaker bound: the caller may tighten it below `constant`, never relax it
+ * above (TP-0595 — a breaker is constitution, not a tuning knob; once it can
+ * be loosened from configuration it is loosened at the incident).
+ *
+ * `min` is the smallest honored value: `1` for a strictly-positive bound, `0`
+ * where "do nothing" is a legal tightening (`maxActions`, `reviewReopenMax`).
+ * An unreadable value resolves to the constant — the same fallback every
+ * reader had before the clamp, so only the relax direction changed.
+ */
+function breakerBound(value, constant, min = 1) {
+  return Number.isFinite(value) && value >= min ? Math.min(value, constant) : constant;
 }
 
 function instant(value) {
@@ -923,9 +934,7 @@ export function classifyReconcileActions(actions, input = {}) {
 export function planReviewDispatch(input = {}) {
   const tasks = Array.isArray(input.tasks) ? input.tasks : [];
   const config = input.config ?? {};
-  const maxActions = Number.isFinite(config.maxActions) && config.maxActions >= 0
-    ? config.maxActions
-    : DEFAULT_WORKFLOW_MAX_ACTIONS;
+  const maxActions = breakerBound(config.maxActions, DEFAULT_WORKFLOW_MAX_ACTIONS, 0);
   const skip = input.skipRefs instanceof Set ? input.skipRefs : new Set(input.skipRefs ?? []);
 
   const byId = reviewIdentityIndex(tasks);
@@ -1230,17 +1239,11 @@ export function planReviewOutcomes(input = {}) {
   const alerts = [];
   const actions = [];
 
-  const reopenMax =
-    Number.isFinite(input.config?.reviewReopenMax) && input.config.reviewReopenMax >= 0
-      ? input.config.reviewReopenMax
-      : DEFAULT_REVIEW_REOPEN_MAX;
+  const reopenMax = breakerBound(input.config?.reviewReopenMax, DEFAULT_REVIEW_REOPEN_MAX, 0);
   // The resolution card's per-tier rework bound. The same number the loop
   // breaker uses, read once here so a delta REJECT knows when to step the
   // assignee → Worker → human ladder.
-  const reworkMax =
-    Number.isFinite(input.config?.reworkMaxRounds) && input.config.reworkMaxRounds > 0
-      ? input.config.reworkMaxRounds
-      : DEFAULT_REWORK_MAX_ROUNDS;
+  const reworkMax = breakerBound(input.config?.reworkMaxRounds, DEFAULT_REWORK_MAX_ROUNDS);
   const retriesOf = (review) => intOrNull(review?.meta?.review_retry) ?? 0;
   // A verdict the loop cannot apply is re-dispatched, not parked. The retry
   // marker is written by the runner before the two-hop move, so a crash between
@@ -2135,10 +2138,7 @@ export function planReviewOutcomes(input = {}) {
 export function planAutoAccept(input = {}) {
   const tasks = Array.isArray(input.tasks) ? input.tasks : [];
   const config = input.config ?? {};
-  const maxActions =
-    Number.isFinite(config.maxActions) && config.maxActions >= 0
-      ? config.maxActions
-      : DEFAULT_WORKFLOW_MAX_ACTIONS;
+  const maxActions = breakerBound(config.maxActions, DEFAULT_WORKFLOW_MAX_ACTIONS, 0);
   const skip = input.skipRefs instanceof Set ? input.skipRefs : new Set(input.skipRefs ?? []);
 
   const byId = reviewIdentityIndex(tasks);
@@ -2739,13 +2739,15 @@ function evolutionIncrementOf(tasks, evolution, round) {
  * The safety cap the person froze, else the loop's default, else the code default.
  *
  * A card's own `max_rounds` always wins: it is the person's freeze, and an
- * operator's `MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS` must not raise it.
+ * operator's `MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS` must not raise it — the
+ * config default-fill is a breaker bound, so it may tighten the constant and
+ * never relax it (TP-0595). The freeze path bypasses this clamp on purpose:
+ * a person may set 13..64 on a card, configuration may not.
  */
 function evolutionMaxRoundsOf(card, config = {}) {
   return (
     intOrNull(card?.evolution?.max_rounds) ??
-    intOrNull(config?.evolutionMaxRounds) ??
-    EVOLUTION_MAX_ROUNDS_DEFAULT
+    breakerBound(intOrNull(config?.evolutionMaxRounds), EVOLUTION_MAX_ROUNDS_DEFAULT)
   );
 }
 
@@ -3198,9 +3200,7 @@ export function planWorkflowTick(input = {}) {
     skipRefs: handled,
   });
 
-  const cap = Number.isFinite(config.maxActions) && config.maxActions >= 0
-    ? config.maxActions
-    : DEFAULT_WORKFLOW_MAX_ACTIONS;
+  const cap = breakerBound(config.maxActions, DEFAULT_WORKFLOW_MAX_ACTIONS, 0);
   // Holds come first: a backlog of reviews must never starve the stop signal.
   const planned = [
     ...breakers.actions,
