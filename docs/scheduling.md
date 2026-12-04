@@ -226,6 +226,49 @@ phase, the heartbeat. A turn in flight is not a liveness fact (ADR 0039), so the
 (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) through the in-process registry,
 which decides card-in-flight and is never persisted.
 
+## Breakers are constitution: the limits inventory
+
+Every loop limit is one of two kinds, decided once and recorded here (TP-0595, from the
+benchmark lesson: "Fixed on purpose: they are backstops against members passing work around
+forever, **not tuning knobs**" — a breaker that can be loosened from configuration *is*
+loosened at the incident):
+
+- **Constitution** — a hard-coded constant. The workflow breaker bounds accept a stored
+  value that *tightens* them and clamp anything above the constant, at both readers: the
+  loop's resolver (`foundation/scheduling.mjs`) and the domain planners every transport
+  flows through (`core/domain/workflow.mjs`'s `breakerBound` — loop argv, a hand-run
+  `issue reconcile --workflow`, HTTP alike). Old deployments keep the keys; a value past
+  the constant is absorbed, never applied. The schema bands stay: a malformed evolution
+  value still refuses.
+- **Knob** — a deployment fact: host capacity, a clock cadence, an alerting threshold.
+  It stays configurable because loosening it thrashes the operator's own machine or delays
+  an alert — it never lets work loop forever.
+
+The values themselves are pinned by `test/contract/recovery-inventory.test.mjs` and the
+workflow suites; this table records the classification and its reason.
+
+| Limit | Value | Kind | Why |
+|---|---|---|---|
+| review-rejection breaker | `DEFAULT_REWORK_MAX_ROUNDS` = 4 | constitution (tighten-only) | the park decision; a human release starts a fresh epoch of the same size (`loop_hold_retry_base`), so configuration must not widen it |
+| one pass's write cap | `DEFAULT_WORKFLOW_MAX_ACTIONS` = 20 | constitution (tighten-only) | the blast radius of one workflow pass on the shared board; a large board digests by iterating passes, not by raising the gate |
+| evolution default cap | `EVOLUTION_MAX_ROUNDS_DEFAULT` = 12 (hard cap 64 needs an ADR) | constitution (tighten-only default fill) | the environment must not mint what only a person may freeze: 13..64 stays reachable only through a card's own `max_rounds`, which always wins |
+| verdict re-dispatch retries | `DEFAULT_REVIEW_REOPEN_MAX` = 2 | constitution | no transport plumbs an override; the planner-internal `config.reviewReopenMax` clamps the same way |
+| queue dispatch attempts / crash recoveries | `DEFAULT_CARD_MAX_ATTEMPTS` / `DEFAULT_RECOVERY_MAX` = 3 / 3 | constitution | `orchestrator/queue.mjs` constants; never configurable |
+| director-lane attempts | `DIRECTOR_MAX_ATTEMPTS` = 2 | constitution | `orchestrator/session.mjs` |
+| deferral ladder | alert 3 / hold 5 / dispatch-hold 3 | constitution | `orchestrator/deferrals.mjs` |
+| boot failures + backoff ladder | 3 then 5s/15s/60s/300s | constitution | `orchestrator/boot-health.mjs` |
+| `taskctl` child bound | `CLI_TIMEOUT_MS` 60 s, `CLI_MAX_OUTPUT_BYTES` 32 MiB | constitution | "no configuration key" is the recorded decision on each constant |
+| transcript prompt bounds | 12 turns / 8 000 chars | constitution | `orchestrator/worker-session.mjs` |
+| pool budgets (start, kill grace, stale, reattach, drain) | 5 min / 60 s / 90 s / 120 s / 10 s | constitution | `foundation/loop-state.mjs`; the time contract above owns the clock table |
+| claim windows | fresh 10 min / same-holder 30 min / takeover 6 h | constitution | `foundation/constants.mjs` |
+| fleet / project / pool session caps | `maxConcurrency` 8, `projectConcurrency`, `sessionPoolMax` 8 | knob | host capacity facts; loosening them thrashes the operator's own machine |
+| clocks | ping 60 s, continue 600 s, patrol 300 s, poll 1 s, idle 30 min, session age 24 h, event cadence | knob | cadence, not safety; each is a bound on another (§ The time contract) |
+| silent-review aging | `reviewAgingMinutes` 60 | knob | alerts only, never holds |
+| evolution checkpoint cadence | `evolutionSliceRounds` 1..12 | knob | a cadence, not a budget (ADR 0027) |
+| lane read caps | `--board-limit` 500, `--trail-limit` | knob | pagination; the workflow and SLA snapshots stay complete by design |
+| host CPU brake | `cpuPausePct` | knob | hardware-dependent; it pauses dispatch, never loops it |
+| policy switches | `claimUnassigned`, `recoverStale`, `recoverWedged`, `continue`, `eventContinue`, `workflow`, `patrolLlm`, `workspace`, `landing`, … | knob | on/off behaviour, not numeric limits; switching recovery off stalls visibly, never loops |
+
 ## The board's own health
 
 The ping probes the board with a read-only `GET /health` (the runtime pointer is the
@@ -637,9 +680,11 @@ leaves the card `todo` for a person (console `evolution-stopped`, doctor `STOPPE
 `escalate` becomes the one crash-safe `hold_card(escalation)` path. A release or reopen writes
 the same slice baseline in the move's own transaction; the safety cap is absolute and never
 reset. The loop's `--evolution-slice-rounds` (1..12, default 12) and `--evolution-max-rounds`
-(1..64, default 12) are the defaults a frozen card value overrides, carried to the planner
-through `issue reconcile`; an out-of-range value is a `VALIDATION_FAILED` refusal at loop
-start. Status, gate and budget are [evolutions.md](evolutions.md)'s subject.
+(default 12) are the defaults a frozen card value overrides, carried to the planner through
+`issue reconcile`; an out-of-range value is a `VALIDATION_FAILED` refusal at loop start.
+The max-rounds default is a breaker bound: it may tighten 12, never relax it — 13..64 is
+reachable only through a person's freeze on the card (§ Breakers are constitution).
+Status, gate and budget are [evolutions.md](evolutions.md)'s subject.
 
 ## Role skills and platform routing
 
