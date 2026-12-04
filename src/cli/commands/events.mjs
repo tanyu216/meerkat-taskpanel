@@ -424,7 +424,9 @@ export const COMMANDS = [
           if (record?.type === EVENT_STREAM_LINE.ERROR) {
             if (!opened) throw hubError(record.data);
             ctx.emit({ type: EVENT_STREAM_LINE.ERROR, data: record.data ?? null });
-            return { streamed: true, exit: exitCodeFor(err) };
+            // `err` is the catch's binding, not ours: the record's own payload
+            // classifies the exit, exactly like the export watch terminal.
+            return { streamed: true, exit: exitCodeFor(hubError(record.data)) };
           }
         }
       } catch (err) {

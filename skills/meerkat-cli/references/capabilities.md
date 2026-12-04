@@ -77,7 +77,7 @@ moves or comments. It returns `answered` (exit 0) only when the card was
 Director's or the worker's own — does not end the hold: the settle is the
 release, not the author, so the release is the only trustworthy answer.
 `escalated` (the card is `awaiting`), `moved` (left the work states, or another
-actor owns the claim), `timeout` and `error` are exit 1/3 results, not failures:
+actor owns the claim), `timeout` and `error` are exit 6/1 results, not failures:
 the worker re-invokes the bounded wait once if it can, then parks and the loop
 resumes the session. The default is 110 s (under a common 120 s tool timeout;
 `--timeout 240` is fine when the tool allows it), max 540 s. While waiting it

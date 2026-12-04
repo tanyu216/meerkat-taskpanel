@@ -554,7 +554,9 @@ export async function main(argv, env = process.env, deps = {}, io = {}) {
     );
   } catch (error) {
     writeErr(`console: ${error.message}\n`);
-    return CLI_EXIT.VALIDATION;  }
+    return CLI_EXIT.VALIDATION;
+  }
+
   if (opts.help) {
     writeOut(`${USAGE}\n`);
     return 0;
