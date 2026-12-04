@@ -124,7 +124,9 @@ export function reviewCreateArgs(action) {
     // resolver resolves; `review` is the word the loop states.
     "--kind", TASK_KIND.REVIEW,
     optionArg("--title", action.title),
-    optionArg("--description", action.description),
+    // The description rides stdin (`--description-file -`, TP-0563); the seam
+    // pipes `action.description` as the spawned CLI's input.
+    "--description-file", "-",
     "--assignee", action.reviewer,
     // ADR 0041 — no `--assignee-kind`: a hard-coded `agent` would override the
     // CLI's catalog derivation and record the category where the reviewer
@@ -164,7 +166,8 @@ export function resolutionCreateArgs(action) {
     "--project", String(action.project_id ?? ""),
     "--kind", TASK_KIND.TASK,
     "--title", action.title,
-    "--description", action.description,
+    // The description rides stdin (`--description-file -`, TP-0563).
+    "--description-file", "-",
     ...(typeof action.assignee_id === "string" && action.assignee_id !== ""
       ? ["--assignee-id", action.assignee_id]
       : []),
@@ -1022,7 +1025,9 @@ export function enqueueEvolutionDecision({
 export async function runWorkflowPass(opts, config, log) {
   if (config.workflow !== true) return null;
   const automation = { actorKind: SYSTEM_KIND };
-  const invoke = (args) => runCli(opts, BOARD_ACTOR_ID, args, automation);
+  // A comment's body rides stdin (`--file -` + `input`), so the seam carries
+  // the same options `runCli` does (TP-0563).
+  const invoke = (args, options = {}) => runCli(opts, BOARD_ACTOR_ID, args, { ...automation, ...options });
 
   /**
    * Put a recorded landing hold on the card trail.
@@ -1042,7 +1047,7 @@ export async function runWorkflowPass(opts, config, log) {
     const key = landingHoldCommentKey(entry);
     if (entry.notified_key === key) return;
     const body = landingHoldCommentBody(entry);
-    const wrote = invoke(["comment", "add", identifier, "--kind", COMMENT_KIND.CHANGE, "--body", body]);
+    const wrote = invoke(["comment", "add", identifier, "--kind", COMMENT_KIND.CHANGE, "--file", "-"], { input: body });
     if (!wrote.ok) {
       // Not marked: the next tick retries the comment. The landing retry is
       // already happening; a missing comment is the failure this exists to fix.
@@ -1137,11 +1142,11 @@ export async function runWorkflowPass(opts, config, log) {
         delta && typeof targetSha === "string" && targetSha !== ""
           ? { ...action, meta: { ...(action.meta ?? {}), review_target_sha: targetSha } }
           : action;
-      const read = invoke(reviewCreateArgs(enriched));
+      const read = invoke(reviewCreateArgs(enriched), { input: String(enriched.description) });
       return read.ok ? { ok: true, ref: read.data.task?.identifier ?? null } : boardRefusal(read);
     },
     createCard: (action) => {
-      const read = invoke(resolutionCreateArgs(action));
+      const read = invoke(resolutionCreateArgs(action), { input: String(action.description) });
       return read.ok ? { ok: true, ref: read.data.task?.identifier ?? null } : boardRefusal(read);
     },
     assignCard: (ref, assignee) => {
@@ -1149,15 +1154,17 @@ export async function runWorkflowPass(opts, config, log) {
       return read.ok ? { ok: true } : boardRefusal(read);
     },
     createFixChild: (action) => {
+      const description =
+        `Rejected by review ${action.review_ref} (round ${action.round}).\n\n${
+          action.findings === "" ? "(the reviewer recorded no findings)" : action.findings
+        }`;
       const read = invoke([
         "issue", "create",
         "--project", String(action.project_id ?? ""),
         "--kind", TASK_KIND.TASK,
         "--title", `Rework ${action.original_ref}: ${String(action.original_title ?? "").slice(0, 100)}`,
-        "--description",
-        `Rejected by review ${action.review_ref} (round ${action.round}).\n\n${
-          action.findings === "" ? "(the reviewer recorded no findings)" : action.findings
-        }`,
+        // The description rides stdin (`--description-file -`, TP-0563).
+        "--description-file", "-",
         ...(action.assignee_id === null ? [] : ["--assignee-id", String(action.assignee_id)]),
         // 0038 — a fix child is a loop artifact: no review, no human gate.
         "--acceptance-mode", ACCEPTANCE_MODE.OFF,
@@ -1165,7 +1172,7 @@ export async function runWorkflowPass(opts, config, log) {
         "--meta", `rework_round=${action.rework_round}`,
         "--target", `rework:${action.original_ref}:r${action.rework_round}`,
         "--idem", `loop-rework|${action.original_ref}|r${action.rework_round}`,
-      ]);
+      ], { input: description });
       return read.ok ? { ok: true, ref: read.data.task?.identifier ?? null } : boardRefusal(read);
     },
     linkFixChild: (epicRef, childRef) => {
@@ -1230,7 +1237,7 @@ export async function runWorkflowPass(opts, config, log) {
       return read.ok ? { ok: true } : boardRefusal(read);
     },
     comment: (ref, { kind, body }) => {
-      const read = invoke(["comment", "add", ref, "--kind", kind, "--body", body]);
+      const read = invoke(["comment", "add", ref, "--kind", kind, "--file", "-"], { input: body });
       return read.ok ? { ok: true } : boardRefusal(read);
     },
     setMeta: (ref, meta) => {
@@ -1352,9 +1359,10 @@ export async function runWorkflowPass(opts, config, log) {
             projectDir: record.project_dir,
             sha: typeof merged.sha === "string" ? merged.sha : "",
           });
-          const wrote = invoke([
-            "comment", "add", String(action.original_ref), "--kind", COMMENT_KIND.NOTE, "--body", note,
-          ]);
+          const wrote = invoke(
+            ["comment", "add", String(action.original_ref), "--kind", COMMENT_KIND.NOTE, "--file", "-"],
+            { input: note },
+          );
           if (!wrote.ok) {
             log(
               `workflow: landing hold cleared for ${action.original_ref}, but the card note ` +

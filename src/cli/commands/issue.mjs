@@ -37,6 +37,7 @@ import { fields, table, taskLine } from "../output/human.mjs";
 import { sizeLabel } from "./attachment.mjs";
 import { parseReport } from "./report.mjs";
 import { projectBody, projectFlags } from "./task-input.mjs";
+import { readTextSource, readTextSourceNamed } from "./text-source.mjs";
 
 /** `--meta k=v` repeated → object. */
 const metaOf = (flags) => flags.meta;
@@ -325,7 +326,11 @@ export const COMMANDS = [
       const payload = await ctx.client.post("/api/v1/tasks", projectBody(TASK_OPS.create, {
         project_id: flags.project,
         title: flags.title,
-        description: flags.description,
+        // The description's only source is a file (`--description-file <path|->`,
+        // TP-0563); an absent flag stays absent on the wire, an empty file sends "".
+        description: flags.descriptionFile === undefined
+          ? undefined
+          : await readTextSourceNamed(ctx, flags.descriptionFile, "description"),
         status: flags.status,
         priority: flags.priority,
         kind: flags.kind,
@@ -565,7 +570,11 @@ export const COMMANDS = [
       // pass, so "nothing to update" stays measurable below.
       const body = projectBody(TASK_OPS.update, {
         title: flags.title,
-        description: flags.description,
+        // Same file-only read as create: an empty file clears the field, an
+        // absent flag leaves it untouched (no description key on the wire).
+        description: flags.descriptionFile === undefined
+          ? undefined
+          : await readTextSourceNamed(ctx, flags.descriptionFile, "description"),
         priority: flags.priority,
         kind: flags.kind,
         labels: flags.labels,
@@ -599,7 +608,7 @@ export const COMMANDS = [
         return {
           data: null,
           human: "",
-          warnings: ["nothing to update: pass at least one of --title/--description/--priority/--kind/--label/--meta/--acceptance/--drop-acceptance/--acceptance-mode/--goal/--criterion/--criterion-command/--evolution-slice-rounds/--evolution-max-rounds/--evolution-freeze"],
+          warnings: ["nothing to update: pass at least one of --title/--description-file/--priority/--kind/--label/--meta/--acceptance/--drop-acceptance/--acceptance-mode/--goal/--criterion/--criterion-command/--evolution-slice-rounds/--evolution-max-rounds/--evolution-freeze"],
         };
       }
       const payload = await ctx.client.patch(`/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}`, body);
@@ -1060,7 +1069,7 @@ export const COMMANDS = [
       let report = null;
       const warnings = [];
       if (!waived) {
-        const raw = flags.reportFile === "-" ? await ctx.readStdin() : await ctx.readFile(flags.reportFile);
+        const raw = await readTextSource(ctx, flags.reportFile);
         report = parseReport(raw);
         warnings.push(...reportWarnings(report));
         // The author is whoever is running the command, unless the report says.

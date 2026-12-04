@@ -4434,18 +4434,10 @@
           ],
           "flags": [
             {
-              "flag": "body",
-              "as": "string",
-              "value": "<text>",
-              "required": false,
-              "repeat": false,
-              "short": null
-            },
-            {
               "flag": "file",
               "as": "string",
               "value": "<path|->",
-              "required": false,
+              "required": true,
               "repeat": false,
               "short": null
             },
@@ -4777,6 +4769,14 @@
           "positionals": [],
           "flags": [
             {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": true,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "idem",
               "as": "string",
               "value": "<key>",
@@ -4788,14 +4788,6 @@
               "flag": "project",
               "as": "string",
               "value": "<id>",
-              "required": true,
-              "repeat": false,
-              "short": null
-            },
-            {
-              "flag": "text",
-              "as": "string",
-              "value": "<text>",
               "required": true,
               "repeat": false,
               "short": null
@@ -5093,9 +5085,9 @@
               "short": null
             },
             {
-              "flag": "description",
+              "flag": "description-file",
               "as": "string",
-              "value": "<text>",
+              "value": "<path|->",
               "required": false,
               "repeat": false,
               "short": null
@@ -5689,9 +5681,9 @@
               "short": null
             },
             {
-              "flag": "description",
+              "flag": "description-file",
               "as": "string",
-              "value": "<text>",
+              "value": "<path|->",
               "required": false,
               "repeat": false,
               "short": null

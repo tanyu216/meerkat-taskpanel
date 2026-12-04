@@ -10,7 +10,9 @@
 import assert from "node:assert/strict";
 import test, { after, describe, it } from "node:test";
 
-import { cleanupTempDirs, dataOf, errorOf, withCli } from "./helpers/cli-harness.mjs";
+import { cleanupTempDirs, dataOf, errorOf, makeTempDir, withCli } from "./helpers/cli-harness.mjs";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 after(cleanupTempDirs);
 
@@ -21,9 +23,20 @@ async function board(fn) {
   });
 }
 
-const submit = (run, extra = []) =>
-  dataOf(run(["intake", "create", "--project", "demo", "--text", "Fix the blank paint", ...extra, "--json"]))
-    .request;
+/** The file-only text channel: a path, or `-` with stdin piped in. */
+const submit = (run, extra = [], { text = "Fix the blank paint", input = undefined } = {}) =>
+  dataOf(
+    run(
+      ["intake", "create", "--project", "demo", "--file", input === undefined ? textFile(text) : "-", ...extra, "--json"],
+      input === undefined ? {} : { input },
+    ),
+  ).request;
+
+const textFile = (body) => {
+  const file = join(makeTempDir(), "intake.md");
+  writeFileSync(file, body, "utf8");
+  return file;
+};
 
 describe("cli/intake — submit and read", () => {
   it("submits a pending request and reads it back", async () => {
@@ -41,6 +54,27 @@ describe("cli/intake — submit and read", () => {
 
       const human = run(["intake", "list"]);
       assert.match(human.stdout, /pending\s+demo/);
+    });
+  });
+
+  it("reads the description from stdin with `-`, and takes only --file", async () => {
+    await board(async ({ run }) => {
+      const request = submit(run, [], { input: "Described over stdin" });
+      assert.equal(request.text, "Described over stdin");
+
+      // The inline channel is gone, not optional.
+      const inline = run(["intake", "create", "--project", "demo", "--text", "x", "--json"]);
+      assert.equal(inline.status, 2, "--text is no longer a flag");
+      assert.equal(errorOf(inline).code, "CLI_USAGE");
+
+      const noFile = run(["intake", "create", "--project", "demo", "--json"]);
+      assert.equal(noFile.status, 2, "a submit with no --file is a usage error");
+      assert.equal(errorOf(noFile).code, "CLI_USAGE");
+
+      const missing = run(["intake", "create", "--project", "demo", "--file", "nope.md", "--json"]);
+      assert.equal(missing.status, 1);
+      assert.equal(errorOf(missing).code, "CLI_IO");
+      assert.match(errorOf(missing).message, /nope\.md/);
     });
   });
 
@@ -96,7 +130,7 @@ describe("cli/intake — settlement", () => {
       const help = run(["intake", "create", "--help"]);
       assert.equal(help.status, 0);
       assert.match(help.stdout, /--project <id>/);
-      assert.match(help.stdout, /--text <text>/);
+      assert.match(help.stdout, /--file <path\|->/);
       assert.match(help.stdout, /--idem <key>/);
     });
   });

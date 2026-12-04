@@ -71,10 +71,10 @@ Then branch on the card's status:
 ### Answer an `awaiting` card
 
 ```bash
-taskctl --as-human comment add <ref> --kind note --body "<the human's answer>"
+taskctl --as-human comment add <ref> --kind note --file -
 ```
 
-That is the whole act: the board performs `awaiting → todo` in the same transaction. Do not move it again
+The body arrives on stdin (type, then Ctrl-D) or `--file <path>`. That is the whole act: the board performs `awaiting → todo` in the same transaction. Do not move it again
 — an extra `issue move` is a second act the human did not ask for. After writing, re-read the card
 and report the new status and `version`.
 
@@ -84,7 +84,7 @@ A human comment settles the question, but the card stays `in_progress` with its 
 the queue will not pick it up: record the answer **and** requeue it `in_progress → todo` as one act:
 
 ```bash
-taskctl --as-human comment add <ref> --kind note --body "<the human's answer>"
+taskctl --as-human comment add <ref> --kind note --file -
 taskctl --as-human issue move <ref> todo
 ```
 

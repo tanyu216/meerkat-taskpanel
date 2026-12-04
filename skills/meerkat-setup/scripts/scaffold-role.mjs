@@ -41,7 +41,7 @@ const DEFAULT_SYSTEM_PROMPT = [
   "  taskctl issue heartbeat <ref> <flags>",
   "  taskctl issue deliver <ref> --report-file - <flags>",
   "For a question, leave a `question` comment and hold the card with `issue wait`; the supervisor routes it.",
-  '  taskctl comment add <ref> --kind question --body "..." <flags>',
+  '  taskctl comment add <ref> --kind question --file - <flags>',
   "  taskctl issue wait <ref> --question <id> <flags>",
 ].join("\n");
 

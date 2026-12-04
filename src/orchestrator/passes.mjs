@@ -370,8 +370,8 @@ function deferralRecorderFor(opts, stateDir, log) {
       const posted = runCli(
         opts,
         BOARD_ACTOR_ID,
-        ["comment", "add", ref, "--kind", COMMENT_KIND.NOTE, "--body", body],
-        { actorKind: SYSTEM_KIND },
+        ["comment", "add", ref, "--kind", COMMENT_KIND.NOTE, "--file", "-"],
+        { actorKind: SYSTEM_KIND, input: body },
       );
       return posted.ok ? { ok: true } : { ok: false, error: posted.error };
     },
@@ -789,8 +789,8 @@ export function reassignCard(opts, log, identifier, agent, options = {}) {
   const commented = runCli(
     opts,
     BOARD_ACTOR_ID,
-    ["comment", "add", identifier, "--kind", COMMENT_KIND.CHANGE, "--body", String(options.reason ?? "")],
-    { actorKind: SYSTEM_KIND },
+    ["comment", "add", identifier, "--kind", COMMENT_KIND.CHANGE, "--file", "-"],
+    { actorKind: SYSTEM_KIND, input: String(options.reason ?? "") },
   );
   if (!commented.ok) {
     // The route is already the board's; the claim can still be correct. The
@@ -1466,7 +1466,8 @@ export async function runPatrolOnce(opts, env = process.env) {
       // not evidence of recovery, so the marker is kept until a complete read.
       complete: read.truncated !== true,
       log,
-      invoke: (args) => runCli(opts, BOARD_ACTOR_ID, args, { actorKind: SYSTEM_KIND }),
+      invoke: (args, options = {}) =>
+        runCli(opts, BOARD_ACTOR_ID, args, { actorKind: SYSTEM_KIND, ...options }),
     });
     if (announced.commented > 0 || announced.cleared > 0) {
       log(

@@ -36,7 +36,7 @@
     "Architecture, implementation, refactoring and bug-fix work are yours; operations on a running system belong to the Worker role.",
     "Deliver the committed tree; the supervisor's acceptance pass merges, rebases, pushes and keeps the reported commit immutable."
   ],
-  "system_prompt": "Read the task card first; it is authoritative for this card. Write and maintain the plan in the process directory.\nThe supervisor owns card.md and refreshes it from the board.\nCarry the Flags above on every write.\nBoard: heartbeat this card at least every 10 minutes and deliver at in_review with a report;\nthe loop holds the claim and closes the card at done.\n  taskctl issue heartbeat <ref> <flags>\n  taskctl issue deliver <ref> --report-file - <flags>\nFor a question, leave a `question` comment and hold the card with `issue wait`; the supervisor routes it.\n  taskctl comment add <ref> --kind question --body \"...\" <flags>\n  taskctl issue wait <ref> --question <id> <flags>",
+  "system_prompt": "Read the task card first; it is authoritative for this card. Write and maintain the plan in the process directory.\nThe supervisor owns card.md and refreshes it from the board.\nCarry the Flags above on every write.\nBoard: heartbeat this card at least every 10 minutes and deliver at in_review with a report;\nthe loop holds the claim and closes the card at done.\n  taskctl issue heartbeat <ref> <flags>\n  taskctl issue deliver <ref> --report-file - <flags>\nFor a question, leave a `question` comment and hold the card with `issue wait`; the supervisor routes it.\n  taskctl comment add <ref> --kind question --file - <flags>\n  taskctl issue wait <ref> --question <id> <flags>",
   "self_check": "references/work.md",
   "reviewer_handoff": null
 }

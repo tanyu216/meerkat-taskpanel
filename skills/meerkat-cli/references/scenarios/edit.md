@@ -32,29 +32,21 @@ taskctl --as-human issue update <ref> \
 - Allowed while the card is `backlog`, `todo`, `in_progress`, `blocked` or `awaiting`.
   `in_review`, `done` and `canceled` refuse with `ACCEPTANCE_LOCKED`: rework first; a
   `done`/`canceled` reopen does not change the baseline.
-- Do **not** pass `--description` when only the acceptance changed. Omitting it leaves the
-  description byte-for-byte untouched.
+- Do **not** pass `--description-file` when only the acceptance changed. Omitting it leaves
+  the description byte-for-byte untouched.
 
-Record the human's words in the trail in the same turn:
+Record the human's words in the trail in the same turn — stdin (`-`; type, then Ctrl-D) or a file:
 
 ```bash
-taskctl --as-human comment add <ref> --kind change --body "<the human's words>"
+taskctl --as-human comment add <ref> --kind change --file -
 ```
 
 ## Change the description
 
-The description is opaque markdown and `--description` **replaces the whole field**; there is
-no append form and no `--file`. When the requirement changes the description:
-
-1. read the current text with the one read above;
-2. send the complete new text, not just the changed paragraph:
-
-```bash
-taskctl issue update <ref> --description "$(cat new-description.md)"
-taskctl issue update <ref> --description ""        # clears the field
-```
-
-Omit `--description` to preserve it.
+The description is opaque markdown and `--description-file` **replaces the whole field**; there
+is no append form. When the requirement changes it, write the complete new text to a file and
+pass it (`taskctl issue update <ref> --description-file new-description.md`); an empty file
+clears the field, and omitting the flag preserves it.
 
 ## Remove an acceptance item
 

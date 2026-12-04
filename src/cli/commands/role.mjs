@@ -40,6 +40,7 @@ import {
 } from "../../foundation/role-catalog-file.mjs";
 import { migrateRole } from "../../foundation/role-migrate.mjs";
 import { loadRoles } from "../../foundation/roles.mjs";
+import { readTextSource } from "./text-source.mjs";
 import { table } from "../output/human.mjs";
 
 /** The kinds a role can live on, in the supervisor's fixed order. */
@@ -171,9 +172,7 @@ async function runRoleSync(ctx) {
 
   let text;
   try {
-    text = target.trim() === "-"
-      ? await ctx.readStdin()
-      : ctx.readFile(target.trim());
+    text = await readTextSource(ctx, target.trim());
   } catch (err) {
     throw ioError(`cannot read the role catalog payload (${err?.code ?? err?.message ?? "unknown error"})`);
   }
@@ -250,9 +249,7 @@ async function runRoleRecord(ctx) {
 
   let text;
   try {
-    text = target.trim() === "-"
-      ? await ctx.readStdin()
-      : ctx.readFile(target.trim());
+    text = await readTextSource(ctx, target.trim());
   } catch (err) {
     throw ioError(`cannot read the role record payload (${err?.code ?? err?.message ?? "unknown error"})`);
   }

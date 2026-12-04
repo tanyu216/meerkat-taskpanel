@@ -52,8 +52,8 @@ export function holdCard(opts, log, ref, options = {}) {
   const commented = runCli(
     opts,
     BOARD_ACTOR_ID,
-    ["comment", "add", card, "--kind", COMMENT_KIND.QUESTION, "--body", body],
-    { actorKind: SYSTEM_KIND },
+    ["comment", "add", card, "--kind", COMMENT_KIND.QUESTION, "--file", "-"],
+    { actorKind: SYSTEM_KIND, input: body },
   );
   if (!commented.ok) log(`hold ${card}: comment failed: ${commented.error}`, { level: "warn" });
   const moved = runCli(
@@ -121,8 +121,8 @@ export function releaseCard(opts, log, ref, options = {}) {
   const commented = runCli(
     opts,
     BOARD_ACTOR_ID,
-    ["comment", "add", card, "--kind", COMMENT_KIND.NOTE, "--body", body],
-    { actorKind: SYSTEM_KIND },
+    ["comment", "add", card, "--kind", COMMENT_KIND.NOTE, "--file", "-"],
+    { actorKind: SYSTEM_KIND, input: body },
   );
   if (!commented.ok) log(`release ${card}: note failed: ${commented.error}`, { level: "warn" });
   return { ok: true };

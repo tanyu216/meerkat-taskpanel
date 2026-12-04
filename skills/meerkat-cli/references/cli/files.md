@@ -9,7 +9,7 @@
 | Command | Purpose |
 |---|---|
 | `comment list …` | Newest first (the CLI asks for `order=desc`, so `--limit` takes the newest N; `--limit 0` = no cap, the whole trail). An absent `--limit` keeps the read's 500-row default; a negative `--limit` is refused. |
-| `comment add …` | Append. The body comes from `--body`, or from `--file` (`-` reads stdin); `--file` wins when both are given, and **neither is a usage error** (exit 2). `--kind` defaults to `note`. `--ref` is repeatable and stored as the comment's wire `refs` (plain strings; `kind:id` is the convention). A `question` + `awaiting` E2 is how an agent asks a human; **any human comment** on an `awaiting` card moves it back to `todo` in the same transaction, whatever its kind. |
+| `comment add …` | Append. The body's only source is `--file` (`-` reads stdin; a missing flag is a usage error, an unreadable path `CLI_IO`). `--kind` defaults to `note`. `--ref` is repeatable and stored as the comment's wire `refs` (plain strings; `kind:id` is the convention). A `question` + `awaiting` E2 is how an agent asks a human; **any human comment** on an `awaiting` card moves it back to `todo` in the same transaction, whatever its kind. |
 
 Append-only: there is no edit and no delete, by design. A `decision` / `change` comment is what
 a reviewer reads later as the explicit record; the resume itself is decided by the comment's
@@ -172,7 +172,7 @@ is a **two-request upload**, and one is an indirection through relations.
 |---|---|---|
 | **`status`** | a **move** — `PATCH {status}` is refused (`INVALID_TRANSITION`) | `issue move <ref> <status>`; `issue update` has no `--status` |
 | **`priority`** | `PATCH /api/v1/tasks/:ref {"priority": …}` | `issue update <ref> --priority <p>` |
-| **`description`** (markdown) | `PATCH {"description": …}`, opaque text | `issue update <ref> --description <md>` |
+| **`description`** (markdown) | `PATCH {"description": …}`, opaque text | `issue update <ref> --description-file <path\|->` |
 | **attachments** | rows plus bytes | `attachment add` / `list` / `download` / `remove` |
 | **`depends_on`** | carried by a `blocks` relation | `relation add` / `remove` / `list`, direction reversed |
 
@@ -196,14 +196,15 @@ can still be refused by the service — `INVALID_TRANSITION` (with `details.allo
 `low`, `medium`, `high`, `urgent`, matched case-insensitively. Anything else is
 `VALIDATION_FAILED` (`details.field` = `priority`). A card with no priority reads as `medium`.
 
-### `description` — markdown as opaque text
+### `description` — opaque markdown, read from a file
 
-The board stores and returns the string **byte for byte**; it does not parse or render it —
-the web client does. There is no length cap and no `--file` form:
+The board stores and returns the string **byte for byte**; it does not parse or render it (the
+web client does). There is no length cap; the text is read from a file (`-` is stdin), and an
+empty file clears it:
 
 ```bash
-taskctl issue update PROJ-0007 --description "$(cat findings.md)"
-taskctl issue update PROJ-0007 --description ""    # clears the field
+taskctl issue update PROJ-0007 --description-file findings.md
+printf "" | taskctl issue update PROJ-0007 --description-file -
 ```
 
 ### attachments — two requests, and a hard delete
@@ -217,9 +218,10 @@ taskctl attachment remove 3f1c9a2e-…               # the id `list` prints
 ```
 
 A file that already exists when the card is created — a plan, a third-party spec, a vendor's
-PDF, a screenshot — is uploaded immediately after `issue create`: the create has no `--file`,
-so `attachment add` is the second call, and the card's brief lists it from then on. Any type the
-board accepts can ride on a card — a plan is the common case, not a restriction.
+PDF, a screenshot — is uploaded right after `issue create` with `attachment add`: the
+create's own file flag is `--description-file` (the card's text), not an upload; the brief
+lists it from then on. Any type the board accepts can ride on a card — a plan is
+the common case, not a restriction.
 
 A **plan** is stored under the fixed name `plan.md` (`--name`), whatever the file is called on
 disk: that is the name the worker and the reviewer look for, and a random export name is not.

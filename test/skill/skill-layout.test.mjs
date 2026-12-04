@@ -254,7 +254,7 @@ describe("board skill: the scenario layout", () => {
         "land on the base branch alone",
         "same card",
       ],
-      edit: ["--as-human", "--acceptance", "--description", "ACCEPTANCE_LOCKED", "issue assign"],
+      edit: ["--as-human", "--acceptance", "--description-file", "ACCEPTANCE_LOCKED", "issue assign"],
       execute: ["heartbeat", "--no-report", "depends_on", "evidence[n]"],
       review: ["review_of_id", "VERDICT: APPROVE", "move neither card"],
       wait: ["issue wait", "E1", "blocked"],

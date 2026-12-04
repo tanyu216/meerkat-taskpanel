@@ -82,8 +82,8 @@ Writes:
 
 | Intent | Command |
 |---|---|
-| Answer `awaiting` | `taskctl --as-human comment add <ref> --kind decision --body "<text>"` |
-| Answer an agent question | `taskctl --as-human comment add <ref> --kind note --body "<text>"` |
+| Answer `awaiting` | `taskctl --as-human comment add <ref> --kind decision --file -` (body on stdin, or `--file <path>`) |
+| Answer an agent question | `taskctl --as-human comment add <ref> --kind note --file -` (body on stdin, or `--file <path>`) |
 | Accept | `taskctl --as-human issue move <ref> done` |
 | Reject / rework | `comment add --kind change` then `issue move <ref> in_progress` |
 

@@ -11,7 +11,7 @@ The workflow, in one paragraph: read the claimable set with
 read it with `taskctl issue get <ref> --json` — the frozen `acceptance[]` is the contract, and
 the same read carries `comments[]`, `reports[]`, `relations{}`, `sessions[]` and
 `attachments[]`. Record decisions
-as comments (`taskctl comment add <ref> --kind decision|note|question --body …`); a question
+as comments (`taskctl comment add <ref> --kind decision|note|question --file <path|->`; `-` reads stdin); a question
 for the **director** is an agent `question` followed by a bounded hold,
 `taskctl issue wait <ref> --question <id>` (`answered` continues in the same turn; re-claim if
 the card is back in `todo`; any other outcome ends the turn and the loop resumes the session).
@@ -33,7 +33,7 @@ exported brief.
 | create an issue | when you are in a conversation with the human or the create carries their explicit instruction: `taskctl --as-human issue create --project <id> --title … [--assignee <role>] --acceptance "…"`; otherwise drop `--as-human`. In a team project the create carries the one accountable role the role skills' `shapes` name; an unassigned card is claimed as `Worker` or routed by `meerkat-director`. |
 | list open issues | `taskctl issue list --status todo --status in_progress --json` |
 | read an issue | `taskctl issue get <ref> --json` |
-| comment on an issue | `taskctl comment add <ref> --kind note --body …` |
+| comment on an issue | `taskctl comment add <ref> --kind note --file <path\|->` |
 | close an issue | deliver a report (`issue deliver`), then acceptance moves it to `done` |
 | label an issue | `taskctl issue update <ref> --label <name>` (repeatable) |
 
