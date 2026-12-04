@@ -59,3 +59,55 @@ export function nativeAgentToolLines(lane, kind) {
   if (kind === "pi") return [`excludeTools: ${denied}`];
   return [];
 }
+
+/**
+ * The board surface of a restricted lane: the `taskctl` command paths the lane
+ * may run, as `commandPath` spells them (`issue get`, `comment add`). A lane
+ * absent here has no board gate — the worker's surface is the whole board and a
+ * human terminal carries no lane identity at all.
+ *
+ * The director's entry is the decision whitelist (TP-0594): the reads its
+ * decisions gather facts from and the writes its five decisions need — create
+ * and seed a card, record the decision, move the card (release to `todo`,
+ * escalate to `awaiting`), route it, mark the round, append a criterion. The
+ * work verbs stay off it: a claim, a delivery, a heartbeat are a card lane's
+ * life, and the machine-map and role-catalog writes are the loop's and the
+ * installer's. It is fail-closed — a command the decisions start needing is
+ * *added here*, and until then the lane's refusal says so.
+ *
+ * The lane identity rides the session environment (`TASKCTL_LANE`, pinned at
+ * spawn like `TASKCTL_AGENT` in TP-0567); the CLI front door reads it.
+ */
+export const LANE_BOARD_VERBS = Object.freeze({
+  director: Object.freeze([
+    // reads — the decision's facts
+    "issue get",
+    "issue list",
+    "comment list",
+    "relation list",
+    "intake get",
+    "intake list",
+    "project dir",
+    "role list",
+    // writes — the decision and the release
+    "issue create",
+    "issue update",
+    "issue meta",
+    "issue move",
+    "issue assign",
+    "comment add",
+    "relation add",
+    "intake complete",
+    "intake fail",
+  ]),
+});
+
+/**
+ * A lane's board surface, or `null` when the lane has none (unrestricted).
+ *
+ * @param {string} [lane]
+ * @returns {ReadonlyArray<string>|null}
+ */
+export function laneBoardVerbs(lane) {
+  return LANE_BOARD_VERBS[String(lane ?? "")] ?? null;
+}

@@ -129,6 +129,20 @@ describe("director skill: SKILL.md", () => {
     );
   });
 
+  it("states the protocol: the decision turn decides, and the work itself is a violation", () => {
+    // TP-0594 — "the lane never implements" was a habit; the protocol clause is
+    // the charter: decisions only, doing the work is the named violation, and
+    // the guardrail (the lane's board surface refusing a work verb) is stated
+    // beside it. Positive wording — the boundary test below bans the negative
+    // forms, so the violation is named as a break, not a ban.
+    assert.match(text, /## The protocol/);
+    assert.match(text, /the work itself stays a\s+card's claim/);
+    assert.match(text, /breaks the protocol/);
+    assert.match(text, /decision whitelist/);
+    assert.match(text, /a work verb comes back refused/);
+    assert.match(text, /the card is the delegation/);
+  });
+
   it("carries the criterion at charter level and points at the shared core", () => {
     const opening = text.slice(0, text.indexOf("## What you receive"));
     assert.match(opening, /most correct solution/i);

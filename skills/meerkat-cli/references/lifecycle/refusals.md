@@ -24,6 +24,7 @@
 | `not_claimable` | 409 | A claim on an epic. |
 | `EXECUTION_STATE_CORRUPT` | 500 | An `in_progress` work card has no holder (an unowned epic is the designed auto-start state). |
 | `REPORT_ROUND_MISMATCH` | 409 | A report names a round other than the card's current round, or duplicates `(task, round)`. |
+| `LANE_VERB_FORBIDDEN` | 409 | **CLI-only, before any board contact.** The caller's session carries a restricted lane pin (`TASKCTL_LANE`, set by the loop at spawn) and the command is outside that lane's board surface (`LANE_BOARD_VERBS` in `src/foundation/role-tools.mjs`); `details` names the lane and the command. The decision lane's surface is its whitelist — the work itself is a card for a worker. A terminal with no lane pin is unrestricted. |
 
 `status` is a **move, never a patch**: `issue update` has no `--status`, and `PATCH {status}`
 is refused with `INVALID_TRANSITION`.

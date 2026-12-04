@@ -1009,6 +1009,11 @@ describe("session pool", () => {
 
     const director = fake.opened.find((handle) => handle.role === "director" && handle.cwd === f.app);
     assert.ok(director, "a question wakes the director lane, not the reviewer lane");
+    assert.deepEqual(
+      director.agentEnv,
+      { TASKCTL_LANE: "director" },
+      "the decision lane's board surface rides the session env (TP-0594)",
+    );
     assert.equal(
       director.skillPath,
       join(skillDir, "SKILL.md"),

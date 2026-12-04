@@ -24,17 +24,18 @@
 
 import { readFileSync } from "node:fs";
 
-import { CLI_EXIT, CLI_NAME, CONTRACT_SCHEMA_VERSION, HUMAN_KIND, LOG_LEVEL_ENV, VERSION } from "../foundation/constants.mjs";
+import { CLI_EXIT, CLI_NAME, CONTRACT_SCHEMA_VERSION, HUMAN_KIND, LANE_ENV, LOG_LEVEL_ENV, VERSION } from "../foundation/constants.mjs";
 import { loadEnvFile } from "../foundation/env-config.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { resolveKindConfigPath } from "../foundation/agent-paths.mjs";
+import { laneBoardVerbs } from "../foundation/role-tools.mjs";
 import { createLogger, parseLogLevel } from "../foundation/log.mjs";
 import { repoRoot } from "../foundation/runtime-locator.mjs";
 import { isSupportedNode, unsupportedNodeMessage } from "../foundation/node-version.mjs";
 import { redactDeep, redactText } from "../foundation/redact.mjs";
 import { ACTOR_ENV_KEYS, resolveActor } from "../foundation/transport/actor.mjs";
 import { parseArgv } from "./argv.mjs";
-import { registry } from "./commands/index.mjs";
+import { commandPath, registry } from "./commands/index.mjs";
 import { exitCodeFor } from "../foundation/transport/errors.mjs";
 import { renderFailure, renderResult } from "./output/index.mjs";
 import { connectBoard, createBoardSession } from "../foundation/transport/session.mjs";
@@ -189,6 +190,32 @@ export async function run(argv, io) {
     else if (parsed.group !== null) out(groupUsage(parsed.group));
     else out(topLevelUsage(registry));
     return CLI_EXIT.OK;
+  }
+
+  // A restricted lane runs its own board surface. The loop pins the lane's
+  // identity on the session environment (`TASKCTL_LANE`, TP-0567's seam: the
+  // identity is an environment fact, not a prompt convention), and this gate —
+  // before any board contact, so the refusal never depends on the board —
+  // holds the command to that lane's allowlist (`foundation/role-tools.mjs`).
+  // The actor kind says who writes; the lane says what that lane may write.
+  const lane = typeof env[LANE_ENV] === "string" ? env[LANE_ENV].trim() : "";
+  const surface = laneBoardVerbs(lane);
+  if (surface !== null && parsed.command !== null) {
+    const command = commandPath(parsed.group, parsed.command);
+    if (!surface.includes(command)) {
+      const failure = new DomainError(ERROR_CODE.LANE_VERB_FORBIDDEN, {
+        message: `lane ${JSON.stringify(lane)} may not run ${JSON.stringify(command)} — a decision lane's board surface is its whitelist`,
+        details: { lane, command },
+        hint: {
+          fix:
+            "the lane decides and releases through its own surface " +
+            "(foundation/role-tools.mjs); the work itself is a card for a worker",
+        },
+      });
+      log({ event: "cli_failure", command: parsed.command.name, code: failure.code });
+      renderFailure(failure, { json, out, err });
+      return exitCodeFor(failure);
+    }
   }
 
   // A **local** command reports something the client itself knows. `board`

@@ -28,6 +28,14 @@ the decision and the release, and a human decision is recorded in the human's na
 `acceptance_mode` is authoritative for who closes it: `auto` by default, `off` for a product
 planning or design card, `human` only where a project rule declares it.
 
+## The protocol
+
+A decision turn decides, records the decision and releases the card; the work itself stays a
+card's claim. Implementing the work inside the decision turn breaks the protocol: the lane's
+board surface names the decision whitelist, a work verb comes back refused, and the fix the
+decision surfaced becomes a card for a worker — the card is the delegation, visible on the
+board.
+
 ## The ladder
 
 ```text
