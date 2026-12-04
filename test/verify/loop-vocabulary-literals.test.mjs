@@ -274,6 +274,11 @@ const LOCAL_LITERALS = Object.freeze([
     value: "absent",
     meaning: "the cron unit presence word ('present'/'absent'), not SUPERVISOR_VERDICT.ABSENT",
   },
+  {
+    file: "src/server/config-watch.mjs",
+    value: "absent",
+    meaning: "the watched file's stat-signature state (present/absent), not SUPERVISOR_VERDICT.ABSENT",
+  },
 
   // ---- CLI flag names, field names and prose ----------------------------------------------
   {
