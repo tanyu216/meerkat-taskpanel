@@ -2093,7 +2093,8 @@ describe("session pool", () => {
     const f = fixture(t);
     let fail = true;
     const fake = fakePool({
-      behavior: () => (fail ? { ok: false, error: "boom" } : {}),
+      // An infrastructure failure (BM-03): the whitelist sends it back around.
+      behavior: () => (fail ? { ok: false, error: "turn timed out after 1800000ms" } : {}),
     });
     const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
     t.after(() => pool.stop());
@@ -2107,7 +2108,7 @@ describe("session pool", () => {
     assert.equal(failed.status, "failed");
     assert.equal(requeued.status, "pending");
     assert.equal(requeued.attempts, 1);
-    assert.match(requeued.lastError, /boom/);
+    assert.match(requeued.lastError, /turn timed out/);
     fail = false;
     await pool.tick();
     assert.equal(readCards(f.dir).value.cards.find((entry) => entry.card === "T-1").status, "done");
@@ -2150,7 +2151,9 @@ describe("session pool", () => {
 
   it("requeues a failed worker turn when the board still calls the card todo", async (t) => {
     const f = fixture(t);
-    const fake = fakePool({ behavior: () => ({ ok: false, error: "boom" }) });
+    const fake = fakePool({
+      behavior: () => ({ ok: false, error: "turn timed out after 1800000ms" }),
+    });
     const pool = createSessionPool({
       opts: optsFor(f),
       kindPool: fake,
@@ -2164,13 +2167,15 @@ describe("session pool", () => {
     const [row] = readCards(f.dir).value.cards;
     assert.equal(row.status, "pending");
     assert.equal(row.attempts, 1);
-    assert.match(row.lastError, /boom/);
+    assert.match(row.lastError, /turn timed out/);
     await pool.stop();
   });
 
   it("requeues a failed worker turn when the board check cannot be read", async (t) => {
     const f = fixture(t);
-    const fake = fakePool({ behavior: () => ({ ok: false, error: "boom" }) });
+    const fake = fakePool({
+      behavior: () => ({ ok: false, error: "turn timed out after 1800000ms" }),
+    });
     const pool = createSessionPool({
       opts: optsFor(f),
       kindPool: fake,
@@ -2233,7 +2238,10 @@ describe("session pool", () => {
     const f = fixture(t);
     const calls = recordCli(f);
     const lines = [];
-    const fake = fakePool({ behavior: () => ({ ok: false, error: "boom" }) });
+    const fake = fakePool({
+      // A whitelisted infrastructure failure: only the attempt bound stops it.
+      behavior: () => ({ ok: false, error: "turn timed out after 1800000ms" }),
+    });
     const pool = createSessionPool({
       opts: optsFor(f),
       kindPool: fake,
@@ -2287,7 +2295,9 @@ describe("session pool", () => {
       "the log names the terminal state",
     );
     assert.equal(
-      lines.slice(beforeBound).some((line) => /failed: boom — requeued/.test(line)),
+      lines
+        .slice(beforeBound)
+        .some((line) => /failed \(turn_timeout\): turn timed out after 1800000ms — requeued/.test(line)),
       false,
       "the third failure is not reported as a requeue",
     );
@@ -2297,7 +2307,9 @@ describe("session pool", () => {
   it("holds a review card blocked/resource when its handoff attempts are exhausted", async (t) => {
     const f = fixture(t);
     const calls = recordCli(f);
-    const fake = fakePool({ behavior: () => ({ ok: false, error: "boom" }) });
+    const fake = fakePool({
+      behavior: () => ({ ok: false, error: "turn timed out after 1800000ms" }),
+    });
     const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
     t.after(() => pool.stop());
     await pool.start();
@@ -2465,8 +2477,9 @@ describe("session pool", () => {
     await pool.stop();
   });
 
-  it("requeues a review turn that ended without a verdict", async (t) => {
+  it("parks a review turn that ended without a verdict", async (t) => {
     const f = fixture(t);
+    const calls = recordCli(f);
     const fake = fakePool();
     const pool = createSessionPool({
       opts: optsFor(f),
@@ -2480,14 +2493,23 @@ describe("session pool", () => {
     await pool.tick();
 
     const [row] = readCards(f.dir).value.cards;
-    assert.equal(row.status, "pending", "the handoff stays open for another turn");
-    assert.equal(row.attempts, 1);
-    assert.match(row.lastError, /without delivering a verdict/);
+    // BM-03 — a turn that ran and delivered nothing is an agent failure: not
+    // retried automatically, the card parks for a human on the first miss.
+    assert.equal(row.status, "failed", "the handoff is terminal, not requeued");
+    assert.equal(row.attempts, 0, "no retry budget is spent on a parked card");
+    assert.equal(row.failure_reason, "agent_no_delivery");
+    assert.ok(
+      calls().some(
+        (argv) => argv.includes("move") && argv.includes("R-1") && argv.includes("blocked"),
+      ),
+      "the card is held blocked for a human",
+    );
     await pool.stop();
   });
 
-  it("requeues a worker turn that ended without delivering or asking", async (t) => {
+  it("parks a worker turn that ended without delivering or asking", async (t) => {
     const f = fixture(t);
+    const calls = recordCli(f);
     const fake = fakePool();
     const pool = createSessionPool({
       opts: optsFor(f),
@@ -2503,9 +2525,123 @@ describe("session pool", () => {
     await pool.tick();
 
     const [row] = readCards(f.dir).value.cards;
-    assert.equal(row.status, "pending", "the handoff stays open for another turn");
-    assert.equal(row.attempts, 1);
-    assert.match(row.lastError, /without delivering or asking/);
+    assert.equal(row.status, "failed", "the handoff is terminal, not requeued");
+    assert.equal(row.attempts, 0);
+    assert.equal(row.failure_reason, "agent_no_delivery");
+    const bodies = calls.inputs().filter((input) => input.includes("without delivering"));
+    assert.ok(bodies.length > 0, "the hold comment names the delivery miss");
+    await pool.stop();
+  });
+
+  it("parks the card when the turn fails with an agent error", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    let turns = 0;
+    const fake = fakePool({
+      behavior: () => {
+        turns += 1;
+        return { ok: false, error: "error_max_turns" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "failed", "an agent error is terminal on the first failure");
+    assert.equal(row.attempts, 0, "the attempt bound is never reached because there is no retry");
+    assert.equal(row.failure_reason, "agent_turn_error");
+    assert.ok(
+      calls().some(
+        (argv) => argv.includes("comment") && argv.includes("add") && argv.includes("T-1"),
+      ),
+      "the card gets a question explaining the stop",
+    );
+    assert.ok(
+      calls.inputs().some((input) => input.includes("agent_turn_error")),
+      "the hold body names the failure reason",
+    );
+
+    await pool.tick();
+    assert.equal(turns, 1, "no second turn is ever dispatched");
+    await pool.stop();
+  });
+
+  it("parks the card on a spawn failure instead of retrying the binary", async (t) => {
+    const f = fixture(t);
+    const fake = fakePool({
+      behavior: () => ({ ok: false, error: "spawn error: spawn claude ENOENT" }),
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "failed", "a missing binary is a config problem, not retried");
+    assert.equal(row.failure_reason, "spawn_failed");
+    await pool.stop();
+  });
+
+  it("parks the card on an unknown failure instead of spending the bound", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    const fake = fakePool({ behavior: () => ({ ok: false, error: "boom" }) });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      revalidateCard: () => ({ ok: true, status: "in_progress", error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "failed", "an unclassifiable failure is denied by default");
+    assert.equal(row.failure_reason, "unknown");
+    assert.ok(
+      calls().some((argv) => argv.includes("move") && argv.includes("T-1") && argv.includes("blocked")),
+      "the card parks for a human on the first unknown failure",
+    );
+    await pool.stop();
+  });
+
+  it("does not hold a card that moved while the failed turn unwound", async (t) => {
+    const f = fixture(t);
+    const calls = recordCli(f);
+    const fake = fakePool({ behavior: () => ({ ok: false, error: "error_max_turns" }) });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool: fake,
+      // The human moved the card back to todo while the turn unwound: the
+      // poll will re-dispatch it, so the park must not clobber the move.
+      revalidateCard: () => ({ ok: true, status: "todo", error: null }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), card(f, "T-1", f.app));
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "failed", "the row still closes terminal");
+    assert.equal(row.failure_reason, "agent_turn_error");
+    assert.equal(
+      calls().some((argv) => argv.includes("move") && argv.includes("T-1")),
+      false,
+      "the park never clobbers a card the board already moved",
+    );
     await pool.stop();
   });
 

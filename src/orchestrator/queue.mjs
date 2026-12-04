@@ -282,6 +282,10 @@ function normaliseRow(row, id = undefined) {
     // row on the row id; `question_id` is kept as the legacy spelling.
     dispatch_key: row.dispatch_key ?? row.question_id ?? null,
     lastError: null,
+    // Why the last turn failed (BM-03): one stable failure_reason the retry
+    // whitelist reads. `null` until a settled failure writes it; a mutator
+    // write without one clears it, the same latest-wins rule as `lastError`.
+    failure_reason: row.failure_reason ?? null,
   };
 }
 
@@ -431,7 +435,7 @@ function reownCardsUnlocked(stateDir, ids, options = {}) {
  *
  * @param {string} stateDir
  * @param {string[]} ids
- * @param {{error?: string|null, maxRecoveries?: number}} [options]
+ * @param {{error?: string|null, failureReason?: string|null, maxRecoveries?: number}} [options]
  * @returns {{ok: boolean, resumed: number, failed: number, failedIds: string[], error: string|null}}
  */
 export function resumeCards(stateDir, ids, options = {}) {
@@ -458,6 +462,7 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
     entry.claimedBy = null;
     entry.claimedByPid = null;
     entry.lastError = options.error ?? null;
+    entry.failure_reason = options.failureReason ?? null;
     if (recoveries >= maxRecoveries) {
       // A crash is not a delivery failure, but a card that crashes this many
       // times is a loop: stop replaying it and let the caller hold the card.
@@ -612,7 +617,7 @@ function retireLegacyDispatchedUnlocked(stateDir) {
  *
  * @param {string} stateDir
  * @param {string[]} ids
- * @param {{status?: "done"|"failed"|"interrupted", error?: string|null, now?: string, delivery?: object|null}} [options]
+ * @param {{status?: "done"|"failed"|"interrupted", error?: string|null, failureReason?: string|null, now?: string, delivery?: object|null}} [options]
  */
 export function completeCards(stateDir, ids, options = {}) {
   return locked(stateDir, { ok: false, error: null }, () =>
@@ -639,6 +644,7 @@ function completeCardsUnlocked(stateDir, ids, options = {}) {
     }
     entry.status = options.status ?? QUEUE_STATUS.DONE;
     entry.lastError = options.error ?? null;
+    entry.failure_reason = options.failureReason ?? null;
     entry.completedAt = now;
   }
   const written = writeCards(stateDir, value);
@@ -700,7 +706,7 @@ function pruneCardsUnlocked(stateDir, options = {}) {
  *
  * @param {string} stateDir
  * @param {string[]} ids
- * @param {{maxAttempts?: number, error?: string|null, retryAt?: string|null, delivery?: object|null}} [options]
+ * @param {{maxAttempts?: number, error?: string|null, retryAt?: string|null, failureReason?: string|null, delivery?: object|null}} [options]
  * @returns {{ok: boolean, requeued: number, failed: number, failedIds: string[], attempts: Record<string, number>, error: string|null}}
  */
 export function requeueCards(stateDir, ids, options = {}) {
@@ -757,6 +763,7 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
     entry.claimedAt = null;
     entry.claimedBy = null;
     entry.lastError = options.error ?? null;
+    entry.failure_reason = options.failureReason ?? null;
     entry.retry_at = options.retryAt ?? null;
     if (walksTerminal) {
       entry.status = QUEUE_STATUS.FAILED;

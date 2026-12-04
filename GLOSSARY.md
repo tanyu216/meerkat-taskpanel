@@ -769,6 +769,14 @@ after its subagent is recorded in the ledger.
 _中文_: 交接队列
 _Avoid_: job queue, work queue
 
+**Failure reason**:
+The stable enum a settled turn failure carries on its queue row (`failure_reason`). Only
+infrastructure reasons auto-retry; an agent-class failure, a spawn failure, or anything
+unclassifiable parks the card on the first failure. The whitelist is deny-by-default —
+`unknown` never retries.
+_中文_: 失败原因
+_Avoid_: error code (the board's `DomainError` codes are a different vocabulary), error text
+
 **Self-check**:
 A role's pre-delivery audit. For a worker: re-read the card and frozen acceptance, map every
 requirement and acceptance item to evidence, settle each row's disposition — met needs
