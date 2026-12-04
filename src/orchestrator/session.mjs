@@ -80,6 +80,8 @@ import {
   NATIVE_SESSION_META_BRANCH,
   NATIVE_SESSION_META_CWD,
   NATIVE_SESSION_META_ID,
+  TURN_OUTCOME,
+  closeAnalyticsMeta,
   createBoardSession,
 } from "./board-session.mjs";
 import { isTransientTurnError } from "./turn-errors.mjs";
@@ -1378,8 +1380,8 @@ export function createSessionPool(input = {}) {
     return { ok: true, key: newKey };
   }
 
-  async function closeEntry(entry, { dropSession = false, boardStatus = SESSION_STATUS.CLOSED } = {}) {
-    closeBoardSession(entry, boardStatus);
+  async function closeEntry(entry, { dropSession = false, boardStatus = SESSION_STATUS.CLOSED, analytics } = {}) {
+    closeBoardSession(entry, boardStatus, analytics);
     try {
       await entry.handle.close();
     } catch (err) {
@@ -1947,13 +1949,35 @@ export function createSessionPool(input = {}) {
   }
 
   /**
+   * The settle analytics a turn's close carries (TP-0611) — the roster role
+   * that ran the turn, its duration, the cumulative tokens, claude's cost and
+   * the outcome, folded into the close's `--meta` keys. Only a settlement
+   * passes this: a lifecycle close (shutdown, eviction, generation retirement)
+   * and the reaper leave the keys absent, and the aggregation reads that as
+   * missing data.
+   *
+   * @param {object} entry
+   * @param {string} outcome the settling branch's own word — a `TURN_OUTCOME` member
+   */
+  function settleAnalytics(entry, outcome) {
+    return closeAnalyticsMeta({
+      actorKind: entry?.actorKind ?? null,
+      role: entry?.worker?.agentRole ?? entry?.worker?.agent ?? null,
+      telemetry: sessionTelemetryOf(entry),
+      outcome,
+    });
+  }
+
+  /**
    * Close the row once per turn; every terminal branch may call this.
    *
    * The accumulated snapshot rides the close, so the final turn's duration and
    * counters land in the one write that changes the status (plan §6.2). The
    * board merges: a value this pool never observed keeps what it recorded.
+   * `analytics` is the settlement's meta contribution (`settleAnalytics`) —
+   * the one write point of the observation layer's keys.
    */
-  function closeBoardSession(entry, status = SESSION_STATUS.CLOSED) {
+  function closeBoardSession(entry, status = SESSION_STATUS.CLOSED, analytics) {
     if (entry?.boardSession?.status !== SESSION_STATUS.RUNNING) return;
     entry.boardSession.status = "closing";
     const telemetry = sessionTelemetryOf(entry);
@@ -1962,6 +1986,7 @@ export function createSessionPool(input = {}) {
       seg: entry.boardSession.seg,
       owner: entry.worker?.agent ?? null,
       failed: status === SESSION_STATUS.FAILED,
+      meta: analytics,
       telemetry: telemetryForBoard(telemetry),
     });
     entry.boardSession.status = SESSION_STATUS.CLOSED;
@@ -2100,7 +2125,9 @@ export function createSessionPool(input = {}) {
       ]);
     }
     await Promise.race([
-      closeEntry(entry, { dropSession: true }).catch(() => {}),
+      // The row's close carries outcome=interrupted (TP-0611): the claim-cycle
+      // exit is the turn's story even though the status stays `closed`.
+      closeEntry(entry, { dropSession: true, analytics: settleAnalytics(entry, TURN_OUTCOME.INTERRUPTED) }).catch(() => {}),
       boundedWait(INTERRUPT_SETTLE_MS),
     ]);
     forgetSession(entry.key);
@@ -3511,7 +3538,7 @@ export function createSessionPool(input = {}) {
       }
       entry.worker.status = "idle";
       entry.worker.lastError = error;
-      closeBoardSession(entry, SESSION_STATUS.FAILED);
+      closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
       persistState();
       if (/closed|exited|spawn error|timed out/.test(error)) {
         await closeEntry(entry, { dropSession: false, boardStatus: SESSION_STATUS.FAILED });
@@ -3530,7 +3557,7 @@ export function createSessionPool(input = {}) {
           await settleFailedHandoff(row, true, error);
           entry.worker.status = "idle";
           entry.worker.lastError = error;
-          closeBoardSession(entry, SESSION_STATUS.FAILED);
+          closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
           persistState();
           return dispatched;
         }
@@ -3560,7 +3587,7 @@ export function createSessionPool(input = {}) {
             await settleFailedHandoff(row, false, error);
             entry.worker.status = "idle";
             entry.worker.lastError = error;
-            closeBoardSession(entry, SESSION_STATUS.FAILED);
+            closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
             persistState();
             return dispatched;
           }
@@ -3593,7 +3620,7 @@ export function createSessionPool(input = {}) {
       entry.worker.resumeState =
         plan === "resume" ? "resumed" : plan === "replay" ? "resumed_by_replay" : "fresh";
       entry.worker.lastResumeAt = nowIso(now);
-      closeBoardSession(entry, SESSION_STATUS.CLOSED);
+      closeBoardSession(entry, SESSION_STATUS.CLOSED, settleAnalytics(entry, TURN_OUTCOME.COMPLETED));
       dispatched += 1;
       persistState();
       writeLedgerState();
@@ -3618,6 +3645,7 @@ export function createSessionPool(input = {}) {
         await closeEntry(entry, {
           dropSession: transientSettle.terminal === true,
           boardStatus: SESSION_STATUS.FAILED,
+          analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
         });
         persistState();
         return dispatched;
@@ -3628,7 +3656,7 @@ export function createSessionPool(input = {}) {
         // the bound the card gets the same execution hold as a worker's.
         await settleFailedHandoff(row, true, `review session resume/replay failed: ${error}`);
         entry.worker.status = "idle";
-        await closeEntry(entry, { dropSession: true, boardStatus: SESSION_STATUS.FAILED });
+        await closeEntry(entry, { dropSession: true, boardStatus: SESSION_STATUS.FAILED, analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED) });
         persistState();
         return dispatched;
       }
@@ -3644,7 +3672,7 @@ export function createSessionPool(input = {}) {
       // Stop the 30-minute re-dispatch loop: the card is parked for a human
       // instead of leaving the claim `in_progress` for the stale recovery.
       parkCard(row.card, error);
-      closeBoardSession(entry, SESSION_STATUS.FAILED);
+      closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
       persistState();
       return dispatched;
     }
@@ -3672,7 +3700,7 @@ export function createSessionPool(input = {}) {
     if (stillWorkable) {
       settleResult = await settleFailedHandoff(row, review, error);
     }
-    closeBoardSession(entry, SESSION_STATUS.FAILED);
+    closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
     if (/closed|exited|spawn error/.test(error)) {
       // TP-0125 — a transient exit that reached its bound parks the card; the
       // next claim is fresh. Every other close keeps the record for the

@@ -278,23 +278,40 @@ export function createAgentSessionsRepository(db) {
     },
 
     /**
-     * Close a row, optionally merging one last telemetry snapshot.
+     * Close a row, optionally merging one last telemetry snapshot and one
+     * metadata merge.
      *
      * **Close is a merge, never a blank**: a reaper closing a dead row carries no
      * telemetry and the recorded values stay exactly as they were (plan §10). A
-     * supplied field replaces; an omitted one keeps.
+     * supplied field replaces; an omitted one keeps. The same rule covers `meta`
+     * (TP-0611 — the settle analytics ride the close's meta): a supplied object
+     * merges shallowly over the recorded keys, an omitted one leaves them alone.
      *
      * @param {string} id
-     * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>}} [options]
+     * @param {{ts: string, status?: string, meta?: object, telemetry?: Record<string, unknown>}} [options]
      */
-    close(id, { ts, status = SESSION_STATUS.CLOSED, telemetry } = {}) {
+    close(id, { ts, status = SESSION_STATUS.CLOSED, meta, telemetry } = {}) {
       const current = db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id);
       if (current === undefined) {
         throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no agent session ${id}`, details: { id } });
       }
+      requireSessionMeta(meta);
+      const withMeta = meta !== undefined;
+      const mergedMeta = withMeta ? { ...decodeMeta(current.meta_json), ...meta } : null;
       const withTelemetry = telemetry !== undefined;
-      const assignments = ["status = ?", "ts = ?", ...(withTelemetry ? TELEMETRY_COLUMN_NAMES.map((column) => `${column} = ?`) : [])];
-      const values = [status, ts, ...(withTelemetry ? telemetryBindings(mergeTelemetry(current, telemetry)) : []), id];
+      const assignments = [
+        "status = ?",
+        "ts = ?",
+        ...(withMeta ? ["meta_json = ?"] : []),
+        ...(withTelemetry ? TELEMETRY_COLUMN_NAMES.map((column) => `${column} = ?`) : []),
+      ];
+      const values = [
+        status,
+        ts,
+        ...(withMeta ? [JSON.stringify(mergedMeta)] : []),
+        ...(withTelemetry ? telemetryBindings(mergeTelemetry(current, telemetry)) : []),
+        id,
+      ];
       db.prepare(`UPDATE agent_sessions SET ${assignments.join(", ")} WHERE id = ?`).run(...values);
       return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
     },
@@ -302,9 +319,9 @@ export function createAgentSessionsRepository(db) {
     /**
      * Close the session named by its natural key, or raise `NOT_FOUND`.
      * @param {string} taskId @param {string} seg @param {string} owner
-     * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>}} options
+     * @param {{ts: string, status?: string, meta?: object, telemetry?: Record<string, unknown>}} options
      */
-    closeByNaturalKey(taskId, seg, owner, { ts, status = SESSION_STATUS.CLOSED, telemetry } = {}) {
+    closeByNaturalKey(taskId, seg, owner, { ts, status = SESSION_STATUS.CLOSED, meta, telemetry } = {}) {
       const row = db
         .prepare("SELECT id FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
         .get(taskId, seg, owner);
@@ -314,7 +331,7 @@ export function createAgentSessionsRepository(db) {
           details: { taskId, seg, owner },
         });
       }
-      return this.close(row.id, { ts, status, telemetry });
+      return this.close(row.id, { ts, status, meta, telemetry });
     },
 
     /** @param {string} taskId */

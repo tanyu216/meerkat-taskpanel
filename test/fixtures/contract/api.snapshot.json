@@ -1803,6 +1803,9 @@
         "body": {
           "additionalProperties": true,
           "properties": {
+            "meta": {
+              "type": "object"
+            },
             "status": {
               "enum": [
                 "closed",
@@ -1898,6 +1901,9 @@
         "body": {
           "additionalProperties": true,
           "properties": {
+            "meta": {
+              "type": "object"
+            },
             "owner": {
               "type": "string"
             },
