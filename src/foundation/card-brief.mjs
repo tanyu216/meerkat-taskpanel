@@ -25,6 +25,14 @@ export const MEERKAT_PROCESS_DIR = ".meerkat";
 export const CARD_BRIEF_FILE = "card.md";
 
 /**
+ * The task directory's GC metadata (TP-0585): `{version, task, created_at}`,
+ * written once by the brief write that creates the directory. It is the age
+ * anchor and the provenance the runtime GC judges orphans by; a task directory
+ * without it is an orphan the sweeper may retire past the TTL.
+ */
+export const TASK_GC_META_FILE = ".gc_meta.json";
+
+/**
  * Statuses at which a card brief stops changing.
  *
  * The same `TERMINAL_STATUSES` set `foundation/constants.mjs` declares, so the

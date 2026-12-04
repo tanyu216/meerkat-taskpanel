@@ -2646,6 +2646,26 @@ describe("parseArgs — the workspace mode", () => {
   });
 });
 
+describe("parseArgs — the runtime GC switch (TP-0585)", () => {
+  const ENV = { HOME: "/home/alice" };
+
+  it("is on by default, `off` disables the sweeper, anything else is refused", () => {
+    assert.equal(parseArgs(["--actor-kind", "claude", "--once"], ENV).runtimeGc, true);
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], { ...ENV, MEERKAT_TASKPANEL_RUNTIME_GC: "off" }).runtimeGc,
+      false,
+    );
+    assert.equal(
+      parseArgs(["--actor-kind", "claude", "--once"], { ...ENV, MEERKAT_TASKPANEL_RUNTIME_GC: "on" }).runtimeGc,
+      true,
+    );
+    assert.throws(
+      () => parseArgs(["--actor-kind", "claude", "--once"], { ...ENV, MEERKAT_TASKPANEL_RUNTIME_GC: "maybe" }),
+      /on or off/,
+    );
+  });
+});
+
 describe("parseArgs — the landing strategy", () => {
   const ENV = { HOME: "/home/alice" };
 
