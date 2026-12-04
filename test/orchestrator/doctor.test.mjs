@@ -489,6 +489,7 @@ describe("taskctl doctor — the report", () => {
           recoveries: 2,
           retry_at: null,
           lastError: "session is closed",
+          failure_reason: "session_died",
         },
       ],
     });
@@ -507,6 +508,7 @@ describe("taskctl doctor — the report", () => {
       recoveries: 2,
       retry_at: null,
       last_error: "session is closed",
+      failure_reason: "session_died",
     });
     assert.equal(
       report.undispatched_claims.cards.find((card) => card.ref === "T-2").queue_row,
@@ -2086,7 +2088,7 @@ describe("taskctl doctor — the process boundary", () => {
       cards: [
         ...Array.from({ length: 5 }, () => ({ card: "T-700", status: "done" })),
         { card: "T-D", status: "failed", attempts: 3, lastError: long },
-        { card: "T-D", status: "failed", attempts: 3, lastError: long },
+        { card: "T-D", status: "failed", attempts: 3, lastError: long, failure_reason: "agent_turn_error" },
       ],
       subagents: Array.from({ length: 3 }, () => ({ card: "T-L", status: "failed" })),
     });
@@ -2118,6 +2120,11 @@ describe("taskctl doctor — the process boundary", () => {
       JSON.parse(out).looping.dispatch_retries[0].last_error,
       long,
       "the JSON keeps the raw value",
+    );
+    assert.equal(
+      JSON.parse(out).looping.dispatch_retries[0].failure_reason,
+      "agent_turn_error",
+      "the JSON names why the newest failure happened",
     );
   });
 });

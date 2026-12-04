@@ -82,7 +82,11 @@ import {
   NATIVE_SESSION_META_ID,
   createBoardSession,
 } from "./board-session.mjs";
-import { isTransientTurnError } from "./turn-errors.mjs";
+import {
+  classifyTurnError,
+  isRetryableFailureReason,
+  isTransientTurnError,
+} from "./turn-errors.mjs";
 import {
   appendWorkerTurn,
   buildWorkerDispatchPrompt,
@@ -3637,6 +3641,7 @@ export function createSessionPool(input = {}) {
       completeCards(stateDir, [row.id], {
         status: QUEUE_STATUS.FAILED,
         error: `worker session resume/replay failed: ${error}`,
+        failureReason: classifyTurnError(error),
       });
       log(`session: worker ${row.card} is blocked after a failed resume: ${error}`, {
         level: "error",
@@ -3881,7 +3886,50 @@ export function createSessionPool(input = {}) {
       return { terminal: true };
     }
     const label = review ? "review " : "worker ";
-    const result = requeueCards(stateDir, [row.id], { error });
+    // BM-03 — the failure_reason decides the retry. A whitelisted
+    // infrastructure failure rides the attempt bound below; an agent, config
+    // or unknown failure parks the card at once, because a retry re-spends a
+    // paid turn on a failure that will repeat (docs/adr/0045).
+    const reason = classifyTurnError(error);
+    if (!isRetryableFailureReason(reason)) {
+      // The park re-reads the card first: a card the human moved while the
+      // turn unwound is not held (the same guard the crash bound uses); an
+      // unreadable board never moves a card, and the stale-claim recovery
+      // owns the claim instead.
+      const live = revalidateCard === null ? null : await revalidateCard({ card: row.card, row });
+      const closed = { status: QUEUE_STATUS.FAILED, error, failureReason: reason };
+      if (live?.ok === true && live.status !== STATUS_IN_PROGRESS) {
+        completeCards(stateDir, [row.id], closed);
+        log(`session: ${label}${row.card} is ${live.status} after a ${reason} failure — row failed, card not held`);
+        return { terminal: true };
+      }
+      if (live?.ok === false) {
+        completeCards(stateDir, [row.id], closed);
+        log(
+          `session: ${label}${row.card} failed (${reason}) and could not be re-checked — row failed, the stale-claim recovery owns the claim`,
+          { level: "warn" },
+        );
+        return { terminal: true };
+      }
+      completeCards(stateDir, [row.id], closed);
+      holdCard(opts, log, row.card, {
+        code: "HANDOFF_FAILED",
+        reason: error,
+        body: [
+          `The loop stopped dispatching this card: its turn failed with a \`${reason}\` failure, which is not retried automatically.`,
+          "",
+          String(error ?? "").slice(0, 500),
+          "",
+          "Fix the cause, then move this card back to `todo` (or `in_progress`).",
+        ].join("\n"),
+      });
+      log(
+        `session: ${label}${row.card} failed (${reason}): ${error} — not retried; card held blocked/resource`,
+        { level: "error" },
+      );
+      return { terminal: true };
+    }
+    const result = requeueCards(stateDir, [row.id], { error, failureReason: reason });
     if (result.ok !== true) {
       log(`session: ${label}${row.card} could not record the failure: ${result.error ?? "unknown error"}`, {
         level: "error",
@@ -3891,14 +3939,14 @@ export function createSessionPool(input = {}) {
     if (result.failed > 0) {
       const attempts = Number(result.attempts?.[String(row.id)] ?? 0);
       log(
-        `session: ${label}${row.card} failed: ${error} — row failed after ${attempts} attempt(s); card held blocked/resource`,
+        `session: ${label}${row.card} failed (${reason}): ${error} — row failed after ${attempts} attempt(s); card held blocked/resource`,
         { level: "error" },
       );
       holdCard(opts, log, row.card, {
         code: "HANDOFF_FAILED",
         reason: error,
         body: [
-          `The loop stopped dispatching this card after ${attempts} failed handoff turn(s).`,
+          `The loop stopped dispatching this card after ${attempts} failed handoff turn(s) (last failure: \`${reason}\`).`,
           "",
           String(error ?? "").slice(0, 500),
           "",
@@ -3908,9 +3956,9 @@ export function createSessionPool(input = {}) {
       return { terminal: true };
     }
     if (result.requeued > 0) {
-      log(`session: ${label}${row.card} failed: ${error} — requeued`);
+      log(`session: ${label}${row.card} failed (${reason}): ${error} — requeued`);
     } else {
-      log(`session: ${label}${row.card} failed: ${error} — no live row to requeue`, {
+      log(`session: ${label}${row.card} failed (${reason}): ${error} — no live row to requeue`, {
         level: "warn",
       });
     }
@@ -3940,7 +3988,10 @@ export function createSessionPool(input = {}) {
       return { terminal: true };
     }
     const label = review ? "review " : "worker ";
-    const result = resumeCards(stateDir, [row.id], { error });
+    const result = resumeCards(stateDir, [row.id], {
+      error,
+      failureReason: classifyTurnError(error),
+    });
     if (result.ok !== true) {
       log(
         `session: ${label}${row.card} could not record the clean exit: ${result.error ?? "unknown error"}`,
