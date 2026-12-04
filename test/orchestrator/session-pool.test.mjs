@@ -39,6 +39,7 @@ import { readInterruptRequestIndex, requestInterrupt } from "../../src/orchestra
 import {
   appendWorkerTurn,
   readWorkerSessions,
+  readWorkerTranscript,
   transcriptFile,
   workerKey,
 } from "../../src/orchestrator/worker-session.mjs";
@@ -2109,6 +2110,15 @@ describe("session pool", () => {
     fail = false;
     await pool.tick();
     assert.equal(readCards(f.dir).value.cards.find((entry) => entry.card === "T-1").status, "done");
+    // TP-0580 — the two attempts' run records are one merged trail, ordered by
+    // a seq that continues across the requeue instead of restarting at 1.
+    const transcript = readWorkerTranscript(f.dir, workerKey("T-1", 1));
+    assert.deepEqual(
+      transcript.turns.map((turn) => turn.seq),
+      [1, 2, 3],
+      "attempt 2's rows follow attempt 1's with continuing seqs",
+    );
+    assert.equal(transcript.turns[1].kind, "dispatch", "attempt 2 opens after attempt 1's rows");
     await pool.stop();
   });
 
