@@ -398,6 +398,14 @@ export_tp_env() {
   # One log for every actor kind, at the config root (the install root for a
   # combined install).
   TP_LOG="$TP_CONFIG_DIR/logs/supervisor.log"
+  # The alert notifier: one script per install at the config root, emitted beside
+  # the units (install_scheduling writes it) and pointed at by every unit that
+  # can emit an alert. The script is inert by contract — it appends the JSON to
+  # logs/alerts.log and raises a best-effort desktop notification, always exit 0 —
+  # so a machine with no notification permission still gets the durable record,
+  # and a failed notification never fails the loop pass. Deleting the flag from a
+  # unit is the whole opt-out.
+  TP_NOTIFY="$TP_CONFIG_DIR/notify.mjs"
   TP_ENV="$TP_CONFIG_DIR/.env.$label"
   TP_LEGACY_ENV="$TP_AGENT_BASE/meerkat-taskpanel.env"
   TP_SCHED="$(target_home)/$agent_dir/scheduling"
@@ -508,7 +516,7 @@ export_tp_env() {
 
   export TP_AGENT TP_HUMAN TP_REPO TP_SHIM TP_HOOK
   export TP_ACTOR_KIND TP_AGENT_BASE TP_LOOP TP_LEGACY_STATE_DIR TP_STATE_DIR TP_CLI TP_LOG TP_ENV TP_SCHED TP_CLAIM_UNASSIGNED TP_KIND_ORDER
-  export TP_CONFIG_DIR TP_LEGACY_ENV
+  export TP_CONFIG_DIR TP_LEGACY_ENV TP_NOTIFY
   export TP_RECOVER_STALE TP_WORKFLOW TP_REVIEWER
   export TP_PING_INTERVAL TP_CONTINUE_INTERVAL TP_CONTINUE TP_PING_CRON TP_CONTINUE_CRON
   export TP_NODE TP_UNIT_PATH_LAUNCHD TP_UNIT_PATH_CRON TP_CLI_ON_PATH
@@ -910,6 +918,11 @@ install_scheduling() {
     echo "$TP_ACTOR_KIND: $TP_ACTOR_KIND is not on PATH — the scheduling units will carry the shim directory and node's,"
     echo "$TP_ACTOR_KIND:   so a woken $TP_ACTOR_KIND would not resolve. Install it, then re-run this install with --force."
   fi
+
+  # The notifier exists before the units that point at it: a first install renders
+  # units whose `--notify` target is already on disk. Idempotent like every emit,
+  # and safe to repeat across agent kinds — one file per install at the config root.
+  emit_file "notify.mjs" "$TP_CONFIG_DIR/notify.mjs" --exec
 
   emit_sched_file "scheduling/launchd/com.meerkat-taskpanel.ping.plist" "$TP_SCHED/launchd/com.meerkat-taskpanel.ping.plist"
   emit_sched_file "scheduling/launchd/com.meerkat-taskpanel.continue.plist" "$TP_SCHED/launchd/com.meerkat-taskpanel.continue.plist"

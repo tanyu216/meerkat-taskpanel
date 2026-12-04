@@ -16,7 +16,8 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
@@ -97,8 +98,10 @@ describe("install.sh: scheduling units", () => {
 
     // One loop log and one loop state, at the config root the harness pinned; the
     // state is no longer under the agent kind.
-    const logPath = join(kindConfigDirFor(home), "logs", "supervisor.log");
-    const stateDir = join(kindConfigDirFor(home), "loop");
+    const configDir = kindConfigDirFor(home);
+    const logPath = join(configDir, "logs", "supervisor.log");
+    const stateDir = join(configDir, "loop");
+    const notifierPath = join(configDir, "notify.mjs");
     // An agent-only install has no materialized runtime tree, so the unit names the
     // checkout's CLI entry. A combined install (`--target all`, npm/npx) points
     // `MEERKAT_TASKPANEL_REPO` at `~/.meerkat-taskpanel` instead — same template.
@@ -114,10 +117,15 @@ describe("install.sh: scheduling units", () => {
     assert.ok(!pingPlist.includes("--once"), "the retired --once is gone");
     assert.ok(pingPlist.includes(logPath), "the fixed log path must be rendered in");
     assert.ok(pingPlist.includes(stateDir), "the state directory is at the config root");
+    assert.ok(!pingPlist.includes("--notify"), "ping emits no alerts, so it carries no notifier");
 
     const continuePlist = readFileSync(paths.continuePlist, "utf8");
     assert.match(continuePlist, /<key>StartInterval<\/key>\s*<integer>600<\/integer>/);
     assert.ok(continuePlist.includes("--continue-once"), "the continue unit runs the judgment turn only");
+    assert.ok(
+      continuePlist.includes(`<string>--notify</string>\n    <string>${notifierPath}</string>`),
+      "the continue turn runs patrol+workflow, so it carries the notifier",
+    );
 
     // The event daemon: a long-lived unit, not an interval one.
     const subscribePlist = readFileSync(paths.subscribePlist, "utf8");
@@ -135,13 +143,21 @@ describe("install.sh: scheduling units", () => {
     assert.match(sessionPlist, /<key>ThrottleInterval<\/key>\s*<integer>10<\/integer>/);
     assert.doesNotMatch(sessionPlist, /<key>StartInterval<\/key>/, "a daemon has no interval");
     assert.doesNotMatch(sessionPlist, /--allow-all-tools/, "the unit carries no tool switch");
+    assert.ok(
+      sessionPlist.includes(`<string>--notify</string>\n    <string>${notifierPath}</string>`),
+      "the pool runs the tick, so it carries the notifier",
+    );
+    assert.ok(!subscribePlist.includes("--notify"), "subscribe emits no alerts, so it carries no notifier");
 
     // systemd — oneshot services driven by timers, plus the subscriber service.
     assert.match(readFileSync(paths.pingTimer, "utf8"), /OnUnitActiveSec=60s/);
     assert.match(readFileSync(paths.continueTimer, "utf8"), /OnUnitActiveSec=600s/);
     assert.match(readFileSync(paths.pingService, "utf8"), /Type=oneshot/);
     assert.match(readFileSync(paths.pingService, "utf8"), / run --ping-once/);
+    assert.ok(!readFileSync(paths.pingService, "utf8").includes("--notify"), "the ping service carries no notifier");
     assert.match(readFileSync(paths.continueService, "utf8"), / run --continue-once/);
+    assert.match(readFileSync(paths.continueService, "utf8"), / --notify/);
+    assert.match(readFileSync(paths.sessionService, "utf8"), / pool .* --notify/);
     const subscribeService = readFileSync(paths.subscribeService, "utf8");
     assert.match(subscribeService, / subscribe /);
     assert.match(subscribeService, /Type=simple/);
@@ -164,6 +180,8 @@ describe("install.sh: scheduling units", () => {
     const cron = readFileSync(paths.cron, "utf8");
     assert.match(cron, /^\* \* \* \* \* .* run --ping-once/m);
     assert.match(cron, /^\*\/10 \* \* \* \* .* run --continue-once/m);
+    assert.doesNotMatch(cron, /^.*run --ping-once.*--notify/m, "the cron ping line carries no notifier");
+    assert.match(cron, /^.*run --continue-once.*--notify/m, "the cron continue line carries the notifier");
     assert.ok(cron.includes(cliPath));
     assert.ok(!cron.includes("--patrol-only"));
     assert.doesNotMatch(cron, /supervisor\.mjs/, "the retired executor must not be named");
@@ -196,6 +214,17 @@ describe("install.sh: scheduling units", () => {
       assert.ok(!body.includes("supervisor.mjs"), `${name} must not name the retired executor`);
     }
 
+    // The alert notifier is emitted beside the units, before they point at it:
+    // executable, fully rendered, appending to the config root's alerts.log.
+    assert.ok(existsSync(notifierPath), `the notifier must exist at ${notifierPath}`);
+    const notifier = readFileSync(notifierPath, "utf8");
+    assert.ok(!notifier.includes("{{"), "the notifier must be fully rendered");
+    assert.ok(
+      notifier.includes(join(configDir, "logs", "alerts.log")),
+      "the notifier appends to the config root's alerts.log",
+    );
+    assert.ok(statSync(notifierPath).mode & 0o111, "the notifier must be executable (a unit runs it by path)");
+
     // The loop's state directory exists even though no body is copied into it.
     assert.ok(existsSync(stateDir), "the state directory must exist after install");
 
@@ -211,6 +240,34 @@ describe("install.sh: scheduling units", () => {
 
     // The exact load command is printed, not run.
     assert.match(run.stdout + run.stderr, /launchctl|systemctl|crontab/);
+  });
+
+  it("the rendered notifier delivers the alert and always exits 0", () => {
+    const home = makeTempDir();
+    const bin = makeTempDir();
+    makeFakeCli(bin, "claude");
+    const run = runInstall(["--target", "claude", "--agent-name", "alice"], installEnv(home, bin));
+    assert.equal(run.status, 0, run.stderr);
+
+    const configDir = kindConfigDirFor(home);
+    const notifier = join(configDir, "notify.mjs");
+    // One alert arrives as JSON on stdin; the durable record is the contract's
+    // floor and the desktop notification is best-effort (a headless host has no
+    // notification centre — the script must not care).
+    const alert = JSON.stringify({ kind: "test", message: "notify path check" });
+    const delivered = spawnSync(process.execPath, [notifier], { input: alert, encoding: "utf8" });
+    assert.equal(delivered.status, 0, delivered.stderr);
+    const recorded = readFileSync(join(configDir, "logs", "alerts.log"), "utf8").trimEnd();
+    assert.ok(recorded.endsWith(alert), `alerts.log must carry the alert verbatim: ${recorded}`);
+
+    // "Always exit 0" holds for input that is not JSON at all — a failed or
+    // unreadable alert must never fail the loop pass.
+    const garbage = spawnSync(process.execPath, [notifier], { input: "not json at all", encoding: "utf8" });
+    assert.equal(garbage.status, 0, garbage.stderr);
+    assert.ok(
+      readFileSync(join(configDir, "logs", "alerts.log"), "utf8").includes("not json at all"),
+      "even unreadable input is appended before the exit",
+    );
   });
 
   it("orders the taskd guard between the server and the agent kind's units (TP-0549)", () => {

@@ -936,12 +936,22 @@ the crontab **wrapped in a managed marker block**, so enabling is idempotent and
 # >>> meerkat-taskpanel (~/.claude) >>>
 PATH=/home/you/.claude/bin:/home/you/.nvm/versions/node/v24.20.0/bin:/usr/bin:/bin
 * * * * * /home/you/.nvm/versions/node/v24.20.0/bin/node /path/to/runtime/src/cli/index.mjs run --ping-once --actor-kind claude --log ~/.meerkat-taskpanel/logs/supervisor.log --state-dir ~/.meerkat-taskpanel/loop >/dev/null 2>&1
-*/10 * * * * /home/you/.nvm/versions/node/v24.20.0/bin/node /path/to/runtime/src/cli/index.mjs run --continue-once --actor-kind claude --log ~/.meerkat-taskpanel/logs/supervisor.log --state-dir ~/.meerkat-taskpanel/loop >/dev/null 2>&1
+*/10 * * * * /home/you/.nvm/versions/node/v24.20.0/bin/node /path/to/runtime/src/cli/index.mjs run --continue-once --actor-kind claude --log ~/.meerkat-taskpanel/logs/supervisor.log --state-dir ~/.meerkat-taskpanel/loop --notify ~/.meerkat-taskpanel/notify.mjs >/dev/null 2>&1
 # <<< meerkat-taskpanel (~/.claude) <<<
 ```
 
 The marker block *is* the idempotency key: enable replaces, disable strips, status prints.
 cron cannot host the subscriber, so discovery stays on the continue cadence.
+
+### Alerts
+
+The session and continue units carry `--notify <config root>/notify.mjs` — the installer
+renders the notifier beside the units, and every patrol/workflow alert the loop raises is
+piped to it as JSON: appended to `<config root>/logs/alerts.log` (the durable record) and
+raised as a best-effort desktop notification. The script always exits 0, so a machine with
+no notification permission still gets the log, and a failed notification never fails the
+loop pass. Deleting the flag from a unit is the whole opt-out; ping and subscribe carry no
+`--notify` because they emit no alerts.
 
 ### What an enabled supervisor runs
 

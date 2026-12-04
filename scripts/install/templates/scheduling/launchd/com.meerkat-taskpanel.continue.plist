@@ -27,6 +27,8 @@
     <string>{{LOG}}</string>
     <string>--state-dir</string>
     <string>{{STATE_DIR}}</string>
+    <string>--notify</string>
+    <string>{{NOTIFY}}</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
