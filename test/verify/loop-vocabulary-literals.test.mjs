@@ -170,6 +170,22 @@ const LOCAL_LITERALS = Object.freeze([
     value: "interrupted",
     meaning: "the card-turn outcome (`card_turn` log), not QUEUE/LEDGER interrupted",
   },
+  // ---- the pending-delivery store's outcome (ADR 0045; deliveries.mjs owns the vocabulary) --
+  {
+    file: "src/orchestrator/deliveries.mjs",
+    value: "completed",
+    meaning: "the pending-delivery record's outcome (`DELIVERY_OUTCOMES`), not LEDGER_STATUS.COMPLETED",
+  },
+  {
+    file: "src/orchestrator/deliveries.mjs",
+    value: "failed",
+    meaning: "the pending-delivery record's outcome (`DELIVERY_OUTCOMES`), not QUEUE/LEDGER failed",
+  },
+  {
+    file: "src/orchestrator/session.mjs",
+    value: "completed",
+    meaning: "the pending-delivery outcome — the redelivery drain's read/log and the `completeCards` witness, not LEDGER_STATUS.COMPLETED",
+  },
   {
     file: "src/orchestrator/worker-session.mjs",
     value: "running",

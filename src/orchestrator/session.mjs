@@ -2490,7 +2490,10 @@ export function createSessionPool(input = {}) {
         "It will not be retried automatically. Fix the cause, then move this card back to `todo` (or `in_progress`).",
       ].join("\n");
     }
-    if (record.hold.code === "WORKER_SESSION_UNRESTORABLE" || record.hold.code === "REVIEW_SESSION_UNRESTORABLE") {
+    if (
+      record.hold.code === DISPATCH_REJECT_REASON.WORKER_SESSION_UNRESTORABLE ||
+      record.hold.code === DISPATCH_REJECT_REASON.REVIEW_SESSION_UNRESTORABLE
+    ) {
       return [
         `The loop could not restore this card's session (${record.error ?? "unrestorable session"}).`,
         "",
@@ -3865,7 +3868,10 @@ export function createSessionPool(input = {}) {
           outcome: "failed",
           report: error,
           error: `worker session resume/replay failed: ${error}`,
-          hold: { code: "WORKER_SESSION_UNRESTORABLE", blockedReason: BLOCKED_REASON.RESOURCE },
+          hold: {
+            code: DISPATCH_REJECT_REASON.WORKER_SESSION_UNRESTORABLE,
+            blockedReason: BLOCKED_REASON.RESOURCE,
+          },
         },
       });
       log(`session: worker ${row.card} is blocked after a failed resume: ${error}`, {
