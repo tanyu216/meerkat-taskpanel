@@ -1,0 +1,43 @@
+# Incident → rule → companion test
+
+A fixed defect leaves the repository smarter than the fix alone: one rule stating what must
+always be true, and one companion test that fails when the rule is broken. A path that is known
+broken but left unfixed is recorded as known debt instead — named, located, never silent. The
+flow is the repo-level answer to knowledge that used to live only in agent memory: the fix
+lands, and the rule and its test land in the same change.
+
+Added by BM-20 (TP-0588), after the Multica convention: a deadlock incident became the rule that
+a new path taking a lock in reverse must come with a test forcing the interleaving, and the
+known-unfixed reverse paths were written down with their locations.
+
+## The flow
+
+1. **Name the incident.** What broke, where it was caught — a gate, a test, a reviewer, a human —
+   and the anchor: the card, the commit, or the catching test. An incident with no anchor is not
+   eligible; write the anchor first.
+2. **Write one rule.** One canonical sentence, stated as an invariant, on one source line — a
+   later guard may pin it contiguously, and a reflowed rule cannot be pinned. It lands in the
+   `docs/agents/` page that owns the topic; when no page owns the topic, it lands in this page's
+   registry (§ Rules born from incidents) and that row is its single home.
+3. **Name one companion test.** The test that fails when the rule is broken — file, and what it
+   asserts. Run it green in the same change. The pairing is the deliverable: a rule without a
+   named test is a wish, and a test without a rule is an undocumented gate.
+4. **Record the debt.** A related path known broken and left unfixed goes to § Known debts with
+   its location and who catches it today. Honesty here is part of the flow, not an admission of
+   failure — the table is the backlog the next guard card reads.
+
+Rules born this way are indexed like every other rule: `rule-enforcement-map.md` (BM-19,
+TP-0587) pairs each rule with the mechanism that enforces it, and a rule registered here gains
+its row there in the same change that adds or retires its guard.
+
+## Rules born from incidents
+
+| Born rule | Incident | Companion test |
+|---|---|---|
+| A phrase a test pins contiguously stays on one line — edit around it, never through it. | Rewrapping edited skill prose split canonical sentences that guards match without whitespace tolerance, twice in one month (2026-11, caught in pre-commit runs on the jobs and worker skills); the same family red only at the full gate in TP-0376, where the fix restored the phrase in its single home instead of editing the test. | `test/skill/roles.test.mjs` pins `the supervisor's acceptance pass merges, rebases, pushes` contiguously in each role's `role.json`; `test/skill/installability.test.mjs` requires ≥ 19 contiguous sites of ``call the `meerkat-cli` board skill`` across `skills/`. |
+
+## Known debts
+
+| Debt | Where it lives | Who catches it today |
+|---|---|---|
+| ADR numbers are one hand-written sequence, and parallel lanes picking the next free number collide silently: git conflicts on paths only, and two same-numbered files never share one (2026-11-07: two `0021-*` files merged side by side; the `docs/adr/README.md` index conflict was the only visible signal). | `docs/adr/` and its `README.md` index | Discipline only: before merging the integration branch, diff the lane's new numbers against its `docs/adr/`, renumber a collision to the next free number, re-grep the lane's own `ADR 00NN` citations, and confirm a unique sequence with `ls docs/adr` after the merge. |

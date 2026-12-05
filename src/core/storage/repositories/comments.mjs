@@ -4,6 +4,8 @@
  */
 
 import { COMMENT_COLUMNS, commentFromRow, commentToRow } from "../../domain/comment.mjs";
+import { COMMENT_KIND } from "../../../foundation/board-vocabulary.mjs";
+import { REJECT_RECORD_PREFIX } from "../../../foundation/reject-record.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
 
 const SELECT_LIST = COMMENT_COLUMNS.join(", ");
@@ -104,6 +106,37 @@ export function createCommentsRepository(db) {
         )
         .all(taskId)
         .map(commentFromRow);
+    },
+
+    /**
+     * Count the applied-rejection record rows per task.
+     *
+     * The rework breaker's guard count reads the timeline, not a separate
+     * counter (TP-0597): every applied rejection posts exactly one `change`
+     * comment whose first line starts with `REJECT_RECORD_PREFIX`
+     * (`foundation/reject-record.mjs` owns the shape), the table refuses
+     * UPDATE and DELETE (I4), so the row count **is** the count. An evolution's
+     * rejection posts the same line but is a replan (ADR 0027) — partitioning
+     * by the card's kind is the planner's job; this read is kind-blind.
+     *
+     * One grouped query for the whole candidate set; ids the board does not
+     * know are simply absent from the result. Comments accumulate for the
+     * card's life and the count has no epoch of its own, so nothing bounds it.
+     *
+     * @param {string[]} taskIds
+     * @returns {Record<string, number>} task id → applied-rejection count
+     */
+    countAppliedRejections(taskIds) {
+      const ids = [...new Set((taskIds ?? []).map(String))].filter((id) => id !== "");
+      if (ids.length === 0) return {};
+      const rows = db
+        .prepare(
+          `SELECT task_id, COUNT(*) AS n FROM comments
+            WHERE kind = ? AND body LIKE ? AND task_id IN (${ids.map(() => "?").join(", ")})
+            GROUP BY task_id`,
+        )
+        .all(COMMENT_KIND.CHANGE, `${REJECT_RECORD_PREFIX}%`, ...ids);
+      return Object.fromEntries(rows.map((row) => [row.task_id, Number(row.n)]));
     },
   };
 }
