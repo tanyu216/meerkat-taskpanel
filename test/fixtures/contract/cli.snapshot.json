@@ -6849,6 +6849,99 @@
       ]
     },
     {
+      "name": "skill",
+      "default_command": null,
+      "commands": [
+        {
+          "name": "forget",
+          "positionals": [
+            {
+              "name": "name",
+              "summary": "The recorded skill to forget."
+            }
+          ],
+          "flags": []
+        },
+        {
+          "name": "list",
+          "positionals": [],
+          "flags": []
+        },
+        {
+          "name": "record",
+          "positionals": [
+            {
+              "name": "dir",
+              "summary": "The installed skill directory (its basename is the skill's name)."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "origin",
+              "as": "string",
+              "value": "<url>",
+              "required": true,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "path",
+              "as": "string",
+              "value": "<sub>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "ref",
+              "as": "string",
+              "value": "<ref>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "type",
+              "as": "string",
+              "value": "<type>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "updated-by",
+              "as": "string",
+              "value": "<name>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
+          "name": "refresh",
+          "positionals": [
+            {
+              "name": "name",
+              "summary": "The recorded skill to refresh."
+            }
+          ],
+          "flags": []
+        },
+        {
+          "name": "verify",
+          "positionals": [
+            {
+              "name": "name",
+              "summary": "One recorded skill; omit to verify every record.",
+              "required": false
+            }
+          ],
+          "flags": []
+        }
+      ]
+    },
+    {
       "name": "sla",
       "default_command": null,
       "commands": [

@@ -20,7 +20,9 @@
  * Structured evidence only: this module never reads a SKILL.md body, never
  * matches prose, and never looks at a system prompt. A read of any file other
  * than a `SKILL.md` is not evidence, so `isSkillDocumentPath` gates every
- * adapter observation.
+ * adapter observation. The one exception in spirit is `dirHash` (TP-0589):
+ * it reads a skill directory's files to fingerprint them — identity for the
+ * delivery receipt — and interprets none of the bytes.
  *
  * Node builtins only; no network, no dependencies.
  */
@@ -29,6 +31,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { AGENT_DIRS } from "../foundation/agent-paths.mjs";
+import { skillFingerprint } from "../foundation/roles.mjs";
 
 /** The one file whose body is a skill's instructions. */
 export const SKILL_DOCUMENT = "SKILL.md";
@@ -363,15 +366,26 @@ export function pluginSkillRoots(agentDir) {
 /**
  * Build the skill catalog for one dispatch (plan §6.5).
  *
+ * The returned `byName` map answers "which directory is this skill" for an
+ * observation that carries only a name (`skill-tool`, `slash`, the role
+ * skill), and `dirHash` fingerprints a skill directory **once per catalog**
+ * — the dispatch's lifetime — so a delivery receipt's hash (TP-0589 · BM-15)
+ * is the delivery-time identity of the content, computed at most once per
+ * skill per dispatch and never re-derived from a tree that may have moved on.
+ * A name discovered under two roots keeps the first hit; one skill has one
+ * receipt row.
+ *
  * @param {{home?: string|null, cwd?: string|null, actorKind?: string|null,
  *   roots?: string[], limits?: object, log?: (line: string, meta?: object) => void}} [input]
- * @returns {{byPath: Map<string, CatalogSkill>, names: Set<string>, count: number, roots: number, truncated: boolean}}
+ * @returns {{byPath: Map<string, CatalogSkill>, byName: Map<string, CatalogSkill>, names: Set<string>, count: number, roots: number, truncated: boolean, dirHash: (dir: string) => string|null}}
  */
 export function buildSkillCatalog(input = {}) {
   const limits = { ...SKILL_CATALOG_LIMITS, ...(input.limits ?? {}) };
   const byPath = new Map();
+  const byName = new Map();
   const names = new Set();
   const visited = new Set();
+  const hashes = new Map();
   let count = 0;
   let truncated = false;
 
@@ -388,9 +402,20 @@ export function buildSkillCatalog(input = {}) {
     // even when the tree exposes it through a linked path.
     const name = basename(dirname(real)) || basename(dir);
     if (name === "") return;
-    byPath.set(real, { name, path, catalog: true });
+    const skill = { name, path, catalog: true };
+    byPath.set(real, skill);
+    if (!byName.has(name)) byName.set(name, skill);
     names.add(name);
     count += 1;
+  };
+
+  /** The skill dir's content fingerprint, memoized for this dispatch. */
+  const dirHash = (dir) => {
+    const cached = hashes.get(dir);
+    if (cached !== undefined) return cached;
+    const hash = skillFingerprint(dir);
+    hashes.set(dir, hash);
+    return hash;
   };
 
   const walk = (root) => {
@@ -455,7 +480,7 @@ export function buildSkillCatalog(input = {}) {
       { level: "debug", event: "skill_catalog_capped" },
     );
   }
-  return { byPath, names, count, roots: seenRoots, truncated };
+  return { byPath, byName, names, count, roots: seenRoots, truncated, dirHash };
 }
 
 /**

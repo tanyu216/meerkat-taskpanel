@@ -129,6 +129,21 @@ Six things this table is easy to get wrong about:
   with no session, a closed session, a dead pid or a reused pid reads `false`.
   It never replaces `status`, `claimed_by` or `heartbeat_at`.
 
+### A session row's delivery receipt
+
+Each session row's `telemetry` carries the **dispatch receipt** (TP-0589): one row per skill the
+conversation brought, the content hash pinned at delivery time.
+
+| Member | What it is |
+|---|---|
+| `telemetry.skills[].hash` | The skill dir's `skillFingerprint` sha256, taken **when the skill entered the context**; `null` when none could be taken (a path outside the catalog, a vanished dir). |
+| `telemetry.delivery_receipt[]` | The tri-state list derived from `skills[]` plus the lane's role skill, sorted by name; each row is `{name, hash, delivery}`. |
+| `…delivery` | `delivered` — observed and fingerprinted · `not_verified` — observed, no hash · `not_delivered` — the lane's role skill, expected every dispatch, never observed. |
+
+Derived at the wire boundary — the stored row keeps facts only, so a row cannot claim a delivery
+that did not happen. The hash is the same number the origin ledger (`taskctl skill`) records,
+which is what makes "this run delivered the recorded skill" checkable.
+
 ### Reading a card's data
 
 | You need | Read |
