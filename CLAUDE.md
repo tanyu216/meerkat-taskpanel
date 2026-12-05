@@ -172,5 +172,6 @@ A fresh clone has none: `git config core.hooksPath .githooks` (do not run `npm i
 - `docs/adr/` and `GLOSSARY.md` — decisions and canonical vocabulary.
 - `CONTRIBUTING.md` and `README.md` — how a change lands; what the project is.
 - `.env.example` — the configuration inventory.
+- `docs/agents/incident-to-rule.md` — a fixed defect leaves one rule and one companion test, or named known debt.
 - `docs/maintenance/{docker,contract,migration}.md`, `docs/ops/observability.md`,
   `docs/events.md`, `docs/scheduling.md`, `src/core/README.md`.

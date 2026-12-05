@@ -386,6 +386,16 @@ queue.
 _中文_: 等待
 _Avoid_: poll, sleep, idle, lock
 
+**Dispatch reject reason**:
+The stable enum a dispatch refusal carries, decided **at the branch that refuses** — poll
+claim-identity gates, project admission, and the dispatch/handoff refusals
+(`DISPATCH_REJECT_REASON`, `src/foundation/loop-state.mjs`). The deferral ledger's `code` and a
+parked card's `meta.loop_hold_code` are its faces; `ADMISSION_FAILED` is the deny-by-default
+fallback. It is not the turn-failure `failure_reason` (which classifies a settled turn) and not
+the board's `DomainError` codes.
+_中文_: 派发拒因
+_Avoid_: error code (the board's `DomainError` codes are a different vocabulary), reject message, hold reason (that is `blocked_reason`)
+
 **Question lane**:
 The supervisor's path for an unanswered agent `question` on an `in_progress` card: poll
 enqueues a question row and the **director** lane answers with a `note` **and releases the

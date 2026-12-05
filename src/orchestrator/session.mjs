@@ -152,6 +152,7 @@ import {
   CPU_SAMPLE_WINDOW_MS,
   DEAD_ROW_SCAN_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   OPENER_TIMEOUT_MS,
   POOL_HEARTBEAT_MS,
@@ -2898,7 +2899,7 @@ export function createSessionPool(input = {}) {
     for (const failed of recovered.failedRows ?? []) {
       if (failed.card === "") continue;
       await holdCard(opts, log, failed.card, {
-        code: "STALE_CLAIM_EXHAUSTED",
+        code: DISPATCH_REJECT_REASON.STALE_CLAIM_EXHAUSTED,
         reason: "stale claim recovery exhausted its attempts",
         blockedReason: BLOCKED_REASON.RESOURCE,
       });
@@ -4178,7 +4179,9 @@ export function createSessionPool(input = {}) {
         row.card,
         `the turn exited cleanly without a result: ${error}`,
         BLOCKED_REASON.RESOURCE,
-        review ? "REVIEW_SESSION_UNRESTORABLE" : "WORKER_SESSION_UNRESTORABLE",
+        review
+          ? DISPATCH_REJECT_REASON.REVIEW_SESSION_UNRESTORABLE
+          : DISPATCH_REJECT_REASON.WORKER_SESSION_UNRESTORABLE,
       );
       log(
         `session: ${label}${row.card} parked after repeated clean exits: ${error}`,
@@ -4275,7 +4278,12 @@ export function createSessionPool(input = {}) {
     }
   }
 
-  function parkCard(ref, reason, blockedReason = BLOCKED_REASON.RESOURCE, code = "WORKER_SESSION_UNRESTORABLE") {
+  function parkCard(
+    ref,
+    reason,
+    blockedReason = BLOCKED_REASON.RESOURCE,
+    code = DISPATCH_REJECT_REASON.WORKER_SESSION_UNRESTORABLE,
+  ) {
     const card = String(ref ?? "");
     if (card === "") return;
     const body = [
@@ -4376,8 +4384,8 @@ export function createSessionPool(input = {}) {
           "repeated crash recoveries",
           BLOCKED_REASON.RESOURCE,
           String(row.role ?? ROLE_LANE.WORKER) === "reviewer"
-            ? "REVIEW_SESSION_UNRESTORABLE"
-            : "WORKER_SESSION_UNRESTORABLE",
+            ? DISPATCH_REJECT_REASON.REVIEW_SESSION_UNRESTORABLE
+            : DISPATCH_REJECT_REASON.WORKER_SESSION_UNRESTORABLE,
         );
       }
       log(
