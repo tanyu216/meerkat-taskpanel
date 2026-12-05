@@ -712,21 +712,38 @@ describe("commands/workflowTick — the loop's evolution defaults", () => {
 
   const actionOf = (result, type) => result.workflow.actions.find((item) => item.type === type);
 
-  it("caps a legacy card at the loop's safety, not the code default", async () => {
+  it("caps a legacy card at the code default: the fill may tighten, never relax", async () => {
     await legacyEvolution(({ db, commands, id }) => {
       db.prepare("UPDATE tasks SET delivery_round = 13 WHERE id = ?").run(id);
 
       // No loop value: the code default of 12 is the only cap.
       assert.equal(actionOf(commands.workflowTick({}), "hold_card")?.code, "evolution_cap");
 
-      // The loop's 30 is what a round-13 card must be measured against.
+      // Breakers are constitution (TP-0595): a raised fill cannot unfreeze the
+      // cap — 13..64 is a person's freeze on the card, never configuration. The
+      // hold carries TP-0601's parking marker (ADR 0046) for the crash-replay read.
       const raised = commands.workflowTick({ evolutionMaxRounds: 30 });
-      assert.equal(
-        actionOf(raised, "hold_card"),
-        undefined,
-        `the raised cap must not hold: ${JSON.stringify(raised.workflow.actions)}`,
+      const parked = actionOf(raised, "hold_card");
+      assert.ok(
+        parked,
+        `the raised fill must not unhold: ${JSON.stringify(raised.workflow.actions)}`,
       );
-      assert.ok(actionOf(raised, "dispatch_evolution_plan"), "round 13 still plans");
+      assert.equal(parked.code, "evolution_cap");
+      assert.equal(parked.marker.loop_hold_code, "evolution_cap");
+
+      // The fill still reaches the planner through the board (ADR 0027): a
+      // tightened cap holds a round the code default would let plan.
+      db.prepare("UPDATE tasks SET delivery_round = 8 WHERE id = ?").run(id);
+      assert.ok(
+        actionOf(commands.workflowTick({}), "dispatch_evolution_plan"),
+        "round 8 plans at the default 12",
+      );
+      const tightened = commands.workflowTick({ evolutionMaxRounds: 6 });
+      assert.equal(
+        actionOf(tightened, "hold_card")?.code,
+        "evolution_cap",
+        JSON.stringify(tightened.workflow.actions),
+      );
     });
   });
 
