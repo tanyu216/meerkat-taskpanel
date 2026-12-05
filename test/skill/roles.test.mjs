@@ -2029,6 +2029,59 @@ describe("role prompts: positive language", () => {
   });
 });
 
+describe("role skill wording: context, not authority", () => {
+  // SQ-03 — injection ≠ authorization. A role skill carries duties and process; what a
+  // session may actually do is the lane tool surface (`src/foundation/role-tools.mjs`) and
+  // the board's rules, so the entry pages and identity fields carry no capability-grant
+  // vocabulary. The discipline lives in `docs/roles.md` §The skills' wording.
+  const PROMISE =
+    /\byou can\b|\byou may\b|\bgrants?\b|\bpermissions?\b|\bis allowed\b|\bare allowed\b|(?<!un)authoriz/i;
+
+  it("is recorded once in the role-layer page", () => {
+    const roles = readFileSync(join(ROOT, "docs", "roles.md"), "utf8");
+    assert.match(roles, /## The skills' wording: context, not authority/);
+    assert.match(roles, /Injection is not authorization/);
+    assert.match(roles, /role-tools\.mjs/, "the discipline names the lane tool surface");
+    assert.match(roles, /acceptance_mode/, "the discipline names a board rule");
+    assert.match(
+      roles,
+      /test\/skill\/roles\.test\.mjs/,
+      "the discipline names its enforcement point",
+    );
+  });
+
+  it("keeps capability-grant vocabulary off every discovered role and the chat page", () => {
+    const discovered = readdirSync(SKILLS, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .filter((name) => existsSync(join(SKILLS, name, "role.json")));
+    for (const name of [...discovered, "meerkat-chat"]) {
+      assert.doesNotMatch(
+        read(name),
+        PROMISE,
+        `${name}/SKILL.md states duties; authority is named, never promised ` +
+          `(docs/roles.md §The skills' wording)`,
+      );
+    }
+    for (const name of discovered) {
+      const identity = roleJson(name);
+      const fields = {
+        summary: identity.summary,
+        shapes: (identity.shapes ?? []).join("\n"),
+        responsibilities: (identity.responsibilities ?? []).join("\n"),
+        boundaries: (identity.boundaries ?? []).join("\n"),
+      };
+      for (const [field, value] of Object.entries(fields)) {
+        assert.doesNotMatch(
+          String(value),
+          PROMISE,
+          `${name}/role.json ${field} states duties; authority is named, never promised`,
+        );
+      }
+    }
+  });
+});
+
 describe("role skills: acceptance defaults", () => {
   it("Jobs declares its planning and design deliverables as off", () => {
     const jobs = read("jobs");

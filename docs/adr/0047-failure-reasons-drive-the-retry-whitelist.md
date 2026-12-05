@@ -1,4 +1,4 @@
-# 0046 — Failure reasons drive the retry whitelist
+# 0047 — Failure reasons drive the retry whitelist
 
 - **Status:** Proposed (2026-12-04) — recorded by TP-0578.
 - **Context:** Every failed card turn was retried up to the attempt bound (3), whatever the

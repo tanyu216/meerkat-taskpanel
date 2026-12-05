@@ -2688,6 +2688,7 @@ describe("the resident poll dispatch", () => {
     const outcome = await dispatch(action, card);
     assert.equal(outcome.ok, false);
     assert.match(outcome.error, /no available platform carries role/);
+    assert.equal(outcome.code, "ROLE_NO_PLATFORM", "the refusal names the branch's reason (TP-0601)");
     assert.equal(readCards(f.dir).value.cards.length, 0, "no row is written for an unreachable role");
   });
 
@@ -3360,7 +3361,7 @@ describe("worktree admission", () => {
     );
     assert.equal(result.ok, false);
     assert.match(result.why, /WORKSPACE_CREATE_FAILED/);
-    assert.equal(result.code, "WORKSPACE_CREATE_FAILED");
+    assert.equal(result.code, "ADMISSION_WORKSPACE", "the ledger code is the enum member (TP-0601)");
     assert.equal(result.accounted, true);
     assert.equal(admission.dirFor("T-2"), null);
     assert.equal(findWorkspace(f.dir, { identifier: "T-2" }), null, "nothing is registered");
@@ -3396,6 +3397,22 @@ describe("worktree admission", () => {
     assert.equal(record.branch, "lane/T-3-r2");
   });
 
+  it("names ADMISSION_WORKSPACE when the worktree cannot be created (TP-0601)", async () => {
+    const f = fixture();
+    const runGit = (cmd, argv) =>
+      argv.includes("rev-parse")
+        ? { status: 0, stdout: "dev\n", stderr: "" }
+        : { status: 1, stdout: "", stderr: "fatal: nope" };
+    const admission = admissionFor(f, runGit);
+    const result = await admission.admit(
+      { identifier: "T-2", agent: "alice" },
+      { identifier: "T-2", project: "P", delivery_round: 1 },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "ADMISSION_WORKSPACE", "the ledger code is the enum member");
+    assert.match(result.why, /WORKSPACE_CREATE_FAILED/, "the prose keeps which workspace cause");
+  });
+
   it("fails a review admission when the original workspace is gone, never using the shared tree", async () => {
     const f = fixture();
     upsertWorkspaceRecord(f.dir, {
@@ -3417,7 +3434,8 @@ describe("worktree admission", () => {
       },
     );
     assert.equal(result.ok, false);
-    assert.equal(result.code, "WORKSPACE_REVIEW_TARGET_MISSING");
+    assert.equal(result.code, "ADMISSION_WORKSPACE", "the ledger code is the enum member (TP-0601)");
+    assert.match(result.why, /WORKSPACE_REVIEW_TARGET_MISSING/, "the prose keeps which workspace cause");
     assert.equal(result.accounted, true);
     assert.equal(admission.dirFor("R-1"), null, "no shared-tree fallback");
   });
@@ -4103,5 +4121,123 @@ describe("continue — a failed pass is one record, not a dead tick (TP-0335 mat
     assert.doesNotMatch(second.stderr, /level=error/, second.stderr);
     const registry = JSON.parse(readFileSync(state, "utf8"));
     assert.deepEqual(Object.keys(registry.running), [], "the next tick pruned the dead pid");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Dispatch reject codes named at the branch (TP-0601)
+// ---------------------------------------------------------------------------
+
+describe("dispatch reject codes at the admission and dispatch branches (TP-0601)", () => {
+  // The same shape as "the resident poll dispatch"'s fixture, local to this
+  // describe so the block stays self-contained.
+  function fixture() {
+    const dir = tempDir("tp-reject-codes-");
+    const app = join(dir, "app");
+    mkdirSync(app, { recursive: true });
+    const projectsJson = join(dir, "projects.json");
+    writeFileSync(projectsJson, JSON.stringify({ projects: [{ project: "P", local_path: app }] }));
+    const opts = { projectsJson, actorKind: "claude", dryRun: false };
+    const watchCards = () => ({ ok: true, running: true });
+    return { dir, app, opts, watchCards };
+  }
+
+  it("names ADMISSION_PROJECT_DIR for a project the map refuses", async () => {
+    const f = fixture();
+    const admission = createProjectAdmission({
+      opts: f.opts,
+      projectConcurrency: 2,
+      watchCards: f.watchCards,
+    });
+    const result = await admission.admit(
+      { identifier: "T-9", agent: "alice" },
+      { identifier: "T-9", project: "NO-SUCH-PROJECT", delivery_round: 1 },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "ADMISSION_PROJECT_DIR", "the ledger code is the enum member");
+    assert.match(result.why, /PROJECT_DIR_/, "the prose keeps which directory cause");
+    assert.equal(result.accounted, true);
+  });
+
+  it("names REVIEWER_ROLE_MISSING when a review card has no reviewer role to run it", async () => {
+    const f = fixture();
+    const opts = {
+      ...f.opts,
+      roles: {
+        roles: [],
+        defaultReviewer: null,
+        director: { kind: "claude", skillDir: null, exists: false },
+        warnings: [],
+      },
+    };
+    const admission = createProjectAdmission({
+      opts,
+      projectConcurrency: 1,
+      watchCards: f.watchCards,
+    });
+    const action = { identifier: "R-1", agent: "Reviewer", reason: "ready" };
+    const card = { id: "uuid-r", identifier: "R-1", project: "P", title: "review", review_of: "T-1", review_round: 1 };
+    assert.equal((await admission.admit(action, card)).ok, true);
+    const dispatch = createQueueDispatch({
+      opts,
+      config: { reviewers: [] },
+      stateDir: f.dir,
+      admission,
+    });
+    const outcome = await dispatch(action, card);
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.code, "REVIEWER_ROLE_MISSING", "the refusal names the branch's reason");
+    assert.match(outcome.error, /not an installed reviewer-lane role/);
+  });
+
+  it("stamps the held card with loop_hold_code and loop_hold_at", async () => {
+    const dir = tempDir("tp-hold-code-");
+    const { script, record } = sentinelCli(dir);
+    const opts = { cli: script, actorKind: "system", dryRun: false, cliEnv: { TP_SENTINEL: record } };
+    const result = holdCard(opts, () => {}, "T-1", { code: "DISPATCH_FAILED", reason: "third failure" });
+    assert.equal(result.ok, true);
+    const metaCalls = calls(record).filter(
+      (call) => call.includes("meta") && call.some((arg) => String(arg).startsWith("loop_hold_code=")),
+    );
+    assert.equal(metaCalls.length, 1, "the hold writes the marker once");
+    const [meta] = metaCalls;
+    assert.deepEqual(
+      meta.slice(meta.indexOf("issue"), meta.indexOf("issue") + 3),
+      ["issue", "meta", "T-1"],
+    );
+    assert.ok(meta.includes("loop_hold_code=DISPATCH_FAILED"), "the code is the branch's member");
+    assert.ok(
+      meta.some((arg) => String(arg).startsWith("loop_hold_at=")),
+      "the crash witness rides the marker",
+    );
+    assert.ok(!meta.some((arg) => arg.startsWith("loop_hold_round=")), "dispatch holds are not round-scoped");
+  });
+
+  it("still holds the card when the marker write fails", async () => {
+    const dir = tempDir("tp-hold-code-fail-");
+    const record = join(dir, "calls.jsonl");
+    // A sentinel that refuses only the `meta` verb: the comment and the move
+    // succeed, the marker write fails, and the hold must stand on the move.
+    const script = join(dir, "refusing-cli.mjs");
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        'const meta = process.argv.slice(2).includes("meta");',
+        'if (!meta) appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(process.argv.slice(2))}\n`);',
+        "if (meta) process.exit(1);",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data: { candidates: [], tasks: [], actions: [], comments: [], reports: [], workflow: { alerts: [], actions: [], changes: [], summary: {} } } })}\n`);',
+      ].join("\n"),
+      "utf8",
+    );
+    const opts = { cli: script, actorKind: "system", dryRun: false, cliEnv: { TP_SENTINEL: record } };
+    const warnings = [];
+    const result = holdCard(opts, (line, meta) => {
+      if (meta?.level === "warn") warnings.push(line);
+    }, "T-1", { code: "ADMISSION_WORKSPACE", reason: "lane unusable" });
+    assert.equal(result.ok, true, "the hold stands on the move, not the marker");
+    const moveCalls = calls(record).filter((call) => call.includes("move"));
+    assert.equal(moveCalls.length, 1, "the move to blocked landed");
+    assert.ok(warnings.some((line) => /marker/.test(line)), "the failed marker is a warn, not a failure");
   });
 });

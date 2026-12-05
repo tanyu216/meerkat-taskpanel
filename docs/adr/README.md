@@ -64,7 +64,8 @@ what a change must comply with.
 | [0043](0043-a-collection-answers-status-an-item-answers-content.md) | A collection (`issue list`) answers status and routing; an item (`issue get`) answers the full card plus its direct collections in one read; `--include` is removed | Proposed |
 | [0044](0044-codeql-alert-threshold-matches-ts-42.md) | The CodeQL check-run threshold stays at High or higher, matching TS-42's High/Critical posture; alerts are dispositioned in GitHub with a recorded reason | Proposed |
 | [0045](0045-pending-delivery-store-is-files-not-sqlite.md) | The pending-delivery store is a file directory (`loop/deliveries/`), one record per queue row id written inside the queue lock before the row's terminal mutation; a refused record skips that row's walk, and the redelivery drain unlinks a record after its consequences are applied | Proposed |
-| [0046](0046-failure-reasons-drive-the-retry-whitelist.md) | Every turn failure classifies into one stable `failure_reason`; only infrastructure reasons auto-retry, and an agent, config or unknown failure parks the card on the first failure with a hold that names the reason | Proposed |
+| [0046](0046-dispatch-reject-codes-are-decided-at-the-branch.md) | Dispatch rejections name one `DISPATCH_REJECT_REASON` member at the deciding branch; the ledger folds the domain pass-throughs and a parked card carries the code on `meta.loop_hold_code` | Proposed |
+| [0047](0047-failure-reasons-drive-the-retry-whitelist.md) | Every turn failure classifies into one stable `failure_reason`; only infrastructure reasons auto-retry, and an agent, config or unknown failure parks the card on the first failure with a hold that names the reason | Proposed |
 
 ## Writing one
 

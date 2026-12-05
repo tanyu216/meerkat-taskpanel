@@ -17,7 +17,7 @@
 import { existsSync } from "node:fs";
 
 import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
-import { statePathsForDir } from "../foundation/loop-state.mjs";
+import { DISPATCH_REJECT_REASON, statePathsForDir } from "../foundation/loop-state.mjs";
 import { readJsonFile, writeJsonFile } from "./queue.mjs";
 
 export const DEFERRAL_LEDGER_VERSION = 1;
@@ -53,7 +53,9 @@ export const DEFERRAL_HOLD_DISPATCH = 3;
  * @returns {number}
  */
 export function deferralHoldBound(entry) {
-  return entry?.code === "DISPATCH_FAILED" ? DEFERRAL_HOLD_DISPATCH : DEFERRAL_HOLD;
+  return entry?.code === DISPATCH_REJECT_REASON.DISPATCH_FAILED
+    ? DEFERRAL_HOLD_DISPATCH
+    : DEFERRAL_HOLD;
 }
 
 /**
@@ -191,7 +193,7 @@ export function recordCardDeferral(stateDir, { identifier, code, reason, round, 
   const id = String(identifier ?? "").trim();
   if (id === "") return { ok: false, entry: null, error: "no card identifier" };
   const at = typeof now === "string" && now !== "" ? now : new Date().toISOString();
-  const failureCode = String(code ?? "ADMISSION_FAILED");
+  const failureCode = String(code ?? DISPATCH_REJECT_REASON.ADMISSION_FAILED);
   const text = String(reason ?? "").slice(0, DEFERRAL_REASON_MAX);
   const { value, error } = readDeferralLedger(stateDir);
   const previous = value.cards[id];

@@ -30,8 +30,13 @@ import {
   LANDING_TIER,
   ROLE_LANE,
 } from "../foundation/board-vocabulary.mjs";
-import { QUESTION_LANE_ROLE, QUEUE_KIND } from "../foundation/loop-state.mjs";
+import {
+  DISPATCH_REJECT_REASON,
+  QUESTION_LANE_ROLE,
+  QUEUE_KIND,
+} from "../foundation/loop-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
+import { formatRejectRecordLine } from "../foundation/reject-record.mjs";
 import { PROJECT_DIR_CODES } from "../foundation/project-dir.mjs";
 import {
   buildHandoff,
@@ -181,7 +186,7 @@ export async function runPollTick(deps) {
         if (!deferredPlans.has(identifier)) {
           deferredPlans.add(identifier);
           deferred += 1;
-          log(`defer ${identifier} (${plan.why})`);
+          log(`defer ${identifier} [${plan.code}] (${plan.why})`);
         }
         continue;
       }
@@ -220,13 +225,13 @@ export async function runPollTick(deps) {
     if (!shouldHoldDeferral(entry)) return;
     if (holdCard === null) return;
     const held = await holdCard(identifier, {
-      code: entry.code ?? "ADMISSION_FAILED",
+      code: entry.code ?? DISPATCH_REJECT_REASON.ADMISSION_FAILED,
       reason: entry.reason ?? "",
     });
     if (held?.ok === true) {
       clearDeferral?.(identifier);
       log(
-        `hold ${identifier}: parked after ${entry.count} consecutive ${entry.code ?? "admission"} failures`,
+        `hold ${identifier}: parked after ${entry.count} consecutive ${entry.code ?? DISPATCH_REJECT_REASON.ADMISSION_FAILED} failures`,
         { level: "warn" },
       );
     } else {
@@ -235,7 +240,7 @@ export async function runPollTick(deps) {
       // The original code is kept on purpose — changing it to a hold code would
       // move the bound (DISPATCH_FAILED is 3) and delay the next retry.
       recordDefer?.(identifier, {
-        code: entry.code ?? "DISPATCH_FAILED",
+        code: entry.code ?? DISPATCH_REJECT_REASON.DISPATCH_FAILED,
         reason: `hold failed: ${held?.error ?? "unknown error"}`,
         round: Number(entry.round ?? 1),
         version: entry.version ?? null,
@@ -262,7 +267,9 @@ export async function runPollTick(deps) {
       const verdict = authorize(action, card);
       if (verdict?.ok === false) {
         deferred += 1;
-        log(`defer ${action.identifier} (${verdict.why ?? "no platform carries the role"})`);
+        log(
+          `defer ${action.identifier}${verdict.code ? ` [${verdict.code}]` : ""} (${verdict.why ?? "no platform carries the role"})`,
+        );
         continue;
       }
     }
@@ -277,7 +284,7 @@ export async function runPollTick(deps) {
       // concurrency backpressure are not counted (`accounted: false`).
       if (admitted?.accounted === true) {
         const entry = recordDefer?.(action.identifier, {
-          code: admitted.code ?? "ADMISSION_FAILED",
+          code: admitted.code ?? DISPATCH_REJECT_REASON.ADMISSION_FAILED,
           reason: admitted.why ?? "not admitted",
           round: Number(card?.delivery_round ?? 1),
           version: card?.version ?? null,
@@ -311,7 +318,7 @@ export async function runPollTick(deps) {
         deferred += 1;
         const reason = `reassign to ${card.reassign.to} failed: ${moved?.error ?? "unknown error"}`;
         const entry = recordDefer?.(action.identifier, {
-          code: "REASSIGN_FAILED",
+          code: DISPATCH_REJECT_REASON.REASSIGN_FAILED,
           reason,
           round: Number(card?.delivery_round ?? 1),
           version: card?.version ?? null,
@@ -361,7 +368,7 @@ export async function runPollTick(deps) {
           // The claim is still on the board with no worker behind it: record it
           // and park the card instead of waiting for the stale recovery.
           recordDefer?.(action.identifier, {
-            code: "CLAIM_RELEASE_FAILED",
+            code: DISPATCH_REJECT_REASON.CLAIM_RELEASE_FAILED,
             reason,
             round: Number(card?.delivery_round ?? 1),
             // Post-claim: the claim itself bumped the board version, so keying
@@ -369,7 +376,7 @@ export async function runPollTick(deps) {
             version: null,
           });
           const held = await holdCard?.(action.identifier, {
-            code: "CLAIM_RELEASE_FAILED",
+            code: DISPATCH_REJECT_REASON.CLAIM_RELEASE_FAILED,
             reason,
             blockedReason: BLOCKED_REASON.RESOURCE,
           });
@@ -378,16 +385,20 @@ export async function runPollTick(deps) {
           }
         }
       }
+      // The ledger code stays `DISPATCH_FAILED` — it is the bound-driving
+      // classification (parked at three). The branch's own reject code rides
+      // the log line and the outcome, never the ledger.
       const entry = recordDefer?.(action.identifier, {
-        code: "DISPATCH_FAILED",
+        code: DISPATCH_REJECT_REASON.DISPATCH_FAILED,
         reason: outcome?.error ?? "dispatch failed",
         round: Number(card?.delivery_round ?? 1),
         version: card?.version ?? null,
       });
       await holdIfExhausted(action.identifier, entry);
-      log(`${verb} failed ${action.identifier}: ${outcome?.error ?? "unknown error"}`, {
-        level: "error",
-      });
+      log(
+        `${verb} failed ${action.identifier}${outcome?.code ? ` [${outcome.code}]` : ""}: ${outcome?.error ?? "unknown error"}`,
+        { level: "error" },
+      );
       continue;
     }
     spawned += 1;
@@ -1144,7 +1155,9 @@ export async function runWorkflowTick(deps) {
           break;
 
         case "reject_task": {
-          const body = `VERDICT: REJECT (review ${action.review_ref}, round ${action.round}).\n\n${
+          // The record line is the rework breaker's count source (TP-0597):
+          // one composer, one shape, whatever the guard reads it back with.
+          const body = `${formatRejectRecordLine({ reviewRef: action.review_ref, round: action.round })}\n\n${
             action.findings === "" ? "(the reviewer recorded no findings)" : action.findings
           }`;
           // Marker first, note second: a refused move below is retried on the
@@ -1167,7 +1180,7 @@ export async function runWorkflowTick(deps) {
         }
 
         case "reject_epic": {
-          const body = `VERDICT: REJECT (review ${action.review_ref}, round ${action.round}).\n\n${
+          const body = `${formatRejectRecordLine({ reviewRef: action.review_ref, round: action.round })}\n\n${
             action.findings === "" ? "(the reviewer recorded no findings)" : action.findings
           }`;
           const created = await step(createFixChild, "create_fix_child", action);
@@ -1218,7 +1231,7 @@ export async function runWorkflowTick(deps) {
           const digest = action.digest ?? {};
           const mustFix = Array.isArray(action.must_fix) ? action.must_fix : [];
           const body = [
-            `VERDICT: REJECT (review ${action.review_ref}, round ${action.round}).`,
+            formatRejectRecordLine({ reviewRef: action.review_ref, round: action.round }),
             "",
             action.findings === "" ? "(the reviewer recorded no findings)" : action.findings,
             "",
