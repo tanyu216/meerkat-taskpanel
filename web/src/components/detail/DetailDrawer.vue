@@ -1,80 +1,33 @@
 <script setup>
 /**
- * B09 · Task detail drawer, with B16's agent-session provenance and the drawer
- * families of the assignee/reporter (B22) and label (B25) controls.
+ * B09 · Task detail drawer — thin DOM/template shell over `stores/detail.js`.
  *
- * One drawer component renders for any card (the prototype's per-card
- * `<template>` clones are a jQuery mechanism; the *hooks* are the contract, the
- * template multiplicity is not). The drawer is toggled by **`data-state`** — the
- * one state source, which is C06's own vocabulary and is unchanged — and never by
- * a stylesheet rule; since R14 §8 U4 the `aside` carries no `hidden` attribute at
- * all, its closed face being the prototype's `translateX(100%)` +
- * `visibility: hidden` pair (`.td-drawer`, `app.css`). Escape closes through
- * `App.vue`'s own `keydown` arm (it calls `closeDetail`); this drawer restores
- * no focus to the opener.
- *
- * The body is **always in the document** — the contract counts hooks like
- * `[data-detail-labels]` with no `when` precondition, so they must exist while
- * the drawer is closed; only their values are empty at rest.
+ * All DOM-free projections (card metadata, permissions, relations, evolution /
+ * subtask progress, reports/acceptance/leftovers, session trail, dynamic tabs)
+ * and the auto-save/form mutation state machine live in `stores/detail.js`.
+ * This component owns only DOM focus/scroll, clipboard copy, file picker /
+ * attachment preview blob URLs, and Vue watchers connecting them.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import {
-  allowedTargets,
   board,
-  addComment,
-  addDepends,
-  cardBadgeOf,
-  COLUMN_STATUSES,
   closeDetail,
   consumeDetailIntent,
-  dependsCandidates,
-  detailDepends,
-  authorLabel,
-  isAgentKind,
-  kindLabel,
-  labelRoster,
-  platformOf,
-  platformOfKind,
-  priorityOf,
-  removeAttachment,
-  removeDepends,
-  reopenTask,
-  saveDetailField,
   uploadAttachment,
 } from "../../stores/board.js";
-import { acceptanceRowsFor, deliverySummaryOf } from "../../lib/acceptance.js";
-import { mergeById } from "../../lib/board-merge.js";
-import { ACCEPTANCE_MODE, COMMENT_KIND, ERROR_CODE, PRIORITY, SESSION_STATUS, STATUS, TASK_KIND } from "../../lib/board-enums.js";
-import { askConfirm } from "../../stores/confirm.js";
-import { reviewRoundsFor, reviewTargetOf } from "../../lib/review.js";
-import { isAcceptanceWaiting } from "../../lib/waiting-queue.js";
+import {
+  createDetailStore,
+  evolutionStatusKey,
+  initial,
+  PRIORITY_MENU,
+  STATUS_MENU,
+} from "../../stores/detail.js";
+import { ERROR_CODE, STATUS } from "../../lib/board-enums.js";
 import { resolveDetailTab } from "../../lib/activity-feed.js";
+import { isReviewEvaluation } from "../../lib/evolution.js";
 import { renderMarkdown } from "../../lib/markdown.js";
-import { activityLine, relativeTime } from "../../lib/activity.js";
-import { absoluteStamp, newestFirst } from "../../lib/time.js";
-import { attachmentRows } from "../../lib/attachments.js";
-import { canResume, resumeCommand } from "../../lib/session-resume.js";
-import { sessionWorkspace } from "../../lib/session-workspace.js";
-import { sessionTelemetryView } from "../../lib/session-telemetry.js";
 import { errorTextKey } from "../../i18n/messages.mjs";
-import {
-  blocksRowsOf,
-  descendantRows,
-  detailKind,
-  parentRowOf,
-  relatedRowsOf,
-  relationsEmptyOf,
-} from "../../lib/detail-relations.js";
-import { assigneeEditable } from "../../lib/detail-edit.js";
-import { subtaskProgressOf } from "../../lib/card-progress.js";
-import {
-  evolutionAcceptanceRowsOf,
-  evolutionChildGroupsOf,
-  evolutionOf,
-  evolutionProgressOf,
-  isReviewEvaluation,
-} from "../../lib/evolution.js";
 import { api, ApiError } from "../../services/api.js";
 import { pushToast } from "../../stores/ui.js";
 import { t, unit } from "../../i18n/index.js";
@@ -83,281 +36,146 @@ import ComboField from "../combo/ComboField.vue";
 import MarkdownEditor from "../create/MarkdownEditor.vue";
 import MarkdownBlock from "./MarkdownBlock.vue";
 
-const commentDraft = ref("");
-/** One comment at a time: the button is disabled while the POST is in flight. */
-const commentBusy = ref(false);
-const assigneeDraft = ref("");
-const labelDraft = ref([]);
-/**
- * The add box's draft (TP-0075). `depends_on` is no longer a multi-chip set:
- * each existing prerequisite is its own row with a delete button, and this is
- * the one value an add gesture produces. It is the **only** commit trigger —
- * `update:modelValue` — so a blur can never write the same edge twice.
- */
-const dependsAddDraft = ref("");
-/** Description is the one section with two faces; the attribute is the switch. */
-const descriptionMode = ref("read");
-const descriptionDraft = ref("");
-/** The two in-place property menus (status / priority). */
-const statusMenuOpen = ref(false);
-const priorityMenuOpen = ref(false);
-/** The reopen prompt — a terminal card's one writable surface. */
-const reopenOpen = ref(false);
-const reopenReason = ref("");
-const reopenBusy = ref(false);
+const {
+  commentDraft,
+  commentBusy,
+  assigneeDraft,
+  labelDraft,
+  dependsAddDraft,
+  descriptionMode,
+  descriptionDraft,
+  statusMenuOpen,
+  priorityMenuOpen,
+  reopenOpen,
+  reopenReason,
+  reopenBusy,
+  sendBackOpen,
+  sendBackReason,
+  sendBackBusy,
+  sendBackCommentSent,
+  activeTab,
+  detail,
+  task,
+  open,
+  loadingDetail,
+  identifier,
+  title,
+  status,
+  statusValue,
+  priority,
+  assigneeName,
+  reporterName,
+  createdStamp,
+  isAgent,
+  assigneeKind,
+  assigneeBadge,
+  platform,
+  projectLabel,
+  comments,
+  activities,
+  labelNames,
+  stall,
+  stallReasonText,
+  stallPaths,
+  stallNextText,
+  attachments,
+  readonly,
+  canEditAssignee,
+  statusTargets,
+  statusLocked,
+  reopenReady,
+  activityRows,
+  commentRows,
+  sessions,
+  hasSessions,
+  tabs,
+  sessionTrail,
+  reports,
+  reportRows,
+  latestReport,
+  acceptanceRows,
+  kindValue,
+  isEpic,
+  isEvolution,
+  isContainer,
+  cardChildren,
+  servedChildCounts,
+  evolutionAcceptance,
+  evolutionLedger,
+  evolutionProgress,
+  subtaskProgress,
+  showSubtaskProgress,
+  acceptanceDisplayRows,
+  evolutionCriteriaText,
+  evolutionGoal,
+  deliverySummary,
+  reviewRounds,
+  acceptanceWaiting,
+  acceptanceNotReady,
+  sendBackReady,
+  leftoverRows,
+  peopleOptions,
+  labelOptions,
+  relationEdges,
+  parentRow,
+  reviewOfRow,
+  childRows,
+  evolutionReading,
+  childGroups,
+  relatedRows,
+  blocksRows,
+  dependsRows,
+  relationsEmpty,
+  dependsAddOptions,
+  saveState,
+  saveError,
+  commitField,
+  commitLabels,
+  runCommit,
+  closePropMenus,
+  toggleStatusMenu,
+  togglePriorityMenu,
+  chooseStatus,
+  choosePriority,
+  acceptCard,
+  cancelSendBack,
+  confirmSendBack,
+  cancelReopen,
+  confirmReopen,
+  startDescriptionEdit,
+  cancelDescriptionEdit,
+  saveDescription,
+  addDependsRow,
+  removeDependsRow,
+  removeAttachmentRow,
+  submitComment,
+  syncCardOpen,
+  syncRemoteFields,
+  syncSessionsPresence,
+} = createDetailStore();
+
+const descriptionHtml = computed(() => (task.value?.description ? renderMarkdown(task.value.description) : ""));
+
+/* ----------------------------------------------------- DOM refs & preview */
 const reopenInput = ref(null);
-/**
- * The Acceptance tab's two acts. `sendBackOpen` is the prompt for the note the
- * worker needs; `sendBackCommentSent` remembers that the note already landed if
- * the move that follows is refused — a retry must not post it twice. (The write
- * order is comment first, move second: see `confirmSendBack`.)
- */
-const sendBackOpen = ref(false);
-const sendBackReason = ref("");
-const sendBackBusy = ref(false);
-const sendBackCommentSent = ref(false);
 const sendBackInput = ref(null);
 const fileInput = ref(null);
-/** The id of the attachment whose download is in flight (the row's busy beat). */
 const busyAttachment = ref("");
-/**
- * The attachment whose **full-screen preview dialog** is open — one at a time.
- * `previewToken` invalidates an older fetch when the reader moves to another row
- * before it lands; `previewUrl` is the blob URL for image/video/pdf and
- * `previewHtml` the rendered markdown (the two are never both set).
- */
 const openPreviewId = ref("");
 const previewState = ref("idle");
 const previewUrl = ref("");
 const previewHtml = ref("");
-/** The dialog itself — the seat that takes focus when it opens. */
 const previewDialog = ref(null);
-/** The row button that opened the dialog, so focus can go back to it. */
 let previewTrigger = null;
 let previewToken = 0;
 
-/** The drawer panel itself — the seat that takes focus when it opens (C2). */
+const previewRow = computed(() => attachments.value.find((row) => row.id === openPreviewId.value) ?? null);
 const drawerEl = ref(null);
 
-const detail = computed(() => board.detail);
-const task = computed(() => detail.value?.task ?? null);
-/**
- * The panel is open the moment the reader asks for it, **before** its card has
- * been read. `openDetail()` clears `detail` and flips `drawerState` in one act,
- * so `detail === null` while the state is not `closed` *is* the loading window:
- * the panel slides in with a skeleton and swaps in the real content when the
- * fan-out lands. (Previously `open` also required `task`, so a click on a card
- * did nothing visible until every read had returned.)
- */
-const open = computed(() => board.drawerState !== "closed");
-const loadingDetail = computed(() => open.value && task.value === null);
-
-const identifier = computed(() => task.value?.identifier ?? "");
-const title = computed(() => task.value?.title ?? "");
-const status = computed(() => task.value?.status ?? STATUS.BACKLOG);
-const priority = computed(() => priorityOf(task.value));
-const assigneeName = computed(() => task.value?.assignee?.display_name ?? "");
-const reporterName = computed(() => task.value?.reporter?.display_name ?? "");
-/**
- * TP-0407 — the card's creation stamp as a read-only property row. The wire
- * carries ISO UTC; the row shows the reader's local wall clock through the same
- * `absoluteStamp` every other absolute time uses, and keeps the raw ISO in the
- * `<time datetime>`. A missing or unreadable stamp yields `null`, so the whole
- * row (label and value together) is not rendered — never `NaN`/`Invalid Date`,
- * and never a label stranded beside an empty cell.
- */
-const createdStamp = computed(() => {
-  const iso = task.value?.created_at ?? "";
-  const text = absoluteStamp(iso);
-  return text ? { iso, text } : null;
-});
-// A kind is a platform since 0023, so "is this an agent" is "is it not the human".
-const isAgent = computed(() => isAgentKind(task.value?.assignee?.kind));
-/**
- * The assignee's kind as the contract's own attribute value. The prototype
- * carries `data-assignee-kind="agent"` on the value row **and** on its avatar
- * (R14 §2.4 / A19); only an agent has a kind to state, so a human card leaves
- * the attribute off rather than writing an empty one.
- */
-const assigneeKind = computed(() => kindLabel(task.value?.assignee?.kind));
-/**
- * TP-0443 — the assignee row's platform badge reads the card's **assignment
- * snapshot** and nothing else, exactly as the board's card does (TP-0440, the
- * one read port `cardBadgeOf`): a platform kind states its platform, and any
- * other agent kind — the generic `agent`, the live board's 96% case — states
- * the generic marker, so an agent card's badge is never empty. It has no name
- * to infer from: an assignee moves between platforms, and the snapshot is what
- * this card recorded at assignment time.
- */
-const assigneeBadge = computed(() => cardBadgeOf(task.value?.assignee?.kind));
-// The **session rows'** execution platform, a different question: the card's
-// own reference first, the registry aggregate as the fallback for a reference
-// that recorded none. The assignee badge above deliberately does not read this.
-const platform = computed(() => platformOfKind(task.value?.assignee?.kind) ?? platformOf(assigneeName.value));
-const projectLabel = computed(() => board.projects.find((p) => p.id === task.value?.project_id)?.name ?? "");
-const initial = (name) => (name ? name.charAt(0).toUpperCase() : "?");
-
-const comments = computed(() => detail.value?.comments ?? []);
-const activities = computed(() => detail.value?.activities ?? []);
-const labelNames = computed(() => task.value?.labels ?? []);
-
-/**
- * TP-0392 — the stall watchdog's active record. The wire projects the loop's
- * `meta.stall` marker to `task.stall`; `null` means the card is making
- * progress, so the badge and the notice disappear with the same data. The
- * reason is a closed vocabulary (`foundation/stall-watch.mjs`): a known reason
- * reads its translated label, and an unknown one falls back to its raw name
- * rather than showing an i18n key.
- */
-const stall = computed(() => task.value?.stall ?? null);
-const stallReasonText = computed(() => {
-  const reason = stall.value?.reason ?? "";
-  if (reason === "") return "";
-  const key = `drawer.stall.reason.${reason}`;
-  const text = t(key);
-  return text === key ? reason : text;
-});
-const stallPaths = computed(() => (Array.isArray(stall.value?.paths) ? stall.value.paths : []));
-const stallNextText = computed(() => stall.value?.next_action ?? "");
-
-/**
- * The attachment rows come from the **`attachments` table** — the listing
- * `openDetail` reads (`GET /api/v1/tasks/:ref/attachments`), which is the G2
- * ruling (T-20261014-212017-2: the table is the one source; `meta.attachments`
- * has no writer and is not introduced). With no task open there is nothing to
- * list *and* nothing to say about it, so the section renders neither rows nor
- * the "no attachments" state.
- */
-const attachments = computed(() => attachmentRows(detail.value?.attachments));
-/** The row the dialog is showing (a re-read can remove it; the watcher closes then). */
-const previewRow = computed(() => attachments.value.find((row) => row.id === openPreviewId.value) ?? null);
-
-/**
- * The two property menus' value domains, in the prototype's own order: the
- * seven **stage** statuses (not the eight-value `STATUSES`, which carries M1's
- * `awaiting` overlay — a state a card wears while staying on its stage, never a
- * menu row) and the five priorities ascending.
- */
-const STATUS_MENU = COLUMN_STATUSES;
-const PRIORITY_MENU = ["none", PRIORITY.LOW, PRIORITY.MEDIUM, PRIORITY.HIGH, PRIORITY.URGENT];
-
-/**
- * `done`/`canceled` are terminal (E-2): the drawer opens read-only, every
- * field control is disabled, and the badge says why. The one exception is the
- * audited **Reopen** control: it returns the card to `todo`, requires a reason,
- * and is deliberately not part of the generic move menu (which cannot ask for
- * one).
- */
-const readonly = computed(() => status.value === STATUS.DONE || status.value === STATUS.CANCELED);
-
-/**
- * TP-0075 round 2 — the assignee settles when work starts. The window itself
- * is `lib/detail-edit.js#assigneeEditable`; this alias exists so the template
- * and the commit guard read one value. `awaiting` is an overlay on an
- * in-flight card, so it is read-only like every other post-`todo` status.
- */
-const canEditAssignee = computed(() => assigneeEditable(status.value));
-
-/**
- * The status combo keeps all seven stage rows (the prototype's fixed menu, and
- * the contract's count), but a row is only selectable when it is a
- * human-facing target of the card's current status (`UI_TRANSITIONS`). The
- * server still owns the final word; this only stops offering a move the board
- * will refuse. A status with no human-facing target locks the trigger too, so
- * the reader is not invited into a menu where every row is inert.
- */
-const statusTargets = computed(() => allowedTargets(status.value));
-const statusLocked = computed(() => readonly.value || statusTargets.value.length === 0);
-
-/** The service's own minimum; the confirm button follows it so the refusal is local. */
-const reopenReady = computed(() => reopenReason.value.trim().length >= 8);
-
-/**
- * The activity rows: actor + a localised sentence + a relative timestamp whose
- * `title` carries the absolute one. `event` is the core's vocabulary, so an
- * event without a catalogue sentence reads as its own name (see `lib/activity.js`).
- * `agent` picks the actor's face — an agent's handle is monospaced, exactly as
- * the prototype's `font-medium td-mono` states it (R14 D46).
- *
- * The list reads **newest first** (nearest in time at the top) and the drawer
- * owns that order: `newestFirst` sorts whatever the read answered, so a board
- * that ignored the `order=desc` parameter cannot invert the trail.
- */
-const activityRows = computed(() =>
-  newestFirst(activities.value).map((row) => ({
-    id: row.id,
-    actor: row.actor_id ?? "—",
-    // An actor's kind is a platform (`claude`, `codex`, …) or the reserved
-    // `human`; only the assignee category ever reads the literal `agent`. The
-    // rule lives in `lib/actor-kind.js` — comparing to `"agent"` here made the
-    // branch dead and dressed every agent's row as a person's.
-    agent: isAgentKind(row.actor_kind),
-    line: activityLine(row),
-    stamp: relativeTime(row.created_at),
-  })),
-);
-
-/**
- * The comment rows (B09's `[data-detail-comments]`): avatar, meta line and body.
- * The meta line names three things — the author, the kind, and when — and the
- * kind is the comment's own `decision` first, then the author's `agent`/`human`/
- * `system` (the catalogue's `comment.*` trio, R14 D40, plus the implementation's
- * `comment.system` in `i18n/extra.mjs` — the prototype has no board writer). A decision comment is *quoted*
- * (`[data-detail-comments] .td-comment-decision`) and its kind rides a chip, as
- * the prototype has it.
- *
- * Newest first, for the same reason as the activity trail: the composer sits
- * above the list, so the freshest answer and the box that writes the next one
- * stay together whichever order the read answered.
- */
-const commentRows = computed(() =>
-  newestFirst(comments.value).map((row) => {
-    const name = row.author?.display_name ?? row.author_id ?? "—";
-    const decision = row.kind === COMMENT_KIND.DECISION;
-    return {
-      id: row.id,
-      name,
-      initials: initial(name),
-      // Same rule as the activity trail: `human` is the one reserved kind, and
-      // an absent kind reads as a person's (nothing was recorded).
-      agent: isAgentKind(row.author_kind),
-      // The *word* is three-valued: the board's own writes (`system`) are
-      // neither a person's nor an agent's, and saying "human" for them would be
-      // the same lie the kind column stopped telling.
-      label: authorLabel(row.author_kind),
-      decision,
-      stamp: relativeTime(row.created_at),
-      body: row.body ?? "",
-    };
-  }),
-);
-
-/* ---------------------------------------------------------- v4 · tab shell */
-/**
- * The drawer's seven tabs. **Relations is the implementation's own tab** (the
- * prototype keeps its groups inside Details): parent, children and
- * prerequisites are structural reads across the card tree, so they get a
- * landing of their own instead of a scroll to the bottom of Details. It sits
- * directly after Details; the rest keep the prototype's order (Sessions last:
- * it is the data-driven tab and wraps at narrow widths). The Sessions tab is
- * driven by `sessions.length > 0` — not assignee-kind: the server does not tie
- * a session to the card's assignee, so a human card can carry real session rows
- * and must show them.
- */
-const TAB_ORDER = ["details", "relations", "activity", "reports", "acceptance", "leftovers", "sessions"];
-const activeTab = ref("details");
-/**
- * The landing intent's focus seat (B26 → B09). `pendingFocus` is the entry the
- * open asked for, taken once when the drawer's beat lands; `focusedEntry` is
- * which entry currently holds DOM focus, and that is what draws the ring — a
- * programmatic focus after a pointer press does not reliably match
- * `:focus-visible`, so the state has to be ours. `null` / `""` means the panel
- * itself is the seat (the old rule).
- */
+/* --------------------------------------------------- tab focus & clipboard */
 const pendingFocus = ref(null);
 const focusedEntry = ref("");
 const isEntryFocused = (kind, id) => focusedEntry.value === `${kind}:${id}`;
-/** One transition length (`--dur-2` = 180ms); see the open watcher's note. */
 const FOCUS_BEAT_MS = 200;
 let focusTimer = null;
 let openedAt = 0;
@@ -366,16 +184,7 @@ function setTabRef(name, el) {
   if (el) tabEls.set(name, el);
   else tabEls.delete(name);
 }
-const sessions = computed(() => detail.value?.sessions ?? []);
-const hasSessions = computed(() => sessions.value.length > 0);
 
-/**
- * The copy seat shared by the session id and the resume command (the prototype's
- * `data-agent-session-id` shape): the value copies itself through a throwaway
- * textarea + `execCommand`, because the Clipboard API is unavailable in a
- * non-secure context and a failed permission must still tell the reader what the
- * value was.
- */
 function copyText(value) {
   const text = String(value ?? "").trim();
   if (text === "" || text === "—") return;
@@ -394,19 +203,12 @@ function copyText(value) {
   pushToast(copied ? `${t("toast.copied")}: ${text}` : text, copied ? "success" : "info");
 }
 
-const tabs = computed(() =>
-  TAB_ORDER.map((name) => ({
-    name,
-    key: `drawer.tab.${name}`,
-    visible: name !== "sessions" || hasSessions.value,
-  })),
-);
 function selectTab(name) {
   if (!tabs.value.find((tab) => tab.name === name)?.visible) return;
-  // The reader's own click wins over a landing that is still inside its beat.
   pendingFocus.value = null;
   activeTab.value = name;
 }
+
 function onTabKeydown(event) {
   const visible = tabs.value.filter((tab) => tab.visible).map((tab) => tab.name);
   const index = visible.indexOf(activeTab.value);
@@ -421,429 +223,7 @@ function onTabKeydown(event) {
   selectTab(visible[next]);
   nextTick(() => tabEls.get(visible[next])?.focus());
 }
-/* A different card starts on Details; a card without sessions can never leave
-   a hidden Sessions tab selected. */
-watch(() => task.value?.id, () => {
-  // A caller that knows more than the status does names the landing once (the
-  // waiting queue: a delivery opens Acceptance, a question Activity; an
-  // Activity row: its tab and the comment/report it came from). The intent is
-  // consumed here and cleared in the same act, so it can never colour a later
-  // open. With no intent, the old rule stands: a card that stopped for a human
-  // opens where the question and the comment box are; every other card keeps
-  // the design's Details default.
-  const intent = consumeDetailIntent(task.value?.identifier);
-  pendingFocus.value = intent?.focus ?? null;
-  focusedEntry.value = "";
-  activeTab.value = resolveDetailTab(intent?.tab, task.value?.status);
-  cancelReopen();
 
-  // Switching cards while the drawer is already open: the panel is visible, so
-  // the landing need not wait for the open beat. (A fresh open is settled by the
-  // open watcher; if the detail lands late, this branch fires after the beat has
-  // already passed and the pending focus is still there to take.)
-  if (pendingFocus.value && board.drawerState === "open" && Date.now() - openedAt >= FOCUS_BEAT_MS) {
-    nextTick(settleFocus);
-  }
-  // The Acceptance tab's prompt belongs to one card: a draft about another
-  // card's delivery must never be one click from being sent back.
-  cancelSendBack();
-});
-watch(hasSessions, (present) => {
-  if (!present && activeTab.value === "sessions") activeTab.value = "details";
-});
-
-/**
- * The session trail: the running session first, then the closed/failed ones
- * newest-first. The API returns `ts ASC`, so the client owns this order; the
- * old single-session view picked `sessions[0]` — the OLDEST — when nothing was
- * running, which is the wrong handle to resume from.
- */
-const sessionTrail = computed(() => {
-  const rows = [...sessions.value];
-  rows.sort((a, b) => {
-    const ar = a.status === SESSION_STATUS.RUNNING ? 0 : 1;
-    const br = b.status === SESSION_STATUS.RUNNING ? 0 : 1;
-    if (ar !== br) return ar - br;
-    return String(b.ts ?? "").localeCompare(String(a.ts ?? ""));
-  });
-  return rows.map((row) => {
-    // The runtime's own conversation id (never the board's derived
-    // `session_id`), rendered as the command a human pastes into a terminal.
-    const resume = resumeCommand(row);
-    return {
-      id: row.id,
-      status: row.status,
-      ownerKind: row.owner_kind ?? "—",
-      sessionId: row.session_id ?? "—",
-      owner: row.owner ?? "—",
-      seg: row.seg ?? null,
-      phase: row.phase ?? null,
-      goal: row.goal ?? "",
-      running: row.status === SESSION_STATUS.RUNNING,
-      stamp: relativeTime(row.ts),
-      resume,
-      // A row for a known runtime with no recorded id still says why there is
-      // no command; an unknown owner kind (a human row, `system`) says nothing.
-      resumeMissing: canResume(row.owner_kind) && resume === "",
-      // TP-0500 — the workspace the loop recorded for this conversation (its
-      // directory and lane branch), or `null` when the row carries neither.
-      workspace: sessionWorkspace(row),
-      // TP-0416 · TP-0417 · TP-0418 — the strip's four rows (Model / Tokens /
-      // Time / Skills), or `null` when the row carries no telemetry at all; the
-      // drawer then draws no skeleton.
-      telemetry: sessionTelemetryView(row),
-    };
-  });
-});
-
-/* ------------------------------------------------------- v4 · report family */
-/**
- * The report family (`GET /api/v1/tasks/:ref/reports`, `reportToWire`): the
- * Reports tab lists every round in the API's own ASC order; Acceptance lists
- * the card's own frozen criteria (`task.acceptance`) joined to the latest
- * round's verdicts — the two are different things, and a card with no delivery
- * still has criteria; Leftovers lists each round's remaining note.
- * The read is best-effort in `openDetail` (a board that predates the route
- * answers `[]`, which is the empty state — never an error).
- */
-const reports = computed(() => detail.value?.reports ?? []);
-const reportRows = computed(() =>
-  reports.value.map((report) => {
-    const name = report.author?.display_name ?? report.author_id ?? "—";
-    return {
-      id: report.id,
-      round: report.round,
-      conclusion: report.conclusion ?? "",
-      author: name,
-      agent: isAgentKind(report.author_kind),
-      label: authorLabel(report.author_kind),
-      stamp: relativeTime(report.created_at),
-    };
-  }),
-);
-const latestReport = computed(() => {
-  const rows = [...reports.value].sort((a, b) => (b.round ?? 0) - (a.round ?? 0));
-  return rows[0] ?? null;
-});
-/**
- * The ordinary card's Acceptance tab: the card's frozen baseline joined to the
- * latest delivery report. An evolution does **not** use this directly — its tab
- * is the ledger's list (`acceptanceDisplayRows`, TP-0368), where the criteria
- * carry their method and met-round.
- */
-const acceptanceRows = computed(() =>
-  acceptanceRowsFor(task.value?.acceptance ?? [], latestReport.value?.acceptance ?? []),
-);
-/* ------------------------------------------------- TP-0234 · evolution brief */
-/**
- * The evolution container's brief and progress, projected by `lib/evolution.js`.
- *
- * The section is **card data**, so it renders only for the evolution kind — an
- * ordinary task has no goal or round budget, and an empty
- * section would be a lie. The ledger's verdicts come from `evolutionLedger`:
- * the current round's review report when the store found one (it rides the
- * review card, so the store reads it on open), else this card's latest delivery
- * report — the same acceptance `latestReport` the Acceptance tab pairs against.
- *
- * The section is resident in the document (`:hidden`, not `v-if`) so the
- * contract can count its hooks while the drawer is closed, like every other
- * block of this window; only the data-bearing rows are conditional.
- */
-const isEvolution = computed(() => kindValue.value === TASK_KIND.EVOLUTION);
-/**
- * A container is never claimable, so the Assignee row is not a property the
- * drawer can state: both its label and its value leave together (B09). `epic`
- * is the other container kind; `evolution` is this card's.
- */
-const isContainer = computed(() => isEvolution.value || isEpic.value);
-/**
- * The card's **direct** children in the loaded reading. This is the fallback
- * for progress: the item read now carries the same batched `subtask_*` counts
- * the board card uses, so the two surfaces state one number even when a child
- * sits in a column whose page is not loaded. A child that is a parent itself
- * rolls its own meter, so a grandchild is never counted twice.
- */
-const cardChildren = computed(() => {
-  const current = task.value;
-  if (!current) return [];
-  return board.tasks.filter((item) => item.parent_id === current.id);
-});
-/**
- * The server's batched direct-child counts from the item read, or `null` for a
- * row that predates them.
- */
-const servedChildCounts = computed(() => {
-  const total = task.value?.subtask_total;
-  if (!Number.isInteger(total)) return null;
-  return {
-    total,
-    done: Number.isInteger(task.value.subtask_done) ? task.value.subtask_done : 0,
-    canceled: Number.isInteger(task.value.subtask_canceled) ? task.value.subtask_canceled : 0,
-  };
-});
-/**
- * TP-0352 — the criterion ledger's verdict authority is the current round's
- * **review** report (ADR 0027 §6.1: an APPROVE answers every frozen criterion
- * `met`), which the store reads off the review card; the delivery report is the
- * fallback when no review report exists. The same two reports feed the rows,
- * the `met / total` line and the meter, so the three can never disagree.
- */
-/**
- * TP-0368 — the evolution's one item list, rendered in the Acceptance tab. The
- * ledger is the verdict authority (review-first, delivery fallback, the split
- * retained); the rows add the evolution's non-criteria baseline entries as
- * ordinary acceptance rows. Details no longer draws a second criteria list.
- */
-const evolutionAcceptance = computed(() =>
-  evolutionAcceptanceRowsOf(task.value, {
-    deliveryReport: latestReport.value,
-    reviewReport: detail.value?.reviewReport ?? null,
-  }),
-);
-const evolutionLedger = computed(() => evolutionAcceptance.value.ledger);
-const evolutionProgress = computed(() =>
-  evolutionProgressOf(task.value, {
-    report: latestReport.value,
-    reviewReport: detail.value?.reviewReport ?? null,
-    children: cardChildren.value,
-    childCount: servedChildCounts.value?.total ?? null,
-  }),
-);
-/**
- * The subtask Progress section. It renders on data, never on kind: any card
- * that is not the evolution container and has direct children states the same
- * `done / total` line in the Evolution section's own shape. The evolution
- * container keeps its round/criteria block, so the two can never double up.
- */
-const subtaskProgress = computed(() =>
-  servedChildCounts.value === null
-    ? subtaskProgressOf(cardChildren.value)
-    : { total: servedChildCounts.value.total, done: servedChildCounts.value.done },
-);
-const showSubtaskProgress = computed(() => !isEvolution.value && subtaskProgress.value.total > 0);
-/**
- * TP-0368 — the Acceptance tab's list. An evolution renders the ledger's
- * criteria (mark + method + met-round) followed by its non-criteria baseline
- * entries; every other card keeps the ordinary baseline/verdict join.
- */
-const acceptanceDisplayRows = computed(() => {
-  if (isEvolution.value) return evolutionAcceptance.value.rows;
-  return acceptanceRows.value.map((row) => ({
-    ...row,
-    criterion: false,
-    evaluation: null,
-    round: null,
-  }));
-});
-/**
- * The `met / total` line: one number when the delivery and the review agree,
- * both when they do not (`Delivery 0 / 6 · Review 6 / 6`, TP-0352). The
- * attributes on the same element carry each half, so the numbers the reader
- * sees and the numbers a test reads are the one projection.
- */
-const evolutionCriteriaText = computed(() => {
-  const ledger = evolutionLedger.value;
-  if (ledger.split) {
-    return t(
-      "evo.criteriaSplit",
-      ledger.delivery.met,
-      ledger.delivery.total,
-      ledger.review.met,
-      ledger.review.total,
-    );
-  }
-  return t("evo.criteriaMet", ledger.met, ledger.total);
-});
-const evolutionGoal = computed(() => {
-  const goal = evolutionOf(task.value).goal;
-  return typeof goal === "string" ? goal : "";
-});
-/** The ledger's closed status vocabulary → the mark's accessible name. */
-const EVOLUTION_STATUS_KEYS = Object.freeze({
-  met: "evo.status.met",
-  partial: "evo.status.partial",
-  not_met: "evo.status.notMet",
-  pending: "evo.status.pending",
-});
-const evolutionStatusKey = (status) => EVOLUTION_STATUS_KEYS[status] ?? "evo.status.pending";
-/**
- * The delivery the tab leads with — the latest round's report, as round +
- * author + conclusion. `null` for a card that has not been delivered, so the
- * panel does not invent a round for bare criteria.
- */
-const deliverySummary = computed(() => deliverySummaryOf(latestReport.value));
-/**
- * ADR 0014 — the reviews that audited this card, oldest round first. The open's
- * own `review_of` read (`detail.reviews`) supplies reviews beyond the loaded
- * column pages; the board rows come **first** so a live event's newer status
- * wins over the snapshot. `null` (the read failed) falls back to the loaded
- * board reading alone.
- */
-const reviewRounds = computed(() =>
-  reviewRoundsFor(task.value, mergeById(board.tasks, detail.value?.reviews ?? [])),
-);
-/**
- * Does this card still owe a human the acceptance act?
- *
- * Read from the wire, not derived here: `acceptance_ready` is the board's own
- * answer to "would a person's `in_review → done` pass", computed by
- * `core/commands/acceptance.mjs#acceptanceReady` from the gates the move
- * enforces. The drawer only adds the mode condition (`human`). Offering an act
- * the board would refuse was the TP-0242 bug, so the control is gated on the
- * board's word and nothing else.
- */
-const acceptanceWaiting = computed(() => (task.value ? isAcceptanceWaiting(task.value) : false));
-/** A `human` card in review whose round is not finished yet — the drawer says why. */
-const acceptanceNotReady = computed(
-  () =>
-    task.value?.acceptance_mode === ACCEPTANCE_MODE.HUMAN &&
-    task.value?.status === STATUS.IN_REVIEW &&
-    task.value?.acceptance_ready !== true,
-);
-/** The send-back note is required: the worker has to know what to fix. */
-const sendBackReady = computed(() => sendBackReason.value.trim().length > 0);
-const leftoverRows = computed(() =>
-  reports.value.map((report) => ({
-    id: report.id,
-    round: report.round,
-    text: report.leftovers ?? "",
-  })),
-);
-
-const peopleOptions = computed(() => board.assignees.map((entry) => ({ name: entry.display_name, kind: kindLabel(entry.kind), platform: platformOf(entry.display_name) })));
-const labelOptions = computed(() => labelRoster.value.map((name) => ({ name })));
-
-const descriptionHtml = computed(() => (task.value?.description ? renderMarkdown(task.value.description) : ""));
-
-/**
- * TP-0075 — the Relations area's projections. The area is seven explicit groups
- * now: Reviews (the audited card, TP-0339), Reviewed by (the cards auditing
- * this one, TP-0390), Parent, Children (the **whole** descendant tree from the
- * server), Depends on (rows plus an add-only box), Blocks (the cards this one
- * holds up, TP-0388) and Related. Each group renders on its own data, never on
- * the card's kind: an evolution's increment is a descendant list exactly like
- * an epic's children.
- * `lib/detail-relations.js` owns the pure half (grouping, roster fallbacks,
- * empty predicate); this component only feeds it the current card's reads.
- *
- * The roster is the same one the drawer has always resolved ids against; a card
- * off the loaded page still renders its identifier (the title half is empty),
- * which is the honest fallback rather than a second read.
- */
-const rosterLookup = (id) => board.tasks.find((item) => item.id === id);
-
-/** The head badge's word: the stored kind, an absent/unknown one reading as `task`. */
-const kindValue = computed(() => detailKind(task.value?.kind));
-const isEpic = computed(() => kindValue.value === TASK_KIND.EPIC);
-const relationEdges = computed(() => detail.value?.relations?.relations ?? []);
-const parentRow = computed(() => parentRowOf(relationEdges.value, task.value?.id, rosterLookup));
-/**
- * TP-0339 — the card this review audits. The same projection the board card
- * uses (`lib/review.js#reviewTargetOf`): the roster row when it is loaded, the
- * mirror's reference when it is not, and nothing at all when neither resolves.
- */
-const reviewOfRow = computed(() => reviewTargetOf(task.value, board.tasks));
-// The roster is the status's live half: a child's own `task_moved` patches
-// `board.tasks`, while the relations snapshot only refetches for relation
-// events. An off-page descendant falls back to the row the server sent.
-const childRows = computed(() => descendantRows(detail.value?.relations?.descendants, rosterLookup));
-/**
- * The evolution reading: the loaded board pages plus the open's own
- * `meta.evolution_of` read, board rows first so a live status wins. The extra
- * read is what keeps earlier increments visible when they sit in columns whose
- * pages are not loaded.
- */
-const evolutionReading = computed(() => mergeById(board.tasks, detail.value?.evolutionHistory ?? []));
-/**
- * The Children group as the Relations area states it. An evolution's children
- * carry the round that planned them — the current increment through the parent
- * edge, every earlier increment through `meta.evolution_of` + `meta.plan_round`
- * (a replan detaches the edge, never the card) — so the list is grouped by
- * round, current first. Every other card is one plain group with no round
- * label. The rows are the same shape either way: identifier, title, stage.
- */
-const childGroups = computed(() => {
-  if (isEvolution.value) return evolutionChildGroupsOf(task.value, childRows.value, evolutionReading.value);
-  return childRows.value.length > 0 ? [{ round: null, cards: childRows.value }] : [];
-});
-const relatedRows = computed(() => relatedRowsOf(relationEdges.value, task.value?.id, rosterLookup));
-/**
- * TP-0388 — the cards this one holds up. The route's dedicated `blocks` half is
- * the source: its rows are this card as the edge's source, so the group reads
- * the downstream direction and never borrows the Depends group's edges. The
- * status is the roster's (an off-page card keeps its identifier and no chip).
- */
-const blocksRows = computed(() => blocksRowsOf(detail.value?.relations?.blocks, task.value?.id, rosterLookup));
-const dependsRows = computed(() => detailDepends.value);
-const relationsEmpty = computed(() =>
-  relationsEmptyOf({
-    parent: parentRow.value,
-    // The children a reader can see: an evolution's round groups, not only the
-    // current increment's `descendants`.
-    children: childGroups.value.flatMap((group) => group.cards),
-    depends: dependsRows.value,
-    blocks: blocksRows.value,
-    related: relatedRows.value,
-    reviewOf: reviewOfRow.value,
-    // TP-0390 — the reviews pointed *at* this card. Same projection as the
-    // group and the Acceptance tab, so the predicate cannot call the area empty
-    // while a reviewing row is on screen.
-    reviewedBy: reviewRounds.value,
-  }),
-);
-
-/**
- * The add box's candidates: the same prerequisite roster the old chip control
- * offered (the card itself and its parent chain removed, `dependsCandidates`),
- * minus the prerequisites the card already has. An already-taken card in the
- * menu would be a no-op the reader cannot see.
- */
-const dependsAddOptions = computed(() => {
-  const taken = new Set(dependsRows.value.map((row) => row.identifier));
-  return dependsCandidates.value.filter((entry) => !taken.has(entry.identifier));
-});
-
-/* ----------------------------------------- R14 §2.1 C2 · focus enters the drawer */
-
-/**
- * Focus enters the drawer, but **not** on the ✕. The prototype's
- * `focusWhenOpen($("[data-detail-close]"), $panel)` seats the default focus on
- * the close button; the product override is to put it on the drawer panel
- * itself instead (`tabindex="-1"` on the root: programmatically focusable, not
- * in the tab order). Keyboard focus still enters the dialog, and the ✕ stays
- * reachable with Tab — only the default seat changed.
- *
- * The move waits **one transition length** and only then focuses — and only if
- * the panel still reads `data-state === "open"`, which is the prototype's own
- * guard, so a drawer closed within that beat is never focused. (`focusWhenOpen`
- * is itself a 200 ms `setTimeout` around exactly that attribute check; the
- * app's panel transition is `--dur-2` = 180 ms, `styles/tokens.css`.)
- *
- * The wait is load-bearing, not cosmetic. `.td-drawer` is `visibility: hidden` on
- * its closed face and `visibility: visible` on its open one (R14 §8 U4: the panel
- * carries no `hidden` at all), and `visibility` is a *discrete* transition — at
- * progress 0 it still resolves to `hidden`, so on the first frame of the open
- * beat the panel is not focusable and a `.focus()` there is silently a no-op. A
- * `nextTick` flushes the *attribute*, not the style, so it lands inside that
- * frame. (082552 wrote the `nextTick` beat against the pre-U4 panel, whose
- * `hidden`/`display: none` was withdrawn synchronously; U4 is what makes the wait
- * necessary.)
- *
- * This is the *only* focus this component moves, and only ever **into** the
- * panel: Escape and the ✕ still close the drawer through `App.vue`'s keydown arm
- * exactly as before. (The card's "关闭回 opener" half has no drawer-side
- * implementation to preserve — `web/src` focuses nothing on close, and neither
- * does the prototype's `closeDetail`, which only clears `aria-selected` on the
- * cards. The opener-return the contract states is the access panel's,
- * `test/web/blocks.contract.mjs` B19.)
- *
- * A landing intent may additionally name an **entry** (B26: the comment or the
- * report the row came from). The named entry takes the seat when the drawer has
- * it loaded; when it does not, the panel keeps the old seat and the miss is
- * stated once as an info toast. Both outcomes land on the same beat, and the
- * entry's ring is driven by `[data-detail-focus]`, which exists only while that
- * entry holds DOM focus.
- */
 function clearFocusTimer() {
   if (focusTimer !== null) {
     clearTimeout(focusTimer);
@@ -851,7 +231,6 @@ function clearFocusTimer() {
   }
 }
 
-/** The entry the intent names, or null when it is not in the loaded history. */
 function focusNode(focus) {
   const root = drawerEl.value;
   if (!root || !focus) return null;
@@ -863,9 +242,6 @@ function focusNode(focus) {
     );
   }
   if (focus.kind === "report") {
-    // The id first; the round second — a `report_waived` row carries only the
-    // round, and a report whose id is not on the loaded list can still be found
-    // by the round it belongs to.
     const byId = focus.id
       ? [...root.querySelectorAll("[data-dv-report-id]")].find(
           (el) => el.getAttribute("data-dv-report-id") === focus.id,
@@ -881,239 +257,26 @@ function focusNode(focus) {
   return null;
 }
 
-/** The one seat: the named entry when it exists, else the panel (the old rule). */
 function settleFocus() {
   if (board.drawerState !== "open") return;
   const focus = pendingFocus.value;
-  pendingFocus.value = null; // one-shot, before any branch
+  pendingFocus.value = null;
 
   if (focus) {
     const node = focusNode(focus);
     if (node) {
       node.focus({ preventScroll: true });
       if (globalThis.document?.activeElement === node) {
-        // 即时滚动，不用 `smooth`：本仓让 CSS 而不是脚本处理动效偏好
-        // （`prefs.js`：源码里没有 matchMedia 调用）。
         node.scrollIntoView({ block: "center", inline: "nearest" });
         return;
       }
-      // Focus refused (an ancestor was still hidden): fall through to the panel.
     } else {
-      // Named but not in the loaded history.
       pushToast(t("detail.focusMiss"), "info");
     }
   }
 
   focusedEntry.value = "";
   drawerEl.value?.focus();
-}
-
-watch(open, (isOpen) => {
-  clearFocusTimer();
-  if (!isOpen) {
-    // Rows removed without a `blur` must not leave a stale ring behind.
-    pendingFocus.value = null;
-    focusedEntry.value = "";
-    openedAt = 0;
-    return;
-  }
-  openedAt = Date.now();
-  focusTimer = window.setTimeout(() => {
-    focusTimer = null;
-    settleFocus();
-  }, FOCUS_BEAT_MS);
-});
-
-onBeforeUnmount(clearFocusTimer);
-
-/** `data-status` on the status chip/prop falls back to a valid domain value at rest. */
-const statusValue = computed(() => status.value);
-
-/* ------------------------------------------------- R10 ② · detail auto-save */
-
-/**
- * How long `saved` stays up before the state returns to `idle`. It is a reading
- * beat, not a contract: the contract fixes the four states and that a commit
- * leaves `idle`, never how long any of them lasts (`design/fidelity-r10.md`
- * §5 C′7). The prototype's own demo beat is the same number.
- */
-const SAVE_BEAT_MS = 420;
-
-const saveState = ref("idle");
-const saveError = computed(() => saveState.value === "error");
-
-/**
- * The token decides which commit owns the state: a newer commit (or a failure
- * decided locally) invalidates the one in flight, so a slow response can never
- * overwrite the verdict of the edit that followed it. `savedTimer` is cleared on
- * every commit for the same reason — `saved` is only left behind by the commit
- * that actually reached it.
- */
-let saveToken = 0;
-let savedTimer = null;
-
-/**
- * What each field said when the drawer was opened. A commit is "the value
- * moved", not "the field was touched": the drawer is opened, read and closed
- * constantly and none of that is a write (contract ②-11).
- *
- * TP-0075 round 2 — the reporter left the save surface: it is decided at
- * creation and the drawer only shows it, so there is no baseline for it.
- */
-let saveBaseline = { assignee: "", labels: [] };
-/**
- * The version the drawer opened with. When a remote edit arrives while a draft
- * is dirty, this deliberately stays behind: the next save carries the older
- * `if_version` and the server answers `VERSION_CONFLICT`, which is the visible
- * "someone changed this too" instead of a silent overwrite.
- */
-let saveBaselineVersion = null;
-
-/**
- * `assignee` is committed on focus loss; `labels` on a chip arriving or
- * leaving. A single-valued field that is blank after trimming is the one
- * failure the drawer can decide on its own, with no server involved — and it is
- * the only deterministic failure path a pure-frontend check can drive (contract
- * §2.2). A blank that did **not** move the field is not a failure: an empty
- * value left empty is a no-op, not an error.
- *
- * TP-0075 round 2 — the reporter left this surface entirely (read-only at
- * creation), and the assignee's window closes with its `disabled` control; the
- * guard here keeps a programmatic draft change from writing past it.
- */
-function commitField(field, raw) {
-  if (field === "assignee" && !canEditAssignee.value) return;
-  const value = String(raw ?? "").trim();
-  if (value === saveBaseline[field]) return;
-  if (value === "") return failSave();
-  void save(field, value);
-}
-
-/** The label set, which may legitimately be empty — so it has no failure path. */
-function commitLabels() {
-  const next = [...labelDraft.value];
-  if (sameSet(next, saveBaseline.labels)) return;
-  void save("labels", next);
-}
-
-async function save(field, value) {
-  const token = (saveToken += 1);
-  clearTimeout(savedTimer);
-  saveState.value = "saving";
-  try {
-    await saveDetailField(field, value, { ifVersion: saveBaselineVersion ?? undefined });
-    if (token !== saveToken) return;
-    saveBaseline = { ...saveBaseline, [field]: field === "labels" ? [...value] : value };
-    saveBaselineVersion = board.detail?.task?.version ?? saveBaselineVersion;
-    saveState.value = "saved";
-    savedTimer = setTimeout(() => {
-      if (token === saveToken) saveState.value = "idle";
-    }, SAVE_BEAT_MS);
-  } catch {
-    if (token !== saveToken) return;
-    saveState.value = "error";
-  }
-}
-
-/**
- * The same state machine for a commit that is **not** one value moving: the
- * drawer's four new surfaces write through their own store actions (a status
- * edit is a `move`, a `depends_on` edit is an edge add/remove, an upload is a
- * row plus its bytes), and a rejection must land on `error` exactly as a
- * PATCH's does.
- *
- * A failure is reported **twice, in the two registers the board already uses**
- * (T-20261014-152924 ④): the section's own alert — the prototype's
- * `[data-detail-save-error]`, the visible half of the state — and a toast
- * carrying the failure's `code` turned into a sentence by `errorTextKey`. The
- * alert says *that* it failed, the toast says *why* (a refused transition and a
- * lost version race need different repairs), and neither ever prints the wire's
- * own prose.
- *
- * @param {() => Promise<unknown>} commit
- * @returns {Promise<boolean>} whether the commit landed (the Acceptance tab's
- *   send-back keeps its prompt open on a refusal, so it needs the verdict)
- */
-async function runCommit(commit) {
-  const token = (saveToken += 1);
-  clearTimeout(savedTimer);
-  saveState.value = "saving";
-  try {
-    await commit();
-    if (token !== saveToken) return true;
-    saveState.value = "saved";
-    savedTimer = setTimeout(() => {
-      if (token === saveToken) saveState.value = "idle";
-    }, SAVE_BEAT_MS);
-    return true;
-  } catch (err) {
-    if (token !== saveToken) return false;
-    saveState.value = "error";
-    pushToast(t(errorTextKey(err), identifier.value), "danger");
-    return false;
-  }
-}
-
-/* -------------------------------------------- status / priority (B22 menu) */
-
-/** Only one property menu is open at a time, the way `.td-combo` behaves. */
-function toggleStatusMenu() {
-  const next = !statusMenuOpen.value;
-  closePropMenus();
-  statusMenuOpen.value = next;
-}
-function togglePriorityMenu() {
-  const next = !priorityMenuOpen.value;
-  closePropMenus();
-  priorityMenuOpen.value = next;
-}
-function closePropMenus() {
-  statusMenuOpen.value = false;
-  priorityMenuOpen.value = false;
-}
-
-/**
- * Choose a status. It is a **move**, so the board's state machine, delivery
- * gate and claim lock all apply; an illegal transition comes back as
- * `INVALID_TRANSITION` and is rendered as a sentence rather than as a rule
- * number. The menu closes first — the reader's choice is made either way.
- */
-async function chooseStatus(to) {
-  closePropMenus();
-  if (to === status.value || !statusTargets.value.includes(to)) return;
-  // TP-0125 — cancelling is destructive and carries the claim-cycle exit, so it
-  // asks once. The write is still `runCommit`, which owns the error panel and
-  // the toast; the dialog rethrows, it never swallows.
-  if (to === STATUS.CANCELED) {
-    askConfirm({
-      titleKey: "confirm.cancelCard.title",
-      bodyKey: "confirm.cancelCard.body",
-      actionKey: "confirm.cancelCard.action",
-      run: () => runCommit(() => saveDetailField("status", STATUS.CANCELED)),
-    });
-    return;
-  }
-  await runCommit(() => saveDetailField("status", to));
-}
-
-async function choosePriority(to) {
-  closePropMenus();
-  if (to === priority.value) return;
-  await runCommit(() => saveDetailField("priority", to));
-}
-
-/* ------------------------------------- the Acceptance tab's two acts (M6) */
-
-/**
- * Accept and close. It is the same write the generic status menu's
- * `in_review → done` is (`saveDetailField("status", …)` → a server move), only
- * promoted to where the person who owes the decision is looking. The board's
- * gate stays the authority: a refusal lands on `[data-detail-save-error]` and
- * the standard toast sentence, exactly as any other refused move.
- */
-async function acceptCard() {
-  if (!acceptanceWaiting.value) return;
-  await runCommit(() => saveDetailField("status", STATUS.DONE));
 }
 
 function openSendBack() {
@@ -1125,48 +288,6 @@ function openSendBack() {
   nextTick(() => sendBackInput.value?.focus());
 }
 
-function cancelSendBack() {
-  sendBackOpen.value = false;
-  sendBackReason.value = "";
-  sendBackCommentSent.value = false;
-}
-
-/**
- * Send the card back for rework: `in_review → in_progress`, which the state
- * machine records as the start of a new delivery round.
- *
- * **The write order is the comment first, the move second.** A note that
- * explains the rework is the whole point of the act, so it is written while
- * the card is still `in_review` (the round it refers to) and only then does the
- * move open the next one. If the note fails, nothing moves and the draft stays
- * in the prompt; if the note lands and the move is refused, the note is still
- * the card's history and `sendBackCommentSent` stops a retry from duplicating
- * it.
- */
-async function confirmSendBack() {
-  const body = sendBackReason.value.trim();
-  if (!body || !sendBackReady.value || sendBackBusy.value || !task.value) return;
-  sendBackBusy.value = true;
-  try {
-    if (!sendBackCommentSent.value) {
-      try {
-        // `addComment` reports its own refusal (one voice), so this branch does
-        // not go through `runCommit`.
-        await addComment(task.value.identifier, body);
-        sendBackCommentSent.value = true;
-      } catch {
-        return;
-      }
-    }
-    const landed = await runCommit(() => saveDetailField("status", STATUS.IN_PROGRESS));
-    if (landed) cancelSendBack();
-  } finally {
-    sendBackBusy.value = false;
-  }
-}
-
-/* ------------------------------------------------------------- reopen (I3) */
-
 function openReopen() {
   if (!readonly.value) return;
   closePropMenus();
@@ -1175,116 +296,23 @@ function openReopen() {
   nextTick(() => reopenInput.value?.focus());
 }
 
-function cancelReopen() {
-  reopenOpen.value = false;
-  reopenReason.value = "";
-}
-
-/**
- * Reopen the card. `reopenTask` is not optimistic (the server also advances the
- * delivery round and clears the archived/idem bookkeeping), and it surfaces the
- * refusal through the board's toast; the panel stays open with the reason so a
- * retry does not lose what the reader typed.
- */
-async function confirmReopen() {
-  if (!reopenReady.value || reopenBusy.value || !task.value) return;
-  reopenBusy.value = true;
-  try {
-    await reopenTask(task.value, reopenReason.value.trim());
-    reopenOpen.value = false;
-    reopenReason.value = "";
-  } catch {
-    // Already reported by `reopenTask`.
-  } finally {
-    reopenBusy.value = false;
-  }
-}
-
-/* ------------------------------------------------- sentence (the md editor) */
-
-function startDescriptionEdit() {
-  if (readonly.value) return;
-  descriptionDraft.value = task.value?.description ?? "";
-  descriptionMode.value = "edit";
-}
-
-function cancelDescriptionEdit() {
-  descriptionMode.value = "read";
-  descriptionDraft.value = task.value?.description ?? "";
-}
-
-/**
- * Save the markdown. An empty description is the drawer's one deterministic
- * local failure — the same rule the single-valued people fields follow ("a
- * single-valued field that is blank is the one failure the drawer can decide on
- * its own", contract §2.2) — so it never reaches the board and the editor stays
- * open with the draft intact.
- */
-async function saveDescription() {
-  if (descriptionDraft.value.trim() === "") return failSave();
-  await save("description", descriptionDraft.value);
-  if (saveState.value !== "error") descriptionMode.value = "read";
-}
-
-/* ------------------------------------------------- depends_on (the DAG edge) */
-
-/**
- * Add one prerequisite. `depends_on` is a `blocks` edge (source = the
- * prerequisite), so this is an **edge write**, and a refusal (a cycle, a
- * self-reference, a cross-project edge) lands on `error` with a sentence
- * through `runCommit`.
- *
- * The add box emits exactly once, through `update:modelValue`; there is no
- * `@blur` commit here, so a successful pick cannot be written twice. A landed
- * write clears the draft (the box is for the next add); a refusal keeps it, so
- * the reader can retry without retyping.
- *
- * @param {unknown} value the accepted roster identifier
- */
-async function addDependsRow(value) {
-  const identifier = String(value ?? "").trim();
-  if (identifier === "" || readonly.value) return;
-  const landed = await runCommit(() => addDepends(identifier));
-  if (landed) dependsAddDraft.value = "";
-}
-
-/** Remove one prerequisite by its relation id — the row's own delete button. */
-async function removeDependsRow(row) {
-  if (readonly.value || !row) return;
-  await runCommit(() => removeDepends(row.relationId));
-}
-
-/* ------------------------------------------------------- attachments (files) */
-
 function chooseFiles() {
   if (readonly.value) return;
   fileInput.value?.click();
 }
 
-/** Every file the picker returned, uploaded one at a time, in the order picked. */
 async function onFiles(event) {
   const files = [...(event.target?.files ?? [])];
   event.target.value = "";
   for (const file of files) await runCommit(() => uploadAttachment(file));
 }
 
-/** One attachment's stored bytes. Shared by the download and the preview. */
 async function fetchAttachmentBlob(row) {
   const response = await fetch(api.attachmentContentUrl(row.id));
   if (!response.ok) throw new ApiError({ code: ERROR_CODE.NOT_FOUND, http: response.status });
   return response.blob();
 }
 
-/**
- * Download the stored bytes.
- *
- * The prototype's row shows a busy beat and transfers nothing — it has no
- * network at all (§⑨.2) — so the *behaviour* here is the implementation's: the
- * busy beat is kept (the reader gets the same acknowledgement) and the bytes are
- * fetched and handed to the browser as a file. A failure (a row whose bytes were
- * never stored answers an honest 404) is caught and reported as a sentence
- * rather than left to the browser's own console.
- */
 async function downloadAttachment(row) {
   if (!row?.id) return;
   busyAttachment.value = row.id;
@@ -1303,9 +331,6 @@ async function downloadAttachment(row) {
   }
 }
 
-/* ------------------------------------------------------------ attachment preview */
-
-/** Drop the object URL (and any rendered markdown) of the open preview. */
 function releasePreview() {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
   previewUrl.value = "";
@@ -1313,12 +338,6 @@ function releasePreview() {
   previewState.value = "idle";
 }
 
-/**
- * Close the dialog and invalidate any fetch still in flight.
- *
- * Focus goes back to the row button that opened it — the dialog is an overlay,
- * so the keyboard has nowhere to land if the trigger does not take it back.
- */
 function closePreview() {
   const trigger = previewTrigger;
   previewTrigger = null;
@@ -1328,15 +347,6 @@ function closePreview() {
   if (trigger && trigger.isConnected) nextTick(() => trigger.focus());
 }
 
-/**
- * Open one attachment's full-screen dialog, or close it when it is already open.
- *
- * The bytes come through the **download** endpoint and are handed to the browser
- * as a blob URL — the route keeps stating `content-disposition: attachment`, so
- * the board never becomes the origin that renders a stored file as a document.
- * A row whose bytes are missing (an honest 404) becomes the dialog's own error
- * sentence rather than a toast: the reader is already looking at that file.
- */
 async function togglePreview(row, event) {
   if (readonly.value || !row?.id || !row.previewKind) return;
   if (openPreviewId.value === row.id) {
@@ -1362,12 +372,45 @@ async function togglePreview(row, event) {
   }
 }
 
-/**
- * A preview never outlives the surface that opened it: closing the drawer, opening
- * another card, or losing the row (a remove, a reload) closes it and frees the
- * blob. The watcher reads the row ids as a string so a re-render without an actual
- * list change does not churn.
- */
+function onPreviewKeydown(event) {
+  if (event.key !== "Escape" || !openPreviewId.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closePreview();
+}
+
+/* --------------------------------------------------------------- watchers */
+watch(() => task.value?.id, () => {
+  const intent = consumeDetailIntent(task.value?.identifier);
+  pendingFocus.value = intent?.focus ?? null;
+  focusedEntry.value = "";
+  activeTab.value = resolveDetailTab(intent?.tab, task.value?.status);
+  cancelReopen();
+  if (pendingFocus.value && board.drawerState === "open" && Date.now() - openedAt >= FOCUS_BEAT_MS) {
+    nextTick(settleFocus);
+  }
+  cancelSendBack();
+  busyAttachment.value = "";
+  syncCardOpen();
+}, { immediate: true });
+
+watch(hasSessions, (present) => syncSessionsPresence(present));
+
+watch(open, (isOpen) => {
+  clearFocusTimer();
+  if (!isOpen) {
+    pendingFocus.value = null;
+    focusedEntry.value = "";
+    openedAt = 0;
+    return;
+  }
+  openedAt = Date.now();
+  focusTimer = window.setTimeout(() => {
+    focusTimer = null;
+    settleFocus();
+  }, FOCUS_BEAT_MS);
+});
+
 watch(
   () => [open.value, task.value?.id ?? "", attachments.value.map((row) => row.id).join(",")],
   () => {
@@ -1376,156 +419,30 @@ watch(
   },
 );
 
-// Closing is the one release path: it also invalidates a fetch still in flight,
-// so a response landing after unmount cannot mint an object URL nobody revokes.
-// A live status change (SSE) can make the open card terminal while its preview
-// is up. The drawer's rule for a terminal card is "no file affordance", so the
-// region closes with the buttons rather than staying readable behind them.
 watch(readonly, (value) => {
   if (value) closePreview();
   else cancelReopen();
 });
 
-/**
- * Escape belongs to the dialog while it is open. The listener runs in the
- * **capture** phase, before `App.vue`'s bubble handler, and stops the event
- * there — otherwise one Escape would close the dialog *and* the drawer behind
- * it. With no dialog open the handler does nothing and lets the drawer win.
- */
-function onPreviewKeydown(event) {
-  if (event.key !== "Escape" || !openPreviewId.value) return;
-  event.preventDefault();
-  event.stopPropagation();
-  closePreview();
-}
-
-onMounted(() => document.addEventListener("keydown", onPreviewKeydown, true));
-onBeforeUnmount(() => {
-  document.removeEventListener("keydown", onPreviewKeydown, true);
-  closePreview();
-});
-
-async function removeAttachmentRow(row) {
-  if (readonly.value) return;
-  await runCommit(() => removeAttachment(row.id));
-}
-
-/** A local rejection is a verdict of its own: it takes the state and holds it. */
-function failSave() {
-  clearTimeout(savedTimer);
-  saveToken += 1;
-  saveState.value = "error";
-}
-
-/** Order-insensitive set equality — labels are a set, not a sequence. */
-function sameSet(a, b) {
-  const left = [...a].sort();
-  const right = [...b].sort();
-  return left.length === right.length && left.every((value, index) => value === right[index]);
-}
-
-/**
- * Opening a card resets the state and takes that card's assignee and labels as
- * the baseline, so the first edit is measured against what the card actually
- * said (`design/fidelity-r10.md` §2.2, "打开卡片即复位"). The drafts and the
- * baseline are written in the same act, which is what makes a re-fill — setting
- * the drafts from the newly opened task — not count as a commit: by the time the
- * draft watchers below flush, the baseline already agrees with them.
- */
-function resetSave() {
-  clearTimeout(savedTimer);
-  saveToken += 1;
-  saveState.value = "idle";
-  saveBaseline = { assignee: assigneeName.value, labels: [...labelNames.value] };
-  saveBaselineVersion = task.value?.version ?? null;
-}
-
-// Keep the drafts in step with whichever task is open.
-watch(
-  () => task.value?.id,
-  () => {
-    assigneeDraft.value = assigneeName.value;
-    labelDraft.value = [...labelNames.value];
-    commentDraft.value = "";
-    // T-20261014-212017-4 — opening a card also resets the round's own four
-    // surfaces: the description goes back to its rendered face with the card's
-    // own markdown as the seed, the chips take the board's `blocked_by`, and both
-    // property menus are closed. The read-only judgement is derived, so it needs
-    // no resetting — it cannot outlive the card it belongs to (§4.5, "关抽屉即清除").
-    descriptionMode.value = "read";
-    descriptionDraft.value = task.value?.description ?? "";
-    // The add box is per-card: a half-typed prerequisite about another card
-    // must never be one Enter away from being written.
-    dependsAddDraft.value = "";
-    closePropMenus();
-    busyAttachment.value = "";
-    resetSave();
-  },
-  { immediate: true },
-);
-
-// A remote edit to the **same** open card must reach the fields too. A clean
-// field adopts the new value, and its baseline moves in the same act so the
-// draft watcher below sees no commit; a dirty field keeps its text and its old
-// baseline, so saving surfaces the remote change as VERSION_CONFLICT rather
-// than silently overwriting it.
 watch(
   () => [
     task.value?.assignee?.display_name ?? "",
     (task.value?.labels ?? []).join("\u0000"),
     task.value?.description ?? "",
   ],
-  () => {
-    const nextAssignee = assigneeName.value;
-    const assigneeDirty = assigneeDraft.value !== saveBaseline.assignee;
-    if (!assigneeDirty) {
-      saveBaseline = { ...saveBaseline, assignee: nextAssignee };
-      assigneeDraft.value = nextAssignee;
-    }
-    const nextLabels = [...labelNames.value];
-    const labelsDirty = !sameSet(labelDraft.value, saveBaseline.labels);
-    if (!labelsDirty) {
-      saveBaseline = { ...saveBaseline, labels: nextLabels };
-      labelDraft.value = nextLabels;
-    }
-    const descriptionDirty =
-      descriptionMode.value === "edit" && descriptionDraft.value !== (task.value?.description ?? "");
-    // Edit mode is a local draft on purpose; read mode follows the card.
-    if (descriptionMode.value === "read") descriptionDraft.value = task.value?.description ?? "";
-
-    // No dirty draft: the drawer is a pure view of the new card, so its next
-    // save may use the new version. A dirty draft keeps the old version and
-    // will be refused visibly by the server.
-    if (!assigneeDirty && !labelsDirty && !descriptionDirty) {
-      saveBaselineVersion = task.value?.version ?? saveBaselineVersion;
-    }
-  },
+  () => syncRemoteFields(),
 );
 
-// Accepting a roster row rewrites the draft — that is the `change` half of the
-// commit, and the blur half is the control's own `blur` event. Typing into a
-// field moves neither, so typing alone commits nothing (contract C-14).
 watch(assigneeDraft, () => commitField("assignee", assigneeDraft.value));
-// If the note landed but the move was refused, a retry after an edit must post
-// the edited note — only an *unchanged* draft is skipped as already written.
 watch(sendBackReason, () => { sendBackCommentSent.value = false; });
 watch(labelDraft, () => commitLabels(), { deep: true });
 
-async function submitComment() {
-  const body = commentDraft.value.trim();
-  if (!body || !task.value || commentBusy.value) return;
-  commentBusy.value = true;
-  try {
-    await addComment(task.value.identifier, body);
-    commentDraft.value = "";
-  } catch {
-    // The store already reported the refusal in the one error vocabulary; the
-    // draft stays so the human can retry without retyping.
-  } finally {
-    commentBusy.value = false;
-  }
-}
-
+onMounted(() => document.addEventListener("keydown", onPreviewKeydown, true));
+onBeforeUnmount(() => {
+  clearFocusTimer();
+  document.removeEventListener("keydown", onPreviewKeydown, true);
+  closePreview();
+});
 </script>
 
 <template>
