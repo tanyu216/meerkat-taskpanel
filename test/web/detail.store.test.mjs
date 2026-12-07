@@ -1,0 +1,221 @@
+/**
+ * `stores/detail.js` — browser-free tests for the task detail drawer's
+ * view-model projections and mutation/auto-save state machine.
+ *
+ * Uses the same `vue-loader.mjs` + fake `fetch` harness as `board.store.test.mjs`
+ * and `activity.store.test.mjs`.
+ */
+
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import { beforeEach, describe, it } from "node:test";
+
+register("./support/vue-loader.mjs", import.meta.url);
+
+const { board } = await import("../../web/src/stores/board.js");
+const { createDetailStore } = await import("../../web/src/stores/detail.js");
+
+function installFetch(routes) {
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const method = options.method ?? "GET";
+    const body = options.body ? JSON.parse(options.body) : null;
+    calls.push({ url, method, body });
+    const handler = routes[`${method} ${url.split("?")[0]}`] ?? routes["*"];
+    if (!handler) throw new Error(`unexpected request: ${method} ${url}`);
+    return handler({ url, method, body });
+  };
+  return calls;
+}
+
+const ok = (data) => ({ status: 200, ok: true, json: async () => ({ ok: true, data }) });
+const fail = (status, code, message = code) => ({
+  status,
+  ok: false,
+  json: async () => ({ ok: false, error: { code, message } }),
+});
+
+function makeTask(overrides = {}) {
+  return {
+    id: "t-1",
+    identifier: "TP-1",
+    project_id: "p-1",
+    title: "Sample card",
+    description: "Initial description",
+    status: "todo",
+    priority: "medium",
+    version: 3,
+    kind: "task",
+    labels: ["backend"],
+    assignee: { id: "a-1", display_name: "Alice", kind: "claude" },
+    reporter: { id: "r-1", display_name: "Bob", kind: "human" },
+    created_at: "2026-12-01T10:00:00.000Z",
+    acceptance: [],
+    ...overrides,
+  };
+}
+
+function setDetail(task, extra = {}) {
+  board.drawerState = task ? "open" : "closed";
+  board.selectedRef = task ? task.identifier : null;
+  board.tasks = task ? [task, ...(extra.boardTasks ?? [])] : [];
+  board.detail = task
+    ? {
+        task,
+        comments: extra.comments ?? [],
+        activities: extra.activities ?? [],
+        attachments: extra.attachments ?? [],
+        relations: extra.relations ?? { relations: [], descendants: [], blocked_by: [], blocks: [] },
+        sessions: extra.sessions ?? [],
+        reports: extra.reports ?? [],
+        reviews: extra.reviews ?? [],
+        reviewReport: extra.reviewReport ?? null,
+        evolutionHistory: extra.evolutionHistory ?? [],
+      }
+    : null;
+}
+
+beforeEach(() => {
+  board.projects = [{ id: "p-1", name: "TaskPanel" }];
+  board.assignees = [{ id: "a-1", display_name: "Alice", kind: "claude" }];
+  board.labels = ["backend", "frontend"];
+  board.detailIntent = null;
+  setDetail(null);
+});
+
+describe("web/detail — view-model projections and edit permissions", () => {
+  it("enforces assignee editability by status and locks terminal cards", () => {
+    const store = createDetailStore();
+
+    setDetail(makeTask({ status: "backlog" }));
+    assert.equal(store.canEditAssignee.value, true);
+    assert.equal(store.readonly.value, false);
+
+    setDetail(makeTask({ status: "in_progress" }));
+    assert.equal(store.canEditAssignee.value, false);
+    assert.equal(store.readonly.value, false);
+
+    setDetail(makeTask({ status: "done" }));
+    assert.equal(store.canEditAssignee.value, false);
+    assert.equal(store.readonly.value, true);
+    assert.equal(store.statusLocked.value, true);
+  });
+
+  it("derives subtaskProgress, evolution kind, and dynamic Sessions tab visibility", () => {
+    const store = createDetailStore();
+    const parent = makeTask({ id: "t-parent", identifier: "TP-10", subtask_total: 4, subtask_done: 3 });
+    setDetail(parent, { sessions: [] });
+
+    assert.equal(store.showSubtaskProgress.value, true);
+    assert.deepEqual(store.subtaskProgress.value, { total: 4, done: 3 });
+    assert.equal(store.tabs.value.find((tab) => tab.name === "sessions").visible, false);
+
+    setDetail(parent, {
+      sessions: [{ id: "s-1", status: "running", owner: "worker", owner_kind: "claude", session_id: "sid-1" }],
+    });
+    assert.equal(store.hasSessions.value, true);
+    assert.equal(store.tabs.value.find((tab) => tab.name === "sessions").visible, true);
+
+    setDetail(makeTask({ id: "t-evo", identifier: "TP-20", kind: "evolution", subtask_total: 2, subtask_done: 1 }));
+    assert.equal(store.isEvolution.value, true);
+    assert.equal(store.isContainer.value, true);
+    assert.equal(store.showSubtaskProgress.value, false);
+  });
+});
+
+describe("web/detail — auto-save state machine and stale-commit guard", () => {
+  it("skips no-op commits, rejects blank assignee locally, and persists valid changes", async () => {
+    const store = createDetailStore();
+    const task = makeTask();
+    setDetail(task);
+    store.syncCardOpen();
+
+    const calls = installFetch({
+      "PATCH /api/v1/tasks/TP-1": ({ body }) =>
+        ok({ task: { ...task, version: 4, assignee: { id: "a-2", display_name: body.assignee, kind: "claude" } } }),
+    });
+
+    // Unchanged value does not fire a request.
+    store.commitField("assignee", "Alice");
+    assert.equal(calls.length, 0);
+    assert.equal(store.saveState.value, "idle");
+
+    // Blank assignee fails locally without touching the server.
+    store.commitField("assignee", "   ");
+    assert.equal(calls.length, 0);
+    assert.equal(store.saveState.value, "error");
+    assert.equal(store.saveError.value, true);
+
+    // Valid new assignee saves and reaches "saved".
+    await store.save("assignee", "Carol");
+    assert.equal(calls.length, 1);
+    assert.equal(store.saveState.value, "saved");
+  });
+
+  it("resetSave invalidates an in-flight save from a previous card", async () => {
+    const store = createDetailStore();
+    const task1 = makeTask({ id: "t-1", identifier: "TP-1" });
+    setDetail(task1);
+    store.syncCardOpen();
+
+    let releaseFetch;
+    installFetch({
+      "PATCH /api/v1/tasks/TP-1": () =>
+        new Promise((resolve) => {
+          releaseFetch = () => resolve(fail(500, "INTERNAL"));
+        }),
+    });
+
+    const pending = store.save("labels", ["backend", "frontend"]);
+    assert.equal(store.saveState.value, "saving");
+
+    // Switch to another card before the first PATCH settles.
+    setDetail(makeTask({ id: "t-2", identifier: "TP-2" }));
+    store.syncCardOpen();
+    assert.equal(store.saveState.value, "idle");
+
+    // When the stale PATCH rejects, it must NOT flip card 2 to "error".
+    releaseFetch();
+    await pending;
+    assert.equal(store.saveState.value, "idle");
+  });
+});
+
+describe("web/detail — reopen, send-back, and comment flows", () => {
+  it("enforces reopenReady (>=8 chars), sendBackReady, and clears commentDraft after submit", async () => {
+    const store = createDetailStore();
+    const task = makeTask({ status: "in_review", acceptance_mode: "human", acceptance_ready: true });
+    setDetail(task);
+    store.syncCardOpen();
+
+    store.reopenReason.value = "too sht";
+    assert.equal(store.reopenReady.value, false);
+    store.reopenReason.value = "needs another pass";
+    assert.equal(store.reopenReady.value, true);
+
+    store.sendBackReason.value = "   ";
+    assert.equal(store.sendBackReady.value, false);
+    store.sendBackReason.value = "fix edge case";
+    assert.equal(store.sendBackReady.value, true);
+
+    const calls = installFetch({
+      "POST /api/v1/tasks/TP-1/comments": ({ body }) =>
+        ok({
+          comment: {
+            id: "c-1",
+            body: body.body,
+            kind: "discuss",
+            author_id: "human",
+            author_kind: "human",
+            created_at: "2026-12-07T10:00:00.000Z",
+          },
+        }),
+    });
+
+    store.commentDraft.value = "Looks good";
+    await store.submitComment();
+    assert.equal(calls.length, 1);
+    assert.equal(store.commentDraft.value, "");
+    assert.equal(store.commentBusy.value, false);
+  });
+});
