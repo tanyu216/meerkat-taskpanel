@@ -40,15 +40,23 @@ import {
   isGitCheckout,
   recordPatrolAdmissionFailure,
   reassignCard,
+  runContinue,
   runPatrolOnce,
   settlePatrolDispatchFailure,
 } from "../../src/orchestrator/passes.mjs";
+import {
+  readCardForRedispatch,
+  readIntakeOutcome,
+  readOpenQuestionForCard,
+  readRouteOutcome,
+  settleIntakeExhausted,
+  settleIntakeUnroutable,
+} from "../../src/orchestrator/board-port.mjs";
 import { createDeferralRecorder, readDeferralLedger } from "../../src/orchestrator/deferrals.mjs";
 import { holdCard, releaseCard } from "../../src/orchestrator/holds.mjs";
 import { claimCards, enqueueCard, QUEUE_FILES, readCards } from "../../src/orchestrator/queue.mjs";
 import { findWorkspace, upsertWorkspaceRecord } from "../../src/orchestrator/workspace.mjs";
 import {
-  runContinue,
   runIntakeTick,
   runPollTick,
   runQuestionTick,
@@ -58,13 +66,7 @@ import {
   acquireContinueLock,
   boardProbeUrl,
   loadContinueLock,
-  readCardForRedispatch,
-  readIntakeOutcome,
-  readOpenQuestionForCard,
-  readRouteOutcome,
   recordContinuePid,
-  settleIntakeExhausted,
-  settleIntakeUnroutable,
   killWedgedPool,
   probeBoardHealth,
   releaseContinueLock,
