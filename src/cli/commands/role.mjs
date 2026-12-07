@@ -21,6 +21,7 @@
 
 import { homedir } from "node:os";
 
+import { LOOP_ACTOR_KINDS, loopActorKindPipe } from "../../foundation/actor-kinds.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import {
   applyRoleRecord,
@@ -44,7 +45,7 @@ import { readTextSource } from "./text-source.mjs";
 import { table } from "../output/human.mjs";
 
 /** The kinds a role can live on, in the supervisor's fixed order. */
-const LOOP_KINDS = Object.freeze(["claude", "codex", "pi", "antigravity"]);
+const LOOP_KINDS = LOOP_ACTOR_KINDS;
 
 /** @param {string} message @param {string} [fix] */
 function usageError(message, fix = "run `taskctl role --help`") {
@@ -340,7 +341,7 @@ async function runRoleMigrate(ctx) {
   const to = ctx.flags.to;
   if (typeof to !== "string" || to.trim() === "") {
     throw usageError(
-      "`role migrate` needs --to <claude|codex|pi|antigravity>",
+      `\`role migrate\` needs --to <${loopActorKindPipe()}>`,
       "name the target platform: `taskctl role migrate turing --from claude --to codex`",
     );
   }
@@ -485,7 +486,7 @@ export const COMMANDS = [
         flag: "to",
         key: "to",
         as: "string",
-        value: "<claude|codex|pi|antigravity>",
+        value: `<${loopActorKindPipe()}>`,
         summary: "The kind that should carry the role.",
         required: true,
       },
@@ -493,7 +494,7 @@ export const COMMANDS = [
         flag: "from",
         key: "from",
         as: "string",
-        value: "<claude|codex|pi|antigravity>",
+        value: `<${loopActorKindPipe()}>`,
         summary: "The source kind; required when more than one kind carries the role.",
       },
       {

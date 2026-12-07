@@ -14,6 +14,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  LOOP_ACTOR_KINDS,
+} from "../../src/foundation/actor-kinds.mjs";
+import {
   DESIGN_PLATFORMS,
   authorLabel,
   cardBadgeOf,
@@ -29,6 +32,12 @@ const PLATFORMS = ["claude", "codex", "cursor", "opencode", "pi", "openclaw", "g
 describe("DESIGN_PLATFORMS", () => {
   it("names the ten platforms the board gives a badge and a colour to", () => {
     assert.deepEqual([...DESIGN_PLATFORMS], PLATFORMS);
+  });
+
+  it("covers every loop actor kind plus openclaw from foundation/actor-kinds", () => {
+    for (const kind of [...LOOP_ACTOR_KINDS, "openclaw"]) {
+      assert.ok(DESIGN_PLATFORMS.includes(kind), `DESIGN_PLATFORMS missing ${kind}`);
+    }
   });
 });
 

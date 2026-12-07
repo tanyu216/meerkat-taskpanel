@@ -16,13 +16,10 @@
 import { accessSync, constants } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 
+import { kindCommands } from "../foundation/actor-kinds.mjs";
+
 /** The command each resident adapter spawns when `--cli` is not given. */
-const KIND_COMMANDS = Object.freeze({
-  claude: "claude",
-  codex: "codex",
-  pi: "pi",
-  antigravity: "agy",
-});
+const KIND_COMMANDS = kindCommands();
 
 /** @param {string} path */
 function isExecutable(path) {

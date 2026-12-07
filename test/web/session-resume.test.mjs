@@ -16,6 +16,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  interactiveResumeCommands,
+} from "../../src/foundation/actor-kinds.mjs";
+import {
   RESUME_COMMANDS,
   canResume,
   resumeCommand,
@@ -84,5 +87,9 @@ describe("session resume command", () => {
     assert.equal(canResume("Claude"), true);
     assert.equal(canResume("system"), false);
     assert.equal(canResume(""), false);
+  });
+
+  it("stays in lockstep with foundation/actor-kinds interactive resume prefixes", () => {
+    assert.deepEqual({ ...RESUME_COMMANDS }, interactiveResumeCommands());
   });
 });
