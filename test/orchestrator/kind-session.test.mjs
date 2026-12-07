@@ -1,0 +1,262 @@
+/**
+ * Seam 1 tests for the deepened resident-session harness (`src/orchestrator/kind-session.mjs`).
+ *
+ * Exercises both topology factories (`createPerSessionAdapter` and `createJsonRpcAdapter`)
+ * through local-substitutable fake CLI Node scripts: single-flight turn guards, opener
+ * timeouts, stdin EPIPE safety, structured `cleanExit` classification, resume mismatch,
+ * per-agent JSON-RPC server pooling, inline role-skill composition, and TP-0419 skill
+ * evidence correlation.
+ */
+
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+
+import {
+  composeRoleSystemPrompt,
+  createJsonRpcAdapter,
+  createPerSessionAdapter,
+} from "../../src/orchestrator/kind-session.mjs";
+import { isTransientTurnError } from "../../src/orchestrator/turn-errors.mjs";
+
+const temps = [];
+function makeTempDir() {
+  const dir = mkdtempSync(join(tmpdir(), "meerkat-kind-session-"));
+  temps.push(dir);
+  return dir;
+}
+
+function makeFakeCli(dir, name, body) {
+  const file = join(dir, name);
+  writeFileSync(file, `#!/usr/bin/env node\n${body}\n`, "utf8");
+  chmodSync(file, 0o755);
+  return file;
+}
+
+after(() => {
+  for (const dir of temps) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("composeRoleSystemPrompt", () => {
+  it("combines the skill directory preamble, skill body, and card system prompt", () => {
+    const dir = makeTempDir();
+    const skillFile = join(dir, "SKILL.md");
+    writeFileSync(skillFile, "# Worker Role\n", "utf8");
+
+    const composed = composeRoleSystemPrompt({
+      skillPath: skillFile,
+      systemPrompt: "Card context here.",
+    });
+    assert.match(composed.directoryNote, new RegExp(`Skill directory: ${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    assert.match(composed.inlineText, /# Worker Role/);
+    assert.match(composed.inlineText, /Card context here\./);
+  });
+
+  it("ignores a missing skill file while preserving the card system prompt", () => {
+    const composed = composeRoleSystemPrompt({
+      skillPath: "/nonexistent/path/SKILL.md",
+      systemPrompt: "Only card prompt",
+    });
+    assert.equal(composed.inlineText, "Only card prompt");
+  });
+});
+
+describe("createPerSessionAdapter — lifecycle, EPIPE, cleanExit, and TP-0419 skill tracking", () => {
+  const createEchoPool = createPerSessionAdapter({
+    actorKind: "echo",
+    defaultBin: "echo",
+    args: () => [],
+    send(prompt, ctx) {
+      ctx.writeJson({ prompt });
+    },
+    onLine(msg, ctx) {
+      if (msg.sessionId) ctx.learnSessionId(msg.sessionId);
+      if (msg.type === "tool_start") {
+        ctx.skills.beginTool(msg.id, msg.obs);
+        return;
+      }
+      if (msg.type === "tool_end") {
+        ctx.skills.completeTool(msg.id, { ok: msg.ok });
+        return;
+      }
+      if (msg.type === "done") {
+        ctx.finish({ ok: true, terminal: true, result: msg.result });
+      }
+    },
+  });
+
+  it("enforces single-flight turns, opener timeout, and resets stale pendingTools across turns", async () => {
+    const dir = makeTempDir();
+    const events = [];
+    const bin = makeFakeCli(
+      dir,
+      "fake-per-session.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "hang") {
+          console.log(JSON.stringify({ type: "tool_start", id: "t-stale", obs: { kind: "file-read", path: "/skills/a/SKILL.md" } }));
+          return;
+        }
+        if (prompt === "complete-stale") {
+          console.log(JSON.stringify({ type: "tool_end", id: "t-stale", ok: true }));
+          console.log(JSON.stringify({ type: "tool_start", id: "t-live", obs: { kind: "file-read", path: "/skills/b/SKILL.md", partial: true } }));
+          console.log(JSON.stringify({ type: "tool_end", id: "t-live", ok: true }));
+          console.log(JSON.stringify({ type: "done", sessionId: "s-1", result: "ok" }));
+          return;
+        }
+        if (prompt === "slow") {
+          setTimeout(() => console.log(JSON.stringify({ type: "done", sessionId: "s-1", result: "slow-done" })), 250);
+        }
+      });
+      process.on("SIGINT", () => {});
+      `,
+    );
+
+    const pool = createEchoPool({ opts: {}, log: () => {}, bin, onEvent: (e) => events.push(e) });
+    const session = pool.openSession({ cwd: dir });
+
+    // Single-flight guard: second send while first is in flight fails immediately.
+    const slowP = session.send("slow");
+    const dup = await session.send("dup");
+    assert.equal(dup.ok, false);
+    assert.match(dup.error, /already in flight/);
+    const slowRes = await slowP;
+    assert.equal(slowRes.ok, true);
+    assert.equal(slowRes.sessionId, "s-1");
+
+    // Opener timeout settles with timedOut: true.
+    const timed = await session.send("hang", { timeoutMs: 80 });
+    assert.equal(timed.ok, false);
+    assert.equal(timed.timedOut, true);
+
+    // Next turn clears stale pendingTools from the timed-out turn.
+    const next = await session.send("complete-stale");
+    assert.equal(next.ok, true);
+    const skillEvents = events.filter((e) => e.type === "skill");
+    assert.equal(skillEvents.length, 1);
+    assert.equal(skillEvents[0].path, "/skills/b/SKILL.md");
+    assert.equal(skillEvents[0].partial, true);
+
+    await pool.close();
+  });
+
+  it("emits structured cleanExit=true on code=0 exit and cleanExit=false on non-zero exit", async () => {
+    const dir = makeTempDir();
+    const binClean = makeFakeCli(dir, "exit-clean.mjs", `process.stdin.once("data", () => process.exit(0));`);
+    const binFail = makeFakeCli(dir, "exit-fail.mjs", `process.stdin.once("data", () => process.exit(2));`);
+
+    const p1 = createEchoPool({ opts: {}, log: () => {}, bin: binClean });
+    const s1 = p1.openSession({ cwd: dir });
+    const r1 = await s1.send("go");
+    assert.equal(r1.ok, false);
+    assert.equal(r1.cleanExit, true);
+    assert.equal(isTransientTurnError(r1), true);
+    await p1.close();
+
+    const p2 = createEchoPool({ opts: {}, log: () => {}, bin: binFail });
+    const s2 = p2.openSession({ cwd: dir });
+    const r2 = await s2.send("go");
+    assert.equal(r2.ok, false);
+    assert.equal(r2.cleanExit, false);
+    assert.equal(isTransientTurnError(r2), false);
+    await p2.close();
+  });
+
+  it("marks resumeFailed when runtime returns a mismatched sessionId", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "mismatch.mjs",
+      `
+      process.stdin.once("data", () => {
+        console.log(JSON.stringify({ type: "done", sessionId: "other-id", result: "hi" }));
+      });
+      `,
+    );
+    const pool = createEchoPool({ opts: {}, log: () => {}, bin });
+    const session = pool.openSession({ cwd: dir, sessionId: "expected-id" });
+    const res = await session.send("go");
+    assert.equal(res.resumeFailed, true);
+    assert.equal(res.sessionId, "other-id");
+    await pool.close();
+  });
+});
+
+describe("createJsonRpcAdapter — per-agent server pooling, handshake, error.code, and cleanExit", () => {
+  const createRpcPool = createJsonRpcAdapter({
+    actorKind: "rpc-mock",
+    defaultBin: "rpc-mock",
+    exitLabel: "rpc-mock server",
+    serverArgs: () => [],
+    async handshake(rpc) {
+      const res = await rpc.requestRaw("initialize", {});
+      return { runtimeVersion: res.version ?? null };
+    },
+    onServerRequest: () => ({ approved: true }),
+    routeKey: (_method, params) => params?.sid,
+    async open({ cwd, sessionId }, ctx) {
+      const res = await ctx.rpc.request("open", { cwd, sessionId });
+      ctx.setRouteId(res.sid);
+      ctx.learnSessionId(res.sid, { strict: true });
+      ctx.emit({ type: "init", cwd, runtimeVersion: ctx.serverMeta.runtimeVersion });
+    },
+    send(prompt, ctx) {
+      ctx.rpc
+        .request("prompt", { sid: ctx.sessionId, prompt })
+        .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }))
+        .catch((err) => ctx.finish({ ok: false, error: err.message, cleanExit: err.cleanExit }));
+    },
+    onNotification() {},
+  });
+
+  it("reuses one server per TASKCTL_AGENT, isolates distinct agents, and propagates cleanExit on server exit", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-rpc.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let seq = 1;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { version: "9.9.9" } }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "sid-" + (seq++) } }));
+        } else if (msg.method === "prompt") {
+          if (msg.params.prompt === "exit-clean") {
+            process.exit(0);
+          }
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: process.env.TASKCTL_AGENT + ":" + process.pid } }));
+        }
+      });
+      `,
+    );
+
+    const pool = createRpcPool({ opts: {}, log: () => {}, bin });
+    const a1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "linus" } });
+    const a2 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "linus" } });
+    const b1 = pool.openSession({ cwd: dir, agentEnv: { TASKCTL_AGENT: "turing" } });
+
+    const rA1 = await a1.send("hi");
+    const rA2 = await a2.send("hi");
+    const rB1 = await b1.send("hi");
+
+    assert.equal(rA1.ok, true);
+    assert.equal(rA1.result, rA2.result, "same agent shares one server process");
+    assert.notEqual(rA1.result, rB1.result, "distinct agents get isolated server processes");
+
+    const crash = await b1.send("exit-clean");
+    assert.equal(crash.ok, false);
+    assert.equal(crash.cleanExit, true);
+    assert.equal(isTransientTurnError(crash), true);
+
+    await pool.close();
+  });
+});

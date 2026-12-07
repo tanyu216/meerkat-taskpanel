@@ -26,6 +26,7 @@ import {
 import {
   ACCEPTANCE_MODE,
   ACTIVITY_EVENT,
+  BLOCKED_REASON,
   COMMENT_KIND,
   DICTIONARY_KIND,
 } from "../../foundation/board-vocabulary.mjs";
@@ -93,6 +94,7 @@ import {
   currentRoundReviews,
 } from "./acceptance.mjs";
 import { actorOf } from "./context.mjs";
+import { SETTLE_OUTCOMES } from "./tasks-input.mjs";
 import { addComment } from "./comments.mjs";
 import { resolveActorId, resolveAssignment } from "./dictionary.mjs";
 import { resolveLabels } from "./labels.mjs";
@@ -2014,6 +2016,285 @@ export function reopenStatus(ctx, input) {
     });
   }
   return task;
+}
+
+/**
+ * Atomically park a card for a human: append the `question` comment (when
+ * provided), move the card to `blocked` with its `blocked_reason`, and record
+ * `meta.loop_hold_code` / `meta.loop_hold_at` — all inside one SQLite
+ * transaction so a refused move never leaves an orphan comment or partial meta.
+ *
+ * @param {object} ctx
+ * @param {{
+ *   id: string,
+ *   code: string,
+ *   blockedReason?: string,
+ *   reason?: string,
+ *   body?: string|null,
+ *   holdAt?: string|null,
+ *   ifVersion?: number,
+ *   actor: object,
+ * }} input
+ */
+export function holdTask(ctx, input) {
+  const code = typeof input.code === "string" ? input.code.trim() : "";
+  if (code === "") {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+      message: "holdTask: code is required",
+      details: { field: "code" },
+    });
+  }
+  const blockedReason =
+    typeof input.blockedReason === "string" && input.blockedReason.trim() !== ""
+      ? input.blockedReason.trim()
+      : BLOCKED_REASON.RESOURCE;
+  const reason =
+    typeof input.reason === "string" && input.reason.trim() !== ""
+      ? input.reason.trim()
+      : "the loop stopped dispatching after repeated failures";
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  const holdAt =
+    typeof input.holdAt === "string" && input.holdAt.trim() !== ""
+      ? input.holdAt.trim()
+      : ctx.now();
+
+  return transaction(
+    ctx.db,
+    () => {
+      moveStatus(ctx, {
+        id: input.id,
+        to: STATUS.BLOCKED,
+        blockedReason,
+        reason,
+        ifVersion: input.ifVersion,
+        actor: input.actor,
+      });
+      if (body !== "") {
+        addComment(ctx, {
+          taskId: input.id,
+          body,
+          kind: COMMENT_KIND.QUESTION,
+          actor: input.actor,
+        });
+      }
+      return updateTask(ctx, {
+        id: input.id,
+        patch: {
+          meta: {
+            loop_hold_code: code,
+            loop_hold_at: holdAt,
+          },
+        },
+        actor: input.actor,
+      });
+    },
+    { op: "tasks.hold" },
+  );
+}
+
+/**
+ * Atomically release a card back to `todo` after a transient failure and
+ * append an explanatory `note` comment — all inside one SQLite transaction.
+ *
+ * @param {object} ctx
+ * @param {{
+ *   id: string,
+ *   reason?: string,
+ *   body?: string|null,
+ *   ifVersion?: number,
+ *   actor: object,
+ * }} input
+ */
+export function releaseTask(ctx, input) {
+  const reason =
+    typeof input.reason === "string" && input.reason.trim() !== ""
+      ? input.reason.trim()
+      : "transient failure; returned to the queue";
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+
+  return transaction(
+    ctx.db,
+    () => {
+      const moved = moveStatus(ctx, {
+        id: input.id,
+        to: STATUS.TODO,
+        reason,
+        ifVersion: input.ifVersion,
+        actor: input.actor,
+      });
+      if (body !== "") {
+        addComment(ctx, {
+          taskId: input.id,
+          body,
+          kind: COMMENT_KIND.NOTE,
+          actor: input.actor,
+        });
+      }
+      return moved;
+    },
+    { op: "tasks.release" },
+  );
+}
+
+/**
+ * Atomically settle a review outcome (`auto_accept`, `approve`,
+ * `record_verdict`, `reject_task`) in a single SQLite transaction.
+ *
+ * Host-side git landing remains in the Loop (before `approve` / `auto_accept`);
+ * every pure-Board write (meta, comment, round bump, must-fix append, original
+ * move, review card close) lands together or rolls back together.
+ *
+ * @param {object} ctx
+ * @param {{
+ *   id: string,
+ *   outcome: "auto_accept"|"approve"|"record_verdict"|"reject_task",
+ *   reviewId?: string|null,
+ *   meta?: Record<string, string>|null,
+ *   body?: string|null,
+ *   reviewNote?: string|null,
+ *   mustFix?: string[]|null,
+ *   ifVersion?: number,
+ *   actor: object,
+ * }} input
+ */
+export function settleReview(ctx, input) {
+  const outcome = typeof input.outcome === "string" ? input.outcome.trim() : "";
+  if (!SETTLE_OUTCOMES.includes(outcome)) {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+      message: `settleReview: invalid outcome ${JSON.stringify(input.outcome)}`,
+      details: { field: "outcome", allowed: SETTLE_OUTCOMES },
+    });
+  }
+  const meta =
+    input.meta !== null && typeof input.meta === "object" && !Array.isArray(input.meta)
+      ? input.meta
+      : null;
+  const hasMeta = meta !== null && Object.keys(meta).length > 0;
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  const reviewId = typeof input.reviewId === "string" && input.reviewId.trim() !== "" ? input.reviewId.trim() : null;
+  const reviewNote = typeof input.reviewNote === "string" ? input.reviewNote.trim() : "";
+  const mustFix = Array.isArray(input.mustFix)
+    ? input.mustFix.map((item) => String(item ?? "").trim()).filter((item) => item !== "")
+    : [];
+
+  return transaction(
+    ctx.db,
+    () => {
+      const current = ctx.repos.tasks.get(input.id);
+      if (current === null) {
+        throw new DomainError(ERROR_CODE.NOT_FOUND, {
+          message: `task ${input.id} not found`,
+          details: { id: input.id },
+        });
+      }
+      if (input.ifVersion !== undefined && current.version !== input.ifVersion) {
+        throw new DomainError(ERROR_CODE.VERSION_CONFLICT, {
+          message: `task ${input.id} version mismatch: expected ${input.ifVersion}, got ${current.version}`,
+          details: { id: input.id, expected: input.ifVersion, actual: current.version },
+        });
+      }
+
+      let reviewTask = null;
+      if (reviewId !== null) {
+        if (reviewId === input.id) {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+            message: "settleReview: review_ref cannot be the same card as the original task",
+            details: { field: "review_ref", review_id: reviewId },
+          });
+        }
+        reviewTask = ctx.repos.tasks.get(reviewId);
+        if (reviewTask === null) {
+          throw new DomainError(ERROR_CODE.NOT_FOUND, {
+            message: `review task ${reviewId} not found`,
+            details: { id: reviewId },
+          });
+        }
+        const identity = reviewIdentityOf(reviewTask);
+        const matchesOriginal =
+          identity.isReview &&
+          (identity.originalId === current.id ||
+            (identity.originalId === null && identity.originalRef === current.identifier));
+        if (!matchesOriginal) {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+            message: `settleReview: review_ref ${reviewId} is not a review card of ${input.id}`,
+            details: { field: "review_ref", review_id: reviewId, original_id: input.id },
+          });
+        }
+      }
+
+      if (hasMeta) {
+        updateTask(ctx, {
+          id: input.id,
+          patch: { meta },
+          actor: input.actor,
+        });
+      }
+      if (body !== "") {
+        addComment(ctx, {
+          taskId: input.id,
+          body,
+          kind: outcome === "reject_task" ? COMMENT_KIND.CHANGE : COMMENT_KIND.NOTE,
+          actor: input.actor,
+        });
+      }
+
+      const closeReview = () => {
+        if (reviewTask === null || isTerminalStatus(reviewTask.status)) return;
+        if (reviewNote !== "") {
+          addComment(ctx, {
+            taskId: reviewId,
+            body: reviewNote,
+            kind: COMMENT_KIND.NOTE,
+            actor: input.actor,
+          });
+        }
+        moveStatus(ctx, { id: reviewId, to: STATUS.DONE, actor: input.actor });
+      };
+
+      if (outcome === "auto_accept") {
+        return moveStatus(ctx, {
+          id: input.id,
+          to: STATUS.DONE,
+          actor: input.actor,
+        });
+      }
+      if (outcome === "approve") {
+        const done = moveStatus(ctx, {
+          id: input.id,
+          to: STATUS.DONE,
+          actor: input.actor,
+        });
+        closeReview();
+        return done;
+      }
+      if (outcome === "record_verdict") {
+        closeReview();
+        return ctx.repos.tasks.get(input.id);
+      }
+      // reject_task: two-hop reopen (in_review -> in_progress bumps round &
+      // unlocks acceptance baseline, append must-fix items, then -> todo).
+      moveStatus(ctx, {
+        id: input.id,
+        to: STATUS.IN_PROGRESS,
+        actor: input.actor,
+      });
+      if (mustFix.length > 0) {
+        updateTask(ctx, {
+          id: input.id,
+          acceptance: mustFix,
+          actor: input.actor,
+        });
+      }
+      const reopened = moveStatus(ctx, {
+        id: input.id,
+        to: STATUS.TODO,
+        actor: input.actor,
+      });
+      closeReview();
+      return reopened;
+    },
+    { op: "tasks.settle" },
+  );
 }
 
 /**

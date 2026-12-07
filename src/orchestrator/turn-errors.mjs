@@ -7,26 +7,29 @@
  * (`spawn error`, a non-zero exit, `boom`) stays a real failure, and the attempt
  * bound keeps its existing meaning.
  *
- * The classifier is deliberately one predicate in one file: the queue, the hold
- * path and the session pool must agree on what "transient" means, and the
- * adapters' error strings are the only input they share.
+ * The classifier prefers the structured `cleanExit` boolean carried on a settled
+ * `TurnOutcome` from `kind-session.mjs`, and falls back to the legacy clean-exit
+ * regex only when given a raw string or `Error` (e.g., persisted queue text).
  *
  * Node builtins only; no I/O.
  */
 
 /**
- * A turn whose child exited cleanly (code 0, no signal) after an interrupt.
- * The adapter names the kind in the phrase; the surrounding text is free.
+ * Legacy fallback for raw error text produced by a clean exit (code 0, no signal).
  */
 const CLEAN_EXIT = /(?:^|\s)(?:claude|codex(?: app-server)?|pi|antigravity(?: acp)?) exited \(code=0, signal=null\)(?:$|\s)/;
 
 /**
- * @param {unknown} error the error text or Error a failed turn produced
+ * @param {unknown} outcomeOrError a settled TurnOutcome, Error, or raw error text
  * @returns {boolean} true when the failure can be retried without the attempt bound
  */
-export function isTransientTurnError(error) {
-  if (error === null || error === undefined) return false;
-  const text = String(error).trim();
+export function isTransientTurnError(outcomeOrError) {
+  if (outcomeOrError === null || outcomeOrError === undefined) return false;
+  if (typeof outcomeOrError === "object") {
+    if (typeof outcomeOrError.cleanExit === "boolean") return outcomeOrError.cleanExit;
+    if (!(outcomeOrError instanceof Error)) return isTransientTurnError(outcomeOrError.error);
+  }
+  const text = String(outcomeOrError).trim();
   if (text === "") return false;
   return CLEAN_EXIT.test(text);
 }

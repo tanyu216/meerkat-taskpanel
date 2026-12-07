@@ -65,8 +65,8 @@
 #
 # The skills are distributed, and they do not go to the same agent kinds:
 #
-#   meerkat            the board                    → every selected agent kind
-#   meerkat-director   the decision hub             → the primary kind only
+#   meerkat-cli        the board                    → every selected agent kind
+#   director           the decision hub             → the primary kind only
 #   meerkat-chat       the human console            → the primary kind only
 #   skills/*/role.json the role skills              → the primary kind only
 #                                                     (an upgrade refreshes a role
@@ -77,7 +77,7 @@
 #
 # The primary kind is the explicit --supervisor=enable actor kind when one was named,
 # else the first claude|codex|pi in normalized --target order (`--target all` → claude).
-# Move a role later with /meerkat-setup; the runtime finds meerkat-director wherever its
+# Move a role later with /meerkat-setup; the runtime finds director wherever its
 # skill is installed.
 
 set -eu
@@ -257,7 +257,7 @@ director, the human console, the setup command, the system-initialization comman
 role skill (`skills/*/role.json`) — go to the **primary kind only**: the first claude|codex|pi
 in --target order (`--target all` → claude).
 
-  primary    <home>/<agent-dir>/skills/{meerkat-director,meerkat-chat,meerkat-setup,coding-init,<roles>}
+  primary    <home>/<agent-dir>/skills/{director,meerkat-chat,meerkat-setup,coding-init,<roles>}
   others     — the board skill only. An upgrade refreshes a role on every kind that
               already carries it and is in --target; a role whose only home is outside
               --target is reported and left alone.

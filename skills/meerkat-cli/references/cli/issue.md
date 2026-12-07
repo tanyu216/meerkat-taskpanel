@@ -61,7 +61,7 @@ routing — so a card assigned to a name nobody scans is never claimed. Read `ta
 to choose. Pass that one accountable role (`--assignee <role>`) in the same call; do **not**
 state `--assignee-kind` on a role — the CLI writes the platform the catalog records for a
 role installed on exactly one, and `agent` when it cannot know (ADR 0041). An unassigned card
-is claimed as `Worker`, or routed by `meerkat-director`; never
+is claimed as `Worker`, or routed by `director`; never
 invent a role name. With no catalog yet (the supervisor has not run), the range is open and
 the same rule applies: name a discovered role. A reviewer-lane role is never routed an
 ordinary card; a person is named with `--assignee-kind human`.

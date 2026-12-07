@@ -23,7 +23,7 @@ import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { QUEUE_KIND } from "../foundation/loop-state.mjs";
 import { withFileLock } from "../foundation/file-lock.mjs";
 
-import { readJsonFile, writeJsonFile } from "./queue.mjs";
+import { readJsonFile, updateJsonFile, writeJsonFile } from "./loop-store.mjs";
 
 export const WORKER_KEY_PREFIX = "worker:";
 export const WORKER_TRANSCRIPT_MAX_TURNS = 12;
@@ -527,26 +527,18 @@ export function readWorkerSessions(stateDir) {
  */
 export function retireWorkerGenerations(stateDir, card, keepRound) {
   const file = join(String(stateDir), "sessions.state.json");
-  const read = readJsonFile(file, { version: 1, control: null, projects: {} });
-  if (read.error !== null) return { removed: [], error: read.error };
-  const value = read.value && typeof read.value === "object" ? read.value : {};
-  const projects =
-    value.projects !== null && typeof value.projects === "object" ? { ...value.projects } : {};
-  const prefix = `${WORKER_KEY_PREFIX}${encodeURIComponent(String(card))}:r`;
-  const removed = [];
-  for (const key of Object.keys(projects)) {
-    if (!key.startsWith(prefix)) continue;
-    const parsed = parseWorkerKey(key);
-    if (parsed === null || parsed.round >= Number(keepRound)) continue;
-    delete projects[key];
-    removed.push(key);
-    try {
-      rmSync(transcriptFile(stateDir, key), { force: true });
-    } catch {
-      // The transcript is best-effort state; a failed unlink must not block.
-    }
-  }
-  if (removed.length === 0) return { removed, error: null };
-  const written = writeJsonFile(file, { ...value, projects });
-  return { removed, error: written.ok ? null : written.error };
+  const updated = updateJsonFile(
+    file,
+    { version: 1, control: null, projects: {} },
+    (raw, readError) => {
+      if (readError !== null) return { changed: false, result: [] };
+      const value = raw && typeof raw === "object" ? raw : {};
+      const projects =
+        value.projects !== null && typeof value.projects === "object" ? { ...value.projects } : {};
+      const { removed } = dropOlderWorkerRecords(stateDir, projects, card, keepRound);
+      if (removed.length === 0) return { changed: false, result: removed };
+      return { next: { ...value, projects }, changed: true, result: removed };
+    },
+  );
+  return { removed: updated.result ?? [], error: updated.error };
 }

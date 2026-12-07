@@ -3832,7 +3832,7 @@ describe("parseArgs — the writer identity and roles root", () => {
 
   it("exposes the director skill path for every actor kind", () => {
     const paths = agentPaths("/home/alice", "pi");
-    assert.equal(paths.directorSkill, "/home/alice/.agents/skills/meerkat-director");
+    assert.equal(paths.directorSkill, "/home/alice/.agents/skills/director");
     assert.equal(Object.hasOwn(paths, "loopRoles"), false, "roles no longer live in the skill tree");
   });
 });

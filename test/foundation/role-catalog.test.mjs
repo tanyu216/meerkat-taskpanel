@@ -22,8 +22,10 @@ import {
   normalizeRoleRecordPayload,
   projectRole,
   roleRecordDrift,
+  resolveCatalogAssignment,
   sameCatalog,
 } from "../../src/foundation/role-catalog.mjs";
+import { DomainError, ERROR_CODE } from "../../src/foundation/errors.mjs";
 
 const role = (overrides = {}) => ({
   id: "jobs",
@@ -444,5 +446,62 @@ describe("role-catalog — the install record", () => {
       roles: [{ id: "../escape", recorded_on: [] }],
     });
     assert.equal(badId.ok, false);
+  });
+});
+
+describe("role-catalog — assignment validation and assignee_kind snapshot (ADR 0013 & ADR 0041)", () => {
+  const sampleCatalog = {
+    roles: [
+      { id: "linus", agent: "Linus", lanes: ["worker"], installed_on: ["claude"] },
+      { id: "turing", agent: "Turing", lanes: ["worker"], installed_on: ["claude", "codex"] },
+      { id: "reviewer", agent: "Reviewer", lanes: ["reviewer"], installed_on: ["codex"], default_reviewer: true },
+    ],
+  };
+
+  it("validates normal card assignees, honours escapes, and derives single-carrier assignee_kind", () => {
+    const single = resolveCatalogAssignment(sampleCatalog, { assignee: "Linus" });
+    assert.equal(single.assignee, "Linus");
+    assert.equal(single.assigneeKind, "claude");
+
+    const multi = resolveCatalogAssignment(sampleCatalog, { assignee: "Turing" });
+    assert.equal(multi.assignee, "Turing");
+    assert.equal(multi.assigneeKind, undefined);
+
+    const explicit = resolveCatalogAssignment(sampleCatalog, { assignee: "Linus", assigneeKind: "codex" });
+    assert.equal(explicit.assigneeKind, "codex");
+
+    assert.equal(resolveCatalogAssignment(sampleCatalog, { assignee: "Ghost", forceCreate: true }).assignee, "Ghost");
+    assert.equal(resolveCatalogAssignment(sampleCatalog, { assignee: "Terry", assigneeKind: "human" }).assigneeKind, "human");
+    assert.equal(resolveCatalogAssignment(null, { assignee: "Anyone" }).assignee, "Anyone");
+
+    assert.throws(
+      () => resolveCatalogAssignment(sampleCatalog, { assignee: "Ghost" }),
+      (err) => err instanceof DomainError && err.code === ERROR_CODE.ASSIGNEE_NOT_IN_CATALOG,
+    );
+  });
+
+  it("enforces reviewer-lane rules on review cards and falls back to default_reviewer", () => {
+    const defaulted = resolveCatalogAssignment(sampleCatalog, { reviewOf: "TP-0001" });
+    assert.equal(defaulted.assignee, "Reviewer");
+    assert.equal(defaulted.assigneeKind, "codex");
+
+    assert.equal(resolveCatalogAssignment(null, { reviewOf: "TP-0001" }).assignee, "Reviewer");
+
+    assert.throws(
+      () => resolveCatalogAssignment(sampleCatalog, { assignee: "Linus", reviewOf: "TP-0001" }),
+      (err) => err instanceof DomainError && err.code === ERROR_CODE.ASSIGNEE_NOT_REVIEWER,
+    );
+    assert.throws(
+      () => resolveCatalogAssignment(sampleCatalog, { assignee: "Terry", assigneeKind: "human", reviewOf: "TP-0001" }),
+      (err) => err instanceof DomainError && err.code === ERROR_CODE.ASSIGNEE_NOT_REVIEWER,
+    );
+    assert.throws(
+      () => resolveCatalogAssignment(sampleCatalog, { assignee: "Reviewer", forceCreate: true, reviewOf: "TP-0001" }),
+      (err) => err instanceof DomainError && err.code === ERROR_CODE.ASSIGNEE_NOT_REVIEWER,
+    );
+    assert.throws(
+      () => resolveCatalogAssignment(sampleCatalog, { assigneeId: "act-1", reviewOf: "TP-0001" }),
+      (err) => err instanceof DomainError && err.code === ERROR_CODE.ASSIGNEE_NOT_REVIEWER,
+    );
   });
 });

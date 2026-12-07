@@ -1,7 +1,7 @@
 # Reviewing a delivered card (flow B)
 
 This page is the entry card for a review; do not read the other scenario pages. The reviewer's
-own procedure is the `reviewer` role skill's `references/review-protocol.md`; the board's side
+own procedure is the `reviewer` role skill (`SKILL.md`); the board's side
 is `../lifecycle/review.md` — this page only tells you when it applies and what the delivery
 must start with.
 
