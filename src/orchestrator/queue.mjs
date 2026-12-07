@@ -62,6 +62,7 @@ export const DEFAULT_RECOVERY_MAX = 3;
  */
 const TERMINAL_CARD_STATUSES = new Set([QUEUE_STATUS.DONE, QUEUE_STATUS.FAILED, QUEUE_STATUS.INTERRUPTED]);
 const isTerminalCard = (entry) => TERMINAL_CARD_STATUSES.has(String(entry?.status ?? ""));
+export const isTerminalCardRow = isTerminalCard;
 
 /**
  * Persist the 待交付 witness for one row that is about to walk terminal —
@@ -889,7 +890,7 @@ function recoverStaleCardsUnlocked(stateDir, options = {}) {
 }
 
 /** Whether a row belongs to the director lane, which has its own clock. */
-const isQuestionRow = (row) => String(row?.queue_kind ?? QUEUE_KIND.HANDOFF) === QUEUE_KIND.QUESTION;
+export const isQuestionRow = (row) => String(row?.queue_kind ?? QUEUE_KIND.HANDOFF) === QUEUE_KIND.QUESTION;
 
 /**
  * The dead-row judgement: a `processing` handoff row whose **process is gone**
