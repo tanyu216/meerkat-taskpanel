@@ -24,6 +24,7 @@ import {
   planWorkflowTick,
 } from "../../src/core/domain/workflow.mjs";
 import { workflowToWire } from "../../src/foundation/wire.mjs";
+import { formatRejectRecordLine } from "../../src/foundation/reject-record.mjs";
 import { runWorkflowTick } from "../../src/orchestrator/runners.mjs";
 
 const NOW = "2026-10-08T00:05:00.000Z";
@@ -811,6 +812,55 @@ describe("workflow plan → execution", () => {
     const change = comments.find((entry) => entry.ref === "PROJ-0009" && entry.kind === "change");
     assert.ok(change.body.includes("Must fix next round:"), "the round's change comment carries it");
     assert.ok(change.body.includes("Round digest:"), "and the counts the next review answers");
+  });
+
+  it("posts the applied-rejection record line the guard counts (TP-0597)", async () => {
+    const rejects = [
+      {
+        name: "reject_task",
+        run: () =>
+          throughBothHalves({
+            tasks: [card(), reviewCard(card())],
+            verdicts: { "PROJ-0002": verdict("REJECT", "the acceptance list is missing a case") },
+          }),
+        ref: "PROJ-0001",
+        round: 1,
+      },
+      {
+        name: "reject_epic",
+        run: () =>
+          throughBothHalves({
+            tasks: [card({ kind: "epic" }), reviewCard(card({ kind: "epic" }))],
+            verdicts: { "PROJ-0002": verdict("REJECT", "a child is missing") },
+          }),
+        ref: "PROJ-0001",
+        round: 1,
+      },
+      {
+        name: "replan_evolution",
+        run: () => {
+          const evolution = evolutionCard({ status: "in_review" });
+          const rejected = verdict("REJECT", "1. the gate is red");
+          rejected.report.acceptance = [{ text: "the gate is green", status: "not_met" }];
+          return throughBothHalves({
+            tasks: [evolution, incrementChild(evolution), reviewCard(evolution)],
+            verdicts: { "PROJ-0002": rejected },
+          });
+        },
+        ref: "PROJ-0009",
+        round: 1,
+      },
+    ];
+    for (const { name, run, ref, round } of rejects) {
+      const { comments, result } = await run();
+      assert.equal(result.failed, 0, `${name} executes cleanly`);
+      const change = comments.find((entry) => entry.ref === ref && entry.kind === "change");
+      assert.equal(
+        change.body.split("\n")[0],
+        formatRejectRecordLine({ reviewRef: "PROJ-0002", round }),
+        `${name} opens with the record line the rework breaker counts`,
+      );
+    }
   });
 
   it("tells the reviewer which acceptance items the verdict left uncovered", async () => {

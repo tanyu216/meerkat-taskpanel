@@ -51,7 +51,7 @@ kind: 任务 and "task" are generic, and omitting `--kind` stores `task`.
 
 The goal and criteria are the person's words and are frozen; the kind is **create-only**. An
 unresolved kind is one question, not the default — asking is not amending. The director's
-intake files the unclaimable `backlog` draft (`meerkat-director` `intake.md`), or a person
+intake files the unclaimable `backlog` draft (`director`), or a person
 creates `issue create --kind evolution --goal "…" --criterion "…"` directly, frozen into `todo`.
 
 ## Test the goal against the criteria
@@ -124,7 +124,7 @@ Omit `--assignee-kind` for a role: the CLI writes the catalog's platform when th
 installed on exactly one, else `agent` (ADR 0041). A person is `--assignee-kind human`.
 
 An unassigned card is **unowned**, not handed off: the pool claim can take it as the Worker
-role, or the `meerkat-director` routes it. A shape no role describes goes to the Worker role.
+role, or the `director` routes it. A shape no role describes goes to the Worker role.
 **With no role installed, do not invent a role name** — leave it unassigned or name your own
 identity. Ambiguous between two shapes: split per **role** shape — a handoff boundary, not a
 layer — or leave routing to the director.
@@ -155,7 +155,7 @@ never go hunting for a document nobody named.
 
 ## When the work is an epic
 
-An epic exists only where someone named one; splitting is the `meerkat-director`'s call. A
+An epic exists only where someone named one; splitting is the `director`'s call. A
 worker finding several deliverables writes an agent `question`, keeps the card `in_progress`,
 then **holds** with `issue wait`.
 

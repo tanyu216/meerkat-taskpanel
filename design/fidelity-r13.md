@@ -573,3 +573,52 @@ if (ok && byAssignee !== "all") {
 | **O-3** | 删 `assignee.clear` 后实现仓 `web/src/i18n/**` 与 `test/web/{i18n.catalogue,blocks.contract}` 的镜像面变化 | **[OPEN → 归 A2，实测已定量]** | 本卡写面只有 `design/**`。**实测**：基线 `02176bb` 该族全绿（227/226/0 fail），本卡提交后 **5 条新增红**（逐条见 §10.4）。这 5 条**只能**由实现卡 A2 消除（删 `test/web/i18n.catalogue.mjs` 的 `assignee.clear`、把 `test/web/blocks.contract.mjs` 的 281/73 改 280/72、并在 `web/src/**` 落地移除）。**R13 seg2 §7 「该族在基线已有 4 条红」在其基线上成立、在本卡的基线上不成立** —— 镜像已被后续轮次同步过 |
 | **O-4** | `design/assets/r13/**` 的六帧截图仍以「pressing that `✕`」描述一帧 | **[ADDED]** | 该 capture set 是 R13 seg2 的**历史存证**，本轮不重截、不改写它（改它会把历史帧与历史文案错配）；现行契约以 §10.3 的 12 帧为准。是否要为 R13 seg2 的历史帧加一条过期声明，请 Terry 定 |
 | **U-6（承 §8）** | 宽度中性的镜像代价：床的左帽被宿主 `overflow: hidden` 裁 6px | **[STILL OPEN]** | 与决定甲**无关**，本轮不动；`clippedPx == 0` 仍达标 |
+
+---
+
+## 11. seg4 修订（Active-agents 设计轮 · TP-0613 · 2026-12-04）——press 直达 Agents 视图，写值退役
+
+> 来源：父史诗 `TP-0610`（Active agents → 角色观测视图）P3 设计轮（卡 `TP-0613`）。Terry 三项已拍板：press 带角色参数直达、统计条含近 7d turns/结局比/时长 p50 p90/成本（em dash 兜底）/last-active、窗口固定 7d；成本仅 claude 平台携带。
+> 本节的定位规则与 §1 同：引用只用「文档名 §小节」或「文件:选择器」/「文件:符号」，禁行号；断言只用 data 钩子 + 属性，禁以 class 名作锚。
+> 证据口径：真实 Chromium（Playwright + 缓存 chromium-1243，显式 `executablePath`）对 127.0.0.1 回环静态服务的原型实测；五档 1512/1240/980/760/430 × en/zh × JS-off。机检脚本与本节原始读数在本卡工作区（`.meerkat/TP-0613/verify/`，不进仓）；帧证据在 `design/assets/agents-view/`（进仓）。
+> **基线 commit：本节写作时 lane 的 HEAD（见 git log）。**
+
+### 11.1 §10.1 row 1 的退役（本节是卡验收第 2 条的「row 1 退役条款」）
+
+§10.1 row 1 的**改后**列（决定甲：按下名册名 = 仅 `writeAssigneeFilter(name)` + 一次 `applyFilters()`）**自本节起作废**。三轮语义依次退役，全部留档：
+
+| 轮 | press 语义 | 处置 |
+|---|---|---|
+| R11 ② | 路由到 list + 写两个在飞状态集，不写人名 | **已废**（R13 seg1） |
+| R13 | `writeAssigneeFilter(name)`（具名值入控件）+ 路由 | **已废**（R13 修订 · 决定甲） |
+| R13 修订 | 仅 `writeAssigneeFilter(name)` + 一次滤波；再按幂等；移除 = 控件 `All` 行 | **本节退役写值** |
+| **本节（seg4）** | `setView("agents")` + 角色参数 `selectAgentsRole(name)` —— 与 nav 行同一动作、落在该角色 | **现行契约** |
+
+现行 press 的完整后果清单（不得增减）：切换视图到 agents；把名字写进视图根 `[data-agents-view]` 的 `data-agents-role`；渲染一遍。**不写**：assignee 值、status 集、priority / label / search / project、toast、菜单开合。
+
+### 11.2 逐条点名：被撤销 / 被改写 / 保留
+
+| 位置 | 条文 | 处置 |
+|---|---|---|
+| 本文件 §2.2（四步）/ §2.3（toggle 关闭）/ §2.4（`✕`） | R13 seg1/seg2 交互 | **早已作废**（§10.2），本节无新增 |
+| §10.3 C1.1–C1.4 / C2 / C3 | 决定甲的交互断言（value 写入、幂等、`All` 行复位胶囊） | **被取代**：C1 的写值腿退役；「幂等」语义移到 agents 视图的选择（重复选择同角色不产生新后果）；胶囊仍由值复位 |
+| 本文件 §8 R1–R3 / R5 / R9 / R10 / R12 / R14 | 单一真相、值驱动渲染、具名 option 至多一个、AND、宽度中性、零 token、钩子名、名册无第二按钮 | **保留原样**：这些是 B04 的契约，本节不动它们 |
+| 本文件 §8 R2 | 「名册的胶囊状态与 `x` 的显隐必须由值渲染」 | **保留、改读**：`x` 已随 §10 撤销；胶囊仍由值渲染——值现在的写者是**控件自己的搜索行**（`assigneeMenuEntries` 对 query 排 actor 名册），不再是名册 press |
+| `design/prototype/app.js` 名册 press 处理器 | `writeAssigneeFilter($(this).attr("data-assignee")); applyFilters();` | **改写**为 `setView("agents"); selectAgentsRole($(this).attr("data-assignee"));`（I24） |
+| `design/prototype/app.js` `renderAssigneeFilter()` | 名按钮 `aria-pressed` 写面（值驱动） | **删除**：press 不再切换它，toggle 语义失真；名按钮改由 agents 渲染器写 `aria-current`（= 该名是视图正在显示的角色）。胶囊 `data-assignee-active` 写面**原样保留** |
+| `design/prototype/index.html` 名册段注释 | 决定甲口径 | **改写**为本节口径（R11→R13→修订→本节的完整链） |
+| 名册项结构（`[data-assignee-item]` 包裹恰一名按钮） | §2.1 | **保留**：胶囊壳不动；`[data-assignee-clear]` 仍为 0（§10.3 A1 原样成立） |
+| 具名值域机器（`ASSIGNEE_STATIC_VALUES` / 具名行按需生成 / `writeAssigneeFilter`） | §2.6 / §2.8 / §2.9 | **保留**：菜单搜索是具名值的第二个写者——机器不死；`writeAssigneeFilter` 仍有两个调用者（菜单行 press、`resetFilters`） |
+
+### 11.3 B04 面的不变量（本节实测）
+
+| # | 断言 | 实测 |
+|---|---|---|
+| I-1 | 名册 6 项、每项恰 1 个 `[data-agent-assignee]`、0 个 `aria-pressed` | 6 / 6 / 0 |
+| I-2 | 静止与 press 后 `[data-filter-assignee]` 的 `data-filter-assignee-value` 均为 `all`（press 不写值） | `all` → `all` |
+| I-3 | 控件搜索写入具名值后，胶囊 `data-assignee-active="true"` 且名按钮无 `aria-pressed` | 同左 |
+| I-4 | B22 的 14 座 `[data-assignee-option]` 不变 | 14 |
+
+### 11.4 记录与镜像面
+
+`design/prototype/README.md` 的 I20 行改写为退役条目、新增 I24；Coverage 三行（Assignee filter / capsule / removal）改写。`design/BLOCKS.md` B03 补本节口径。实现侧（`web/src/**`、`test/web/blocks.dom.test.mjs`、`web/scripts/dom-smoke.mjs` 的 R11/R13 段）**原样运行旧语义**——它们钉的是已实现 app，本设计轮零实现；P4（`TP-0614`）落地时按其冻结验收改写（press → `navigate("agents")` 带角色参数、`writeAssigneeFilter` 调用面盘点成文、DOM 腿进 `blocks.dom.test.mjs`）。新视图的契约见 `design/fidelity-agents-view.md`。

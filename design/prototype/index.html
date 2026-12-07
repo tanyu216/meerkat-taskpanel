@@ -528,6 +528,19 @@
             </svg>
             <span class="td-side-text" data-i18n="nav.waiting">Waiting on me</span>
           </button>
+          <!-- B03 · the 5th nav item (the Active-agents design round, TP-0613). The
+               same kind of frozen-baseline extension M1's `waiting` was: the
+               destination pattern is how a view becomes reachable, and the
+               observability view needs an entry that carries no role — the
+               roster below hides at ≤1023px, so a roster-only entry would leave
+               the view unreachable on narrow rails. The glyph is a pulse line;
+               the copy comes from `nav.agents`. -->
+          <button type="button" class="td-nav-item" data-nav-item="agents">
+            <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M3 12h4l2-6 4 12 2-6h6" />
+            </svg>
+            <span class="td-side-text" data-i18n="nav.agents">Agents</span>
+          </button>
         </nav>
 
         <section>
@@ -555,25 +568,33 @@
 
         <section>
           <h2 class="td-side-label" data-i18n="sidebar.agents">Active agents</h2>
-          <!-- R11 ② — every roster name is its own button. The row still reads as
-               one sentence (the separators are the same commas they were), but a
-               press on a name is a filter move. The pressability hangs on
+          <!-- R11 ② — every roster name is its own button. The pressability hangs on
                `[data-agent-assignee]`, never on a class, so the hook is what a
                machine check reads and what the interaction layer binds.
-               R13 — the name carries a given name as well: a press writes the
-               name into the assignee control (whose domain gains the name), so
-               the pressed name wears the selected capsule. Each name is
-               therefore wrapped in a `[data-assignee-item]`; the item is the
-               capsule's shell and the name button is its only child, so the
-               shell sits *around* the name and the row's one line gains no width
+               R13 — the name carried a given name as well: a press wrote the
+               name into the assignee control (whose domain gained the name), so
+               the pressed name wore the selected capsule. Each name is
+               wrapped in a `[data-assignee-item]`; the item is the capsule's
+               shell and the name button is its only child, so the shell sits
+               *around* the name and the row's one line gains no width
                (`padding` and an equal negative `margin-inline` cancel).
-               R13 修订（Terry 2026-10-13 · 决定甲）— the press is *only* the
-               assignee value: it is exactly the move of choosing that name in
-               the bar's dropdown, and nothing else follows from it. It no longer
-               routes to the list view and no longer writes the two in-flight
-               statuses. The removal path is the control's own `Assignee: All`
-               row, so neither the roster row nor the bar carries a clear `✕`
-               (see `fidelity-r13.md` §10). -->
+               R13 修订（Terry 2026-10-13 · 决定甲）— the press became *only* the
+               assignee value: exactly the move of choosing that name in the
+               bar's dropdown, and nothing else. The removal path stayed the
+               control's own `Assignee: All` row.
+               Active-agents design round（TP-0613 · 2026-12-04）— the
+               press-to-filter route is **retired**: a press on a name now
+               routes to the Agents view **with the name as the role
+               parameter** (`setView("agents")` + `[data-agents-role]`), the
+               same move the Agents nav row makes plus the role it lands on.
+               The press writes no filter value, touches no view state beyond
+               its own destination, and announces no `pressed` state of its
+               own — the button's state attribute is `aria-current`, true when
+               it names the role the Agents view is showing. The capsule stays:
+               it renders from the assignee control's value (the one truth,
+               B04), whose named values remain reachable through the control's
+               own search rows (`fidelity-r13.md` §11, `fidelity-agents-view.md`
+               §2). -->
           <div class="mt-2" data-agents-presence>
             <!-- TP-0074 — one agent per row. The platform badge repeats, the
                  comma separator is gone, and presence is the agent's own. The
@@ -581,32 +602,32 @@
                  (running / idle / running). -->
             <div class="td-agent-row" title="claude · jobs" data-agent-row="claude">
               <span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span>
-              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="jobs"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="jobs" data-assignee="jobs" data-assignee-kind="agent" aria-pressed="false">jobs</button></span></span>
+              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="jobs"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="jobs" data-assignee="jobs" data-assignee-kind="agent">jobs</button></span></span>
               <span class="td-presence" data-presence="running" role="img" data-i18n-aria-label="presence.running" aria-label="running"></span>
             </div>
             <div class="td-agent-row" title="claude · linus" data-agent-row="claude">
               <span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span>
-              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="linus"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="linus" data-assignee="linus" data-assignee-kind="agent" aria-pressed="false">linus</button></span></span>
+              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="linus"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="linus" data-assignee="linus" data-assignee-kind="agent">linus</button></span></span>
               <span class="td-presence" data-presence="idle" role="img" data-i18n-aria-label="presence.idle" aria-label="idle"></span>
             </div>
             <div class="td-agent-row" title="claude · simons" data-agent-row="claude">
               <span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span>
-              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="simons"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="simons" data-assignee="simons" data-assignee-kind="agent" aria-pressed="false">simons</button></span></span>
+              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="simons"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="simons" data-assignee="simons" data-assignee-kind="agent">simons</button></span></span>
               <span class="td-presence" data-presence="running" role="img" data-i18n-aria-label="presence.running" aria-label="running"></span>
             </div>
             <div class="td-agent-row" title="openclaw · elon">
               <span class="badge badge-xs td-agent-badge" data-agent-platform="openclaw">openclaw</span>
-              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="elon"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="elon" data-assignee="elon" data-assignee-kind="agent" aria-pressed="false">elon</button></span></span>
+              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="elon"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="elon" data-assignee="elon" data-assignee-kind="agent">elon</button></span></span>
               <span class="td-presence" data-presence="running" role="img" data-i18n-aria-label="presence.running" aria-label="running"></span>
             </div>
             <div class="td-agent-row" title="codex · turing">
               <span class="badge badge-xs td-agent-badge" data-agent-platform="codex">codex</span>
-              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="turing"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="turing" data-assignee="turing" data-assignee-kind="agent" aria-pressed="false">turing</button></span></span>
+              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="turing"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="turing" data-assignee="turing" data-assignee-kind="agent">turing</button></span></span>
               <span class="td-presence" data-presence="idle" role="img" data-i18n-aria-label="presence.idle" aria-label="idle"></span>
             </div>
             <div class="td-agent-row" title="pi · assistant">
               <span class="badge badge-xs td-agent-badge" data-agent-platform="pi">pi</span>
-              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="assistant"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="assistant" data-assignee="assistant" data-assignee-kind="agent" aria-pressed="false">assistant</button></span></span>
+              <span class="td-side-name td-agent-text td-mono"><span class="td-assignee-item" data-assignee-item="assistant"><button type="button" class="td-agent-assignee td-mono" data-agent-assignee="assistant" data-assignee="assistant" data-assignee-kind="agent">assistant</button></span></span>
               <span class="td-presence" data-presence="running" role="img" data-i18n-aria-label="presence.running" aria-label="running"></span>
             </div>
           </div>
@@ -3887,6 +3908,303 @@
             <span class="td-empty-title" data-i18n="waiting.empty">Nothing is waiting on you</span>
             <span class="td-empty-hint" data-i18n="waiting.empty.hint">Blocked, in-review and handed-off tasks land here.</span>
           </div>
+        </section>
+
+        <!-- =================================================================
+             B28 · Agents view — the role observability page
+
+             The Active-agents design round (TP-0613, parent epic
+             TP-0610): the sidebar's Active agents roster stops being an
+             assignee-filter entry and becomes the entry to this page. Two
+             ways in, one selection model: the `Agents` nav row arrives with
+             no role (the overview face), and a press on a roster name in the
+             sidebar arrives with that name as the **role parameter** — the
+             same move, scoped. The one truth is the root's own attribute:
+             `[data-agents-role]` carries the selected role, everything else
+             on the page restates from it in one renderer pass, exactly the
+             way B04's assignee control owns `data-filter-assignee-value`.
+
+             Three regions, the decided content (epic 三项已拍板):
+               roster — one row per role, presence mirrored from the sidebar
+                 (the same board-derived source, P4's to wire), the role's
+                 own metrics strip inline;
+               metrics strip — five fixed cells per row: 7-day turns, outcome
+                 (completed vs failed), duration p50/p90, cost, last active.
+                 The window is fixed at 7 days (no switcher); a cell with no
+                 data behind it renders an em dash and says so on `title`
+                 (P2's contract: missing data never becomes 0); cost is
+                 carried by the claude platform only, so the other platforms
+                 state the em dash permanently;
+               recent runs — the selected role's runs as rows in the
+                 drawer session segment's materials (platform badge, session
+                 id, outcome, duration, cost, started), read-only. The runs
+                 region names its scope: with no role selected it shows the
+                 unselected hint, and a role whose window holds no runs shows
+                 the empty state (the demo's `linus` is the role that makes
+                 that state reachable by press alone).
+
+             Every row is static markup: with the script off the page is whole
+             and merely `hidden` (the document's no-script default view is the
+             board). The root is the fifth child of `main.td-main`, beside
+             the board, the list, B26 and B27. The demo numbers are fixed so
+             a capture is reproducible (B26's own clock rule).
+             ============================================================== -->
+        <section class="td-agents-view" data-agents-view hidden>
+          <header class="td-agents-head" data-agents-head>
+            <div class="td-agents-head-text">
+              <h1 class="td-agents-title" data-agents-title data-i18n="agents.title">Agents</h1>
+              <p class="td-agents-sub" data-i18n="agents.subtitle">Each role's last 7 days: turns, outcomes, duration and cost.</p>
+            </div>
+          </header>
+
+          <!-- B28.1 · the roster. One row per role; the identity half is the
+               press target (`[data-agents-select]`, a real button), the metrics
+               strip beside it is display-only. `data-agents-role` on the root
+               is the one truth; the renderer writes `aria-current="true"` on
+               the row's select button that names it and takes the attribute
+               off the other five. -->
+          <div class="td-agents-roster" data-agents-roster>
+
+            <div class="td-agents-row" data-agents-row data-agents-name="jobs" data-agents-platform="claude">
+              <button type="button" class="td-agents-row-btn" data-agents-select>
+                <span class="td-presence" data-presence="running" role="img" data-i18n-aria-label="presence.running" aria-label="running"></span>
+                <span class="td-agents-name td-mono">jobs</span>
+                <span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span>
+                <span class="td-agents-now td-mono" data-agents-now title="TD-125">TD-125</span>
+              </button>
+              <span class="td-agents-strip">
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.turns">Turns</span><span class="td-agents-metric-value td-mono" data-agents-metric="turns">42</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.outcome">Outcome</span><span class="td-agents-metric-value td-mono" data-agents-metric="outcome">39 ✓ · 3 ✗</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.duration">Duration</span><span class="td-agents-metric-value td-mono" data-agents-metric="duration" title="p50 4m · p90 18m">p50 4m · p90 18m</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.cost">Cost</span><span class="td-agents-metric-value td-mono" data-agents-metric="cost">$2.87</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.lastActive">Last active</span><span class="td-agents-metric-value td-mono" data-agents-metric="lastActive"><time datetime="2026-12-04T19:53:00Z" title="2026-12-04 19:53" data-i18n="time.minutesAgo" data-i18n-arg="12">12m ago</time></span></span>
+              </span>
+            </div>
+
+            <div class="td-agents-row" data-agents-row data-agents-name="linus" data-agents-platform="claude">
+              <!-- The zero-run row: every cell without data behind it renders
+                   the em dash and names the reason on `title` — the P2
+                   contract's rendering face, reachable by press alone. -->
+              <button type="button" class="td-agents-row-btn" data-agents-select>
+                <span class="td-presence" data-presence="idle" role="img" data-i18n-aria-label="presence.idle" aria-label="idle"></span>
+                <span class="td-agents-name td-mono">linus</span>
+                <span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span>
+              </button>
+              <span class="td-agents-strip">
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.turns">Turns</span><span class="td-agents-metric-value td-mono" data-agents-metric="turns"><span class="td-st-missing" data-i18n-title="agents.runs.empty" data-i18n-arg="linus" title="No runs from linus in the last 7 days.">—</span></span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.outcome">Outcome</span><span class="td-agents-metric-value td-mono" data-agents-metric="outcome"><span class="td-st-missing" data-i18n-title="agents.runs.empty" data-i18n-arg="linus" title="No runs from linus in the last 7 days.">—</span></span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.duration">Duration</span><span class="td-agents-metric-value td-mono" data-agents-metric="duration"><span class="td-st-missing" data-i18n-title="agents.runs.empty" data-i18n-arg="linus" title="No runs from linus in the last 7 days.">—</span></span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.cost">Cost</span><span class="td-agents-metric-value td-mono" data-agents-metric="cost"><span class="td-st-missing" data-i18n-title="agents.runs.empty" data-i18n-arg="linus" title="No runs from linus in the last 7 days.">—</span></span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.lastActive">Last active</span><span class="td-agents-metric-value td-mono" data-agents-metric="lastActive"><span class="td-st-missing" data-i18n-title="agents.runs.empty" data-i18n-arg="linus" title="No runs from linus in the last 7 days.">—</span></span></span>
+              </span>
+            </div>
+
+            <div class="td-agents-row" data-agents-row data-agents-name="simons" data-agents-platform="claude">
+              <button type="button" class="td-agents-row-btn" data-agents-select>
+                <span class="td-presence" data-presence="running" role="img" data-i18n-aria-label="presence.running" aria-label="running"></span>
+                <span class="td-agents-name td-mono">simons</span>
+                <span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span>
+                <span class="td-agents-now td-mono" data-agents-now title="TD-130">TD-130</span>
+              </button>
+              <span class="td-agents-strip">
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.turns">Turns</span><span class="td-agents-metric-value td-mono" data-agents-metric="turns">9</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.outcome">Outcome</span><span class="td-agents-metric-value td-mono" data-agents-metric="outcome">8 ✓ · 1 ✗</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.duration">Duration</span><span class="td-agents-metric-value td-mono" data-agents-metric="duration" title="p50 3m · p90 11m">p50 3m · p90 11m</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.cost">Cost</span><span class="td-agents-metric-value td-mono" data-agents-metric="cost">$0.68</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.lastActive">Last active</span><span class="td-agents-metric-value td-mono" data-agents-metric="lastActive"><time datetime="2026-12-04T19:30:00Z" title="2026-12-04 19:30" data-i18n="time.minutesAgo" data-i18n-arg="35">35m ago</time></span></span>
+              </span>
+            </div>
+
+            <div class="td-agents-row" data-agents-row data-agents-name="elon" data-agents-platform="openclaw">
+              <button type="button" class="td-agents-row-btn" data-agents-select>
+                <span class="td-presence" data-presence="running" role="img" data-i18n-aria-label="presence.running" aria-label="running"></span>
+                <span class="td-agents-name td-mono">elon</span>
+                <span class="badge badge-xs td-agent-badge" data-agent-platform="openclaw">openclaw</span>
+                <span class="td-agents-now td-mono" data-agents-now title="TD-124">TD-124</span>
+              </button>
+              <span class="td-agents-strip">
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.turns">Turns</span><span class="td-agents-metric-value td-mono" data-agents-metric="turns">15</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.outcome">Outcome</span><span class="td-agents-metric-value td-mono" data-agents-metric="outcome">14 ✓ · 1 ✗</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.duration">Duration</span><span class="td-agents-metric-value td-mono" data-agents-metric="duration" title="p50 5m · p90 24m">p50 5m · p90 24m</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.cost">Cost</span><span class="td-agents-metric-value td-mono" data-agents-metric="cost"><span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span></span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.lastActive">Last active</span><span class="td-agents-metric-value td-mono" data-agents-metric="lastActive"><time datetime="2026-12-04T19:47:00Z" title="2026-12-04 19:47" data-i18n="time.minutesAgo" data-i18n-arg="18">18m ago</time></span></span>
+              </span>
+            </div>
+
+            <div class="td-agents-row" data-agents-row data-agents-name="turing" data-agents-platform="codex">
+              <button type="button" class="td-agents-row-btn" data-agents-select>
+                <span class="td-presence" data-presence="idle" role="img" data-i18n-aria-label="presence.idle" aria-label="idle"></span>
+                <span class="td-agents-name td-mono">turing</span>
+                <span class="badge badge-xs td-agent-badge" data-agent-platform="codex">codex</span>
+              </button>
+              <span class="td-agents-strip">
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.turns">Turns</span><span class="td-agents-metric-value td-mono" data-agents-metric="turns">4</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.outcome">Outcome</span><span class="td-agents-metric-value td-mono" data-agents-metric="outcome">4 ✓ · 0 ✗</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.duration">Duration</span><span class="td-agents-metric-value td-mono" data-agents-metric="duration" title="p50 7m · p90 12m">p50 7m · p90 12m</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.cost">Cost</span><span class="td-agents-metric-value td-mono" data-agents-metric="cost"><span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span></span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.lastActive">Last active</span><span class="td-agents-metric-value td-mono" data-agents-metric="lastActive"><time datetime="2026-12-03T19:30:00Z" title="2026-12-03 19:30" data-i18n="time.daysAgo" data-i18n-arg="1">1d ago</time></span></span>
+              </span>
+            </div>
+
+            <div class="td-agents-row" data-agents-row data-agents-name="assistant" data-agents-platform="pi">
+              <button type="button" class="td-agents-row-btn" data-agents-select>
+                <span class="td-presence" data-presence="running" role="img" data-i18n-aria-label="presence.running" aria-label="running"></span>
+                <span class="td-agents-name td-mono">assistant</span>
+                <span class="badge badge-xs td-agent-badge" data-agent-platform="pi">pi</span>
+                <span class="td-agents-now td-mono" data-agents-now title="TD-133">TD-133</span>
+              </button>
+              <span class="td-agents-strip">
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.turns">Turns</span><span class="td-agents-metric-value td-mono" data-agents-metric="turns">11</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.outcome">Outcome</span><span class="td-agents-metric-value td-mono" data-agents-metric="outcome">9 ✓ · 2 ✗</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.duration">Duration</span><span class="td-agents-metric-value td-mono" data-agents-metric="duration" title="p50 6m · p90 21m">p50 6m · p90 21m</span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.cost">Cost</span><span class="td-agents-metric-value td-mono" data-agents-metric="cost"><span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span></span></span>
+                <span class="td-agents-metric"><span class="td-agents-metric-label" data-i18n="agents.metric.lastActive">Last active</span><span class="td-agents-metric-value td-mono" data-agents-metric="lastActive"><time datetime="2026-12-04T19:38:00Z" title="2026-12-04 19:38" data-i18n="time.minutesAgo" data-i18n-arg="27">27m ago</time></span></span>
+              </span>
+            </div>
+
+          </div>
+
+          <!-- B28.2 · recent runs. The selected role names the scope: the runs
+               header carries the role chip, the role's own group shows, and
+               the unselected hint or the empty state stands in when the scope
+               is none or has no rows. Rows reuse the drawer session segment's
+               materials — platform badge, session id, outcome, duration, cost,
+               started — in row form, with the column labels in a head
+               row that shares the row grid template (B08's own
+               header rule, R8 ②). The `linus` group is deliberately absent:
+               selecting it is how the empty state becomes reachable. -->
+          <section class="td-agents-runs" data-agents-runs>
+            <header class="td-agents-runs-head" data-agents-runs-header>
+              <h2 class="td-agents-runs-title" data-agents-runs-title>
+                <span data-i18n="agents.runs.title">Recent runs</span>
+                <span class="td-agents-runs-role td-mono" data-agents-runs-role hidden></span>
+              </h2>
+            </header>
+
+            <p class="td-agents-runs-hint" data-agents-runs-unselected data-i18n="agents.runs.unselected">Select a role to see its recent runs.</p>
+
+            <div class="td-agents-runs-empty td-empty" data-agents-runs-empty hidden>
+              <span class="td-empty-title" data-i18n="agents.runs.empty" data-i18n-arg="linus">No runs from linus in the last 7 days.</span>
+            </div>
+
+            <div class="td-agents-runs-table" data-agents-runs-body hidden>
+              <div class="td-agents-run-head" data-agents-runs-columns>
+                <span data-i18n="session.id">Session</span>
+                <span data-i18n="agents.metric.outcome">Outcome</span>
+                <span data-i18n="agents.metric.duration">Duration</span>
+                <span data-i18n="agents.metric.cost">Cost</span>
+                <span data-i18n="agents.runs.col.started">Started</span>
+              </div>
+
+              <!-- jobs -->
+              <div class="td-agents-run-group" data-agents-run-group="jobs" hidden>
+                <div class="td-agents-run" data-agents-run data-run-outcome="running" data-agents-run-platform="claude">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span><span class="td-copy td-mono" data-agents-run-id>sess_claude_01HRETA31M8V</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="running"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.running">Running</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="active 12m">active 12m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost>$0.41</span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-04T19:53:00Z" title="2026-12-04 19:53" data-i18n="time.minutesAgo" data-i18n-arg="12">12m ago</time>
+                </div>
+                <div class="td-agents-run" data-agents-run data-run-outcome="completed" data-agents-run-platform="claude">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span><span class="td-copy td-mono" data-agents-run-id>sess_claude_01HRD9X2K4TW</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="completed"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.completed">Completed</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="18m">18m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost>$0.86</span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-04T16:30:00Z" title="2026-12-04 16:30" data-i18n="time.hoursAgo" data-i18n-arg="3">3h ago</time>
+                </div>
+                <div class="td-agents-run" data-agents-run data-run-outcome="failed" data-agents-run-platform="claude">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span><span class="td-copy td-mono" data-agents-run-id>sess_claude_01HRC2UP7Q9Z</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="failed"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.failed">Failed</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="9m">9m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost>$0.32</span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-03T20:10:00Z" title="2026-12-03 20:10" data-i18n="time.daysAgo" data-i18n-arg="1">1d ago</time>
+                </div>
+              </div>
+
+              <!-- simons -->
+              <div class="td-agents-run-group" data-agents-run-group="simons" hidden>
+                <div class="td-agents-run" data-agents-run data-run-outcome="running" data-agents-run-platform="claude">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span><span class="td-copy td-mono" data-agents-run-id>sess_claude_01HRET7B2N6P</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="running"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.running">Running</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="active 35m">active 35m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost>$0.24</span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-04T19:30:00Z" title="2026-12-04 19:30" data-i18n="time.minutesAgo" data-i18n-arg="35">35m ago</time>
+                </div>
+                <div class="td-agents-run" data-agents-run data-run-outcome="completed" data-agents-run-platform="claude">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="claude">claude</span><span class="td-copy td-mono" data-agents-run-id>sess_claude_01HRCKT5V8Q3</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="completed"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.completed">Completed</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="11m">11m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost>$0.44</span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-04T14:35:00Z" title="2026-12-04 14:35" data-i18n="time.hoursAgo" data-i18n-arg="5">5h ago</time>
+                </div>
+              </div>
+
+              <!-- elon -->
+              <div class="td-agents-run-group" data-agents-run-group="elon" hidden>
+                <div class="td-agents-run" data-agents-run data-run-outcome="running" data-agents-run-platform="openclaw">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="openclaw">openclaw</span><span class="td-copy td-mono" data-agents-run-id>sess_openclaw_01HRERK9D3XW</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="running"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.running">Running</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="active 18m">active 18m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost><span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span></span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-04T19:47:00Z" title="2026-12-04 19:47" data-i18n="time.minutesAgo" data-i18n-arg="18">18m ago</time>
+                </div>
+                <div class="td-agents-run" data-agents-run data-run-outcome="completed" data-agents-run-platform="openclaw">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="openclaw">openclaw</span><span class="td-copy td-mono" data-agents-run-id>sess_openclaw_01HRB8M4T2QF</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="completed"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.completed">Completed</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="24m">24m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost><span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span></span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-04T13:30:00Z" title="2026-12-04 13:30" data-i18n="time.hoursAgo" data-i18n-arg="6">6h ago</time>
+                </div>
+                <div class="td-agents-run" data-agents-run data-run-outcome="failed" data-agents-run-platform="openclaw">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="openclaw">openclaw</span><span class="td-copy td-mono" data-agents-run-id>sess_openclaw_01HRA1Z7C5DN</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="failed"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.failed">Failed</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="7m">7m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost><span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span></span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-02T21:05:00Z" title="2026-12-02 21:05" data-i18n="time.daysAgo" data-i18n-arg="2">2d ago</time>
+                </div>
+              </div>
+
+              <!-- turing -->
+              <div class="td-agents-run-group" data-agents-run-group="turing" hidden>
+                <div class="td-agents-run" data-agents-run data-run-outcome="completed" data-agents-run-platform="codex">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="codex">codex</span><span class="td-copy td-mono" data-agents-run-id>sess_codex_01HREQ6F8Y2M</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="completed"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.completed">Completed</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="12m">12m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost><span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span></span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-03T19:30:00Z" title="2026-12-03 19:30" data-i18n="time.daysAgo" data-i18n-arg="1">1d ago</time>
+                </div>
+                <div class="td-agents-run" data-agents-run data-run-outcome="failed" data-agents-run-platform="codex">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="codex">codex</span><span class="td-copy td-mono" data-agents-run-id>sess_codex_01HRDN2A9WSK</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="failed"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.failed">Failed</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="7m">7m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost><span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span></span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-02T23:40:00Z" title="2026-12-02 23:40" data-i18n="time.daysAgo" data-i18n-arg="2">2d ago</time>
+                </div>
+              </div>
+
+              <!-- assistant -->
+              <div class="td-agents-run-group" data-agents-run-group="assistant" hidden>
+                <div class="td-agents-run" data-agents-run data-run-outcome="running" data-agents-run-platform="pi">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="pi">pi</span><span class="td-copy td-mono" data-agents-run-id>sess_pi_01HREP4J7XW2</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="running"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.running">Running</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="active 27m">active 27m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost><span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span></span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-04T19:38:00Z" title="2026-12-04 19:38" data-i18n="time.minutesAgo" data-i18n-arg="27">27m ago</time>
+                </div>
+                <div class="td-agents-run" data-agents-run data-run-outcome="completed" data-agents-run-platform="pi">
+                  <span class="td-agents-run-id"><span class="badge badge-xs td-agent-badge" data-agent-platform="pi">pi</span><span class="td-copy td-mono" data-agents-run-id>sess_pi_01HRCB9S6TFM</span></span>
+                  <span class="td-agents-run-outcome" data-run-outcome="completed"><span class="td-agents-run-dot" aria-hidden="true"></span><span data-i18n="agents.run.outcome.completed">Completed</span></span>
+                  <span class="td-agents-run-duration td-mono" data-agents-run-duration title="21m">21m</span>
+                  <span class="td-agents-run-cost td-mono" data-agents-run-cost><span class="td-st-missing" data-i18n-title="drawer.session.notReported" title="not reported by the runtime">—</span></span>
+                  <time class="td-agents-run-started td-mono" data-agents-run-started datetime="2026-12-04T11:35:00Z" title="2026-12-04 11:35" data-i18n="time.hoursAgo" data-i18n-arg="8">8h ago</time>
+                </div>
+              </div>
+
+              <!-- The `linus` group has no rows: selecting linus shows the
+                   empty state above, which is the press-reachable face of
+                   B27's own rule — an empty state a real click can land on. -->
+            </div>
+          </section>
         </section>
       </main>
     </div>

@@ -91,7 +91,7 @@ Underneath it all, the board is local-first: a single SQLite file (`node:sqlite`
 
 ### Initialize a project with `/coding-init`
 
-The architecture comes first: usually the `linus` role designs it and writes `docs/architecture.md` and `docs/tech-spec.md`; you can also write it yourself. `/coding-init` then turns it into a working project. It sets up the scaffold and a Makefile entry point, the documents, the `docs/agents/` rules described below, agent instructions, the security toolchain, the local gates (pre-commit on staged files, pre-push, tag), CI that reports through one aggregate check, and the release and deploy paths. Last, it adds the worktree rules and the guard that keeps parallel work in `.worktrees/`. The command only adds what is missing and merges into existing files rather than replacing them.
+`/coding-init` starts with the system architecture: when none is recorded yet, it guides you through framing the system, choosing the architecture style and tech stack, and writing `docs/architecture.md`, `docs/tech-spec.md` and `docs/adr/` with your confirmation; when you already wrote them, it reads and verifies them in place. It then turns the architecture into a working project: it sets up the scaffold and a Makefile entry point, the documents, the `docs/agents/` rules described below, agent instructions, the security toolchain, the local gates (pre-commit on staged files, pre-push, tag), CI that reports through one aggregate check, and the release and deploy paths. Last, it adds the worktree rules and the guard that keeps parallel work in `.worktrees/`. The command only adds what is missing and merges into existing files rather than replacing them.
 
 ### Define your card-creation rules
 
@@ -183,7 +183,7 @@ meerkat-taskpanel/
 │                                 #   meerkat-chat (the human's live console),
 │                                 #   jobs/linus/turing/reviewer/worker (roles),
 │                                 #   meerkat-setup (four steps; primary-kind copy),
-│                                 #   coding-init (project initialization; primary-kind copy)
+│                                 #   coding-init (architecture & project initialization; primary-kind copy)
 ├── .claude-plugin/               # marketplace + the board plugin manifest (plugin root = the repo root)
 ├── .pi/                          # the Pi extension (declared by package.json's `pi` field)
 ├── design/                       # design artifacts: DESIGN / BLOCKS, prototype/, brand/, assets/
@@ -339,8 +339,6 @@ The system record is [docs/architecture.md](docs/architecture.md) — boundaries
 
 ## Roadmap
 
-Ordered by priority; IM integration is the next planned item.
-
 | Area | Contents | Status |
 |---|---|---|
 | **Engine** | `src/core/` — domain model, SQLite storage + migrations, state machine, invariants pushed down into database triggers, `openBoard()` | *landed* |
@@ -350,12 +348,14 @@ Ordered by priority; IM integration is the next planned item.
 | **Board API & frontend** | `src/server/` — the full board HTTP API and its SSE stream; `web/` — the Vue 3 board built to `web/dist` | *landed* |
 | **supervisor + director** | `skills/meerkat-director/` and the five role skills — the external supervisor: a 60s ping, a 600s deterministic tick (SLA patrol → workflow → poll), the multi-kind session pool, and the director's dedicated decision session; drives the board through `taskctl` only | *landed* |
 | **human console** | `skills/meerkat-chat/` — the human's live view: progress, awaiting questions, pending acceptance, board health and abnormal-card triage; records the human's own words with `--as-human` | *landed* |
-| **IM integration** | Push “needs a human” items (awaiting / agent questions / pending acceptance) to IM, record decisions and acceptances from IM, and answer progress questions. The engine gets a plugin host + `channel-kit`; each platform (Feishu, Slack, WeChat, WhatsApp, Teams, Telegram) is an independent adapter package built on a third-party SDK. See [docs/im-integration.md](docs/im-integration.md). | *(planned — priority above the items below)* |
+| **LLM routing rules** | Route tasks to different LLMs via rules editable in the UI — match task attributes (kind, role, priority, etc.) to a target model, with available LLMs reported by the CLI per agent kind since each agent supports a different model set | *(planned)* |
 | **Run steering** | Guide an agent mid-run — a reply can land in the current turn instead of the next one: the message persists as a supplement row with a per-run receipt (delivered / failed / retryable), agents never steer themselves, and one run accepts at most a few | *(planned)* |
 | **Autopilots** | Scheduled card creation — a cron trigger plus a runbook prompt and an assignee files a real card into the existing queue on each firing: offline-tolerant (the card persists until the loop claims it) and idempotent (a lease and a unique slot block double fires; late fires are abandoned), with scheduling state kept in the database | *(planned)* |
 | **Preview environments** | A repo declares how it runs in `environments.toml` (start / ready / stop / TTL); an agent pulls up a supervised preview with its own port segment — readiness probe, TTL-bounded lifetime that survives restart — and the card carries the URL, redacted log tails and crash excerpts, so reviewing a UI change becomes opening a link | *(planned)* |
-| **Epic view** | Visual view of epic hierarchy / progress / rollup — see an epic and how the statuses of its child cards aggregate | *(planned)* |
+| **Epic & evolution view** | Visual view of containers — the epic hierarchy with child-card status/progress rollup, and an evolution's round line: plan → execute → evaluate per delivery round, with synthesis reviews and the decision each round reached — so container work aggregates over both children and rounds | *(planned)* |
 | **Iteration management** | Iteration (sprint) cycle management: group tasks into iterations, with in-iteration progress and capacity | *(planned)* |
+| **IM integration** | Push “needs a human” items (awaiting / agent questions / pending acceptance) to IM, record decisions and acceptances from IM, and answer progress questions. The engine gets a plugin host + `channel-kit`; each platform (Feishu, Slack, WeChat, WhatsApp, Teams, Telegram) is an independent adapter package built on a third-party SDK. See [docs/im-integration.md](docs/im-integration.md). | *(planned)* |
+| **Custom agent adapters** | User-extensible agent adapters beyond the built-in `claude` / `antigravity` / `codex` / `pi` runtimes — register external or third-party agent CLIs through an adapter extension contract when the built-in set does not cover your preferred agent | *(planned)* |
 
 ## License
 

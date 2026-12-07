@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-30",
+  "generated": "2026-12-04",
   "counts": [
     {
       "value": "assignee",
@@ -289,7 +289,7 @@
     {
       "value": "off",
       "file": "src/server/index.mjs",
-      "count": 2
+      "count": 1
     },
     {
       "value": "off",

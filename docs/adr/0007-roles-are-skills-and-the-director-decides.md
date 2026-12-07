@@ -4,9 +4,9 @@
 
 Accepted — 2026-10-31.
 
-> **Note (2026-11-19):** **Superseded in part by ADR 0031.** System initialization and the
-> security toolchain live in the command-only `coding-init` skill; Linus designs the architecture.
-> The rest stands.
+> **Note (2026-11-19, updated 2026-12-07):** **Superseded in part by ADR 0031 and ADR 0047.**
+> System architecture design, project initialization and the security toolchain live in the
+> command-only `coding-init` skill. The rest stands.
 
 ## Context
 
