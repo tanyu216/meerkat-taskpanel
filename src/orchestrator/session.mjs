@@ -3478,7 +3478,7 @@ export function createSessionPool(input = {}) {
             if (
               opened.ok !== true &&
               (opened.timedOut === true ||
-                isTransientTurnError(opened.error) ||
+                isTransientTurnError(opened) ||
                 entry.handle?.closed === true)
             ) {
               return {
@@ -3830,7 +3830,7 @@ export function createSessionPool(input = {}) {
       entry.worker.lastError = error;
       // A resume/replay that left a clean exit is the same transient failure as
       // a first turn: it never parks the card.
-      if (isTransientTurnError(error)) {
+      if (isTransientTurnError(outcome)) {
         const transientSettle = await settleTransientHandoff(
           row,
           review,
@@ -3907,15 +3907,15 @@ export function createSessionPool(input = {}) {
     }
     let settleResult = { terminal: false };
     if (stillWorkable) {
-      settleResult = await settleFailedHandoff(row, review, error);
+      settleResult = await settleFailedHandoff(row, review, error, outcome);
     }
     closeBoardSession(entry, SESSION_STATUS.FAILED);
-    if (/closed|exited|spawn error/.test(error)) {
+    if (/closed|exited|spawn error/.test(error) || outcome?.cleanExit === true) {
       // TP-0125 — a transient exit that reached its bound parks the card; the
       // next claim is fresh. Every other close keeps the record for the
       // same-round retry (or the blocked hold).
       await closeEntry(entry, {
-        dropSession: isTransientTurnError(error) && settleResult.terminal === true,
+        dropSession: isTransientTurnError(outcome) && settleResult.terminal === true,
         boardStatus: SESSION_STATUS.FAILED,
       });
     }
@@ -4106,10 +4106,10 @@ export function createSessionPool(input = {}) {
    * @param {string} error
    * @returns {Promise<{terminal: boolean}>}
    */
-  async function settleFailedHandoff(row, review, error) {
+  async function settleFailedHandoff(row, review, error, outcome = null) {
     // A transient exit has its own counter and its own interrupt re-check;
     // dispatch first so that arm is guarded by `settleTransientHandoff` alone.
-    if (isTransientTurnError(error)) return settleTransientHandoff(row, review, error);
+    if (isTransientTurnError(outcome ?? error)) return settleTransientHandoff(row, review, error);
     // TP-0125 — a marker can arrive during the settle's own awaits (a board
     // re-read, a comment write). It outranks the failure: the card left the
     // claim cycle, so this turn must not spend an attempt.

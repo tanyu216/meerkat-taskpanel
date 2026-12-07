@@ -31,7 +31,8 @@ export const ACTOR_KIND_CATALOG = freeze({
     agentDir: ".claude",
     cliCommand: "claude",
     interactiveResumePrefix: "claude --resume",
-    skillLoadMode: "inline",
+    inlineSkill: true,
+    skillOpener: false,
     projectSkillDirs: freeze([join(".claude", "skills")]),
     readOnlyDeny: freeze({
       tools: "Edit,Write,NotebookEdit",
@@ -48,7 +49,8 @@ export const ACTOR_KIND_CATALOG = freeze({
     agentDir: ".codex",
     cliCommand: "codex",
     interactiveResumePrefix: "codex resume",
-    skillLoadMode: "inline",
+    inlineSkill: true,
+    skillOpener: false,
     projectSkillDirs: freeze([]),
     readOnlyDeny: null,
     nativeAgent: freeze({ dir: ".codex/agents", ext: "toml" }),
@@ -62,7 +64,8 @@ export const ACTOR_KIND_CATALOG = freeze({
     agentDir: ".agents",
     cliCommand: "pi",
     interactiveResumePrefix: "pi --session-id",
-    skillLoadMode: "inline",
+    inlineSkill: true,
+    skillOpener: false,
     projectSkillDirs: freeze([join(".pi", "skills"), join(".agents", "skills")]),
     readOnlyDeny: freeze({
       tools: "edit,write",
@@ -79,7 +82,8 @@ export const ACTOR_KIND_CATALOG = freeze({
     agentDir: ".gemini/config",
     cliCommand: "agy",
     interactiveResumePrefix: "agy --resume",
-    skillLoadMode: "inline",
+    inlineSkill: true,
+    skillOpener: false,
     projectSkillDirs: freeze([join(".gemini", "skills")]),
     readOnlyDeny: null,
     nativeAgent: null,
@@ -93,7 +97,8 @@ export const ACTOR_KIND_CATALOG = freeze({
     agentDir: ".openclaw",
     cliCommand: null,
     interactiveResumePrefix: null,
-    skillLoadMode: "none",
+    inlineSkill: false,
+    skillOpener: false,
     projectSkillDirs: freeze([]),
     readOnlyDeny: null,
     nativeAgent: null,
@@ -106,7 +111,8 @@ export const ACTOR_KIND_CATALOG = freeze({
     agentDir: ".workbuddy",
     cliCommand: null,
     interactiveResumePrefix: null,
-    skillLoadMode: "none",
+    inlineSkill: false,
+    skillOpener: false,
     projectSkillDirs: freeze([]),
     readOnlyDeny: null,
     nativeAgent: null,
@@ -119,7 +125,8 @@ export const ACTOR_KIND_CATALOG = freeze({
     agentDir: null,
     cliCommand: null,
     interactiveResumePrefix: null,
-    skillLoadMode: "none",
+    inlineSkill: false,
+    skillOpener: false,
     projectSkillDirs: freeze([]),
     readOnlyDeny: null,
     nativeAgent: null,
@@ -207,14 +214,14 @@ export function readOnlyDeniedToolsTable() {
 /** Loop actor kinds whose adapter loads the role skill at session open. */
 export function inlineSkillKinds() {
   return freeze(
-    LOOP_ACTOR_KINDS.filter((kind) => ACTOR_KIND_CATALOG[kind].skillLoadMode === "inline"),
+    LOOP_ACTOR_KINDS.filter((kind) => ACTOR_KIND_CATALOG[kind].inlineSkill === true),
   );
 }
 
 /** Loop actor kinds whose host expands a `/<skill>` opener message. */
 export function skillOpenerKinds() {
   return freeze(
-    LOOP_ACTOR_KINDS.filter((kind) => ACTOR_KIND_CATALOG[kind].skillLoadMode === "opener"),
+    LOOP_ACTOR_KINDS.filter((kind) => ACTOR_KIND_CATALOG[kind].skillOpener === true),
   );
 }
 

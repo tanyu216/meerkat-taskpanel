@@ -1,17 +1,35 @@
 /**
- * The resident kind-session seam.
+ * The resident kind-session harness and seam.
  *
- * A kind pool owns one or more long-lived agent conversations. Each conversation
- * is a `SessionHandle`: it accepts a prompt, streams events, reports when the
- * turn is complete, and can be interrupted or closed without exiting the
- * supervisor.
+ * External seam (`session.mjs`): `createKindPool({ actorKind, opts, log, bin, env, onEvent })`
+ * returns a `KindPool` whose `openSession(...)` returns a `SessionHandle` with single-flight
+ * `send(prompt, { timeoutMs })`, `interrupt()`, and `close()`.
  *
- * The pool is deliberately kind-agnostic. `taskctl pool` (the pool
- * manager) knows about projects, queues and card sessions; it does not know which
- * CLI is underneath. An actor-kind adapter only has to implement this interface.
+ * Internal orthogonal seams (shared by all 4 resident adapters):
+ *   - `createSessionHarness`: transport-agnostic single-flight turn state machine, opener
+ *     timeout, resume mismatch/failure tracking, exact-once settlement, and per-turn skill
+ *     evidence reset.
+ *   - `createSkillEvidenceTracker`: TP-0419 structured `SKILL.md` read correlation.
+ *   - `composeRoleSystemPrompt`: canonical `"Skill directory: ..."` preamble + system prompt.
+ *   - `createStdioProcess`: child spawn with `TP_NODE` + `agentEnv`, UTF-8 `lineSplitter`,
+ *     stdin EPIPE protection, and structured `{ code, signal, cleanExit }` exit facts.
+ *   - `createJsonRpcServerPool`: per-`TASKCTL_AGENT` multiplexed JSON-RPC 2.0 server pool
+ *     built on `createStdioProcess`.
+ *
+ * Adapter-authoring factories (zero dead fields, zero manual EPIPE/`cleanExit` glue):
+ *   - `createPerSessionAdapter(spec)` — for 1-process-per-session CLIs (`claude`, `pi`).
+ *   - `createJsonRpcAdapter(spec)` — for multiplexed JSON-RPC 2.0 CLIs (`codex`, `antigravity`).
  *
  * Node builtins only; no network, no dependencies.
  */
+
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, resolve } from "node:path";
+
+import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { AGENT_ENV } from "../foundation/constants.mjs";
+import { isSkillDocumentPath, skillDocumentPathsInCommand } from "./skill-catalog.mjs";
 
 import { createAntigravityPool } from "./actor-kinds/antigravity.mjs";
 import { createClaudePool } from "./actor-kinds/claude.mjs";
@@ -36,6 +54,857 @@ export function lineSplitter(onLine) {
 /** Write one JSONL record. */
 export function writeJsonLine(stream, value) {
   return stream.write(`${JSON.stringify(value)}\n`);
+}
+
+/** Poll a predicate without a dependency. */
+function waitFor(predicate, timeoutMs, stepMs = 50) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((done) => {
+    const tick = () => {
+      if (predicate()) return done(true);
+      if (Date.now() >= deadline) return done(false);
+      setTimeout(tick, stepMs);
+    };
+    tick();
+  });
+}
+
+/**
+ * Canonical role-skill directory preamble + inline text composition.
+ *
+ * Missing or unreadable `skillPath` contributes nothing while preserving `systemPrompt`.
+ *
+ * @param {{skillPath?: string|null, systemPrompt?: string|null}} [input]
+ * @returns {{directoryNote: string|null, inlineText: string|null, fileRefArgs: string[]}}
+ */
+export function composeRoleSystemPrompt(input = {}) {
+  const skillPath = typeof input.skillPath === "string" && input.skillPath !== "" ? input.skillPath : null;
+  const systemPrompt =
+    typeof input.systemPrompt === "string" && input.systemPrompt !== "" ? input.systemPrompt : null;
+
+  let directoryNote = null;
+  let skillBlock = null;
+  const fileRefArgs = [];
+
+  if (skillPath !== null) {
+    directoryNote =
+      `Skill directory: ${dirname(skillPath)}.\n` +
+      "Relative paths in this skill resolve against that directory.";
+    if (existsSync(skillPath)) {
+      fileRefArgs.push(directoryNote, skillPath);
+      try {
+        const body = readFileSync(skillPath, "utf8");
+        skillBlock = `${directoryNote}\n\n${body}`;
+      } catch {
+        // Missing/unreadable skill file contributes nothing; card prompt still does.
+      }
+    }
+  }
+
+  const parts = [];
+  if (skillBlock !== null) parts.push(skillBlock);
+  if (systemPrompt !== null) parts.push(systemPrompt);
+  return {
+    directoryNote,
+    inlineText: parts.length === 0 ? null : parts.join("\n\n"),
+    fileRefArgs,
+  };
+}
+
+/**
+ * TP-0419 structured `SKILL.md` read correlator.
+ *
+ * Tracks in-flight tool calls per turn, drops failed calls, checks `isSkillDocumentPath`
+ * and `skillDocumentPathsInCommand`, and clears stale pending entries at each new `send()`.
+ */
+function createSkillEvidenceTracker({ cwd, emit }) {
+  const pendingTools = new Map();
+
+  const normalizePath = (rawPath, baseCwd, resolveRelative) => {
+    if (!resolveRelative) return rawPath;
+    return isAbsolute(rawPath) ? rawPath : resolve(baseCwd || cwd, rawPath);
+  };
+
+  const emitObs = (obs) => {
+    if (!obs || typeof obs !== "object") return;
+    const via = obs.via ?? "main";
+    const catalogExtra = obs.catalog === false ? { catalog: false } : {};
+
+    if (obs.kind === "skill-tool") {
+      const name = typeof obs.name === "string" ? obs.name.trim() : "";
+      if (name !== "") emit({ type: "skill", source: "skill-tool", name, via, ...catalogExtra });
+      return;
+    }
+
+    if (obs.kind === "file-read") {
+      const rawPath = obs.filePath ?? obs.path;
+      if (!isSkillDocumentPath(rawPath)) return;
+      emit({
+        type: "skill",
+        source: "file-read",
+        path: normalizePath(rawPath, obs.cwd, obs.resolveRelative === true),
+        ...(obs.partial === true ? { partial: true } : {}),
+        ...catalogExtra,
+        via,
+      });
+      return;
+    }
+
+    if (obs.kind === "shell") {
+      const cmd = obs.cmd;
+      if (typeof cmd !== "string") return;
+      for (const hit of skillDocumentPathsInCommand(cmd)) {
+        emit({
+          type: "skill",
+          source: "file-read",
+          path: normalizePath(hit, obs.cwd, obs.resolveRelative === true),
+          ...catalogExtra,
+          via,
+        });
+      }
+    }
+  };
+
+  return {
+    beginTool(id, obs) {
+      if (typeof id !== "string" || id === "") return;
+      pendingTools.set(id, obs);
+    },
+    getTool(id) {
+      return typeof id === "string" ? pendingTools.get(id) : undefined;
+    },
+    dropTool(id) {
+      if (typeof id === "string") pendingTools.delete(id);
+    },
+    completeTool(id, result = {}) {
+      if (typeof id !== "string") return;
+      const pending = pendingTools.get(id);
+      if (pending === undefined) return;
+      pendingTools.delete(id);
+      if (result.ok !== true) return;
+      emitObs(result.obs ?? pending);
+    },
+    recordCompleted(obs) {
+      emitObs(obs);
+    },
+    recordSlash(name, opts = {}) {
+      const trimmed = typeof name === "string" ? name.trim() : "";
+      if (trimmed === "") return;
+      emit({ type: "skill", source: "slash", name: trimmed, via: opts.via ?? "main" });
+    },
+    resetTurn() {
+      pendingTools.clear();
+    },
+  };
+}
+
+/**
+ * Transport-agnostic single-flight turn lifecycle harness.
+ */
+function createSessionHarness({
+  cwd,
+  resumeId = null,
+  onEvent = null,
+  getPid = () => null,
+  open = null,
+  dispatchTurn,
+  interrupt,
+  close,
+}) {
+  let sessionId = resumeId;
+  let resumeMismatch = false;
+  let sawTerminal = false;
+  let isClosed = false;
+  let current = null;
+  let awaitingReady = false;
+
+  const emit = (event) => {
+    onEvent?.({ ...event, sessionId });
+  };
+
+  const skills = createSkillEvidenceTracker({ cwd, emit });
+
+  const finish = (outcome) => {
+    if (outcome?.terminal === true) sawTerminal = true;
+    if (current === null) return;
+    const active = current;
+    current = null;
+    clearTimeout(active.timer);
+    const { terminal: _terminal, ...rest } = outcome;
+    active.resolve({
+      ...rest,
+      resumeFailed: rest.resumeFailed === true || resumeMismatch === true,
+      sessionId,
+      cwd,
+    });
+  };
+
+  const learnSessionId = (id, options = {}) => {
+    if (typeof id !== "string" || id === "") return false;
+    sessionId = id;
+    const expected = options.verify ?? id;
+    if (resumeId !== null && expected !== resumeId) {
+      resumeMismatch = true;
+      if (options.strict === true) {
+        isClosed = true;
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const markClosed = (exitInfo = {}) => {
+    isClosed = true;
+    finish({
+      ok: false,
+      resumeFailed: exitInfo.resumeFailed ?? (resumeId !== null && !sawTerminal),
+      error: exitInfo.error ?? "session is closed",
+      ...(typeof exitInfo.cleanExit === "boolean" ? { cleanExit: exitInfo.cleanExit } : {}),
+    });
+  };
+
+  const ready = open ? Promise.resolve().then(() => open(resumeId)) : null;
+
+  const handle = {
+    get pid() {
+      return getPid();
+    },
+    get sessionId() {
+      return sessionId;
+    },
+    get closed() {
+      return isClosed;
+    },
+    set closed(value) {
+      isClosed = Boolean(value);
+    },
+    get ready() {
+      return ready;
+    },
+    async send(prompt, options = {}) {
+      if (isClosed) {
+        return { ok: false, error: "session is closed", sessionId, cwd };
+      }
+      if (current !== null || awaitingReady) {
+        return { ok: false, error: "a turn is already in flight", sessionId, cwd };
+      }
+      if (ready !== null) {
+        awaitingReady = true;
+        let opened;
+        try {
+          opened = await ready;
+        } finally {
+          awaitingReady = false;
+        }
+        if (opened?.ok !== true) {
+          isClosed = true;
+          return {
+            ok: false,
+            resumeFailed: resumeId !== null,
+            error: opened?.error ?? "session could not be opened",
+            ...(typeof opened?.cleanExit === "boolean" ? { cleanExit: opened.cleanExit } : {}),
+            sessionId,
+            cwd,
+          };
+        }
+      }
+      const timeoutMs = Number(options.timeoutMs);
+      const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
+      sawTerminal = false;
+      skills.resetTurn();
+      return new Promise((resolveTurn) => {
+        const timer = bounded
+          ? setTimeout(() => {
+              finish({ ok: false, timedOut: true, error: `turn timed out after ${timeoutMs}ms` });
+              Promise.resolve(interrupt?.()).catch(() => {});
+            }, timeoutMs)
+          : null;
+        current = { resolve: resolveTurn, timer };
+        try {
+          const maybePromise = dispatchTurn(prompt);
+          if (maybePromise && typeof maybePromise.catch === "function") {
+            maybePromise.catch((err) => {
+              finish({
+                ok: false,
+                error: err instanceof Error ? err.message : String(err),
+                ...(typeof err?.cleanExit === "boolean" ? { cleanExit: err.cleanExit } : {}),
+              });
+            });
+          }
+        } catch (err) {
+          finish({ ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      });
+    },
+    async interrupt() {
+      if (isClosed) return;
+      await interrupt?.();
+    },
+    async close() {
+      await close?.();
+    },
+  };
+
+  const driver = {
+    get sessionId() {
+      return sessionId;
+    },
+    get closed() {
+      return isClosed;
+    },
+    get inFlight() {
+      return current !== null;
+    },
+    setSessionIdDirect(id) {
+      sessionId = id;
+    },
+    learnSessionId,
+    emit,
+    finish,
+    markClosed,
+    skills,
+  };
+
+  return { handle, driver };
+}
+
+/**
+ * Managed child-process stdio transport with EPIPE protection and structured exit metadata.
+ */
+function createStdioProcess({
+  bin,
+  args,
+  cwd,
+  env,
+  log,
+  label,
+  exitLabel,
+  stderrFilter = null,
+  onLine,
+  onStdinError,
+  onSpawnError,
+  onExit,
+}) {
+  let exited = false;
+  const spawnOptions = { env, stdio: ["pipe", "pipe", "pipe"] };
+  if (typeof cwd === "string" && cwd !== "") spawnOptions.cwd = cwd;
+
+  const child = spawn(bin, args, spawnOptions);
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", lineSplitter(onLine));
+  child.stderr.on(
+    "data",
+    lineSplitter((line) => {
+      if (stderrFilter === null || stderrFilter.test(line)) {
+        log(`${label} ${line.slice(0, 300)}`);
+      }
+    }),
+  );
+
+  // Guard stdin against EPIPE when the child exits between turn start and write.
+  child.stdin.on("error", (err) => {
+    log(`${label} stdin error: ${err.message}`);
+    onStdinError?.(err);
+  });
+
+  child.on("error", (err) => {
+    exited = true;
+    log(`${label} spawn error: ${err.message}`, { level: "error", event: "turn_spawn_failed" });
+    onSpawnError?.(err);
+  });
+
+  child.on("exit", (code, signal) => {
+    exited = true;
+    const cleanExit = code === 0 && signal === null;
+    const message = `${exitLabel} exited (code=${code ?? "null"}, signal=${signal ?? "null"})`;
+    onExit?.({ code, signal, cleanExit, message });
+  });
+
+  return {
+    get pid() {
+      return child.pid ?? null;
+    },
+    get exited() {
+      return exited || child.exitCode !== null;
+    },
+    writeJson(value) {
+      writeJsonLine(child.stdin, value);
+    },
+    endStdin() {
+      try {
+        child.stdin.end();
+      } catch {
+        // Already closed.
+      }
+    },
+    kill(sig) {
+      try {
+        child.kill(sig);
+      } catch {
+        // Already gone.
+      }
+    },
+  };
+}
+
+/**
+ * Factory for 1-process-per-session adapters (`claude`, `pi`).
+ *
+ * Automatically wires `createStdioProcess` <-> `createSessionHarness` so every per-session
+ * adapter inherits EPIPE safety, `TP_NODE` env merging, structured `cleanExit`, single-flight
+ * turns, opener timeout, and TP-0419 skill tracking.
+ *
+ * @param {object} spec
+ */
+export function createPerSessionAdapter(spec) {
+  return function createPool(poolInput = {}) {
+    const sessions = new Set();
+    const log = poolInput.log ?? (() => {});
+
+    return {
+      actorKind: spec.actorKind,
+      openSession(options) {
+        const cwd = options.cwd;
+        const role = options.role ?? ROLE_LANE.WORKER;
+        const resumeId = options.sessionId ?? null;
+        const composed = composeRoleSystemPrompt({
+          skillPath: options.skillPath ?? null,
+          systemPrompt: options.systemPrompt ?? null,
+        });
+        const state = spec.initState ? spec.initState({ cwd, role, opts: poolInput.opts ?? {} }) : {};
+        let proc = null;
+
+        const label = `${spec.actorKind}[${cwd}]`;
+        const exitLabel = spec.exitLabel ?? spec.actorKind;
+
+        const { handle, driver } = createSessionHarness({
+          cwd,
+          resumeId,
+          onEvent: poolInput.onEvent ?? null,
+          getPid: () => proc?.pid ?? null,
+          dispatchTurn: (prompt) => spec.send(prompt, ctx),
+          interrupt: async () => {
+            if (spec.interrupt) {
+              await spec.interrupt(ctx);
+              return;
+            }
+            if (proc === null || proc.exited) return;
+            proc.kill("SIGINT");
+            const finished = await waitFor(() => !driver.inFlight || driver.closed, 10_000);
+            if (!finished && !driver.closed) proc.kill("SIGTERM");
+          },
+          close: async () => {
+            if (spec.closeSession) {
+              await spec.closeSession(ctx);
+              return;
+            }
+            if (driver.closed) return;
+            proc?.endStdin();
+            const gone = await waitFor(() => driver.closed, 5_000);
+            if (!gone && !driver.closed) {
+              proc?.kill("SIGTERM");
+              await waitFor(() => driver.closed, 2_000);
+            }
+          },
+        });
+
+        const ctx = {
+          cwd,
+          role,
+          opts: poolInput.opts ?? {},
+          resumeId,
+          state,
+          log,
+          get sessionId() {
+            return driver.sessionId;
+          },
+          get closed() {
+            return driver.closed;
+          },
+          get inFlight() {
+            return driver.inFlight;
+          },
+          skills: driver.skills,
+          emit: driver.emit,
+          finish: driver.finish,
+          learnSessionId: driver.learnSessionId,
+          writeJson(value) {
+            proc.writeJson(value);
+          },
+          markClosed(info) {
+            driver.markClosed(info);
+          },
+          endStdin() {
+            proc?.endStdin();
+          },
+          kill(sig) {
+            proc?.kill(sig);
+          },
+        };
+
+        const argv = spec.args({
+          opts: poolInput.opts ?? {},
+          cwd,
+          role,
+          sessionId: resumeId,
+          skillPath: options.skillPath ?? null,
+          systemPrompt: options.systemPrompt ?? null,
+          composedPrompt: composed.inlineText,
+          directoryNote: composed.directoryNote,
+          fileRefArgs: composed.fileRefArgs,
+        });
+
+        proc = createStdioProcess({
+          bin: poolInput.bin ?? spec.defaultBin,
+          args: argv,
+          cwd,
+          env: {
+            ...(poolInput.env ?? process.env),
+            ...(options.agentEnv ?? {}),
+            TP_NODE: process.execPath,
+          },
+          log,
+          label,
+          exitLabel,
+          stderrFilter: spec.stderrFilter ?? null,
+          onStdinError: (err) => {
+            driver.finish({ ok: false, error: `session stdin closed: ${err.message}` });
+          },
+          onSpawnError: (err) => {
+            driver.markClosed({ error: `spawn error: ${err.message}`, cleanExit: false });
+          },
+          onExit: (exit) => {
+            driver.markClosed({ error: exit.message, cleanExit: exit.cleanExit });
+          },
+          onLine(line) {
+            let parsed;
+            try {
+              parsed = JSON.parse(line);
+            } catch {
+              log(`${label} non-JSON output: ${line.slice(0, 200)}`);
+              return;
+            }
+            spec.onLine(parsed, ctx);
+          },
+        });
+
+        spec.onSpawn?.(ctx);
+        sessions.add(handle);
+        return handle;
+      },
+      async close() {
+        await Promise.all([...sessions].map((session) => session.close()));
+        sessions.clear();
+      },
+      get size() {
+        return sessions.size;
+      },
+    };
+  };
+}
+
+/**
+ * Factory for multiplexed JSON-RPC 2.0 stdio server adapters (`codex`, `antigravity`).
+ *
+ * Manages one server process per distinct `TASKCTL_AGENT` (TP-0567), handshake gating,
+ * request/response correlation preserving numeric `err.code`, server-initiated request
+ * auto-replies, notification routing, EPIPE safety, and structured `cleanExit` propagation.
+ *
+ * @param {object} spec
+ */
+export function createJsonRpcAdapter(spec) {
+  function createServer(serverInput) {
+    const log = serverInput.log;
+    const opts = serverInput.opts;
+    const sessions = new Set();
+    const pending = new Map();
+    let nextId = 1;
+    let initError = null;
+    let initCleanExit = false;
+    const serverMeta = { runtimeVersion: null };
+    const exitLabel = spec.exitLabel ?? spec.actorKind;
+
+    const makeError = (message, extra = {}) => {
+      const err = new Error(message);
+      if (typeof extra.code === "number") err.code = extra.code;
+      if (typeof extra.cleanExit === "boolean") err.cleanExit = extra.cleanExit;
+      return err;
+    };
+
+    const failAll = (error, cleanExit = false) => {
+      for (const [, entry] of pending) entry.reject(makeError(error, { cleanExit }));
+      pending.clear();
+      for (const item of sessions) {
+        item.driver.markClosed({ error, cleanExit });
+      }
+    };
+
+    const proc = createStdioProcess({
+      bin: serverInput.bin ?? spec.defaultBin,
+      args: spec.serverArgs(opts),
+      env: serverInput.env,
+      log,
+      label: `${spec.actorKind}:`,
+      exitLabel,
+      stderrFilter: spec.stderrFilter ?? /ERROR|WARN/i,
+      onStdinError: (err) => {
+        failAll(`session stdin closed: ${err.message}`, false);
+      },
+      onSpawnError: (err) => {
+        initError = `spawn error: ${err.message}`;
+        initCleanExit = false;
+        failAll(initError, false);
+      },
+      onExit: (exit) => {
+        initError = exit.message;
+        initCleanExit = exit.cleanExit;
+        log(`${spec.actorKind}: ${initError}`);
+        failAll(initError, exit.cleanExit);
+      },
+      onLine(line) {
+        let message;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          log(`${spec.actorKind}: non-JSON output: ${line.slice(0, 200)}`);
+          return;
+        }
+        // Response to our request.
+        if (message.id !== undefined && message.method === undefined) {
+          const entry = pending.get(message.id);
+          if (entry === undefined) return;
+          pending.delete(message.id);
+          if (message.error !== undefined && message.error !== null) {
+            entry.reject(
+              makeError(String(message.error.message ?? `${exitLabel} error`), {
+                code: message.error.code,
+              }),
+            );
+          } else {
+            entry.resolve(message.result ?? {});
+          }
+          return;
+        }
+        // Server-to-client request: auto-answer so unattended turns never stall.
+        if (message.id !== undefined && typeof message.method === "string") {
+          const reply = spec.onServerRequest ? spec.onServerRequest(message.method, message.params) : {};
+          write({ jsonrpc: "2.0", id: message.id, result: reply });
+          return;
+        }
+        // Notification.
+        if (typeof message.method === "string") {
+          const params = message.params ?? {};
+          const key = spec.routeKey(message.method, params);
+          if (key === null) return;
+          for (const item of sessions) {
+            if (item.routeId !== null && (key === undefined || item.routeId === key)) {
+              spec.onNotification(message.method, params, item.ctx);
+            }
+          }
+        }
+      },
+    });
+
+    const write = (value) => {
+      try {
+        proc.writeJson(value);
+      } catch (err) {
+        log(`${spec.actorKind}: write failed: ${err.message}`);
+      }
+    };
+
+    const requestRaw = (method, params) => {
+      if (initError !== null) return Promise.reject(makeError(initError, { cleanExit: initCleanExit }));
+      const id = nextId++;
+      return new Promise((resolveReq, rejectReq) => {
+        pending.set(id, { resolve: resolveReq, reject: rejectReq });
+        write({ jsonrpc: "2.0", id, method, params });
+      });
+    };
+
+    const notifyRaw = (method, params) => {
+      if (initError !== null) return;
+      const msg = params === undefined ? { jsonrpc: "2.0", method } : { jsonrpc: "2.0", method, params };
+      write(msg);
+    };
+
+    const handshake = Promise.resolve()
+      .then(() => spec.handshake({ requestRaw, notifyRaw, meta: serverMeta }))
+      .then((res) => {
+        if (res && typeof res === "object" && res.runtimeVersion !== undefined) {
+          serverMeta.runtimeVersion = res.runtimeVersion;
+        }
+        return res;
+      })
+      .catch((err) => {
+        initError = `initialize failed: ${err.message}`;
+        log(`${spec.actorKind}: ${initError}`);
+        throw err;
+      });
+
+    const rpc = {
+      async request(method, params) {
+        await handshake;
+        return requestRaw(method, params);
+      },
+      notify(method, params) {
+        notifyRaw(method, params);
+      },
+    };
+
+    return {
+      get pid() {
+        return proc.pid;
+      },
+      get size() {
+        return sessions.size;
+      },
+      openSession(options) {
+        const cwd = options.cwd;
+        const role = options.role ?? ROLE_LANE.WORKER;
+        const resumeId = options.sessionId ?? null;
+        const composed = composeRoleSystemPrompt({
+          skillPath: options.skillPath ?? null,
+          systemPrompt: options.systemPrompt ?? null,
+        });
+        const state = spec.initState ? spec.initState({ cwd, role, opts }) : {};
+
+        const item = { routeId: null, driver: null, ctx: null };
+
+        const { handle, driver } = createSessionHarness({
+          cwd,
+          resumeId,
+          onEvent: serverInput.onEvent ?? null,
+          getPid: () => proc.pid,
+          open: async (id) => {
+            try {
+              const res = await spec.open(
+                {
+                  opts,
+                  cwd,
+                  role,
+                  sessionId: id,
+                  skillPath: options.skillPath ?? null,
+                  systemPrompt: options.systemPrompt ?? null,
+                  composedPrompt: composed.inlineText,
+                },
+                ctx,
+              );
+              if (res && typeof res === "object" && res.ok === false) return res;
+              return { ok: true };
+            } catch (err) {
+              return {
+                ok: false,
+                error: err instanceof Error ? err.message : String(err),
+                ...(typeof err?.cleanExit === "boolean" ? { cleanExit: err.cleanExit } : {}),
+              };
+            }
+          },
+          dispatchTurn: (prompt) => spec.send(prompt, ctx),
+          interrupt: async () => {
+            if (spec.interrupt) await spec.interrupt(ctx);
+          },
+          close: async () => {
+            const sid = driver.sessionId;
+            driver.markClosed({ error: "session is closed" });
+            if (spec.closeSession) await spec.closeSession(ctx, sid);
+          },
+        });
+
+        const ctx = {
+          cwd,
+          role,
+          opts,
+          resumeId,
+          state,
+          log,
+          rpc,
+          serverMeta,
+          get sessionId() {
+            return driver.sessionId;
+          },
+          get routeId() {
+            return item.routeId;
+          },
+          get closed() {
+            return driver.closed;
+          },
+          setRouteId(id) {
+            item.routeId = id;
+          },
+          skills: driver.skills,
+          emit: driver.emit,
+          finish: driver.finish,
+          learnSessionId: driver.learnSessionId,
+        };
+
+        item.driver = driver;
+        item.ctx = ctx;
+        sessions.add(item);
+        return handle;
+      },
+      async close() {
+        for (const item of sessions) {
+          const sid = item.driver.sessionId;
+          item.driver.markClosed({ error: "session is closed" });
+          if (spec.closeSession) await spec.closeSession(item.ctx, sid);
+        }
+        sessions.clear();
+        proc.endStdin();
+        proc.kill("SIGTERM");
+      },
+    };
+  }
+
+  return function createPool(poolInput = {}) {
+    const opts = poolInput.opts ?? {};
+    const servers = new Map();
+
+    const serverFor = (agentEnv) => {
+      const key = String(agentEnv?.[AGENT_ENV] ?? "");
+      let server = servers.get(key);
+      if (server === undefined) {
+        server = createServer({
+          opts,
+          log: poolInput.log ?? (() => {}),
+          bin: poolInput.bin,
+          onEvent: poolInput.onEvent ?? null,
+          env: {
+            ...(poolInput.env ?? process.env),
+            ...(agentEnv ?? {}),
+            TP_NODE: process.execPath,
+          },
+        });
+        servers.set(key, server);
+      }
+      return server;
+    };
+
+    return {
+      actorKind: spec.actorKind,
+      get pid() {
+        return servers.get("")?.pid ?? null;
+      },
+      openSession(options) {
+        return serverFor(options.agentEnv).openSession({
+          cwd: options.cwd,
+          sessionId: options.sessionId ?? null,
+          role: options.role,
+          skillPath: options.skillPath ?? null,
+          systemPrompt: options.systemPrompt ?? null,
+        });
+      },
+      async close() {
+        for (const server of servers.values()) await server.close();
+      },
+      get size() {
+        let total = 0;
+        for (const server of servers.values()) total += server.size;
+        return total;
+      },
+    };
+  };
 }
 
 /**
