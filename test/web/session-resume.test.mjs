@@ -25,13 +25,14 @@ const ID = "9dfec451-0087-423d-8160-29788a84718c";
 
 describe("session resume command", () => {
   it("spells each runtime's resume with the recorded native id", () => {
-    for (const kind of ["claude", "codex", "pi"]) {
+    for (const kind of ["claude", "codex", "pi", "antigravity"]) {
       const command = resumeCommand({ owner_kind: kind, meta: { native_session_id: ID } });
       assert.equal(command, `${RESUME_COMMANDS[kind]} ${ID}`, kind);
     }
     assert.match(resumeCommand({ owner_kind: "claude", meta: { native_session_id: ID } }), /^claude --resume /);
     assert.match(resumeCommand({ owner_kind: "codex", meta: { native_session_id: ID } }), /^codex resume /);
     assert.match(resumeCommand({ owner_kind: "pi", meta: { native_session_id: ID } }), /^pi --session-id /);
+    assert.match(resumeCommand({ owner_kind: "antigravity", meta: { native_session_id: ID } }), /^agy --resume /);
   });
 
   it("never builds a command from the board's derived session id", () => {

@@ -26,6 +26,7 @@ export const AGENT_DIRS = Object.freeze({
   claude: ".claude",
   codex: ".codex",
   pi: ".agents",
+  antigravity: ".gemini/config",
 });
 
 /**

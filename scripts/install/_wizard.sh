@@ -382,7 +382,7 @@ run_wizard() {
   IFS=','
   for target in $targets; do
     case "$target" in
-      claude | codex | pi) has_agent=1; has_loop=1 ;;
+      claude | codex | pi | antigravity) has_agent=1; has_loop=1 ;;
       server) has_server=1 ;;
     esac
   done

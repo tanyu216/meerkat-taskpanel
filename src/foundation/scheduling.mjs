@@ -943,11 +943,16 @@ export function wakeCommand(input = {}) {
       return resumeSid
         ? { command: "pi", args: ["--print", "--session", String(resumeSid), prompt] }
         : { command: "pi", args: ["--print", prompt] };
+    case "antigravity":
+      return {
+        command: "agy",
+        args: resumeSid ? ["-p", prompt, "--resume", String(resumeSid)] : ["-p", prompt],
+      };
     default:
       throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
         message: `unknown agent kind '${input.actorKind}'`,
         details: { field: "actorKind", value: input.actorKind },
-        hint: { fix: "--actor-kind claude|codex|pi" },
+        hint: { fix: "--actor-kind claude|codex|pi|antigravity" },
       });
   }
 }

@@ -16,6 +16,7 @@ describe("turn errors — transient or real", () => {
     assert.equal(isTransientTurnError("claude exited (code=0, signal=null)"), true);
     assert.equal(isTransientTurnError("codex app-server exited (code=0, signal=null)"), true);
     assert.equal(isTransientTurnError("pi exited (code=0, signal=null)"), true);
+    assert.equal(isTransientTurnError("antigravity acp exited (code=0, signal=null)"), true);
     assert.equal(
       isTransientTurnError("session: card T-1 failed: claude exited (code=0, signal=null)"),
       true,

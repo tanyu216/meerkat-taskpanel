@@ -21,6 +21,7 @@ const KIND_COMMANDS = Object.freeze({
   claude: "claude",
   codex: "codex",
   pi: "pi",
+  antigravity: "agy",
 });
 
 /** @param {string} path */

@@ -689,7 +689,7 @@ for raw in $TARGET; do
       add_target pi
       add_target server
       ;;
-    claude | codex | pi | server)
+    claude | codex | pi | antigravity | server)
       add_target "$entry"
       ;;
     *)
@@ -698,7 +698,7 @@ for raw in $TARGET; do
       if skill_host_valid "$entry"; then
         add_target "$entry"
       else
-        die "invalid --target: $entry (expected claude|codex|pi|server|openclaw|workbuddy|doubao-gui|all)"
+        die "invalid --target: $entry (expected claude|codex|pi|antigravity|server|openclaw|workbuddy|doubao-gui|all)"
       fi
       ;;
   esac
@@ -748,7 +748,7 @@ SERVER_REPORT=""
 for target in $TARGETS; do
   case "$target" in
     server) SERVER_SELECTED=1 ;;
-    claude | codex | pi) HAS_KIND_TARGET=1 ;;
+    claude | codex | pi | antigravity) HAS_KIND_TARGET=1 ;;
     *) HAS_SKILL_HOST=1 ;;
   esac
 done
@@ -867,7 +867,7 @@ supervisor_kinds_csv="$(printf '%s' "$SUPERVISOR_ACTOR_KINDS" | tr -s ' ' ',' | 
 supervisor_loop_kind_count=0
 for target in $TARGETS; do
   case "$target" in
-    claude | codex | pi) supervisor_loop_kind_count=$((supervisor_loop_kind_count + 1)) ;;
+    claude | codex | pi | antigravity) supervisor_loop_kind_count=$((supervisor_loop_kind_count + 1)) ;;
   esac
 done
 
@@ -887,7 +887,7 @@ KIND_ORDER=""
 order_sep=""
 for target in $TARGETS; do
   case "$target" in
-    claude | codex | pi) ;;
+    claude | codex | pi | antigravity) ;;
     *) continue ;;
   esac
   if [ -n "$PRIMARY_KIND" ] && [ "$target" = "$PRIMARY_KIND" ]; then
@@ -968,11 +968,12 @@ EOF
       IFS=',' read -r -a recorded_kinds <<< "$recorded"
     fi
     carriers=""
-    for kind in claude codex pi; do
+    for kind in claude codex pi antigravity; do
       case "$kind" in
         claude) role_dir=".claude" ;;
         codex) role_dir=".codex" ;;
         pi) role_dir=".agents" ;;
+        antigravity) role_dir=".gemini/config" ;;
       esac
       [ -d "$TARGET_HOME/$role_dir/skills/$role" ] && carriers="$carriers $kind"
     done
@@ -1044,13 +1045,14 @@ EOF
 
   # director/chat/setup are not detected or migrated; name an older copy on a secondary
   # kind so "only the primary is refreshed" is never a silent surprise. Nothing is deleted.
-  for kind in claude codex pi; do
+  for kind in claude codex pi antigravity; do
     [ "$kind" = "$PRIMARY_KIND" ] && continue
     case " $TARGETS " in *" $kind "*) ;; *) continue ;; esac
     case "$kind" in
       claude) legacy_dir=".claude" ;;
       codex) legacy_dir=".codex" ;;
       pi) legacy_dir=".agents" ;;
+      antigravity) legacy_dir=".gemini/config" ;;
     esac
     legacy=""
     for team_skill in "$(director_skill_name)" "$(chat_skill_name)" "$(setup_skill_name)" "$(coding_init_skill_name)"; do
@@ -1161,7 +1163,7 @@ FAIL $target — installer not found"
   kind_is_primary=0
   kind_role_skills=""
   case "$target" in
-    claude | codex | pi)
+    claude | codex | pi | antigravity)
       [ "$target" = "$PRIMARY_KIND" ] && kind_is_primary=1
       kind_role_skills="$(roles_for_kind "$target")"
       ;;
@@ -1307,7 +1309,7 @@ fi
 # the loader refuses it in the shared file, so leaving it would break every command.
 shared_env="${MEERKAT_TASKPANEL_ENV_FILE:-$ROOT/.env}"
 strip_env_key "$shared_env" MEERKAT_TASKPANEL_PROJECTS_JSON
-for kind in claude openclaw codex pi; do
+for kind in claude openclaw codex pi antigravity; do
   strip_env_key "$map_root/.env.$kind" MEERKAT_TASKPANEL_PROJECTS_JSON
 done
 

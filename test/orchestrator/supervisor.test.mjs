@@ -967,6 +967,15 @@ describe("wakeCommand (pure)", () => {
     assert.deepEqual(resumed.args, ["--print", "--session", "sid-9", "do T-1"]);
   });
 
+  it("builds a headless antigravity wake (`agy -p`), resuming with `--resume` when an id is known", () => {
+    const fresh = wakeCommand({ actorKind: "antigravity", prompt: "do T-1" });
+    assert.equal(fresh.command, "agy");
+    assert.deepEqual(fresh.args, ["-p", "do T-1"]);
+
+    const resumed = wakeCommand({ actorKind: "antigravity", prompt: "do T-1", resumeSid: "sid-9" });
+    assert.deepEqual(resumed.args, ["-p", "do T-1", "--resume", "sid-9"]);
+  });
+
 });
 
 

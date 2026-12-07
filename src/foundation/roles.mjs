@@ -44,7 +44,7 @@ import { ROLE_LANE } from "./board-vocabulary.mjs";
 const ROLE_SCHEMA = "meerkat-role";
 
 /** The kinds the supervisor scans and may dispatch on, in fixed preference order. */
-export const ROLE_KINDS = Object.freeze(["claude", "codex", "pi"]);
+export const ROLE_KINDS = Object.freeze(["claude", "codex", "pi", "antigravity"]);
 
 /**
  * A full preference permutation from a configured order. Unknown entries are
@@ -99,7 +99,7 @@ export const SKILL_OPENER_KINDS = Object.freeze([]);
  * (Claude and Pi `--append-system-prompt`, Codex `developerInstructions`), so
  * no message command is sent.
  */
-export const INLINE_SKILL_KINDS = Object.freeze(["claude", "codex", "pi"]);
+export const INLINE_SKILL_KINDS = Object.freeze(["claude", "codex", "pi", "antigravity"]);
 
 /** @param {unknown} kind */
 export function supportsSkillOpener(kind) {

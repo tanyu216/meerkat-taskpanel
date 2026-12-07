@@ -24,17 +24,17 @@ import {
   platformOfKind,
 } from "../../web/src/lib/actor-kind.js";
 
-const NINE = ["claude", "codex", "cursor", "opencode", "pi", "openclaw", "grok", "hermes", "gemini"];
+const PLATFORMS = ["claude", "codex", "cursor", "opencode", "pi", "openclaw", "grok", "hermes", "gemini", "antigravity"];
 
 describe("DESIGN_PLATFORMS", () => {
-  it("names the nine platforms the board gives a badge and a colour to", () => {
-    assert.deepEqual([...DESIGN_PLATFORMS], NINE);
+  it("names the ten platforms the board gives a badge and a colour to", () => {
+    assert.deepEqual([...DESIGN_PLATFORMS], PLATFORMS);
   });
 });
 
 describe("platformOfKind", () => {
   it("returns every platform, and nothing for the generic kinds", () => {
-    for (const platform of NINE) {
+    for (const platform of PLATFORMS) {
       assert.equal(platformOfKind(platform), platform);
       assert.equal(kindLabel(platform), "agent");
       assert.equal(isAgentKind(platform), true);
@@ -45,7 +45,7 @@ describe("platformOfKind", () => {
 
 describe("cardBadgeOf — a card badge reads the card's own snapshot", () => {
   it("states the platform the snapshot names", () => {
-    for (const platform of NINE) {
+    for (const platform of PLATFORMS) {
       assert.deepEqual(cardBadgeOf(platform), { platform });
     }
   });

@@ -149,6 +149,7 @@
   --brand-agent-grok: #000000;
   --brand-agent-hermes: #d4a017;
   --brand-agent-gemini: #4285f4;
+  --brand-agent-antigravity: #6366f1;
 
   /* ---- typography ------------------------------------------------------- */
   --font-sans: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont,
@@ -270,6 +271,7 @@
   --brand-agent-grok: #ffffff;
   --brand-agent-hermes: #e8c25a;
   --brand-agent-gemini: #8ab4f8;
+  --brand-agent-antigravity: #818cf8;
 
   /* R8 ① — the dark veil and the panel's elevation. Both are correct as written
      in `:root` and both are inert in the dark: `--brand-scrim` resolves from
@@ -355,6 +357,7 @@
     --brand-agent-grok: #ffffff;
     --brand-agent-hermes: #e8c25a;
     --brand-agent-gemini: #8ab4f8;
+    --brand-agent-antigravity: #818cf8;
 
     /* R8 ① — the dark veil and the panel's elevation, restated for the auto
        theme (`[data-theme="auto"]` under a dark system preference) exactly as

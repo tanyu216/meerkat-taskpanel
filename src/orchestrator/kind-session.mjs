@@ -13,6 +13,7 @@
  * Node builtins only; no network, no dependencies.
  */
 
+import { createAntigravityPool } from "./actor-kinds/antigravity.mjs";
 import { createClaudePool } from "./actor-kinds/claude.mjs";
 import { createCodexPool } from "./actor-kinds/codex.mjs";
 import { createPiPool } from "./actor-kinds/pi.mjs";
@@ -45,6 +46,7 @@ export const RESIDENT_KINDS = Object.freeze({
   claude: createClaudePool,
   codex: createCodexPool,
   pi: createPiPool,
+  antigravity: createAntigravityPool,
 });
 
 /**

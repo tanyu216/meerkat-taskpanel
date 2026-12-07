@@ -44,6 +44,7 @@ export const PROJECT_SKILL_ROOTS = Object.freeze([
   join(".claude", "skills"),
   join(".pi", "skills"),
   join(".agents", "skills"),
+  join(".gemini", "skills"),
 ]);
 
 /** Bounded by design: a catalog is a lookup aid, never a filesystem walk. */

@@ -77,7 +77,7 @@ export const SCHEDULERS = Object.freeze(["auto", "launchd", "systemd", "cron"]);
  */
 const GUARDED_ACTIONS = new Set(["enable", "disable", "restart-if-changed"]);
 /** The actor kinds that run the supervisor. */
-export const LOOP_KINDS = Object.freeze(["claude", "codex", "pi"]);
+export const LOOP_KINDS = Object.freeze(["claude", "codex", "pi", "antigravity"]);
 /** Every systemd user unit the loop installs — copied before `daemon-reload`. */
 export const SYSTEMD_UNITS = Object.freeze([
   "meerkat-taskpanel-ping.service",

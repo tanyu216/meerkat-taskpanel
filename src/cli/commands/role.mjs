@@ -44,7 +44,7 @@ import { readTextSource } from "./text-source.mjs";
 import { table } from "../output/human.mjs";
 
 /** The kinds a role can live on, in the supervisor's fixed order. */
-const LOOP_KINDS = Object.freeze(["claude", "codex", "pi"]);
+const LOOP_KINDS = Object.freeze(["claude", "codex", "pi", "antigravity"]);
 
 /** @param {string} message @param {string} [fix] */
 function usageError(message, fix = "run `taskctl role --help`") {
@@ -340,7 +340,7 @@ async function runRoleMigrate(ctx) {
   const to = ctx.flags.to;
   if (typeof to !== "string" || to.trim() === "") {
     throw usageError(
-      "`role migrate` needs --to <claude|codex|pi>",
+      "`role migrate` needs --to <claude|codex|pi|antigravity>",
       "name the target platform: `taskctl role migrate turing --from claude --to codex`",
     );
   }
@@ -485,7 +485,7 @@ export const COMMANDS = [
         flag: "to",
         key: "to",
         as: "string",
-        value: "<claude|codex|pi>",
+        value: "<claude|codex|pi|antigravity>",
         summary: "The kind that should carry the role.",
         required: true,
       },
@@ -493,7 +493,7 @@ export const COMMANDS = [
         flag: "from",
         key: "from",
         as: "string",
-        value: "<claude|codex|pi>",
+        value: "<claude|codex|pi|antigravity>",
         summary: "The source kind; required when more than one kind carries the role.",
       },
       {

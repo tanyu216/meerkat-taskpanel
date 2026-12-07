@@ -6315,7 +6315,7 @@
             {
               "flag": "from",
               "as": "string",
-              "value": "<claude|codex|pi>",
+              "value": "<claude|codex|pi|antigravity>",
               "required": false,
               "repeat": false,
               "short": null
@@ -6331,7 +6331,7 @@
             {
               "flag": "to",
               "as": "string",
-              "value": "<claude|codex|pi>",
+              "value": "<claude|codex|pi|antigravity>",
               "required": true,
               "repeat": false,
               "short": null
