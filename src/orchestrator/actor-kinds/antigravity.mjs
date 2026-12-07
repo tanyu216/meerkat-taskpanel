@@ -254,6 +254,9 @@ const antigravityPool = createJsonRpcAdapter({
       }
     }
     const id = String(result?.sessionId ?? result?.session_id ?? resumeId ?? "");
+    if (id === "") {
+      return { ok: false, error: "antigravity session open returned no session id" };
+    }
     ctx.setRouteId(id);
     if (!ctx.learnSessionId(id, { strict: true })) {
       return { ok: false, error: `resumed session id mismatch (${id} != ${resumeId})` };

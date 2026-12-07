@@ -41,10 +41,13 @@ export function sessionArgs(input = {}) {
   if (input.sessionId !== undefined && input.sessionId !== null && input.sessionId !== "") {
     args.push("--resume", String(input.sessionId));
   }
-  const { inlineText } = composeRoleSystemPrompt({
-    skillPath: input.skillPath ?? null,
-    systemPrompt: input.systemPrompt ?? null,
-  });
+  const inlineText =
+    input.composedPrompt !== undefined
+      ? input.composedPrompt
+      : composeRoleSystemPrompt({
+          skillPath: input.skillPath ?? null,
+          systemPrompt: input.systemPrompt ?? null,
+        }).inlineText;
   if (inlineText !== null) {
     args.push("--append-system-prompt", inlineText);
   }

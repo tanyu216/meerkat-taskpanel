@@ -213,7 +213,7 @@ function createSessionHarness({
 }) {
   let sessionId = resumeId;
   let resumeMismatch = false;
-  let sawTerminal = false;
+  let everSettledTerminal = false;
   let isClosed = false;
   let current = null;
   let awaitingReady = false;
@@ -225,7 +225,7 @@ function createSessionHarness({
   const skills = createSkillEvidenceTracker({ cwd, emit });
 
   const finish = (outcome) => {
-    if (outcome?.terminal === true) sawTerminal = true;
+    if (outcome?.terminal === true) everSettledTerminal = true;
     if (current === null) return;
     const active = current;
     current = null;
@@ -257,7 +257,7 @@ function createSessionHarness({
     isClosed = true;
     finish({
       ok: false,
-      resumeFailed: exitInfo.resumeFailed ?? (resumeId !== null && !sawTerminal),
+      resumeFailed: exitInfo.resumeFailed ?? (resumeId !== null && !everSettledTerminal),
       error: exitInfo.error ?? "session is closed",
       ...(typeof exitInfo.cleanExit === "boolean" ? { cleanExit: exitInfo.cleanExit } : {}),
     });
@@ -307,10 +307,12 @@ function createSessionHarness({
             cwd,
           };
         }
+        if (isClosed) {
+          return { ok: false, error: "session is closed", sessionId, cwd };
+        }
       }
       const timeoutMs = Number(options.timeoutMs);
       const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
-      sawTerminal = false;
       skills.resetTurn();
       return new Promise((resolveTurn) => {
         const timer = bounded
@@ -569,12 +571,17 @@ export function createPerSessionAdapter(spec) {
           exitLabel,
           stderrFilter: spec.stderrFilter ?? null,
           onStdinError: (err) => {
-            driver.finish({ ok: false, error: `session stdin closed: ${err.message}` });
+            const msg = `session stdin closed: ${err.message}`;
+            spec.onClosed?.(ctx, msg);
+            driver.finish({ ok: false, error: msg });
           },
           onSpawnError: (err) => {
-            driver.markClosed({ error: `spawn error: ${err.message}`, cleanExit: false });
+            const msg = `spawn error: ${err.message}`;
+            spec.onClosed?.(ctx, msg);
+            driver.markClosed({ error: msg, cleanExit: false });
           },
           onExit: (exit) => {
+            spec.onClosed?.(ctx, exit.message);
             driver.markClosed({ error: exit.message, cleanExit: exit.cleanExit });
           },
           onLine(line) {
@@ -636,7 +643,7 @@ export function createJsonRpcAdapter(spec) {
       for (const [, entry] of pending) entry.reject(makeError(error, { cleanExit }));
       pending.clear();
       for (const item of sessions) {
-        item.driver.markClosed({ error, cleanExit });
+        item.driver.markClosed({ error, cleanExit, resumeFailed: false });
       }
     };
 
@@ -807,7 +814,7 @@ export function createJsonRpcAdapter(spec) {
           },
           close: async () => {
             const sid = driver.sessionId;
-            driver.markClosed({ error: "session is closed" });
+            driver.markClosed({ error: "session is closed", resumeFailed: false });
             if (spec.closeSession) await spec.closeSession(ctx, sid);
           },
         });
@@ -847,7 +854,7 @@ export function createJsonRpcAdapter(spec) {
       async close() {
         for (const item of sessions) {
           const sid = item.driver.sessionId;
-          item.driver.markClosed({ error: "session is closed" });
+          item.driver.markClosed({ error: "session is closed", resumeFailed: false });
           if (spec.closeSession) await spec.closeSession(item.ctx, sid);
         }
         sessions.clear();
@@ -897,6 +904,7 @@ export function createJsonRpcAdapter(spec) {
       },
       async close() {
         for (const server of servers.values()) await server.close();
+        servers.clear();
       },
       get size() {
         let total = 0;

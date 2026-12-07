@@ -2061,14 +2061,6 @@ export function holdTask(ctx, input) {
   return transaction(
     ctx.db,
     () => {
-      if (body !== "") {
-        addComment(ctx, {
-          taskId: input.id,
-          body,
-          kind: COMMENT_KIND.QUESTION,
-          actor: input.actor,
-        });
-      }
       moveStatus(ctx, {
         id: input.id,
         to: STATUS.BLOCKED,
@@ -2077,6 +2069,14 @@ export function holdTask(ctx, input) {
         ifVersion: input.ifVersion,
         actor: input.actor,
       });
+      if (body !== "") {
+        addComment(ctx, {
+          taskId: input.id,
+          body,
+          kind: COMMENT_KIND.QUESTION,
+          actor: input.actor,
+        });
+      }
       return updateTask(ctx, {
         id: input.id,
         patch: {
@@ -2180,15 +2180,54 @@ export function settleReview(ctx, input) {
   return transaction(
     ctx.db,
     () => {
-      let versionGuard = input.ifVersion;
+      const current = ctx.repos.tasks.get(input.id);
+      if (current === null) {
+        throw new DomainError(ERROR_CODE.NOT_FOUND, {
+          message: `task ${input.id} not found`,
+          details: { id: input.id },
+        });
+      }
+      if (input.ifVersion !== undefined && current.version !== input.ifVersion) {
+        throw new DomainError(ERROR_CODE.VERSION_CONFLICT, {
+          message: `task ${input.id} version mismatch: expected ${input.ifVersion}, got ${current.version}`,
+          details: { id: input.id, expected: input.ifVersion, actual: current.version },
+        });
+      }
+
+      let reviewTask = null;
+      if (reviewId !== null) {
+        if (reviewId === input.id) {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+            message: "settleReview: review_ref cannot be the same card as the original task",
+            details: { field: "review_ref", review_id: reviewId },
+          });
+        }
+        reviewTask = ctx.repos.tasks.get(reviewId);
+        if (reviewTask === null) {
+          throw new DomainError(ERROR_CODE.NOT_FOUND, {
+            message: `review task ${reviewId} not found`,
+            details: { id: reviewId },
+          });
+        }
+        const identity = reviewIdentityOf(reviewTask);
+        const matchesOriginal =
+          identity.isReview &&
+          (identity.originalId === current.id ||
+            (identity.originalId === null && identity.originalRef === current.identifier));
+        if (!matchesOriginal) {
+          throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+            message: `settleReview: review_ref ${reviewId} is not a review card of ${input.id}`,
+            details: { field: "review_ref", review_id: reviewId, original_id: input.id },
+          });
+        }
+      }
+
       if (hasMeta) {
         updateTask(ctx, {
           id: input.id,
           patch: { meta },
-          ifVersion: versionGuard,
           actor: input.actor,
         });
-        versionGuard = undefined;
       }
       if (body !== "") {
         addComment(ctx, {
@@ -2200,7 +2239,7 @@ export function settleReview(ctx, input) {
       }
 
       const closeReview = () => {
-        if (reviewId === null) return;
+        if (reviewTask === null || isTerminalStatus(reviewTask.status)) return;
         if (reviewNote !== "") {
           addComment(ctx, {
             taskId: reviewId,
@@ -2216,7 +2255,6 @@ export function settleReview(ctx, input) {
         return moveStatus(ctx, {
           id: input.id,
           to: STATUS.DONE,
-          ifVersion: versionGuard,
           actor: input.actor,
         });
       }
@@ -2224,7 +2262,6 @@ export function settleReview(ctx, input) {
         const done = moveStatus(ctx, {
           id: input.id,
           to: STATUS.DONE,
-          ifVersion: versionGuard,
           actor: input.actor,
         });
         closeReview();
@@ -2239,7 +2276,6 @@ export function settleReview(ctx, input) {
       moveStatus(ctx, {
         id: input.id,
         to: STATUS.IN_PROGRESS,
-        ifVersion: versionGuard,
         actor: input.actor,
       });
       if (mustFix.length > 0) {

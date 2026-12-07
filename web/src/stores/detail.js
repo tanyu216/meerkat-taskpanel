@@ -130,7 +130,7 @@ export function createDetailStore() {
   /* --------------------------------------------------------- card & perms */
   const detail = computed(() => board.detail);
   const task = computed(() => detail.value?.task ?? null);
-  const open = computed(() => board.drawerState === "open");
+  const open = computed(() => board.drawerState === "open" || board.drawerState === "closing");
   const loadingDetail = computed(() => open.value && task.value === null);
 
   const identifier = computed(() => task.value?.identifier ?? "");
@@ -432,8 +432,10 @@ export function createDetailStore() {
     }
   }
 
+  const ASSIGNEE_ONLY_FIELDS = Object.freeze({ assignee: true });
+
   function commitField(field, raw) {
-    if (field !== "labels" && !canEditAssignee.value) return;
+    if (Object.hasOwn(ASSIGNEE_ONLY_FIELDS, field) && !canEditAssignee.value) return;
     const value = String(raw ?? "").trim();
     if (value === saveBaseline[field]) return;
     if (value === "") return failSave();

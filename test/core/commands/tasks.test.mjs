@@ -5456,4 +5456,154 @@ describe("commands/tasks — atomic settleReview (Phase 6B)", () => {
       assert.equal(comments[0].kind, "change");
     });
   });
+
+  it("settleReview closes already-terminal review cards idempotently and rejects unrelated/self reviewId", async () => {
+    await board(async ({ commands }) => {
+      const original = commands.createTask({
+        projectId: "proj",
+        title: "Terminal review target",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        acceptanceMode: "auto",
+        actor: AGENT,
+      });
+      const unrelated = commands.createTask({
+        projectId: "proj",
+        title: "Unrelated card",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        allowDup: true,
+        actor: AGENT,
+      });
+      commands.claim({ id: original.id, actor: AGENT });
+      commands.deliver({ taskId: original.id, report: report(), actor: AGENT });
+
+      const review = commands.createTask({
+        projectId: "proj",
+        title: "Already closed review",
+        reviewOf: original.identifier,
+        reviewRound: 1,
+        assignee: "reviewer",
+        assigneeKind: "agent",
+        actor: { kind: "system", id: "Board" },
+      });
+      commands.claim({ id: review.id, actor: { kind: "agent", id: "reviewer" } });
+      commands.deliver({
+        taskId: review.id,
+        report: report({
+          conclusion: "VERDICT: APPROVE",
+          evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+        }),
+        actor: { kind: "agent", id: "reviewer" },
+      });
+      commands.moveStatus({ id: review.id, to: "done", actor: { kind: "system", id: "Board" } });
+
+      // Self reviewId rejected.
+      assert.throws(
+        () =>
+          commands.settleReview({
+            id: original.id,
+            outcome: "record_verdict",
+            reviewId: original.id,
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err?.code === "VALIDATION_FAILED",
+      );
+
+      // Unrelated reviewId rejected without touching unrelated card.
+      assert.throws(
+        () =>
+          commands.settleReview({
+            id: original.id,
+            outcome: "record_verdict",
+            reviewId: unrelated.id,
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err?.code === "VALIDATION_FAILED",
+      );
+      assert.equal(commands.getTask({ id: unrelated.id }).status, "todo");
+
+      // Already-terminal reviewId succeeds idempotently.
+      const settled = commands.settleReview({
+        id: original.id,
+        outcome: "approve",
+        reviewId: review.id,
+        meta: { accepted_by: "reviewer", accepted_round: "1" },
+        actor: { kind: "system", id: "Board" },
+      });
+      assert.equal(settled.status, "done");
+      assert.equal(commands.getTask({ id: review.id }).status, "done");
+    });
+  });
+
+  it("settleReview enforces ifVersion and target existence even on record_verdict without meta", async () => {
+    await board(async ({ commands }) => {
+      const original = commands.createTask({
+        projectId: "proj",
+        title: "Version guarded card",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        acceptanceMode: "human",
+        actor: AGENT,
+      });
+      commands.claim({ id: original.id, actor: AGENT });
+      const delivered = commands.deliver({ taskId: original.id, report: report(), actor: AGENT });
+
+      assert.throws(
+        () =>
+          commands.settleReview({
+            id: "non-existent-id",
+            outcome: "record_verdict",
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err?.code === "NOT_FOUND",
+      );
+
+      assert.throws(
+        () =>
+          commands.settleReview({
+            id: original.id,
+            outcome: "record_verdict",
+            ifVersion: delivered.version + 99,
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err?.code === "VERSION_CONFLICT",
+      );
+    });
+  });
+
+  it("holdTask moves before commenting so awaiting + human fails fast without auto-resuming", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Awaiting human hold",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        actor: AGENT,
+      });
+      commands.claim({ id: task.id, actor: AGENT });
+      const awaiting = commands.moveStatus({
+        id: task.id,
+        to: "awaiting",
+        awaitingReason: "E1",
+        question: "Need decision",
+        actor: AGENT,
+      });
+      const beforeComments = commands.listComments({ taskId: task.id }).length;
+
+      assert.throws(
+        () =>
+          commands.holdTask({
+            id: task.id,
+            code: "MANUAL_HOLD",
+            body: "Holding while investigating",
+            ifVersion: awaiting.version,
+            actor: { kind: "human", id: "alice" },
+          }),
+        (err) => err?.code === "INVALID_TRANSITION",
+      );
+      assert.equal(commands.getTask({ id: task.id }).status, "awaiting");
+      assert.equal(commands.listComments({ taskId: task.id }).length, beforeComments);
+    });
+  });
 });

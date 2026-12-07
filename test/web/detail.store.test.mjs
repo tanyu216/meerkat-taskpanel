@@ -8,12 +8,17 @@
 
 import assert from "node:assert/strict";
 import { register } from "node:module";
-import { beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 
 register("./support/vue-loader.mjs", import.meta.url);
 
 const { board } = await import("../../web/src/stores/board.js");
 const { createDetailStore } = await import("../../web/src/stores/detail.js");
+
+const ORIGINAL_FETCH = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = ORIGINAL_FETCH;
+});
 
 function installFetch(routes) {
   const calls = [];
@@ -150,6 +155,7 @@ describe("web/detail — auto-save state machine and stale-commit guard", () => 
     await store.save("assignee", "Carol");
     assert.equal(calls.length, 1);
     assert.equal(store.saveState.value, "saved");
+    store.resetSave();
   });
 
   it("resetSave invalidates an in-flight save from a previous card", async () => {

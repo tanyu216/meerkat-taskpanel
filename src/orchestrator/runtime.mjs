@@ -27,27 +27,14 @@ import {
 import { dirname, join } from "node:path";
 
 import {
-  BOARD_ACTOR_ID,
   CLI_MAX_OUTPUT_BYTES,
-  STATUS_AWAITING,
-  STATUS_BACKLOG,
-  STATUS_BLOCKED,
-  STATUS_CANCELED,
-  STATUS_DONE,
-  STATUS_IN_PROGRESS,
-  STATUS_IN_REVIEW,
-  STATUS_TODO,
   CLI_TIMEOUT_MS,
-  EVOLUTION_CHECKPOINT_DECISIONS,
   EVENT_STREAM_LINE,
-  SYSTEM_KIND,
   UNKNOWN_VALUE,
   URL_ENV,
 } from "../foundation/constants.mjs";
-import { INTAKE_STATUS } from "../foundation/board-vocabulary.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
-import { markerMatches } from "../foundation/handoff-round.mjs";
 import { STOP_DRAIN_MS, wedgeKillAction } from "../foundation/loop-state.mjs";
 import { probeHealth } from "../foundation/transport/autostart.mjs";
 import { readPointer } from "../foundation/transport/runtime.mjs";
@@ -59,13 +46,6 @@ import {
 } from "../foundation/log.mjs";
 import { pruneRegistry } from "../foundation/scheduling.mjs";
 import { emptySlaLedger } from "../foundation/sla-patrol.mjs";
-import {
-  classifyQuestionOutcome,
-  isHumanComment,
-  isQuestionComment,
-  newestQuestion,
-  questionOpen,
-} from "./questions.mjs";
 
 // ---------------------------------------------------------------------------
 // Registry (crash survival) + process liveness

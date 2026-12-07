@@ -540,5 +540,5 @@ export function retireWorkerGenerations(stateDir, card, keepRound) {
       return { next: { ...value, projects }, changed: true, result: removed };
     },
   );
-  return { removed: updated.result ?? [], error: updated.ok ? updated.error : updated.error };
+  return { removed: updated.result ?? [], error: updated.error };
 }

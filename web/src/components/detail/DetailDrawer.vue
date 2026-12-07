@@ -23,7 +23,7 @@ import {
   PRIORITY_MENU,
   STATUS_MENU,
 } from "../../stores/detail.js";
-import { ERROR_CODE, STATUS } from "../../lib/board-enums.js";
+import { ERROR_CODE } from "../../lib/board-enums.js";
 import { resolveDetailTab } from "../../lib/activity-feed.js";
 import { isReviewEvaluation } from "../../lib/evolution.js";
 import { renderMarkdown } from "../../lib/markdown.js";
@@ -72,8 +72,6 @@ const {
   platform,
   projectLabel,
   comments,
-  activities,
-  labelNames,
   stall,
   stallReasonText,
   stallPaths,
@@ -92,15 +90,9 @@ const {
   sessionTrail,
   reports,
   reportRows,
-  latestReport,
-  acceptanceRows,
   kindValue,
-  isEpic,
   isEvolution,
   isContainer,
-  cardChildren,
-  servedChildCounts,
-  evolutionAcceptance,
   evolutionLedger,
   evolutionProgress,
   subtaskProgress,
@@ -116,11 +108,8 @@ const {
   leftoverRows,
   peopleOptions,
   labelOptions,
-  relationEdges,
   parentRow,
   reviewOfRow,
-  childRows,
-  evolutionReading,
   childGroups,
   relatedRows,
   blocksRows,
@@ -129,6 +118,7 @@ const {
   dependsAddOptions,
   saveState,
   saveError,
+  resetSave,
   commitField,
   commitLabels,
   runCommit,
@@ -440,6 +430,7 @@ watch(labelDraft, () => commitLabels(), { deep: true });
 onMounted(() => document.addEventListener("keydown", onPreviewKeydown, true));
 onBeforeUnmount(() => {
   clearFocusTimer();
+  resetSave();
   document.removeEventListener("keydown", onPreviewKeydown, true);
   closePreview();
 });

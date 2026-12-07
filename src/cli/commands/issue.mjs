@@ -629,6 +629,11 @@ export const COMMANDS = [
           fix: "pass the machine-readable hold code (e.g. --code HANDOFF_FAILED)",
         });
       }
+      if (ctx.flags.file !== undefined && ctx.flags.body !== undefined) {
+        throw usageError("issue hold: --body and --file are mutually exclusive", {
+          fix: "pass either --body or --file, not both",
+        });
+      }
       const body =
         ctx.flags.file !== undefined
           ? await readTextSourceNamed(ctx, ctx.flags.file, "hold comment body")
@@ -656,6 +661,11 @@ export const COMMANDS = [
     positionals: [{ name: "ref", summary: "Task id or identifier." }],
     flags: projectFlags(TASK_OPS.release),
     async run(ctx) {
+      if (ctx.flags.file !== undefined && ctx.flags.body !== undefined) {
+        throw usageError("issue release: --body and --file are mutually exclusive", {
+          fix: "pass either --body or --file, not both",
+        });
+      }
       const body =
         ctx.flags.file !== undefined
           ? await readTextSourceNamed(ctx, ctx.flags.file, "release note body")
@@ -683,6 +693,11 @@ export const COMMANDS = [
       if (typeof ctx.flags.outcome !== "string" || ctx.flags.outcome.trim() === "") {
         throw usageError("issue settle: --outcome <auto_accept|approve|record_verdict|reject_task> is required", {
           fix: "pass the settlement outcome with --outcome",
+        });
+      }
+      if (ctx.flags.file !== undefined && ctx.flags.body !== undefined) {
+        throw usageError("issue settle: --body and --file are mutually exclusive", {
+          fix: "pass either --body or --file, not both",
         });
       }
       const body =

@@ -195,14 +195,14 @@ export function createQuestionLane(deps) {
         const charterLoaded =
           opened.ok === true &&
           (isInlineMode ? directorSkillPath !== null : typeof directorFingerprint === "string");
+        const fallbackSkillPath =
+          !charterLoaded && typeof directorSkillDir === "string"
+            ? join(directorSkillDir, "SKILL.md")
+            : null;
         outcome = await entry.handle.send(
           buildQuestionPrompt(claimed.cards, {
             actorKind: directorKind,
-            directorSkillPath: charterLoaded
-              ? null
-              : typeof directorSkillDir === "string"
-                ? join(directorSkillDir, "SKILL.md")
-                : null,
+            directorSkillPath: fallbackSkillPath,
             routing: roleSet?.routing?.text ?? null,
           }),
         );
@@ -326,11 +326,26 @@ export function createQuestionLane(deps) {
           settleIntakeExhausted(opts, row, log);
           continue;
         }
+        if (row.triage === true) {
+          noteTriageFailed(row.card, outcome?.error ?? "the director turn failed");
+          continue;
+        }
         if (row.replan === true || row.checkpoint === true) {
           holdEvolutionNoPlan(row, outcome?.error ?? "the director turn never ran");
+          continue;
         }
+        parkCard(
+          row.card,
+          row.route === true
+            ? "the director turn failed while routing this unowned card"
+            : "the director turn failed before settling the question",
+          BLOCKED_REASON.DECISION,
+        );
       }
-      log(`session: question turn for ${dir} failed: ${outcome?.error ?? "unknown error"} — retry scheduled`);
+      log(
+        `session: question turn for ${dir} failed: ${outcome?.error ?? "unknown error"} — ` +
+          (retried.failed > 0 ? "row failed after 2 attempts" : "retry scheduled"),
+      );
       if (/closed|exited|spawn error|timed out/.test(String(outcome?.error ?? ""))) {
         await closeEntry(entry, { dropSession: false });
       }
