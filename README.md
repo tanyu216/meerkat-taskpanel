@@ -91,7 +91,7 @@ Underneath it all, the board is local-first: a single SQLite file (`node:sqlite`
 
 ### Initialize a project with `/coding-init`
 
-The architecture comes first: usually the `linus` role designs it and writes `docs/architecture.md` and `docs/tech-spec.md`; you can also write it yourself. `/coding-init` then turns it into a working project. It sets up the scaffold and a Makefile entry point, the documents, the `docs/agents/` rules described below, agent instructions, the security toolchain, the local gates (pre-commit on staged files, pre-push, tag), CI that reports through one aggregate check, and the release and deploy paths. Last, it adds the worktree rules and the guard that keeps parallel work in `.worktrees/`. The command only adds what is missing and merges into existing files rather than replacing them.
+`/coding-init` starts with the system architecture: when none is recorded yet, it guides you through framing the system, choosing the architecture style and tech stack, and writing `docs/architecture.md`, `docs/tech-spec.md` and `docs/adr/` with your confirmation; when you already wrote them, it reads and verifies them in place. It then turns the architecture into a working project: it sets up the scaffold and a Makefile entry point, the documents, the `docs/agents/` rules described below, agent instructions, the security toolchain, the local gates (pre-commit on staged files, pre-push, tag), CI that reports through one aggregate check, and the release and deploy paths. Last, it adds the worktree rules and the guard that keeps parallel work in `.worktrees/`. The command only adds what is missing and merges into existing files rather than replacing them.
 
 ### Define your card-creation rules
 
@@ -183,7 +183,7 @@ meerkat-taskpanel/
 │                                 #   meerkat-chat (the human's live console),
 │                                 #   jobs/linus/turing/reviewer/worker (roles),
 │                                 #   meerkat-setup (four steps; primary-kind copy),
-│                                 #   coding-init (project initialization; primary-kind copy)
+│                                 #   coding-init (architecture & project initialization; primary-kind copy)
 ├── .claude-plugin/               # marketplace + the board plugin manifest (plugin root = the repo root)
 ├── .pi/                          # the Pi extension (declared by package.json's `pi` field)
 ├── design/                       # design artifacts: DESIGN / BLOCKS, prototype/, brand/, assets/

@@ -878,12 +878,12 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
     const result = detectAll(t, fixture);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.body.roles.kindOrder, ["codex", "claude", "pi"]);
-    // Capabilities still gate: design/architecture stay on claude, while the
-    // review/test roles follow the configured codex-first order.
+    // Capabilities still gate: design stays on claude, while implementation,
+    // review and test roles follow the configured codex-first order.
     assert.equal(result.body.rolePlatforms.status, "split");
     assert.deepEqual(result.body.rolePlatforms.byPlatform, {
-      codex: ["Reviewer", "Turing"],
-      claude: ["Jobs", "Linus"],
+      codex: ["Linus", "Reviewer", "Turing"],
+      claude: ["Jobs"],
     });
     assert.equal(result.body.rolePlatforms.singlePlatform, "claude");
   });

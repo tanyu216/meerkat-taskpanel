@@ -1,19 +1,21 @@
 ---
 name: coding-init
-description: Meerkat TaskPanel command — project initialization. Use after the architecture package is approved to scaffold a project and its Makefile build entry, initialize its documents, its docs/agents project rules (card scope and acceptance mode, tracker files, epic graphs, reviewer scenarios, the director's decision policy), its agent instructions, the branch & worktree workflow and guard for a development project, the security toolchain, and the CI gates, then record release/deploy and verify. Human-invoked, never a card role.
+description: Meerkat TaskPanel command — system architecture design and project initialization. Use to design (or read, extend, reconstruct or audit) a project's system architecture (docs/architecture.md, docs/tech-spec.md, style and stack ADRs), then scaffold the project and its Makefile build entry, initialize its documents, its docs/agents project rules (card scope and acceptance mode, tracker files, epic graphs, reviewer scenarios, the director's decision policy), its agent instructions, the branch & worktree workflow and guard for a development project, the security toolchain, and the CI gates, then record release/deploy and verify. Human-invoked, never a card role.
 disable-model-invocation: true
 ---
 
-# coding-init — project initialization
+# coding-init — system architecture and project initialization
 
-Instantiates an approved architecture package. The package is the input: the command writes what
-it records and never re-decides it — a missing or contradictory fact is a question for the
-architecture owner. Board installation, configuration and roles are `meerkat-setup`'s; card
-mechanics are the `meerkat-cli` board skill's. Human-invoked (`/coding-init`): a card never calls it.
+Designs or reads a project's system architecture with human E5 confirmation, then instantiates it
+into a working repository. Step 1 establishes or verifies the foundation (`docs/architecture.md`,
+`docs/tech-spec.md`, style and stack ADRs, and the project type); Steps 2–9 write what Step 1
+records and never re-decide it silently. Board installation, configuration and roles are
+`meerkat-setup`'s; card mechanics are the `meerkat-cli` board skill's. Human-invoked
+(`/coding-init`): a card never calls it.
 
 ## Steps at a glance
 
-1. Read the architecture package and record the project type.
+1. Design or read the system architecture and record the project type.
 2. Scaffold the project and its build entry.
 3. Initialize the project documents.
 4. Initialize the project rules under `docs/agents/`.
@@ -23,24 +25,27 @@ mechanics are the `meerkat-cli` board skill's. Human-invoked (`/coding-init`): a
 8. Record release and deploy.
 9. Initialize the branch & worktree workflow and guard, then verify.
 
-A later run may be scoped to the steps the change touches —
+A later run may be scoped to the steps the change touches — `/coding-init --only architecture` to
+create, extend, reconstruct or audit the architecture alone, or
 `/coding-init --only project-rules,agent-instructions` for a new review scenario. Every step is
 idempotent and reports `written` / `unchanged` / `skip` / `conflict`; a step outside the scope is
 not run.
 
-## 1. Read the architecture package
+## 1. Design or read the system architecture
 
-Read the package and its `## Handoff` — `docs/architecture.md`, `docs/tech-spec.md`, the stack
-table, the style ADR, the directory tree, the contract, the configuration surface, the gate and
-coverage policy, the release/deploy policy, the community posture and the agent-instruction
-content. Every path resolves before the next step; a missing one is a question.
+Follow `references/architecture.md`. When `docs/architecture.md`, `docs/tech-spec.md` (with its
+stack table and `TS-NN` enforcement points) and the style/stack ADRs already exist and no
+architecture change or audit was asked, read and verify every named path (`Read` mode,
+`unchanged`). Otherwise run `Create`, `Extend`, `Reconstruct` or `Conformance audit`, run Step 1's
+`A1..A20` (`R1..R6` when reconstructed or audited) self-check, and obtain the human's E5
+confirmation before writing the foundation or proceeding to Step 2.
 
-**Record the project type.** Read from the package whether the project's cards produce
-development work — **development** (features, bugs, implementation or refactors that change the
-tree) or **non-development** (operations, research, coordination, writing). It is never
-inferred from the card scope, the checkout or a repository convention; when the package and its
-`## Handoff` do not say, ask the architecture owner once and record the answer. Steps 3, 5 and 9
-and the self-check's C7, C8 and C14 consume this one record; no later step decides it again.
+**Record the project type.** Read or establish in the architecture foundation whether the project's
+cards produce development work — **development** (features, bugs, implementation or refactors that
+change the tree) or **non-development** (operations, research, coordination, writing). It is never
+inferred from the card scope, the checkout or a repository convention; when existing documents do
+not say, ask the human once and record the answer in the foundation. Steps 3, 5 and 9 and the
+self-check's C7, C8 and C14 consume this one record; no later step decides it again.
 
 ## 2. Scaffold the project and its build entry
 
@@ -137,7 +142,8 @@ non-development project reports C14 `n/a — non-development project` and still 
 
 ## Boundaries
 
-- An architecture or standard change is a question, not an edit; product behaviour belongs to the
+- Settle an architecture or standard decision in Step 1 (`references/architecture.md`) with the
+  human's E5 confirmation rather than improvising in Steps 2–9; product behaviour belongs to the
   implementation owner.
 - Show any host-changing plan before it runs; install only what is missing.
 - Keep secrets out of files, logs and commands; a credential is a finding.
@@ -148,8 +154,8 @@ non-development project reports C14 `n/a — non-development project` and still 
 ```text
 skills/coding-init/
 ├── SKILL.md
-├── references/{scaffold,project-documents,project-rules,decision-policy,matt-pocock,
-│               agent-instructions,security-tools,ci-gates,release-deploy,
+├── references/{architecture,scaffold,project-documents,project-rules,decision-policy,
+│               matt-pocock,agent-instructions,security-tools,ci-gates,release-deploy,
 │               branch-worktree-workflow,self-check,evals}.md
 ├── evals/evals.json
 ├── scripts/agent-entry.mjs

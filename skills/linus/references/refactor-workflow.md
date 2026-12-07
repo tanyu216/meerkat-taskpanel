@@ -30,15 +30,15 @@ change — the pull request body, or the commit message — and the report proje
 **Watch for.** Read the standard (`docs/tech-spec.md`, or the path the project's README or
 architecture document names), the architecture document, the ADRs in the area, the root
 `GLOSSARY.md`, the contract, the schema and migrations, and `.env.example`. A missing or partial
-record is a **foundation gap**, not a blank input: stop before Step 1 and ask through the board for
-an `architecture-workflow.md` card — Reconstruct when the tree is the only record, Extend when a
-recorded decision changes. Resume only after the record is accepted;
-the foundation record and its re-choice belong to the architecture card, and characterisation tests
+record is a **foundation gap**, not a blank input: stop before Step 1 and call the `meerkat-cli`
+board skill to ask and hold for a `/coding-init` run — Reconstruct when the tree is the only
+record, Extend when a recorded decision changes. Resume only after the record is accepted;
+the foundation record and its re-choice belong to `coding-init`, and characterisation tests
 pin behaviour while the missing record is restored. The dispositions bind:
 `inherited — <path>`, `reconstructed — <evidence>`, `not recorded — review question`,
 `n/a — <reason>`; a reconstruction is `E5 pending`.
 
-**Essentials.** The resolved foundation inputs, or the recorded gap and the architecture card
+**Essentials.** The resolved foundation inputs, or the recorded gap and the `/coding-init` run
 that resolves it.
 
 ### 1. Frame the friction and rank the seams
@@ -100,7 +100,7 @@ migrations unchanged; the updated glossary/ADR.
 - **F2.** The observable behaviour, the published contract, the schema and the migrations are unchanged.
 - **F3.** Each step was green on its own; no feature or bug fix rode along.
 - **F4.** The candidate list, the rejected candidates and their reasons are in the plan; the chosen interface names what sits behind its seam and what it makes testable.
-- **F5.** **Step 0** held: every foundation input resolved, or the gap was resolved by the architecture card before the refactor began; this card recorded no foundation.
+- **F5.** **Step 0** held: every foundation input resolved, or the gap was resolved through `coding-init` before the refactor began; this card recorded no foundation.
 
 **Essentials.** The acceptance → pinning test/evidence table in `plan.md`.
 
@@ -121,8 +121,8 @@ reviewed.
 
 - No observable behaviour change on a refactor card.
 - A refactor starts on a recorded foundation: Step 0 stops the card until
-  `architecture-workflow.md` records it; this card leaves the foundation record to the
-  architecture card.
+  `coding-init` records it; this card leaves the foundation record to
+  `coding-init`.
 - A restructure of working code is its own refactor card.
 - A published contract, schema or migration change needs the human.
 - Reopening a recorded ADR is a recorded decision.

@@ -1,10 +1,10 @@
 /**
  * The coding-init skill's deterministic surface.
  *
- * coding-init is command-only: it turns an approved architecture package into the
- * project scaffold (with a Makefile build entry), documents, docs/agents project
- * rules, agent instructions, worktree rules and guard, security toolchain and CI
- * gates. Linus designs the architecture; this skill instantiates it.
+ * coding-init is command-only: it designs (or reads, extends, reconstructs or audits)
+ * the system architecture and turns it into the project scaffold (with a Makefile build
+ * entry), documents, docs/agents project rules, agent instructions, worktree rules and
+ * guard, security toolchain and CI gates.
  *
  * Run with: node --test test/skill/coding-init.test.mjs
  */
@@ -37,6 +37,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
     const listed = [...glance.matchAll(/^(\d+)\. /gm)].map((match) => Number(match[1]));
     assert.deepEqual(listed, [1, 2, 3, 4, 5, 6, 7, 8, 9], "the skill lists nine steps");
     for (const rel of [
+      "references/architecture.md",
       "references/scaffold.md",
       "references/project-documents.md",
       "references/project-rules.md",
@@ -59,6 +60,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
 
   it("lets a later run be scoped to the steps the change touches", () => {
     const text = read();
+    assert.match(text, /--only architecture/);
     assert.match(text, /--only project-rules,agent-instructions/);
     assert.match(text, /idempotent/i, "a scoped re-run reports state, it does not restate it");
   });
@@ -417,12 +419,12 @@ describe("coding-init: a command-only project-initialization skill", () => {
 
   it("records the project type in step 1 and consumes it in steps 3, 5 and 9", () => {
     const skill = read();
-    const step1 = skill.slice(skill.indexOf("## 1. Read the architecture package"), skill.indexOf("## 2. "));
+    const step1 = skill.slice(skill.indexOf("## 1. Design or read the system architecture"), skill.indexOf("## 2. "));
     assert.match(step1, /Record the project type/i, "step 1 records the type");
     assert.match(step1, /development[\s\S]{0,200}non-development/i, "step 1 names both kinds");
-    assert.match(step1, /architecture package/i, "the package is the source");
+    assert.match(step1, /references\/architecture\.md/, "step 1 routes to the architecture reference");
     assert.match(step1, /never\s+inferred from the card scope/i, "card scope is not the source");
-    assert.match(step1, /ask the architecture owner/i, "a missing fact is one question");
+    assert.match(step1, /ask (?:the human )?once/i, "a missing fact is one question");
     assert.match(
       step1,
       /Steps 3, 5 and 9[\s\S]{0,200}C7, C8 and C14/i,
@@ -442,6 +444,115 @@ describe("coding-init: a command-only project-initialization skill", () => {
       /never\s+run `scripts\/worktree-init\.mjs`/i,
       "the non-development path never runs the guard installer",
     );
+  });
+
+  it("designs the system architecture surface before scaffolding", () => {
+    const arch = read("references/architecture.md");
+    const agentInstructions = read("references/agent-instructions.md");
+    const scaffold = read("references/scaffold.md");
+
+    assert.match(arch, /system architecture design/i, "the flow is architecture design");
+    assert.match(arch, /feature or module design/i, "the flow says what it is not");
+    assert.match(arch, /foundation decision/i, "the inclusion test is a foundation decision");
+
+    assert.match(arch, /design stance/i, "the design principles are a stance, not a slogan");
+    for (const principle of [
+      "simple|simplicity",
+      "reliab",
+      "efficien",
+      "elegan",
+      "over-?engineer",
+      "high cohesion",
+      "low coupling",
+    ]) {
+      assert.match(arch, new RegExp(principle, "i"), `the design stance covers ${principle}`);
+    }
+    assert.match(arch, /boundary is not traded for speed/i, "the sixth principle has its conflict rule");
+    assert.match(
+      agentInstructions,
+      /Design principles[\s\S]{0,400}every agent/i,
+      "the agent-instruction baseline carries the principles",
+    );
+
+    assert.match(arch, /domain-driven design|DDD/i, "the style decision names DDD");
+    assert.match(arch, /bounded context/i, "the style decision names bounded contexts");
+
+    assert.match(arch, /RESTful/, "the API default is RESTful");
+    assert.match(arch, /envelope/i, "the API contract designs one envelope");
+    for (const key of ["code", "message", "data", "errors"]) {
+      assert.match(arch, new RegExp(`"${key}"`), `the envelope carries ${key}`);
+    }
+    assert.match(arch, /pagination/i, "collections define pagination");
+    assert.match(arch, /hot.?reload/i, "the configuration surface defines reload");
+    assert.match(
+      arch,
+      /configuration (or|versus|vs\.?) constant/i,
+      "the configuration surface separates deployment configuration from code constants",
+    );
+    assert.match(arch, /closed set/i, "an enumeration is a closed set");
+    assert.match(arch, /unknown[- ]value/i, "an enumeration records its unknown-value policy");
+    assert.match(arch, /constants? and enumerations?/i, "the standard carries constants and enumerations");
+    assert.match(arch, /directory tree|directory structure/i, "the tree is planned");
+    assert.match(arch, /one logging module/i, "logging is one module, not console calls");
+    assert.match(arch, /key flows?[^\n]*\binfo\b/i, "key flows must log at info");
+    assert.match(arch, /exceptions?[^\n]*\berror\b/i, "exceptions must log at error");
+    assert.match(scaffold, /^\| Logging \|/m, "the scaffold checklist carries a logging row");
+    assert.match(
+      scaffold,
+      /^\| Constants and enumerations \|/m,
+      "the scaffold checklist carries a constants and enumerations row",
+    );
+
+    const design = arch.slice(arch.indexOf("### 3."), arch.indexOf("### 4."));
+    assert.match(design, /^#### Observability$/m, "observability has its own design section");
+    assert.match(design, /^#### Security boundaries$/m, "security boundaries have their own design section");
+    assert.match(design, /enforcement point/i, "every rule names its enforcement point");
+    assert.match(design, /docs\/tech-spec\.md/, "Step 3 completes the technical specification");
+
+    const selfCheckStep = arch.slice(arch.indexOf("### 4."), arch.indexOf("### 5."));
+    assert.match(selfCheckStep, /- \*\*A1\.\*\*/, "Step 4 carries the A1..A20 architecture checklist");
+    const ids = [...selfCheckStep.matchAll(/^- \*\*([AR])(\d+)\.\*\*/gm)].map((m) => [m[1], Number(m[2])]);
+    const seen = new Set();
+    for (const [prefix, number] of ids) {
+      const key = `${prefix}${number}`;
+      assert.ok(!seen.has(key), `architecture self-check ID ${key} is unique`);
+      seen.add(key);
+    }
+    for (const [prefix, expectedCount] of [["A", 20], ["R", 6]]) {
+      const numbers = ids.filter(([p]) => p === prefix).map(([, n]) => n).sort((a, b) => a - b);
+      assert.equal(numbers.length, expectedCount, `${prefix} carries ${expectedCount} items`);
+      assert.deepEqual(numbers, numbers.map((_, i) => i + 1), `${prefix} IDs are contiguous`);
+    }
+  });
+
+  it("supports read, create, extend, reconstruct and conformance-audit modes in architecture.md", () => {
+    const arch = read("references/architecture.md");
+    const selfCheck = read("references/self-check.md");
+
+    assert.match(arch, /^## Run modes$/m, "the flow names its run modes");
+    for (const mode of ["read", "create", "extend", "reconstruct", "conformance audit"]) {
+      assert.match(arch, new RegExp(mode, "i"), `the run modes cover ${mode}`);
+    }
+    assert.match(arch, /reconstructed — <evidence>/, "a reconstruction records its evidence");
+    assert.match(arch, /not recorded — review question/, "an unsettled decision stays open");
+    assert.match(arch, /blast radius/i, "an exposure-widening default records its blast radius");
+    assert.match(arch, /worst-case path that blocks/i, "observability names the blocking path");
+    assert.match(arch, /upgrade path/i, "a squashed baseline records its upgrade path");
+    assert.match(arch, /one rule names one enforcement point/i, "granularity counts enforcement points");
+    assert.match(arch, /two enforcement points/i, "an invariant with two homes stays one rule");
+    assert.match(arch, /URL or query string/i, "a credential in a URL is a finding");
+    assert.match(arch, /E5 pending/i, "a reconstruction records E5 pending");
+    assert.match(arch, /not run — <reason>/, "an unexecuted gate is recorded");
+    assert.match(arch, /only by an observed exit code/i, "an audit never claims a gate");
+
+    const step2 = arch.slice(arch.indexOf("### 2."), arch.indexOf("### 3."));
+    assert.match(step2, /Create[^.]*chooses and records/i, "Create chooses the stack");
+    assert.match(step2, /Extend[^.]*foundation gap/i, "Extend catches a missing stack table");
+
+    assert.match(selfCheck, /C1\. Architecture foundation\./, "C1 audits the architecture foundation");
+    assert.match(selfCheck, /references\/architecture\.md/, "C1 points at references/architecture.md");
+    assert.ok(Buffer.byteLength(arch, "utf8") < 60 * 1024, "architecture.md stays under 60 KiB");
+    assert.ok(arch.split("\n").length <= 300, "architecture.md stays under 300 lines");
   });
 
   it("carries the non-development variant into CONTRIBUTING and the agent entry", () => {
@@ -528,7 +639,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
   it("keeps the eval prompts parseable and trigger coding-init", () => {
     const evals = JSON.parse(read("evals/evals.json"));
     assert.equal(evals.skill_name, "coding-init");
-    assert.equal(evals.evals.length, 8);
+    assert.equal(evals.evals.length, 9);
     for (const entry of evals.evals) {
       assert.equal(typeof entry.prompt, "string");
       assert.ok(entry.prompt.length > 20, `eval ${entry.id}: prompt`);
@@ -545,13 +656,21 @@ describe("coding-init: a command-only project-initialization skill", () => {
       "project-rules-entry",
       "branch-default",
       "non-development-no-branches",
+      "system-architecture-design",
     ]) {
       assert.ok(names.has(name), `eval ${name} must exist`);
+    }
+    const archEval = evals.evals.find((entry) => entry.name === "system-architecture-design");
+    for (const pattern of [/docs\/architecture\.md/, /docs\/tech-spec\.md/, /ADR/i, /E5/]) {
+      assert.ok(
+        archEval.assertions.some((line) => pattern.test(line)),
+        `eval 9 covers ${pattern}`,
+      );
     }
     const nonDevEval = evals.evals.find((entry) => entry.name === "non-development-no-branches");
     for (const pattern of [
       /step 1/i,
-      /architecture package/i,
+      /architecture/i,
       /cards run without branches/i,
       /CONTRIBUTING\.md/i,
       /self-check/i,
@@ -577,6 +696,7 @@ describe("coding-init: a command-only project-initialization skill", () => {
     assert.match(index, /## 6\. Project rules entry/);
     assert.match(index, /## 7\. Branch default/);
     assert.match(index, /## 8\. Non-development project/);
+    assert.match(index, /## 9\. System architecture design/);
     assert.match(index, /meerkat-setup/, "the index points at the other skill's eval set");
   });
 });

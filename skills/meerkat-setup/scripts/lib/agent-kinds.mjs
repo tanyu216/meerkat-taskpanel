@@ -67,7 +67,7 @@ export const PLATFORM_CAPABILITIES = Object.freeze({
 /** The capability tags a standard role needs; an unknown role falls back to its lane. */
 export const ROLE_CAPABILITY_TAGS = Object.freeze({
   jobs: Object.freeze(["design"]),
-  linus: Object.freeze(["architecture", "implementation"]),
+  linus: Object.freeze(["implementation"]),
   turing: Object.freeze(["tests"]),
   reviewer: Object.freeze(["review"]),
 });
