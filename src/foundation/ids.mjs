@@ -52,14 +52,20 @@ export function uuidv5(name, namespace = SESSION_ID_NAMESPACE) {
 }
 
 /**
- * Deterministic agent-session id: the natural key is `(task, seg, owner)`, so a
- * resumed session keeps its id without a lookup.
+ * Deterministic agent-session id: the natural key is `(task, seg, owner_kind, owner)`
+ * (ADR 0048), so a resumed session keeps its id without a lookup while distinct
+ * platforms running the same role on one card stay isolated. Omitting `ownerKind`
+ * keeps the legacy 3-part derivation for callers that do not pass a platform kind.
  *
  * @param {string} taskId
  * @param {string} owner
  * @param {string} seg
+ * @param {string|null|undefined} [ownerKind]
  */
-export function sessionId(taskId, owner, seg) {
+export function sessionId(taskId, owner, seg, ownerKind) {
+  if (typeof ownerKind === "string" && ownerKind.trim() !== "") {
+    return uuidv5(`${taskId}\u0000${owner}\u0000${seg}\u0000${ownerKind.trim()}`);
+  }
   return uuidv5(`${taskId}\u0000${owner}\u0000${seg}`);
 }
 

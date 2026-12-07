@@ -258,6 +258,7 @@ export async function runPollTick(deps) {
     }
 
     const card = cardById.get(action.identifier);
+    let claimActorKind;
     if (authorize !== null) {
       const verdict = authorize(action, card);
       if (verdict?.ok === false) {
@@ -266,6 +267,9 @@ export async function runPollTick(deps) {
           `defer ${action.identifier}${verdict.code ? ` [${verdict.code}]` : ""} (${verdict.why ?? "no platform carries the role"})`,
         );
         continue;
+      }
+      if (typeof verdict?.actorKind === "string" && verdict.actorKind !== "") {
+        claimActorKind = verdict.actorKind;
       }
     }
     // The claim budget is checked **before** the claim: a card with no place to
@@ -327,7 +331,13 @@ export async function runPollTick(deps) {
     }
 
     // Atomic claim first: the board (not the supervisor) decides the winner.
-    const verdict = await claim(action.identifier, action.agent, { ifVersion: claimVersion });
+    // Carry the dispatch-resolved target actorKind so `tasks.claimed_kind` and
+    // the board's platform-lock gate match the actual executing platform (ADR 0048).
+    const claimOptions = {
+      ifVersion: claimVersion,
+      ...(claimActorKind === undefined ? {} : { actorKind: claimActorKind }),
+    };
+    const verdict = await claim(action.identifier, action.agent, claimOptions);
     if (!verdict?.ok) {
       conflicts += 1;
       // A lost CAS is competition, not a card the loop cannot advance: it gets
@@ -357,7 +367,11 @@ export async function runPollTick(deps) {
       // board's 30-minute stale recovery. A dispatch failure must be visible and
       // retryable, not a silent lock held by a worker that never started.
       if (moveBack !== null) {
-        const moved = await moveBack(action.identifier, action.agent);
+        const moved = await moveBack(
+          action.identifier,
+          action.agent,
+          claimActorKind === undefined ? undefined : { actorKind: claimActorKind },
+        );
         if (moved?.ok !== true) {
           const reason = moved?.error ?? "move back failed";
           // The claim is still on the board with no worker behind it: record it

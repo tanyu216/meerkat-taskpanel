@@ -42,6 +42,7 @@ import {
   reassignCard,
   runContinue,
   runPatrolOnce,
+  runPollOnce,
   settlePatrolDispatchFailure,
 } from "../../src/orchestrator/passes.mjs";
 import {
@@ -1508,6 +1509,153 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     const claim = all[0];
     assert.equal(claim[claim.indexOf("--agent") + 1], "Linus", "the assignee's role claims, not the holder");
     assert.equal(claim.includes("--if-version"), false, "no reassignment, so no version guard");
+  });
+
+  it("claims a stale patrol card with the resolved target actorKind instead of opts.actorKind (ADR 0048)", () => {
+    const dir = tempDir("tp-patrol-claim-kind-");
+    const record = join(dir, "calls.jsonl");
+    const script = join(dir, "claim-cli.mjs");
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const argv = process.argv.slice(2);",
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data: {} })}\\n`);',
+      ].join("\n"),
+      "utf8",
+    );
+    const result = claimPatrolCard(
+      { cli: script, actorKind: "claude", cliEnv: { TP_SENTINEL: record } },
+      () => {},
+      "T-1",
+      { kind: "claim", agent: "Linus" },
+      { ifVersion: 3, actorKind: "codex" },
+    );
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const claim = calls(record)[0];
+    assert.equal(claim[claim.indexOf("--agent") + 1], "Linus");
+    assert.equal(claim[claim.indexOf("--actor-kind") + 1], "codex", "uses target actorKind, not supervisor primary");
+  });
+
+  it("poll claims with the role's target actorKind when the role runs on a non-primary or fallback platform (ADR 0048)", async () => {
+    const dir = tempDir("tp-poll-target-kind-");
+    const app = join(dir, "app");
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(dir, "projects.json"), JSON.stringify({ projects: [{ project: "P", local_path: app }] }));
+    writeLivePool(dir, { version: 2, capabilities: [] });
+    const home = join(dir, "home");
+    // Supervisor primary is claude, but Turing is installed on both claude and codex
+    // while only codex is available (fallback), and Linus is installed only on codex.
+    seedRole(home, "claude", "turing", "Turing");
+    seedRole(home, "codex", "turing", "Turing");
+    const record = join(dir, "calls.jsonl");
+    const script = join(dir, "poll-kind-cli.mjs");
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const argv = process.argv.slice(2);",
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        "let data = { candidates: [], tasks: [], actions: [], comments: [], reports: [], workflow: { alerts: [], actions: [], changes: [], summary: {} } };",
+        "if (argv.includes('candidates')) {",
+        "  data = { candidates: [{ identifier: 'T-7', id: 'uuid-7', project: 'P', assignee: 'Turing', assignee_kind: 'agent', status: 'todo', reason: 'ready', version: 1, delivery_round: 1 }] };",
+        "} else if (argv.includes('export') && argv.includes('watch')) {",
+        "  data = { running: true, owned: false, cards: [] };",
+        "}",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
+      ].join("\n"),
+      "utf8",
+    );
+    const code = await runPollOnce({
+      actorKind: "claude",
+      agents: ["Turing"],
+      home,
+      cli: script,
+      repo: dir,
+      workspace: "shared",
+      projectsJson: join(dir, "projects.json"),
+      state: join(dir, "state.json"),
+      log: join(dir, "log"),
+      config: join(dir, ".env.claude"),
+      cliEnv: { TP_SENTINEL: record },
+      kindAvailable: (kind) => kind === "codex",
+      watchCards: async () => ({ ok: true, running: true, owned: false, cards: [] }),
+      dryRun: false,
+    });
+    assert.equal(code, 0);
+    const claimCall = calls(record).find((argv) => argv.includes("issue") && argv.includes("claim"));
+    assert.ok(claimCall, `expected an issue claim call; got ${JSON.stringify(calls(record))}`);
+    assert.equal(claimCall[claimCall.indexOf("--agent") + 1], "Turing");
+    assert.equal(
+      claimCall[claimCall.indexOf("--actor-kind") + 1],
+      "codex",
+      "poll must claim with the fallback target actorKind, not supervisor primary claude",
+    );
+    const queue = JSON.parse(readFileSync(join(dir, "cards.queue.json"), "utf8"));
+    assert.equal(queue.cards[0].actor_kind, "codex", "queued handoff matches the claimed platform");
+  });
+
+  it("patrol claims with the role's target actorKind when recovering a stale card on a non-primary platform (ADR 0048)", async () => {
+    const dir = tempDir("tp-patrol-target-kind-");
+    const app = join(dir, "app");
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(dir, "projects.json"), JSON.stringify({ projects: [{ project: "P", local_path: app }] }));
+    writeLivePool(dir, { version: 2, capabilities: [] });
+    const home = join(dir, "home");
+    seedRole(home, "codex", "linus", "Linus");
+    const record = join(dir, "calls.jsonl");
+    const script = join(dir, "patrol-kind-cli.mjs");
+    const staleAt = new Date(Date.now() - 8 * 60 * 60 * 1000).toISOString();
+    writeFileSync(
+      script,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "const argv = process.argv.slice(2);",
+        "appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(argv)}\\n`);",
+        "let data = { tasks: [], alerts: [], comments: [], reports: [] };",
+        "if (argv.includes('issue') && argv.includes('list')) {",
+        `  data = { tasks: [{ identifier: 'T-8', id: 'uuid-8', project_id: 'P', status: 'in_progress', assignee: { id: 'a1', display_name: 'Linus', kind: 'agent' }, assignee_kind: 'agent', claimed_by: 'Linus', heartbeat_at: ${JSON.stringify(staleAt)}, version: 2, delivery_round: 1 }] };`,
+        "} else if (argv.includes('export') && argv.includes('watch')) {",
+        "  data = { running: true, owned: false, cards: [] };",
+        "}",
+        'process.stdout.write(`${JSON.stringify({ ok: true, data })}\\n`);',
+      ].join("\n"),
+      "utf8",
+    );
+    const code = await runPatrolOnce({
+      actorKind: "claude",
+      agents: ["Linus"],
+      home,
+      cli: script,
+      repo: dir,
+      workspace: "shared",
+      projectsJson: join(dir, "projects.json"),
+      state: join(dir, "state.json"),
+      log: join(dir, "log"),
+      config: join(dir, ".env.claude"),
+      patrolLlm: true,
+      patrolInterval: 300,
+      slaLeader: null,
+      slaLastOk: join(dir, "sla-last-ok"),
+      slaLedger: join(dir, "sla-ledger.json"),
+      slaPeer: null,
+      cliEnv: { TP_SENTINEL: record },
+      kindAvailable: (kind) => kind === "codex",
+      watchCards: async () => ({ ok: true, running: true, owned: false, cards: [] }),
+      dryRun: false,
+    });
+    assert.equal(code, 0);
+    const claimCall = calls(record).find((argv) => argv.includes("issue") && argv.includes("claim"));
+    assert.ok(claimCall, `expected an issue claim call; got ${JSON.stringify(calls(record))}`);
+    assert.equal(claimCall[claimCall.indexOf("--agent") + 1], "Linus");
+    assert.equal(
+      claimCall[claimCall.indexOf("--actor-kind") + 1],
+      "codex",
+      "patrol must claim with target actorKind codex, not supervisor primary claude",
+    );
+    const queue = JSON.parse(readFileSync(join(dir, "cards.queue.json"), "utf8"));
+    assert.equal(queue.cards[0].actor_kind, "codex", "queued patrol handoff matches the claimed platform");
   });
 
   it("re-routes to Worker before a patrol claim, with the version chain (ADR 0015)", () => {

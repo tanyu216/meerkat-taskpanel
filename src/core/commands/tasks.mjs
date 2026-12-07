@@ -1435,6 +1435,7 @@ function performClaim(ctx, input) {
   );
   const verdict = assertClaimable(task, {
     actor: claimantId,
+    actorKind: actor.kind,
     now,
     allowSteal: allowSteal === true,
     resolveAssignee,
@@ -1504,6 +1505,7 @@ function performClaim(ctx, input) {
         before: task,
         after: result.task,
         actor: claimantId,
+        actorKind: actor.kind,
         now,
         ifVersion: claimVersion,
         allowSteal: allowSteal === true,

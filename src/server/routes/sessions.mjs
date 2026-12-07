@@ -63,6 +63,7 @@ const CLOSE_BODY = shape({ status: REQUEST.sessionStatus, telemetry: TELEMETRY_B
 const CLOSE_BY_KEY_BODY = shape({
   seg: str(),
   owner: str(),
+  owner_kind: str(),
   status: REQUEST.sessionStatus,
   telemetry: TELEMETRY_BODY,
 });
@@ -119,6 +120,7 @@ export function registerSessionRoutes(router, surface) {
       taskId: task.id,
       seg: body.seg,
       owner: body.owner ?? actor?.id,
+      ownerKind: body.owner_kind,
       status: body.status,
       telemetry: body.telemetry,
       actor,

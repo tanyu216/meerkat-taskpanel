@@ -166,6 +166,11 @@ describe("board session writer", () => {
     assert.deepEqual(calls[0].args, [
       "session", "close", "TP-1", "--seg", "worker", "--owner", "Linus", "--failed",
     ]);
+
+    board.close({ card: "TP-1", seg: "worker", owner: "Linus", ownerKind: "codex", failed: false });
+    assert.deepEqual(calls[1].args, [
+      "session", "close", "TP-1", "--seg", "worker", "--owner", "Linus", "--owner-kind", "codex",
+    ]);
   });
 
   it("warns once when the board is unreachable", () => {

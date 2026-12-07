@@ -88,6 +88,50 @@ describe("cli/session", () => {
     });
   });
 
+  it("isolates cross-platform sessions on the same (task, seg, owner) and closes by --owner-kind (ADR 0048)", async () => {
+    await withCli(async ({ run }) => {
+      run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
+      run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
+
+      const claude = dataOf(
+        run([
+          "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "claude", "--owner", "Linus",
+          "--model", "claude-opus-4-6", "--turns", "2", "--json",
+        ]),
+      ).session;
+      const codex = dataOf(
+        run([
+          "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "codex", "--owner", "Linus",
+          "--model", "gpt-5.4", "--turns", "3", "--json",
+        ]),
+      ).session;
+      assert.notEqual(claude.id, codex.id);
+
+      const listed = dataOf(run(["session", "list", "DEMO-0001", "--json"])).sessions;
+      assert.equal(listed.length, 2);
+
+      const closed = dataOf(
+        run([
+          "session", "close", "DEMO-0001", "--seg", "worker", "--owner", "Linus", "--owner-kind", "codex", "--json",
+        ]),
+      ).session;
+      assert.equal(closed.id, codex.id);
+      assert.equal(closed.status, "closed");
+
+      const after = dataOf(run(["session", "list", "DEMO-0001", "--json"])).sessions;
+      const claudeRow = after.find((s) => s.owner_kind === "claude");
+      const codexRow = after.find((s) => s.owner_kind === "codex");
+      assert.equal(claudeRow.status, "running");
+      assert.equal(claudeRow.telemetry.model, "claude-opus-4-6");
+      assert.equal(codexRow.status, "closed");
+      assert.equal(codexRow.telemetry.model, "gpt-5.4");
+
+      const badFlag = run(["session", "close", "DEMO-0001", claude.id, "--owner-kind", "claude"]);
+      assert.equal(badFlag.status, 2);
+      assert.match(badFlag.stderr, /--owner-kind is only meaningful with --seg/);
+    });
+  });
+
   it("lists the board's sessions by owner/status, and refuses an unbounded read", async () => {
     await withCli(async ({ run }) => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);

@@ -65,6 +65,7 @@ what a change must comply with.
 | [0044](0044-codeql-alert-threshold-matches-ts-42.md) | The CodeQL check-run threshold stays at High or higher, matching TS-42's High/Critical posture; alerts are dispositioned in GitHub with a recorded reason | Proposed |
 | [0046](0046-dispatch-reject-codes-are-decided-at-the-branch.md) | Dispatch rejections name one `DISPATCH_REJECT_REASON` member at the deciding branch; the ledger folds the domain pass-throughs and a parked card carries the code on `meta.loop_hold_code` | Proposed |
 | [0047](0047-architecture-design-belongs-to-coding-init.md) | System architecture design (`Create`, `Extend`, `Reconstruct`, `Conformance audit`) moves from `linus` into `coding-init` Step 1; `linus` focuses on implementation and refactoring (`ROLE_CAPABILITY_TAGS.linus` = `["implementation"]`) | Accepted |
+| [0048](0048-three-layer-actor-platform-model-decoupling.md) | Three-layer decoupling: `Actor` keeps role/person identity (`UNIQUE(normalized_name)`), while `actor_kind` and `model` stay per-execution runtime attributes; platform-locked claim gate, target-kind supervisor claims, `(task_id, seg, owner_kind, owner)` session isolation, and per-kind role variants | Proposed |
 
 ## Writing one
 

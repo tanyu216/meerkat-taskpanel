@@ -76,6 +76,27 @@ describe("domain/claim — isAssignee", () => {
     assert.equal(isAssignee(assigned, "dict-linus", resolveLinus), true, "the dictionary id also names it");
     assert.equal(isAssignee(assigned, "elon", resolveLinus), false);
   });
+
+  it("enforces concrete assigneeKind platform lock and allows any concrete agent platform for assigneeKind=agent", () => {
+    const pinned = task({ assigneeId: "dict-linus", assigneeKind: "claude" });
+    assert.equal(isAssignee(pinned, "linus", resolveLinus, "claude"), true);
+    assert.equal(isAssignee(pinned, "linus", resolveLinus, "Claude"), true, "platform comparison is case-insensitive");
+    assert.equal(isAssignee(pinned, "linus", resolveLinus, "codex"), false, "mismatched concrete platform refused");
+    assert.equal(isAssignee(pinned, "linus", resolveLinus, "agent"), false, "generic agent kind cannot satisfy concrete lock");
+    assert.equal(isAssignee(pinned, "linus", resolveLinus, "human"), false, "human cannot satisfy concrete platform lock");
+    assert.equal(isAssignee(pinned, "linus", resolveLinus, undefined), false, "missing actorKind cannot satisfy concrete lock");
+
+    const generic = task({ assigneeId: "dict-linus", assigneeKind: "agent" });
+    assert.equal(isAssignee(generic, "linus", resolveLinus, "claude"), true);
+    assert.equal(isAssignee(generic, "linus", resolveLinus, "codex"), true);
+    assert.equal(isAssignee(generic, "linus", resolveLinus, "antigravity"), true);
+    assert.equal(isAssignee(generic, "elon", resolveLinus, "codex"), false, "name still must match");
+
+    const humanAssigned = task({ assigneeId: "dict-linus", assigneeKind: "human" });
+    assert.equal(isAssignee(humanAssigned, "linus", resolveLinus, "human"), true);
+    const nullKind = task({ assigneeId: "dict-linus", assigneeKind: null });
+    assert.equal(isAssignee(nullKind, "linus", resolveLinus, "codex"), true);
+  });
 });
 
 describe("domain/claim — decide", () => {
@@ -118,6 +139,76 @@ describe("domain/claim — decide", () => {
     assert.equal(verdict.code, null);
     assert.equal(verdict.steal, true);
     assert.equal(verdict.stolenFrom, "Linus");
+  });
+
+  it("gates concrete assigneeKind platform lock on todo and >6h stale claims, with --allow-steal override", () => {
+    const pinnedTodo = task({ assigneeId: "dict-linus", assigneeKind: "claude" });
+    assert.equal(
+      decideClaim(pinnedTodo, { actor: "linus", actorKind: "claude", now: NOW, resolveAssignee: resolveLinus }).action,
+      CLAIM_ACTIONS.TAKE,
+    );
+    const crossTodo = decideClaim(pinnedTodo, {
+      actor: "linus",
+      actorKind: "codex",
+      now: NOW,
+      resolveAssignee: resolveLinus,
+    });
+    assert.equal(crossTodo.action, CLAIM_ACTIONS.INVALID);
+    assert.equal(crossTodo.code, "not_assignee");
+    assert.match(crossTodo.reason, /claude/);
+
+    const stolenTodo = decideClaim(pinnedTodo, {
+      actor: "linus",
+      actorKind: "codex",
+      now: NOW,
+      allowSteal: true,
+      resolveAssignee: resolveLinus,
+    });
+    assert.equal(stolenTodo.action, CLAIM_ACTIONS.TAKE);
+    assert.equal(stolenTodo.steal, true);
+
+    const genericTodo = task({ assigneeId: "dict-linus", assigneeKind: "agent" });
+    for (const actorKind of ["claude", "codex", "pi", "antigravity"]) {
+      const ok = decideClaim(genericTodo, { actor: "linus", actorKind, now: NOW, resolveAssignee: resolveLinus });
+      assert.equal(ok.action, CLAIM_ACTIONS.TAKE, actorKind);
+      assert.equal(ok.code, null, actorKind);
+    }
+
+    const pinnedStale = task({
+      status: "in_progress",
+      assigneeId: "dict-linus",
+      assigneeKind: "claude",
+      claimedBy: "elon",
+      heartbeatAt: VERY_STALE,
+    });
+    const staleWrongKind = decideClaim(pinnedStale, {
+      actor: "linus",
+      actorKind: "codex",
+      now: NOW,
+      resolveAssignee: resolveLinus,
+    });
+    assert.equal(staleWrongKind.action, CLAIM_ACTIONS.INVALID);
+    assert.equal(staleWrongKind.code, "not_assignee");
+    assert.match(staleWrongKind.reason, /--allow-steal/);
+
+    const staleRightKind = decideClaim(pinnedStale, {
+      actor: "linus",
+      actorKind: "claude",
+      now: NOW,
+      resolveAssignee: resolveLinus,
+    });
+    assert.equal(staleRightKind.action, CLAIM_ACTIONS.TAKE);
+    assert.equal(staleRightKind.override, undefined);
+
+    const staleStolen = decideClaim(pinnedStale, {
+      actor: "linus",
+      actorKind: "codex",
+      now: NOW,
+      allowSteal: true,
+      resolveAssignee: resolveLinus,
+    });
+    assert.equal(staleStolen.action, CLAIM_ACTIONS.TAKE);
+    assert.equal(staleStolen.override, true);
   });
 
   it("refuses an epic — a grouping card is never claimed", () => {

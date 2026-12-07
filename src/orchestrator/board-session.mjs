@@ -266,7 +266,7 @@ export function createBoardSession(input = {}) {
    * board was down at the start of the turn) answers `NOT_FOUND`; that is not a
    * failure worth a line.
    *
-   * @param {{card: string, seg: string, owner: string, failed?: boolean, telemetry?: object}} input
+   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, failed?: boolean, telemetry?: object}} input
    */
   function close(input = {}) {
     const card = String(input.card ?? "");
@@ -275,7 +275,9 @@ export function createBoardSession(input = {}) {
     if (card === "" || seg === "" || owner === "") {
       return { ok: false, skipped: true, error: "a session row needs a card, a segment and an owner" };
     }
+    const ownerKind = typeof input.ownerKind === "string" ? input.ownerKind.trim() : "";
     const args = ["session", "close", card, "--seg", seg, "--owner", owner];
+    if (ownerKind !== "") args.push("--owner-kind", ownerKind);
     if (input.failed === true) args.push("--failed");
     // The final snapshot merges with the close: the board keeps any value the
     // pool did not observe (0013, plan §6.2).
@@ -293,7 +295,7 @@ export function createBoardSession(input = {}) {
    * Best effort: a board that is down answers `null`, exactly like every other
    * write here.
    *
-   * @param {{card: string, seg: string, owner: string}} input
+   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null}} input
    * @returns {object|null} the wire session row, or null
    */
   function read(input = {}) {
@@ -301,10 +303,18 @@ export function createBoardSession(input = {}) {
     const seg = String(input.seg ?? "");
     const owner = String(input.owner ?? "").trim();
     if (card === "" || seg === "" || owner === "") return null;
+    const ownerKind = typeof input.ownerKind === "string" ? input.ownerKind.trim() : "";
     const listed = call(["session", "list", card, "--json"]);
     if (listed?.ok !== true) return null;
     const rows = Array.isArray(listed.data?.sessions) ? listed.data.sessions : [];
-    return rows.find((row) => row?.seg === seg && row?.owner === owner) ?? null;
+    return (
+      rows.find(
+        (row) =>
+          row?.seg === seg &&
+          row?.owner === owner &&
+          (ownerKind === "" || row?.owner_kind === ownerKind),
+      ) ?? null
+    );
   }
 
   /**
@@ -341,7 +351,12 @@ export function createBoardSession(input = {}) {
         continue;
       }
       const taskId = String(row?.task_id ?? "");
-      if (taskId === "" || liveKeys.has(`${taskId}|${row?.seg}|${row?.owner}`)) {
+      const rowKind = typeof row?.owner_kind === "string" ? row.owner_kind.trim() : "";
+      if (
+        taskId === "" ||
+        liveKeys.has(`${taskId}|${row?.seg}|${row?.owner}`) ||
+        (rowKind !== "" && liveKeys.has(`${taskId}|${row?.seg}|${rowKind}|${row?.owner}`))
+      ) {
         skipped += 1;
         continue;
       }
@@ -354,6 +369,7 @@ export function createBoardSession(input = {}) {
         card: taskId,
         seg: String(row?.seg ?? ""),
         owner: String(row?.owner ?? ""),
+        ...(rowKind === "" ? {} : { ownerKind: rowKind }),
         failed: true,
       });
       if (result?.ok === true) closed += 1;

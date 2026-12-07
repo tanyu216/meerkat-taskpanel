@@ -125,14 +125,14 @@ export function registerSession(ctx, input) {
 }
 
 /**
- * Close a session by its row id, or by its natural key `(task, seg, owner)`.
+ * Close a session by its row id, or by its natural key `(task, seg, owner[, ownerKind])`.
  *
  * The natural key is the one a caller can derive before it has listed anything
  * (`session id` returns the deterministic id; the key is what produced it), so
  * a resumed conversation can close itself without a read first.
  *
  * @param {object} ctx
- * @param {{sessionId?: string, taskId?: string, seg?: string, owner?: string, actor?: object, status?: "closed"|"failed", telemetry?: object}} input
+ * @param {{sessionId?: string, taskId?: string, seg?: string, owner?: string, ownerKind?: string, actor?: object, status?: "closed"|"failed", telemetry?: object}} input
  */
 export function closeSession(ctx, input) {
   const actor = actorOf(input.actor ?? BOARD_ACTOR);
@@ -147,6 +147,7 @@ export function closeSession(ctx, input) {
       const session = input.sessionId !== undefined
         ? ctx.repos.sessions.close(input.sessionId, { ts: now, status: input.status ?? SESSION_STATUS.CLOSED, telemetry })
         : ctx.repos.sessions.closeByNaturalKey(input.taskId, input.seg, input.owner, {
+            ownerKind: input.ownerKind,
             ts: now,
             status: input.status ?? SESSION_STATUS.CLOSED,
             telemetry,

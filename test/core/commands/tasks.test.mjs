@@ -2841,6 +2841,49 @@ describe("commands/tasks — claim requires the actor to be the assignee (T-2026
     });
   });
 
+  it("enforces concrete assigneeKind platform lock and allows multi-platform claim for assigneeKind=agent (ADR 0048)", async () => {
+    await board(async ({ db, commands }) => {
+      const claudeActor = { kind: "claude", id: "Linus" };
+      const codexActor = { kind: "codex", id: "Linus" };
+
+      // Concrete platform lock: pinned to claude
+      const pinned = assignedTo(commands, "Linus", { assigneeKind: "claude", title: "Pinned to claude", allowDup: true });
+      const before = revision(db);
+      assert.throws(() => commands.claim({ id: pinned.id, actor: codexActor }), (err) => {
+        assert.equal(err.code, "not_assignee");
+        assert.equal(err.http, 409);
+        return true;
+      });
+      assert.equal(revision(db), before, "cross-platform refusal writes nothing");
+
+      const matched = commands.claim({ id: pinned.id, actor: claudeActor });
+      assert.equal(matched.stole, false);
+      assert.equal(matched.task.claimedKind, "claude");
+
+      // Concrete platform lock can still be overridden explicitly with --allow-steal --reason
+      const pinnedForSteal = assignedTo(commands, "Linus", { assigneeKind: "claude", title: "Pinned steal", allowDup: true });
+      const stolen = commands.claim({
+        id: pinnedForSteal.id,
+        actor: codexActor,
+        allowSteal: true,
+        reason: "claude unavailable; explicit codex fallback takeover",
+      });
+      assert.equal(stolen.stole, true);
+      assert.equal(stolen.task.claimedKind, "codex");
+
+      // Generic 'agent' routing allows any concrete platform with the same role
+      const genericA = assignedTo(commands, "Linus", { assigneeKind: "agent", title: "Generic codex", allowDup: true });
+      const claimedByCodex = commands.claim({ id: genericA.id, actor: codexActor });
+      assert.equal(claimedByCodex.stole, false);
+      assert.equal(claimedByCodex.task.claimedKind, "codex");
+
+      const genericB = assignedTo(commands, "Linus", { assigneeKind: "agent", title: "Generic claude", allowDup: true });
+      const claimedByClaude = commands.claim({ id: genericB.id, actor: claudeActor });
+      assert.equal(claimedByClaude.stole, false);
+      assert.equal(claimedByClaude.task.claimedKind, "claude");
+    });
+  });
+
   it("refuses a different actor with not_assignee (409) and writes nothing", async () => {
     await board(async ({ db, commands }) => {
       const task = assignedTo(commands, "Linus");
