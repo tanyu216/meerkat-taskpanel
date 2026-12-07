@@ -76,7 +76,19 @@ import {
   catalogHasSkill,
   resolveSkillPath,
 } from "./skill-catalog.mjs";
-import { drainInFlight, readCardForRedispatch, readCheckpointOutcome, readIntakeOutcome, readOpenQuestionForCard, readQuestionOutcome, readRedispatchContext, readReplanOutcome, readRouteOutcome, readTriageOutcome, runCli, runCliAsync, settleIntakeExhausted } from "./runtime.mjs";
+import {
+  readCardForRedispatch,
+  readCheckpointOutcome,
+  readIntakeOutcome,
+  readOpenQuestionForCard,
+  readQuestionOutcome,
+  readRedispatchContext,
+  readReplanOutcome,
+  readRouteOutcome,
+  readTriageOutcome,
+  settleIntakeExhausted,
+} from "./board-port.mjs";
+import { drainInFlight, runCli, runCliAsync } from "./runtime.mjs";
 import {
   NATIVE_SESSION_META_BRANCH,
   NATIVE_SESSION_META_CWD,
