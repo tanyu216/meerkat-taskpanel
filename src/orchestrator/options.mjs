@@ -48,6 +48,7 @@ const BACKGROUND_RETIRED =
 // The agent-directory and path vocabulary is shared with the orchestrator and
 // the installer now; re-exported because this module was its first home.
 export { AGENT_DIRS, agentPaths } from "../foundation/agent-paths.mjs";
+import { loopActorKindPipe } from "../foundation/actor-kinds.mjs";
 import {
   AGENT_DIRS,
   loopLogPath,
@@ -798,7 +799,7 @@ Options:
                             is every discovered worker role (plus the reviewer).
   --roles-dir <path>        Optional team roles root. Default: the project's
                             .meerkat/roles, then the loop skill's roles/.
-  --actor-kind claude|codex|pi|antigravity
+  --actor-kind ${loopActorKindPipe()}
                             Which actor kind to wake (default: claude).
   --repo <path>             Repository root (default: this checkout; an agent-installed
                             copy takes it from --config — MEERKAT_TASKPANEL_REPO).

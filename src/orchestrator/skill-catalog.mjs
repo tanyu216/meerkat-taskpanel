@@ -30,6 +30,7 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
+import { projectSkillRoots as catalogProjectSkillRoots } from "../foundation/actor-kinds.mjs";
 import { AGENT_DIRS } from "../foundation/agent-paths.mjs";
 import { skillFingerprint } from "../foundation/roles.mjs";
 
@@ -40,12 +41,7 @@ export const SKILL_DOCUMENT = "SKILL.md";
 const KIND_SKILLS_DIR = "skills";
 
 /** The project-relative roots the runtimes discover from their cwd. */
-export const PROJECT_SKILL_ROOTS = Object.freeze([
-  join(".claude", "skills"),
-  join(".pi", "skills"),
-  join(".agents", "skills"),
-  join(".gemini", "skills"),
-]);
+export const PROJECT_SKILL_ROOTS = catalogProjectSkillRoots();
 
 /** Bounded by design: a catalog is a lookup aid, never a filesystem walk. */
 export const SKILL_CATALOG_LIMITS = Object.freeze({

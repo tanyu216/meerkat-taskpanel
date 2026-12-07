@@ -20,6 +20,7 @@
  * `errors.mjs` (both pure) are used here.
  */
 
+import { buildWakeCommand } from "./actor-kinds.mjs";
 import { cardDirRel, cardFileRel } from "./card-brief.mjs";
 import { ACCEPTANCE_MODE, ROLE_LANE } from "./board-vocabulary.mjs";
 import {
@@ -930,31 +931,7 @@ export function planStrandedTodoAlerts(input = {}) {
  * @returns {{command: string, args: string[]}}
  */
 export function wakeCommand(input = {}) {
-  const prompt = String(input.prompt ?? "");
-  const resumeSid = input.resumeSid ?? null;
-  switch (input.actorKind) {
-    case "claude":
-      return { command: "claude", args: resumeSid ? ["-p", prompt, "--resume", String(resumeSid)] : ["-p", prompt] };
-    case "codex":
-      return resumeSid
-        ? { command: "codex", args: ["exec", "resume", String(resumeSid), prompt] }
-        : { command: "codex", args: ["exec", prompt] };
-    case "pi":
-      return resumeSid
-        ? { command: "pi", args: ["--print", "--session", String(resumeSid), prompt] }
-        : { command: "pi", args: ["--print", prompt] };
-    case "antigravity":
-      return {
-        command: "agy",
-        args: resumeSid ? ["-p", prompt, "--resume", String(resumeSid)] : ["-p", prompt],
-      };
-    default:
-      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
-        message: `unknown agent kind '${input.actorKind}'`,
-        details: { field: "actorKind", value: input.actorKind },
-        hint: { fix: "--actor-kind claude|codex|pi|antigravity" },
-      });
-  }
+  return buildWakeCommand(input);
 }
 
 /**

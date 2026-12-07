@@ -167,9 +167,10 @@ import {
   STOP_DRAIN_MS,
   poolVerdict,
 } from "../foundation/loop-state.mjs";
+import { readOnlyDeniedToolsTable } from "../foundation/actor-kinds.mjs";
 
 /** Actor kinds whose adapter can enforce a read-only lane's deny list. */
-const READ_ONLY_DENY_KINDS = new Set(["claude", "pi"]);
+const READ_ONLY_DENY_KINDS = new Set(Object.keys(readOnlyDeniedToolsTable()));
 
 /**
  * How long a reaped orphan gets between SIGTERM and SIGKILL. A child that will
