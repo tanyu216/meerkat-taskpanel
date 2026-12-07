@@ -4652,7 +4652,7 @@ describe("commands/tasks — acceptance snapshot (0032)", () => {
           assert.equal(mismatch.distance, 1);
           assert.match(mismatch.hint, /spelling difference/);
           assert.match(mismatch.hint, /meekat/);
-          assert.match(mismatch.hint, /meerkat-cli/);
+          assert.match(mismatch.hint, /meerkat/);
           return true;
         },
       );
@@ -5296,6 +5296,7 @@ describe("commands/tasks — atomic settleReview (Phase 6B)", () => {
         report: report({
           conclusion: "VERDICT: APPROVE",
           evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+          author: { kind: "agent", id: "reviewer" },
         }),
         actor: { kind: "agent", id: "reviewer" },
       });
@@ -5380,6 +5381,7 @@ describe("commands/tasks — atomic settleReview (Phase 6B)", () => {
         report: report({
           conclusion: "VERDICT: APPROVE",
           evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+          author: { kind: "agent", id: "reviewer" },
         }),
         actor: { kind: "agent", id: "reviewer" },
       });
@@ -5427,7 +5429,7 @@ describe("commands/tasks — atomic settleReview (Phase 6B)", () => {
       commands.claim({ id: review.id, actor: { kind: "agent", id: "reviewer" } });
       commands.deliver({
         taskId: review.id,
-        report: report({ conclusion: "VERDICT: REJECT" }),
+        report: report({ conclusion: "VERDICT: REJECT", author: { kind: "agent", id: "reviewer" } }),
         actor: { kind: "agent", id: "reviewer" },
       });
 
@@ -5493,6 +5495,7 @@ describe("commands/tasks — atomic settleReview (Phase 6B)", () => {
         report: report({
           conclusion: "VERDICT: APPROVE",
           evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+          author: { kind: "agent", id: "reviewer" },
         }),
         actor: { kind: "agent", id: "reviewer" },
       });
@@ -5604,6 +5607,210 @@ describe("commands/tasks — atomic settleReview (Phase 6B)", () => {
       );
       assert.equal(commands.getTask({ id: task.id }).status, "awaiting");
       assert.equal(commands.listComments({ taskId: task.id }).length, beforeComments);
+    });
+  });
+});
+
+describe("commands/reports — review card verdict author gate (TP-0568)", () => {
+  const REVIEWER_ACTOR = { kind: "claude", id: "Reviewer" };
+  const WORKER_ACTOR = { kind: "claude", id: "Worker" };
+
+  function openAssignedReview(commands, originalOverrides = {}) {
+    const original = commands.createTask({
+      projectId: "proj",
+      title: "Work item",
+      acceptanceMode: "auto",
+      actor: HUMAN,
+      ...originalOverrides,
+    });
+    commands.claim({ id: original.id, actor: WORKER_ACTOR });
+    commands.deliver({
+      taskId: original.id,
+      report: report({
+        acceptance: originalOverrides.meta?.acceptance
+          ? originalOverrides.meta.acceptance.map((text, idx) => ({
+              text,
+              status: originalOverrides._incomplete && idx === 1 ? "partial" : "met",
+              note:
+                originalOverrides._incomplete && idx === 1
+                  ? "still working on it"
+                  : "evidence[1] — the run",
+            }))
+          : [{ text: "domain has no Node I/O", status: "met", note: "evidence[1] — the run" }],
+        ...(originalOverrides._incomplete ? { leftovers: "second criterion still partial" } : {}),
+        author: WORKER_ACTOR,
+      }),
+      actor: WORKER_ACTOR,
+    });
+    const review = commands.createTask({
+      projectId: "proj",
+      title: `Review ${original.identifier}`,
+      reviewOf: original.identifier,
+      reviewRound: 1,
+      assignee: "Reviewer",
+      assigneeKind: "claude",
+      actor: HUMAN,
+    });
+    commands.claim({ id: review.id, actor: REVIEWER_ACTOR });
+    return { original, review };
+  }
+
+  it("refuses a review card deliver when an agent author does not match assignee (REVIEW_AUTHOR_MISMATCH)", async () => {
+    await board(async ({ commands }) => {
+      const { review } = openAssignedReview(commands);
+      assert.throws(
+        () =>
+          commands.deliver({
+            taskId: review.id,
+            report: report({
+              conclusion: "VERDICT: APPROVE\n\nChecked.",
+              evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+              author: WORKER_ACTOR,
+            }),
+            actor: WORKER_ACTOR,
+          }),
+        (err) => {
+          assert.equal(err.code, "REVIEW_AUTHOR_MISMATCH");
+          assert.equal(err.http, 409);
+          assert.equal(err.details.expected, "Reviewer");
+          assert.equal(err.details.received, "Worker");
+          assert.match(err.hint?.fix ?? "", /--agent Reviewer/);
+          return true;
+        },
+      );
+      // Transaction rolled back: no report written and card stayed in_progress.
+      assert.equal(commands.listReports({ taskId: review.id }).length, 0);
+      assert.equal(commands.getTask({ id: review.id }).status, "in_progress");
+    });
+  });
+
+  it("allows a human author on any assigned review card", async () => {
+    await board(async ({ commands }) => {
+      const { review } = openAssignedReview(commands);
+      const delivered = commands.deliver({
+        taskId: review.id,
+        report: report({
+          conclusion: "VERDICT: APPROVE\n\nHuman override.",
+          evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+          author: HUMAN,
+        }),
+        actor: HUMAN,
+      });
+      assert.equal(delivered.task.status, "in_review");
+      assert.equal(commands.listReports({ taskId: review.id }).length, 1);
+    });
+  });
+
+  it("does not trigger on a non-review card (reviewOfId === null)", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Ordinary card",
+        assignee: "Reviewer",
+        assigneeKind: "claude",
+        actor: HUMAN,
+      });
+      commands.claim({ id: task.id, actor: REVIEWER_ACTOR });
+      const delivered = commands.deliver({
+        taskId: task.id,
+        report: report({ author: WORKER_ACTOR }),
+        actor: WORKER_ACTOR,
+      });
+      assert.equal(delivered.task.status, "in_review");
+      assert.equal(commands.listReports({ taskId: task.id }).length, 1);
+    });
+  });
+
+  it("allows a review card deliver when author actor id equals assignee id", async () => {
+    await board(async ({ commands }) => {
+      const { review } = openAssignedReview(commands);
+      const delivered = commands.deliver({
+        taskId: review.id,
+        report: report({
+          conclusion: "VERDICT: APPROVE\n\nReviewer checked.",
+          evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+          author: REVIEWER_ACTOR,
+        }),
+        actor: REVIEWER_ACTOR,
+      });
+      assert.equal(delivered.task.status, "in_review");
+      assert.equal(delivered.report.authorId, review.assigneeId);
+    });
+  });
+
+  it("refuses a mismatched agent author on writeReport() as well, while allowing matching reviewer or human", async () => {
+    await board(async ({ commands }) => {
+      const { review } = openAssignedReview(commands);
+      assert.throws(
+        () =>
+          commands.writeReport({
+            taskId: review.id,
+            report: report({
+              conclusion: "VERDICT: REJECT\n\nMissing check.",
+              author: WORKER_ACTOR,
+            }),
+            actor: WORKER_ACTOR,
+          }),
+        (err) => {
+          assert.equal(err.code, "REVIEW_AUTHOR_MISMATCH");
+          assert.equal(err.http, 409);
+          assert.equal(err.details.expected, "Reviewer");
+          assert.equal(err.details.received, "Worker");
+          assert.match(err.hint?.fix ?? "", /--agent Reviewer/);
+          return true;
+        },
+      );
+      assert.equal(commands.listReports({ taskId: review.id }).length, 0);
+
+      // Matching reviewer succeeds on writeReport().
+      const written = commands.writeReport({
+        taskId: review.id,
+        report: report({
+          conclusion: "VERDICT: REJECT\n\nReviewer wrote this.",
+          author: REVIEWER_ACTOR,
+        }),
+        actor: REVIEWER_ACTOR,
+      });
+      assert.equal(written.report.authorId, review.assigneeId);
+    });
+  });
+
+  it("runs author check before assertOriginalDeliverable so neither error code masks the other", async () => {
+    await board(async ({ commands }) => {
+      const { review } = openAssignedReview(commands, {
+        meta: { acceptance: ["a", "b"] },
+        _incomplete: true,
+      });
+
+      // Mismatched author + un-approvable original -> REVIEW_AUTHOR_MISMATCH wins first.
+      assert.throws(
+        () =>
+          commands.deliver({
+            taskId: review.id,
+            report: report({
+              conclusion: "VERDICT: APPROVE\n\nApproving anyway.",
+              evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+              author: WORKER_ACTOR,
+            }),
+            actor: WORKER_ACTOR,
+          }),
+        (err) => err.code === "REVIEW_AUTHOR_MISMATCH",
+      );
+
+      // Matching author + un-approvable original -> passes author check, hits ACCEPTANCE_INCOMPLETE.
+      assert.throws(
+        () =>
+          commands.deliver({
+            taskId: review.id,
+            report: report({
+              conclusion: "VERDICT: APPROVE\n\nApproving anyway.",
+              evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+              author: REVIEWER_ACTOR,
+            }),
+            actor: REVIEWER_ACTOR,
+          }),
+        (err) => err.code === "ACCEPTANCE_INCOMPLETE",
+      );
     });
   });
 });

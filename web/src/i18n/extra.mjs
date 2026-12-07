@@ -96,6 +96,7 @@ export const EXTRA = {
     "error.claimOnBacklog": "%s is in Backlog, where nothing can be claimed.",
     "error.acceptanceForbidden": "%s cannot be closed by you under this card's acceptance mode.",
     "error.reviewPending": "%s still has an open review for this delivery round — finish or cancel it first.",
+    "error.reviewAuthorMismatch": "Only this review card's assigned reviewer (or a human) may write its report.",
     "error.childrenOpen": "%s still has an unfinished child card — finish or cancel it first.",
     // ADR 0027 §6.1 — the evolution APPROVE gate. The two shaped failures have
     // their own sentences; this one is the generic "not every criterion is met".
@@ -398,6 +399,7 @@ export const EXTRA = {
     "error.claimOnBacklog": "%s 位于 Backlog，其中的卡片不能认领。",
     "error.acceptanceForbidden": "按这张卡的验收模式，%s 不能由你关闭。",
     "error.reviewPending": "%s 本轮仍有一张未解决的审核卡 —— 请先完成或取消它。",
+    "error.reviewAuthorMismatch": "只有该审核卡指派的评审者（或人工）才能写入报告。",
     "error.childrenOpen": "%s 仍有未完成的子任务卡 —— 请先完成或取消它。",
     "error.acceptanceIncomplete": "本轮报告未能满足全部冻结的验收判据。",
     "error.evolutionCriterionNa": "冻结的持续改进判据不能用“不适用”作答 —— 请给出证据，或驳回本轮。",

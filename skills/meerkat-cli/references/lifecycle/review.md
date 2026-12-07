@@ -233,9 +233,9 @@ the next pass.
 
 ## Review-side refusals
 
-A review card can be refused by the same codes as any other card — `REPORT_REQUIRED`,
-`REPORT_ROUND_MISMATCH`, `ACCEPTANCE_FORBIDDEN`, `REVIEW_PENDING`, `REVIEW_REQUIRED`,
-`REVIEW_CARD_MARKER_INVALID`, `VALIDATION_FAILED` — plus `INVALID_TRANSITION` for a reopen.
+A review card can be refused by `REPORT_REQUIRED`, `REPORT_ROUND_MISMATCH`,
+`ACCEPTANCE_FORBIDDEN`, `REVIEW_PENDING`, `REVIEW_REQUIRED`, `REVIEW_CARD_MARKER_INVALID`,
+`REVIEW_AUTHOR_MISMATCH`, `VALIDATION_FAILED` — plus `INVALID_TRANSITION` for a reopen.
 (`in_review → canceled` is legal since TP-0125.) The reopen, parent/child and review-of-review refusals are
 also database triggers, so a raw writer cannot bypass the command layer. The full
 table, with when each fires, is in
