@@ -26,6 +26,7 @@ import {
 import {
   ACCEPTANCE_MODE,
   ACTIVITY_EVENT,
+  BLOCKED_REASON,
   COMMENT_KIND,
   DICTIONARY_KIND,
 } from "../../foundation/board-vocabulary.mjs";
@@ -2014,6 +2015,124 @@ export function reopenStatus(ctx, input) {
     });
   }
   return task;
+}
+
+/**
+ * Atomically park a card for a human: append the `question` comment (when
+ * provided), move the card to `blocked` with its `blocked_reason`, and record
+ * `meta.loop_hold_code` / `meta.loop_hold_at` — all inside one SQLite
+ * transaction so a refused move never leaves an orphan comment or partial meta.
+ *
+ * @param {object} ctx
+ * @param {{
+ *   id: string,
+ *   code: string,
+ *   blockedReason?: string,
+ *   reason?: string,
+ *   body?: string|null,
+ *   holdAt?: string|null,
+ *   ifVersion?: number,
+ *   actor: object,
+ * }} input
+ */
+export function holdTask(ctx, input) {
+  const code = typeof input.code === "string" ? input.code.trim() : "";
+  if (code === "") {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+      message: "holdTask: code is required",
+      details: { field: "code" },
+    });
+  }
+  const blockedReason =
+    typeof input.blockedReason === "string" && input.blockedReason.trim() !== ""
+      ? input.blockedReason.trim()
+      : BLOCKED_REASON.RESOURCE;
+  const reason =
+    typeof input.reason === "string" && input.reason.trim() !== ""
+      ? input.reason.trim()
+      : "the loop stopped dispatching after repeated failures";
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  const holdAt =
+    typeof input.holdAt === "string" && input.holdAt.trim() !== ""
+      ? input.holdAt.trim()
+      : ctx.now();
+
+  return transaction(
+    ctx.db,
+    () => {
+      if (body !== "") {
+        addComment(ctx, {
+          taskId: input.id,
+          body,
+          kind: COMMENT_KIND.QUESTION,
+          actor: input.actor,
+        });
+      }
+      moveStatus(ctx, {
+        id: input.id,
+        to: STATUS.BLOCKED,
+        blockedReason,
+        reason,
+        ifVersion: input.ifVersion,
+        actor: input.actor,
+      });
+      return updateTask(ctx, {
+        id: input.id,
+        patch: {
+          meta: {
+            loop_hold_code: code,
+            loop_hold_at: holdAt,
+          },
+        },
+        actor: input.actor,
+      });
+    },
+    { op: "tasks.hold" },
+  );
+}
+
+/**
+ * Atomically release a card back to `todo` after a transient failure and
+ * append an explanatory `note` comment — all inside one SQLite transaction.
+ *
+ * @param {object} ctx
+ * @param {{
+ *   id: string,
+ *   reason?: string,
+ *   body?: string|null,
+ *   ifVersion?: number,
+ *   actor: object,
+ * }} input
+ */
+export function releaseTask(ctx, input) {
+  const reason =
+    typeof input.reason === "string" && input.reason.trim() !== ""
+      ? input.reason.trim()
+      : "transient failure; returned to the queue";
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+
+  return transaction(
+    ctx.db,
+    () => {
+      const moved = moveStatus(ctx, {
+        id: input.id,
+        to: STATUS.TODO,
+        reason,
+        ifVersion: input.ifVersion,
+        actor: input.actor,
+      });
+      if (body !== "") {
+        addComment(ctx, {
+          taskId: input.id,
+          body,
+          kind: COMMENT_KIND.NOTE,
+          actor: input.actor,
+        });
+      }
+      return moved;
+    },
+    { op: "tasks.release" },
+  );
 }
 
 /**

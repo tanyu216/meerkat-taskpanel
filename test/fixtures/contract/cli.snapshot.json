@@ -5319,6 +5319,65 @@
           "flags": []
         },
         {
+          "name": "hold",
+          "positionals": [
+            {
+              "name": "ref",
+              "summary": "Task id or identifier."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "blocked-reason",
+              "as": "string",
+              "value": "<class>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "body",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "code",
+              "as": "string",
+              "value": "<code>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "hold-at",
+              "as": "string",
+              "value": "<iso>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "reason",
+              "as": "string",
+              "value": "<why>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
           "name": "list",
           "positionals": [],
           "flags": [
@@ -5606,6 +5665,41 @@
               "flag": "workflow",
               "as": "boolean",
               "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
+          "name": "release",
+          "positionals": [
+            {
+              "name": "ref",
+              "summary": "Task id or identifier."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "body",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "reason",
+              "as": "string",
+              "value": "<why>",
               "required": false,
               "repeat": false,
               "short": null

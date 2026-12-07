@@ -4927,14 +4927,11 @@ describe("a clean exit is a transient crash", () => {
     assert.equal(row.recoveries, 3);
     assert.equal(row.attempts, 0, "three clean exits still spend no delivery attempt");
     const recorded = calls();
-    const commentAt = recorded.findIndex(
-      (argv) => argv.includes("comment") && argv.includes("add") && argv.includes("T-1"),
+    const holdCall = recorded.find(
+      (argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1"),
     );
-    const moveAt = recorded.findIndex(
-      (argv) => argv.includes("move") && argv.includes("T-1") && argv.includes("blocked"),
-    );
-    assert.ok(commentAt >= 0, `the park carries its reason: ${JSON.stringify(recorded)}`);
-    assert.ok(moveAt > commentAt, "holdCard comments, then parks the card");
+    assert.ok(holdCall, `holdCard invokes atomic issue hold: ${JSON.stringify(recorded)}`);
+    assert.ok(holdCall.includes("--file") && holdCall.includes("-"), "the atomic hold carries its note via stdin");
     assert.equal(
       recorded.some((argv) => argv.includes("move") && argv.includes("todo")),
       false,

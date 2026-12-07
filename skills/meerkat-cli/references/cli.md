@@ -57,6 +57,8 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | `issue update <ref> [--title] [--description-file <path\|->] [--priority] [--kind] [--label]… [--meta k=v]… [--goal <text>] [--criterion <text>]… [--criterion-command <text>=<cmd>]… [--evolution-slice-rounds <n>] [--evolution-max-rounds <n>] [--evolution-freeze] [--acceptance <text>]… [--drop-acceptance <text>]… [--acceptance-revision <n>] [--acceptance-mode off\|auto\|human [--reason "<why>"]]` | See [cli/issue.md](cli/issue.md). |
 | `issue move <ref> <status> [--allow-steal --reason "<why>"] [--no-report --reason "<why>"] [--awaiting-reason E1..E5] [--question "<text>"] [--blocked-reason <word>]` | See [cli/issue.md](cli/issue.md). |
 | `issue reopen <ref> --reason "<why>"` | See [cli/issue.md](cli/issue.md). |
+| `issue hold <ref> --code <code> [--blocked-reason <class>] [--reason "<why>"] [--body "<text>" \| --file <path\|->] [--hold-at <iso>]` | See [cli/issue.md](cli/issue.md). Atomically comments, moves to `blocked`, and writes `loop_hold_*` meta. |
+| `issue release <ref> [--reason "<why>"] [--body "<text>" \| --file <path\|->]` | See [cli/issue.md](cli/issue.md). Atomically moves to `todo` and appends a `note` comment. |
 | `issue claim <ref> [--check-blockers] [--allow-steal --reason "<why>"]` | See [cli/issue.md](cli/issue.md). |
 | `issue heartbeat <ref>` | See [cli/issue.md](cli/issue.md). |
 | `issue wait <ref> [--question <comment-id>] [--timeout <ms>] [--interval <ms>] [--heartbeat <sec>]` | See [cli/issue.md](cli/issue.md). |
