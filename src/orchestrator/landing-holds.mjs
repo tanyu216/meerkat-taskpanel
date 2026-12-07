@@ -17,12 +17,10 @@
  * Node builtins only; the file lives beside the deferral ledger.
  */
 
-import { existsSync } from "node:fs";
-
 import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
 import { statePathsForDir } from "../foundation/loop-state.mjs";
 import { resolveWakeTarget } from "../foundation/project-dir.mjs";
-import { readJsonFile, writeJsonFile } from "./queue.mjs";
+import { createCardLedgerStore } from "./loop-store.mjs";
 import { laneLandingState } from "./workspace.mjs";
 
 export const LANDING_HOLD_VERSION = 1;
@@ -78,8 +76,14 @@ export function landingHoldPath(stateDir) {
   return statePathsForDir(stateDir).landingHolds;
 }
 
+const landingHoldStore = createCardLedgerStore({
+  pathOf: landingHoldPath,
+  version: LANDING_HOLD_VERSION,
+  label: "landing-hold ledger",
+});
+
 export function emptyLandingHoldLedger() {
-  return { version: LANDING_HOLD_VERSION, cards: {} };
+  return landingHoldStore.empty();
 }
 
 /**
@@ -93,36 +97,12 @@ export function emptyLandingHoldLedger() {
  * @returns {{value: {version: number, cards: object}, error: string|null}}
  */
 export function readLandingHoldLedger(stateDir) {
-  const path = landingHoldPath(stateDir);
-  if (!existsSync(path)) return { value: emptyLandingHoldLedger(), error: null };
-  const read = readJsonFile(path, null);
-  if (read.error !== null) return { value: emptyLandingHoldLedger(), error: read.error };
-  const value = read.value;
-  const cards = value?.cards;
-  if (
-    value === null ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    (cards !== undefined &&
-      (cards === null || typeof cards !== "object" || Array.isArray(cards)))
-  ) {
-    return {
-      value: emptyLandingHoldLedger(),
-      error: `${path}: not a landing-hold ledger`,
-    };
-  }
-  return {
-    value: { version: LANDING_HOLD_VERSION, cards: cards ?? {} },
-    error: null,
-  };
+  return landingHoldStore.read(stateDir);
 }
 
 /** @param {string} stateDir @param {{version: number, cards: object}} ledger */
 export function writeLandingHoldLedger(stateDir, ledger) {
-  return writeJsonFile(landingHoldPath(stateDir), {
-    version: LANDING_HOLD_VERSION,
-    cards: ledger?.cards ?? {},
-  });
+  return landingHoldStore.write(stateDir, ledger);
 }
 
 /**
@@ -169,39 +149,40 @@ export function recordLandingHold(
     .map((line) => String(line ?? ""))
     .filter((line) => line.trim() !== "")
     .slice(0, LANDING_CONFLICT_MAX);
-  const { value, error } = readLandingHoldLedger(stateDir);
-  const previous = value.cards[id];
-  const sameRound =
-    previous !== null &&
-    typeof previous === "object" &&
-    !Array.isArray(previous) &&
-    Number(previous.round ?? 1) === nextRound;
-  const entry = sameRound
-    ? {
-        ...previous,
-        kind: holdKind,
-        code: String(code ?? previous.code ?? LANDING_HOLD_CODE),
-        project_dir: String(projectDir ?? previous.project_dir ?? ""),
-        dirty: paths,
-        conflicts: conflictPaths,
-        count: Number(previous.count ?? 0) + 1,
-        last_at: at,
-      }
-    : {
-        identifier: id,
-        round: nextRound,
-        kind: holdKind,
-        code: String(code ?? LANDING_HOLD_CODE),
-        project_dir: String(projectDir ?? ""),
-        dirty: paths,
-        conflicts: conflictPaths,
-        count: 1,
-        first_at: at,
-        last_at: at,
-      };
-  value.cards[id] = entry;
-  const written = writeLandingHoldLedger(stateDir, value);
-  return { ok: written.ok, entry, error: written.error ?? error ?? null };
+  const updated = landingHoldStore.update(stateDir, (value) => {
+    const previous = value.cards[id];
+    const sameRound =
+      previous !== null &&
+      typeof previous === "object" &&
+      !Array.isArray(previous) &&
+      Number(previous.round ?? 1) === nextRound;
+    const entry = sameRound
+      ? {
+          ...previous,
+          kind: holdKind,
+          code: String(code ?? previous.code ?? LANDING_HOLD_CODE),
+          project_dir: String(projectDir ?? previous.project_dir ?? ""),
+          dirty: paths,
+          conflicts: conflictPaths,
+          count: Number(previous.count ?? 0) + 1,
+          last_at: at,
+        }
+      : {
+          identifier: id,
+          round: nextRound,
+          kind: holdKind,
+          code: String(code ?? LANDING_HOLD_CODE),
+          project_dir: String(projectDir ?? ""),
+          dirty: paths,
+          conflicts: conflictPaths,
+          count: 1,
+          first_at: at,
+          last_at: at,
+        };
+    value.cards[id] = entry;
+    return { value, changed: true, result: entry };
+  });
+  return { ok: updated.ok, entry: updated.result ?? null, error: updated.error };
 }
 
 /**
@@ -213,11 +194,12 @@ export function recordLandingHold(
 export function clearLandingHold(stateDir, identifier) {
   const id = String(identifier ?? "").trim();
   if (id === "") return { ok: true, cleared: false, error: null };
-  const { value } = readLandingHoldLedger(stateDir);
-  if (value.cards[id] === undefined) return { ok: true, cleared: false, error: null };
-  delete value.cards[id];
-  const written = writeLandingHoldLedger(stateDir, value);
-  return { ok: written.ok, cleared: true, error: written.error };
+  const updated = landingHoldStore.update(stateDir, (value) => {
+    if (value.cards[id] === undefined) return { value, changed: false, result: false };
+    delete value.cards[id];
+    return { value, changed: true, result: true };
+  });
+  return { ok: updated.ok, cleared: updated.result === true, error: updated.error };
 }
 
 /**
@@ -379,24 +361,25 @@ export function markLandingHoldNotified(stateDir, identifier, { round, key, now 
   if (id === "" || typeof key !== "string" || key === "") {
     return { ok: true, marked: false, error: null };
   }
-  const { value, error } = readLandingHoldLedger(stateDir);
-  const entry = value.cards[id];
-  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-    return { ok: true, marked: false, error: null };
-  }
-  if (round !== undefined && Number(entry.round ?? 1) !== Number(round)) {
-    return { ok: true, marked: false, error: null };
-  }
-  value.cards[id] = {
-    ...entry,
-    notified_key: key,
-    notified_at: typeof now === "string" && now !== "" ? now : new Date().toISOString(),
-  };
-  const written = writeLandingHoldLedger(stateDir, value);
+  const updated = landingHoldStore.update(stateDir, (value) => {
+    const entry = value.cards[id];
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      return { value, changed: false, result: false };
+    }
+    if (round !== undefined && Number(entry.round ?? 1) !== Number(round)) {
+      return { value, changed: false, result: false };
+    }
+    value.cards[id] = {
+      ...entry,
+      notified_key: key,
+      notified_at: typeof now === "string" && now !== "" ? now : new Date().toISOString(),
+    };
+    return { value, changed: true, result: true };
+  });
   return {
-    ok: written.ok === true,
-    marked: written.ok === true,
-    error: written.error ?? error ?? null,
+    ok: updated.ok === true,
+    marked: updated.ok === true && updated.result === true,
+    error: updated.error,
   };
 }
 

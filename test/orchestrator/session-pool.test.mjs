@@ -3433,6 +3433,64 @@ describe("worker session resume", () => {
     assert.ok(state.projects[workerKey("T-1", 2)]);
   });
 
+  it("retires earlier-round worker records in memory too when opening a fresh stored round", async (t) => {
+    const f = fixture(t);
+    const oldKey = workerKey("T-1", 1);
+    const curKey = workerKey("T-1", 2);
+    const transcriptDir = join(f.dir, "worker-transcripts");
+    mkdirSync(transcriptDir, { recursive: true });
+    const oldTranscript = join(transcriptDir, `${encodeURIComponent(oldKey)}.json`);
+    writeFileSync(oldTranscript, JSON.stringify({ version: 1, turns: [{ kind: "note", text: "old" }] }), "utf8");
+    writeFileSync(
+      join(f.dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        projects: {
+          [oldKey]: {
+            card: "T-1",
+            round: 1,
+            actorKind: "claude",
+            cwd: f.app,
+            worktree: f.app,
+            sessionId: "sess-old",
+            status: "idle",
+            generation: 1,
+          },
+          [curKey]: {
+            card: "T-1",
+            round: 2,
+            actorKind: "claude",
+            cwd: "/old/worktree",
+            worktree: "/old/worktree",
+            sessionId: "sess-r2-old-tree",
+            status: "idle",
+            generation: 1,
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const fake = fakePool();
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(join(f.dir), {
+      id: "T-1-r2",
+      ...card(f, "T-1", f.app),
+      round: 2,
+      worker_key: curKey,
+    });
+    await pool.tick();
+    // A subsequent persistState must not resurrect the retired round-1 record from memory.
+    pool.persistState();
+
+    const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(state.projects[oldKey], undefined, "older round must not be resurrected by persistState");
+    assert.ok(state.projects[curKey], "current round record is persisted");
+  });
+
   it("rekeys a live worker in place on a rework round", async (t) => {
     const f = fixture(t);
     const fake = fakePool();

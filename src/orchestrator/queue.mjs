@@ -17,14 +17,16 @@
  * Node builtins only; no network, no dependencies.
  */
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
 
 import { writeDeliveryRecord } from "./deliveries.mjs";
+import { readJsonFile, writeJsonFile } from "./loop-store.mjs";
+export { readJsonFile, writeJsonFile } from "./loop-store.mjs";
 
 // The names live in the shared foundation module now; re-exported because this
 // module was their first home and the loop tests import them from here.
@@ -125,49 +127,6 @@ export function ensureStateDir(dir) {
     return { ok: true, error: null };
   } catch (err) {
     return { ok: false, error: `${dir}: ${err.message}` };
-  }
-}
-
-/**
- * Read a JSON state file, or `null` when it is missing or unreadable. A corrupt
- * file is reported through `status` so a caller can log it without throwing.
- *
- * @param {string} file
- * @param {*} [fallback]
- * @returns {{value: *, error: string|null}}
- */
-export function readJsonFile(file, fallback = null) {
-  try {
-    if (!existsSync(file)) return { value: fallback, error: null };
-    return { value: JSON.parse(readFileSync(file, "utf8")), error: null };
-  } catch (err) {
-    return { value: fallback, error: `${file}: ${err.message}` };
-  }
-}
-
-/**
- * Atomically replace `file` with `value`. The temp name carries the pid so two
- * writers cannot collide; the rename is the commit point.
- *
- * @param {string} file
- * @param {*} value
- * @returns {{ok: boolean, error: string|null, code: string|null}} the errno
- *   (`ENOSPC`, `EISDIR`, …) of a refused write, so the caller can record it.
- */
-export function writeJsonFile(file, value) {
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-    renameSync(tmp, file);
-    return { ok: true, error: null, code: null };
-  } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      // A stale temp file must not hide the real write error.
-    }
-    return { ok: false, error: `${file}: ${err.message}`, code: err?.code ?? null };
   }
 }
 
