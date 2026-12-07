@@ -111,7 +111,6 @@ import {
   planWorkerOpen,
   readWorkerSessions,
   readWorkerTranscript,
-  retireWorkerGenerations,
   roundOf,
   transcriptFile,
   workerKey,
@@ -1021,8 +1020,10 @@ export function createSessionPool(input = {}) {
       throw new Error(`worker session ${key} is blocked: ${plan.reason}`);
     }
     if (plan.mode === "fresh" && stored !== null && card !== null) {
-      // A round bump starts a new generation; old records/transcripts retire.
-      retireWorkerGenerations(stateDir, card, round);
+      // A round bump starts a new generation; old records/transcripts retire
+      // from the pool's in-memory state so the next persistState cannot
+      // resurrect them.
+      dropOlderWorkerRecords(stateDir, state.projects, card, round);
     }
     if (plan.transcriptReset === true) {
       try {
