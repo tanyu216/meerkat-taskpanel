@@ -673,6 +673,39 @@ export const COMMANDS = [
   },
 
   {
+    name: "settle",
+    summary: "Atomically settle a review outcome (auto_accept, approve, record_verdict, reject_task) in one transaction.",
+    op: TASK_OPS.settle,
+    usage: 'issue settle <id|identifier> --outcome <kind> [--review-ref <ref>] [--meta k=v]… [--must-fix "<text>"]… [--review-note "<text>"] [--body "<text>" | --file <path|->]',
+    positionals: [{ name: "ref", summary: "Original task id or identifier." }],
+    flags: projectFlags(TASK_OPS.settle),
+    async run(ctx) {
+      if (typeof ctx.flags.outcome !== "string" || ctx.flags.outcome.trim() === "") {
+        throw usageError("issue settle: --outcome <auto_accept|approve|record_verdict|reject_task> is required", {
+          fix: "pass the settlement outcome with --outcome",
+        });
+      }
+      const body =
+        ctx.flags.file !== undefined
+          ? await readTextSourceNamed(ctx, ctx.flags.file, "settlement comment body")
+          : ctx.flags.body;
+      const payload = await ctx.client.post(
+        `/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}/settle`,
+        projectBody(TASK_OPS.settle, {
+          outcome: ctx.flags.outcome,
+          review_ref: ctx.flags.reviewRef,
+          meta: metaOf(ctx.flags),
+          body,
+          review_note: ctx.flags.reviewNote,
+          must_fix: ctx.flags.mustFix,
+          if_version: ctx.flags.ifVersion,
+        }),
+      );
+      return { data: payload, human: `settled ${payload.task.identifier} (${ctx.flags.outcome}) → ${payload.task.status}` };
+    },
+  },
+
+  {
     name: "claim",
     summary: "Claim a card — including a stale in_progress claim (reuse, re-claim or takeover).",
     op: TASK_OPS.claim,

@@ -229,6 +229,18 @@ export const SPELLING = Object.freeze({
     body: { value: "<text>", summary: "Optional note comment body written atomically with the release." },
     file: { value: "<path|->", summary: "Read release note body from a file or `-` for stdin." },
   }),
+  [TASK_OPS.settle]: Object.freeze({
+    outcome: {
+      value: "<auto_accept|approve|record_verdict|reject_task>",
+      summary: "Review settlement outcome executed atomically in one transaction.",
+    },
+    review_ref: { value: "<id|identifier>", summary: "Review card to close atomically with this settlement." },
+    meta: { as: "kv" },
+    body: { value: "<text>", summary: "Optional comment body written on the original card." },
+    file: { value: "<path|->", summary: "Read original-card comment body from a file or `-` for stdin." },
+    review_note: { value: "<text>", summary: "Optional note written on the review card before closing it." },
+    must_fix: { value: "<text>", summary: "Must-fix acceptance item appended on reject_task (repeatable)." },
+  }),
   [TASK_OPS.claim]: Object.freeze({
     check_blockers: {
       summary:

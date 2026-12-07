@@ -59,6 +59,7 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 | `issue reopen <ref> --reason "<why>"` | See [cli/issue.md](cli/issue.md). |
 | `issue hold <ref> --code <code> [--blocked-reason <class>] [--reason "<why>"] [--body "<text>" \| --file <path\|->] [--hold-at <iso>]` | See [cli/issue.md](cli/issue.md). Atomically comments, moves to `blocked`, and writes `loop_hold_*` meta. |
 | `issue release <ref> [--reason "<why>"] [--body "<text>" \| --file <path\|->]` | See [cli/issue.md](cli/issue.md). Atomically moves to `todo` and appends a `note` comment. |
+| `issue settle <ref> --outcome <auto_accept\|approve\|record_verdict\|reject_task> [--review-ref <ref>] [--meta k=v]… [--must-fix "<text>"]… [--review-note "<text>"] [--body "<text>" \| --file <path\|->]` | See [cli/issue.md](cli/issue.md). Atomically settles a review outcome in one transaction. |
 | `issue claim <ref> [--check-blockers] [--allow-steal --reason "<why>"]` | See [cli/issue.md](cli/issue.md). |
 | `issue heartbeat <ref>` | See [cli/issue.md](cli/issue.md). |
 | `issue wait <ref> [--question <comment-id>] [--timeout <ms>] [--interval <ms>] [--heartbeat <sec>]` | See [cli/issue.md](cli/issue.md). |

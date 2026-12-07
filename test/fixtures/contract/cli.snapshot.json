@@ -5726,6 +5726,73 @@
           ]
         },
         {
+          "name": "settle",
+          "positionals": [
+            {
+              "name": "ref",
+              "summary": "Original task id or identifier."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "body",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "meta",
+              "as": "kv",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "must-fix",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": true,
+              "short": null
+            },
+            {
+              "flag": "outcome",
+              "as": "string",
+              "value": "<auto_accept|approve|record_verdict|reject_task>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "review-note",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "review-ref",
+              "as": "string",
+              "value": "<id|identifier>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
           "name": "update",
           "positionals": [
             {
