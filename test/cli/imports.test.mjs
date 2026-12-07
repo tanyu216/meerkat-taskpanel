@@ -307,4 +307,21 @@ describe("cli/imports — the loop consumes the toolkit, it does not implement i
       "the retired meerkat-loop skill has no directory in the tree",
     );
   });
+
+  it("orchestrator leaf seams (board-port and runtime) never import passes, runners, board, or session", () => {
+    const leaves = ["src/orchestrator/board-port.mjs", "src/orchestrator/runtime.mjs"];
+    const forbidden = /^src\/orchestrator\/(passes|runners|board|session)\.mjs$/;
+    const violations = [];
+    for (const rel of leaves) {
+      const abs = join(ROOT, rel);
+      assert.equal(existsSync(abs), true, `missing orchestrator leaf: ${rel}`);
+      for (const specifier of importedSpecifiers(readSource(abs))) {
+        const target = specifierTarget(abs, specifier);
+        if (target !== null && forbidden.test(target)) {
+          violations.push(`${rel} imports ${specifier}`);
+        }
+      }
+    }
+    assert.deepEqual(violations, []);
+  });
 });

@@ -117,14 +117,13 @@ import {
   runQuestionTick,
 } from "./runners.mjs";
 import { syncRoleCatalog } from "./role-sync.mjs";
+import { settleIntakeExhausted, settleIntakeUnroutable } from "./board-port.mjs";
 import {
   createLogger,
   isProcessAlive,
   loadRegistry,
   runCli,
   saveRegistry,
-  settleIntakeExhausted,
-  settleIntakeUnroutable,
 } from "./runtime.mjs";
 import { poolStatus } from "./session.mjs";
 
