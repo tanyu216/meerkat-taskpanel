@@ -18,7 +18,7 @@ import { ACCEPTANCE_MODE, COMMENT_KIND, TASK_KIND } from "../../foundation/board
 import { CLI_EXIT, HUMAN_KIND, UNKNOWN_VALUE } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import { norm } from "../../foundation/norm.mjs";
-import { catalogAgentNames, catalogRoleNamed } from "../../foundation/role-catalog.mjs";
+import { resolveCatalogAssignment } from "../../foundation/role-catalog.mjs";
 import {
   defaultRoleCatalogPath,
   readRoleCatalog,
@@ -59,130 +59,15 @@ const metaOf = (flags) => flags.meta;
  * `--assignee-id`, an explicit human assignee, no assignee at all, or no
  * usable catalog (bootstrap — before the supervisor's first sync).
  */
-/** The role catalog's default reviewer, then any reviewer-lane role, then the
- * conventional name. The board never learns roles; this is the CLI's fallback. */
-function defaultReviewerAgent(catalog) {
-  const roles = Array.isArray(catalog?.roles) ? catalog.roles : [];
-  const role =
-    roles.find((candidate) => candidate.default_reviewer === true) ??
-    roles.find((candidate) => Array.isArray(candidate.lanes) && candidate.lanes.includes("reviewer"));
-  return role?.agent ?? "Reviewer";
-}
-
 /**
- * The create/assign assignee range. A review card has one extra rule: its
- * assignee must name a reviewer-lane role, and the structural escapes
- * (`--assignee-id`, `--force-create`, a human assignee) cannot bypass it.
- *
- * Returns the effective assignee (so a review create can apply the default) and
- * the catalog role it names, if any — the one lookup that can also say which
- * platform the assignment is made against (ADR 0041).
- *
- * @returns {{assignee: string|undefined, role: object|null}}
+ * Validate the assignee against the host-local role catalog (ADR 0013) and
+ * derive its `assignee_kind` snapshot (ADR 0041). Absent/malformed catalogs
+ * fall back to the open range until the next sync repairs them.
  */
-function assertAssigneeInCatalog(ctx, { assignee, assigneeId, assigneeKind, forceCreate, reviewOf }) {
+function resolveIssueAssignment(ctx, input) {
   const read = readRoleCatalog(defaultRoleCatalogPath(ctx.env ?? {}, { cwd: ctx.cwd }));
-  // Absent, unreadable or still-empty: the open range, so a first card can be
-  // created before any poll has published a catalog. A malformed file reads the
-  // same way — the next sync repairs it, and a half-read range is worse.
   const catalog = read.ok && read.present === true ? read.catalog : null;
-  const hasCatalog = catalog !== null && catalog.roles.length > 0;
-  const review = typeof reviewOf === "string" && reviewOf.trim() !== "";
-
-  if (review) {
-    if (assigneeKind === HUMAN_KIND) {
-      throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
-        message: "a review card must be assigned to an agent role in the reviewer lane",
-        details: { field: "assignee", assignee_kind: HUMAN_KIND },
-      });
-    }
-    if (typeof assigneeId === "string" && assigneeId.trim() !== "") {
-      throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
-        message: "a review card cannot be assigned by --assignee-id; name a reviewer-lane role",
-        details: { field: "assignee_id" },
-      });
-    }
-    if (forceCreate === true) {
-      throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
-        message: "--force-create cannot bypass the reviewer-lane rule on a review card",
-        details: { field: "force_create" },
-      });
-    }
-    const effective =
-      typeof assignee === "string" && assignee.trim() !== ""
-        ? assignee.trim()
-        : defaultReviewerAgent(catalog);
-    let reviewerRole = null;
-    if (hasCatalog) {
-      const role = catalogRoleNamed(catalog, effective);
-      reviewerRole = role;
-      if (role === null) {
-        throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_IN_CATALOG, {
-          message: `assignee ${JSON.stringify(effective)} is not a role in the local role catalog`,
-          details: { field: "assignee", assignee: effective, roles: catalogAgentNames(catalog) },
-          hint: { fix: "use a discovered role name from `taskctl role list`" },
-        });
-      }
-      if (!Array.isArray(role.lanes) || !role.lanes.includes("reviewer")) {
-        throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
-          message: `assignee ${JSON.stringify(effective)} is not a reviewer-lane role`,
-          details: {
-            field: "assignee",
-            assignee: effective,
-            lanes: role.lanes ?? [],
-            roles: catalog.roles
-              .filter((candidate) => (candidate.lanes ?? []).includes("reviewer"))
-              .map((candidate) => candidate.agent),
-          },
-          hint: { fix: "assign a reviewer-lane role (for example Reviewer)" },
-        });
-      }
-    }
-    return { assignee: effective, role: reviewerRole };
-  }
-
-  if (forceCreate === true) return { assignee, role: null };
-  if (typeof assigneeId === "string" && assigneeId.trim() !== "") return { assignee, role: null };
-  if (assigneeKind === HUMAN_KIND) return { assignee, role: null };
-  if (typeof assignee !== "string" || assignee.trim() === "") return { assignee, role: null };
-  if (!hasCatalog) return { assignee, role: null };
-  const role = catalogRoleNamed(catalog, assignee);
-  if (role !== null) return { assignee, role };
-
-  throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_IN_CATALOG, {
-    message: `assignee ${JSON.stringify(assignee)} is not a role in the local role catalog`,
-    details: {
-      field: "assignee",
-      assignee,
-      roles: catalogAgentNames(catalog),
-    },
-    hint: {
-      fix:
-        "use a discovered role name from `taskctl role list`, or pass --force-create " +
-        "to allow an assignee outside the catalog",
-    },
-  });
-}
-
-/**
- * The kind an assignment is recorded under (ADR 0041).
- *
- * The most specific fact the CLI can know at the moment of assignment is the
- * local role catalog's `installed_on`: a role installed on **exactly one**
- * platform is known to run there, so that platform is the snapshot. Anything
- * else — several platforms, no catalog, a role with no carriers — is honestly
- * unknown at create time, and `agent` is the answer rather than a guess. An
- * explicit `--assignee-kind` always wins; `undefined` leaves the server default
- * (`agent`) in place.
- *
- * @param {string|undefined} explicitKind
- * @param {{installed_on?: string[]}|null} role
- * @returns {string|undefined}
- */
-function derivedAssigneeKind(explicitKind, role) {
-  if (typeof explicitKind === "string" && explicitKind.trim() !== "") return explicitKind;
-  const installed = Array.isArray(role?.installed_on) ? role.installed_on : [];
-  return installed.length === 1 ? installed[0] : undefined;
+  return resolveCatalogAssignment(catalog, input);
 }
 
 // ---------------------------------------------------------------------------
@@ -312,7 +197,7 @@ export const COMMANDS = [
       // The assignee range is the local role catalog; refuse before the board call.
       // A review card also defaults its assignee to the catalog's reviewer and
       // must name a reviewer-lane role.
-      const { assignee, role: assigneeRole } = assertAssigneeInCatalog(ctx, {
+      const { assignee, assigneeKind } = resolveIssueAssignment(ctx, {
         assignee: flags.assignee,
         assigneeId: flags.assigneeId,
         assigneeKind: flags.assigneeKind,
@@ -341,7 +226,7 @@ export const COMMANDS = [
         // ADR 0041 — the assignment's snapshot: an explicit kind, else the
         // platform a single-platform catalog role is installed on, else the
         // server's honest `agent` default.
-        assignee_kind: derivedAssigneeKind(flags.assigneeKind, assigneeRole),
+        assignee_kind: assigneeKind,
         assignee_id: flags.assigneeId,
         reporter: flags.reporter,
         reporter_kind: flags.reporterKind,
@@ -983,7 +868,7 @@ export const COMMANDS = [
     positionals: [{ name: "ref", summary: "Task id or identifier." }],
     flags: projectFlags(TASK_OPS.assign),
     async run(ctx) {
-      const { assignee, role: assigneeRole } = assertAssigneeInCatalog(ctx, {
+      const { assignee, assigneeKind } = resolveIssueAssignment(ctx, {
         assignee: ctx.flags.assignee,
         assigneeId: ctx.flags.assigneeId,
         assigneeKind: ctx.flags.assigneeKind,
@@ -993,7 +878,7 @@ export const COMMANDS = [
         assignee,
         // ADR 0041 — a reassignment overwrites the snapshot with the same
         // derivation `create` uses.
-        assignee_kind: derivedAssigneeKind(ctx.flags.assigneeKind, assigneeRole),
+        assignee_kind: assigneeKind,
         assignee_id: ctx.flags.assigneeId,
         reporter: ctx.flags.reporter,
         reporter_kind: ctx.flags.reporterKind,
