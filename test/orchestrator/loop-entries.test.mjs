@@ -3828,10 +3828,10 @@ describe("patrol admission settlement", () => {
     return { dir, record, input, stopped, discarded };
   }
 
-  /** The board moves this fixture made, as the argv tail from `issue`. */
+  /** The board hold/release transitions this fixture made, as the argv tail from `issue`. */
   function moves(record) {
     return calls(record)
-      .filter((call) => call.includes("issue") && call.includes("move"))
+      .filter((call) => call.includes("issue") && (call.includes("hold") || call.includes("release")))
       .map((call) => call.slice(call.indexOf("issue")));
   }
 
@@ -3847,7 +3847,7 @@ describe("patrol admission settlement", () => {
     });
     assert.deepEqual(result, { ok: false });
     assert.deepEqual(moves(f.record), [
-      ["issue", "move", "T-1", "todo", "--reason", "no reviewer-lane executor"],
+      ["issue", "release", "T-1", "--reason", "no reviewer-lane executor", "--file", "-"],
     ]);
     assert.equal(readDeferralLedger(f.dir).value.cards["T-1"].count, 1);
     assert.deepEqual(f.stopped, [{ ref: "T-1", out: "/tmp/T-1.md" }], "the watch is released");
@@ -3861,15 +3861,14 @@ describe("patrol admission settlement", () => {
     await settle();
     await settle();
     assert.deepEqual(
-      moves(f.record).map((call) => call[3]),
-      ["todo", "todo"],
+      moves(f.record).map((call) => call[1]),
+      ["release", "release"],
       "the first two failures hand the claim back",
     );
     await settle();
     const held = moves(f.record).at(-1);
-    assert.deepEqual(held.slice(0, 6), [
-      "issue", "move", "T-1", "blocked", "--blocked-reason", "resource",
-    ]);
+    assert.deepEqual(held.slice(0, 3), ["issue", "hold", "T-1"]);
+    assert.equal(held[held.indexOf("--blocked-reason") + 1], "resource");
     assert.equal(
       readDeferralLedger(f.dir).value.cards["T-1"],
       undefined,
@@ -3917,9 +3916,9 @@ describe("patrol admission settlement", () => {
     assert.deepEqual(moves(f.record), [], "an admission failure never moves the card");
     const fifth = await record(5);
     assert.equal(fifth.held, true);
-    assert.deepEqual(moves(f.record).at(-1).slice(0, 6), [
-      "issue", "move", "T-2", "blocked", "--blocked-reason", "external",
-    ]);
+    const held = moves(f.record).at(-1);
+    assert.deepEqual(held.slice(0, 3), ["issue", "hold", "T-2"]);
+    assert.equal(held[held.indexOf("--blocked-reason") + 1], "external");
     assert.equal(readDeferralLedger(f.dir).value.cards["T-2"], undefined);
   });
 });

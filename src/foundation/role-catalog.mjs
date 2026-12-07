@@ -22,7 +22,7 @@
  * that silently drops a role is worse than falling back to the open range.
  */
 
-import { ROLE_LANE } from "./board-vocabulary.mjs";
+import { DICTIONARY_KIND, ROLE_LANE } from "./board-vocabulary.mjs";
 import { HUMAN_KIND } from "./constants.mjs";
 import { DomainError, ERROR_CODE } from "./errors.mjs";
 import {
@@ -827,7 +827,7 @@ export function resolveCatalogAssignment(
       if (role === null) {
         throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_IN_CATALOG, {
           message: `assignee ${JSON.stringify(effective)} is not a role in the local role catalog`,
-          details: { assignee: effective, roles: catalogAgentNames(catalog) },
+          details: { field: DICTIONARY_KIND.ASSIGNEE, assignee: effective, roles: catalogAgentNames(catalog) },
           hint: { fix: "use a discovered role name from `taskctl role list`" },
         });
       }
@@ -835,6 +835,7 @@ export function resolveCatalogAssignment(
         throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
           message: `assignee ${JSON.stringify(effective)} is not a reviewer-lane role`,
           details: {
+            field: DICTIONARY_KIND.ASSIGNEE,
             assignee: effective,
             lanes: role.lanes ?? [],
             roles: catalog.roles
@@ -871,6 +872,7 @@ export function resolveCatalogAssignment(
   throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_IN_CATALOG, {
     message: `assignee ${JSON.stringify(assignee)} is not a role in the local role catalog`,
     details: {
+      field: DICTIONARY_KIND.ASSIGNEE,
       assignee,
       roles: catalogAgentNames(catalog),
     },
