@@ -345,6 +345,7 @@ npm run check
 | **看板 API 与前端** | `src/server/` —— 完整的看板 HTTP API 及其 SSE 流；`web/` —— 构建到 `web/dist` 的 Vue 3 看板 | *已落地* |
 | **supervisor + director** | `skills/meerkat-director/` 与五个角色 skill —— 外部 supervisor：60 秒 ping、600 秒确定性 tick（SLA 巡检 → workflow → poll）、多平台会话池与 director 专用决策会话；只通过 `taskctl` 驱动看板 | *已落地* |
 | **对话台** | `skills/meerkat-chat/` —— 人的实时视图：进展、awaiting 问题、待验收、看板健康与异常卡分诊；以 `--as-human` 原样记录人的话 | *已落地* |
+| **LLM 路由规则** | 在 UI 中编辑大模型路由规则，按任务特征（如类型、角色、优先级等）自动切换使用的 LLM —— 可用模型由 CLI 按 agent 类型分别上报，不同 agent 支持的模型集合各不相同 | *（规划中）* |
 | **运行中引导** | 在 Agent 运行中途进行引导 —— 回复可以直接落入当前轮次而非下一轮：消息持久化为补充行并附带按次运行的回执（已送达 / 失败 / 可重试），Agent 绝不会自我引导，单次运行最多接受几条 | *（规划中）* |
 | **Autopilots** | 定时建卡 —— cron 触发器配合 runbook 提示词与指派角色，每次触发向现有队列提交一张真实卡片：容忍离线（卡片持久化直到 loop 认领）且幂等（租约与唯一槽位防止重复触发；逾期触发直接放弃），调度状态保存在数据库中 | *（规划中）* |
 | **预览环境** | 仓库在 `environments.toml` 中声明运行方式（start / ready / stop / TTL）；Agent 拉起受管预览并分配独立端口段 —— 就绪探针、跨重启保留的 TTL 生命周期限制 —— 卡片携带 URL、脱敏日志尾部与崩溃摘录，让评审 UI 改动变成点开一个链接 | *（规划中）* |
