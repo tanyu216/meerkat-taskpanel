@@ -68,7 +68,11 @@ import { createKindPool } from "./kind-session.mjs";
 import { agentPaths } from "./options.mjs";
 import { createQuestionLane } from "./question-lane.mjs";
 import { createSessionDrains } from "./session-drains.mjs";
-import { advanceUsageSession, createSessionTelemetry } from "./session-telemetry.mjs";
+import {
+  advanceUsageSession,
+  createSessionTelemetry,
+  TELEMETRY_SYNC_MS,
+} from "./session-telemetry.mjs";
 import {
   readCardForRedispatch,
   readCheckpointOutcome,
@@ -702,6 +706,7 @@ export function createSessionPool(input = {}) {
   }
 
   function workerPersistRecord(entry, previous = {}) {
+    if (entry.busy === true) sampleActiveTurnDuration(entry);
     const worker = entry.worker ?? {};
     const pid = entry.handle?.pid ?? null;
     return {
@@ -1232,11 +1237,12 @@ export function createSessionPool(input = {}) {
           });
         }
       }
-      // TP-0417 · P2 / TP-0418 · P3 — one normalized usage event per runtime
-      // report, at the turn boundary. The adapter says whether the reading is
-      // cumulative (Claude/Codex) or per message (Pi); the accumulator applies
-      // it, and the close that follows the turn carries the merged snapshot —
-      // nothing is streamed mid-turn (plan §6.1, decision D5). A changed native
+      // TP-0417 · P2 / TP-0418 · P3 / TP-0666 — one normalized usage event per
+      // runtime report. The adapter says whether the reading is cumulative
+      // (Claude/Codex/Antigravity) or per message (Pi); the accumulator applies
+      // it immediately in memory and flushes to `sessions.state.json` and the
+      // board session on a throttled cadence while the turn runs, with the
+      // terminal close carrying the final settled snapshot. A changed native
       // id restarts the counters **before** the values land, the same order the
       // `init` branch uses.
       if (event.type === "usage") applyUsageEvent(eventSession, event);
@@ -1352,6 +1358,7 @@ export function createSessionPool(input = {}) {
   }
 
   async function closeEntry(entry, { dropSession = false, boardStatus = SESSION_STATUS.CLOSED } = {}) {
+    await drainBoardSessionSync(entry);
     closeBoardSession(entry, boardStatus);
     try {
       await entry.handle.close();
@@ -1390,6 +1397,11 @@ export function createSessionPool(input = {}) {
    */
   const {
     sessionTelemetryOf,
+    beginTurnTelemetry,
+    sampleActiveTurnDuration,
+    syncLiveTurnTelemetry,
+    finishTurnTelemetry,
+    drainBoardSessionSync,
     recordSkillEvidence,
     applyUsageEvent,
     registerBoardSession,
@@ -2056,7 +2068,29 @@ export function createSessionPool(input = {}) {
       return { stop };
     };
 
-    const sendCardTurn = async (job) => {
+    /**
+     * Periodically flush live `active_ms` and accumulated mid-turn usage to
+     * `sessions.state.json` and the board session row during a long turn.
+     */
+    const startTurnTelemetrySync = (job) => {
+      const every = Math.max(1, Number(opts.telemetrySyncMs ?? TELEMETRY_SYNC_MS));
+      let stopped = false;
+      const stop = () => {
+        if (stopped) return;
+        stopped = true;
+        clearInterval(timer);
+      };
+      const timer = setInterval(() => {
+        if (stopped) return;
+        const entry = job.entry;
+        if (entry === undefined || entry === null || entry.busy !== true) return;
+        syncLiveTurnTelemetry(entry, { minIntervalMs: Math.floor(every / 2) });
+      }, every);
+      timer.unref?.();
+      return { stop };
+    };
+
+    const sendCardTurn = async (job, turnStartedAt = now()) => {
       const row = job.cards[0];
       const plan = job.entry.worker?.planMode ?? "fresh";
       // A rework is not a question-lane resume: its delta prompt is the answer,
@@ -2099,6 +2133,7 @@ export function createSessionPool(input = {}) {
           // closed/failed on every terminal branch below. The job names the role
           // skill this dispatch opened with.
           registerBoardSession(entry, row, job);
+          beginTurnTelemetry(entry, turnStartedAt);
           let opened = { ok: true, sent: false };
           if (!skipOpener) {
             opened = await ensureOpener(
@@ -2247,6 +2282,7 @@ export function createSessionPool(input = {}) {
     // path the turn takes.
     const sendCardJob = async (job) => {
       const pulse = startCardPulse(job);
+      const telemetrySync = startTurnTelemetrySync(job);
       const startedAt = now();
       let outcome = "failed";
       let error = null;
@@ -2254,7 +2290,7 @@ export function createSessionPool(input = {}) {
       // cross-check on the log line, never the duration source (TP-0418, plan §4.2.3).
       let runtimeDurationMs = null;
       try {
-        const result = await sendCardTurn(job);
+        const result = await sendCardTurn(job, startedAt);
         const turn = result?.outcome;
         // TP-0480 — a turn the pool stopped because the card left its claim
         // cycle is `interrupted`, not `failed`. The adapter's terminal error
@@ -2273,21 +2309,19 @@ export function createSessionPool(input = {}) {
         return result;
       } finally {
         pulse.stop();
+        telemetrySync.stop();
+        await drainBoardSessionSync(job.entry ?? null);
         // A turn has no wall-clock bound; its duration is the fact that makes a
         // stalled pool visible. One `card_turn` record per finished turn, in
         // the same shape as `skill_opener`: the age distribution is computed
         // from these lines, never from a timer.
         const durationMs = Math.max(0, now() - startedAt);
-        // TP-0416 — the same wall clock becomes the session's duration
-        // telemetry: the last turn's reading, the running total and the count
-        // (plan §3.2, §6.4). Recorded before settlement, so the close that
-        // follows carries it; if the row was already closed (an interrupt), the
-        // next register writes the accumulated counters.
-        const telemetry = sessionTelemetryOf(job.entry ?? null);
-        if (telemetry !== null) {
-          telemetry.lastTurnMs = durationMs;
-          telemetry.activeMs = (Number.isInteger(telemetry.activeMs) ? telemetry.activeMs : 0) + durationMs;
-          telemetry.turns = (Number.isInteger(telemetry.turns) ? telemetry.turns : 0) + 1;
+        // TP-0416 / TP-0666 — settle the wall clock onto the session's duration
+        // telemetry without double-counting mid-turn live snapshots. Recorded
+        // before settlement, so the close that follows carries it; if the row
+        // was already closed (an interrupt), the next register writes the
+        // accumulated counters.
+        if (finishTurnTelemetry(job.entry ?? null, durationMs)) {
           persistState();
         }
         const timing = {
@@ -3270,6 +3304,7 @@ export function createSessionPool(input = {}) {
         const deadline = Date.now() + RECONCILE_BOARD_BUDGET_MS;
         for (const entry of [...sessions.values()]) {
           if (Date.now() > deadline) break;
+          await drainBoardSessionSync(entry);
           closeBoardSession(entry, SESSION_STATUS.CLOSED);
         }
       }

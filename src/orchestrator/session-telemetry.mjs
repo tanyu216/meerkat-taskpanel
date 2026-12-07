@@ -28,6 +28,32 @@ import { roundOf } from "./worker-session.mjs";
 export const SKILL_SOURCES = Object.freeze(["host-inject", "opener", "slash", "skill-tool", "file-read"]);
 export const SKILL_EVIDENCE_LIMIT = 100;
 
+/**
+ * Default throttle interval for mid-turn live telemetry refreshes (sessions.state.json
+ * on streaming `usage` bursts and async board `session set` syncs). `opts.telemetrySyncMs`
+ * is a test seam, never a configuration key.
+ */
+export const TELEMETRY_SYNC_MS = 30_000;
+
+/** Compact fingerprint so unchanged snapshots skip redundant board writes. */
+function boardSyncFingerprint(telemetry) {
+  if (telemetry === null || telemetry === undefined) return "";
+  return JSON.stringify([
+    telemetry.usageSession ?? null,
+    telemetry.activeMs ?? null,
+    telemetry.turns ?? null,
+    telemetry.tokensInput ?? null,
+    telemetry.tokensOutput ?? null,
+    telemetry.tokensCacheRead ?? null,
+    telemetry.tokensCacheWrite ?? null,
+    telemetry.costUsd ?? null,
+    telemetry.tokenSource ?? null,
+    telemetry.runtimeVersion ?? null,
+    telemetry.models ?? [],
+    Array.isArray(telemetry.skills) ? telemetry.skills.length : 0,
+  ]);
+}
+
 /** @param {() => number} now */
 function nowIso(now) {
   return new Date(now()).toISOString();
@@ -177,6 +203,188 @@ export function createSessionTelemetry(deps) {
   } = deps;
 
   let skillEvidenceWarned = false;
+  const telemetrySyncMs = Math.max(1, Number(opts?.telemetrySyncMs ?? TELEMETRY_SYNC_MS));
+  /**
+   * In-flight turn duration & throttle state per live session entry.
+   * Kept out of `worker.telemetry` so `sessions.state.json` keeps its exact
+   * schema and mid-turn snapshots compute `baseActiveMs + elapsed` without
+   * double-counting on turn settlement.
+   */
+  const activeTurns = new WeakMap();
+
+  /** Re-anchor an active turn when `advanceUsageSession` replaces telemetry mid-turn. */
+  function reconcileActiveTurnTelemetry(turn, telemetry) {
+    if (turn.telemetryRef === telemetry) return false;
+    turn.telemetryRef = telemetry;
+    turn.baseActiveMs =
+      Number.isInteger(telemetry.activeMs) && telemetry.activeMs >= 0 ? telemetry.activeMs : 0;
+    const parsedStart =
+      typeof telemetry.startedAt === "string" ? Date.parse(telemetry.startedAt) : Number.NaN;
+    turn.startedAt = Number.isFinite(parsedStart) ? parsedStart : now();
+    return true;
+  }
+
+  /**
+   * Begin tracking live duration & throttled syncs for one in-flight turn.
+   * Idempotent for the same entry so retries inside one turn never reset `baseActiveMs`.
+   */
+  function beginTurnTelemetry(entry, startedAt = now()) {
+    const telemetry = sessionTelemetryOf(entry);
+    if (telemetry === null) return null;
+    const existing = activeTurns.get(entry);
+    if (existing !== undefined) {
+      reconcileActiveTurnTelemetry(existing, telemetry);
+      return existing;
+    }
+    const startMs = Number.isFinite(startedAt) ? startedAt : now();
+    const currentTime = now();
+    const baseActiveMs =
+      Number.isInteger(telemetry.activeMs) && telemetry.activeMs >= 0 ? telemetry.activeMs : 0;
+    const turn = {
+      startedAt: startMs,
+      baseActiveMs,
+      telemetryRef: telemetry,
+      lastPersistAt: currentTime,
+      lastBoardSyncAt: currentTime,
+      lastSyncedKey: boardSyncFingerprint(telemetry),
+    };
+    activeTurns.set(entry, turn);
+    return turn;
+  }
+
+  /**
+   * Refresh `telemetry.activeMs` from the active turn's baseline + elapsed wall clock.
+   * Monotonic (`Math.max`) so repeated samples never regress or double-count.
+   */
+  function sampleActiveTurnDuration(entry) {
+    const turn = activeTurns.get(entry);
+    if (turn === undefined) return false;
+    const telemetry = sessionTelemetryOf(entry);
+    if (telemetry === null) return false;
+    reconcileActiveTurnTelemetry(turn, telemetry);
+    const elapsed = Math.max(0, Math.round(now() - turn.startedAt));
+    const current =
+      Number.isInteger(telemetry.activeMs) && telemetry.activeMs >= 0 ? telemetry.activeMs : 0;
+    const nextActiveMs = Math.max(turn.baseActiveMs + elapsed, current);
+    if (nextActiveMs === telemetry.activeMs) return false;
+    telemetry.activeMs = nextActiveMs;
+    return true;
+  }
+
+  /**
+   * Throttled mid-turn flush: updates `activeMs`, persists `sessions.state.json`,
+   * and pushes one non-blocking `boardSession.annotateAsync` when due and changed.
+   */
+  function syncLiveTurnTelemetry(entry, options = {}) {
+    const turn = activeTurns.get(entry);
+    if (turn === undefined) return false;
+    const telemetry = sessionTelemetryOf(entry);
+    if (telemetry === null) return false;
+    const currentTime = now();
+    const minInterval = Number.isFinite(options.minIntervalMs)
+      ? Math.max(0, options.minIntervalMs)
+      : telemetrySyncMs;
+    const persistDue = options.force === true || currentTime - turn.lastPersistAt >= minInterval;
+    const boardDue = options.force === true || currentTime - turn.lastBoardSyncAt >= minInterval;
+    if (!persistDue && !boardDue) return false;
+
+    sampleActiveTurnDuration(entry);
+
+    let acted = false;
+    if (persistDue) {
+      turn.lastPersistAt = currentTime;
+      persistState();
+      acted = true;
+    }
+
+    if (
+      boardDue &&
+      opts.dryRun !== true &&
+      boardSession !== null &&
+      entry.boardSession?.status === SESSION_STATUS.RUNNING &&
+      entry.boardSession.syncInFlight !== true
+    ) {
+      const nativeSessionId = nativeSessionIdOf(entry);
+      const nextKey = boardSyncFingerprint(telemetry);
+      if (nextKey !== turn.lastSyncedKey) {
+        turn.lastBoardSyncAt = currentTime;
+        entry.boardSession.syncInFlight = true;
+        const payload = {
+          card: entry.worker?.card ?? null,
+          seg: entry.boardSession.seg,
+          owner: entry.worker?.agent ?? null,
+          ownerKind: entry.actorKind,
+          phase: entry.boardSession.seg,
+          pid: entry.handle?.pid ?? null,
+          meta: nativeSessionMeta(entry, nativeSessionId),
+          telemetry: telemetryForBoard(telemetry),
+        };
+        const syncOp =
+          typeof boardSession.annotateAsync === "function"
+            ? boardSession.annotateAsync(payload)
+            : Promise.resolve(boardSession.annotate(payload));
+        const pending = Promise.resolve(syncOp)
+          .then((result) => {
+            if (result?.ok === true) {
+              turn.lastSyncedKey = nextKey;
+              if (entry.boardSession !== undefined) {
+                if (nativeSessionId !== null) entry.boardSession.nativeSessionId = nativeSessionId;
+                entry.boardSession.models = telemetry.models.join("|");
+                entry.boardSession.runtimeVersion = telemetry.runtimeVersion ?? null;
+              }
+            }
+          })
+          .catch((err) => {
+            log(`session: ${entry.key} live telemetry board sync failed: ${err?.message ?? String(err)}`, {
+              level: "warn",
+            });
+          })
+          .finally(() => {
+            if (entry.boardSession !== undefined) {
+              entry.boardSession.syncInFlight = false;
+              if (entry.boardSession.syncPromise === pending) {
+                entry.boardSession.syncPromise = null;
+              }
+            }
+          });
+        entry.boardSession.syncPromise = pending;
+        acted = true;
+      }
+    }
+    return acted;
+  }
+
+  /**
+   * Settle an active turn's duration and turn count without double-counting
+   * any mid-turn `sampleActiveTurnDuration` snapshots.
+   */
+  function finishTurnTelemetry(entry, durationMs) {
+    const telemetry = sessionTelemetryOf(entry);
+    const turn = activeTurns.get(entry);
+    activeTurns.delete(entry);
+    if (telemetry === null) return false;
+    const fallbackMs = Math.max(0, Math.round(Number.isFinite(durationMs) ? durationMs : 0));
+    let finalTurnMs = fallbackMs;
+    let baseActiveMs =
+      Number.isInteger(telemetry.activeMs) && telemetry.activeMs >= 0 ? telemetry.activeMs : 0;
+    if (turn !== undefined) {
+      const switched = reconcileActiveTurnTelemetry(turn, telemetry);
+      baseActiveMs = turn.baseActiveMs;
+      finalTurnMs = switched ? Math.max(0, Math.round(now() - turn.startedAt)) : fallbackMs;
+    }
+    const current =
+      Number.isInteger(telemetry.activeMs) && telemetry.activeMs >= 0 ? telemetry.activeMs : 0;
+    telemetry.lastTurnMs = finalTurnMs;
+    telemetry.activeMs = Math.max(baseActiveMs + finalTurnMs, current);
+    telemetry.turns = (Number.isInteger(telemetry.turns) && telemetry.turns >= 0 ? telemetry.turns : 0) + 1;
+    return true;
+  }
+
+  /** Wait for any in-flight async board sync so `session close` always orders last. */
+  async function drainBoardSessionSync(entry) {
+    const pending = entry?.boardSession?.syncPromise ?? null;
+    if (pending !== null) await pending;
+  }
 
   /** The skill catalog for this lane, rebuilt at each dispatch. */
   function skillCatalogOf(entry) {
@@ -376,7 +584,11 @@ export function createSessionTelemetry(deps) {
     if (typeof event.runtimeVersion === "string" && event.runtimeVersion !== "") {
       telemetry.runtimeVersion = event.runtimeVersion;
     }
-    persistState();
+    if (activeTurns.has(entry)) {
+      syncLiveTurnTelemetry(entry);
+    } else {
+      persistState();
+    }
     return true;
   }
 
@@ -446,7 +658,14 @@ export function createSessionTelemetry(deps) {
         nativeSessionId,
         models: telemetry?.models?.join("|") ?? "",
         runtimeVersion: telemetry?.runtimeVersion ?? null,
+        syncInFlight: false,
+        syncPromise: null,
       };
+      const turn = activeTurns.get(entry);
+      if (turn !== undefined) {
+        turn.lastBoardSyncAt = now();
+        turn.lastSyncedKey = boardSyncFingerprint(telemetry);
+      }
     }
   }
 
@@ -484,6 +703,11 @@ export function createSessionTelemetry(deps) {
       entry.boardSession.nativeSessionId = nativeSessionId;
       entry.boardSession.models = modelsKey;
       entry.boardSession.runtimeVersion = runtimeKey;
+      const turn = activeTurns.get(entry);
+      if (turn !== undefined) {
+        turn.lastBoardSyncAt = now();
+        turn.lastSyncedKey = boardSyncFingerprint(telemetry);
+      }
     }
   }
 
@@ -491,6 +715,7 @@ export function createSessionTelemetry(deps) {
   function closeBoardSession(entry, status = SESSION_STATUS.CLOSED) {
     if (boardSession === null || entry?.boardSession?.status !== SESSION_STATUS.RUNNING) return;
     entry.boardSession.status = "closing";
+    sampleActiveTurnDuration(entry);
     const telemetry = sessionTelemetryOf(entry);
     boardSession.close({
       card: entry.worker?.card ?? null,
@@ -543,6 +768,11 @@ export function createSessionTelemetry(deps) {
     boardSegmentOf,
     nativeSessionIdOf,
     sessionTelemetryOf,
+    beginTurnTelemetry,
+    sampleActiveTurnDuration,
+    syncLiveTurnTelemetry,
+    finishTurnTelemetry,
+    drainBoardSessionSync,
     recordSkillEvidence,
     applyUsageEvent,
     prepareBoardTelemetry,

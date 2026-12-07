@@ -22,7 +22,7 @@ import { ROLE_LANE, SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
 import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 
-import { isProcessAlive, runCli } from "./runtime.mjs";
+import { isProcessAlive, runCli, runCliAsync } from "./runtime.mjs";
 
 /** One board write must never hold a turn longer than this. */
 export const BOARD_SESSION_CLI_TIMEOUT_MS = 5_000;
@@ -118,12 +118,14 @@ export function telemetryArgs(telemetry) {
  *   opts: object,
  *   log?: (line: string, meta?: object) => void,
  *   run?: Function,
+ *   runAsync?: Function,
  *   isAlive?: (pid: number) => boolean,
  * }} input
  * @returns {{
  *   loopId: string|null,
  *   register: (input: object) => object,
  *   annotate: (input: object) => object,
+ *   annotateAsync: (input: object) => Promise<object>,
  *   close: (input: object) => object,
  *   read: (input: object) => object|null,
  *   reconcile: (input: object) => object,
@@ -133,6 +135,12 @@ export function createBoardSession(input = {}) {
   const opts = input.opts ?? {};
   const log = typeof input.log === "function" ? input.log : () => {};
   const run = typeof input.run === "function" ? input.run : runCli;
+  const runAsync =
+    typeof input.runAsync === "function"
+      ? input.runAsync
+      : typeof input.run === "function"
+        ? (...args) => Promise.resolve(input.run(...args))
+        : runCliAsync;
   const isAlive = typeof input.isAlive === "function" ? input.isAlive : isProcessAlive;
   // A stable `loop.id` in the state directory is the loop's identity; a state
   // directory written before the id existed falls back to its absolute path.
@@ -158,12 +166,10 @@ export function createBoardSession(input = {}) {
   let warned = false;
 
   /**
-   * @param {string[]} args
+   * @param {object} result
    * @param {{ignore?: string[]}} [options]
    */
-  function call(args, options = {}) {
-    if (opts.dryRun === true) return { ok: true, dryRun: true };
-    const result = run(bounded, BOARD_ACTOR_ID, args, { actorKind: SYSTEM_KIND });
+  function handleCallResult(result, options = {}) {
     if (result?.ok === true) return result;
     const ignored = Array.isArray(options.ignore) ? options.ignore : [];
     if (ignored.includes(result?.code)) return result;
@@ -174,6 +180,32 @@ export function createBoardSession(input = {}) {
       });
     }
     return result;
+  }
+
+  /**
+   * @param {string[]} args
+   * @param {{ignore?: string[]}} [options]
+   */
+  function call(args, options = {}) {
+    if (opts.dryRun === true) return { ok: true, dryRun: true };
+    const result = run(bounded, BOARD_ACTOR_ID, args, { actorKind: SYSTEM_KIND });
+    return handleCallResult(result, options);
+  }
+
+  /**
+   * Non-blocking counterpart to `call` for periodic mid-turn telemetry syncs
+   * so a slow board never stalls the pool's event loop.
+   *
+   * @param {string[]} args
+   * @param {{ignore?: string[]}} [options]
+   */
+  async function callAsync(args, options = {}) {
+    if (opts.dryRun === true) return { ok: true, dryRun: true };
+    const result = await runAsync(bounded, BOARD_ACTOR_ID, args, {
+      actorKind: SYSTEM_KIND,
+      timeoutMs: bounded.cliTimeoutMs,
+    });
+    return handleCallResult(result, options);
   }
 
   /**
@@ -234,7 +266,8 @@ export function createBoardSession(input = {}) {
    *
    * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, phase?: string|null, pid?: number|null, meta?: object, telemetry?: object}} input
    */
-  function annotate(input = {}) {
+  /** Shared argv builder for sync and async session-row annotations. */
+  function buildAnnotateArgs(input = {}) {
     const card = String(input.card ?? "");
     const seg = String(input.seg ?? "");
     const owner = String(input.owner ?? "").trim();
@@ -258,7 +291,25 @@ export function createBoardSession(input = {}) {
     if (Number.isInteger(pid) && pid > 1) args.push("--pid", String(pid));
     args.push(...metaArgs(input.meta));
     args.push(...telemetryArgs(input.telemetry));
-    return call(args);
+    return { ok: true, args };
+  }
+
+  function annotate(input = {}) {
+    const built = buildAnnotateArgs(input);
+    if (built.ok !== true) return built;
+    return call(built.args);
+  }
+
+  /**
+   * Asynchronous counterpart to `annotate` for throttled mid-turn telemetry
+   * refreshes (`active_ms` and cumulative token usage) while a turn runs.
+   *
+   * @param {{card: string, seg: string, owner: string, ownerKind?: string|null, phase?: string|null, pid?: number|null, meta?: object, telemetry?: object}} input
+   */
+  async function annotateAsync(input = {}) {
+    const built = buildAnnotateArgs(input);
+    if (built.ok !== true) return built;
+    return callAsync(built.args);
   }
 
   /**
@@ -362,5 +413,5 @@ export function createBoardSession(input = {}) {
     return { ok: true, closed, skipped, failed, timedOut };
   }
 
-  return { loopId, register, annotate, close, read, reconcile };
+  return { loopId, register, annotate, annotateAsync, close, read, reconcile };
 }
