@@ -2060,6 +2060,52 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/api/v1/tasks/:ref/settle",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "if_version": {
+              "type": "integer"
+            },
+            "meta": {
+              "type": "object"
+            },
+            "must_fix": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "outcome": {
+              "enum": [
+                "approve",
+                "auto_accept",
+                "record_verdict",
+                "reject_task"
+              ],
+              "type": "string"
+            },
+            "review_note": {
+              "type": "string"
+            },
+            "review_ref": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome"
+          ],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
       "method": "GET",
       "path": "/api/v1/tasks/candidates",
       "request": {

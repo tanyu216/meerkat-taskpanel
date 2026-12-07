@@ -801,6 +801,10 @@ export async function runWorkflowTick(deps) {
     comment = null,
     setMeta = null,
     appendAcceptance = null,
+    // Phase 6B — optional single-transaction review settlement callback
+    // (`taskctl issue settle`). When present, non-held `auto_accept`,
+    // `approve`, `record_verdict`, and `reject_task` settle atomically.
+    settle = null,
     // TP-0125 — write a cross-process interrupt request for a review turn the
     // loop is about to orphan. Null keeps the old behaviour for a caller that
     // does not wire the state directory.
@@ -1072,6 +1076,19 @@ export async function runWorkflowTick(deps) {
           // on the project's integration branch (`merge_ref`). A failed merge
           // throws before any board write and is retried on the next tick.
           landed = typeof land === "function" ? await step(land, "land", action) : null;
+          if (typeof settle === "function" && action.held !== true) {
+            await step(settle, "settle", action.original_ref, {
+              outcome: "auto_accept",
+              meta: {
+                accepted_by: action.accepted_by,
+                accepted_round: String(action.round),
+                auto_accepted: "1",
+                ...landingMeta(landed, now),
+              },
+              body: `Auto-accepted after delivery round ${action.round}: this card does not require review.`,
+            });
+            break;
+          }
           if (action.held !== true) {
             await step(setMeta, "setMeta", action.original_ref, {
               accepted_by: action.accepted_by,
@@ -1097,6 +1114,20 @@ export async function runWorkflowTick(deps) {
           // the card in `in_review` with its verdict recorded and the lane
           // branch intact.
           landed = typeof land === "function" ? await step(land, "land", action) : null;
+          if (typeof settle === "function" && action.held !== true) {
+            await step(settle, "settle", action.original_ref, {
+              outcome: "approve",
+              reviewRef: action.review_ref,
+              meta: {
+                accepted_by: action.accepted_by,
+                accepted_round: String(action.round),
+                ...landingMeta(landed, now),
+              },
+              body: `Loop acceptance after review ${action.review_ref} (round ${action.round}): VERDICT: APPROVE.`,
+              reviewNote: `Loop auto-accepted this review card after applying VERDICT: APPROVE to ${action.original_ref}.`,
+            });
+            break;
+          }
           // Marker first, note second (the same order as `auto_accept`): a crash
           // between them is recovered by `held` on the next pass — land/move/
           // close re-run and the note is not posted twice. The marker is the
@@ -1126,6 +1157,24 @@ export async function runWorkflowTick(deps) {
         // acceptance gate. The marker makes a crash between the writes and the
         // close recoverable (`held`).
         case "record_verdict":
+          if (typeof settle === "function" && action.held !== true) {
+            await step(settle, "settle", action.original_ref, {
+              outcome: "record_verdict",
+              reviewRef: action.review_ref,
+              meta: {
+                review_verdict: "approve",
+                review_verdict_round: String(action.round),
+              },
+              body:
+                `Review ${action.review_ref} (round ${action.round}): VERDICT: APPROVE. ` +
+                "This card's acceptance_mode is `human`, so the verdict is recorded " +
+                "and the card stays in in_review for a person to close.",
+              reviewNote:
+                `Loop closed this review card after recording VERDICT: APPROVE on ${action.original_ref}; ` +
+                "the original awaits a person's close.",
+            });
+            break;
+          }
           if (action.held !== true) {
             // Marker first, note second (the same order as `auto_accept` and
             // `approve`): a crash between them is recovered by `held` and the
@@ -1155,6 +1204,17 @@ export async function runWorkflowTick(deps) {
           const body = `${formatRejectRecordLine({ reviewRef: action.review_ref, round: action.round })}\n\n${
             action.findings === "" ? "(the reviewer recorded no findings)" : action.findings
           }`;
+          if (typeof settle === "function" && action.held !== true) {
+            await step(settle, "settle", action.original_ref, {
+              outcome: "reject_task",
+              reviewRef: action.review_ref,
+              meta: rejectionMeta(action),
+              body,
+              mustFix: Array.isArray(action.must_fix) ? action.must_fix : [],
+              reviewNote: `Loop closed this review card after moving ${action.original_ref} back to rework.`,
+            });
+            break;
+          }
           // Marker first, note second: a refused move below is retried on the
           // next pass (`held`) without re-posting the same rejection.
           if (action.held !== true) {

@@ -55,6 +55,7 @@ export function createCommands(ctx) {
     reopenStatus: (input) => tasks.reopenStatus(ctx, input),
     holdTask: (input) => tasks.holdTask(ctx, input),
     releaseTask: (input) => tasks.releaseTask(ctx, input),
+    settleReview: (input) => tasks.settleReview(ctx, input),
     canMove: (input) => tasks.canMove(ctx, input),
     archive: (input) => tasks.archive(ctx, input),
     listTasks: (filter) => tasks.listTasks(ctx, filter),

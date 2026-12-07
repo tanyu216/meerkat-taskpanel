@@ -94,6 +94,7 @@ import {
   currentRoundReviews,
 } from "./acceptance.mjs";
 import { actorOf } from "./context.mjs";
+import { SETTLE_OUTCOMES } from "./tasks-input.mjs";
 import { addComment } from "./comments.mjs";
 import { resolveActorId, resolveAssignment } from "./dictionary.mjs";
 import { resolveLabels } from "./labels.mjs";
@@ -2132,6 +2133,131 @@ export function releaseTask(ctx, input) {
       return moved;
     },
     { op: "tasks.release" },
+  );
+}
+
+/**
+ * Atomically settle a review outcome (`auto_accept`, `approve`,
+ * `record_verdict`, `reject_task`) in a single SQLite transaction.
+ *
+ * Host-side git landing remains in the Loop (before `approve` / `auto_accept`);
+ * every pure-Board write (meta, comment, round bump, must-fix append, original
+ * move, review card close) lands together or rolls back together.
+ *
+ * @param {object} ctx
+ * @param {{
+ *   id: string,
+ *   outcome: "auto_accept"|"approve"|"record_verdict"|"reject_task",
+ *   reviewId?: string|null,
+ *   meta?: Record<string, string>|null,
+ *   body?: string|null,
+ *   reviewNote?: string|null,
+ *   mustFix?: string[]|null,
+ *   ifVersion?: number,
+ *   actor: object,
+ * }} input
+ */
+export function settleReview(ctx, input) {
+  const outcome = typeof input.outcome === "string" ? input.outcome.trim() : "";
+  if (!SETTLE_OUTCOMES.includes(outcome)) {
+    throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+      message: `settleReview: invalid outcome ${JSON.stringify(input.outcome)}`,
+      details: { field: "outcome", allowed: SETTLE_OUTCOMES },
+    });
+  }
+  const meta =
+    input.meta !== null && typeof input.meta === "object" && !Array.isArray(input.meta)
+      ? input.meta
+      : null;
+  const hasMeta = meta !== null && Object.keys(meta).length > 0;
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  const reviewId = typeof input.reviewId === "string" && input.reviewId.trim() !== "" ? input.reviewId.trim() : null;
+  const reviewNote = typeof input.reviewNote === "string" ? input.reviewNote.trim() : "";
+  const mustFix = Array.isArray(input.mustFix)
+    ? input.mustFix.map((item) => String(item ?? "").trim()).filter((item) => item !== "")
+    : [];
+
+  return transaction(
+    ctx.db,
+    () => {
+      let versionGuard = input.ifVersion;
+      if (hasMeta) {
+        updateTask(ctx, {
+          id: input.id,
+          patch: { meta },
+          ifVersion: versionGuard,
+          actor: input.actor,
+        });
+        versionGuard = undefined;
+      }
+      if (body !== "") {
+        addComment(ctx, {
+          taskId: input.id,
+          body,
+          kind: outcome === "reject_task" ? COMMENT_KIND.CHANGE : COMMENT_KIND.NOTE,
+          actor: input.actor,
+        });
+      }
+
+      const closeReview = () => {
+        if (reviewId === null) return;
+        if (reviewNote !== "") {
+          addComment(ctx, {
+            taskId: reviewId,
+            body: reviewNote,
+            kind: COMMENT_KIND.NOTE,
+            actor: input.actor,
+          });
+        }
+        moveStatus(ctx, { id: reviewId, to: STATUS.DONE, actor: input.actor });
+      };
+
+      if (outcome === "auto_accept") {
+        return moveStatus(ctx, {
+          id: input.id,
+          to: STATUS.DONE,
+          ifVersion: versionGuard,
+          actor: input.actor,
+        });
+      }
+      if (outcome === "approve") {
+        const done = moveStatus(ctx, {
+          id: input.id,
+          to: STATUS.DONE,
+          ifVersion: versionGuard,
+          actor: input.actor,
+        });
+        closeReview();
+        return done;
+      }
+      if (outcome === "record_verdict") {
+        closeReview();
+        return ctx.repos.tasks.get(input.id);
+      }
+      // reject_task: two-hop reopen (in_review -> in_progress bumps round &
+      // unlocks acceptance baseline, append must-fix items, then -> todo).
+      moveStatus(ctx, {
+        id: input.id,
+        to: STATUS.IN_PROGRESS,
+        ifVersion: versionGuard,
+        actor: input.actor,
+      });
+      if (mustFix.length > 0) {
+        updateTask(ctx, {
+          id: input.id,
+          acceptance: mustFix,
+          actor: input.actor,
+        });
+      }
+      const reopened = moveStatus(ctx, {
+        id: input.id,
+        to: STATUS.TODO,
+        actor: input.actor,
+      });
+      closeReview();
+      return reopened;
+    },
+    { op: "tasks.settle" },
   );
 }
 

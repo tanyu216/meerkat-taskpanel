@@ -176,6 +176,7 @@ const MOVE_BODY = project(TASK_OPS.move);
 const REOPEN_BODY = project(TASK_OPS.reopen);
 const HOLD_BODY = project(TASK_OPS.hold);
 const RELEASE_BODY = project(TASK_OPS.release);
+const SETTLE_BODY = project(TASK_OPS.settle);
 /**
  * `POST /api/v1/tasks/:ref/claim` — the claim/reclaim verb.
  *
@@ -571,6 +572,26 @@ export function registerTaskRoutes(router, surface) {
     });
     return { ...taskPayload(repos, task), status: task.status };
   }, { body: RELEASE_BODY });
+
+  router.post("/api/v1/tasks/:ref/settle", ({ params, body, actor }) => {
+    const current = resolveTask(repos, params.ref);
+    const review =
+      typeof body.review_ref === "string" && body.review_ref.trim() !== ""
+        ? resolveTask(repos, body.review_ref)
+        : null;
+    const task = commands.settleReview({
+      id: current.id,
+      outcome: body.outcome,
+      reviewId: review?.id ?? null,
+      meta: body.meta,
+      body: body.body,
+      reviewNote: body.review_note,
+      mustFix: body.must_fix,
+      ifVersion: body.if_version,
+      actor,
+    });
+    return { ...taskPayload(repos, task), status: task.status };
+  }, { body: SETTLE_BODY });
 
   // The claim/reclaim verb. `performClaim` decides between reuse, a stale
   // re-claim, and a takeover; the route only forwards the actor's intent.
