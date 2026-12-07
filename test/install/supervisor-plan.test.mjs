@@ -46,9 +46,10 @@ function runCommon(snippet, { input = "" } = {}) {
 describe("_common.sh: the install-time kind order", () => {
   it("a direct per-kind run makes its own kind primary and appends the rest", () => {
     for (const [kind, agentDir, expected] of [
-      ["claude", ".claude", "claude,codex,pi"],
-      ["codex", ".codex", "codex,claude,pi"],
-      ["pi", ".agents", "pi,claude,codex"],
+      ["claude", ".claude", "claude,codex,pi,antigravity"],
+      ["codex", ".codex", "codex,claude,pi,antigravity"],
+      ["pi", ".agents", "pi,claude,codex,antigravity"],
+      ["antigravity", ".gemini/config", "antigravity,claude,codex,pi"],
     ]) {
       const result = runCommon(
         `unset MEERKAT_TASKPANEL_AGENT_KIND_ORDER; export MEERKAT_TASKPANEL_DRY_RUN=1; export_tp_env ${JSON.stringify(agentDir)} ${JSON.stringify(kind)}; printf '%s\\n' "$TP_KIND_ORDER"`,
@@ -221,12 +222,12 @@ describe("supervisor: the scheduler and the identifiers", () => {
     assert.match(plist, /<string>com\.meerkat-taskpanel\.\{\{AGENT\}\}\.\{\{ACTOR_KIND\}\}\.ping<\/string>/);
   });
 
-  it("the helper's three actions and the three loop agent kinds are the contract's, and openclaw is not one", () => {
+  it("the helper's three actions and the four loop agent kinds are the contract's, and openclaw is not one", () => {
     // `none` is the installer's "leave it alone" spelling: _common.sh resolves it to an
     // empty request, so it never reaches the helper.
     assert.deepEqual([...ACTIONS], ["enable", "disable", "status"]);
     assert.deepEqual([...SCHEDULERS], ["auto", "launchd", "systemd", "cron"]);
-    assert.deepEqual([...LOOP_KINDS], ["claude", "codex", "pi"]);
+    assert.deepEqual([...LOOP_KINDS], ["claude", "codex", "pi", "antigravity"]);
     assert.ok(!LOOP_KINDS.includes("openclaw"), "openclaw is an actor identity, not a loop kind");
   });
 

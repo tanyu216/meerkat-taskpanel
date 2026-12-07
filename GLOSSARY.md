@@ -73,7 +73,7 @@ the board. Actors are created by use and are never renamed or deleted.
 _Avoid_: user, owner, person
 
 **Actor kind**:
-Which application wrote: a platform slug (`claude`, `codex`, `pi`, `openclaw`), the board's
+Which application wrote: a platform slug (`claude`, `codex`, `pi`, `antigravity`, `openclaw`), the board's
 own `system`, or `human` — the one reserved value a caller may not
 declare. It is recorded on every write and read back as `author_kind` / `owner_kind`;
 the CLI flag is `--actor-kind`. It is **not** the identity: that is the actor id
@@ -386,6 +386,16 @@ queue.
 _中文_: 等待
 _Avoid_: poll, sleep, idle, lock
 
+**Dispatch reject reason**:
+The stable enum a dispatch refusal carries, decided **at the branch that refuses** — poll
+claim-identity gates, project admission, and the dispatch/handoff refusals
+(`DISPATCH_REJECT_REASON`, `src/foundation/loop-state.mjs`). The deferral ledger's `code` and a
+parked card's `meta.loop_hold_code` are its faces; `ADMISSION_FAILED` is the deny-by-default
+fallback. It is not the turn-failure `failure_reason` (which classifies a settled turn) and not
+the board's `DomainError` codes.
+_中文_: 派发拒因
+_Avoid_: error code (the board's `DomainError` codes are a different vocabulary), reject message, hold reason (that is `blocked_reason`)
+
 **Question lane**:
 The supervisor's path for an unanswered agent `question` on an `in_progress` card: poll
 enqueues a question row and the **director** lane answers with a `note` **and releases the
@@ -519,12 +529,20 @@ _Avoid_: worker pool, daemon, agent team
 
 **Primary agent kind**:
 The explicit `--supervisor=enable` actor kind when one is named, else the first
-`claude|codex|pi` in normalized `--target` order (`--target all` → `claude`). It is the kind
+`claude|codex|pi|antigravity` in normalized `--target` order (`--target all` → `claude`). It is the kind
 `install.sh` gives the team skills — the director, the chat console, `meerkat-setup`,
 `coding-init` and a fresh install's role skills. An upgrade refreshes a role on the kind that already carries it
 instead.
 _中文_: 主 agent kind
 _Avoid_: main platform, default agent, config key
+
+**Skill host**:
+A personal-assistant install target (`openclaw`, `workbuddy`, `doubao-gui`) that receives only
+the board skill (`meerkat-cli`) and the chat console (`meerkat-chat`). A skill host is not a
+loop actor kind: it carries no team or role skills, no per-kind config, and no scheduling unit,
+and `--target all` never includes it.
+_中文_: 技能宿主
+_Avoid_: agent kind (a skill host never runs the loop), platform
 
 **Intake request**:
 A human's free-text description of work, submitted before any card exists (`0007`). It is

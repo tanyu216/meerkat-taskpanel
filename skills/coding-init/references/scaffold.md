@@ -48,7 +48,8 @@ Start from `assets/build/Makefile` and adapt it to the recorded stack:
   resolves, or the gap is `missing — <reason>` with its follow-up. Improve in place; keep one
   standard.
 - **A substitution is a recorded decision.** Do not swap a tool, framework or layer because it is
-  easier; ask the architecture owner.
+  easier; settle any stack or boundary change in Step 1 (`references/architecture.md`) with the
+  human's E5 confirmation.
 - **One source of truth.** The standard owns the rules; the README owns purpose and run; the
   architecture document owns the tree. Everything else points.
 - **A shared string value is named, never a bare string literal.** `docs/tech-spec.md` must

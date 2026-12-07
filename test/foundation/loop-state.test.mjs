@@ -9,8 +9,13 @@ import test, { describe, it } from "node:test";
 
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
 import {
+  BLOCKED_REASONS,
+} from "../../src/core/domain/enums.mjs";
+import {
   CPU_SAMPLE_WINDOW_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  DISPATCH_REJECT_REASON,
+  DISPATCH_REJECT_REASONS,
   LIVE_STATUSES,
   LONG_TURN_VISIBLE_MS,
   OPENER_TIMEOUT_MS,
@@ -20,6 +25,7 @@ import {
   POOL_START_BUDGET_MS,
   POOL_VERDICTS,
   QUEUE_FILES,
+  QUEUE_STATUSES,
   SESSION_DEFAULTS,
   SESSION_LOCK_FILE,
   STALE_CLAIM_FALLBACK_MS,
@@ -331,5 +337,70 @@ describe("loop-state — the ping's one kill decision", () => {
     });
     assert.equal(restarted.action, "sigterm");
     assert.equal(restarted.marker.poolPid, 5252);
+  });
+});
+
+describe("loop-state — dispatch reject reasons (TP-0601)", () => {
+  it("is a frozen vocabulary whose values are unique SCREAMING_SNAKE words", () => {
+    assert.equal(Object.isFrozen(DISPATCH_REJECT_REASON), true);
+    const values = Object.values(DISPATCH_REJECT_REASON);
+    assert.equal(values.length, 22, "admission, dispatch, session recovery and gating, one face");
+    assert.equal(new Set(values).size, values.length, "one spelling per reason");
+    for (const value of values) {
+      assert.match(value, /^[A-Z][A-Z0-9_]*$/, `${value} is a SCREAMING_SNAKE word`);
+    }
+    assert.deepEqual(DISPATCH_REJECT_REASONS, values, "the array derives from the object");
+  });
+
+  it("keeps the historical admission and dispatch spellings the ledger already carries", () => {
+    // In-flight ledgers on user machines hold these strings; `deferralHoldBound`
+    // keys the tighter dispatch bound on `DISPATCH_FAILED`. A rename would flip
+    // held-streak bounds on state the previous build wrote.
+    for (const member of [
+      "ADMISSION_NO_PROJECT",
+      "ADMISSION_CONCURRENCY_CAP",
+      "ADMISSION_BRIEF_WATCH_FAILED",
+      "ADMISSION_CARD_TERMINAL",
+      "ADMISSION_FAILED",
+      "DISPATCH_FAILED",
+      "REASSIGN_FAILED",
+      "CLAIM_RELEASE_FAILED",
+      "WORKER_SESSION_UNRESTORABLE",
+      "REVIEW_SESSION_UNRESTORABLE",
+      "STALE_CLAIM_EXHAUSTED",
+    ]) {
+      assert.ok(
+        Object.values(DISPATCH_REJECT_REASON).includes(member),
+        `${member} keeps its spelling`,
+      );
+    }
+  });
+
+  it("carries the two admission folds and the nine gating codes", () => {
+    for (const member of [
+      "ADMISSION_PROJECT_DIR",
+      "ADMISSION_WORKSPACE",
+      "CLAIM_IDENTITY_MISSING",
+      "REVIEW_UNASSIGNED",
+      "ASSIGNEE_HUMAN",
+      "ASSIGNEE_WRONG_LANE",
+      "HOLDER_ONLY_WINDOW",
+      "REVIEWER_ROLE_MISSING",
+      "ROLE_NOT_INSTALLED",
+      "ROLE_NO_PLATFORM",
+      "ASSIGNMENT_MISMATCH",
+    ]) {
+      assert.ok(
+        Object.values(DISPATCH_REJECT_REASON).includes(member),
+        `${member} is a member`,
+      );
+    }
+  });
+
+  it("is disjoint from the board's vocabularies — a reject reason is not a blocked reason", () => {
+    for (const value of Object.values(DISPATCH_REJECT_REASON)) {
+      assert.equal(BLOCKED_REASONS.includes(value), false, `${value} is not a blocked_reason`);
+      assert.equal(QUEUE_STATUSES.includes(value), false, `${value} is not a queue status`);
+    }
   });
 });

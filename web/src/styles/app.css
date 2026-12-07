@@ -125,6 +125,7 @@
 [data-agent-brand="grok"] { --agent-color: var(--brand-agent-grok); }
 [data-agent-brand="hermes"] { --agent-color: var(--brand-agent-hermes); }
 [data-agent-brand="gemini"] { --agent-color: var(--brand-agent-gemini); }
+[data-agent-brand="antigravity"] { --agent-color: var(--brand-agent-antigravity); }
 
 /* ------------------------------------------------------------- primitives */
 

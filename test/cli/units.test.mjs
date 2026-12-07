@@ -205,7 +205,9 @@ describe("cli/commands — the registry", () => {
       // never a board request.
       // `intake` is 0007's free-text work request: the web composer's write, the
       // supervisor's pending scan and the decision lane's two answers.
-      ["project", "issue", "comment", "relation", "intake", "attachment", "session", "actors", "labels", "report", "export", "token", "sla", "events", "role", "worktree"],
+      // `skill` is BM-15's foreign-skill origin ledger (TP-0589): host-local state,
+      // never a board request, beside `role`.
+      ["project", "issue", "comment", "relation", "intake", "attachment", "session", "actors", "labels", "report", "export", "token", "sla", "events", "role", "skill", "worktree"],
     );
     for (const { group, command } of allCommands()) {
       assert.equal(

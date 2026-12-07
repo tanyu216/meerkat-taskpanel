@@ -7,9 +7,12 @@ reason; **no row is skipped**, including for a non-development project.
 
 ## Checks
 
-- **C1. Package read.** The architecture package, handoff, stack table, style ADR, directory tree,
-  contract artifact, configuration surface, gate policy, release/deploy policy and community
-  posture were read; every named path resolves.
+- **C1. Architecture foundation.** Follow `references/architecture.md`: the architecture package
+  (`docs/architecture.md`, `docs/tech-spec.md`, the stack table, the style and stack ADRs, the
+  directory tree, the contract artifact, the configuration surface, the gate, security and
+  release/deploy policies, the community posture and the project type) was either read intact
+  (`unchanged`) or designed/reconstructed with `A1..A20` (`R1..R6` when reconstructed or audited)
+  and human E5 confirmation; every named path resolves.
 - **C2. Tree.** The planned tree is instantiated exactly; entry files, tests, docs and migrations
   exist; the README leads a newcomer to the entry.
 - **C3. Standard.** `docs/tech-spec.md` has every section, no `TBD`, every rule names its
@@ -71,5 +74,5 @@ reason; **no row is skipped**, including for a non-development project.
 ## Delivery
 
 Report the rows, the files created, the commands run and the open questions. A blocked row is
-reported as blocked; it is never silently dropped. The architecture owner and the director decide
-a gap; this command does not. An unsure gap goes to the human.
+reported as blocked; it is never silently dropped. Settle a foundation gap with the human in
+Step 1 (`references/architecture.md`) rather than guessing in a downstream step.

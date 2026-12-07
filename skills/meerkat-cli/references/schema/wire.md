@@ -88,7 +88,7 @@ A summary stays under 4 KiB even for a 64 KiB description, because the descripti
 | `review_of_id` | string \| null | copied — the audited card's UUID; structural authority |
 | `review_round` | number \| null | copied — the audited delivery round; `null` = legacy round-agnostic |
 | `labels` | string[] | derived — always an array |
-| `meta` | object | derived — always an object; carries `target` and a team's own keys |
+| `meta` | object | derived — always an object; carries `target`, the loop's hold marker `loop_hold_code` (`DISPATCH_REJECT_REASON`; `loop_hold_at` dates it; audit after a human release), and a team's own keys |
 | `role` | string | derived — `task` · `epic` · `review` · `evolution`; equals the stored `kind` for a current row, and a legacy `meta.review_of`-only row whose mirror cannot be resolved still reads `review` while `kind` stays `task` |
 | `evolution` | object | derived — always an object. On an `evolution` card the brief (`goal`, `criteria[]`, `evaluation{}` keyed by criterion text, `slice_rounds`, `max_rounds`), plus `frozen_by`/`frozen_at` once a person has frozen the criteria; an intake draft in `backlog` carries neither until then. `{}` on every other kind (ADR 0027) |
 | `review_of` | string \| null | derived — the audited card's **identifier** |
@@ -106,7 +106,7 @@ A summary stays under 4 KiB even for a 64 KiB description, because the descripti
 | `subtask_done` | number | derived — of those, `done` |
 | `subtask_canceled` | number | derived — of those, `canceled` |
 | `live_session` | boolean | derived — the card's conversation is running **now**: an `agent_sessions` row with `status='running'`, a non-null recorded pid, and that pid still the process the row was registered for — the live pid's start token matches `meta.pid_start` (a missing token degrades to the pid-only answer; a reused pid is `false`). A claim or heartbeat alone is `false` |
-| `stall` | object \| null | derived — the loop's active stall record: `{reason, since, next_action, paths}` projected from `meta.stall` (a compact JSON string the patrol writes). `null` while the card is making progress; an absent, empty (the recovery clear) or malformed marker reads `null`. `reason` is the closed vocabulary in `foundation/stall-watch.mjs`: `landing_hold`, `review_unapplied`, `awaiting_question`, one `blocked_<literal>` per board blocked class (`blocked_decision`, `blocked_clarify`, `blocked_dependency`, `blocked_out_of_bounds`, `blocked_defect`, `blocked_external`, `blocked_resource`, `blocked_unknown`), and `unknown_stall` |
+| `stall` | object \| null | derived — the loop's active stall record: `{reason, since, next_action, paths}` projected from `meta.stall` (a compact JSON string the patrol writes). `null` while the card is making progress; an absent, empty (the recovery clear) or malformed marker reads `null`. `reason` is the closed vocabulary in `foundation/stall-watch.mjs`: the landing/review/question holds, one `blocked_<literal>` per board blocked class, and `unknown_stall` |
 <!-- wire-card-fields:end -->
 
 Six things this table is easy to get wrong about:
@@ -128,6 +128,21 @@ Six things this table is easy to get wrong about:
   registration (`meta.pid_start`; a missing token degrades to pid-only). A claim
   with no session, a closed session, a dead pid or a reused pid reads `false`.
   It never replaces `status`, `claimed_by` or `heartbeat_at`.
+
+### A session row's delivery receipt
+
+Each session row's `telemetry` carries the **dispatch receipt** (TP-0589): one row per skill the
+conversation brought, the content hash pinned at delivery time.
+
+| Member | What it is |
+|---|---|
+| `telemetry.skills[].hash` | The skill dir's `skillFingerprint` sha256, taken **when the skill entered the context**; `null` when none could be taken (a path outside the catalog, a vanished dir). |
+| `telemetry.delivery_receipt[]` | The tri-state list derived from `skills[]` plus the lane's role skill, sorted by name; each row is `{name, hash, delivery}`. |
+| `…delivery` | `delivered` — observed and fingerprinted · `not_verified` — observed, no hash · `not_delivered` — the lane's role skill, expected every dispatch, never observed. |
+
+Derived at the wire boundary — the stored row keeps facts only, so a row cannot claim a delivery
+that did not happen. The hash is the same number the origin ledger (`taskctl skill`) records,
+which is what makes "this run delivered the recorded skill" checkable.
 
 ### Reading a card's data
 

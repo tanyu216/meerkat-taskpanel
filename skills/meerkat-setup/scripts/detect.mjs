@@ -681,7 +681,7 @@ async function main(argv) {
   const skills = {
     board: detectSkill(opts.home, kind, "meerkat-cli"),
     chat: detectSkill(opts.home, kind, "meerkat-chat"),
-    director: detectSkill(opts.home, kind, "meerkat-director"),
+    director: detectSkill(opts.home, kind, "director"),
     setup: detectSkill(opts.home, kind, "meerkat-setup"),
   };
   const skillsByKind = {};
@@ -689,7 +689,7 @@ async function main(argv) {
     skillsByKind[candidate] = {
       board: detectSkill(opts.home, candidate, "meerkat-cli").installed,
       chat: detectSkill(opts.home, candidate, "meerkat-chat").installed,
-      director: detectSkill(opts.home, candidate, "meerkat-director").installed,
+      director: detectSkill(opts.home, candidate, "director").installed,
       setup: detectSkill(opts.home, candidate, "meerkat-setup").installed,
     };
   }
