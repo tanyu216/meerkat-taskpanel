@@ -26,6 +26,7 @@ import { describe, it } from "node:test";
 
 import { baseEnv } from "../helpers/base-env.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
+import { skillFingerprint } from "../../src/foundation/roles.mjs";
 import { createClaudePool } from "../../src/orchestrator/actor-kinds/claude.mjs";
 import {
   QUEUE_FILES,
@@ -987,9 +988,9 @@ describe("session pool", () => {
 
   it("answers a question in the director lane even when the subagent budget is zero", async (t) => {
     const f = fixture(t);
-    const skillDir = join(f.dir, ".claude", "skills", "meerkat-director");
+    const skillDir = join(f.dir, ".claude", "skills", "director");
     mkdirSync(join(skillDir, "references"), { recursive: true });
-    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: meerkat-director\n---\n", "utf8");
+    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: director\n---\n", "utf8");
     writeFileSync(join(skillDir, "references", "core.md"), "# policy\n", "utf8");
     const fake = fakePool();
     const pool = createSessionPool({ opts: optsFor(f, { maxConcurrency: 0 }), kindPool: fake });
@@ -1017,11 +1018,16 @@ describe("session pool", () => {
       "a fresh director session loads its skill at open, with no extra turn",
     );
     assert.equal(director.prompts.length, 1, "the decision row is the first turn");
-    assert.doesNotMatch(director.prompts[0], /^\/meerkat-director/, "no opener message");
-    assert.equal(
+    assert.doesNotMatch(director.prompts[0], /^\/director/, "no opener message");
+    assert.match(
       director.systemPrompt,
-      null,
-      "the director lane has no card, so it carries no card system prompt",
+      /You are Director for the P project\./,
+      "the director lane carries its runtime identity system prompt",
+    );
+    assert.doesNotMatch(
+      director.systemPrompt,
+      /Role workflow fallback \(Director decision hub\):/,
+      "when the director skill is loaded inline, the fallback charter is omitted",
     );
     assert.match(director.prompts[0], /You are the Director/);
     assert.match(director.prompts[0], /--agent Director --actor-kind claude/);
@@ -1037,9 +1043,9 @@ describe("session pool", () => {
 
   it("loads the director skill inline when the kind has no message opener", async (t) => {
     const f = fixture(t);
-    const skillDir = join(f.dir, ".codex", "skills", "meerkat-director");
+    const skillDir = join(f.dir, ".codex", "skills", "director");
     mkdirSync(join(skillDir, "references"), { recursive: true });
-    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: meerkat-director\n---\n", "utf8");
+    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: director\n---\n", "utf8");
     writeFileSync(join(skillDir, "references", "core.md"), "# policy\n", "utf8");
     const fake = fakePool();
     const pool = createSessionPool({
@@ -1066,7 +1072,7 @@ describe("session pool", () => {
     assert.ok(director, "the codex director lane opens");
     assert.equal(director.skillPath, join(skillDir, "SKILL.md"));
     assert.equal(director.prompts.length, 1, "the skill is loaded at open, not by an extra turn");
-    assert.doesNotMatch(director.prompts[0], /^\/meerkat-director/);
+    assert.doesNotMatch(director.prompts[0], /^\/director/);
     assert.match(director.prompts[0], /You are the Director/);
     assert.match(director.prompts[0], /--agent Director --actor-kind codex/);
     assert.doesNotMatch(director.prompts[0], /Director skill:/);
@@ -1088,9 +1094,9 @@ describe("session pool", () => {
     const board = join(f.dir, ".claude", "skills", "meerkat-cli");
     mkdirSync(board, { recursive: true });
     writeFileSync(join(board, "SKILL.md"), "---\nname: meerkat-cli\n---\n", "utf8");
-    const skillDir = join(f.dir, ".codex", "skills", "meerkat-director");
+    const skillDir = join(f.dir, ".codex", "skills", "director");
     mkdirSync(join(skillDir, "references"), { recursive: true });
-    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: meerkat-director\n---\n", "utf8");
+    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: director\n---\n", "utf8");
     writeFileSync(join(skillDir, "references", "core.md"), "# policy\n", "utf8");
 
     const fake = fakePool();
@@ -1117,7 +1123,7 @@ describe("session pool", () => {
     const director = fake.opened.find((handle) => handle.role === "director" && handle.cwd === f.app);
     assert.ok(director, "the director lane opens");
     assert.equal(director.skillPath, join(skillDir, "SKILL.md"), "the codex skill is loaded at open");
-    assert.doesNotMatch(director.prompts[0], /^\/meerkat-director/, "not the Claude opener");
+    assert.doesNotMatch(director.prompts[0], /^\/director/, "not the Claude opener");
     assert.match(director.prompts[0], /You are the Director/);
     assert.match(director.prompts[0], /--agent Director --actor-kind codex/);
     assert.doesNotMatch(director.prompts[0], /--actor-kind claude/);
@@ -1806,7 +1812,7 @@ describe("session pool", () => {
     const director = fake.opened.find((handle) => handle.role === "director" && handle.cwd === f.app);
     assert.ok(director, "a route row wakes the director");
     assert.equal(director.prompts.length, 1, "the routing row is the first turn");
-    assert.doesNotMatch(director.prompts[0], /^\/meerkat-director/, "no opener message");
+    assert.doesNotMatch(director.prompts[0], /^\/director/, "no opener message");
     assert.match(director.prompts[0], /unowned todo/);
     assert.match(director.prompts[0], /--agent Director --actor-kind claude/);
     assert.match(director.prompts[0], /issue assign T-7 --assignee <role>/);
@@ -2218,9 +2224,9 @@ describe("session pool", () => {
     assert.ok(
       calls().some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("T-1") &&
-          argv.includes("blocked") &&
           argv.includes("resource"),
       ),
       "the card is parked at once instead of waiting for the stale recovery",
@@ -2266,19 +2272,14 @@ describe("session pool", () => {
     const recorded = calls();
     assert.ok(
       recorded.some(
-        (argv) => argv.includes("comment") && argv.includes("add") && argv.includes("T-1") && argv.includes("question"),
-      ),
-      "the card gets a question explaining why it stopped",
-    );
-    assert.ok(
-      recorded.some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("T-1") &&
-          argv.includes("blocked") &&
-          argv.includes("resource"),
+          argv.includes("resource") &&
+          argv.includes("--file"),
       ),
-      "the card is parked blocked/resource at the bound",
+      "the card is atomically held blocked/resource with its comment at the bound",
     );
     assert.ok(
       lines
@@ -2310,7 +2311,7 @@ describe("session pool", () => {
     assert.equal(row.attempts, 3);
     assert.ok(
       calls().some(
-        (argv) => argv.includes("move") && argv.includes("R-1") && argv.includes("blocked"),
+        (argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("R-1"),
       ),
       "a review that cannot finish is held, not left in_progress",
     );
@@ -2732,8 +2733,8 @@ describe("session pool", () => {
   it("refuses to start the session service when either skill is not installed", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    mkdirSync(join(home, ".claude", "skills", "meerkat-director"), { recursive: true });
-    writeFileSync(join(home, ".claude", "skills", "meerkat-director", "SKILL.md"), "---\nname: x\n---\n");
+    mkdirSync(join(home, ".claude", "skills", "director"), { recursive: true });
+    writeFileSync(join(home, ".claude", "skills", "director", "SKILL.md"), "---\nname: x\n---\n");
     const lines = [];
     const code = await runSession(
       { ...optsFor(f), home, actorKind: "claude" },
@@ -2747,7 +2748,7 @@ describe("session pool", () => {
   it("returns 2 with a pool_start_failed record when start() throws", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat-cli", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -2786,7 +2787,7 @@ describe("session pool", () => {
   it("starts and stops cleanly once both skills are present", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat-cli", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -2807,9 +2808,9 @@ describe("session pool", () => {
     const board = join(home, ".claude", "skills", "meerkat-cli");
     mkdirSync(board, { recursive: true });
     writeFileSync(join(board, "SKILL.md"), "---\nname: meerkat-cli\n---\n");
-    const director = join(home, ".codex", "skills", "meerkat-director");
+    const director = join(home, ".codex", "skills", "director");
     mkdirSync(join(director, "references"), { recursive: true });
-    writeFileSync(join(director, "SKILL.md"), "---\nname: meerkat-director\n---\n");
+    writeFileSync(join(director, "SKILL.md"), "---\nname: director\n---\n");
     writeFileSync(join(director, "references", "core.md"), "# policy\n");
 
     const controller = new AbortController();
@@ -2865,7 +2866,7 @@ describe("session pool", () => {
   async function startSessionChild(t, { control } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "tp-session-pool-child-"));
     const home = join(dir, "home");
-    for (const name of ["meerkat-cli", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const skillDir = join(home, ".claude", "skills", name);
       mkdirSync(skillDir, { recursive: true });
       writeFileSync(join(skillDir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -2915,7 +2916,7 @@ describe("session pool", () => {
   async function startCliSessionChild(t) {
     const dir = mkdtempSync(join(tmpdir(), "tp-session-pool-cli-"));
     const home = join(dir, "home");
-    for (const name of ["meerkat-cli", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const skillDir = join(home, ".claude", "skills", name);
       mkdirSync(skillDir, { recursive: true });
       writeFileSync(join(skillDir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -3265,9 +3266,9 @@ describe("worker session resume", () => {
     assert.ok(
       calls().some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("R-1") &&
-          argv.includes("blocked") &&
           argv.includes("resource"),
       ),
       "the review card is parked blocked/resource",
@@ -3336,9 +3337,9 @@ describe("worker session resume", () => {
     assert.ok(
       calls().some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("T-1") &&
-          argv.includes("blocked") &&
           argv.includes("resource"),
       ),
       "the card is parked blocked/resource once the row is failed",
@@ -3430,6 +3431,64 @@ describe("worker session resume", () => {
     const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
     assert.equal(state.projects[workerKey("T-1", 1)], undefined, "the old record retired");
     assert.ok(state.projects[workerKey("T-1", 2)]);
+  });
+
+  it("retires earlier-round worker records in memory too when opening a fresh stored round", async (t) => {
+    const f = fixture(t);
+    const oldKey = workerKey("T-1", 1);
+    const curKey = workerKey("T-1", 2);
+    const transcriptDir = join(f.dir, "worker-transcripts");
+    mkdirSync(transcriptDir, { recursive: true });
+    const oldTranscript = join(transcriptDir, `${encodeURIComponent(oldKey)}.json`);
+    writeFileSync(oldTranscript, JSON.stringify({ version: 1, turns: [{ kind: "note", text: "old" }] }), "utf8");
+    writeFileSync(
+      join(f.dir, "sessions.state.json"),
+      JSON.stringify({
+        version: 3,
+        projects: {
+          [oldKey]: {
+            card: "T-1",
+            round: 1,
+            actorKind: "claude",
+            cwd: f.app,
+            worktree: f.app,
+            sessionId: "sess-old",
+            status: "idle",
+            generation: 1,
+          },
+          [curKey]: {
+            card: "T-1",
+            round: 2,
+            actorKind: "claude",
+            cwd: "/old/worktree",
+            worktree: "/old/worktree",
+            sessionId: "sess-r2-old-tree",
+            status: "idle",
+            generation: 1,
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const fake = fakePool();
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(join(f.dir), {
+      id: "T-1-r2",
+      ...card(f, "T-1", f.app),
+      round: 2,
+      worker_key: curKey,
+    });
+    await pool.tick();
+    // A subsequent persistState must not resurrect the retired round-1 record from memory.
+    pool.persistState();
+
+    const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    assert.equal(state.projects[oldKey], undefined, "older round must not be resurrected by persistState");
+    assert.ok(state.projects[curKey], "current round record is persisted");
   });
 
   it("rekeys a live worker in place on a rework round", async (t) => {
@@ -4109,7 +4168,7 @@ describe("worker session resume — route verification", () => {
       ? readFileSync(calls, "utf8").trim().split("\n").map((line) => JSON.parse(line))
       : [];
     assert.ok(
-      recorded.some((argv) => argv.includes("issue") && argv.includes("move") && argv.includes("blocked") && argv.includes("decision")),
+      recorded.some((argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("decision")),
       `the card is parked for a human; calls: ${JSON.stringify(recorded)}`,
     );
     await pool.stop();
@@ -4171,7 +4230,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
   it("runSession publishes phase:starting before pool.start() can be refused", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat-cli", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4344,7 +4403,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     const f = fixture(t);
     const home = join(f.dir, "home");
     recordCli(f);
-    for (const name of ["meerkat-cli", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4421,7 +4480,7 @@ describe("pool liveness — state facts and a non-blocking startup", () => {
     const f = fixture(t);
     const home = join(f.dir, "home");
     recordCli(f);
-    for (const name of ["meerkat-cli", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4744,7 +4803,7 @@ describe("pool shutdown — the in-flight tick is drained, never abandoned", () 
   it("stops within the drain bound when a turn never settles", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat-cli", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -4868,14 +4927,11 @@ describe("a clean exit is a transient crash", () => {
     assert.equal(row.recoveries, 3);
     assert.equal(row.attempts, 0, "three clean exits still spend no delivery attempt");
     const recorded = calls();
-    const commentAt = recorded.findIndex(
-      (argv) => argv.includes("comment") && argv.includes("add") && argv.includes("T-1"),
+    const holdCall = recorded.find(
+      (argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1"),
     );
-    const moveAt = recorded.findIndex(
-      (argv) => argv.includes("move") && argv.includes("T-1") && argv.includes("blocked"),
-    );
-    assert.ok(commentAt >= 0, `the park carries its reason: ${JSON.stringify(recorded)}`);
-    assert.ok(moveAt > commentAt, "holdCard comments, then parks the card");
+    assert.ok(holdCall, `holdCard invokes atomic issue hold: ${JSON.stringify(recorded)}`);
+    assert.ok(holdCall.includes("--file") && holdCall.includes("-"), "the atomic hold carries its note via stdin");
     assert.equal(
       recorded.some((argv) => argv.includes("move") && argv.includes("todo")),
       false,
@@ -4945,7 +5001,7 @@ describe("a clean exit is a transient crash", () => {
 
     assert.ok(
       calls().some(
-        (argv) => argv.includes("move") && argv.includes("R-1") && argv.includes("blocked"),
+        (argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("R-1"),
       ),
       "the review card itself is parked",
     );
@@ -5579,7 +5635,7 @@ describe("a claim-cycle exit stops the turn (TP-0125)", () => {
   it("startup drains markers before reattach can resume them", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
-    for (const name of ["meerkat-cli", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -6297,26 +6353,18 @@ describe("dead rows are recovered at once (TP-0277)", () => {
     assert.equal(rowOf(f, "T-1").status, "failed", "a crash loop stops replaying");
     assert.equal(fake.opened.length, 0, "a parked row is never dispatched");
     const recorded = calls();
-    assert.ok(
-      recorded.some(
-        (argv) =>
-          argv.includes("issue") &&
-          argv.includes("move") &&
-          argv.includes("T-1") &&
-          argv.includes("blocked") &&
-          argv.includes("--blocked-reason") &&
-          argv.includes("resource"),
-      ),
-      `the card is held after the cap: ${JSON.stringify(recorded)}`,
+    const holdAt = recorded.findIndex(
+      (argv) =>
+        argv.includes("issue") &&
+        argv.includes("hold") &&
+        argv.includes("T-1") &&
+        argv.includes("--blocked-reason") &&
+        argv.includes("resource") &&
+        argv.includes("--file"),
     );
-    // TP-0563 — the hold comment's body rides stdin behind `--file -`, so the
-    // reason is matched in the recorded stdin input, never in argv.
-    const commentAt = recorded.findIndex(
-      (argv) => argv.includes("comment") && argv.includes("--file"),
-    );
+    assert.ok(holdAt !== -1, `the card is held after the cap: ${JSON.stringify(recorded)}`);
     assert.ok(
-      commentAt !== -1 &&
-        /worker session recovery exhausted/.test(calls.inputs()[commentAt] ?? ""),
+      /worker session recovery exhausted/.test(calls.inputs()[holdAt] ?? ""),
       `the hold names the reason: ${JSON.stringify(recorded)} inputs: ${JSON.stringify(calls.inputs())}`,
     );
   });
@@ -6378,7 +6426,7 @@ describe("dead rows are recovered at once (TP-0277)", () => {
   /** `runSession` needs both board skills present before it will start. */
   function skillsHome(f) {
     const home = join(f.dir, "home");
-    for (const name of ["meerkat-cli", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -6736,6 +6784,15 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     assert.deepEqual(role.sources, ["host-inject"], "the loop's own load is authoritative evidence");
     assert.equal(role.invocations, 0);
     assert.match(role.last_at, /^\d{4}-\d{2}-\d{2}T/, "the observation is stamped");
+    // TP-0589 · BM-15 — the delivery-time fingerprint: the role skill's comes
+    // from the dispatch's own computation, a catalog-resolved load hashes its
+    // dir, and everything unverifiable stays `null` (the receipt's
+    // `not_verified` fact).
+    assert.equal(
+      role.hash,
+      skillFingerprint(join(f.dir, ".claude", "skills", "linus")),
+      "the role skill's delivery hash is the dispatch fingerprint",
+    );
 
     const meerkat = byName.get("meerkat-cli");
     assert.deepEqual([...meerkat.sources].sort(), ["file-read", "skill-tool", "slash"], "one entry, every source");
@@ -6744,14 +6801,17 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     assert.equal(meerkat.partial_reads, 1, "a partial read is still a read");
     assert.deepEqual(meerkat.via, ["main"]);
     assert.equal(meerkat.catalog, true);
+    assert.equal(meerkat.hash, skillFingerprint(meerkatDir), "a catalog hit hashes its dir at delivery");
 
     const outside = byName.get(join(outsideDir, "SKILL.md"));
     assert.ok(outside, "a path outside the catalog keeps its raw path");
     assert.equal(outside.catalog, false);
     assert.equal(outside.reads, 2);
+    assert.equal(outside.hash, null, "a path outside the catalog is not verified");
 
     const subagent = byName.get("superpowers");
     assert.deepEqual(subagent.via, ["subagent"]);
+    assert.equal(subagent.hash, null, "a name the catalog does not know carries no hash");
 
     const [record] = Object.values(pool.status().projects);
     assert.equal(record.telemetry.skills.length, skills.length, "the accumulator is the published snapshot");
@@ -7067,7 +7127,7 @@ describe("pending delivery redelivery — TP-0576 待交付/补交付", () => {
     // runSession owns the startup passes (drain → delivery drain → reattach):
     // the in-process pool has no boot IIFE of its own.
     const home = join(f.dir, "home");
-    for (const name of ["meerkat-cli", "meerkat-director"]) {
+    for (const name of ["meerkat-cli", "director"]) {
       const dir = join(home, ".claude", "skills", name);
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -7171,9 +7231,8 @@ describe("pending delivery redelivery — TP-0576 待交付/补交付", () => {
     });
     assert.equal((await pool.drainDeliveries()).ok, true);
     assert.equal(readCards(f.dir).value.cards[0].status, "failed", "the walk is completed too");
-    const holds = () => calls().filter((argv) => argv.includes("T-1") && argv.includes("blocked")).length;
-    const comments = () => calls().filter((argv) => argv.includes("comment") && argv.includes("add")).length;
-    assert.ok(comments() >= 1, `the hold carries its comment: ${JSON.stringify(calls())}`);
+    const holds = () => calls().filter((argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1")).length;
+    assert.equal(holds(), 1, `the hold lands once with its comment: ${JSON.stringify(calls())}`);
 
     seedDelivery(f, {
       outcome: "failed",
@@ -7183,7 +7242,7 @@ describe("pending delivery redelivery — TP-0576 待交付/补交付", () => {
       attempts: 3,
     });
     assert.equal((await pool.drainDeliveries()).ok, true);
-    assert.equal(comments(), comments() === 0 ? 0 : 1, "no second hold comment");
+    assert.equal(holds(), 1, "no second hold call");
     assert.deepEqual(readDeliveryRecords(join(f.dir)).records, [], "the moved card drops the record");
     await pool.stop();
   });
@@ -7213,15 +7272,15 @@ describe("pending delivery redelivery — TP-0576 待交付/补交付", () => {
     assert.equal(readCards(f.dir).value.cards[0].status, "failed", "the local walk still applies");
     assert.equal(readDeliveryRecords(join(f.dir)).records.length, 1, "the hold waits for the board");
     assert.equal(
-      calls().filter((argv) => argv.includes("move")).length,
+      calls().filter((argv) => argv.includes("issue") && argv.includes("hold")).length,
       0,
-      "an unreadable board never moves a card",
+      "an unreadable board never holds a card",
     );
 
     boardUp = true;
     assert.equal((await pool.drainDeliveries()).ok, true);
     assert.ok(
-      calls().some((argv) => argv.includes("move") && argv.includes("blocked")),
+      calls().some((argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1")),
       `the hold lands once the board is back: ${JSON.stringify(calls())}`,
     );
     assert.deepEqual(readDeliveryRecords(join(f.dir)).records, []);

@@ -52,10 +52,10 @@ const roleJson = (id, agent = id) => ({
 });
 
 describe("role-skills — the repository's role inventory", () => {
-  it("lists exactly the five standard role skills", () => {
+  it("lists exactly the four standard role skills", () => {
     assert.deepEqual(
       listRoleSkills(ROOT).map((role) => role.dir),
-      ["jobs", "linus", "reviewer", "turing", "worker"],
+      ["developer", "reviewer", "tester", "worker"],
     );
   });
 
@@ -96,7 +96,7 @@ describe("role-skills — the install and package inventories", () => {
 
   it("the release manifest requires every discovered role's SKILL.md and role.json", () => {
     const roles = discoverRoleSkillDirs(ROOT);
-    assert.deepEqual(roles, ["jobs", "linus", "reviewer", "turing", "worker"]);
+    assert.deepEqual(roles, ["developer", "reviewer", "tester", "worker"]);
     for (const role of roles) {
       assert.ok(REQUIRED.includes(`skills/${role}/SKILL.md`), `${role}: SKILL.md`);
       assert.ok(REQUIRED.includes(`skills/${role}/role.json`), `${role}: role.json (the discovery marker)`);

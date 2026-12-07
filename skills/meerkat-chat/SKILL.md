@@ -5,7 +5,7 @@ description: Answer a human asking about their Meerkat TaskPanel board — a car
 
 # Meerkat Chat — the human's console
 
-The supervisor keeps the board moving and `meerkat-director` makes the decisions the loop cannot.
+The supervisor keeps the board moving and `director` makes the decisions the loop cannot.
 This skill is the human's conversation with the board: read it, tell them what needs them, and —
 only after showing the exact write — record what they say.
 
@@ -80,6 +80,5 @@ Open the page before answering; read it once.
 Deep references: [`references/console.md`](references/console.md) (payloads, abnormal-card
 playbook), [`references/watch.md`](references/watch.md) (event clock, dedupe),
 [`../meerkat-cli/SKILL.md`](../meerkat-cli/SKILL.md) (every command and flag),
-[`../meerkat-director/references/core.md`](../meerkat-director/references/core.md) (routing,
-worker questions, E1–E5; the director skill is supervisor-only —
-[`../meerkat-director/SKILL.md`](../meerkat-director/SKILL.md) — humans never invoke it).
+[`../director/SKILL.md`](../director/SKILL.md) (routing,
+worker questions, E1–E5; the director skill is supervisor-only — humans never invoke it).
