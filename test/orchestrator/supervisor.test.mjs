@@ -2402,6 +2402,43 @@ describe("runWorkflowTick (injected deps)", () => {
     assert.ok(logs.some((line) => /review_awaiting_human_acceptance/.test(line)));
   });
 
+  it("logs review_report_not_by_reviewer without notifying, and still notifies on review_retries_exhausted", async () => {
+    const notify = spy();
+    const logs = [];
+    const result = await runWorkflowTick(
+      baseDeps({
+        plan: {
+          alerts: [
+            {
+              type: "review_report_not_by_reviewer",
+              review: "T-2",
+              original: "T-1",
+              expected: "Reviewer",
+              author: "Worker",
+              dedup_key: "not_reviewer|T-2|Worker",
+            },
+            {
+              type: "review_retries_exhausted",
+              review: "T-2",
+              original: "T-1",
+              reason: "report_author_mismatch",
+              retries: 2,
+              dedup_key: "review_retries_exhausted|T-2|report_author_mismatch",
+            },
+          ],
+          changes: [],
+          summary: { alerts: 2 },
+          actions: [],
+        },
+        notify,
+        log: (line) => logs.push(line),
+      }),
+    );
+    assert.deepEqual(notify.calls.map(([alert]) => alert.type), ["review_retries_exhausted"]);
+    assert.equal(result.alerts.length, 2);
+    assert.ok(logs.some((line) => /review_report_not_by_reviewer/.test(line)));
+  });
+
   it("logs reconcile changes", async () => {
     const logs = [];
     await runWorkflowTick(

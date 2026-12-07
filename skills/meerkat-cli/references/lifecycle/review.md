@@ -125,7 +125,8 @@ and move neither card. What the loop does next depends on why the target moved:
   is canceled rather than closed, because `done` is reachable only from `in_review`.
 - **The original is `done` at the same round** — the loop raises `verdict_unreadable` and
   leaves the review card open. A human cancels it in one move: `in_review → canceled`.
-- **The verdict cannot be read, or an `APPROVE` does not cover its baseline** — the loop
+- **The verdict cannot be read, was written by someone other than the assigned reviewer, or an
+  `APPROVE` does not cover its baseline** — the loop
   re-dispatches the review card for a second review (`meta.review_retry`, at most two
   reopens); when the bound is reached it raises `review_retries_exhausted` and leaves the card
   for a human. A done original is not reopened: there is nothing left to review.
