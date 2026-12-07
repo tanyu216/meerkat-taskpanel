@@ -342,7 +342,7 @@ async function runRoleMigrate(ctx) {
   if (typeof to !== "string" || to.trim() === "") {
     throw usageError(
       `\`role migrate\` needs --to <${loopActorKindPipe()}>`,
-      "name the target platform: `taskctl role migrate turing --from claude --to codex`",
+      "name the target platform: `taskctl role migrate tester --from claude --to codex`",
     );
   }
 
@@ -479,7 +479,7 @@ export const COMMANDS = [
     summary: "Move one role skill to another agent platform and record the placement.",
     usage:
       "role migrate <id> --to <kind> [--from <kind>] [--home <dir>] [--force] [--confirm-remove] [--dry-run]",
-    positionals: [{ name: "id", summary: "The role id to move (jobs, linus, turing, reviewer, worker, …)." }],
+    positionals: [{ name: "id", summary: "The role id to move (developer, tester, reviewer, worker, …)." }],
     local: true,
     flags: [
       {

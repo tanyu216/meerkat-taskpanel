@@ -72,18 +72,24 @@ function waitFor(predicate, timeoutMs, stepMs = 50) {
 /**
  * Canonical role-skill directory preamble + inline text composition.
  *
- * Missing or unreadable `skillPath` contributes nothing while preserving `systemPrompt`.
+ * Missing or unreadable `skillPath` degrades to `fallbackSkillText` (when
+ * provided) while preserving `systemPrompt`.
  *
- * @param {{skillPath?: string|null, systemPrompt?: string|null}} [input]
- * @returns {{directoryNote: string|null, inlineText: string|null, fileRefArgs: string[]}}
+ * @param {{skillPath?: string|null, systemPrompt?: string|null, fallbackSkillText?: string|null}} [input]
+ * @returns {{directoryNote: string|null, inlineText: string|null, fileRefArgs: string[], skillLoaded: boolean}}
  */
 export function composeRoleSystemPrompt(input = {}) {
   const skillPath = typeof input.skillPath === "string" && input.skillPath !== "" ? input.skillPath : null;
   const systemPrompt =
     typeof input.systemPrompt === "string" && input.systemPrompt !== "" ? input.systemPrompt : null;
+  const fallbackSkillText =
+    typeof input.fallbackSkillText === "string" && input.fallbackSkillText.trim() !== ""
+      ? input.fallbackSkillText.trim()
+      : null;
 
   let directoryNote = null;
   let skillBlock = null;
+  let skillLoaded = false;
   const fileRefArgs = [];
 
   if (skillPath !== null) {
@@ -95,19 +101,25 @@ export function composeRoleSystemPrompt(input = {}) {
       try {
         const body = readFileSync(skillPath, "utf8");
         skillBlock = `${directoryNote}\n\n${body}`;
+        skillLoaded = true;
       } catch {
-        // Missing/unreadable skill file contributes nothing; card prompt still does.
+        // Missing/unreadable skill file falls back below; card prompt still lands.
       }
     }
   }
 
   const parts = [];
-  if (skillBlock !== null) parts.push(skillBlock);
+  if (skillBlock !== null) {
+    parts.push(skillBlock);
+  } else if (fallbackSkillText !== null && (systemPrompt === null || !systemPrompt.includes(fallbackSkillText))) {
+    parts.push(fallbackSkillText);
+  }
   if (systemPrompt !== null) parts.push(systemPrompt);
   return {
     directoryNote,
     inlineText: parts.length === 0 ? null : parts.join("\n\n"),
     fileRefArgs,
+    skillLoaded,
   };
 }
 

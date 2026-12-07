@@ -18,7 +18,7 @@
 import { join, resolve } from "node:path";
 
 import { agentDirs, nativeAgentPaths } from "./actor-kinds.mjs";
-import { CONFIG_DIR_ENV, HUMAN_KIND, SKILL_NAME } from "./constants.mjs";
+import { CONFIG_DIR_ENV, DIRECTOR_SKILL_NAME, HUMAN_KIND, SKILL_NAME } from "./constants.mjs";
 import { STATE_FILES } from "./loop-state.mjs";
 import { repoRoot } from "./runtime-locator.mjs";
 
@@ -145,9 +145,9 @@ export function agentPaths(home, actorKind) {
   return {
     agentDir: AGENT_DIRS[actorKind],
     // The two skills the resident sessions need: the director lane runs
-    // `meerkat-director`; workers and reviewers use the board skill. Checked at
+    // `director`; workers and reviewers use the board skill. Checked at
     // `--session` start, never assumed.
-    directorSkill: join(dir, "skills", "meerkat-director"),
+    directorSkill: join(dir, "skills", DIRECTOR_SKILL_NAME),
     boardSkill: join(dir, "skills", SKILL_NAME),
   };
 }

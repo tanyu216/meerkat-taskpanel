@@ -14,10 +14,10 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { BLOCKED_REASON } from "../foundation/board-vocabulary.mjs";
-import { DIRECTOR_ACTOR_ID } from "../foundation/constants.mjs";
+import { DIRECTOR_ACTOR_ID, DIRECTOR_SKILL_NAME } from "../foundation/constants.mjs";
 import { QUEUE_KIND, QUEUE_STATUS } from "../foundation/loop-state.mjs";
 import { loadRoles, skillFingerprint, skillLoadMode } from "../foundation/roles.mjs";
-import { buildQuestionPrompt } from "../foundation/scheduling.mjs";
+import { buildDirectorSystemPrompt, buildQuestionPrompt } from "../foundation/scheduling.mjs";
 import { settleIntakeExhausted } from "./board-port.mjs";
 import {
   claimCards,
@@ -148,16 +148,24 @@ export function createQuestionLane(deps) {
       const opener =
         directorMode === "opener"
           ? {
-              command: "/meerkat-director",
+              command: `/${DIRECTOR_SKILL_NAME}`,
               flags: `--agent ${DIRECTOR_ACTOR_ID} --actor-kind=${directorKind}`,
               fingerprint: directorFingerprint,
             }
           : null;
+      const directorSkillLoaded = isInlineMode ? directorSkillPath !== null : directorSkillDir !== null;
+      const directorSystemPrompt = buildDirectorSystemPrompt({
+        actorKind: directorKind,
+        project,
+        dir,
+        skillLoaded: directorSkillLoaded,
+      });
       let entry = await ensureSession(dir, {
         cwd: dir,
         role: "director",
         actorKind: directorKind,
         skillPath: directorSkillPath,
+        systemPrompt: directorSystemPrompt,
       });
       if (entry.busy === true) {
         log(`session: ${dir} is busy — leaving ${cards.length} decision row(s) pending`);
@@ -186,6 +194,7 @@ export function createQuestionLane(deps) {
           role: "director",
           actorKind: directorKind,
           skillPath: directorSkillPath,
+          systemPrompt: directorSystemPrompt,
         });
       }
       entry.busy = true;
@@ -203,6 +212,7 @@ export function createQuestionLane(deps) {
           buildQuestionPrompt(claimed.cards, {
             actorKind: directorKind,
             directorSkillPath: fallbackSkillPath,
+            directorSkillLoaded: charterLoaded,
             routing: roleSet?.routing?.text ?? null,
           }),
         );

@@ -256,10 +256,11 @@ describe("skill frontmatter and the four-step shape", () => {
   it("ships the role skills as standalone skills, never a team copy", () => {
     const skill = readFileSync(join(SKILL, "SKILL.md"), "utf8");
     assert.doesNotMatch(skill, /assets\/team/, "the setup skill ships no team template");
-    for (const role of ["jobs", "linus", "turing", "reviewer", "worker"]) {
+    for (const role of ["developer", "tester", "reviewer", "worker"]) {
       assert.ok(existsSync(join(ROOT, "skills", role, "SKILL.md")), `${role} is a standalone skill`);
     }
-    assert.equal(existsSync(join(ROOT, "skills", "meerkat-director", "roles")), false);
+    assert.equal(existsSync(join(ROOT, "skills", "director", "roles")), false);
+    assert.equal(existsSync(join(ROOT, "skills", "jobs")), false);
     assert.equal(existsSync(join(ROOT, "skills", "meerkat-loop")), false);
   });
 
@@ -717,7 +718,7 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
     const project = temp(t);
     const configDir = temp(t);
     const director = (kind) => {
-      const dir = join(home, `.${kind}`, "skills", "meerkat-director");
+      const dir = join(home, `.${kind}`, "skills", "director");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), "# director\n");
     };
@@ -739,10 +740,10 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
     const board = join(home, ".claude", "skills", "meerkat-cli");
     mkdirSync(board, { recursive: true });
     writeFileSync(join(board, "SKILL.md"), "# board\n");
-    role("claude", "jobs", "Jobs");
-    role("claude", "linus", "Linus");
+    role("claude", "worker", "Worker");
+    role("claude", "developer", "Developer");
     role("claude", "reviewer", "Reviewer", ["reviewer"]);
-    role("codex", "turing", "Turing");
+    role("codex", "tester", "Tester");
     mkdirSync(join(home, ".claude", "skills", "tdd"), { recursive: true });
     writeFileSync(join(home, ".claude", "skills", "tdd", "SKILL.md"), "# tdd\n");
     mkdirSync(join(configDir, "loop"), { recursive: true });
@@ -770,20 +771,20 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
     assert.equal(claude.skills.board, true, "the board skill is detected at its installed name");
     assert.equal(claude.skills.chat, true, "the human console is part of the bundle");
     assert.ok(claude.skills.names.includes("tdd"), "the installed skill names are reported");
-    assert.ok(claude.skills.names.includes("jobs"), "the installed role skill is named");
+    assert.ok(claude.skills.names.includes("developer"), "the installed role skill is named");
     assert.equal(claude.loopState.installed, true);
     assert.equal(claude.loopState.path, join(fixture.configDir, "loop"));
     assert.equal(claude.loopState.legacy, null, "the state moved to the config root");
     assert.equal(typeof claude.supervisor.installed, "boolean");
-    assert.deepEqual(claude.roles.sort(), ["Jobs", "Linus", "Reviewer"]);
+    assert.deepEqual(claude.roles.sort(), ["Developer", "Reviewer", "Worker"]);
     assert.deepEqual(claude.config.kindOrder, ["claude", "codex", "pi"]);
     assert.equal(claude.config.reviewer, undefined, "the role catalog owns the reviewer");
     assert.equal(claude.available, true);
 
-    assert.deepEqual(result.body.platforms.codex.roles, ["Turing"]);
+    assert.deepEqual(result.body.platforms.codex.roles, ["Tester"]);
 
-    assert.deepEqual(result.body.roles.installedOn.claude.sort(), ["Jobs", "Linus", "Reviewer"]);
-    assert.deepEqual(result.body.roles.installedOn.codex, ["Turing"]);
+    assert.deepEqual(result.body.roles.installedOn.claude.sort(), ["Developer", "Reviewer", "Worker"]);
+    assert.deepEqual(result.body.roles.installedOn.codex, ["Tester"]);
     assert.equal(result.body.roles.source, "skills");
 
     // No director skill on pi, so it cannot host a supervisor.
@@ -844,8 +845,8 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
     const home = temp(t);
     const project = temp(t);
     const configDir = temp(t);
-    mkdirSync(join(home, ".agents", "skills", "meerkat-director"), { recursive: true });
-    writeFileSync(join(home, ".agents", "skills", "meerkat-director", "SKILL.md"), "# director\n");
+    mkdirSync(join(home, ".agents", "skills", "director"), { recursive: true });
+    writeFileSync(join(home, ".agents", "skills", "director", "SKILL.md"), "# director\n");
     const args = ["--home", home, "--project", project, "--actor-kind", "all", "--no-network"];
     const env = { HOME: home, PATH: temp(t), MEERKAT_TASKPANEL_CONFIG_DIR: configDir };
 
@@ -862,7 +863,7 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
     // The default order is claude → codex → pi, and claude covers every tag.
     assert.equal(result.body.rolePlatforms.status, "single");
     assert.deepEqual(result.body.rolePlatforms.byPlatform, {
-      claude: ["Jobs", "Linus", "Reviewer", "Turing"],
+      claude: ["Developer", "Reviewer", "Tester", "Worker"],
     });
     // The one-supervisor alternative is always offered alongside.
     assert.equal(result.body.rolePlatforms.singlePlatform, "claude");
@@ -878,14 +879,12 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
     const result = detectAll(t, fixture);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.body.roles.kindOrder, ["codex", "claude", "pi"]);
-    // Capabilities still gate: design stays on claude, while implementation,
-    // review and test roles follow the configured codex-first order.
-    assert.equal(result.body.rolePlatforms.status, "split");
+    // Codex covers implementation, review and test tags, so every role follows codex-first order.
+    assert.equal(result.body.rolePlatforms.status, "single");
     assert.deepEqual(result.body.rolePlatforms.byPlatform, {
-      codex: ["Linus", "Reviewer", "Turing"],
-      claude: ["Jobs"],
+      codex: ["Developer", "Reviewer", "Tester", "Worker"],
     });
-    assert.equal(result.body.rolePlatforms.singlePlatform, "claude");
+    assert.equal(result.body.rolePlatforms.singlePlatform, "codex");
   });
 
   it("is deterministic and never forces a split: one platform, or none", async () => {

@@ -6445,7 +6445,7 @@
           "positionals": [
             {
               "name": "id",
-              "summary": "The role id to move (jobs, linus, turing, reviewer, worker, …)."
+              "summary": "The role id to move (developer, tester, reviewer, worker, …)."
             }
           ],
           "flags": [

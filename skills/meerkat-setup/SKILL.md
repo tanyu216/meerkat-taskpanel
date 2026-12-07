@@ -250,7 +250,7 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
   through it, kept alive with a heartbeat, and delivered to `in_review`; acceptance moves it
   to `done`. Never restate its verbs here or invent a side-channel queue.
 - **The decision ladder is worker → director → human**, and its round protocol and recording
-  rules are `meerkat-director`'s. Point at them; never copy them, and never record a human
+  rules are `director`'s. Point at them; never copy them, and never record a human
   decision as an agent's.
 - **The roles are standalone skills; installation location is the routing.** This skill
   ships **no copy of their content** — no role workflow, self-check or reviewer protocol.

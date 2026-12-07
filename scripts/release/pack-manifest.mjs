@@ -78,7 +78,7 @@ export const REQUIRED = Object.freeze([
   "web/dist/index.html",
   "skills/meerkat-cli/SKILL.md",
   "skills/meerkat-chat/SKILL.md",
-  "skills/meerkat-director/SKILL.md",
+  "skills/director/SKILL.md",
   "skills/meerkat-setup/SKILL.md",
   "skills/meerkat-setup/references/install-upgrade.md",
   "skills/meerkat-setup/references/config.md",

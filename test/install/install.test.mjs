@@ -260,7 +260,8 @@ describe("install.sh: targets", () => {
     const run = runInstall(["--target", "antigravity", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
     assert.ok(existsSync(join(home, ".gemini", "config", "skills", "meerkat-cli", "SKILL.md")));
-    assert.ok(existsSync(join(home, ".gemini", "config", "skills", "meerkat-director", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "skills", "director", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "skills", "developer", "SKILL.md")));
     assert.ok(existsSync(join(home, ".gemini", "config", "skills", "worker", "SKILL.md")));
     assert.ok(existsSync(join(home, ".gemini", "config", "bin", "taskctl")));
     assert.ok(existsSync(join(home, ".gemini", "config", "scheduling", "cron", "meerkat-taskpanel.cron")));

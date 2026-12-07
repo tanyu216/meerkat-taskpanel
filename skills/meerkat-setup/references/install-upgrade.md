@@ -131,7 +131,7 @@ it; use the value-file form when the shell's process list is a concern.
 
 ## What the installer places
 
-`install.sh` copies `meerkat-setup`, `coding-init`, `meerkat-director` and `meerkat-chat` to
+`install.sh` copies `meerkat-setup`, `coding-init`, `director` and `meerkat-chat` to
 the **primary kind**, and the board skill to every selected kind. Role skills go to the kinds
 that already carry them (a fresh role defaults to the primary kind).
 The runtime finds the director wherever it is installed, so its location is never a config

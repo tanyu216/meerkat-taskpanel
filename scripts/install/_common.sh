@@ -218,9 +218,15 @@ resolve_agent_cli_dir() {
 # command-only system-initialization skill; it follows the primary kind with the team layer.
 board_skill_name() { printf '%s\n' "meerkat-cli"; }
 chat_skill_name() { printf '%s\n' "meerkat-chat"; }
-director_skill_name() { printf '%s\n' "meerkat-director"; }
+director_skill_name() { printf '%s\n' "director"; }
 setup_skill_name() { printf '%s\n' "meerkat-setup"; }
 coding_init_skill_name() { printf '%s\n' "coding-init"; }
+
+# retired_team_skill_names — team and role skill directories retired by the roles redesign
+# (`meerkat-director` -> `director`, `linus` -> `developer`, `turing` -> `tester`, `jobs` removed).
+retired_team_skill_names() {
+  printf '%s\n' "meerkat-director" "jobs" "linus" "turing"
+}
 
 # skill_host_valid <surface> — is this a personal-assistant skill host target?
 #
@@ -1499,6 +1505,30 @@ install_skill() {
   fi
 }
 
+# retire_legacy_team_skills <agent_dir> <label>
+#   Remove retired team/role skill directories (`meerkat-director`, `jobs`, `linus`, `turing`)
+#   left behind by earlier installs so `loadRoles` never discovers zombie roles.
+#   Symlinks are left alone so a linked checkout is never touched.
+retire_legacy_team_skills() {
+  retire_agent_dir="$1"
+  retire_label="$2"
+  retire_home="$(target_home)"
+  for retired_name in $(retired_team_skill_names); do
+    retired_path="$retire_home/$retire_agent_dir/skills/$retired_name"
+    [ -e "$retired_path" ] || [ -L "$retired_path" ] || continue
+    if [ -L "$retired_path" ]; then
+      echo "$retire_label: retired skill symlink kept: $retired_path (remove it by hand)"
+      continue
+    fi
+    if [ -n "${MEERKAT_TASKPANEL_DRY_RUN:-}" ]; then
+      echo "$retire_label: would remove retired skill $retired_path"
+      continue
+    fi
+    rm -rf "$retired_path"
+    echo "$retire_label: removed retired skill $retired_path"
+  done
+}
+
 # install_team_skills <agent_dir> <label>
 #   The team layer for one agent kind: director, chat and setup when this is the primary
 #   kind, plus exactly the role skills install.sh assigned to it. `install.sh` always sets
@@ -1519,6 +1549,8 @@ install_team_skills() {
     }
     team_primary=1
   fi
+
+  retire_legacy_team_skills "$team_agent_dir" "$team_label"
 
   if [ "$team_primary" = "1" ]; then
     install_skill "$team_agent_dir" "$team_label" "$(director_skill_name)" copy

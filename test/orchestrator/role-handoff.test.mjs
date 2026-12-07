@@ -21,12 +21,17 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  buildDirectorSystemPrompt,
   buildHandoff,
+  buildQuestionPrompt,
   buildResidentEnvelope,
   buildReviewHandoff,
   buildSessionSystemPrompt,
+  DIRECTOR_SYSTEM_PROMPT_FALLBACK,
   REVIEWER_SYSTEM_PROMPT_FALLBACK,
+  REVIEWER_WORKFLOW_FALLBACK,
   WORKER_SYSTEM_PROMPT_FALLBACK,
+  WORKER_WORKFLOW_FALLBACK,
 } from "../../src/foundation/scheduling.mjs";
 import { wakeHandoff } from "../../src/orchestrator/runners.mjs";
 
@@ -183,6 +188,22 @@ describe("buildSessionSystemPrompt — the card context loaded at session open",
     assert.ok(reviewer.endsWith(REVIEWER_SYSTEM_PROMPT_FALLBACK), "the reviewer fallback is appended");
   });
 
+  it("injects the lane workflow fallback when skillLoaded is false even if staticPrompt is present", () => {
+    const worker = buildSessionSystemPrompt({
+      ...WORKER_PROMPT_INPUT,
+      skillLoaded: false,
+    });
+    assert.ok(worker.includes(WORKER_WORKFLOW_FALLBACK), "worker workflow fallback is injected");
+    assert.ok(worker.includes("STATIC BODY"), "role static prompt is preserved");
+
+    const reviewer = buildSessionSystemPrompt({
+      ...REVIEW_PROMPT_INPUT,
+      skillLoaded: false,
+    });
+    assert.ok(reviewer.includes(REVIEWER_WORKFLOW_FALLBACK), "reviewer workflow fallback is injected");
+    assert.ok(reviewer.includes("REVIEW STATIC"), "reviewer static prompt is preserved");
+  });
+
   it("never emits a doubled separator for a trailing-slash process directory", () => {
     const text = buildSessionSystemPrompt({
       ...WORKER_PROMPT_INPUT,
@@ -190,6 +211,34 @@ describe("buildSessionSystemPrompt — the card context loaded at session open",
     });
     assert.match(text, /^Process directory: \/work\/app\/\.meerkat\/TP-1$/m);
     assert.doesNotMatch(text, /\/\/\.meerkat/);
+  });
+});
+
+describe("buildDirectorSystemPrompt and buildQuestionPrompt fallback", () => {
+  it("omits the fallback charter when the director skill is loaded and injects it when missing", () => {
+    const loaded = buildDirectorSystemPrompt({
+      actorKind: "claude",
+      project: "P1",
+      dir: "/work/app",
+      skillLoaded: true,
+    });
+    assert.match(loaded, /You are Director for the P1 project\./);
+    assert.match(loaded, /Flags: --agent Director --actor-kind=claude/);
+    assert.equal(loaded.includes(DIRECTOR_SYSTEM_PROMPT_FALLBACK), false);
+
+    const fallback = buildDirectorSystemPrompt({
+      actorKind: "claude",
+      project: "P1",
+      dir: "/work/app",
+      skillLoaded: false,
+    });
+    assert.ok(fallback.includes(DIRECTOR_SYSTEM_PROMPT_FALLBACK));
+
+    const prompt = buildQuestionPrompt(
+      [{ card: "TP-1", project: "P1", target_dir: "/work/app", question_id: "q-1", question: "Scope?" }],
+      { actorKind: "claude", directorSkillPath: null, directorSkillLoaded: false },
+    );
+    assert.ok(prompt.includes(DIRECTOR_SYSTEM_PROMPT_FALLBACK));
   });
 });
 
@@ -593,7 +642,7 @@ describe("wakeHandoff selects the card's role", () => {
     assert.match(result.handoff, /Carry these Flags/);
     assert.doesNotMatch(result.handoff, /session opener's Flags/);
     assert.match(result.handoff, /taskctl issue wait T-1 --question <id> <flags>/);
-    assert.match(result.handoff, /rounds\.md/);
+    assert.match(result.handoff, /Your role skill is loaded at session open; follow its workflow steps\./);
     assert.doesNotMatch(result.handoff, /## Team role/);
     assert.doesNotMatch(result.handoff, /## Role skill/);
     assert.doesNotMatch(result.handoff, /## Role self-check/);
@@ -636,7 +685,7 @@ describe("wakeHandoff selects the card's role", () => {
     assert.doesNotMatch(result.handoff, /## Role skill/);
   });
 
-  it("names the director skill's rounds.md when no director skill is installed", () => {
+  it("falls back to the role-skill workflow reminder when no director skill is installed", () => {
     const result = wakeHandoff(
       { ...opts, roles: { ...roleSet, director: { kind: "claude", skillDir: null, exists: false } } },
       {},
@@ -644,7 +693,7 @@ describe("wakeHandoff selects the card's role", () => {
       { identifier: "T-1", title: "Wire it", project: "P1" },
       true,
     );
-    assert.match(result.handoff, /meerkat-director skill's rounds\.md/);
+    assert.match(result.handoff, /Your role skill is loaded at session open; follow its workflow steps\./);
   });
 
   it("gives a resident review session a thin envelope of its own moves", () => {

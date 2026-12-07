@@ -1126,6 +1126,7 @@ export function createSessionPool(input = {}) {
       sessionId: resumeId,
       role: options.role,
       skillPath: options.skillPath ?? null,
+      systemPrompt: options.systemPrompt ?? null,
     });
     const entry = {
       key,
@@ -1852,6 +1853,7 @@ export function createSessionPool(input = {}) {
         fallbackPrompt:
           lane === "reviewer" ? REVIEWER_SYSTEM_PROMPT_FALLBACK : WORKER_SYSTEM_PROMPT_FALLBACK,
         lane: lane === "reviewer" ? "reviewer" : ROLE_LANE.WORKER,
+        skillLoaded: skill !== null && (skillMode === "opener" || skill.skillPath !== null),
         agent: row.agent ?? null,
         project: row.project ?? null,
         cardRef: String(row.card),

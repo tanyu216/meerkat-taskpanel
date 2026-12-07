@@ -6,7 +6,7 @@ decides for them.
 
 The question-shaping rules — the frontier, the numbered round, "facts are the asker's job" — are
 the director's decision policy and have one home:
-[`../../meerkat-director/references/rounds.md#decision-rounds`](../../meerkat-director/references/rounds.md#decision-rounds).
+[`../../director/SKILL.md`](../../director/SKILL.md).
 Reuse them; do not re-derive a second protocol.
 
 ## Find the open question
