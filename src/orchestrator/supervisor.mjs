@@ -38,7 +38,7 @@ import { parseArgs, resolveLoopConfig, selectMode, USAGE } from "./options.mjs";
 import { availableKinds, isKindAvailable } from "./platforms.mjs";
 import { loadRoles } from "../foundation/roles.mjs";
 import { describeRolePlatforms } from "../foundation/role-platforms.mjs";
-import { runContinueOnce } from "./runners.mjs";
+import { runContinueOnce } from "./passes.mjs";
 import {
   boardProbeUrl,
   createLogger,

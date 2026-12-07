@@ -63,15 +63,10 @@ import {
 import { resolveRolePlatform } from "../foundation/role-platforms.mjs";
 import { shouldHoldDeferral } from "./deferrals.mjs";
 import { LANDING_HOLD_CODES } from "./landing-holds.mjs";
-import { resolveLoopConfig } from "./options.mjs";
-import * as passes from "./passes.mjs";
-import { poolStatus } from "./session.mjs";
 import { workerKey } from "./worker-session.mjs";
 import {
-  acquireContinueLock,
   createLogger,
   isProcessAlive,
-  releaseContinueLock,
 } from "./runtime.mjs";
 
 /** Rows about the board, not one card — a single-card re-read cannot decide them. */
@@ -2058,127 +2053,4 @@ export function notifyReal(opts, log, { timeoutMs = NOTIFY_TIMEOUT_MS } = {}) {
     }
     return true;
   };
-}
-
-// ---------------------------------------------------------------------------
-// The tick — the supervisor runs the deterministic passes in-process
-// ---------------------------------------------------------------------------
-
-/**
- * Run one tick: take the single-flight lock, then run
- * `patrol → workflow → poll` in this process. Poll is last so a review card
- * dispatched in this tick can be claimed immediately. No agent is spawned here;
- * the resident pool opens worker/reviewer/director sessions from the queue.
- *
- * @param {object} opts
- * @param {{
- *   log?: (line: string) => void,
- *   env?: NodeJS.ProcessEnv,
- *   continueEnabled?: boolean,
- *   requirePool?: boolean,
- *   runPatrol?: Function,
- *   runWorkflow?: Function,
- *   runPoll?: Function,
- *   isAlive?: (pid: number) => boolean,
- *   now?: () => number,
- *   onSkip?: (holder: object|null) => void,
- *   onAcquired?: (holder: object|null) => void,
- * }} [deps]
- * @returns {Promise<number>} exit code
- */
-export async function runContinue(opts, deps = {}) {
-  const log = deps.log ?? createLogger(opts);
-  const continueEnabled = deps.continueEnabled ?? true;
-  const isAlive = deps.isAlive ?? isProcessAlive;
-  const now = deps.now ?? Date.now;
-  const onSkip = deps.onSkip ?? null;
-  const onAcquired = deps.onAcquired ?? null;
-  const env = deps.env ?? process.env;
-  const runPatrol = deps.runPatrol ?? passes.runPatrolOnce;
-  const runWorkflow = deps.runWorkflow ?? passes.runWorkflowOnce;
-  const runPoll = deps.runPoll ?? passes.runPollOnce;
-
-  if (!continueEnabled) {
-    log("tick: disabled (--continue=no)");
-    return 0;
-  }
-
-  // An event may not buy a tick that could dispatch nothing. The timer still
-  // runs: patrol + workflow are useful without a pool, and poll reports why it
-  // claims nothing.
-  if (deps.requirePool === true) {
-    const pool = (deps.poolStatus ?? poolStatus)({ opts, isAlive, now });
-    if (!pool.live) {
-      log(
-        `tick: event dispatch skipped — no resident session pool (${pool.reason ?? UNKNOWN_VALUE}); ` +
-          "worker dispatch paused",
-      );
-      return 0;
-    }
-  }
-
-  if (opts.dryRun) {
-    log(
-      `tick: would run patrol → workflow${deps.requirePool === true ? "" : " → poll"} ` +
-        `on ${opts.actorKind}`,
-    );
-    return 0;
-  }
-
-  // A tick that hangs must not block the next one forever, but it does get much
-  // longer than its cadence: the cap is two cadences or two hours, whichever is
-  // larger.
-  const maxAgeMs = Math.max(2 * opts.continueInterval * 1000, 2 * 60 * 60 * 1000);
-  let lock;
-  try {
-    lock = acquireContinueLock(opts.continueState, { isAlive, now, maxAgeMs });
-  } catch (err) {
-    log(`tick: could not take the lock (${err.message}) — skipping`);
-    return 1;
-  }
-  if (!lock.acquired) {
-    const holder = lock.holder;
-    const who = holder === null ? "another tick is starting" : `previous tick pid ${holder.pid} still running`;
-    log(`tick: skipped — ${who}`);
-    // The event subscriber keeps a pending dispatch instead of dropping one
-    // whose tick happened to be in flight.
-    onSkip?.(holder);
-    return 0;
-  }
-  onAcquired?.(lock.holder);
-
-  try {
-    await runPatrol(opts, env);
-    await runWorkflow(opts, env);
-    await runPoll(opts, env);
-    return 0;
-  } catch (err) {
-    log(`tick: pass failed: ${err.message}`, { level: "error" });
-    return 1;
-  } finally {
-    releaseContinueLock(opts.continueState);
-  }
-}
-
-/**
- * One tick with the real per-kind config and logger.
- *
- * @param {object} opts
- * @param {NodeJS.ProcessEnv} [env]
- * @param {{onSkip?: Function, onAcquired?: Function, requirePool?: boolean}} [hooks]
- *   `requirePool` is set by the event subscriber: an event keeps the tick to
- *   patrol + workflow when no pool could dispatch its work.
- * @returns {Promise<number>}
- */
-export async function runContinueOnce(opts, env = process.env, hooks = {}) {
-  const log = createLogger(opts);
-  const { continueEnabled } = resolveLoopConfig(opts, env);
-  return runContinue(opts, {
-    log,
-    env,
-    continueEnabled,
-    requirePool: hooks.requirePool === true,
-    onSkip: hooks.onSkip,
-    onAcquired: hooks.onAcquired,
-  });
 }

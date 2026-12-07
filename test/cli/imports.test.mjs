@@ -324,4 +324,49 @@ describe("cli/imports — the loop consumes the toolkit, it does not implement i
     }
     assert.deepEqual(violations, []);
   });
+
+  it("core orchestrator modules form an acyclic DAG (zero circular imports across passes/board/runners/session/holds/board-port/runtime)", () => {
+    const nodes = [
+      "src/orchestrator/passes.mjs",
+      "src/orchestrator/board.mjs",
+      "src/orchestrator/runners.mjs",
+      "src/orchestrator/session.mjs",
+      "src/orchestrator/holds.mjs",
+      "src/orchestrator/board-port.mjs",
+      "src/orchestrator/runtime.mjs",
+    ];
+    const nodeSet = new Set(nodes);
+    const adj = new Map();
+    for (const rel of nodes) {
+      const abs = join(ROOT, rel);
+      const edges = [];
+      for (const specifier of importedSpecifiers(readSource(abs))) {
+        const target = specifierTarget(abs, specifier);
+        if (target !== null && nodeSet.has(target)) edges.push(target);
+      }
+      adj.set(rel, edges);
+    }
+
+    const color = new Map(); // 0=unvisited, 1=visiting, 2=done
+    const cycles = [];
+    const stack = [];
+    function dfs(u) {
+      color.set(u, 1);
+      stack.push(u);
+      for (const v of adj.get(u) ?? []) {
+        if (color.get(v) === 1) {
+          const idx = stack.indexOf(v);
+          cycles.push([...stack.slice(idx), v].join(" -> "));
+        } else if (!color.has(v)) {
+          dfs(v);
+        }
+      }
+      stack.pop();
+      color.set(u, 2);
+    }
+    for (const rel of nodes) {
+      if (!color.has(rel)) dfs(rel);
+    }
+    assert.deepEqual(cycles, [], `circular imports found: ${cycles.join("; ")}`);
+  });
 });

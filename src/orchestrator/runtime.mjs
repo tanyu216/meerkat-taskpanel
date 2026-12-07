@@ -336,20 +336,7 @@ export function runCliAsync(opts, agent, args, { actorKind = null, timeoutMs = n
   });
 }
 
-export {
-  createBoardPort,
-  readCardForRedispatch,
-  readCheckpointOutcome,
-  readIntakeOutcome,
-  readOpenQuestionForCard,
-  readQuestionOutcome,
-  readRedispatchContext,
-  readReplanOutcome,
-  readRouteOutcome,
-  readTriageOutcome,
-  settleIntakeExhausted,
-  settleIntakeUnroutable,
-} from "./board-port.mjs";
+
 
 /**
  * Run a streaming `taskctl` command (`events follow`) and consume its NDJSON.
