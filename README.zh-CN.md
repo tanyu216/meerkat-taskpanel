@@ -91,7 +91,7 @@ Meerkat TaskPanel 是一款以 Agent 团队为核心用户的任务看板。整�
 
 ### 用 `/coding-init` 初始化项目
 
-架构要先有：通常交给 `linus` 角色设计，写成 `docs/architecture.md` 和 `docs/tech-spec.md`，也可以由你直接写。`/coding-init` 再把它变成一个能跑的项目。它搭好脚手架与 Makefile 入口，写好项目文档和下面要讲的 `docs/agents/` 规则、agent instructions，装上安全工具链，配置本地门禁（pre-commit 只看暂存区、pre-push、tag）和由同一个汇总检查把关的 CI，最后落实发布与部署路径。收尾时还会写 worktree 规则和那个防止并行工作跑出 `.worktrees/` 的守卫。它只能以命令方式调用，只补缺失的部分，已有文件做合并而不是重写。
+`/coding-init` 先从系统架构开始：尚无架构记录时，引导你共同敲定系统边界、架构风格与技术栈选型（经人工确认后写出 `docs/architecture.md`、`docs/tech-spec.md` 与 `docs/adr/`）；若你已写好架构文档，则直接读取并校验。随后它把架构变成一个能跑的项目：搭好脚手架与 Makefile 入口，写好项目文档和下面要讲的 `docs/agents/` 规则、agent instructions，装上安全工具链，配置本地门禁（pre-commit 只看暂存区、pre-push、tag）和由同一个汇总检查把关的 CI，最后落实发布与部署路径。收尾时还会写 worktree 规则和那个防止并行工作跑出 `.worktrees/` 的守卫。它只能以命令方式调用，只补缺失的部分，已有文件做合并而不是重写。
 
 ### 定义建卡规则
 
@@ -183,7 +183,7 @@ meerkat-taskpanel/
 │                                 #   meerkat-chat（人的实时对话台）、
 │                                 #   jobs/linus/turing/reviewer/worker（角色）、
 │                                 #   meerkat-setup（四个轮次；复制给主平台）、
-│                                 #   coding-init（项目初始化；复制给主平台）
+│                                 #   coding-init（系统架构与项目初始化；复制给主平台）
 ├── .claude-plugin/               # marketplace + board 插件清单（插件根 = 仓根）
 ├── .pi/                          # Pi 扩展（由 package.json 的 `pi` 字段声明）
 ├── design/                       # 设计文档：DESIGN / BLOCKS、prototype/、brand/、assets/

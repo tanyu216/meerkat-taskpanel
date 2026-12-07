@@ -79,9 +79,9 @@ coverage recorded; the scope selected and why excluded suites are unaffected.
 **Purpose.** Audit the evidence before delivery.
 
 **Watch for.** This is the role's **pre-delivery audit**, not the delivery itself, and not
-the `## Handoff` block (a producer card's transfer, Jobs design and Linus architecture). Call the `meerkat-cli` board skill to refresh the card brief, then audit against the current
+the `## Handoff` block (a producer card's transfer, such as Jobs design). Call the `meerkat-cli` board skill to refresh the card brief, then audit against the current
 card. Run the Shared checks, Step 3's gates, then the branch section:
-`architecture-workflow.md` §4 for architecture and reconstruction, `refactor-workflow.md` §4 for
+the implementation items below for implementation, or `refactor-workflow.md` §4 for
 the refactor items. The evidence table lives in `plan.md` and grows as you work; this audits it, not memory. A no-card run's evidence lives in its own artifacts; a card-only item is
 `not_applicable — no card`.
 
@@ -113,8 +113,8 @@ and reliability first; efficiency needs a measurement; elegance constrains how, 
 
 ## Shared checks
 
-IDs: `S` shared, `A` architecture, `R` reconstruction/audit, `I` implementation, `F` refactor;
-`A` and `R` live in `architecture-workflow.md` §4, `F` in `refactor-workflow.md` §4.
+IDs: `S` shared, `I` implementation, `F` refactor; `F` lives in `refactor-workflow.md` §4
+(system architecture checks `A` and `R` live in `coding-init`).
 
 - **S1.** Re-read the card, its brief, the frozen `acceptance` and `plan.md`; without a card, the
   handed work.

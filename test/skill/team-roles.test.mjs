@@ -59,7 +59,8 @@ describe("team roles: the cross-file seams", () => {
       "skills/turing/references/test-design-workflow.md",
       "skills/turing/references/regression-workflow.md",
       "skills/turing/references/performance-workflow.md",
-      "skills/linus/references/architecture-workflow.md",
+      "skills/linus/references/refactor-workflow.md",
+      "skills/coding-init/references/architecture.md",
     ]) {
       assert.doesNotMatch(read(rel), /`workflow\.md`/, `${rel}: no dangling workflow.md`);
     }

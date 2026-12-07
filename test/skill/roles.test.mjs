@@ -184,7 +184,6 @@ describe("role skills: identity, discovery and model invocation", () => {
     for (const [shape, pattern] of [
       ["product planning", /product planning/i],
       ["prototype", /prototype/i],
-      ["system architecture", /system architecture/i],
       ["implementation", /implementation/i],
       ["refactor", /refactor/i],
       ["test design", /test design/i],
@@ -194,6 +193,7 @@ describe("role skills: identity, discovery and model invocation", () => {
     ]) {
       assert.match(text, pattern, `the role shapes route ${shape}`);
     }
+    assert.doesNotMatch(text, /system architecture/i, "system architecture moved to coding-init");
     const setup = readFileSync(join(SKILLS, "meerkat-setup", "SKILL.md"), "utf8");
     assert.match(setup, /exactly one\s+accountable role/i, "one accountable role per shape");
     assert.match(setup, /shape none describes goes to \*\*Worker\*\*/i, "Worker is the fallback");
@@ -424,7 +424,6 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
 
   it("routes Linus, Turing and Jobs through their branch workflows", () => {
     const linus = read("linus");
-    const arch = read("linus", "references/architecture-workflow.md");
     const impl = read("linus", "references/work.md");
     const turing = read("turing");
     const regression = read("turing", "references/regression-workflow.md");
@@ -433,8 +432,14 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const jobsWorkflow = read("jobs");
     const jobsCheck = read("jobs", "references/self-check.md");
 
-    assert.match(linus, /architecture-workflow\.md/, "Linus routes to the architecture branch");
+    assert.doesNotMatch(linus, /architecture-workflow\.md/, "Linus delegates system architecture to coding-init");
+    assert.equal(
+      existsSync(join(roleDir("linus"), "references/architecture-workflow.md")),
+      false,
+      "architecture-workflow.md moved out of linus",
+    );
     assert.match(linus, /work\.md/, "Linus routes to the implementation branch");
+    assert.match(linus, /refactor-workflow\.md/, "Linus routes to the refactor branch");
     const initGates = initRef("references/ci-gates.md");
     assert.match(initGates, /pre-commit/i, "coding-init initializes the local gate path");
     assert.match(initGates, /pre-push/i, "coding-init initializes pre-push");
@@ -480,150 +485,22 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     }
   });
 
-  it("designs the architecture surface before implementation", () => {
-    const arch = read("linus", "references/architecture-workflow.md");
+  it("routes a missing foundation or system-architecture change from Linus to coding-init", () => {
     const linus = read("linus");
-    const check = arch; // the architecture checklist now lives in the architecture flow
-    const agentInstructions = initRef("references/agent-instructions.md");
-    const scaffold = initRef("references/scaffold.md");
+    const linusIdentity = read("linus", "role.json");
 
-    assert.match(arch, /system architecture design/i, "the flow is architecture design");
-    assert.match(arch, /feature or module design/i, "the flow says what it is not");
-    assert.match(arch, /foundation decision/i, "the inclusion test is a foundation decision");
-    assert.match(arch, /work\.md/, "out-of-scope cards route to implementation");
-
-    assert.match(arch, /design stance/i, "the design principles are a stance, not a slogan");
-    for (const principle of ["simple|simplicity", "reliab", "efficien", "elegan", "over-?engineer"]) {
-      assert.match(arch, new RegExp(principle, "i"), `the design stance covers ${principle}`);
-    }
-    assert.match(
-      agentInstructions,
-      /Design principles[\s\S]{0,400}every agent/i,
-      "the agent-instruction baseline carries the principles",
-    );
-
-    assert.match(arch, /domain-driven design|DDD/i, "the style decision names DDD");
-    assert.match(arch, /bounded context/i, "the style decision names bounded contexts");
-
-    assert.match(arch, /RESTful/, "the API default is RESTful");
-    assert.match(arch, /envelope/i, "the API contract designs one envelope");
-    for (const key of ["code", "message", "data", "errors"]) {
-      assert.match(arch, new RegExp(`"${key}"`), `the envelope carries ${key}`);
-    }
-    assert.match(arch, /pagination/i, "collections define pagination");
-    assert.match(arch, /hot.?reload/i, "the configuration surface defines reload");
-    assert.match(
-      arch,
-      /configuration (or|versus|vs\.?) constant/i,
-      "the configuration surface separates deployment configuration from code constants",
-    );
-    assert.match(arch, /closed set/i, "an enumeration is a closed set");
-    assert.match(arch, /unknown[- ]value/i, "an enumeration records its unknown-value policy");
-    assert.match(
-      arch,
-      /constants? and enumerations?/i,
-      "the standard and scaffold carry constants and enumerations",
-    );
-    assert.match(arch, /directory tree|directory structure/i, "the tree is planned");
-    assert.match(agentInstructions, /requirement for every agent/i, "the agent-instruction baseline is required");
-    assert.match(arch, /one logging module/i, "logging is one module, not console calls");
-    assert.match(
-      arch,
-      /key flows?[^\n]*\binfo\b/i,
-      "key flows must log at info, not by taste",
-    );
-    assert.match(
-      arch,
-      /exceptions?[^\n]*\berror\b/i,
-      "exceptions must log at error, not by taste",
-    );
-    assert.match(scaffold, /^\| Logging \|/m, "the scaffold checklist carries a logging row");
-    assert.match(
-      scaffold,
-      /^\| Constants and enumerations \|/m,
-      "the scaffold checklist carries a constants and enumerations row",
-    );
-
-    const design = arch.slice(arch.indexOf("### 3."), arch.indexOf("### 4."));
-    assert.match(design, /^#### Observability$/m, "observability has its own design section");
-    assert.match(
-      design,
-      /^#### Security boundaries$/m,
-      "security boundaries have their own design section",
-    );
-    const selfCheckStep = arch.slice(arch.indexOf("### 4."), arch.indexOf("### 5."));
-    assert.match(
-      selfCheckStep,
-      /- \*\*A1\.\*\*/,
-      "Step 4 carries the architecture checklist instead of pointing at a second page",
-    );
-    assert.match(agentInstructions, /logging contract/i, "the agent-instruction baseline carries the logging contract");
-
-    assert.match(linus, /foundation decision/i, "the routing is foundation-level");
-    assert.match(linus, /feature or module/i, "the routing names the implementation side");
-
-    assert.match(check, /design stance|over-?engineer/i, "the self-check audits the stance");
-    assert.match(check, /architecture style|domain-driven/i, "the self-check audits the style");
-    assert.match(check, /external contract/i, "the self-check audits the contract");
-    assert.match(check, /configuration surface/i, "the self-check audits configuration");
-    assert.match(
-      check,
-      /constants? and enumerations?/i,
-      "the self-check audits constants and enumerations",
-    );
-    assert.match(check, /logging/i, "the self-check audits the logging contract");
-    assert.match(check, /\binfo\b/i, "the self-check audits the mandatory info logs");
-    assert.match(check, /directory tree/i, "the self-check audits the tree");
-    assert.match(check, /agent-instruction content/i, "the self-check audits the agent baseline");
-    assert.match(
-      check,
-      /design principles[\s\S]{0,300}every agent/i,
-      "the self-check audits the baseline principles",
-    );
-  });
-
-  it("hardens the architecture flow for reconstruction, audit and honest gates", () => {
-    const arch = read("linus", "references/architecture-workflow.md");
-    const check = arch; // the reconstruction items live beside the flow they audit
-    const linus = read("linus");
-
-    assert.match(arch, /^## Run modes$/m, "the flow names its run modes");
-    for (const mode of ["create", "extend", "reconstruct", "conformance audit"]) {
-      assert.match(arch, new RegExp(mode, "i"), `the run modes cover ${mode}`);
-    }
-    assert.match(arch, /reconstructed — <evidence>/, "a reconstruction records its evidence");
-    assert.match(arch, /not recorded — review question/, "an unsettled decision stays open");
-    const initGates = initRef("references/ci-gates.md");
-    const release = initRef("references/release-deploy.md");
-    assert.match(initGates, /not a gate — <reason>/, "a placeholder is named as not a gate");
-    assert.match(initGates, /failure probe/i, "each gate names the change that fails it");
-    assert.match(arch, /blast radius/i, "an exposure-widening default records its blast radius");
-    assert.match(arch, /worst-case path that blocks/i, "observability names the blocking path");
-    assert.match(arch, /upgrade path/i, "a squashed baseline records its upgrade path");
-    assert.match(initGates, /coverage floor[\s\S]{0,200}subsystem/i, "the floor names its subsystems");
-    assert.match(initGates, /parity[\s\S]{0,240}enforcement site/i, "parity lists its sites");
-    assert.match(arch, /one rule names one enforcement point/i, "granularity counts enforcement points");
-    assert.match(arch, /two enforcement points/i, "an invariant with two homes stays one rule");
-    assert.match(release, /deploy check names the command/i, "a deploy check names its entry point");
-    assert.match(arch, /URL or query string/i, "a credential in a URL is a finding");
-    assert.match(arch, /E5 pending/i, "a reconstruction records E5 pending");
-    assert.match(check, /reconstructed — <evidence>/, "the self-check knows provenance");
-    assert.match(check, /not run — <reason>/, "an unexecuted gate is recorded");
-    assert.match(check, /only by an observed exit code/i, "an audit never claims a gate");
-    assert.match(check, /^[-*] \*\*R1\.\*\*/m, "the reconstruction items start at R1");
-    assert.match(linus, /missing or partial|reconstruction/i, "a missing foundation routes here");
-    // A role workflow is capped by the runtime; keep headroom rather than drift to the edge.
-    assert.ok(
-      Buffer.byteLength(arch, "utf8") < 60 * 1024,
-      "the architecture workflow stays under the size cap",
-    );
+    assert.match(linus, /foundation gap/i, "a missing stack table or change policy is a foundation gap");
+    assert.match(linus, /\/?coding-init/, "Linus routes system architecture and foundation gaps to coding-init");
+    assert.match(linus, /feature or module/i, "the implementation branch names its scope");
+    assert.match(linusIdentity, /coding-init/, "Linus role.json delegates system architecture to coding-init");
   });
 
   it("gates a refactor on a recorded foundation", () => {
     const refactor = read("linus", "references/refactor-workflow.md");
     assert.match(refactor, /^### 0\. .*foundation/m, "Step 0 checks the recorded foundation");
     assert.match(refactor, /foundation gap/i, "a missing record is a foundation gap");
-    assert.match(refactor, /architecture-workflow\.md/, "the gap routes to the architecture flow");
+    assert.match(refactor, /\/?coding-init/, "the gap routes to coding-init");
+    assert.doesNotMatch(refactor, /architecture-workflow\.md/, "no retired architecture-workflow pointer");
     assert.match(refactor, /reconstructed — <evidence>/, "the provenance vocabulary binds");
     assert.match(refactor, /E5 pending/i, "a reconstruction awaits E5");
 
@@ -632,9 +509,9 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
   });
 
   it("records a standard technical specification and points the baseline at it", () => {
-    const arch = read("linus", "references/architecture-workflow.md");
+    const arch = initRef("references/architecture.md");
     const check = arch; // A12 audits the specification
-    const linusIdentity = read("linus", "role.json");
+    const linus = read("linus");
 
     assert.match(arch, /docs\/tech-spec\.md/, "the flow records one standard technical specification");
     const seed = arch.slice(arch.indexOf("### 2."), arch.indexOf("### 3."));
@@ -657,7 +534,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const initSecurity = initRef("references/security-tools.md");
     assert.match(initSecurity, /ASVS target level/i, "coding-init records the review level in the standard");
     assert.match(initSecurity, /ask the human for it when initializing/i, "the level is asked at initialization");
-    assert.match(linusIdentity, /docs\/tech-spec\.md/, "the Linus identity names the specification");
+    assert.match(linus, /docs\/tech-spec\.md/, "Linus inherits the recorded technical specification");
   });
 
   it("binds the baseline to the project's own standard and gives the review a method", () => {
@@ -693,9 +570,8 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
   });
 
   it("carries the operating rules into the baseline", () => {
-    const arch = read("linus", "references/architecture-workflow.md");
+    const arch = initRef("references/architecture.md");
     const check = arch; // A16 and R2 audit the operating rules
-    const linusIdentity = read("linus", "role.json");
 
     const baseline = initRef("references/agent-instructions.md");
     const required = baseline.slice(
@@ -736,23 +612,23 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       /- \*\*A16\.\*\*/,
       "the architecture self-check carries the operating rules it audits",
     );
-    assert.match(check, /working agreement/i, "Linus's self-check audits the working agreement");
+    assert.match(check, /working agreement/i, "the architecture self-check audits the working agreement");
     assert.match(
       check,
       /change and integration policy/i,
-      "Linus's self-check audits the change policy",
+      "the architecture self-check audits the change policy",
     );
     assert.match(
       check,
       /operational invariants/i,
-      "Linus's self-check audits the operational invariants",
+      "the architecture self-check audits the operational invariants",
     );
-    assert.match(check, /resolves/i, "Linus's self-check audits that every pointer resolves");
+    assert.match(check, /resolves/i, "the architecture self-check audits that every pointer resolves");
     assert.match(baseline, /working agreement/i, "coding-init writes the operating rules");
   });
 
   it("applies the six design principles to a feature change", () => {
-    const arch = read("linus", "references/architecture-workflow.md");
+    const arch = initRef("references/architecture.md");
     const impl = read("linus", "references/work.md");
     const check = impl; // I6 audits the principles on the implementation page
     const linusIdentity = read("linus", "role.json");
@@ -762,11 +638,9 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const principles = impl.slice(impl.indexOf("## Six principles"), impl.indexOf("## Shared checks"));
     const implCheck = check.slice(check.indexOf("## Implementation branch"), check.indexOf("## Delivery"));
 
-    assert.match(stance, /Six principles/i, "the stance names six principles");
-    assert.match(stance, /High cohesion, low coupling/i, "the stance carries the sixth principle");
+    assert.match(stance, /six principles/i, "the stance names six principles");
+    assert.match(stance, /high cohesion, low coupling/i, "the stance carries the sixth principle");
     assert.match(stance, /boundary is not traded for speed/i, "the sixth has its own conflict rule");
-    // The canonical definitions and the conflict ordering have one home: work.md.
-    assert.match(stance, /`work\.md` §Six principles/, "the stance points at the page that defines them");
     assert.doesNotMatch(stance, /`SKILL\.md` §Six principles/, "the deleted SKILL section is not cited");
 
     for (const principle of [
@@ -790,7 +664,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       ["linus/SKILL.md", read("linus")],
       ["linus/role.json", linusIdentity],
       ["linus/work.md", check],
-      ["linus/architecture-workflow.md", arch],
+      ["coding-init/architecture.md", arch],
     ]) {
       assert.doesNotMatch(text, /\bfive (design )?principles\b/i, `${name} must not still say five principles`);
     }
@@ -801,7 +675,6 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const files = {
       "SKILL.md": read("linus"),
       "work.md": read("linus", "references/work.md"),
-      "architecture-workflow.md": read("linus", "references/architecture-workflow.md"),
       "refactor-workflow.md": read("linus", "references/refactor-workflow.md"),
     };
     const headingsOf = (text) => {
@@ -840,7 +713,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const ui = read("jobs", "references/ui-workflow.md");
     const jobsCheck = read("jobs", "references/self-check.md");
     const linus = read("linus");
-    const arch = read("linus", "references/architecture-workflow.md");
+    const arch = initRef("references/architecture.md");
     const impl = read("linus", "references/work.md");
     const turing = read("turing");
     const testPlan = read("turing", "references/test-design-workflow.md");
@@ -940,7 +813,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const linus = read("linus");
     assert.match(linus, /foundation gap/i, "a missing change policy is a foundation gap, not an invention");
 
-    const check = read("linus", "references/architecture-workflow.md"); // A17 audits this
+    const check = initRef("references/architecture.md"); // A17 audits this
     assert.match(check, /starts? from/i, "the self-check audits where a card starts");
     assert.match(check, /commit rule/i, "the self-check audits the commit rule");
   });
@@ -948,7 +821,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
   it("leaves the task entry to the install, not to the architecture flow", () => {
     // One writer per surface: the install writes the entry and its scope, and the
     // architecture flow leaves it alone rather than duplicating it.
-    const arch = read("linus", "references/architecture-workflow.md");
+    const arch = initRef("references/architecture.md");
     const check = arch; // the architecture audit leaves the task entry to the install
     const setup = readFileSync(join(SKILLS, "meerkat-setup", "SKILL.md"), "utf8");
 
@@ -957,8 +830,8 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.match(step5, /install\s+skill/i, "it says whose job the task entry is");
     assert.doesNotMatch(step5, /\*\*Task entry\*\*/, "the entry is not a baseline item here");
     assert.doesNotMatch(step4, /`\/meerkat`/, "the architecture self-check does not audit the entry");
-    assert.doesNotMatch(check, /`\/meerkat`/, "Linus's self-check does not audit the entry");
-    assert.doesNotMatch(check, /task\s+entry/i, "Linus's self-check leaves the entry to the install");
+    assert.doesNotMatch(check, /`\/meerkat`/, "the architecture self-check does not audit the entry");
+    assert.doesNotMatch(check, /task\s+entry/i, "the architecture self-check leaves the entry to the install");
 
     assert.doesNotMatch(setup, /<!--\s*\/?meerkat:task-entry\s*-->/, "the install ships no block");
     for (const keyword of ["/meerkat", "card", "claim", "heartbeat", "deliver", "in_review", "done"]) {
@@ -970,7 +843,6 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     const linus = read("linus");
     const linusIdentity = roleJson("linus");
     const impl = read("linus", "references/work.md");
-    const check = read("linus", "references/work.md");
     const setup = readFileSync(join(SKILLS, "meerkat-setup", "SKILL.md"), "utf8");
     const rounds = readFileSync(
       join(SKILLS, "meerkat-director", "references", "rounds.md"),
@@ -982,7 +854,7 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.doesNotMatch(impl, /^### \d+\. Operations/m, "no operations step");
     assert.match(
       linus,
-      /Take architecture, implementation, refactoring and bug-fix work/i,
+      /Take implementation, refactoring and bug-fix work/i,
       "the boundary is stated",
     );
     assert.match(
@@ -1251,7 +1123,6 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
 
     for (const [role, rel, heading] of [
       ["jobs", "references/planning-workflow.md", "### 6. Deliver"],
-      ["linus", "references/architecture-workflow.md", "### 6. Deliver"],
       ["linus", "references/work.md", "### 5. Deliver"],
       ["linus", "references/refactor-workflow.md", "### 5. Deliver"],
     ]) {
@@ -1291,7 +1162,6 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
   it("keeps the Linus flows step-navigable, concise and board-delegated", () => {
     const texts = {
       "SKILL.md": read("linus"),
-      "references/architecture-workflow.md": read("linus", "references/architecture-workflow.md"),
       "references/work.md": read("linus", "references/work.md"),
       "references/refactor-workflow.md": read("linus", "references/refactor-workflow.md"),
     };
@@ -1301,7 +1171,6 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       assert.ok(text.includes("## Steps at a glance"), `${name} opens with a step list`);
     }
     for (const name of [
-      "references/architecture-workflow.md",
       "references/work.md",
       "references/refactor-workflow.md",
     ]) {
@@ -1316,7 +1185,6 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     assert.deepEqual(sharedMoves, [1, 2, 3, 4, 5, 6], "the Linus skill lists six shared moves");
 
     for (const name of [
-      "references/architecture-workflow.md",
       "references/work.md",
       "references/refactor-workflow.md",
     ]) {
@@ -1328,28 +1196,27 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     }
 
     const auditText = [
-      texts["references/architecture-workflow.md"],
       texts["references/work.md"],
       texts["references/refactor-workflow.md"],
     ].join("\n");
-    const ids = [...auditText.matchAll(/^- \*\*([SAIRF])(\d+)\.\*\*/gm)].map((match) => [match[1], Number(match[2])]);
-    assert.ok(ids.length >= 40, "self-check uses prefixed IDs");
+    const ids = [...auditText.matchAll(/^- \*\*([SIF])(\d+)\.\*\*/gm)].map((match) => [match[1], Number(match[2])]);
+    assert.ok(ids.length >= 17, "self-check uses prefixed IDs");
     const seen = new Set();
     for (const [prefix, number] of ids) {
       const key = `${prefix}${number}`;
       assert.ok(!seen.has(key), `self-check ID ${key} is unique`);
       seen.add(key);
     }
-    for (const prefix of ["S", "A", "R", "I", "F"]) {
+    for (const prefix of ["S", "I", "F"]) {
       const numbers = ids.filter(([p]) => p === prefix).map(([, n]) => n).sort((a, b) => a - b);
       assert.deepEqual(numbers, numbers.map((_, index) => index + 1), `${prefix} IDs are contiguous`);
     }
 
     assert.doesNotMatch(texts["SKILL.md"], /\| Card \| Workflow \|/, "the skill has no selection table");
-    assert.match(
+    assert.doesNotMatch(
       texts["SKILL.md"],
       /references\/architecture-workflow\.md/,
-      "the skill points at the architecture branch",
+      "system architecture moved to coding-init",
     );
     assert.match(
       texts["SKILL.md"],
@@ -1362,22 +1229,12 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
       "the skill points at the refactor branch",
     );
 
-    const arch = texts["references/architecture-workflow.md"];
-    const step2 = arch.slice(arch.indexOf("### 2."), arch.indexOf("### 3."));
-    assert.match(step2, /Create[^.]*chooses and records/i, "Create chooses the stack");
-    assert.match(step2, /Extend[^.]*foundation gap/i, "Extend is the missing-table gap");
-    assert.doesNotMatch(step2, /missing[^.]*mode is create/i, "Create is not asked for an inherited table");
-    const step5 = arch.slice(arch.indexOf("### 5."), arch.indexOf("### 6."));
-    assert.match(step5, /ask through the board/i, "the E5 review asks through the board");
-    assert.doesNotMatch(step5, /agent question|in_progress/i, "the E5 review leaves board mechanics to the skill");
-
     assert.match(check, /committed regression test/i, "the self-check requires the regression test");
     assert.match(check, /follow-up card/i, "Turing verification is a follow-up");
     assert.doesNotMatch(check, /Turing's required regression evidence/, "the old delivery claim is gone");
     assert.match(check, /no-card run/i, "the no-card run is named");
     assert.match(check, /≥80%/, "the coverage floor is a floor");
     for (const name of [
-      "references/architecture-workflow.md",
       "references/work.md",
       "references/refactor-workflow.md",
     ]) {
@@ -1389,7 +1246,6 @@ describe("role workflows: plan, audit, execute, self-check and deliver", () => {
     // human-in-the-review-seat rules have to live there rather than in a branch file.
     const ceilings = {
       "SKILL.md": 135,
-      "references/architecture-workflow.md": 300,
       "references/work.md": 200,
       "references/refactor-workflow.md": 130,
     };
@@ -1982,13 +1838,6 @@ describe("role prompts: positive language", () => {
    * prose the role loads before it acts.
    */
   const REFERENCE_ALLOW = new Map([
-    [
-      "linus/references/architecture-workflow.md",
-      [
-        /never adds machinery/i, // rhetorical principle (CLAUDE.md conflict ordering)
-        /never a silent edit/i, // rhetorical: a rule changes by recorded decision
-      ],
-    ],
     [
       "linus/references/work.md",
       [

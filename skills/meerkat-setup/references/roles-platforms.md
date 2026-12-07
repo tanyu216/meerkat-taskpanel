@@ -97,7 +97,7 @@ workflows — is:
   director's triage, and a defect follow-up outside the card is filed by its finder as a `todo`
   card;
 - the handoff markers and their writers: `stage_handoff=required` (the producer role), the
-  project's `review_gate` (Linus), and `handoff_consumed_round` / `handoff_declined_round`
+  project's `review_gate` (`coding-init`), and `handoff_consumed_round` / `handoff_declined_round`
   (the director's triage). A card's design/verification shape comes from the project's
   `docs/agents/epic-graphs.md` and the role skills, never from a classification meta.
 

@@ -92,6 +92,7 @@ export const REQUIRED = Object.freeze([
   "skills/meerkat-setup/assets/role-template/references/self-check.md",
   "skills/meerkat-setup/assets/role-template/references/reviewer-handoff.md",
   "skills/coding-init/SKILL.md",
+  "skills/coding-init/references/architecture.md",
   "skills/coding-init/references/scaffold.md",
   "skills/coding-init/references/project-documents.md",
   "skills/coding-init/references/project-rules.md",
