@@ -248,6 +248,17 @@ describe("install.sh: targets", () => {
     assert.equal(run.status, 2);
     assert.match(run.stderr, /--supervisor-actor-kinds server/);
   });
+
+  it("--target antigravity installs board, team/role skills, shim and scheduling under .gemini/config", () => {
+    const home = makeTempDir();
+    const run = runInstall(["--target", "antigravity", "--prefix", home]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(existsSync(join(home, ".gemini", "config", "skills", "meerkat-cli", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "skills", "meerkat-director", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "skills", "worker", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "bin", "taskctl")));
+    assert.ok(existsSync(join(home, ".gemini", "config", "scheduling", "cron", "meerkat-taskpanel.cron")));
+  });
 });
 
 describe("kind-cli: absent CLIs are skipped, never failed", () => {

@@ -25,6 +25,8 @@ import {
   skillSystemPrompt,
   usageFromPayload,
 } from "../../src/orchestrator/actor-kinds/antigravity.mjs";
+import { RESIDENT_KINDS, createKindPool } from "../../src/orchestrator/kind-session.mjs";
+import { availableKinds, isKindAvailable } from "../../src/orchestrator/platforms.mjs";
 
 const FAKE = `#!/usr/bin/env node
 import { appendFileSync } from "node:fs";
@@ -37,6 +39,8 @@ appendFileSync(join(base, "argv.jsonl"), JSON.stringify(process.argv.slice(2)) +
 appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT }) + "\\n");
 
 const noResume = process.env.FAKE_NO_RESUME === "1";
+const failResume = process.env.FAKE_FAIL_RESUME === "1";
+const failInit = process.env.FAKE_FAIL_INIT === "1";
 const mismatchResume = process.env.FAKE_MISMATCH_RESUME === "1";
 
 let nextSession = 1;
@@ -62,6 +66,10 @@ rl.on("line", (line) => {
 
   if (msg.method === "initialize") {
     appendFileSync(join(base, "init.jsonl"), JSON.stringify(msg.params) + "\\n");
+    if (failInit) {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "auth required" } });
+      return;
+    }
     send({
       jsonrpc: "2.0",
       id: msg.id,
@@ -94,6 +102,10 @@ rl.on("line", (line) => {
     appendFileSync(join(base, "sessions.jsonl"), JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
     if (noResume) {
       send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found" } });
+      return;
+    }
+    if (failResume) {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32002, message: "session not found" } });
       return;
     }
     const sid = mismatchResume ? "agy-different" : String(msg.params?.sessionId ?? "agy-" + nextSession++);
@@ -139,6 +151,52 @@ rl.on("line", (line) => {
     const sid = msg.params?.sessionId;
     const text = String(msg.params?.prompt?.[0]?.text ?? "");
     const finishPrompt = () => {
+      if (text.includes("CRASH")) {
+        process.stderr.write("ERROR: fatal internal crash\\n");
+        process.exit(1);
+      }
+      if (text.includes("NOISE")) {
+        process.stdout.write("not-json-banner\\n");
+        process.stderr.write("WARN: transient retry\\n");
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: { sessionUpdate: "session_info_update", model: "gemini-3-flash" },
+          },
+        });
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: { sessionUpdate: "agent_message", content: [{ type: "text", text: "from-array " }] },
+          },
+        });
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: { sessionUpdate: "agent_message_chunk", content: "and-string" },
+          },
+        });
+        const reqId = nextServerReq++;
+        serverReqs.set(reqId, (reply) => {
+          appendFileSync(join(base, "unknown-req.jsonl"), JSON.stringify(reply) + "\\n");
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              stopReason: "end_turn",
+              usage: { input_tokens: 10, output_tokens: 5, cached_read_tokens: 2, cached_write_tokens: 0, cost_usd: 0.001 },
+            },
+          });
+        });
+        send({ jsonrpc: "2.0", id: reqId, method: "custom/ping", params: {} });
+        return;
+      }
       if (text.includes("HANG")) {
         pendingPrompts.set(sid, msg.id);
         return;
@@ -526,6 +584,159 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.match(res.error, /refusal/);
     } finally {
       await pool.close();
+      rmSync(fake.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("resumes directly via session/resume and does not fall back on non-32601 errors", async () => {
+    const fake = makeFake();
+    const poolOk = createAntigravityPool({ bin: fake.bin, log: () => {} });
+    try {
+      const s = poolOk.openSession({ cwd: fake.dir, sessionId: "agy-direct-9" });
+      const res = await s.send("ok");
+      assert.equal(res.ok, true);
+      assert.equal(res.sessionId, "agy-direct-9");
+      const calls = readFileSync(join(fake.dir, "sessions.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line).method);
+      assert.deepEqual(calls, ["session/resume"]);
+    } finally {
+      await poolOk.close();
+    }
+
+    const poolFail = createAntigravityPool({
+      bin: fake.bin,
+      env: { ...process.env, FAKE_FAIL_RESUME: "1" },
+      log: () => {},
+    });
+    try {
+      const s = poolFail.openSession({ cwd: fake.dir, sessionId: "agy-missing" });
+      const res = await s.send("ok");
+      assert.equal(res.ok, false);
+      assert.equal(res.resumeFailed, true);
+      assert.match(res.error, /session not found/);
+    } finally {
+      await poolFail.close();
+      rmSync(fake.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles spawn failure (missing binary) and initialize errors without hanging", async () => {
+    const logs = [];
+    const poolMissing = createAntigravityPool({
+      bin: "/nonexistent/agy-binary-xyz",
+      log: (line, meta) => logs.push({ line, meta }),
+    });
+    try {
+      const s = poolMissing.openSession({ cwd: tmpdir() });
+      const res = await s.send("hi");
+      assert.equal(res.ok, false);
+      assert.match(res.error, /spawn error/);
+      assert.ok(logs.some((l) => l.meta?.event === "turn_spawn_failed"));
+    } finally {
+      await poolMissing.close();
+    }
+
+    const fake = makeFake();
+    const poolInitFail = createAntigravityPool({
+      bin: fake.bin,
+      env: { ...process.env, FAKE_FAIL_INIT: "1" },
+      log: () => {},
+    });
+    try {
+      const s = poolInitFail.openSession({ cwd: fake.dir });
+      const res = await s.send("hi");
+      assert.equal(res.ok, false);
+      assert.match(res.error, /auth required/);
+    } finally {
+      await poolInitFail.close();
+      rmSync(fake.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("settles in-flight turn on unexpected server crash and enforces closed/concurrent guards", async () => {
+    const fake = makeFake();
+    const logs = [];
+    const pool = createAntigravityPool({ bin: fake.bin, log: (line) => logs.push(line) });
+    try {
+      const s1 = pool.openSession({ cwd: fake.dir });
+      assert.equal(pool.size, 1);
+      assert.equal(typeof pool.pid, "number");
+      await s1.ready;
+
+      // Concurrent send guard while HANG is in flight
+      const p1 = s1.send("HANG");
+      await new Promise((r) => setTimeout(r, 50));
+      const overlap = await s1.send("second");
+      assert.equal(overlap.ok, false);
+      assert.match(overlap.error, /already in flight/);
+      await s1.interrupt();
+      const cancelled = await p1;
+      assert.equal(cancelled.ok, false);
+
+      // Unexpected crash settles in-flight turn and marks session closed
+      const crashed = await s1.send("CRASH");
+      assert.equal(crashed.ok, false);
+      assert.match(crashed.error, /antigravity acp exited \(code=1, signal=null\)/);
+      assert.ok(logs.some((l) => l.includes("fatal internal crash")));
+
+      // Sending on a closed session fails immediately
+      const afterClose = await s1.send("after");
+      assert.equal(afterClose.ok, false);
+      assert.match(afterClose.error, /session is closed/);
+    } finally {
+      await pool.close();
+      assert.equal(pool.size, 0);
+      rmSync(fake.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles non-JSON output, stderr warnings, model updates, result.usage, and unknown server requests", async () => {
+    const fake = makeFake();
+    const logs = [];
+    const events = [];
+    const pool = createAntigravityPool({
+      bin: fake.bin,
+      log: (line) => logs.push(line),
+      onEvent: (event) => events.push(event),
+    });
+    try {
+      const s = pool.openSession({ cwd: fake.dir });
+      const res = await s.send("NOISE");
+      assert.equal(res.ok, true);
+      assert.equal(res.result, "from-array and-string");
+      assert.ok(logs.some((l) => l.includes("non-JSON output")));
+      assert.ok(logs.some((l) => l.includes("transient retry")));
+      assert.ok(events.some((e) => e.type === "model" && e.model === "gemini-3-flash"));
+      const usage = events.find((e) => e.type === "usage");
+      assert.deepEqual(usage.tokens, { input: 10, output: 5, cacheRead: 2, cacheWrite: 0 });
+      assert.equal(usage.costUsd, 0.001);
+      const reply = JSON.parse(readFileSync(join(fake.dir, "unknown-req.jsonl"), "utf8").trim());
+      assert.deepEqual(reply, {});
+    } finally {
+      await pool.close();
+      rmSync(fake.dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("antigravity integration — platforms & kind-session registry", () => {
+  it("resolves agy via platforms.mjs and dispatches via createKindPool", async () => {
+    const fake = makeFake();
+    try {
+      assert.equal(isKindAvailable("antigravity", { env: { PATH: fake.dir } }), true);
+      assert.equal(availableKinds({ env: { PATH: fake.dir } }).has("antigravity"), true);
+      assert.equal(isKindAvailable("antigravity", { env: { PATH: "" } }), false);
+      assert.equal(RESIDENT_KINDS.antigravity, createAntigravityPool);
+
+      const pool = createKindPool({ actorKind: "antigravity", bin: fake.bin, log: () => {} });
+      assert.equal(pool.actorKind, "antigravity");
+      const s = pool.openSession({ cwd: fake.dir });
+      const res = await s.send("hello");
+      assert.equal(res.ok, true);
+      await pool.close();
+    } finally {
       rmSync(fake.dir, { recursive: true, force: true });
     }
   });
