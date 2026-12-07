@@ -148,11 +148,11 @@ the loop meaning to its constant, keep the local meaning spelled.
 | `absent` | supervisor `SUPERVISOR_VERDICT.ABSENT` | lane landing state; close-out card state; peer-liveness evidence; role-record state; cron unit presence; the config file's presence state |
 | `question` | queue kind `QUEUE_KIND.QUESTION` | `COMMENT_KIND.QUESTION`; waiting-reason kind; CLI flag / wire field name |
 | `pending` | queue row `QUEUE_STATUS.PENDING` | `INTAKE_STATUS.PENDING`; acceptance report row status |
-| `busy` | supervisor `SUPERVISOR_VERDICT.BUSY` | the cards-queue file lock's busy reason |
+| `busy` | supervisor `SUPERVISOR_VERDICT.BUSY` | the cards-queue (`queue.mjs`) and loop-store (`loop-store.mjs`) file locks' fallback busy reason |
 | `partial` | supervisor `SUPERVISOR_VERDICT.PARTIAL` | `ACCEPTANCE_STATUS.PARTIAL` |
 | `external` | control mode `CONTROL_MODE.EXTERNAL` | the `BLOCKED_REASON.EXTERNAL` declaration |
-| `completed` | ledger row `LEDGER_STATUS.COMPLETED` | the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`) — the redelivery drain's read/log and the `completeCards` witness in `session.mjs` |
-| `failed` | queue row `QUEUE_STATUS.FAILED` / ledger row `LEDGER_STATUS.FAILED` | the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`); the card-turn outcome, the CLI flag and the board/browser mirrors have their own rows |
+| `completed` | ledger row `LEDGER_STATUS.COMPLETED` | the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`) — the redelivery drain's read/log and the `completeCards` witness in `session.mjs`; ACP `tool_call` / `tool_call_update` wire status (`antigravity.mjs`) |
+| `failed` | queue row `QUEUE_STATUS.FAILED` / ledger row `LEDGER_STATUS.FAILED` | the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`); ACP `tool_call_update` wire status (`antigravity.mjs`) and Codex turn protocol status (`codex.mjs`); the card-turn outcome, the CLI flag and the board/browser mirrors have their own rows |
 | `handoff`, `processing`, `dispatched`, `spawned`, `gone`, `unresponsive`, `wedged`, `configured-idle`, `internal` | their one loop constant | none in the tree; a new local meaning needs a recorded allow-list row |
 
 `LIVE_STATUSES` keeps `reattaching` as a plain literal: it is a legacy live-status a stale
