@@ -91,7 +91,7 @@ Meerkat TaskPanel 是一款以 Agent 团队为核心用户的任务看板。整�
 
 ### 用 `/coding-init` 初始化项目
 
-`/coding-init` 先从系统架构开始：尚无架构记录时，引导你共同敲定系统边界、架构风格与技术栈选型（经人工确认后写出 `docs/architecture.md`、`docs/tech-spec.md` 与 `docs/adr/`）；若你已写好架构文档，则直接读取并校验。随后它把架构变成一个能跑的项目：搭好脚手架与 Makefile 入口，写好项目文档和下面要讲的 `docs/agents/` 规则、agent instructions，装上安全工具链，配置本地门禁（pre-commit 只看暂存区、pre-push、tag）和由同一个汇总检查把关的 CI，最后落实发布与部署路径。收尾时还会写 worktree 规则和那个防止并行工作跑出 `.worktrees/` 的守卫。它只能以命令方式调用，只补缺失的部分，已有文件做合并而不是重写。
+`/coding-init` 先从系统架构开始：尚无架构记录时，引导你共同敲定系统边界、架构风格与技术栈选型（经人工确认后写出 `docs/architecture.md`、`docs/tech-spec.md` 与 `docs/adr/`）；若你已写好架构文档，则直接读取并校验。随后它把架构变成一个能跑的项目：搭好脚手架与 Makefile 入口，写好项目文档和下面要讲的 `docs/agents/` 规则、agent instructions，装上安全工具链，配置本地门禁（pre-commit 只看暂存区、pre-push、tag）和由同一个汇总检查把关的 CI，最后落实发布与部署路径。收尾时还会写 worktree 规则和那个防止并行工作跑出 `.worktrees/` 的守卫。该命令只补缺失的部分，已有文件做合并而不是重写。
 
 ### 定义建卡规则
 
@@ -182,7 +182,7 @@ meerkat-taskpanel/
 ├── skills/                       # meerkat（看板）、meerkat-director（决策）、
 │                                 #   meerkat-chat（人的实时对话台）、
 │                                 #   jobs/linus/turing/reviewer/worker（角色）、
-│                                 #   meerkat-setup（四个轮次；复制给主平台）、
+│                                 #   meerkat-setup（四个步骤；复制给主平台）、
 │                                 #   coding-init（系统架构与项目初始化；复制给主平台）
 ├── .claude-plugin/               # marketplace + board 插件清单（插件根 = 仓根）
 ├── .pi/                          # Pi 扩展（由 package.json 的 `pi` 字段声明）
@@ -336,8 +336,6 @@ npm run check
 
 ## 路线图
 
-按优先级排序；IM 集成是下一项。
-
 | 能力域 | 内容 | 状态 |
 |---|---|---|
 | **引擎** | `src/core/` —— 领域模型、SQLite 存储与迁移、状态机、下沉到数据库触发器的各项不变量、`openBoard()` | *已落地* |
@@ -347,9 +345,12 @@ npm run check
 | **看板 API 与前端** | `src/server/` —— 完整的看板 HTTP API 及其 SSE 流；`web/` —— 构建到 `web/dist` 的 Vue 3 看板 | *已落地* |
 | **supervisor + director** | `skills/meerkat-director/` 与五个角色 skill —— 外部 supervisor：60 秒 ping、600 秒确定性 tick（SLA 巡检 → workflow → poll）、多平台会话池与 director 专用决策会话；只通过 `taskctl` 驱动看板 | *已落地* |
 | **对话台** | `skills/meerkat-chat/` —— 人的实时视图：进展、awaiting 问题、待验收、看板健康与异常卡分诊；以 `--as-human` 原样记录人的话 | *已落地* |
-| **IM 集成** | 把“需要人”的项（awaiting / agent question / 待验收）推到 IM，在 IM 里记录决策与验收，并回答进展查询。引擎只提供插件宿主 + `channel-kit`；每个平台（飞书、Slack、微信、WhatsApp、Teams、Telegram）是独立适配器包，基于第三方 SDK。见 [docs/im-integration.md](docs/im-integration.md)。 | *（规划中 —— 优先于下列项）* |
-| **Epic 视图** | epic 层级 / 进展 / 汇总的可视化视图 —— 查看 epic 及其子卡状态的聚合 | *（规划中）* |
+| **运行中引导** | 在 Agent 运行中途进行引导 —— 回复可以直接落入当前轮次而非下一轮：消息持久化为补充行并附带按次运行的回执（已送达 / 失败 / 可重试），Agent 绝不会自我引导，单次运行最多接受几条 | *（规划中）* |
+| **Autopilots** | 定时建卡 —— cron 触发器配合 runbook 提示词与指派角色，每次触发向现有队列提交一张真实卡片：容忍离线（卡片持久化直到 loop 认领）且幂等（租约与唯一槽位防止重复触发；逾期触发直接放弃），调度状态保存在数据库中 | *（规划中）* |
+| **预览环境** | 仓库在 `environments.toml` 中声明运行方式（start / ready / stop / TTL）；Agent 拉起受管预览并分配独立端口段 —— 就绪探针、跨重启保留的 TTL 生命周期限制 —— 卡片携带 URL、脱敏日志尾部与崩溃摘录，让评审 UI 改动变成点开一个链接 | *（规划中）* |
+| **Epic 与 evolution 视图** | 容器的可视化视图 —— epic 层级与子卡状态/进度汇总，以及 evolution 的轮次线：每个交付轮次的 plan → execute → evaluate、综合评审与各轮达成的决策 —— 让容器工作同时按子卡与轮次聚合 | *（规划中）* |
 | **迭代管理** | 迭代（sprint）周期管理：任务归入迭代、迭代内进度与容量 | *（规划中）* |
+| **IM 集成** | 把“需要人”的项（awaiting / agent question / 待验收）推到 IM，在 IM 里记录决策与验收，并回答进展查询。引擎只提供插件宿主 + `channel-kit`；每个平台（飞书、Slack、微信、WhatsApp、Teams、Telegram）是独立适配器包，基于第三方 SDK。见 [docs/im-integration.md](docs/im-integration.md)。 | *（规划中）* |
 
 ## 许可证
 

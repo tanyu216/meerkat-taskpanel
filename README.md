@@ -339,8 +339,6 @@ The system record is [docs/architecture.md](docs/architecture.md) — boundaries
 
 ## Roadmap
 
-Ordered by priority; IM integration is the next planned item.
-
 | Area | Contents | Status |
 |---|---|---|
 | **Engine** | `src/core/` — domain model, SQLite storage + migrations, state machine, invariants pushed down into database triggers, `openBoard()` | *landed* |
@@ -350,12 +348,12 @@ Ordered by priority; IM integration is the next planned item.
 | **Board API & frontend** | `src/server/` — the full board HTTP API and its SSE stream; `web/` — the Vue 3 board built to `web/dist` | *landed* |
 | **supervisor + director** | `skills/meerkat-director/` and the five role skills — the external supervisor: a 60s ping, a 600s deterministic tick (SLA patrol → workflow → poll), the multi-kind session pool, and the director's dedicated decision session; drives the board through `taskctl` only | *landed* |
 | **human console** | `skills/meerkat-chat/` — the human's live view: progress, awaiting questions, pending acceptance, board health and abnormal-card triage; records the human's own words with `--as-human` | *landed* |
-| **IM integration** | Push “needs a human” items (awaiting / agent questions / pending acceptance) to IM, record decisions and acceptances from IM, and answer progress questions. The engine gets a plugin host + `channel-kit`; each platform (Feishu, Slack, WeChat, WhatsApp, Teams, Telegram) is an independent adapter package built on a third-party SDK. See [docs/im-integration.md](docs/im-integration.md). | *(planned — priority above the items below)* |
 | **Run steering** | Guide an agent mid-run — a reply can land in the current turn instead of the next one: the message persists as a supplement row with a per-run receipt (delivered / failed / retryable), agents never steer themselves, and one run accepts at most a few | *(planned)* |
 | **Autopilots** | Scheduled card creation — a cron trigger plus a runbook prompt and an assignee files a real card into the existing queue on each firing: offline-tolerant (the card persists until the loop claims it) and idempotent (a lease and a unique slot block double fires; late fires are abandoned), with scheduling state kept in the database | *(planned)* |
 | **Preview environments** | A repo declares how it runs in `environments.toml` (start / ready / stop / TTL); an agent pulls up a supervised preview with its own port segment — readiness probe, TTL-bounded lifetime that survives restart — and the card carries the URL, redacted log tails and crash excerpts, so reviewing a UI change becomes opening a link | *(planned)* |
 | **Epic & evolution view** | Visual view of containers — the epic hierarchy with child-card status/progress rollup, and an evolution's round line: plan → execute → evaluate per delivery round, with synthesis reviews and the decision each round reached — so container work aggregates over both children and rounds | *(planned)* |
 | **Iteration management** | Iteration (sprint) cycle management: group tasks into iterations, with in-iteration progress and capacity | *(planned)* |
+| **IM integration** | Push “needs a human” items (awaiting / agent questions / pending acceptance) to IM, record decisions and acceptances from IM, and answer progress questions. The engine gets a plugin host + `channel-kit`; each platform (Feishu, Slack, WeChat, WhatsApp, Teams, Telegram) is an independent adapter package built on a third-party SDK. See [docs/im-integration.md](docs/im-integration.md). | *(planned)* |
 
 ## License
 
