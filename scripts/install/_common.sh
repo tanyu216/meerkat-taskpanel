@@ -1402,6 +1402,25 @@ migrate_project_map() {
   return 0
 }
 
+# verify_skill_copy <dest> <label> — reconcile the copy after the write (BM-18).
+#
+# An install may only call a target done when the installed skill's `SKILL.md` is
+# readable *through the destination* — the one artifact a partial `cp -R`, a failed
+# `ln -s` or a dangling link actually breaks, and the file every consumer opens
+# first. A linked install is reconciled through the link, so a dangling link is
+# caught too (`-e` follows it). A full per-file compare is deliberately not done:
+# the source tree is guarded by the skill tests, and this is the failure mode a
+# copy produces. The message names the remedy (`--force` re-copies).
+verify_skill_copy() {
+  dest="$1"
+  label="$2"
+  if [ ! -e "$dest/SKILL.md" ] || [ ! -r "$dest/SKILL.md" ]; then
+    echo "$label: reconcile failed: $dest/SKILL.md is missing or unreadable after the install — the copy did not land; re-run with --force" >&2
+    return 1
+  fi
+  return 0
+}
+
 # install_skill <agent_dir> <label> [skill] [copy-only] [destination]
 #   <agent_dir>  the agent's config directory under the target home, e.g. ".claude"
 #   <label>      human-readable actor kind, e.g. "claude"
@@ -1488,6 +1507,10 @@ install_skill() {
     cp -R "$src" "$dest"
     echo "$label: copied  $dest"
   fi
+
+  # Reconcile the write (BM-18) before anything else touches the destination:
+  # the target is only done when the skill actually landed.
+  verify_skill_copy "$dest" "$label" || return 1
 
   if [ -n "$kept_user_data" ]; then
     for entry in roles projects.json; do

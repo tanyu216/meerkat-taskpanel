@@ -57,6 +57,14 @@
 # The check lives in scripts/install/_common.sh so a direct per-agent-kind run is guarded
 # too; `--skip-node-check` bypasses it.
 #
+# Preflight discipline (BM-18): every check that can fail runs before any state is
+# written — destination paths (occupied, unwritable) and the port the taskd guard's
+# board would bind (held by a non-board) are refused up front with their remedies.
+# After the writes, the install reconciles: the copied server tree is verified
+# against the source and every skill's SKILL.md is read back through its destination.
+# `scripts/install/test.sh` proves the whole installer in a sandbox; the upgrade red
+# lines (what is preserved, what restarts) are docs/maintenance/install.md.
+#
 # The installer is deterministic and offline: it writes the skill into each agent's
 # skill directory. For the two bundle agent kinds (claude, codex) it also deploys the rest of
 # the bundle — the agent's own settings, slash commands (Claude) and the claim trigger
@@ -1081,6 +1089,105 @@ if [ -n "$SUPERVISOR" ] && [ -n "$supervisor_kinds_csv" ]; then
   fi
 elif [ -n "$SUPERVISOR" ] && [ "$SKILL_HOST_ONLY" != "1" ]; then
   echo "install.sh: supervisor: $SUPERVISOR — no loop actor kind to act on"
+fi
+
+# ---------------------------------------------------------------------------
+# Preflight (BM-18): every check that can fail fails here, before any state is
+# written — a destination that cannot take the install and a port the taskd
+# guard's board would bind but cannot are refused now, each with its remedy,
+# instead of failing midway through a half-written install (paths) or as an
+# EADDRINUSE restart loop reported only after the load (port). The Node floor
+# already ran above (require_node); no other external tool is required by
+# design — the failure paths run on shell builtins alone.
+# ---------------------------------------------------------------------------
+preflight_dir_ok() {
+  # <path> <what> — refuse a regular file, dangling symlink, or anything that is
+  # not a directory sitting at the destination or along its ancestor chain where
+  # mkdir -p must walk.
+  preflight_check="$1"
+  while [ ! -d "$preflight_check" ]; do
+    if [ -e "$preflight_check" ] || [ -L "$preflight_check" ]; then
+      echo "install.sh: preflight: $2 exists and is not a directory: $preflight_check — remove or rename it, or choose another --prefix" >&2
+      return 1
+    fi
+    case "$preflight_check" in
+      /*) preflight_parent="${preflight_check%/*}"; [ -z "$preflight_parent" ] && preflight_parent="/" ;;
+      */*) preflight_parent="${preflight_check%/*}" ;;
+      *) break ;;
+    esac
+    [ "$preflight_parent" = "$preflight_check" ] && break
+    preflight_check="$preflight_parent"
+  done
+  return 0
+}
+
+preflight_writable() {
+  # <path> <what> — the deepest existing ancestor must be writable, or the
+  # install's mkdir -p fails midway. A path that does not exist yet walks up to
+  # the first directory that does.
+  preflight_check="$1"
+  while [ ! -d "$preflight_check" ]; do
+    case "$preflight_check" in
+      /*) preflight_parent="${preflight_check%/*}"; [ -z "$preflight_parent" ] && preflight_parent="/" ;;
+      */*) preflight_parent="${preflight_check%/*}" ;;
+      *) preflight_parent="." ;;
+    esac
+    [ "$preflight_parent" = "$preflight_check" ] && break
+    preflight_check="$preflight_parent"
+  done
+  if [ ! -w "$preflight_check" ]; then
+    echo "install.sh: preflight: $2 is not writable (checked $preflight_check) — fix the permissions, or choose another --prefix" >&2
+    return 1
+  fi
+  return 0
+}
+
+if [ -z "$DRY_RUN" ]; then
+  preflight_status=0
+  for preflight_target in $TARGETS; do
+    # The directory the skills actually land in — the agent dir may be a fine
+    # directory while `skills/` inside it is a file, which is exactly the
+    # occupation that would otherwise fail midway (mkdir -p on the destination).
+    case "$preflight_target" in
+      claude) preflight_dir="$TARGET_HOME/.claude/skills"; preflight_what="the claude skills directory" ;;
+      codex) preflight_dir="$TARGET_HOME/.codex/skills"; preflight_what="the codex skills directory" ;;
+      pi) preflight_dir="$TARGET_HOME/.agents/skills"; preflight_what="the pi skills directory" ;;
+      antigravity) preflight_dir="$TARGET_HOME/.gemini/config/skills"; preflight_what="the antigravity skills directory" ;;
+      openclaw) preflight_dir="$TARGET_HOME/.openclaw/skills"; preflight_what="the openclaw skills directory" ;;
+      workbuddy) preflight_dir="$TARGET_HOME/.workbuddy/skills"; preflight_what="the workbuddy skills directory" ;;
+      server) preflight_dir="$SERVER_ROOT"; preflight_what="the server runtime tree" ;;
+      # doubao-gui resolves its destination from the active Doubao profile; that
+      # surface installer owns the refusal and its message.
+      *) continue ;;
+    esac
+    preflight_dir_ok "$preflight_dir" "$preflight_what" || preflight_status=1
+    preflight_writable "$preflight_dir" "$preflight_what" || preflight_status=1
+  done
+  if [ "$HAS_KIND_TARGET" = "1" ]; then
+    preflight_dir_ok "$(config_root)" "the per-kind config root ($(config_root))" || preflight_status=1
+    preflight_writable "$(config_root)" "the per-kind config root ($(config_root))" || preflight_status=1
+  fi
+
+  # The port, only when the taskd guard step will actually load the unit — the
+  # same skip conditions install_taskd_guard honours below. A board-shaped
+  # listener is *not* an occupation: the guard step's own "a board is already
+  # serving" report owns it, so an upgrade with the board running still works.
+  if [ "$preflight_status" = "0" ] && [ "${NO_AUTOMATION:-}" != "1" ] \
+      && [ "${MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE:-}" != "1" ] \
+      && [ "$SKILL_HOST_ONLY" != "1" ] \
+      && command -v node >/dev/null 2>&1; then
+    if ! node "$ROOT/scripts/install/lib/port-preflight.mjs" \
+        --board-env "${MEERKAT_TASKPANEL_ENV_FILE:-$ROOT/.env}" \
+        --prefix "$TARGET_HOME"; then
+      echo "install.sh: preflight failed — nothing was installed" >&2
+      exit 2
+    fi
+  fi
+
+  if [ "$preflight_status" != "0" ]; then
+    echo "install.sh: preflight failed — nothing was installed" >&2
+    exit 2
+  fi
 fi
 
 if [ -n "$DRY_RUN" ]; then

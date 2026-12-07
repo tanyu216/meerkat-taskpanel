@@ -75,11 +75,12 @@ describe("install.sh: targets", () => {
   });
 
   it("prints a per-agent-kind summary and exits non-zero when an agent kind fails", () => {
-    // A target home whose parent is a regular file makes the skill copy fail with
-    // ENOTDIR — the honest "agent-kind failed" path: exit 1 and a FAIL summary line.
-    const block = join(makeTempDir(), "block");
-    writeFileSync(block, "not a directory", "utf8");
-    const home = join(block, "home");
+    // A corrupt `.claude/settings.json` passes the pre-dispatch path preflight
+    // (`.claude/skills` is writable) and fails inside `claude.sh`'s settings merge —
+    // exercising the honest "agent-kind failed" path: exit 1 and a FAIL summary line.
+    const home = makeTempDir();
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, ".claude", "settings.json"), "{not-valid-json", "utf8");
     const run = runInstall(["--target", "claude", "--prefix", home]);
 
     assert.equal(run.status, 1);
