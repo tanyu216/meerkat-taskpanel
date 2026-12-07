@@ -617,6 +617,62 @@ export const COMMANDS = [
   },
 
   {
+    name: "hold",
+    summary: "Atomically comment, move to blocked, and write loop_hold markers in one transaction.",
+    op: TASK_OPS.hold,
+    usage: 'issue hold <id|identifier> --code <code> [--blocked-reason <class>] [--reason "<why>"] [--body "<text>" | --file <path|->] [--hold-at <iso>]',
+    positionals: [{ name: "ref", summary: "Task id or identifier." }],
+    flags: projectFlags(TASK_OPS.hold),
+    async run(ctx) {
+      if (typeof ctx.flags.code !== "string" || ctx.flags.code.trim() === "") {
+        throw usageError("issue hold: --code <code> is required", {
+          fix: "pass the machine-readable hold code (e.g. --code HANDOFF_FAILED)",
+        });
+      }
+      const body =
+        ctx.flags.file !== undefined
+          ? await readTextSourceNamed(ctx, ctx.flags.file, "hold comment body")
+          : ctx.flags.body;
+      const payload = await ctx.client.post(
+        `/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}/hold`,
+        projectBody(TASK_OPS.hold, {
+          code: ctx.flags.code,
+          blocked_reason: ctx.flags.blockedReason,
+          reason: ctx.flags.reason,
+          body,
+          hold_at: ctx.flags.holdAt,
+          if_version: ctx.flags.ifVersion,
+        }),
+      );
+      return { data: payload, human: `held ${payload.task.identifier} → ${payload.task.status} (${ctx.flags.code})` };
+    },
+  },
+
+  {
+    name: "release",
+    summary: "Atomically return a card to todo and append an explanatory note comment.",
+    op: TASK_OPS.release,
+    usage: 'issue release <id|identifier> [--reason "<why>"] [--body "<text>" | --file <path|->]',
+    positionals: [{ name: "ref", summary: "Task id or identifier." }],
+    flags: projectFlags(TASK_OPS.release),
+    async run(ctx) {
+      const body =
+        ctx.flags.file !== undefined
+          ? await readTextSourceNamed(ctx, ctx.flags.file, "release note body")
+          : ctx.flags.body;
+      const payload = await ctx.client.post(
+        `/api/v1/tasks/${encodeURIComponent(ctx.args.ref)}/release`,
+        projectBody(TASK_OPS.release, {
+          reason: ctx.flags.reason,
+          body,
+          if_version: ctx.flags.ifVersion,
+        }),
+      );
+      return { data: payload, human: `released ${payload.task.identifier} → ${payload.task.status}` };
+    },
+  },
+
+  {
     name: "claim",
     summary: "Claim a card — including a stale in_progress claim (reuse, re-claim or takeover).",
     op: TASK_OPS.claim,

@@ -8,20 +8,10 @@
  * turn whose attempt budget is exhausted), so the write lives here once.
  */
 
-import {
-  STATUS_AWAITING,
-  STATUS_BACKLOG,
-  STATUS_BLOCKED,
-  STATUS_CANCELED,
-  STATUS_DONE,
-  STATUS_IN_PROGRESS,
-  STATUS_IN_REVIEW,
-  STATUS_TODO,
-  BOARD_ACTOR_ID, SYSTEM_KIND,
-} from "../foundation/constants.mjs";
+import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
 
 import { DISPATCH_REJECT_REASON } from "../foundation/loop-state.mjs";
-import { BLOCKED_REASON, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
+import { BLOCKED_REASON } from "../foundation/board-vocabulary.mjs";
 import { runCli } from "./runtime.mjs";
 
 /**
@@ -55,50 +45,29 @@ export function holdCard(opts, log, ref, options = {}) {
           "",
           "It will not be retried automatically. Fix the cause, then move this card back to `todo` (or `in_progress`).",
         ].join("\n");
-  const commented = runCli(
-    opts,
-    BOARD_ACTOR_ID,
-    ["comment", "add", card, "--kind", COMMENT_KIND.QUESTION, "--file", "-"],
-    { actorKind: SYSTEM_KIND, input: body },
-  );
-  if (!commented.ok) log(`hold ${card}: comment failed: ${commented.error}`, { level: "warn" });
-  const moved = runCli(
+  const held = runCli(
     opts,
     BOARD_ACTOR_ID,
     [
       "issue",
-      "move",
+      "hold",
       card,
-      STATUS_BLOCKED,
+      "--code",
+      code,
       "--blocked-reason",
       blockedReason,
       "--reason",
       "the loop stopped dispatching after repeated failures",
+      "--hold-at",
+      now(),
+      "--file",
+      "-",
     ],
-    { actorKind: SYSTEM_KIND },
+    { actorKind: SYSTEM_KIND, input: body },
   );
-  if (moved.ok !== true) {
-    log(`hold ${card}: move failed: ${moved.error ?? "unknown error"}`, { level: "warn" });
-    return { ok: false, error: moved.error ?? "unknown error" };
-  }
-  // The hold's code becomes machine-readable on the card: `meta.loop_hold_code`
-  // is the loop-hold marker the doctor's `looping.held` rows and the wire read
-  // (TP-0601). No `loop_hold_round`: a dispatch hold is not a workflow epoch,
-  // so every round-scoped workflow reader skips it by construction. A failed
-  // marker write does not undo the hold — the board status is the fact, the
-  // code is evidence (the same story the session hold's marker has).
-  const marked = runCli(
-    opts,
-    BOARD_ACTOR_ID,
-    [
-      "issue", "meta", card,
-      "--meta", `loop_hold_code=${code}`,
-      "--meta", `loop_hold_at=${now()}`,
-    ],
-    { actorKind: SYSTEM_KIND },
-  );
-  if (!marked.ok) {
-    log(`hold ${card}: the hold marker could not be written (${marked.error})`, { level: "warn" });
+  if (held.ok !== true) {
+    log(`hold ${card}: failed: ${held.error ?? "unknown error"}`, { level: "warn" });
+    return { ok: false, error: held.error ?? "unknown error" };
   }
   return { ok: true };
 }
@@ -106,11 +75,8 @@ export function holdCard(opts, log, ref, options = {}) {
 /**
  * Release a card the loop gave up on a **transient** failure.
  *
- * The mirror image of `holdCard`: the card goes back to `todo` for a later
- * re-dispatch, with a `note` explaining the loop-side failure. The **move comes
- * first, deliberately**: an open-question scan reads `in_progress` cards without
- * an author filter, so a comment written first would be routed to the director
- * as a question. A note after the move only feeds the normal poll.
+ * Atomically returns the card to `todo` and appends a `note` comment in one
+ * Board transaction.
  *
  * @param {object} opts
  * @param {(line: string, meta?: object) => void} log
@@ -126,16 +92,6 @@ export function releaseCard(opts, log, ref, options = {}) {
     typeof options.reason === "string" && options.reason !== ""
       ? options.reason
       : "transient failure; returned to the queue";
-  const moved = runCli(
-    opts,
-    BOARD_ACTOR_ID,
-    ["issue", "move", card, STATUS_TODO, "--reason", reason],
-    { actorKind: SYSTEM_KIND },
-  );
-  if (moved.ok !== true) {
-    log(`release ${card}: move failed: ${moved.error ?? "unknown error"}`, { level: "warn" });
-    return { ok: false, error: moved.error ?? "unknown error" };
-  }
   const body =
     typeof options.body === "string" && options.body !== ""
       ? options.body
@@ -144,12 +100,15 @@ export function releaseCard(opts, log, ref, options = {}) {
           "",
           "The loop stopped this turn on a transient failure. The card will be dispatched again on a later poll.",
         ].join("\n");
-  const commented = runCli(
+  const released = runCli(
     opts,
     BOARD_ACTOR_ID,
-    ["comment", "add", card, "--kind", COMMENT_KIND.NOTE, "--file", "-"],
+    ["issue", "release", card, "--reason", reason, "--file", "-"],
     { actorKind: SYSTEM_KIND, input: body },
   );
-  if (!commented.ok) log(`release ${card}: note failed: ${commented.error}`, { level: "warn" });
+  if (released.ok !== true) {
+    log(`release ${card}: failed: ${released.error ?? "unknown error"}`, { level: "warn" });
+    return { ok: false, error: released.error ?? "unknown error" };
+  }
   return { ok: true };
 }

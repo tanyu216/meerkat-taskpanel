@@ -53,6 +53,8 @@ export function createCommands(ctx) {
     heartbeat: (input) => tasks.heartbeat(ctx, input),
     moveStatus: (input) => tasks.moveStatus(ctx, input),
     reopenStatus: (input) => tasks.reopenStatus(ctx, input),
+    holdTask: (input) => tasks.holdTask(ctx, input),
+    releaseTask: (input) => tasks.releaseTask(ctx, input),
     canMove: (input) => tasks.canMove(ctx, input),
     archive: (input) => tasks.archive(ctx, input),
     listTasks: (filter) => tasks.listTasks(ctx, filter),

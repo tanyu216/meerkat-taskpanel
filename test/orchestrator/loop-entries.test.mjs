@@ -4192,43 +4192,34 @@ describe("dispatch reject codes at the admission and dispatch branches (TP-0601)
     assert.match(outcome.error, /not an installed reviewer-lane role/);
   });
 
-  it("stamps the held card with loop_hold_code and loop_hold_at", async () => {
+  it("stamps the held card with loop_hold_code and loop_hold_at in one atomic issue hold call", async () => {
     const dir = tempDir("tp-hold-code-");
     const { script, record } = sentinelCli(dir);
     const opts = { cli: script, actorKind: "system", dryRun: false, cliEnv: { TP_SENTINEL: record } };
     const result = holdCard(opts, () => {}, "T-1", { code: "DISPATCH_FAILED", reason: "third failure" });
     assert.equal(result.ok, true);
-    const metaCalls = calls(record).filter(
-      (call) => call.includes("meta") && call.some((arg) => String(arg).startsWith("loop_hold_code=")),
-    );
-    assert.equal(metaCalls.length, 1, "the hold writes the marker once");
-    const [meta] = metaCalls;
+    const holdCalls = calls(record).filter((call) => call.includes("issue") && call.includes("hold"));
+    assert.equal(holdCalls.length, 1, "the hold runs as one atomic CLI command");
+    const [hold] = holdCalls;
     assert.deepEqual(
-      meta.slice(meta.indexOf("issue"), meta.indexOf("issue") + 3),
-      ["issue", "meta", "T-1"],
+      hold.slice(hold.indexOf("issue"), hold.indexOf("issue") + 3),
+      ["issue", "hold", "T-1"],
     );
-    assert.ok(meta.includes("loop_hold_code=DISPATCH_FAILED"), "the code is the branch's member");
-    assert.ok(
-      meta.some((arg) => String(arg).startsWith("loop_hold_at=")),
-      "the crash witness rides the marker",
-    );
-    assert.ok(!meta.some((arg) => arg.startsWith("loop_hold_round=")), "dispatch holds are not round-scoped");
+    assert.equal(hold[hold.indexOf("--code") + 1], "DISPATCH_FAILED", "the code is the branch's member");
+    assert.ok(hold.includes("--hold-at"), "the crash witness rides the atomic hold");
+    assert.ok(hold.includes("--file") && hold.includes("-"), "the comment body rides stdin");
   });
 
-  it("still holds the card when the marker write fails", async () => {
+  it("reports a refused atomic hold cleanly without partial writes", async () => {
     const dir = tempDir("tp-hold-code-fail-");
     const record = join(dir, "calls.jsonl");
-    // A sentinel that refuses only the `meta` verb: the comment and the move
-    // succeed, the marker write fails, and the hold must stand on the move.
     const script = join(dir, "refusing-cli.mjs");
     writeFileSync(
       script,
       [
         'import { appendFileSync } from "node:fs";',
-        'const meta = process.argv.slice(2).includes("meta");',
-        'if (!meta) appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(process.argv.slice(2))}\n`);',
-        "if (meta) process.exit(1);",
-        'process.stdout.write(`${JSON.stringify({ ok: true, data: { candidates: [], tasks: [], actions: [], comments: [], reports: [], workflow: { alerts: [], actions: [], changes: [], summary: {} } } })}\n`);',
+        'appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(process.argv.slice(2))}\n`);',
+        "process.exit(1);",
       ].join("\n"),
       "utf8",
     );
@@ -4237,9 +4228,8 @@ describe("dispatch reject codes at the admission and dispatch branches (TP-0601)
     const result = holdCard(opts, (line, meta) => {
       if (meta?.level === "warn") warnings.push(line);
     }, "T-1", { code: "ADMISSION_WORKSPACE", reason: "lane unusable" });
-    assert.equal(result.ok, true, "the hold stands on the move, not the marker");
-    const moveCalls = calls(record).filter((call) => call.includes("move"));
-    assert.equal(moveCalls.length, 1, "the move to blocked landed");
-    assert.ok(warnings.some((line) => /marker/.test(line)), "the failed marker is a warn, not a failure");
+    assert.equal(result.ok, false, "a refused atomic hold returns ok: false");
+    assert.equal(calls(record).length, 1, "only one atomic CLI call was attempted");
+    assert.ok(warnings.some((line) => /hold T-1: failed/.test(line)), "the refusal is logged as a warning");
   });
 });

@@ -5162,3 +5162,107 @@ describe("commands/tasks — a claim must point at its evidence", () => {
     });
   });
 });
+
+describe("commands/tasks — atomic holdTask and releaseTask (Phase 6A)", () => {
+  it("holdTask atomically comments, moves to blocked, and writes loop_hold meta", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Holdable task",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        actor: AGENT,
+      });
+      commands.claim({ id: task.id, actor: AGENT });
+
+      const held = commands.holdTask({
+        id: task.id,
+        code: "HANDOFF_FAILED",
+        blockedReason: "resource",
+        reason: "the loop stopped dispatching after repeated failures",
+        body: "Failed 3 times in a row.",
+        holdAt: "2026-12-07T15:00:00.000Z",
+        actor: { kind: "system", id: "Board" },
+      });
+
+      assert.equal(held.status, "blocked");
+      assert.equal(held.blockedReason, "resource");
+      assert.equal(held.meta.loop_hold_code, "HANDOFF_FAILED");
+      assert.equal(held.meta.loop_hold_at, "2026-12-07T15:00:00.000Z");
+
+      const comments = commands.listComments({ taskId: task.id });
+      assert.equal(comments.length, 1);
+      assert.equal(comments[0].kind, "question");
+      assert.equal(comments[0].body, "Failed 3 times in a row.");
+    });
+  });
+
+  it("holdTask rolls back the comment and meta when the transition is refused", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Already terminal",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        actor: AGENT,
+      });
+      commands.moveStatus({ id: task.id, to: "canceled", actor: HUMAN });
+
+      assert.throws(
+        () =>
+          commands.holdTask({
+            id: task.id,
+            code: "HANDOFF_FAILED",
+            blockedReason: "resource",
+            body: "Should roll back.",
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err.code === "TERMINAL_STATE",
+      );
+
+      const after = commands.getTask({ id: task.id });
+      assert.equal(after.status, "canceled");
+      assert.equal(after.meta.loop_hold_code, undefined);
+      assert.equal(commands.listComments({ taskId: task.id }).length, 0);
+    });
+  });
+
+  it("releaseTask atomically moves to todo and appends a note comment, rolling back on refusal", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Releasable task",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        actor: AGENT,
+      });
+      commands.claim({ id: task.id, actor: AGENT });
+
+      const released = commands.releaseTask({
+        id: task.id,
+        reason: "transient failure; returned to the queue",
+        body: "Worker exited cleanly mid-turn.",
+        actor: { kind: "system", id: "Board" },
+      });
+
+      assert.equal(released.status, "todo");
+      const comments = commands.listComments({ taskId: task.id });
+      assert.equal(comments.length, 1);
+      assert.equal(comments[0].kind, "note");
+      assert.equal(comments[0].body, "Worker exited cleanly mid-turn.");
+
+      // Releasing a card already in todo is refused and must not append a second comment.
+      assert.throws(
+        () =>
+          commands.releaseTask({
+            id: task.id,
+            reason: "should fail",
+            body: "Must not persist.",
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err.code === "INVALID_TRANSITION",
+      );
+      assert.equal(commands.listComments({ taskId: task.id }).length, 1);
+    });
+  });
+});
