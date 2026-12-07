@@ -22,6 +22,9 @@
  * that silently drops a role is worse than falling back to the open range.
  */
 
+import { ROLE_LANE } from "./board-vocabulary.mjs";
+import { HUMAN_KIND } from "./constants.mjs";
+import { DomainError, ERROR_CODE } from "./errors.mjs";
 import {
   ROLE_ID_PATTERN,
   ROLE_LANES,
@@ -737,4 +740,144 @@ export function catalogHasAssignee(catalog, assignee) {
 /** The assignee names a caller may use, in catalog order. */
 export function catalogAgentNames(catalog) {
   return (catalog?.roles ?? []).map((role) => role.agent);
+}
+
+/**
+ * The catalog's default reviewer, else any reviewer-lane role, else the
+ * conventional name `"Reviewer"`.
+ *
+ * @param {object|null} catalog
+ * @returns {string}
+ */
+export function defaultReviewerAgent(catalog) {
+  const roles = Array.isArray(catalog?.roles) ? catalog.roles : [];
+  const role =
+    roles.find((candidate) => candidate.default_reviewer === true) ??
+    roles.find((candidate) => Array.isArray(candidate.lanes) && candidate.lanes.includes(ROLE_LANE.REVIEWER));
+  return role?.agent ?? "Reviewer";
+}
+
+/**
+ * Derive the assignment's `assignee_kind` snapshot (ADR 0041): an explicit kind
+ * always wins; else a single-carrier catalog role yields its platform; else
+ * `undefined` leaves the server's honest `agent` default in place.
+ *
+ * @param {string|undefined} explicitKind
+ * @param {{installed_on?: string[]}|null} role
+ * @returns {string|undefined}
+ */
+export function derivedAssigneeKind(explicitKind, role) {
+  if (typeof explicitKind === "string" && explicitKind.trim() !== "") return explicitKind;
+  const installed = Array.isArray(role?.installed_on) ? role.installed_on : [];
+  return installed.length === 1 ? installed[0] : undefined;
+}
+
+/**
+ * Validate a create/assign target against the local role catalog (ADR 0013) and
+ * derive its `assignee_kind` snapshot (ADR 0041).
+ *
+ * Review cards carry stricter rules: their assignee must be an agent role in
+ * the reviewer lane, and `--assignee-id`, `--force-create`, or a human assignee
+ * cannot bypass that invariant.
+ *
+ * @param {object|null} catalog
+ * @param {{
+ *   assignee?: string,
+ *   assigneeId?: string,
+ *   assigneeKind?: string,
+ *   forceCreate?: boolean,
+ *   reviewOf?: string,
+ * }} input
+ * @returns {{assignee: string|undefined, assigneeKind: string|undefined, role: object|null}}
+ */
+export function resolveCatalogAssignment(
+  catalog,
+  { assignee, assigneeId, assigneeKind, forceCreate, reviewOf } = {},
+) {
+  const hasCatalog = catalog !== null && catalog !== undefined && Array.isArray(catalog.roles) && catalog.roles.length > 0;
+  const isReview = typeof reviewOf === "string" && reviewOf.trim() !== "";
+
+  if (isReview) {
+    if (assigneeKind === HUMAN_KIND) {
+      throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
+        message: "a review card must be assigned to an agent role in the reviewer lane",
+        details: { assignee_kind: HUMAN_KIND },
+      });
+    }
+    if (typeof assigneeId === "string" && assigneeId.trim() !== "") {
+      throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
+        message: "a review card cannot be assigned by --assignee-id; name a reviewer-lane role",
+        details: { field: "assignee_id" },
+      });
+    }
+    if (forceCreate === true) {
+      throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
+        message: "--force-create cannot bypass the reviewer-lane rule on a review card",
+        details: { field: "force_create" },
+      });
+    }
+    const effective =
+      typeof assignee === "string" && assignee.trim() !== ""
+        ? assignee.trim()
+        : defaultReviewerAgent(catalog);
+    let reviewerRole = null;
+    if (hasCatalog) {
+      const role = catalogRoleNamed(catalog, effective);
+      reviewerRole = role;
+      if (role === null) {
+        throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_IN_CATALOG, {
+          message: `assignee ${JSON.stringify(effective)} is not a role in the local role catalog`,
+          details: { assignee: effective, roles: catalogAgentNames(catalog) },
+          hint: { fix: "use a discovered role name from `taskctl role list`" },
+        });
+      }
+      if (!Array.isArray(role.lanes) || !role.lanes.includes(ROLE_LANE.REVIEWER)) {
+        throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
+          message: `assignee ${JSON.stringify(effective)} is not a reviewer-lane role`,
+          details: {
+            assignee: effective,
+            lanes: role.lanes ?? [],
+            roles: catalog.roles
+              .filter((candidate) => (candidate.lanes ?? []).includes(ROLE_LANE.REVIEWER))
+              .map((candidate) => candidate.agent),
+          },
+          hint: { fix: "assign a reviewer-lane role (for example Reviewer)" },
+        });
+      }
+    }
+    return {
+      assignee: effective,
+      assigneeKind: derivedAssigneeKind(assigneeKind, reviewerRole),
+      role: reviewerRole,
+    };
+  }
+
+  if (
+    forceCreate === true ||
+    (typeof assigneeId === "string" && assigneeId.trim() !== "") ||
+    assigneeKind === HUMAN_KIND ||
+    typeof assignee !== "string" ||
+    assignee.trim() === "" ||
+    !hasCatalog
+  ) {
+    return { assignee, assigneeKind: derivedAssigneeKind(assigneeKind, null), role: null };
+  }
+
+  const role = catalogRoleNamed(catalog, assignee);
+  if (role !== null) {
+    return { assignee, assigneeKind: derivedAssigneeKind(assigneeKind, role), role };
+  }
+
+  throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_IN_CATALOG, {
+    message: `assignee ${JSON.stringify(assignee)} is not a role in the local role catalog`,
+    details: {
+      assignee,
+      roles: catalogAgentNames(catalog),
+    },
+    hint: {
+      fix:
+        "use a discovered role name from `taskctl role list`, or pass --force-create " +
+        "to allow an assignee outside the catalog",
+    },
+  });
 }
