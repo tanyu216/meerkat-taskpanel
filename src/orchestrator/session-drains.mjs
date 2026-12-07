@@ -196,7 +196,9 @@ export function createSessionDrains(deps) {
     if (entry !== undefined && entry !== null) {
       entry.busy = false;
       entry.interrupted = true;
-      entry.worker.status = "idle";
+      if (entry.worker !== undefined && entry.worker !== null) {
+        entry.worker.status = "idle";
+      }
     }
     persistState();
     return completed;

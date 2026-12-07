@@ -76,17 +76,39 @@ export function writeJsonFile(file, value) {
  * @param {{lock?: object}} [options]
  * @returns {{ok: boolean, result: R|undefined, error: string|null, code: string|null}}
  */
-export function updateJsonFile(file, fallback, mutator, options = {}) {
+function tryAcquireLock(file, lockOptions) {
   const lockPath = `${file}.lock`;
-  const lock = acquireFileLock(lockPath, options.lock);
-  if (!lock.acquired) {
+  let lock;
+  try {
+    lock = acquireFileLock(lockPath, lockOptions);
+  } catch (err) {
     return {
-      ok: false,
-      result: undefined,
-      error: `${file}: locked by another loop process (${lock.reason ?? "busy"})`,
-      code: null,
+      acquired: false,
+      failure: {
+        ok: false,
+        result: undefined,
+        error: `${file}: ${err?.message ?? String(err)}`,
+        code: err?.code ?? null,
+      },
     };
   }
+  if (!lock.acquired) {
+    return {
+      acquired: false,
+      failure: {
+        ok: false,
+        result: undefined,
+        error: `${file}: locked by another loop process (${lock.reason ?? "busy"})`,
+        code: null,
+      },
+    };
+  }
+  return { acquired: true, lockPath, token: lock.token };
+}
+
+export function updateJsonFile(file, fallback, mutator, options = {}) {
+  const locked = tryAcquireLock(file, options.lock);
+  if (!locked.acquired) return locked.failure;
   try {
     const read = readJsonFile(file, fallback);
     const outcome = mutator(read.value, read.error) ?? {};
@@ -101,7 +123,7 @@ export function updateJsonFile(file, fallback, mutator, options = {}) {
       code: written.code ?? null,
     };
   } finally {
-    releaseFileLock(lockPath, lock.token);
+    releaseFileLock(locked.lockPath, locked.token);
   }
 }
 
@@ -166,20 +188,13 @@ export function createCardLedgerStore({ pathOf, version, label }) {
    */
   function update(stateDir, mutator, options = {}) {
     const file = pathOf(stateDir);
-    const lockPath = `${file}.lock`;
-    const lock = acquireFileLock(lockPath, options.lock);
-    if (!lock.acquired) {
-      return {
-        ok: false,
-        result: undefined,
-        error: `${file}: locked by another loop process (${lock.reason ?? "busy"})`,
-      };
-    }
+    const locked = tryAcquireLock(file, options.lock);
+    if (!locked.acquired) return locked.failure;
     try {
       const current = read(stateDir);
       const outcome = mutator(current.value, current.error) ?? {};
       if (outcome.changed === false) {
-        return { ok: true, result: outcome.result, error: null };
+        return { ok: true, result: outcome.result, error: current.error, code: null };
       }
       const next = outcome.value ?? current.value;
       const written = write(stateDir, next);
@@ -187,9 +202,10 @@ export function createCardLedgerStore({ pathOf, version, label }) {
         ok: written.ok === true,
         result: outcome.result,
         error: written.error ?? current.error ?? null,
+        code: written.code ?? null,
       };
     } finally {
-      releaseFileLock(lockPath, lock.token);
+      releaseFileLock(locked.lockPath, locked.token);
     }
   }
 
@@ -241,14 +257,23 @@ export function createDirectoryMailbox({ dirOf, normalise }) {
       let raw;
       try {
         raw = JSON.parse(readFileSync(file, "utf8"));
-      } catch {
-        rmSync(file, { force: true });
+      } catch (err) {
+        if (err?.code === "ENOENT") continue;
+        try {
+          rmSync(file, { force: true });
+        } catch {
+          // Best-effort cleanup of corrupt entry; keep scanning valid entries.
+        }
         out.corrupt.push(file);
         continue;
       }
       const entry = normalise(raw);
       if (entry === null) {
-        rmSync(file, { force: true });
+        try {
+          rmSync(file, { force: true });
+        } catch {
+          // Best-effort cleanup of corrupt entry; keep scanning valid entries.
+        }
         out.corrupt.push(file);
         continue;
       }

@@ -26,10 +26,12 @@ export function sessionArgs(input = {}) {
   if (input.sessionId !== undefined && input.sessionId !== null && input.sessionId !== "") {
     args.push("--session-id", String(input.sessionId));
   }
-  const { fileRefArgs } = composeRoleSystemPrompt({
-    skillPath: input.skillPath ?? null,
-    systemPrompt: input.systemPrompt ?? null,
-  });
+  const fileRefArgs = Array.isArray(input.fileRefArgs)
+    ? input.fileRefArgs
+    : composeRoleSystemPrompt({
+        skillPath: input.skillPath ?? null,
+        systemPrompt: input.systemPrompt ?? null,
+      }).fileRefArgs;
   for (const arg of fileRefArgs) {
     args.push("--append-system-prompt", arg);
   }
@@ -96,17 +98,25 @@ function sendPiCommand(ctx, type, params = {}) {
   });
 }
 
+function rejectAllPending(ctx, message) {
+  const err = new Error(message || "session is closed");
+  for (const [, entry] of ctx.state.pending) {
+    entry.reject(err);
+  }
+  ctx.state.pending.clear();
+}
+
 function noteUserMessage(message, ctx) {
   const content = message?.content;
-  const text =
-    typeof content === "string"
-      ? content
-      : Array.isArray(content)
-        ? content
-            .filter((block) => block?.type === "text" && typeof block.text === "string")
-            .map((block) => block.text)
-            .join("\n")
-        : "";
+  let text = "";
+  if (typeof content === "string") {
+    text = content;
+  } else if (Array.isArray(content)) {
+    text = content
+      .filter((block) => block?.type === "text" && typeof block.text === "string")
+      .map((block) => block.text)
+      .join("\n");
+  }
   const match = /^\s*\/skill:([A-Za-z0-9._:-]+)/.exec(text);
   if (match !== null) ctx.skills.recordSlash(match[1], { via: "main" });
 }
@@ -253,9 +263,14 @@ const piPool = createPerSessionAdapter({
     }
   },
 
+  onClosed(ctx, message) {
+    rejectAllPending(ctx, message);
+  },
+
   async closeSession(ctx) {
+    rejectAllPending(ctx, "session is closed");
     if (ctx.closed) return;
-    ctx.markClosed({ error: "session is closed" });
+    ctx.markClosed({ error: "session is closed", resumeFailed: false });
     ctx.endStdin();
     ctx.kill("SIGTERM");
   },

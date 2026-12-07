@@ -25,9 +25,9 @@ const CLEAN_EXIT = /(?:^|\s)(?:claude|codex(?: app-server)?|pi|antigravity(?: ac
  */
 export function isTransientTurnError(outcomeOrError) {
   if (outcomeOrError === null || outcomeOrError === undefined) return false;
-  if (typeof outcomeOrError === "object" && !(outcomeOrError instanceof Error)) {
+  if (typeof outcomeOrError === "object") {
     if (typeof outcomeOrError.cleanExit === "boolean") return outcomeOrError.cleanExit;
-    return isTransientTurnError(outcomeOrError.error);
+    if (!(outcomeOrError instanceof Error)) return isTransientTurnError(outcomeOrError.error);
   }
   const text = String(outcomeOrError).trim();
   if (text === "") return false;

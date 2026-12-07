@@ -801,7 +801,7 @@ export function resolveCatalogAssignment(
     if (assigneeKind === HUMAN_KIND) {
       throw new DomainError(ERROR_CODE.ASSIGNEE_NOT_REVIEWER, {
         message: "a review card must be assigned to an agent role in the reviewer lane",
-        details: { assignee_kind: HUMAN_KIND },
+        details: { field: DICTIONARY_KIND.ASSIGNEE, assignee_kind: HUMAN_KIND },
       });
     }
     if (typeof assigneeId === "string" && assigneeId.trim() !== "") {

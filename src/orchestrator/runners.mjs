@@ -1115,16 +1115,20 @@ export async function runWorkflowTick(deps) {
           // branch intact.
           landed = typeof land === "function" ? await step(land, "land", action) : null;
           if (typeof settle === "function" && action.held !== true) {
+            const reviewAlreadyClosed =
+              action.review_status === STATUS_DONE || action.review_status === STATUS_CANCELED;
             await step(settle, "settle", action.original_ref, {
               outcome: "approve",
-              reviewRef: action.review_ref,
+              reviewRef: reviewAlreadyClosed ? undefined : action.review_ref,
               meta: {
                 accepted_by: action.accepted_by,
                 accepted_round: String(action.round),
                 ...landingMeta(landed, now),
               },
               body: `Loop acceptance after review ${action.review_ref} (round ${action.round}): VERDICT: APPROVE.`,
-              reviewNote: `Loop auto-accepted this review card after applying VERDICT: APPROVE to ${action.original_ref}.`,
+              reviewNote: reviewAlreadyClosed
+                ? undefined
+                : `Loop auto-accepted this review card after applying VERDICT: APPROVE to ${action.original_ref}.`,
             });
             break;
           }
@@ -1158,9 +1162,11 @@ export async function runWorkflowTick(deps) {
         // close recoverable (`held`).
         case "record_verdict":
           if (typeof settle === "function" && action.held !== true) {
+            const reviewAlreadyClosed =
+              action.review_status === STATUS_DONE || action.review_status === STATUS_CANCELED;
             await step(settle, "settle", action.original_ref, {
               outcome: "record_verdict",
-              reviewRef: action.review_ref,
+              reviewRef: reviewAlreadyClosed ? undefined : action.review_ref,
               meta: {
                 review_verdict: "approve",
                 review_verdict_round: String(action.round),
@@ -1169,9 +1175,10 @@ export async function runWorkflowTick(deps) {
                 `Review ${action.review_ref} (round ${action.round}): VERDICT: APPROVE. ` +
                 "This card's acceptance_mode is `human`, so the verdict is recorded " +
                 "and the card stays in in_review for a person to close.",
-              reviewNote:
-                `Loop closed this review card after recording VERDICT: APPROVE on ${action.original_ref}; ` +
-                "the original awaits a person's close.",
+              reviewNote: reviewAlreadyClosed
+                ? undefined
+                : `Loop closed this review card after recording VERDICT: APPROVE on ${action.original_ref}; ` +
+                  "the original awaits a person's close.",
             });
             break;
           }
@@ -1205,13 +1212,17 @@ export async function runWorkflowTick(deps) {
             action.findings === "" ? "(the reviewer recorded no findings)" : action.findings
           }`;
           if (typeof settle === "function" && action.held !== true) {
+            const reviewAlreadyClosed =
+              action.review_status === STATUS_DONE || action.review_status === STATUS_CANCELED;
             await step(settle, "settle", action.original_ref, {
               outcome: "reject_task",
-              reviewRef: action.review_ref,
+              reviewRef: reviewAlreadyClosed ? undefined : action.review_ref,
               meta: rejectionMeta(action),
               body,
               mustFix: Array.isArray(action.must_fix) ? action.must_fix : [],
-              reviewNote: `Loop closed this review card after moving ${action.original_ref} back to rework.`,
+              reviewNote: reviewAlreadyClosed
+                ? undefined
+                : `Loop closed this review card after moving ${action.original_ref} back to rework.`,
             });
             break;
           }

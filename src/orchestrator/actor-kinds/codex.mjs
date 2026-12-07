@@ -145,6 +145,9 @@ const codexPool = createJsonRpcAdapter({
     const thread = result?.thread ?? {};
     const threadId = String(thread.id ?? resumeId ?? "");
     const sid = String(thread.sessionId ?? thread.id ?? resumeId ?? ctx.sessionId ?? "");
+    if (threadId === "" || sid === "") {
+      return { ok: false, error: "codex thread open returned no thread id" };
+    }
     ctx.state.threadId = threadId;
     ctx.setRouteId(threadId);
     if (!ctx.learnSessionId(sid, { verify: threadId, strict: true })) {
