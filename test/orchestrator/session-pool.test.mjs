@@ -2219,9 +2219,9 @@ describe("session pool", () => {
     assert.ok(
       calls().some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("T-1") &&
-          argv.includes("blocked") &&
           argv.includes("resource"),
       ),
       "the card is parked at once instead of waiting for the stale recovery",
@@ -2267,19 +2267,14 @@ describe("session pool", () => {
     const recorded = calls();
     assert.ok(
       recorded.some(
-        (argv) => argv.includes("comment") && argv.includes("add") && argv.includes("T-1") && argv.includes("question"),
-      ),
-      "the card gets a question explaining why it stopped",
-    );
-    assert.ok(
-      recorded.some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("T-1") &&
-          argv.includes("blocked") &&
-          argv.includes("resource"),
+          argv.includes("resource") &&
+          argv.includes("--file"),
       ),
-      "the card is parked blocked/resource at the bound",
+      "the card is atomically held blocked/resource with its comment at the bound",
     );
     assert.ok(
       lines
@@ -2311,7 +2306,7 @@ describe("session pool", () => {
     assert.equal(row.attempts, 3);
     assert.ok(
       calls().some(
-        (argv) => argv.includes("move") && argv.includes("R-1") && argv.includes("blocked"),
+        (argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("R-1"),
       ),
       "a review that cannot finish is held, not left in_progress",
     );
@@ -3266,9 +3261,9 @@ describe("worker session resume", () => {
     assert.ok(
       calls().some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("R-1") &&
-          argv.includes("blocked") &&
           argv.includes("resource"),
       ),
       "the review card is parked blocked/resource",
@@ -3337,9 +3332,9 @@ describe("worker session resume", () => {
     assert.ok(
       calls().some(
         (argv) =>
-          argv.includes("move") &&
+          argv.includes("issue") &&
+          argv.includes("hold") &&
           argv.includes("T-1") &&
-          argv.includes("blocked") &&
           argv.includes("resource"),
       ),
       "the card is parked blocked/resource once the row is failed",
@@ -4168,7 +4163,7 @@ describe("worker session resume — route verification", () => {
       ? readFileSync(calls, "utf8").trim().split("\n").map((line) => JSON.parse(line))
       : [];
     assert.ok(
-      recorded.some((argv) => argv.includes("issue") && argv.includes("move") && argv.includes("blocked") && argv.includes("decision")),
+      recorded.some((argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("decision")),
       `the card is parked for a human; calls: ${JSON.stringify(recorded)}`,
     );
     await pool.stop();
@@ -5001,7 +4996,7 @@ describe("a clean exit is a transient crash", () => {
 
     assert.ok(
       calls().some(
-        (argv) => argv.includes("move") && argv.includes("R-1") && argv.includes("blocked"),
+        (argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("R-1"),
       ),
       "the review card itself is parked",
     );
@@ -6353,26 +6348,18 @@ describe("dead rows are recovered at once (TP-0277)", () => {
     assert.equal(rowOf(f, "T-1").status, "failed", "a crash loop stops replaying");
     assert.equal(fake.opened.length, 0, "a parked row is never dispatched");
     const recorded = calls();
-    assert.ok(
-      recorded.some(
-        (argv) =>
-          argv.includes("issue") &&
-          argv.includes("move") &&
-          argv.includes("T-1") &&
-          argv.includes("blocked") &&
-          argv.includes("--blocked-reason") &&
-          argv.includes("resource"),
-      ),
-      `the card is held after the cap: ${JSON.stringify(recorded)}`,
+    const holdAt = recorded.findIndex(
+      (argv) =>
+        argv.includes("issue") &&
+        argv.includes("hold") &&
+        argv.includes("T-1") &&
+        argv.includes("--blocked-reason") &&
+        argv.includes("resource") &&
+        argv.includes("--file"),
     );
-    // TP-0563 — the hold comment's body rides stdin behind `--file -`, so the
-    // reason is matched in the recorded stdin input, never in argv.
-    const commentAt = recorded.findIndex(
-      (argv) => argv.includes("comment") && argv.includes("--file"),
-    );
+    assert.ok(holdAt !== -1, `the card is held after the cap: ${JSON.stringify(recorded)}`);
     assert.ok(
-      commentAt !== -1 &&
-        /worker session recovery exhausted/.test(calls.inputs()[commentAt] ?? ""),
+      /worker session recovery exhausted/.test(calls.inputs()[holdAt] ?? ""),
       `the hold names the reason: ${JSON.stringify(recorded)} inputs: ${JSON.stringify(calls.inputs())}`,
     );
   });
@@ -7239,9 +7226,8 @@ describe("pending delivery redelivery — TP-0576 待交付/补交付", () => {
     });
     assert.equal((await pool.drainDeliveries()).ok, true);
     assert.equal(readCards(f.dir).value.cards[0].status, "failed", "the walk is completed too");
-    const holds = () => calls().filter((argv) => argv.includes("T-1") && argv.includes("blocked")).length;
-    const comments = () => calls().filter((argv) => argv.includes("comment") && argv.includes("add")).length;
-    assert.ok(comments() >= 1, `the hold carries its comment: ${JSON.stringify(calls())}`);
+    const holds = () => calls().filter((argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1")).length;
+    assert.equal(holds(), 1, `the hold lands once with its comment: ${JSON.stringify(calls())}`);
 
     seedDelivery(f, {
       outcome: "failed",
@@ -7251,7 +7237,7 @@ describe("pending delivery redelivery — TP-0576 待交付/补交付", () => {
       attempts: 3,
     });
     assert.equal((await pool.drainDeliveries()).ok, true);
-    assert.equal(comments(), comments() === 0 ? 0 : 1, "no second hold comment");
+    assert.equal(holds(), 1, "no second hold call");
     assert.deepEqual(readDeliveryRecords(join(f.dir)).records, [], "the moved card drops the record");
     await pool.stop();
   });
@@ -7281,15 +7267,15 @@ describe("pending delivery redelivery — TP-0576 待交付/补交付", () => {
     assert.equal(readCards(f.dir).value.cards[0].status, "failed", "the local walk still applies");
     assert.equal(readDeliveryRecords(join(f.dir)).records.length, 1, "the hold waits for the board");
     assert.equal(
-      calls().filter((argv) => argv.includes("move")).length,
+      calls().filter((argv) => argv.includes("issue") && argv.includes("hold")).length,
       0,
-      "an unreadable board never moves a card",
+      "an unreadable board never holds a card",
     );
 
     boardUp = true;
     assert.equal((await pool.drainDeliveries()).ok, true);
     assert.ok(
-      calls().some((argv) => argv.includes("move") && argv.includes("blocked")),
+      calls().some((argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1")),
       `the hold lands once the board is back: ${JSON.stringify(calls())}`,
     );
     assert.deepEqual(readDeliveryRecords(join(f.dir)).records, []);
