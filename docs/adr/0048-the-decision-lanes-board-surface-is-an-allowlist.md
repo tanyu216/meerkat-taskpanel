@@ -14,13 +14,13 @@
   and the CLI front door (`src/cli/index.mjs`, before any board contact) reads it and refuses
   every command outside `LANE_BOARD_VERBS.director` (`src/foundation/role-tools.mjs`) with a
   new `LANE_VERB_FORBIDDEN` error. The allowlist is fail-closed and carries exactly the
-  decision surface audited from the loop's question prompt and the `meerkat-director` skill:
+  decision surface audited from the loop's question prompt and the `director` skill:
   the reads (`issue get/list`, `comment list`, `relation list`, `intake get/list`,
   `project dir`, `role list`) and the decision writes (`issue create/update/meta/move/assign`,
   `comment add`, `relation add`, `intake complete/fail`). The refusal names the lane and the
   command; the loop's existing settled/unsettled verification treats a turn whose writes were
   refused as unsettled, so the drift ends in a retry and a parked row, visible. The
-  `meerkat-director` skill states the protocol clause beside it: a decision turn decides,
+  `director` skill states the protocol clause beside it: a decision turn decides,
   records and releases, and implementing the work inside the decision turn breaks the
   protocol.
 - **Why:** The whitelist lands on the two faces that already existed — the lane surface
@@ -45,8 +45,11 @@
     names happens unsupervised. Like every environment pin, a caller that strips
     `TASKCTL_LANE` from its own environment steps outside the gate — the same posture as
     ADR 0023's tool deny, a guard against drift, not a wall against an adversary.
-  - Codex director lanes get the pin too (its adapter merges `agentEnv` into the app-server
-    env), which narrows what its prompt-only tool boundary left open.
+  - Multiplexed JSON-RPC director lanes (Codex and Antigravity) get the pin too:
+    `createJsonRpcAdapter` keys its server pool by canonical `agentEnv` identity (sorted
+    entries including `TASKCTL_AGENT` and `TASKCTL_LANE`), so a director server never shares a
+    process with unpinned or differently-keyed lanes, narrowing what prompt-only tool
+    boundaries left open.
   - A new `taskctl` command defaults to *outside* the decision surface; the contract test
     fails the allowlist sweep only when a command is renamed out from under an existing
     entry, so additions need a deliberate whitelist decision.
