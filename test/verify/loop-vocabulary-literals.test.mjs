@@ -34,6 +34,7 @@ import { describe, it } from "node:test";
 import { literalsIn } from "../../scripts/verify/business-strings.mjs";
 import {
   CONTROL_MODE,
+  DELIVERY_OUTCOME,
   DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   POOL_VERDICT,
@@ -60,6 +61,7 @@ const SOURCE_EXTENSIONS = Object.freeze([".mjs", ".js", ".vue"]);
 const VOCABULARIES = Object.freeze({
   QUEUE_STATUS,
   LEDGER_STATUS,
+  DELIVERY_OUTCOME,
   QUEUE_KIND,
   CONTROL_MODE,
   POOL_VERDICT,
@@ -180,22 +182,6 @@ const LOCAL_LITERALS = Object.freeze([
     value: "interrupted",
     meaning: "the card-turn outcome (`card_turn` log), not QUEUE/LEDGER interrupted",
   },
-  // ---- the pending-delivery store's outcome (ADR 0045; deliveries.mjs owns the vocabulary) --
-  {
-    file: "src/orchestrator/deliveries.mjs",
-    value: "completed",
-    meaning: "the pending-delivery record's outcome (`DELIVERY_OUTCOMES`), not LEDGER_STATUS.COMPLETED",
-  },
-  {
-    file: "src/orchestrator/deliveries.mjs",
-    value: "failed",
-    meaning: "the pending-delivery record's outcome (`DELIVERY_OUTCOMES`), not QUEUE/LEDGER failed",
-  },
-  {
-    file: "src/orchestrator/session.mjs",
-    value: "completed",
-    meaning: "the pending-delivery outcome — the redelivery drain's read/log and the `completeCards` witness, not LEDGER_STATUS.COMPLETED",
-  },
   {
     file: "src/orchestrator/worker-session.mjs",
     value: "running",
@@ -260,11 +246,6 @@ const LOCAL_LITERALS = Object.freeze([
     file: "src/orchestrator/loop-store.mjs",
     value: "busy",
     meaning: 'the loop-store file lock\'s fallback reason (`lock.reason ?? "busy"`), not SUPERVISOR_VERDICT.BUSY',
-  },
-  {
-    file: "src/server/config-watch.mjs",
-    value: "absent",
-    meaning: "the config file's presence state, not SUPERVISOR_VERDICT.ABSENT",
   },
   // ---- alert / dropped-reason vocabularies -------------------------------------------------
   {

@@ -15,12 +15,12 @@
 import { ROLE_LANE, TURN_OUTCOME } from "../foundation/board-vocabulary.mjs";
 import { STATUS_IN_PROGRESS } from "../foundation/constants.mjs";
 import {
+  DELIVERY_OUTCOME,
   DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   QUEUE_STATUS,
 } from "../foundation/loop-state.mjs";
 import {
-  DELIVERY_OUTCOMES,
   readDeliveryRecords,
   removeDeliveryRecord,
 } from "./deliveries.mjs";
@@ -385,7 +385,7 @@ export function createSessionDrains(deps) {
         dropped += 1;
         continue;
       }
-      if (record.outcome === DELIVERY_OUTCOMES[0]) {
+      if (record.outcome === DELIVERY_OUTCOME.COMPLETED) {
         if (isTerminalCardRow(row) !== true) {
           const walked = completeCards(stateDir, [row.id]);
           if (walked.ok !== true) continue;

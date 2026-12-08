@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
-import { STATE_FILES } from "../../src/foundation/loop-state.mjs";
+import { DELIVERY_OUTCOME, DELIVERY_OUTCOMES, STATE_FILES } from "../../src/foundation/loop-state.mjs";
 import {
   deliveriesDir,
   readDeliveryRecords,
@@ -72,6 +72,19 @@ describe("delivery records", () => {
     assert.equal(index.records.length, 1);
     assert.equal(index.records[0].round, 2);
     assert.equal(index.records[0].report, "again");
+  });
+
+  it("accepts exactly the loop-state outcome vocabulary — one source, not a re-spelled list", (t) => {
+    // TP-0637 — the record's outcome words are declared once, in the loop's
+    // vocabulary module (`loop-state.mjs`), and the store validates membership
+    // against that declaration. A word spelled here again would be a second
+    // source the business-strings gate exists to prevent.
+    assert.deepEqual([...DELIVERY_OUTCOMES], Object.values(DELIVERY_OUTCOME));
+    const dir = dirFor(t);
+    for (const outcome of Object.values(DELIVERY_OUTCOME)) {
+      const written = writeDeliveryRecord(dir, record({ id: `T-${outcome}`, outcome }));
+      assert.equal(written.ok, true, `expected "${outcome}" to be a known outcome`);
+    }
   });
 
   it("refuses a record without a row id, a card, a known outcome or a safe id", (t) => {

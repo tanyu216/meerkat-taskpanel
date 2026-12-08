@@ -235,6 +235,20 @@ export const LEDGER_STATUS = Object.freeze({
 export const LEDGER_STATUSES = Object.freeze(Object.values(LEDGER_STATUS));
 
 /**
+ * The 待交付 record's outcome (`deliveries/<row id>.json`, TP-0576): the terminal
+ * walk the record witnesses before the row takes it — `completed` re-walks the
+ * row done, `failed` re-walks it failed and holds the card. **Not**
+ * `QUEUE_STATUS.FAILED` (the row's own lifecycle) and not `LEDGER_STATUS.FAILED`
+ * (the ledger row's): the record orders a walk, it is not the walk.
+ */
+export const DELIVERY_OUTCOME = Object.freeze({
+  COMPLETED: "completed",
+  FAILED: "failed",
+});
+
+export const DELIVERY_OUTCOMES = Object.freeze(Object.values(DELIVERY_OUTCOME));
+
+/**
  * Statuses a legacy ledger row may carry while it still claims a concurrency slot.
  *
  * The two ordinary members derive from `LEDGER_STATUS`. `reattaching` has no writer in

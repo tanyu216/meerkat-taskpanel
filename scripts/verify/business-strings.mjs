@@ -215,6 +215,11 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
       loopState.QUEUE_STATUSES,
       loopState.LEDGER_STATUS,
       loopState.LEDGER_STATUSES,
+      // TP-0637 — the 待交付 record's outcome vocabulary, declared beside the row
+      // vocabularies it orders (claim-only: a loop-internal word the domain does
+      // not declare, such as `completed`, stays outside the sweep).
+      loopState.DELIVERY_OUTCOME,
+      loopState.DELIVERY_OUTCOMES,
       loopState.CONTROL_MODE,
       loopState.CONTROL_MODES,
       loopState.POOL_VERDICT,
