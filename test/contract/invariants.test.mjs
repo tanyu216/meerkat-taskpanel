@@ -13,6 +13,7 @@
  *   I5 human decisions are on record   → readable, and just as immutable
  *   I6 archiving is for finished work  → and does not touch status
  *   I7 one in-flight run per card      → the duplicate dispatch is refused (BM-02)
+ *   I8 CAS state machine + dispatch gen → guarded SQL transitions & generation fence (BM-08)
  */
 
 import assert from "node:assert/strict";
@@ -1221,7 +1222,7 @@ describe("contract/invariants — I7 one in-flight run per card", () => {
         "NO_ERROR",
       );
       // A terminal row is not an in-flight run; the next round is admissible.
-      db.prepare("UPDATE agent_sessions SET status = 'closed' WHERE task_id = 't'").run();
+      db.prepare("UPDATE agent_sessions SET status = 'closed' WHERE task_id = 't' AND status = 'running'").run();
       assert.equal(
         reasonCode(() => insertSessionRow(db, { task: "t", seg: "reviewer", owner: "linus" })),
         "NO_ERROR",
@@ -1371,5 +1372,365 @@ describe("contract/invariants — I7 one in-flight run per card", () => {
         .get();
       assert.equal(rows.n, 1, "the lane's row is the only row the card ever holds");
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// I8 — CAS state machine + dispatch generation fence (BM-08, migration 0015)
+// ---------------------------------------------------------------------------
+
+describe("contract/invariants — I8 CAS state machine and dispatch generation (BM-08)", () => {
+  it("enforces legal session transitions and monotonic dispatch_gen in SQL triggers for every writer", async () => {
+    await withBoard(({ db }) => {
+      insertProject(db);
+      insertTask(db, { id: "t", identifier: "PROJ-0001" });
+      insertSessionRow(db, { task: "t", seg: "worker", owner: "linus", status: "running", ts: TS });
+      const id = "sess-t-worker-linus";
+
+      const initial = db.prepare("SELECT status, dispatch_gen, dispatched_at FROM agent_sessions WHERE id = ?").get(id);
+      assert.equal(initial.status, "running");
+      assert.equal(initial.dispatch_gen, 1);
+
+      // Generation can never regress while running (trigger fires before CHECK).
+      assert.equal(
+        reasonCode(() => db.prepare("UPDATE agent_sessions SET dispatch_gen = 0 WHERE id = ?").run(id)),
+        "SESSION_STALE_DISPATCH",
+      );
+      // Direct INSERT with dispatch_gen = 0 is stopped by CHECK (dispatch_gen >= 1).
+      assert.equal(
+        reasonCode(() =>
+          db
+            .prepare(
+              "INSERT INTO agent_sessions(id, task_id, seg, owner, owner_kind, session_id, status, ts, dispatch_gen) VALUES ('bad-gen', 't', 'other', 'jobs', 'claude', 'n', 'failed', ?, 0)",
+            )
+            .run(TS),
+        ),
+        "VALIDATION_FAILED",
+      );
+
+      // Closing a running row must keep its generation unchanged.
+      assert.equal(
+        reasonCode(() =>
+          db.prepare("UPDATE agent_sessions SET status = 'closed', dispatch_gen = 2 WHERE id = ?").run(id),
+        ),
+        "SESSION_STALE_DISPATCH",
+      );
+
+      // Legal: running -> closed with same dispatch_gen.
+      assert.equal(
+        reasonCode(() => db.prepare("UPDATE agent_sessions SET status = 'closed', ts = ? WHERE id = ?").run(TS2, id)),
+        "NO_ERROR",
+      );
+
+      // Illegal: closed -> failed (completion never degrades to failure).
+      assert.equal(
+        reasonCode(() => db.prepare("UPDATE agent_sessions SET status = 'failed', ts = ? WHERE id = ?").run(TS2, id)),
+        "INVALID_TRANSITION",
+      );
+
+      // Illegal: re-entering running without strictly advancing dispatch_gen.
+      assert.equal(
+        reasonCode(() =>
+          db.prepare("UPDATE agent_sessions SET status = 'running', dispatch_gen = 1, ts = ? WHERE id = ?").run(TS2, id),
+        ),
+        "SESSION_STALE_DISPATCH",
+      );
+
+      // Legal: closed -> running with dispatch_gen + 1.
+      assert.equal(
+        reasonCode(() =>
+          db
+            .prepare(
+              "UPDATE agent_sessions SET status = 'running', dispatch_gen = dispatch_gen + 1, dispatched_at = ?, ts = ? WHERE id = ?",
+            )
+            .run(TS2, TS2, id),
+        ),
+        "NO_ERROR",
+      );
+      assert.equal(db.prepare("SELECT dispatch_gen FROM agent_sessions WHERE id = ?").get(id).dispatch_gen, 2);
+
+      // Generation can never regress from 2 -> 1 while running.
+      assert.equal(
+        reasonCode(() => db.prepare("UPDATE agent_sessions SET dispatch_gen = 1 WHERE id = ?").run(id)),
+        "SESSION_STALE_DISPATCH",
+      );
+
+      // Legal: running -> failed at gen 2.
+      assert.equal(
+        reasonCode(() => db.prepare("UPDATE agent_sessions SET status = 'failed', ts = ? WHERE id = ?").run(TS2, id)),
+        "NO_ERROR",
+      );
+
+      // Illegal: failed -> closed (failed/canceled run never flips to closed).
+      assert.equal(
+        reasonCode(() => db.prepare("UPDATE agent_sessions SET status = 'closed', ts = ? WHERE id = ?").run(TS2, id)),
+        "INVALID_TRANSITION",
+      );
+
+      // Illegal: staying terminal while mutating dispatch_gen.
+      assert.equal(
+        reasonCode(() => db.prepare("UPDATE agent_sessions SET dispatch_gen = 3 WHERE id = ?").run(id)),
+        "SESSION_STALE_DISPATCH",
+      );
+
+      // Illegal: failed -> running with stale gen 2 (must advance to >= 3).
+      assert.equal(
+        reasonCode(() =>
+          db.prepare("UPDATE agent_sessions SET status = 'running', dispatch_gen = 2 WHERE id = ?").run(id),
+        ),
+        "SESSION_STALE_DISPATCH",
+      );
+    });
+  });
+
+  it("forbids a stale dispatch (old generation / dispatched_at) from starting, annotating, or closing a newer generation", async () => {
+    let clock = TS;
+    await withBoard(({ db }) => {
+      insertProject(db);
+      insertTask(db, { id: "t", identifier: "PROJ-0001" });
+      const ctx = createContext({ db, repos: createRepositories(db), clock: () => clock });
+
+      // Generation 1 starts.
+      const gen1 = registerSession(ctx, {
+        taskId: "t",
+        seg: "worker",
+        owner: "linus",
+        ownerKind: "claude",
+        sessionId: "native-1",
+        pid: 1001,
+      });
+      assert.equal(gen1.dispatchGen, 1);
+      assert.equal(gen1.dispatchedAt, TS);
+
+      // Generation 1 fails / is canceled.
+      closeSession(ctx, {
+        sessionId: gen1.id,
+        status: "failed",
+        expectedDispatchGen: gen1.dispatchGen,
+        expectedDispatchedAt: gen1.dispatchedAt,
+      });
+
+      // Generation 2 claims and starts on a new timestamp.
+      clock = TS2;
+      const gen2 = registerSession(ctx, {
+        taskId: "t",
+        seg: "worker",
+        owner: "linus",
+        ownerKind: "claude",
+        sessionId: "native-2",
+        pid: 2002,
+      });
+      assert.equal(gen2.dispatchGen, 2);
+      assert.equal(gen2.dispatchedAt, TS2);
+      assert.equal(gen2.status, "running");
+
+      // Stale generation 1 attempts to start / annotate generation 2 -> refused!
+      assert.throws(
+        () =>
+          registerSession(ctx, {
+            taskId: "t",
+            seg: "worker",
+            owner: "linus",
+            ownerKind: "claude",
+            sessionId: "native-stale",
+            pid: 9999,
+            expectedDispatchGen: gen1.dispatchGen,
+          }),
+        (err) => err.code === "SESSION_STALE_DISPATCH" && err.http === 409,
+      );
+      assert.throws(
+        () =>
+          registerSession(ctx, {
+            taskId: "t",
+            seg: "worker",
+            owner: "linus",
+            ownerKind: "claude",
+            sessionId: "native-stale",
+            pid: 9999,
+            expectedDispatchedAt: gen1.dispatchedAt,
+          }),
+        (err) => err.code === "SESSION_STALE_DISPATCH" && err.http === 409,
+      );
+
+      // Stale generation 1 attempts to close/fail generation 2 -> refused!
+      for (const status of ["closed", "failed"]) {
+        assert.throws(
+          () =>
+            closeSession(ctx, {
+              sessionId: gen1.id,
+              status,
+              expectedDispatchGen: gen1.dispatchGen,
+            }),
+          (err) => err.code === "SESSION_STALE_DISPATCH" && err.http === 409,
+        );
+        assert.throws(
+          () =>
+            closeSession(ctx, {
+              sessionId: gen1.id,
+              status,
+              expectedDispatchedAt: gen1.dispatchedAt,
+            }),
+          (err) => err.code === "SESSION_STALE_DISPATCH" && err.http === 409,
+        );
+      }
+
+      // Generation 2 row is completely untouched.
+      const live = db.prepare("SELECT status, dispatch_gen, dispatched_at, pid, session_id FROM agent_sessions WHERE id = ?").get(gen2.id);
+      assert.deepEqual(
+        { ...live },
+        { status: "running", dispatch_gen: 2, dispatched_at: TS2, pid: 2002, session_id: "native-2" },
+      );
+    });
+  });
+
+  it("interleaves cancel, complete, and re-dispatch in every permutation without illegal state combinations", async () => {
+    const permutations = [
+      ["cancel", "complete", "redispatch"],
+      ["cancel", "redispatch", "complete"],
+      ["complete", "cancel", "redispatch"],
+      ["complete", "redispatch", "cancel"],
+      ["redispatch", "cancel", "complete"],
+      ["redispatch", "complete", "cancel"],
+    ];
+
+    for (const order of permutations) {
+      await withBoard(({ db }) => {
+        insertProject(db);
+        insertTask(db, { id: "t", identifier: "PROJ-0001" });
+        let tick = 0;
+        const times = [TS, TS2, "2026-10-08T00:05:00.000Z", "2026-10-08T00:06:00.000Z"];
+        const ctx = createContext({ db, repos: createRepositories(db), clock: () => times[Math.min(tick++, times.length - 1)] });
+
+        const gen1 = registerSession(ctx, {
+          taskId: "t",
+          seg: "worker",
+          owner: "linus",
+          ownerKind: "claude",
+          sessionId: "native-1",
+        });
+        assert.equal(gen1.dispatchGen, 1);
+
+        const outcomes = {};
+        for (const op of order) {
+          try {
+            if (op === "cancel") {
+              outcomes[op] = {
+                ok: true,
+                row: closeSession(ctx, {
+                  sessionId: gen1.id,
+                  status: "failed",
+                  expectedDispatchGen: gen1.dispatchGen,
+                  expectedDispatchedAt: gen1.dispatchedAt,
+                }),
+              };
+            } else if (op === "complete") {
+              outcomes[op] = {
+                ok: true,
+                row: closeSession(ctx, {
+                  sessionId: gen1.id,
+                  status: "closed",
+                  expectedDispatchGen: gen1.dispatchGen,
+                  expectedDispatchedAt: gen1.dispatchedAt,
+                }),
+              };
+            } else {
+              // Re-dispatch expects the row to be terminal from gen 1.
+              outcomes[op] = {
+                ok: true,
+                row: registerSession(ctx, {
+                  taskId: "t",
+                  seg: "worker",
+                  owner: "linus",
+                  ownerKind: "claude",
+                  sessionId: "native-2",
+                  expectedStatus: ["closed", "failed"],
+                  expectedDispatchGen: gen1.dispatchGen,
+                }),
+              };
+            }
+          } catch (err) {
+            outcomes[op] = { ok: false, code: err.code };
+          }
+        }
+
+        // Exactly one of cancel/complete can ever win gen 1 — never both!
+        const terminalWinners = [outcomes.cancel.ok, outcomes.complete.ok].filter(Boolean).length;
+        assert.equal(terminalWinners, 1, `order=${order.join(",")}: exactly one of cancel/complete wins`);
+
+        const final = db.prepare("SELECT status, dispatch_gen FROM agent_sessions WHERE id = ?").get(gen1.id);
+        if (order.indexOf("redispatch") === 0) {
+          // Re-dispatch before terminal cannot hijack an active running gen 1.
+          assert.equal(outcomes.redispatch.ok, false, `order=${order.join(",")}: redispatch refused while running`);
+          assert.equal(final.dispatch_gen, 1);
+          assert.ok(final.status === "closed" || final.status === "failed");
+        } else {
+          // Re-dispatch after either cancel or complete starts gen 2 cleanly,
+          // and any late gen-1 cancel/complete after it is fenced out.
+          assert.equal(outcomes.redispatch.ok, true, `order=${order.join(",")}: redispatch succeeds after terminal`);
+          assert.equal(final.status, "running");
+          assert.equal(final.dispatch_gen, 2);
+        }
+      });
+    }
+  });
+
+  it("serialises concurrent cross-process cancel vs complete vs re-dispatch via single-statement SQL CAS", async () => {
+    const board = await createTempBoard();
+    try {
+      insertProject(board.db);
+      insertTask(board.db, { id: "t", identifier: "PROJ-0001" });
+      insertSessionRow(board.db, { task: "t", seg: "worker", owner: "linus", status: "running", ts: TS });
+      const id = "sess-t-worker-linus";
+      const dbPath = board.dbPath;
+      board.close();
+
+      // 4 processes race to complete (`closed`), 4 race to cancel (`failed`), all fenced to gen 1.
+      const script = `
+        import { openDatabase } from ${JSON.stringify(DRIVER)};
+        const db = await openDatabase({ path: process.env.TASKD_TEST_DB });
+        const info = db.prepare(
+          "UPDATE agent_sessions SET status = ?, ts = ? WHERE id = ? AND status = 'running' AND dispatch_gen = 1"
+        ).run(process.env.TASKD_TEST_STATUS, "2026-10-08T00:02:00.000Z", ${JSON.stringify(id)});
+        db.close();
+        process.stdout.write(String(info.changes));
+      `;
+
+      const statuses = ["closed", "failed", "closed", "failed", "closed", "failed", "closed", "failed"];
+      const results = await Promise.all(
+        statuses.map(
+          (status) =>
+            new Promise((resolvePromise, rejectPromise) => {
+              const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+                env: { ...process.env, TASKD_TEST_DB: dbPath, TASKD_TEST_STATUS: status },
+                stdio: ["ignore", "pipe", "pipe"],
+              });
+              let out = "";
+              let err = "";
+              child.stdout.on("data", (chunk) => (out += chunk));
+              child.stderr.on("data", (chunk) => (err += chunk));
+              child.on("error", rejectPromise);
+              child.on("close", (code) =>
+                code === 0 ? resolvePromise({ status, changes: Number(out.trim()) }) : rejectPromise(new Error(err || `exit ${code}`)),
+              );
+            }),
+        ),
+      );
+
+      const winners = results.filter((r) => r.changes === 1);
+      const losers = results.filter((r) => r.changes === 0);
+      assert.equal(winners.length, 1, `expected exactly 1 CAS winner across 8 processes, got ${JSON.stringify(results)}`);
+      assert.equal(losers.length, 7);
+
+      const verify = await openDatabase({ path: dbPath });
+      try {
+        const row = verify.prepare("SELECT status, dispatch_gen FROM agent_sessions WHERE id = ?").get(id);
+        assert.equal(row.status, winners[0].status, "final DB status matches the single CAS winner");
+        assert.equal(row.dispatch_gen, 1, "generation never moved on close");
+      } finally {
+        verify.close();
+      }
+    } finally {
+      board.close();
+    }
   });
 });

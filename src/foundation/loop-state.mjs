@@ -222,6 +222,47 @@ export const QUEUE_STATUS = Object.freeze({
 
 export const QUEUE_STATUSES = Object.freeze(Object.values(QUEUE_STATUS));
 
+/**
+ * Allowed `from -> to` status transitions on a `cards.queue.json` row (BM-08).
+ *
+ * Terminal rows (`done`, `failed`, `interrupted`) have no outgoing edge: once a
+ * row settles, no racing cancel, complete, requeue, or stale dispatch can flip
+ * it to another terminal state or resurrect it. `dispatched` is the retired
+ * legacy state and transitions one-way to `done` only.
+ */
+export const QUEUE_ALLOWED_TRANSITIONS = Object.freeze({
+  [QUEUE_STATUS.PENDING]: Object.freeze([
+    QUEUE_STATUS.PENDING,
+    QUEUE_STATUS.PROCESSING,
+    QUEUE_STATUS.DONE,
+    QUEUE_STATUS.FAILED,
+    QUEUE_STATUS.INTERRUPTED,
+  ]),
+  [QUEUE_STATUS.PROCESSING]: Object.freeze([
+    QUEUE_STATUS.PENDING,
+    QUEUE_STATUS.PROCESSING,
+    QUEUE_STATUS.DONE,
+    QUEUE_STATUS.FAILED,
+    QUEUE_STATUS.INTERRUPTED,
+  ]),
+  [QUEUE_STATUS.DISPATCHED]: Object.freeze([QUEUE_STATUS.DONE]),
+  [QUEUE_STATUS.DONE]: Object.freeze([]),
+  [QUEUE_STATUS.FAILED]: Object.freeze([]),
+  [QUEUE_STATUS.INTERRUPTED]: Object.freeze([]),
+});
+
+/**
+ * Whether moving a queue row `from -> to` is permitted by `QUEUE_ALLOWED_TRANSITIONS`.
+ *
+ * @param {unknown} from
+ * @param {unknown} to
+ * @returns {boolean}
+ */
+export function canTransitionQueueStatus(from, to) {
+  const targets = QUEUE_ALLOWED_TRANSITIONS[String(from ?? "")];
+  return Array.isArray(targets) && targets.includes(String(to ?? ""));
+}
+
 /** A subagent ledger row's lifecycle (`subagents.state.json`). */
 export const LEDGER_STATUS = Object.freeze({
   SPAWNED: "spawned",

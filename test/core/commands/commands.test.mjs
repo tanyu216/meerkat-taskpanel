@@ -1112,7 +1112,15 @@ describe("commands/agent-sessions — telemetry (0013)", () => {
       assert.equal(row.activeMs, 60_000, "close is a merge: the reaper carries no payload and blanks nothing");
       assert.equal(row.usageSession, "native-1");
 
-      // A close that does carry the final snapshot merges it.
+      // BM-08: a failed session cannot flip directly to closed without a new
+      // running generation; re-registering starts generation 2 (keeping the
+      // recorded telemetry) and its close merges the final snapshot.
+      assert.throws(
+        () => commands.closeSession({ sessionId: session.id, actor: AGENT }),
+        (err) => err.code === "INVALID_TRANSITION",
+      );
+      const gen2 = register(commands, task, undefined, { pid: process.pid });
+      assert.equal(gen2.dispatchGen, 2);
       const closed = commands.closeSession({
         sessionId: session.id,
         telemetry: { active_ms: 120_000, turns: 2, last_turn_ms: 60_000 },
@@ -1120,6 +1128,31 @@ describe("commands/agent-sessions — telemetry (0013)", () => {
       });
       assert.equal(closed.activeMs, 120_000);
       assert.equal(closed.turns, 2);
+    }, { clock: () => now });
+  });
+
+  it("reapDeadSessions skips a row that closed or advanced generation before the reaper's CAS write", async () => {
+    let now = TS;
+    await board(({ db, commands, repos }) => {
+      const task = commands.createTask({ projectId: "proj", title: "reaper race", actor: AGENT });
+      const gen1 = register(commands, task, undefined, { pid: deadPid() });
+      now = TS2;
+
+      // Intercept listRunning to simulate a concurrent worker closing gen 1 and
+      // starting gen 2 right after the reaper read the stale snapshot.
+      const originalListRunning = repos.sessions.listRunning.bind(repos.sessions);
+      repos.sessions.listRunning = () => {
+        const snapshot = originalListRunning();
+        commands.closeSession({ sessionId: gen1.id, status: "closed", actor: AGENT });
+        register(commands, task, undefined, { pid: process.pid });
+        return snapshot;
+      };
+
+      const result = commands.reapDeadSessions({ graceMs: 0 });
+      assert.equal(result.scanned, 1);
+      assert.deepEqual(result.reaped, [], "stale reaper must not kill generation 2");
+      const live = db.prepare("SELECT status, dispatch_gen FROM agent_sessions WHERE id = ?").get(gen1.id);
+      assert.deepEqual({ ...live }, { status: "running", dispatch_gen: 2 });
     }, { clock: () => now });
   });
 });

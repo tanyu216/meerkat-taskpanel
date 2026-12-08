@@ -7846,3 +7846,56 @@ describe("pending delivery redelivery — TP-0576 待交付/补交付", () => {
     await pool.stop();
   });
 });
+
+describe("session pool — BM-08 dispatch generation fence", () => {
+  it("refuses to start a turn when a newer claim generation superseded the row before send", async (t) => {
+    const f = fixture(t);
+    recordCli(f);
+    let sends = 0;
+    const kindPool = fakePool({
+      send: async () => {
+        sends += 1;
+        return { ok: true, result: "done" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+      revalidateCard: async ({ row }) => {
+        // Simulate another pass requeueing and reclaiming this row into gen 2
+        // during the async revalidate window before `sendCardTurn` starts.
+        requeueCards(f.dir, [row.id], {
+          error: "recovered",
+          expectedGeneration: row.dispatch_gen,
+          expectedDispatchedAt: row.dispatchedAt,
+        });
+        claimCards(f.dir, {
+          claimedBy: f.app,
+          pid: 99999,
+          limit: 1,
+          now: "2026-12-08T00:05:00.000Z",
+        });
+        return { ok: true, status: "in_progress" };
+      },
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    // Seed with attempts=1 so revalidateBatch runs on this dispatch.
+    enqueueCard(f.dir, {
+      ...card(f, "T-88", f.app),
+      round: 1,
+      attempts: 1,
+      worker_key: workerKey("T-88", 1),
+    });
+
+    await pool.tick();
+    assert.equal(sends, 0, "stale gen-1 dispatch must never start gen-2's turn");
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "processing", "gen-2 row remains in-flight");
+    assert.equal(row.dispatch_gen, 2);
+    assert.equal(row.claimedByPid, 99999);
+    await pool.stop();
+  });
+});

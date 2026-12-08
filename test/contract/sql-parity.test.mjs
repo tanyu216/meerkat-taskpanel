@@ -82,6 +82,7 @@ describe("contract/sql-parity — migration files", () => {
       "0012_evolution_goal_and_criteria_128.sql",
       "0013_session_telemetry.sql",
       "0014_one_inflight_run_per_card.sql",
+      "0015_session_cas_dispatch_gen.sql",
     ]);
     const baseline = files.find((f) => f.file === "0001_init.sql");
     assert.deepEqual(addedColumns(baseline.sql), [], "the baseline declares every column in its CREATE TABLE");

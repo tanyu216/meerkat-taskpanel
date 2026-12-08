@@ -7,6 +7,10 @@
  */
 
 import {
+  canTransitionSession,
+  isTerminalSessionStatus,
+} from "../../domain/session-state.mjs";
+import {
   TELEMETRY_FIELDS,
   TELEMETRY_RESET_FIELDS,
   asTelemetryList,
@@ -30,6 +34,8 @@ const CAMEL = {
   ts: "ts",
   goal: "goal",
   meta_json: "meta",
+  dispatch_gen: "dispatchGen",
+  dispatched_at: "dispatchedAt",
 };
 
 /**
@@ -181,11 +187,90 @@ export function agentSessionFromRow(row) {
   return out;
 }
 
+/** Normalize an optional `expectedStatus` guard into a closed list, or `null`. */
+function normalizeExpectedStatuses(expectedStatus) {
+  if (expectedStatus === undefined || expectedStatus === null) return null;
+  return Array.isArray(expectedStatus) ? expectedStatus.map(String) : [String(expectedStatus)];
+}
+
+/** Build the CAS `WHERE` clause and bindings for one guarded session UPDATE. */
+function buildCasWhere({ id, allowedStatuses, expectedDispatchGen, expectedDispatchedAt }) {
+  const clauses = ["id = ?"];
+  const params = [id];
+  if (Array.isArray(allowedStatuses) && allowedStatuses.length > 0) {
+    clauses.push(`status IN (${allowedStatuses.map(() => "?").join(", ")})`);
+    params.push(...allowedStatuses);
+  }
+  if (expectedDispatchGen !== undefined && expectedDispatchGen !== null) {
+    clauses.push("dispatch_gen = ?");
+    params.push(Number(expectedDispatchGen));
+  }
+  if (expectedDispatchedAt !== undefined && expectedDispatchedAt !== null) {
+    clauses.push("dispatched_at = ?");
+    params.push(String(expectedDispatchedAt));
+  }
+  return { sql: clauses.join(" AND "), params };
+}
+
+/**
+ * Diagnose why a guarded CAS UPDATE matched 0 rows and throw the exact domain error.
+ *
+ * Fence mismatch (`expectedDispatchGen` / `expectedDispatchedAt`) is reported as
+ * `SESSION_STALE_DISPATCH` (409) before status checks so a stale generation
+ * always learns it was superseded.
+ */
+function throwCasMiss(db, id, { targetStatus, expectedStatuses, expectedDispatchGen, expectedDispatchedAt }) {
+  const row = db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id);
+  if (row === undefined) {
+    throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no agent session ${id}`, details: { id } });
+  }
+  if (
+    expectedDispatchGen !== undefined &&
+    expectedDispatchGen !== null &&
+    Number(row.dispatch_gen) !== Number(expectedDispatchGen)
+  ) {
+    throw new DomainError(ERROR_CODE.SESSION_STALE_DISPATCH, {
+      message: `agent session ${id} is at dispatch generation ${row.dispatch_gen}, not ${expectedDispatchGen}`,
+      details: { id, expectedDispatchGen: Number(expectedDispatchGen), actualDispatchGen: Number(row.dispatch_gen) },
+    });
+  }
+  if (
+    expectedDispatchedAt !== undefined &&
+    expectedDispatchedAt !== null &&
+    row.dispatched_at !== String(expectedDispatchedAt)
+  ) {
+    throw new DomainError(ERROR_CODE.SESSION_STALE_DISPATCH, {
+      message: `agent session ${id} dispatched_at (${row.dispatched_at ?? "null"}) does not match stale fence ${expectedDispatchedAt}`,
+      details: { id, expectedDispatchedAt: String(expectedDispatchedAt), actualDispatchedAt: row.dispatched_at ?? null },
+    });
+  }
+  throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
+    message: `cannot transition agent session ${id} from ${row.status} to ${targetStatus}`,
+    details: {
+      id,
+      from: row.status,
+      to: targetStatus,
+      ...(expectedStatuses === null ? {} : { expectedStatuses }),
+    },
+  });
+}
+
 /** @param {import('node:sqlite').DatabaseSync} db */
 export function createAgentSessionsRepository(db) {
   return {
     /**
-     * @param {{taskId: string, seg: string, owner: string, ownerKind: string, sessionId: string, phase?: string|null, pid?: number|null, status?: string, ts: string, goal?: string, meta?: object, telemetry?: Record<string, unknown>}} input
+     * Register, annotate, or re-dispatch a session row through a single guarded
+     * SQL statement (BM-08).
+     *
+     *   * No row yet -> `INSERT` at `dispatch_gen = 1, dispatched_at = dispatchedAt ?? ts`.
+     *   * Terminal (`closed`/`failed`) -> `running` -> guarded CAS `UPDATE` that
+     *     atomically bumps `dispatch_gen = dispatch_gen + 1` and stamps `dispatched_at`.
+     *   * `running` -> `running` -> guarded CAS `UPDATE` (`WHERE id = ? AND status = 'running'`)
+     *     that keeps `dispatch_gen` and `dispatched_at` unchanged.
+     *   * `running` -> `closed`/`failed` -> guarded CAS `UPDATE` (`WHERE id = ? AND status = 'running'`).
+     *   * `closed` <-> `failed` -> refused with `INVALID_TRANSITION` (mirrored by `tr_sessions_transition`).
+     *
+     * @param {{taskId: string, seg: string, owner: string, ownerKind: string, sessionId: string, phase?: string|null, pid?: number|null, status?: string, ts: string, goal?: string, meta?: object, telemetry?: Record<string, unknown>, dispatchedAt?: string, expectedStatus?: string|string[], expectedDispatchGen?: number, expectedDispatchedAt?: string}} input
      *   `telemetry` is the flat camelCase DTO `normalizeSessionTelemetry` returns;
      *   an omitted field keeps the recorded value (0013).
      */
@@ -199,6 +284,13 @@ export function createAgentSessionsRepository(db) {
         }
       }
       const id = deriveSessionId(input.taskId, input.owner, input.seg);
+      const expectedStatuses = normalizeExpectedStatuses(input.expectedStatus);
+      const expectedDispatchGen = input.expectedDispatchGen;
+      const expectedDispatchedAt = input.expectedDispatchedAt;
+      const hasFence =
+        (expectedDispatchGen !== undefined && expectedDispatchGen !== null) ||
+        (expectedDispatchedAt !== undefined && expectedDispatchedAt !== null);
+
       // A re-registration may carry only what changed: fields the caller left
       // out keep their current value instead of being blanked.
       const current = db
@@ -239,16 +331,95 @@ export function createAgentSessionsRepository(db) {
       // columns are not touched at all.
       const withTelemetry = input.telemetry !== undefined;
       const telemetry = withTelemetry ? mergeTelemetry(current, input.telemetry) : null;
-      const columns = [
-        "id", "task_id", "seg", "owner", "owner_kind", "session_id",
-        "phase", "pid", "status", "ts", "goal", "meta_json",
-        ...(withTelemetry ? TELEMETRY_COLUMN_NAMES : []),
+      const dispatchedAt = input.dispatchedAt ?? input.ts;
+
+      if (current === undefined) {
+        if (hasFence) {
+          throw new DomainError(ERROR_CODE.SESSION_STALE_DISPATCH, {
+            message: `no existing agent session ${id} matches the expected dispatch generation`,
+            details: { id, expectedDispatchGen, expectedDispatchedAt },
+          });
+        }
+        if (expectedStatuses !== null) {
+          throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
+            message: `no existing agent session ${id} in expected status (${expectedStatuses.join(", ")})`,
+            details: { id, expectedStatuses },
+          });
+        }
+        const columns = [
+          "id", "task_id", "seg", "owner", "owner_kind", "session_id",
+          "phase", "pid", "status", "ts", "goal", "meta_json",
+          "dispatch_gen", "dispatched_at",
+          ...(withTelemetry ? TELEMETRY_COLUMN_NAMES : []),
+        ];
+        const values = [
+          id,
+          input.taskId,
+          input.seg,
+          input.owner,
+          input.ownerKind,
+          input.sessionId,
+          input.phase ?? null,
+          input.pid ?? null,
+          status,
+          input.ts,
+          goal,
+          JSON.stringify(meta),
+          1,
+          dispatchedAt,
+          ...(withTelemetry ? telemetryBindings(telemetry) : []),
+        ];
+        try {
+          db.prepare(
+            `INSERT INTO agent_sessions(${columns.join(", ")})
+             VALUES (${columns.map(() => "?").join(", ")})`,
+          ).run(...values);
+        } catch (err) {
+          throw mapSqliteError(err, { op: "agentSessions.upsert", table: "agent_sessions" });
+        }
+        return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
+      }
+
+      // Existing row: check transition legality and execute a single guarded SQL CAS UPDATE.
+      if (!canTransitionSession(current.status, status)) {
+        throw new DomainError(ERROR_CODE.INVALID_TRANSITION, {
+          message: `cannot transition agent session ${id} from ${current.status} to ${status}`,
+          details: { id, from: current.status, to: status },
+        });
+      }
+
+      const redispatchFromTerminal =
+        isTerminalSessionStatus(current.status) && status === SESSION_STATUS.RUNNING;
+      const naturalAllowedFrom = redispatchFromTerminal
+        ? [SESSION_STATUS.CLOSED, SESSION_STATUS.FAILED]
+        : current.status === SESSION_STATUS.RUNNING
+          ? [SESSION_STATUS.RUNNING]
+          : [status];
+      const allowedStatuses =
+        expectedStatuses === null
+          ? naturalAllowedFrom
+          : naturalAllowedFrom.filter((s) => expectedStatuses.includes(s));
+
+      if (allowedStatuses.length === 0) {
+        throwCasMiss(db, id, {
+          targetStatus: status,
+          expectedStatuses,
+          expectedDispatchGen,
+          expectedDispatchedAt,
+        });
+      }
+
+      const setClauses = [
+        "owner_kind = ?",
+        "session_id = ?",
+        "phase = ?",
+        "pid = ?",
+        "status = ?",
+        "ts = ?",
+        "goal = ?",
+        "meta_json = ?",
       ];
-      const values = [
-        id,
-        input.taskId,
-        input.seg,
-        input.owner,
+      const setValues = [
         input.ownerKind,
         input.sessionId,
         input.phase ?? null,
@@ -257,17 +428,38 @@ export function createAgentSessionsRepository(db) {
         input.ts,
         goal,
         JSON.stringify(meta),
-        ...(withTelemetry ? telemetryBindings(telemetry) : []),
       ];
+      if (redispatchFromTerminal) {
+        setClauses.push("dispatch_gen = dispatch_gen + 1", "dispatched_at = ?");
+        setValues.push(dispatchedAt);
+      }
+      if (withTelemetry) {
+        setClauses.push(...TELEMETRY_COLUMN_NAMES.map((column) => `${column} = ?`));
+        setValues.push(...telemetryBindings(telemetry));
+      }
+
+      const where = buildCasWhere({
+        id,
+        allowedStatuses,
+        expectedDispatchGen,
+        expectedDispatchedAt,
+      });
+
+      let info;
       try {
-        db.prepare(
-          `INSERT INTO agent_sessions(${columns.join(", ")})
-           VALUES (${columns.map(() => "?").join(", ")})
-           ON CONFLICT(task_id, seg, owner) DO UPDATE SET
-             ${columns.filter((column) => column !== "id").map((column) => `${column} = excluded.${column}`).join(",\n             ")}`,
-        ).run(...values);
+        info = db
+          .prepare(`UPDATE agent_sessions SET ${setClauses.join(", ")} WHERE ${where.sql}`)
+          .run(...setValues, ...where.params);
       } catch (err) {
         throw mapSqliteError(err, { op: "agentSessions.upsert", table: "agent_sessions" });
+      }
+      if (Number(info.changes) === 0) {
+        throwCasMiss(db, id, {
+          targetStatus: status,
+          expectedStatuses,
+          expectedDispatchGen,
+          expectedDispatchedAt,
+        });
       }
       return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
     },
@@ -278,33 +470,102 @@ export function createAgentSessionsRepository(db) {
     },
 
     /**
-     * Close a row, optionally merging one last telemetry snapshot.
+     * Close a running row through a single guarded CAS UPDATE (`WHERE id = ? AND status = 'running'`
+     * plus optional `dispatch_gen` / `dispatched_at` fence), optionally merging one last telemetry
+     * snapshot.
      *
      * **Close is a merge, never a blank**: a reaper closing a dead row carries no
      * telemetry and the recorded values stay exactly as they were (plan §10). A
      * supplied field replaces; an omitted one keeps.
      *
+     * **Idempotent same-terminal close**: closing a row already in the same terminal
+     * status (with matching or unspecified generation fence) returns the row untouched;
+     * trying to flip `closed <-> failed` raises `INVALID_TRANSITION`, and a mismatched
+     * generation fence raises `SESSION_STALE_DISPATCH`.
+     *
      * @param {string} id
-     * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>}} [options]
+     * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>, expectedDispatchGen?: number, expectedDispatchedAt?: string}} [options]
      */
-    close(id, { ts, status = SESSION_STATUS.CLOSED, telemetry } = {}) {
+    close(id, { ts, status = SESSION_STATUS.CLOSED, telemetry, expectedDispatchGen, expectedDispatchedAt } = {}) {
+      if (![SESSION_STATUS.CLOSED, SESSION_STATUS.FAILED].includes(status)) {
+        throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+          message: `session close status must be closed or failed, got ${JSON.stringify(status)}`,
+          details: { field: "status", allowed: [SESSION_STATUS.CLOSED, SESSION_STATUS.FAILED] },
+        });
+      }
       const current = db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id);
       if (current === undefined) {
         throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no agent session ${id}`, details: { id } });
       }
       const withTelemetry = telemetry !== undefined;
-      const assignments = ["status = ?", "ts = ?", ...(withTelemetry ? TELEMETRY_COLUMN_NAMES.map((column) => `${column} = ?`) : [])];
-      const values = [status, ts, ...(withTelemetry ? telemetryBindings(mergeTelemetry(current, telemetry)) : []), id];
-      db.prepare(`UPDATE agent_sessions SET ${assignments.join(", ")} WHERE id = ?`).run(...values);
+      const assignments = [
+        "status = ?",
+        "ts = ?",
+        ...(withTelemetry ? TELEMETRY_COLUMN_NAMES.map((column) => `${column} = ?`) : []),
+      ];
+      const setValues = [
+        status,
+        ts,
+        ...(withTelemetry ? telemetryBindings(mergeTelemetry(current, telemetry)) : []),
+      ];
+      const where = buildCasWhere({
+        id,
+        allowedStatuses: [SESSION_STATUS.RUNNING],
+        expectedDispatchGen,
+        expectedDispatchedAt,
+      });
+      let info;
+      try {
+        info = db
+          .prepare(`UPDATE agent_sessions SET ${assignments.join(", ")} WHERE ${where.sql}`)
+          .run(...setValues, ...where.params);
+      } catch (err) {
+        throw mapSqliteError(err, { op: "agentSessions.close", table: "agent_sessions" });
+      }
+      if (Number(info.changes) === 0) {
+        const after = db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id);
+        if (after === undefined) {
+          throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no agent session ${id}`, details: { id } });
+        }
+        if (
+          (expectedDispatchGen !== undefined &&
+            expectedDispatchGen !== null &&
+            Number(after.dispatch_gen) !== Number(expectedDispatchGen)) ||
+          (expectedDispatchedAt !== undefined &&
+            expectedDispatchedAt !== null &&
+            after.dispatched_at !== String(expectedDispatchedAt))
+        ) {
+          throwCasMiss(db, id, {
+            targetStatus: status,
+            expectedStatuses: [SESSION_STATUS.RUNNING],
+            expectedDispatchGen,
+            expectedDispatchedAt,
+          });
+        }
+        // Same terminal status with matching (or unspecified) fence is idempotent.
+        if (after.status === status) return agentSessionFromRow(after);
+        // Opposing terminal status (`closed` vs `failed`) is forbidden.
+        throwCasMiss(db, id, {
+          targetStatus: status,
+          expectedStatuses: [SESSION_STATUS.RUNNING],
+          expectedDispatchGen,
+          expectedDispatchedAt,
+        });
+      }
       return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
     },
 
     /**
      * Close the session named by its natural key, or raise `NOT_FOUND`.
      * @param {string} taskId @param {string} seg @param {string} owner
-     * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>}} options
+     * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>, expectedDispatchGen?: number, expectedDispatchedAt?: string}} options
      */
-    closeByNaturalKey(taskId, seg, owner, { ts, status = SESSION_STATUS.CLOSED, telemetry } = {}) {
+    closeByNaturalKey(
+      taskId,
+      seg,
+      owner,
+      { ts, status = SESSION_STATUS.CLOSED, telemetry, expectedDispatchGen, expectedDispatchedAt } = {},
+    ) {
       const row = db
         .prepare("SELECT id FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
         .get(taskId, seg, owner);
@@ -314,7 +575,7 @@ export function createAgentSessionsRepository(db) {
           details: { taskId, seg, owner },
         });
       }
-      return this.close(row.id, { ts, status, telemetry });
+      return this.close(row.id, { ts, status, telemetry, expectedDispatchGen, expectedDispatchedAt });
     },
 
     /** @param {string} taskId */

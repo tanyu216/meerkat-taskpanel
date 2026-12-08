@@ -152,6 +152,10 @@ export function registerSession(ctx, input) {
         // supplied one merges into them.
         meta,
         telemetry,
+        dispatchedAt: input.dispatchedAt,
+        expectedStatus: input.expectedStatus,
+        expectedDispatchGen: input.expectedDispatchGen,
+        expectedDispatchedAt: input.expectedDispatchedAt,
       });
       ctx.repos.activities.append({
         taskId: task.id,
@@ -188,11 +192,19 @@ export function closeSession(ctx, input) {
     ctx.db,
     () => {
       const session = input.sessionId !== undefined
-        ? ctx.repos.sessions.close(input.sessionId, { ts: now, status: input.status ?? SESSION_STATUS.CLOSED, telemetry })
+        ? ctx.repos.sessions.close(input.sessionId, {
+            ts: now,
+            status: input.status ?? SESSION_STATUS.CLOSED,
+            telemetry,
+            expectedDispatchGen: input.expectedDispatchGen,
+            expectedDispatchedAt: input.expectedDispatchedAt,
+          })
         : ctx.repos.sessions.closeByNaturalKey(input.taskId, input.seg, input.owner, {
             ts: now,
             status: input.status ?? SESSION_STATUS.CLOSED,
             telemetry,
+            expectedDispatchGen: input.expectedDispatchGen,
+            expectedDispatchedAt: input.expectedDispatchedAt,
           });
       ctx.repos.activities.append({
         taskId: session.taskId,
@@ -243,7 +255,24 @@ export function reapDeadSessions(ctx, input = {}) {
     // An unreadable or future stamp is not proof of age; leave the row alone.
     if (!Number.isFinite(registeredAt) || registeredAt > cutoff) continue;
     if (isSessionLive(row)) continue;
-    reaped.push(closeSession(ctx, { sessionId: row.id, status: SESSION_STATUS.FAILED }));
+    try {
+      reaped.push(
+        closeSession(ctx, {
+          sessionId: row.id,
+          status: SESSION_STATUS.FAILED,
+          expectedDispatchGen: row.dispatchGen,
+          expectedDispatchedAt: row.dispatchedAt,
+        }),
+      );
+    } catch (err) {
+      // BM-08 — a row that already finished (`closed`) or advanced to a newer
+      // dispatch generation between `listRunning` and `closeSession` loses its
+      // CAS fence cleanly instead of clobbering the winner.
+      if (err?.code === ERROR_CODE.SESSION_STALE_DISPATCH || err?.code === ERROR_CODE.INVALID_TRANSITION) {
+        continue;
+      }
+      throw err;
+    }
   }
   return { scanned: rows.length, reaped };
 }

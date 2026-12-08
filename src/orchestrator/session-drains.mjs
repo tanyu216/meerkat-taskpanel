@@ -36,6 +36,7 @@ import { isLive, upsertSubagent } from "./ledger.mjs";
 import {
   completeCards,
   DEFAULT_CARD_MAX_ATTEMPTS,
+  dispatchFenceOf,
   isQuestionRow,
   isTerminalCardRow,
   readCards,
@@ -170,6 +171,7 @@ export function createSessionDrains(deps) {
     ]);
     forgetSession(entry.key);
     const completed = completeCards(stateDir, [row.id], {
+      ...dispatchFenceOf(row),
       status: QUEUE_STATUS.INTERRUPTED,
       error: "card left its claim cycle",
     });
@@ -186,6 +188,7 @@ export function createSessionDrains(deps) {
     const key = entry?.key ?? (typeof row?.worker_key === "string" ? row.worker_key : null);
     forgetSession(key);
     const completed = completeCards(stateDir, [row.id], {
+      ...dispatchFenceOf(row),
       status: QUEUE_STATUS.INTERRUPTED,
       error: "card left its claim cycle",
     });
@@ -291,6 +294,7 @@ export function createSessionDrains(deps) {
         }
         markRowInterrupted(row);
         const completed = completeCards(stateDir, [row.id], {
+          ...dispatchFenceOf(row),
           status: QUEUE_STATUS.INTERRUPTED,
           error: "card left its claim cycle; no live turn to interrupt",
         });
