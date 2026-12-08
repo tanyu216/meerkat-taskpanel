@@ -95,7 +95,7 @@ bash <checkout>/install.sh --target <kind> --agent-name <name> --dry-run
 After the run, verify `kindConfig.programRoot`, `kindConfig.path`, `.env.<kind>` and the
 shim's `exec node` line all name the installed tree, not the checkout.
 
-The first `claude|codex|pi` in `--target` is the primary kind and receives the team skills;
+The first `claude|codex|pi|antigravity` in `--target` is the primary kind and receives the team skills;
 an upgrade refreshes a role on the kind that already carries it. The default target set is
 the kind this skill runs on plus every kind where detection found the `meerkat-cli` skill; ask
 before widening it. A remote-board target set never includes `server`.
