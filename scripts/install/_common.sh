@@ -204,7 +204,9 @@ unit_path_helper() { printf '%s\n' "$(script_dir)/lib/unit-path.mjs"; }
 # the symlink's own directory is the answer — never its target. A name with no slash is
 # not a PATH hit at all (a builtin, a function), so it yields nothing rather than a guess.
 resolve_agent_cli_dir() {
-  cli_path="$(command -v "$1" 2>/dev/null || true)"
+  cli_bin="$1"
+  [ "$cli_bin" = "antigravity" ] && cli_bin="agy"
+  cli_path="$(command -v "$cli_bin" 2>/dev/null || true)"
   case "$cli_path" in
     */*) printf '%s\n' "${cli_path%/*}" ;;
     *) : ;;
@@ -216,9 +218,15 @@ resolve_agent_cli_dir() {
 # command-only system-initialization skill; it follows the primary kind with the team layer.
 board_skill_name() { printf '%s\n' "meerkat-cli"; }
 chat_skill_name() { printf '%s\n' "meerkat-chat"; }
-director_skill_name() { printf '%s\n' "meerkat-director"; }
+director_skill_name() { printf '%s\n' "director"; }
 setup_skill_name() { printf '%s\n' "meerkat-setup"; }
 coding_init_skill_name() { printf '%s\n' "coding-init"; }
+
+# retired_team_skill_names — team and role skill directories retired by the roles redesign
+# (`meerkat-director` -> `director`, `linus` -> `developer`, `turing` -> `tester`, `jobs` removed).
+retired_team_skill_names() {
+  printf '%s\n' "meerkat-director" "jobs" "linus" "turing"
+}
 
 # skill_host_valid <surface> — is this a personal-assistant skill host target?
 #
@@ -425,7 +433,7 @@ export_tp_env() {
   TP_KIND_ORDER="${MEERKAT_TASKPANEL_AGENT_KIND_ORDER:-}"
   if [ -z "$TP_KIND_ORDER" ]; then
     TP_KIND_ORDER="$label"
-    for kind in claude codex pi; do
+    for kind in claude codex pi antigravity; do
       [ "$kind" = "$label" ] && continue
       TP_KIND_ORDER="$TP_KIND_ORDER,$kind"
     done
@@ -679,7 +687,7 @@ supervisor_value() {
 primary_agent_kind() {
   for primary_target in $1; do
     case "$primary_target" in
-      claude | codex | pi) printf '%s\n' "$primary_target"; return 0 ;;
+      claude | codex | pi | antigravity) printf '%s\n' "$primary_target"; return 0 ;;
     esac
   done
   return 0
@@ -717,7 +725,7 @@ supervisor_actor_kinds_value() {
       IFS=','
       case "$entry" in
         "") ;;
-        claude | codex | pi)
+        claude | codex | pi | antigravity)
           case " $resolved " in
             *" $entry "*) ;;
             *) resolved="$resolved $entry" ;;
@@ -730,7 +738,7 @@ supervisor_actor_kinds_value() {
           ;;
         *)
           IFS="$old_ifs"
-          echo "invalid --supervisor-actor-kinds: $entry (expected claude|codex|pi)" >&2
+          echo "invalid --supervisor-actor-kinds: $entry (expected claude|codex|pi|antigravity)" >&2
           return 1
           ;;
       esac
@@ -762,7 +770,7 @@ supervisor_actor_kinds_value() {
   resolved=""
   for target in $targets; do
     case "$target" in
-      claude | codex | pi) ;;
+      claude | codex | pi | antigravity) ;;
       *) continue ;;
     esac
     case "$action" in
@@ -1497,6 +1505,30 @@ install_skill() {
   fi
 }
 
+# retire_legacy_team_skills <agent_dir> <label>
+#   Remove retired team/role skill directories (`meerkat-director`, `jobs`, `linus`, `turing`)
+#   left behind by earlier installs so `loadRoles` never discovers zombie roles.
+#   Symlinks are left alone so a linked checkout is never touched.
+retire_legacy_team_skills() {
+  retire_agent_dir="$1"
+  retire_label="$2"
+  retire_home="$(target_home)"
+  for retired_name in $(retired_team_skill_names); do
+    retired_path="$retire_home/$retire_agent_dir/skills/$retired_name"
+    [ -e "$retired_path" ] || [ -L "$retired_path" ] || continue
+    if [ -L "$retired_path" ]; then
+      echo "$retire_label: retired skill symlink kept: $retired_path (remove it by hand)"
+      continue
+    fi
+    if [ -n "${MEERKAT_TASKPANEL_DRY_RUN:-}" ]; then
+      echo "$retire_label: would remove retired skill $retired_path"
+      continue
+    fi
+    rm -rf "$retired_path"
+    echo "$retire_label: removed retired skill $retired_path"
+  done
+}
+
 # install_team_skills <agent_dir> <label>
 #   The team layer for one agent kind: director, chat and setup when this is the primary
 #   kind, plus exactly the role skills install.sh assigned to it. `install.sh` always sets
@@ -1517,6 +1549,8 @@ install_team_skills() {
     }
     team_primary=1
   fi
+
+  retire_legacy_team_skills "$team_agent_dir" "$team_label"
 
   if [ "$team_primary" = "1" ]; then
     install_skill "$team_agent_dir" "$team_label" "$(director_skill_name)" copy
@@ -1540,6 +1574,10 @@ install_team_skills() {
 #   list writes none. Omitted, every role in the repository is written.
 install_native_agents() {
   label="$1"
+  # Antigravity has no native agent definition format yet; role skills carry the workflow.
+  if [ "$label" = "antigravity" ]; then
+    return 0
+  fi
   native_roles_set=0
   native_roles=""
   if [ "$#" -ge 2 ]; then

@@ -30,8 +30,13 @@ import {
   LANDING_TIER,
   ROLE_LANE,
 } from "../foundation/board-vocabulary.mjs";
-import { QUESTION_LANE_ROLE, QUEUE_KIND } from "../foundation/loop-state.mjs";
+import {
+  DISPATCH_REJECT_REASON,
+  QUESTION_LANE_ROLE,
+  QUEUE_KIND,
+} from "../foundation/loop-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
+import { formatRejectRecordLine } from "../foundation/reject-record.mjs";
 import { PROJECT_DIR_CODES } from "../foundation/project-dir.mjs";
 import {
   buildHandoff,
@@ -58,15 +63,10 @@ import {
 import { resolveRolePlatform } from "../foundation/role-platforms.mjs";
 import { shouldHoldDeferral } from "./deferrals.mjs";
 import { LANDING_HOLD_CODES } from "./landing-holds.mjs";
-import { resolveLoopConfig } from "./options.mjs";
-import * as passes from "./passes.mjs";
-import { poolStatus } from "./session.mjs";
 import { workerKey } from "./worker-session.mjs";
 import {
-  acquireContinueLock,
   createLogger,
   isProcessAlive,
-  releaseContinueLock,
 } from "./runtime.mjs";
 
 /** Rows about the board, not one card — a single-card re-read cannot decide them. */
@@ -181,7 +181,7 @@ export async function runPollTick(deps) {
         if (!deferredPlans.has(identifier)) {
           deferredPlans.add(identifier);
           deferred += 1;
-          log(`defer ${identifier} (${plan.why})`);
+          log(`defer ${identifier} [${plan.code}] (${plan.why})`);
         }
         continue;
       }
@@ -220,13 +220,13 @@ export async function runPollTick(deps) {
     if (!shouldHoldDeferral(entry)) return;
     if (holdCard === null) return;
     const held = await holdCard(identifier, {
-      code: entry.code ?? "ADMISSION_FAILED",
+      code: entry.code ?? DISPATCH_REJECT_REASON.ADMISSION_FAILED,
       reason: entry.reason ?? "",
     });
     if (held?.ok === true) {
       clearDeferral?.(identifier);
       log(
-        `hold ${identifier}: parked after ${entry.count} consecutive ${entry.code ?? "admission"} failures`,
+        `hold ${identifier}: parked after ${entry.count} consecutive ${entry.code ?? DISPATCH_REJECT_REASON.ADMISSION_FAILED} failures`,
         { level: "warn" },
       );
     } else {
@@ -235,7 +235,7 @@ export async function runPollTick(deps) {
       // The original code is kept on purpose — changing it to a hold code would
       // move the bound (DISPATCH_FAILED is 3) and delay the next retry.
       recordDefer?.(identifier, {
-        code: entry.code ?? "DISPATCH_FAILED",
+        code: entry.code ?? DISPATCH_REJECT_REASON.DISPATCH_FAILED,
         reason: `hold failed: ${held?.error ?? "unknown error"}`,
         round: Number(entry.round ?? 1),
         version: entry.version ?? null,
@@ -262,7 +262,9 @@ export async function runPollTick(deps) {
       const verdict = authorize(action, card);
       if (verdict?.ok === false) {
         deferred += 1;
-        log(`defer ${action.identifier} (${verdict.why ?? "no platform carries the role"})`);
+        log(
+          `defer ${action.identifier}${verdict.code ? ` [${verdict.code}]` : ""} (${verdict.why ?? "no platform carries the role"})`,
+        );
         continue;
       }
     }
@@ -277,7 +279,7 @@ export async function runPollTick(deps) {
       // concurrency backpressure are not counted (`accounted: false`).
       if (admitted?.accounted === true) {
         const entry = recordDefer?.(action.identifier, {
-          code: admitted.code ?? "ADMISSION_FAILED",
+          code: admitted.code ?? DISPATCH_REJECT_REASON.ADMISSION_FAILED,
           reason: admitted.why ?? "not admitted",
           round: Number(card?.delivery_round ?? 1),
           version: card?.version ?? null,
@@ -311,7 +313,7 @@ export async function runPollTick(deps) {
         deferred += 1;
         const reason = `reassign to ${card.reassign.to} failed: ${moved?.error ?? "unknown error"}`;
         const entry = recordDefer?.(action.identifier, {
-          code: "REASSIGN_FAILED",
+          code: DISPATCH_REJECT_REASON.REASSIGN_FAILED,
           reason,
           round: Number(card?.delivery_round ?? 1),
           version: card?.version ?? null,
@@ -361,7 +363,7 @@ export async function runPollTick(deps) {
           // The claim is still on the board with no worker behind it: record it
           // and park the card instead of waiting for the stale recovery.
           recordDefer?.(action.identifier, {
-            code: "CLAIM_RELEASE_FAILED",
+            code: DISPATCH_REJECT_REASON.CLAIM_RELEASE_FAILED,
             reason,
             round: Number(card?.delivery_round ?? 1),
             // Post-claim: the claim itself bumped the board version, so keying
@@ -369,7 +371,7 @@ export async function runPollTick(deps) {
             version: null,
           });
           const held = await holdCard?.(action.identifier, {
-            code: "CLAIM_RELEASE_FAILED",
+            code: DISPATCH_REJECT_REASON.CLAIM_RELEASE_FAILED,
             reason,
             blockedReason: BLOCKED_REASON.RESOURCE,
           });
@@ -378,16 +380,20 @@ export async function runPollTick(deps) {
           }
         }
       }
+      // The ledger code stays `DISPATCH_FAILED` — it is the bound-driving
+      // classification (parked at three). The branch's own reject code rides
+      // the log line and the outcome, never the ledger.
       const entry = recordDefer?.(action.identifier, {
-        code: "DISPATCH_FAILED",
+        code: DISPATCH_REJECT_REASON.DISPATCH_FAILED,
         reason: outcome?.error ?? "dispatch failed",
         round: Number(card?.delivery_round ?? 1),
         version: card?.version ?? null,
       });
       await holdIfExhausted(action.identifier, entry);
-      log(`${verb} failed ${action.identifier}: ${outcome?.error ?? "unknown error"}`, {
-        level: "error",
-      });
+      log(
+        `${verb} failed ${action.identifier}${outcome?.code ? ` [${outcome.code}]` : ""}: ${outcome?.error ?? "unknown error"}`,
+        { level: "error" },
+      );
       continue;
     }
     spawned += 1;
@@ -795,6 +801,10 @@ export async function runWorkflowTick(deps) {
     comment = null,
     setMeta = null,
     appendAcceptance = null,
+    // Phase 6B — optional single-transaction review settlement callback
+    // (`taskctl issue settle`). When present, non-held `auto_accept`,
+    // `approve`, `record_verdict`, and `reject_task` settle atomically.
+    settle = null,
     // TP-0125 — write a cross-process interrupt request for a review turn the
     // loop is about to orphan. Null keeps the old behaviour for a caller that
     // does not wire the state directory.
@@ -1066,6 +1076,19 @@ export async function runWorkflowTick(deps) {
           // on the project's integration branch (`merge_ref`). A failed merge
           // throws before any board write and is retried on the next tick.
           landed = typeof land === "function" ? await step(land, "land", action) : null;
+          if (typeof settle === "function" && action.held !== true) {
+            await step(settle, "settle", action.original_ref, {
+              outcome: "auto_accept",
+              meta: {
+                accepted_by: action.accepted_by,
+                accepted_round: String(action.round),
+                auto_accepted: "1",
+                ...landingMeta(landed, now),
+              },
+              body: `Auto-accepted after delivery round ${action.round}: this card does not require review.`,
+            });
+            break;
+          }
           if (action.held !== true) {
             await step(setMeta, "setMeta", action.original_ref, {
               accepted_by: action.accepted_by,
@@ -1091,6 +1114,24 @@ export async function runWorkflowTick(deps) {
           // the card in `in_review` with its verdict recorded and the lane
           // branch intact.
           landed = typeof land === "function" ? await step(land, "land", action) : null;
+          if (typeof settle === "function" && action.held !== true) {
+            const reviewAlreadyClosed =
+              action.review_status === STATUS_DONE || action.review_status === STATUS_CANCELED;
+            await step(settle, "settle", action.original_ref, {
+              outcome: "approve",
+              reviewRef: reviewAlreadyClosed ? undefined : action.review_ref,
+              meta: {
+                accepted_by: action.accepted_by,
+                accepted_round: String(action.round),
+                ...landingMeta(landed, now),
+              },
+              body: `Loop acceptance after review ${action.review_ref} (round ${action.round}): VERDICT: APPROVE.`,
+              reviewNote: reviewAlreadyClosed
+                ? undefined
+                : `Loop auto-accepted this review card after applying VERDICT: APPROVE to ${action.original_ref}.`,
+            });
+            break;
+          }
           // Marker first, note second (the same order as `auto_accept`): a crash
           // between them is recovered by `held` on the next pass — land/move/
           // close re-run and the note is not posted twice. The marker is the
@@ -1120,6 +1161,27 @@ export async function runWorkflowTick(deps) {
         // acceptance gate. The marker makes a crash between the writes and the
         // close recoverable (`held`).
         case "record_verdict":
+          if (typeof settle === "function" && action.held !== true) {
+            const reviewAlreadyClosed =
+              action.review_status === STATUS_DONE || action.review_status === STATUS_CANCELED;
+            await step(settle, "settle", action.original_ref, {
+              outcome: "record_verdict",
+              reviewRef: reviewAlreadyClosed ? undefined : action.review_ref,
+              meta: {
+                review_verdict: "approve",
+                review_verdict_round: String(action.round),
+              },
+              body:
+                `Review ${action.review_ref} (round ${action.round}): VERDICT: APPROVE. ` +
+                "This card's acceptance_mode is `human`, so the verdict is recorded " +
+                "and the card stays in in_review for a person to close.",
+              reviewNote: reviewAlreadyClosed
+                ? undefined
+                : `Loop closed this review card after recording VERDICT: APPROVE on ${action.original_ref}; ` +
+                  "the original awaits a person's close.",
+            });
+            break;
+          }
           if (action.held !== true) {
             // Marker first, note second (the same order as `auto_accept` and
             // `approve`): a crash between them is recovered by `held` and the
@@ -1144,9 +1206,26 @@ export async function runWorkflowTick(deps) {
           break;
 
         case "reject_task": {
-          const body = `VERDICT: REJECT (review ${action.review_ref}, round ${action.round}).\n\n${
+          // The record line is the rework breaker's count source (TP-0597):
+          // one composer, one shape, whatever the guard reads it back with.
+          const body = `${formatRejectRecordLine({ reviewRef: action.review_ref, round: action.round })}\n\n${
             action.findings === "" ? "(the reviewer recorded no findings)" : action.findings
           }`;
+          if (typeof settle === "function" && action.held !== true) {
+            const reviewAlreadyClosed =
+              action.review_status === STATUS_DONE || action.review_status === STATUS_CANCELED;
+            await step(settle, "settle", action.original_ref, {
+              outcome: "reject_task",
+              reviewRef: reviewAlreadyClosed ? undefined : action.review_ref,
+              meta: rejectionMeta(action),
+              body,
+              mustFix: Array.isArray(action.must_fix) ? action.must_fix : [],
+              reviewNote: reviewAlreadyClosed
+                ? undefined
+                : `Loop closed this review card after moving ${action.original_ref} back to rework.`,
+            });
+            break;
+          }
           // Marker first, note second: a refused move below is retried on the
           // next pass (`held`) without re-posting the same rejection.
           if (action.held !== true) {
@@ -1167,7 +1246,7 @@ export async function runWorkflowTick(deps) {
         }
 
         case "reject_epic": {
-          const body = `VERDICT: REJECT (review ${action.review_ref}, round ${action.round}).\n\n${
+          const body = `${formatRejectRecordLine({ reviewRef: action.review_ref, round: action.round })}\n\n${
             action.findings === "" ? "(the reviewer recorded no findings)" : action.findings
           }`;
           const created = await step(createFixChild, "create_fix_child", action);
@@ -1218,7 +1297,7 @@ export async function runWorkflowTick(deps) {
           const digest = action.digest ?? {};
           const mustFix = Array.isArray(action.must_fix) ? action.must_fix : [];
           const body = [
-            `VERDICT: REJECT (review ${action.review_ref}, round ${action.round}).`,
+            formatRejectRecordLine({ reviewRef: action.review_ref, round: action.round }),
             "",
             action.findings === "" ? "(the reviewer recorded no findings)" : action.findings,
             "",
@@ -1660,7 +1739,6 @@ const WORKFLOW_NOTIFY_TYPES = new Set([
   "review_done_but_original_open",
   "verdict_unreadable",
   "verdict_conflict",
-  "review_report_not_by_reviewer",
   "review_aging",
   "review_retries_exhausted",
   "original_unseen",
@@ -1885,10 +1963,7 @@ export function wakeHandoff(opts, config, action, card, resident = false) {
     director?.exists === true && typeof director.skillDir === "string"
       ? join(director.skillDir, "SKILL.md")
       : null;
-  const roundsPath =
-    director?.exists === true && typeof director.skillDir === "string"
-      ? join(director.skillDir, "references", "rounds.md")
-      : null;
+  const roundsPath = null;
   // The resident pool loads the role skill when the session opens — a
   // `/<skill>` message on a host that expands it, or inside the adapter
   // (`developerInstructions`, `--append-system-prompt`). A resident session's
@@ -2045,127 +2120,4 @@ export function notifyReal(opts, log, { timeoutMs = NOTIFY_TIMEOUT_MS } = {}) {
     }
     return true;
   };
-}
-
-// ---------------------------------------------------------------------------
-// The tick — the supervisor runs the deterministic passes in-process
-// ---------------------------------------------------------------------------
-
-/**
- * Run one tick: take the single-flight lock, then run
- * `patrol → workflow → poll` in this process. Poll is last so a review card
- * dispatched in this tick can be claimed immediately. No agent is spawned here;
- * the resident pool opens worker/reviewer/director sessions from the queue.
- *
- * @param {object} opts
- * @param {{
- *   log?: (line: string) => void,
- *   env?: NodeJS.ProcessEnv,
- *   continueEnabled?: boolean,
- *   requirePool?: boolean,
- *   runPatrol?: Function,
- *   runWorkflow?: Function,
- *   runPoll?: Function,
- *   isAlive?: (pid: number) => boolean,
- *   now?: () => number,
- *   onSkip?: (holder: object|null) => void,
- *   onAcquired?: (holder: object|null) => void,
- * }} [deps]
- * @returns {Promise<number>} exit code
- */
-export async function runContinue(opts, deps = {}) {
-  const log = deps.log ?? createLogger(opts);
-  const continueEnabled = deps.continueEnabled ?? true;
-  const isAlive = deps.isAlive ?? isProcessAlive;
-  const now = deps.now ?? Date.now;
-  const onSkip = deps.onSkip ?? null;
-  const onAcquired = deps.onAcquired ?? null;
-  const env = deps.env ?? process.env;
-  const runPatrol = deps.runPatrol ?? passes.runPatrolOnce;
-  const runWorkflow = deps.runWorkflow ?? passes.runWorkflowOnce;
-  const runPoll = deps.runPoll ?? passes.runPollOnce;
-
-  if (!continueEnabled) {
-    log("tick: disabled (--continue=no)");
-    return 0;
-  }
-
-  // An event may not buy a tick that could dispatch nothing. The timer still
-  // runs: patrol + workflow are useful without a pool, and poll reports why it
-  // claims nothing.
-  if (deps.requirePool === true) {
-    const pool = (deps.poolStatus ?? poolStatus)({ opts, isAlive, now });
-    if (!pool.live) {
-      log(
-        `tick: event dispatch skipped — no resident session pool (${pool.reason ?? UNKNOWN_VALUE}); ` +
-          "worker dispatch paused",
-      );
-      return 0;
-    }
-  }
-
-  if (opts.dryRun) {
-    log(
-      `tick: would run patrol → workflow${deps.requirePool === true ? "" : " → poll"} ` +
-        `on ${opts.actorKind}`,
-    );
-    return 0;
-  }
-
-  // A tick that hangs must not block the next one forever, but it does get much
-  // longer than its cadence: the cap is two cadences or two hours, whichever is
-  // larger.
-  const maxAgeMs = Math.max(2 * opts.continueInterval * 1000, 2 * 60 * 60 * 1000);
-  let lock;
-  try {
-    lock = acquireContinueLock(opts.continueState, { isAlive, now, maxAgeMs });
-  } catch (err) {
-    log(`tick: could not take the lock (${err.message}) — skipping`);
-    return 1;
-  }
-  if (!lock.acquired) {
-    const holder = lock.holder;
-    const who = holder === null ? "another tick is starting" : `previous tick pid ${holder.pid} still running`;
-    log(`tick: skipped — ${who}`);
-    // The event subscriber keeps a pending dispatch instead of dropping one
-    // whose tick happened to be in flight.
-    onSkip?.(holder);
-    return 0;
-  }
-  onAcquired?.(lock.holder);
-
-  try {
-    await runPatrol(opts, env);
-    await runWorkflow(opts, env);
-    await runPoll(opts, env);
-    return 0;
-  } catch (err) {
-    log(`tick: pass failed: ${err.message}`, { level: "error" });
-    return 1;
-  } finally {
-    releaseContinueLock(opts.continueState);
-  }
-}
-
-/**
- * One tick with the real per-kind config and logger.
- *
- * @param {object} opts
- * @param {NodeJS.ProcessEnv} [env]
- * @param {{onSkip?: Function, onAcquired?: Function, requirePool?: boolean}} [hooks]
- *   `requirePool` is set by the event subscriber: an event keeps the tick to
- *   patrol + workflow when no pool could dispatch its work.
- * @returns {Promise<number>}
- */
-export async function runContinueOnce(opts, env = process.env, hooks = {}) {
-  const log = createLogger(opts);
-  const { continueEnabled } = resolveLoopConfig(opts, env);
-  return runContinue(opts, {
-    log,
-    env,
-    continueEnabled,
-    requirePool: hooks.requirePool === true,
-    onSkip: hooks.onSkip,
-    onAcquired: hooks.onAcquired,
-  });
 }

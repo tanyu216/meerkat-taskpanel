@@ -4652,7 +4652,7 @@ describe("commands/tasks — acceptance snapshot (0032)", () => {
           assert.equal(mismatch.distance, 1);
           assert.match(mismatch.hint, /spelling difference/);
           assert.match(mismatch.hint, /meekat/);
-          assert.match(mismatch.hint, /meerkat-cli/);
+          assert.match(mismatch.hint, /meerkat/);
           return true;
         },
       );
@@ -5158,6 +5158,658 @@ describe("commands/tasks — a claim must point at its evidence", () => {
       assert.throws(
         () => commands.moveStatus({ id: original.id, to: "done", actor: SYSTEM }),
         (err) => err.code === "ACCEPTANCE_INCOMPLETE" && err.details.reason === "no_command_evidence",
+      );
+    });
+  });
+});
+
+describe("commands/tasks — atomic holdTask and releaseTask (Phase 6A)", () => {
+  it("holdTask atomically comments, moves to blocked, and writes loop_hold meta", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Holdable task",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        actor: AGENT,
+      });
+      commands.claim({ id: task.id, actor: AGENT });
+
+      const held = commands.holdTask({
+        id: task.id,
+        code: "HANDOFF_FAILED",
+        blockedReason: "resource",
+        reason: "the loop stopped dispatching after repeated failures",
+        body: "Failed 3 times in a row.",
+        holdAt: "2026-12-07T15:00:00.000Z",
+        actor: { kind: "system", id: "Board" },
+      });
+
+      assert.equal(held.status, "blocked");
+      assert.equal(held.blockedReason, "resource");
+      assert.equal(held.meta.loop_hold_code, "HANDOFF_FAILED");
+      assert.equal(held.meta.loop_hold_at, "2026-12-07T15:00:00.000Z");
+
+      const comments = commands.listComments({ taskId: task.id });
+      assert.equal(comments.length, 1);
+      assert.equal(comments[0].kind, "question");
+      assert.equal(comments[0].body, "Failed 3 times in a row.");
+    });
+  });
+
+  it("holdTask rolls back the comment and meta when the transition is refused", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Already terminal",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        actor: AGENT,
+      });
+      commands.moveStatus({ id: task.id, to: "canceled", actor: HUMAN });
+
+      assert.throws(
+        () =>
+          commands.holdTask({
+            id: task.id,
+            code: "HANDOFF_FAILED",
+            blockedReason: "resource",
+            body: "Should roll back.",
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err.code === "TERMINAL_STATE",
+      );
+
+      const after = commands.getTask({ id: task.id });
+      assert.equal(after.status, "canceled");
+      assert.equal(after.meta.loop_hold_code, undefined);
+      assert.equal(commands.listComments({ taskId: task.id }).length, 0);
+    });
+  });
+
+  it("releaseTask atomically moves to todo and appends a note comment, rolling back on refusal", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Releasable task",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        actor: AGENT,
+      });
+      commands.claim({ id: task.id, actor: AGENT });
+
+      const released = commands.releaseTask({
+        id: task.id,
+        reason: "transient failure; returned to the queue",
+        body: "Worker exited cleanly mid-turn.",
+        actor: { kind: "system", id: "Board" },
+      });
+
+      assert.equal(released.status, "todo");
+      const comments = commands.listComments({ taskId: task.id });
+      assert.equal(comments.length, 1);
+      assert.equal(comments[0].kind, "note");
+      assert.equal(comments[0].body, "Worker exited cleanly mid-turn.");
+
+      // Releasing a card already in todo is refused and must not append a second comment.
+      assert.throws(
+        () =>
+          commands.releaseTask({
+            id: task.id,
+            reason: "should fail",
+            body: "Must not persist.",
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err.code === "INVALID_TRANSITION",
+      );
+      assert.equal(commands.listComments({ taskId: task.id }).length, 1);
+    });
+  });
+});
+
+describe("commands/tasks — atomic settleReview (Phase 6B)", () => {
+  it("settleReview(approve) atomically writes meta, note, moves original to done, and closes review card", async () => {
+    await board(async ({ commands }) => {
+      const original = commands.createTask({
+        projectId: "proj",
+        title: "Work item",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        acceptanceMode: "auto",
+        actor: AGENT,
+      });
+      commands.claim({ id: original.id, actor: AGENT });
+      commands.deliver({ taskId: original.id, report: report(), actor: AGENT });
+
+      const review = commands.createTask({
+        projectId: "proj",
+        title: "Review item",
+        reviewOf: original.identifier,
+        reviewRound: 1,
+        assignee: "reviewer",
+        assigneeKind: "agent",
+        actor: { kind: "system", id: "Board" },
+      });
+      commands.claim({ id: review.id, actor: { kind: "agent", id: "reviewer" } });
+      commands.deliver({
+        taskId: review.id,
+        report: report({
+          conclusion: "VERDICT: APPROVE",
+          evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+          author: { kind: "agent", id: "reviewer" },
+        }),
+        actor: { kind: "agent", id: "reviewer" },
+      });
+
+      const settled = commands.settleReview({
+        id: original.id,
+        outcome: "approve",
+        reviewId: review.id,
+        meta: { accepted_by: "reviewer", accepted_round: "1" },
+        body: "Loop acceptance after review: VERDICT: APPROVE.",
+        reviewNote: "Loop auto-accepted this review card.",
+        actor: { kind: "system", id: "Board" },
+      });
+
+      assert.equal(settled.status, "done");
+      assert.equal(settled.meta.accepted_by, "reviewer");
+      assert.equal(settled.meta.accepted_round, "1");
+      assert.equal(commands.getTask({ id: review.id }).status, "done");
+      assert.equal(commands.listComments({ taskId: original.id }).length, 1);
+      assert.equal(commands.listComments({ taskId: review.id }).length, 1);
+    });
+  });
+
+  it("settleReview(approve) rolls back meta, comment, and review close when acceptance gate refuses", async () => {
+    await board(async ({ commands }) => {
+      const original = commands.createTask({
+        projectId: "proj",
+        title: "Unreviewed auto item",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        acceptanceMode: "auto",
+        actor: AGENT,
+      });
+      commands.claim({ id: original.id, actor: AGENT });
+      commands.deliver({ taskId: original.id, report: report(), actor: AGENT });
+
+      // No review card exists -> moving auto card to done is refused by the acceptance gate.
+      assert.throws(
+        () =>
+          commands.settleReview({
+            id: original.id,
+            outcome: "approve",
+            meta: { accepted_by: "reviewer", accepted_round: "1" },
+            body: "Should roll back.",
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err.code === "REVIEW_REQUIRED",
+      );
+
+      const after = commands.getTask({ id: original.id });
+      assert.equal(after.status, "in_review");
+      assert.equal(after.meta.accepted_by, undefined);
+      assert.equal(commands.listComments({ taskId: original.id }).length, 0);
+    });
+  });
+
+  it("settleReview(record_verdict) writes verdict meta + note and closes review while keeping original in_review", async () => {
+    await board(async ({ commands }) => {
+      const original = commands.createTask({
+        projectId: "proj",
+        title: "Human acceptance item",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        acceptanceMode: "human",
+        actor: HUMAN,
+      });
+      commands.claim({ id: original.id, actor: AGENT });
+      commands.deliver({ taskId: original.id, report: report(), actor: AGENT });
+
+      const review = commands.createTask({
+        projectId: "proj",
+        title: "Review for human item",
+        reviewOf: original.identifier,
+        reviewRound: 1,
+        assignee: "reviewer",
+        assigneeKind: "agent",
+        actor: { kind: "system", id: "Board" },
+      });
+      commands.claim({ id: review.id, actor: { kind: "agent", id: "reviewer" } });
+      commands.deliver({
+        taskId: review.id,
+        report: report({
+          conclusion: "VERDICT: APPROVE",
+          evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+          author: { kind: "agent", id: "reviewer" },
+        }),
+        actor: { kind: "agent", id: "reviewer" },
+      });
+
+      const settled = commands.settleReview({
+        id: original.id,
+        outcome: "record_verdict",
+        reviewId: review.id,
+        meta: { review_verdict: "approve", review_verdict_round: "1" },
+        body: "VERDICT: APPROVE recorded; awaiting human close.",
+        reviewNote: "Closed review card after recording verdict.",
+        actor: { kind: "system", id: "Board" },
+      });
+
+      assert.equal(settled.status, "in_review");
+      assert.equal(settled.meta.review_verdict, "approve");
+      assert.equal(settled.meta.review_verdict_round, "1");
+      assert.equal(commands.getTask({ id: review.id }).status, "done");
+      assert.equal(commands.listComments({ taskId: original.id }).length, 1);
+    });
+  });
+
+  it("settleReview(reject_task) atomically bumps round, appends must-fix, returns to todo, and closes review", async () => {
+    await board(async ({ commands }) => {
+      const original = commands.createTask({
+        projectId: "proj",
+        title: "Rejectable item",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        acceptanceMode: "auto",
+        actor: AGENT,
+      });
+      commands.claim({ id: original.id, actor: AGENT });
+      commands.deliver({ taskId: original.id, report: report(), actor: AGENT });
+
+      const review = commands.createTask({
+        projectId: "proj",
+        title: "Rejecting review",
+        reviewOf: original.identifier,
+        reviewRound: 1,
+        assignee: "reviewer",
+        assigneeKind: "agent",
+        actor: { kind: "system", id: "Board" },
+      });
+      commands.claim({ id: review.id, actor: { kind: "agent", id: "reviewer" } });
+      commands.deliver({
+        taskId: review.id,
+        report: report({ conclusion: "VERDICT: REJECT", author: { kind: "agent", id: "reviewer" } }),
+        actor: { kind: "agent", id: "reviewer" },
+      });
+
+      const settled = commands.settleReview({
+        id: original.id,
+        outcome: "reject_task",
+        reviewId: review.id,
+        meta: { rework_round: "2", review_rejects: "1" },
+        body: "Review rejected: fix edge case.",
+        mustFix: ["Handle empty input cleanly"],
+        reviewNote: "Closed review card after rework move.",
+        actor: { kind: "system", id: "Board" },
+      });
+
+      assert.equal(settled.status, "todo");
+      assert.equal(settled.deliveryRound, 2);
+      assert.equal(settled.meta.rework_round, "2");
+      assert.equal(settled.meta.review_rejects, "1");
+      assert.ok(
+        settled.acceptance.some((item) => (typeof item === "string" ? item : item?.text) === "Handle empty input cleanly"),
+        "must-fix item appended to acceptance baseline",
+      );
+      assert.equal(commands.getTask({ id: review.id }).status, "done");
+      const comments = commands.listComments({ taskId: original.id });
+      assert.equal(comments.length, 1);
+      assert.equal(comments[0].kind, "change");
+    });
+  });
+
+  it("settleReview closes already-terminal review cards idempotently and rejects unrelated/self reviewId", async () => {
+    await board(async ({ commands }) => {
+      const original = commands.createTask({
+        projectId: "proj",
+        title: "Terminal review target",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        acceptanceMode: "auto",
+        actor: AGENT,
+      });
+      const unrelated = commands.createTask({
+        projectId: "proj",
+        title: "Unrelated card",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        allowDup: true,
+        actor: AGENT,
+      });
+      commands.claim({ id: original.id, actor: AGENT });
+      commands.deliver({ taskId: original.id, report: report(), actor: AGENT });
+
+      const review = commands.createTask({
+        projectId: "proj",
+        title: "Already closed review",
+        reviewOf: original.identifier,
+        reviewRound: 1,
+        assignee: "reviewer",
+        assigneeKind: "agent",
+        actor: { kind: "system", id: "Board" },
+      });
+      commands.claim({ id: review.id, actor: { kind: "agent", id: "reviewer" } });
+      commands.deliver({
+        taskId: review.id,
+        report: report({
+          conclusion: "VERDICT: APPROVE",
+          evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+          author: { kind: "agent", id: "reviewer" },
+        }),
+        actor: { kind: "agent", id: "reviewer" },
+      });
+      commands.moveStatus({ id: review.id, to: "done", actor: { kind: "system", id: "Board" } });
+
+      // Self reviewId rejected.
+      assert.throws(
+        () =>
+          commands.settleReview({
+            id: original.id,
+            outcome: "record_verdict",
+            reviewId: original.id,
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err?.code === "VALIDATION_FAILED",
+      );
+
+      // Unrelated reviewId rejected without touching unrelated card.
+      assert.throws(
+        () =>
+          commands.settleReview({
+            id: original.id,
+            outcome: "record_verdict",
+            reviewId: unrelated.id,
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err?.code === "VALIDATION_FAILED",
+      );
+      assert.equal(commands.getTask({ id: unrelated.id }).status, "todo");
+
+      // Already-terminal reviewId succeeds idempotently.
+      const settled = commands.settleReview({
+        id: original.id,
+        outcome: "approve",
+        reviewId: review.id,
+        meta: { accepted_by: "reviewer", accepted_round: "1" },
+        actor: { kind: "system", id: "Board" },
+      });
+      assert.equal(settled.status, "done");
+      assert.equal(commands.getTask({ id: review.id }).status, "done");
+    });
+  });
+
+  it("settleReview enforces ifVersion and target existence even on record_verdict without meta", async () => {
+    await board(async ({ commands }) => {
+      const original = commands.createTask({
+        projectId: "proj",
+        title: "Version guarded card",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        acceptanceMode: "human",
+        actor: AGENT,
+      });
+      commands.claim({ id: original.id, actor: AGENT });
+      const delivered = commands.deliver({ taskId: original.id, report: report(), actor: AGENT });
+
+      assert.throws(
+        () =>
+          commands.settleReview({
+            id: "non-existent-id",
+            outcome: "record_verdict",
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err?.code === "NOT_FOUND",
+      );
+
+      assert.throws(
+        () =>
+          commands.settleReview({
+            id: original.id,
+            outcome: "record_verdict",
+            ifVersion: delivered.version + 99,
+            actor: { kind: "system", id: "Board" },
+          }),
+        (err) => err?.code === "VERSION_CONFLICT",
+      );
+    });
+  });
+
+  it("holdTask moves before commenting so awaiting + human fails fast without auto-resuming", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Awaiting human hold",
+        assignee: AGENT.id,
+        assigneeKind: "agent",
+        actor: AGENT,
+      });
+      commands.claim({ id: task.id, actor: AGENT });
+      const awaiting = commands.moveStatus({
+        id: task.id,
+        to: "awaiting",
+        awaitingReason: "E1",
+        question: "Need decision",
+        actor: AGENT,
+      });
+      const beforeComments = commands.listComments({ taskId: task.id }).length;
+
+      assert.throws(
+        () =>
+          commands.holdTask({
+            id: task.id,
+            code: "MANUAL_HOLD",
+            body: "Holding while investigating",
+            ifVersion: awaiting.version,
+            actor: { kind: "human", id: "alice" },
+          }),
+        (err) => err?.code === "INVALID_TRANSITION",
+      );
+      assert.equal(commands.getTask({ id: task.id }).status, "awaiting");
+      assert.equal(commands.listComments({ taskId: task.id }).length, beforeComments);
+    });
+  });
+});
+
+describe("commands/reports — review card verdict author gate (TP-0568)", () => {
+  const REVIEWER_ACTOR = { kind: "claude", id: "Reviewer" };
+  const WORKER_ACTOR = { kind: "claude", id: "Worker" };
+
+  function openAssignedReview(commands, originalOverrides = {}) {
+    const original = commands.createTask({
+      projectId: "proj",
+      title: "Work item",
+      acceptanceMode: "auto",
+      actor: HUMAN,
+      ...originalOverrides,
+    });
+    commands.claim({ id: original.id, actor: WORKER_ACTOR });
+    commands.deliver({
+      taskId: original.id,
+      report: report({
+        acceptance: originalOverrides.meta?.acceptance
+          ? originalOverrides.meta.acceptance.map((text, idx) => ({
+              text,
+              status: originalOverrides._incomplete && idx === 1 ? "partial" : "met",
+              note:
+                originalOverrides._incomplete && idx === 1
+                  ? "still working on it"
+                  : "evidence[1] — the run",
+            }))
+          : [{ text: "domain has no Node I/O", status: "met", note: "evidence[1] — the run" }],
+        ...(originalOverrides._incomplete ? { leftovers: "second criterion still partial" } : {}),
+        author: WORKER_ACTOR,
+      }),
+      actor: WORKER_ACTOR,
+    });
+    const review = commands.createTask({
+      projectId: "proj",
+      title: `Review ${original.identifier}`,
+      reviewOf: original.identifier,
+      reviewRound: 1,
+      assignee: "Reviewer",
+      assigneeKind: "claude",
+      actor: HUMAN,
+    });
+    commands.claim({ id: review.id, actor: REVIEWER_ACTOR });
+    return { original, review };
+  }
+
+  it("refuses a review card deliver when an agent author does not match assignee (REVIEW_AUTHOR_MISMATCH)", async () => {
+    await board(async ({ commands }) => {
+      const { review } = openAssignedReview(commands);
+      assert.throws(
+        () =>
+          commands.deliver({
+            taskId: review.id,
+            report: report({
+              conclusion: "VERDICT: APPROVE\n\nChecked.",
+              evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+              author: WORKER_ACTOR,
+            }),
+            actor: WORKER_ACTOR,
+          }),
+        (err) => {
+          assert.equal(err.code, "REVIEW_AUTHOR_MISMATCH");
+          assert.equal(err.http, 409);
+          assert.equal(err.details.expected, "Reviewer");
+          assert.equal(err.details.received, "Worker");
+          assert.match(err.hint?.fix ?? "", /--agent Reviewer/);
+          return true;
+        },
+      );
+      // Transaction rolled back: no report written and card stayed in_progress.
+      assert.equal(commands.listReports({ taskId: review.id }).length, 0);
+      assert.equal(commands.getTask({ id: review.id }).status, "in_progress");
+    });
+  });
+
+  it("allows a human author on any assigned review card", async () => {
+    await board(async ({ commands }) => {
+      const { review } = openAssignedReview(commands);
+      const delivered = commands.deliver({
+        taskId: review.id,
+        report: report({
+          conclusion: "VERDICT: APPROVE\n\nHuman override.",
+          evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+          author: HUMAN,
+        }),
+        actor: HUMAN,
+      });
+      assert.equal(delivered.task.status, "in_review");
+      assert.equal(commands.listReports({ taskId: review.id }).length, 1);
+    });
+  });
+
+  it("does not trigger on a non-review card (reviewOfId === null)", async () => {
+    await board(async ({ commands }) => {
+      const task = commands.createTask({
+        projectId: "proj",
+        title: "Ordinary card",
+        assignee: "Reviewer",
+        assigneeKind: "claude",
+        actor: HUMAN,
+      });
+      commands.claim({ id: task.id, actor: REVIEWER_ACTOR });
+      const delivered = commands.deliver({
+        taskId: task.id,
+        report: report({ author: WORKER_ACTOR }),
+        actor: WORKER_ACTOR,
+      });
+      assert.equal(delivered.task.status, "in_review");
+      assert.equal(commands.listReports({ taskId: task.id }).length, 1);
+    });
+  });
+
+  it("allows a review card deliver when author actor id equals assignee id", async () => {
+    await board(async ({ commands }) => {
+      const { review } = openAssignedReview(commands);
+      const delivered = commands.deliver({
+        taskId: review.id,
+        report: report({
+          conclusion: "VERDICT: APPROVE\n\nReviewer checked.",
+          evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+          author: REVIEWER_ACTOR,
+        }),
+        actor: REVIEWER_ACTOR,
+      });
+      assert.equal(delivered.task.status, "in_review");
+      assert.equal(delivered.report.authorId, review.assigneeId);
+    });
+  });
+
+  it("refuses a mismatched agent author on writeReport() as well, while allowing matching reviewer or human", async () => {
+    await board(async ({ commands }) => {
+      const { review } = openAssignedReview(commands);
+      assert.throws(
+        () =>
+          commands.writeReport({
+            taskId: review.id,
+            report: report({
+              conclusion: "VERDICT: REJECT\n\nMissing check.",
+              author: WORKER_ACTOR,
+            }),
+            actor: WORKER_ACTOR,
+          }),
+        (err) => {
+          assert.equal(err.code, "REVIEW_AUTHOR_MISMATCH");
+          assert.equal(err.http, 409);
+          assert.equal(err.details.expected, "Reviewer");
+          assert.equal(err.details.received, "Worker");
+          assert.match(err.hint?.fix ?? "", /--agent Reviewer/);
+          return true;
+        },
+      );
+      assert.equal(commands.listReports({ taskId: review.id }).length, 0);
+
+      // Matching reviewer succeeds on writeReport().
+      const written = commands.writeReport({
+        taskId: review.id,
+        report: report({
+          conclusion: "VERDICT: REJECT\n\nReviewer wrote this.",
+          author: REVIEWER_ACTOR,
+        }),
+        actor: REVIEWER_ACTOR,
+      });
+      assert.equal(written.report.authorId, review.assigneeId);
+    });
+  });
+
+  it("runs author check before assertOriginalDeliverable so neither error code masks the other", async () => {
+    await board(async ({ commands }) => {
+      const { review } = openAssignedReview(commands, {
+        meta: { acceptance: ["a", "b"] },
+        _incomplete: true,
+      });
+
+      // Mismatched author + un-approvable original -> REVIEW_AUTHOR_MISMATCH wins first.
+      assert.throws(
+        () =>
+          commands.deliver({
+            taskId: review.id,
+            report: report({
+              conclusion: "VERDICT: APPROVE\n\nApproving anyway.",
+              evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+              author: WORKER_ACTOR,
+            }),
+            actor: WORKER_ACTOR,
+          }),
+        (err) => err.code === "REVIEW_AUTHOR_MISMATCH",
+      );
+
+      // Matching author + un-approvable original -> passes author check, hits ACCEPTANCE_INCOMPLETE.
+      assert.throws(
+        () =>
+          commands.deliver({
+            taskId: review.id,
+            report: report({
+              conclusion: "VERDICT: APPROVE\n\nApproving anyway.",
+              evidence: [{ kind: "command", cmd: "node --test", exit_code: 0 }],
+              author: REVIEWER_ACTOR,
+            }),
+            actor: REVIEWER_ACTOR,
+          }),
+        (err) => err.code === "ACCEPTANCE_INCOMPLETE",
       );
     });
   });

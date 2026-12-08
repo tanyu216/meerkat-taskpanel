@@ -27,7 +27,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const STATIC_SKILLS = Object.freeze([
   "meerkat-cli",
   "meerkat-chat",
-  "meerkat-director",
+  "director",
   "meerkat-setup",
   "coding-init",
 ]);

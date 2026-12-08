@@ -10,8 +10,10 @@
  * narrow.
  *
  * The classifier is deliberately one table in one file: the queue, the hold
- * path and the session pool must agree on what a failure means, and the
- * adapters' error strings are the only input they share. Each phrase is one of
+ * path and the session pool must agree on what a failure means. For a settled
+ * `TurnOutcome` from `kind-session.mjs`, the classifier prefers the structured
+ * `cleanExit` boolean over prose regex matching, and otherwise classifies
+ * `outcome.error` (or a raw string / `Error`, e.g. persisted queue text) using
  * the adapters' own emitted strings matched like the original clean-exit regex
  * (embedded, so a wrapped `… resume/replay failed: <inner>` classifies by the
  * inner phrase); arbitrary text is never reverse-parsed — it is `unknown`,
@@ -70,11 +72,11 @@ export function isRetryableFailureReason(reason) {
  */
 const PHRASES = [
   // The clean exit an interrupted turn leaves behind (code 0, no signal).
-  { reason: FAILURE_REASON.CLEAN_EXIT, re: /(?:^|\s)(?:claude|codex(?: app-server)?|pi) exited \(code=0, signal=null\)(?:$|\s)/ },
+  { reason: FAILURE_REASON.CLEAN_EXIT, re: /(?:^|\s)(?:claude|codex(?: app-server)?|pi|antigravity(?: acp)?) exited \(code=0, signal=null\)(?:$|\s)/ },
   { reason: FAILURE_REASON.TURN_TIMEOUT, re: /(?:^|\s)turn timed out after \d+ms(?:$|\s)/ },
   { reason: FAILURE_REASON.STREAM_BROKEN, re: /(?:^|\s)session stdin closed: / },
   { reason: FAILURE_REASON.SESSION_DIED, re: /(?:^|\s)session is closed(?:$|[:\s])/ },
-  { reason: FAILURE_REASON.SESSION_DIED, re: /(?:^|\s)(?:claude|codex(?: app-server)?|pi) exited \(code=/ },
+  { reason: FAILURE_REASON.SESSION_DIED, re: /(?:^|\s)(?:claude|codex(?: app-server)?|pi|antigravity(?: acp)?) exited \(code=/ },
   { reason: FAILURE_REASON.SESSION_DIED, re: /(?:^|\s)thread could not be opened(?:$|\s)/ },
   { reason: FAILURE_REASON.SESSION_DIED, re: /(?:^|\s)initialize failed: / },
   { reason: FAILURE_REASON.TURN_IN_FLIGHT, re: /(?:^|\s)a turn is already in flight(?:$|\s)/ },
@@ -88,14 +90,23 @@ const PHRASES = [
 ];
 
 /**
- * @param {unknown} error the error text or Error a failed turn produced
+ * @param {unknown} outcomeOrError a settled TurnOutcome, Error, or raw error text
  * @returns {string} one `FAILURE_REASON` value; `unknown` when nothing matches
  */
-export function classifyTurnError(error) {
-  if (error === null || error === undefined) return FAILURE_REASON.UNKNOWN;
-  const text = String(error).trim();
+export function classifyTurnError(outcomeOrError) {
+  if (outcomeOrError === null || outcomeOrError === undefined) return FAILURE_REASON.UNKNOWN;
+  let cleanExitOverride = null;
+  let source = outcomeOrError;
+  if (typeof outcomeOrError === "object" && !(outcomeOrError instanceof Error)) {
+    if (outcomeOrError.cleanExit === true) return FAILURE_REASON.CLEAN_EXIT;
+    if (outcomeOrError.cleanExit === false) cleanExitOverride = false;
+    source = outcomeOrError.error;
+    if (source === null || source === undefined) return FAILURE_REASON.UNKNOWN;
+  }
+  const text = String(source).trim();
   if (text === "") return FAILURE_REASON.UNKNOWN;
   for (const phrase of PHRASES) {
+    if (cleanExitOverride === false && phrase.reason === FAILURE_REASON.CLEAN_EXIT) continue;
     if (phrase.re.test(text)) return phrase.reason;
   }
   return FAILURE_REASON.UNKNOWN;
@@ -107,9 +118,9 @@ export function classifyTurnError(error) {
  * the boolean seam the crash-recovery lane reads; the classification is the
  * one table above.
  *
- * @param {unknown} error the error text or Error a failed turn produced
+ * @param {unknown} outcomeOrError a settled TurnOutcome, Error, or raw error text
  * @returns {boolean} true when the failure can be retried without the attempt bound
  */
-export function isTransientTurnError(error) {
-  return classifyTurnError(error) === FAILURE_REASON.CLEAN_EXIT;
+export function isTransientTurnError(outcomeOrError) {
+  return classifyTurnError(outcomeOrError) === FAILURE_REASON.CLEAN_EXIT;
 }

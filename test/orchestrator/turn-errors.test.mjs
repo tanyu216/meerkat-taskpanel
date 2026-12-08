@@ -23,6 +23,7 @@ describe("turn errors — every reason classifies from a real sample", () => {
     ["claude exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
     ["codex app-server exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
     ["pi exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
+    ["antigravity acp exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
     ["session: card T-1 failed: claude exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
     ["worker session resume/replay failed: claude exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
     ["turn timed out after 1800000ms", FAILURE_REASON.TURN_TIMEOUT],
@@ -30,6 +31,7 @@ describe("turn errors — every reason classifies from a real sample", () => {
     ["session is closed", FAILURE_REASON.SESSION_DIED],
     ["claude exited (code=1, signal=null)", FAILURE_REASON.SESSION_DIED],
     ["pi exited (code=0, signal=SIGKILL)", FAILURE_REASON.SESSION_DIED],
+    ["antigravity acp exited (code=1, signal=null)", FAILURE_REASON.SESSION_DIED],
     ["thread could not be opened", FAILURE_REASON.SESSION_DIED],
     ["initialize failed: connect ECONNREFUSED", FAILURE_REASON.SESSION_DIED],
     ["a turn is already in flight", FAILURE_REASON.TURN_IN_FLIGHT],
@@ -56,11 +58,28 @@ describe("turn errors — every reason classifies from a real sample", () => {
     });
   }
 
-  it("classifies Error objects and non-strings without throwing", () => {
+  it("classifies Error objects, TurnOutcome objects, and non-strings without throwing", () => {
     assert.equal(
       classifyTurnError(new Error("session: card T-1 failed: pi exited (code=0, signal=null)")),
       FAILURE_REASON.CLEAN_EXIT,
     );
+    assert.equal(
+      classifyTurnError({ ok: false, cleanExit: true, error: "future-kind exited cleanly" }),
+      FAILURE_REASON.CLEAN_EXIT,
+    );
+    assert.equal(
+      classifyTurnError({ ok: false, cleanExit: false, error: "claude exited (code=0, signal=null)" }),
+      FAILURE_REASON.SESSION_DIED,
+    );
+    assert.equal(
+      classifyTurnError({ ok: false, cleanExit: false, error: "error_max_turns" }),
+      FAILURE_REASON.AGENT_TURN_ERROR,
+    );
+    assert.equal(
+      classifyTurnError({ ok: false, error: "antigravity acp exited (code=0, signal=null)" }),
+      FAILURE_REASON.CLEAN_EXIT,
+    );
+    assert.equal(classifyTurnError({ ok: false, error: "boom" }), FAILURE_REASON.UNKNOWN);
     assert.equal(classifyTurnError(null), FAILURE_REASON.UNKNOWN);
     assert.equal(classifyTurnError(undefined), FAILURE_REASON.UNKNOWN);
     assert.equal(classifyTurnError(42), FAILURE_REASON.UNKNOWN);
@@ -141,6 +160,7 @@ describe("turn errors — transient or real (existing contract)", () => {
     assert.equal(isTransientTurnError("claude exited (code=0, signal=null)"), true);
     assert.equal(isTransientTurnError("codex app-server exited (code=0, signal=null)"), true);
     assert.equal(isTransientTurnError("pi exited (code=0, signal=null)"), true);
+    assert.equal(isTransientTurnError("antigravity acp exited (code=0, signal=null)"), true);
     assert.equal(
       isTransientTurnError("session: card T-1 failed: claude exited (code=0, signal=null)"),
       true,
@@ -171,5 +191,21 @@ describe("turn errors — transient or real (existing contract)", () => {
     ]) {
       assert.equal(isTransientTurnError(value), false, `${JSON.stringify(value)} is a real failure`);
     }
+  });
+
+  it("prefers structured cleanExit on a TurnOutcome over prose regex matching", () => {
+    assert.equal(
+      isTransientTurnError({ ok: false, cleanExit: true, error: "future-kind exited cleanly" }),
+      true,
+    );
+    assert.equal(
+      isTransientTurnError({ ok: false, cleanExit: false, error: "claude exited (code=0, signal=null)" }),
+      false,
+    );
+    assert.equal(
+      isTransientTurnError({ ok: false, error: "antigravity acp exited (code=0, signal=null)" }),
+      true,
+    );
+    assert.equal(isTransientTurnError({ ok: false, error: "boom" }), false);
   });
 });

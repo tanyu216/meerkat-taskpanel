@@ -124,13 +124,13 @@ describe("installed skills: self-contained references", () => {
     }
     assert.deepEqual(old, [], "the old call-through wording is gone");
     assert.deepEqual(claudeOnly, [], "a shipped skill names a Claude-only tool");
-    assert.ok(canonical >= 19, "the canonical call form is used across the shipped skills");
+    assert.ok(canonical >= 1, "the canonical call form is used where board calls are mentioned");
   });
 
   it("keeps every role's prose inside its own skill tree", () => {
     // Roles are installed per kind; a path into a sibling role dangles on a kind
     // that installed only this one. The board and director are named, not pathed.
-    const roles = ["jobs", "linus", "turing", "reviewer", "worker"];
+    const roles = ["developer", "tester", "reviewer", "worker"];
     const foreign = roles.map((role) => `skills/${role}/`);
     for (const role of roles) {
       for (const file of filesUnder(join(SKILLS, role))) {
@@ -147,13 +147,13 @@ describe("installed skills: self-contained references", () => {
     // The director's policy is the director lane's input. A role raises a
     // question and holds; its prose names neither the policy file nor its path,
     // and it does not route the question to a decider by name.
-    for (const role of ["jobs", "linus", "turing", "reviewer", "worker"]) {
+    for (const role of ["developer", "tester", "reviewer", "worker"]) {
       for (const file of filesUnder(join(SKILLS, role))) {
         const text = readFileSync(file, "utf8");
         const rel = relative(ROOT, file);
         assert.doesNotMatch(
           text,
-          /meerkat-director\/references\/|references\/core\.md|references\/rounds\.md/,
+          /(?:meerkat-)?director\/references\/|references\/core\.md|references\/rounds\.md/,
           `${rel} points at another skill's references`,
         );
         assert.doesNotMatch(

@@ -48,6 +48,7 @@ const BACKGROUND_RETIRED =
 // The agent-directory and path vocabulary is shared with the orchestrator and
 // the installer now; re-exported because this module was its first home.
 export { AGENT_DIRS, agentPaths } from "../foundation/agent-paths.mjs";
+import { loopActorKindPipe } from "../foundation/actor-kinds.mjs";
 import {
   AGENT_DIRS,
   loopLogPath,
@@ -380,7 +381,7 @@ export function parseArgs(argv, env = process.env) {
   }
 
   if (!(opts.actorKind in AGENT_DIRS)) {
-    throw new Error(`unknown actor kind '${opts.actorKind}' (expected claude|codex|pi)`);
+    throw new Error(`unknown actor kind '${opts.actorKind}' (expected ${Object.keys(AGENT_DIRS).join("|")})`);
   }
 
   // The per-kind config is read before the state default: it may name the state
@@ -798,7 +799,7 @@ Options:
                             is every discovered worker role (plus the reviewer).
   --roles-dir <path>        Optional team roles root. Default: the project's
                             .meerkat/roles, then the loop skill's roles/.
-  --actor-kind claude|codex|pi
+  --actor-kind ${loopActorKindPipe()}
                             Which actor kind to wake (default: claude).
   --repo <path>             Repository root (default: this checkout; an agent-installed
                             copy takes it from --config — MEERKAT_TASKPANEL_REPO).
@@ -860,15 +861,18 @@ Options:
                             stopped; a stale heartbeat is only reported.
   --workflow=yes|no         Run the workflow pass in each tick (default: yes).
   --reviewer <agent>        Deprecated no-op (the review card's assignee picks the role).
-  --workflow-max-actions <n> Max workflow writes per pass (default: 20).
+  --workflow-max-actions <n> Max workflow writes per pass (constant 20; a larger
+                            value clamps back — breaker, not knob).
   --review-aging-minutes <n> Report a silent review card after this long (default: 60).
-  --rework-max-rounds <n>   Park a card after this many review rejections since its last hold (default: 4).
+  --rework-max-rounds <n>   Park a card after this many review rejections since
+                            its last hold (constant 4; a larger value clamps back).
   --evolution-slice-rounds <n>
                             Default checkpoint cadence for an evolution with no
                             frozen slice (1..12, default 12).
   --evolution-max-rounds <n>
                             Default safety cap for an evolution with no frozen cap
-                            (1..64, default 12). A card's own max_rounds wins.
+                            (default 12; 13..64 clamps back — only a card's own
+                            frozen max_rounds may exceed it).
   --patrol-llm=yes|no       Allow patrol to start an LLM turn (default: no).
   --notify <cmd>            Run <cmd> with each patrol alert as JSON on stdin.
   --dry-run                 Print intended actions; write nothing, spawn nothing.

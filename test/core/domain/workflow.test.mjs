@@ -45,6 +45,7 @@ import {
   reviewIdemKey,
   reviewOf,
   reviewRoundOf,
+  reviewRejectEpoch,
   reworkIdemKey,
   roundOf,
 } from "../../../src/core/domain/workflow.mjs";
@@ -1101,9 +1102,116 @@ describe("planReviewOutcomes", () => {
     assert.deepEqual(result.alerts.map((alert) => alert.type), ["original_unexpected_status"]);
   });
 
-  it("refuses a verdict report written by somebody other than the reviewer", () => {
+  it("reopens a review card when a verdict report is written by somebody other than the reviewer", () => {
+    const review = reviewCard({
+      assignee_id: "Reviewer",
+      assignee: { id: "Reviewer", display_name: "Reviewer", kind: "agent" },
+    });
+    const mismatchedVerdict = {
+      ok: true,
+      verdict: "APPROVE",
+      findings: "",
+      report: { author: { id: "Worker", display_name: "Worker", kind: "agent" }, author_id: "Worker" },
+    };
+    const result = planWorkflowTick({
+      tasks: [card(), review],
+      verdicts: { "T-2": mismatchedVerdict },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(result.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(result.actions[0].retry, 1);
+    assert.equal(result.actions[0].reason, "report_author_mismatch");
+    assert.equal(result.actions[0].reviewStatus, "in_review");
+    assert.ok(result.actions[0].note.includes("Reviewer"), "reopen note names the expected reviewer");
+    assert.ok(result.actions[0].note.includes("Worker"), "reopen note names the mismatched report author");
+    assert.deepEqual(result.alerts.map((alert) => alert.type), ["review_report_not_by_reviewer"]);
+    assert.equal(result.alerts[0].expected, "Reviewer");
+    assert.equal(result.alerts[0].author, "Worker");
+
+    // A report with no identifiable author also reopens and names the expected reviewer.
+    const anonymous = planWorkflowTick({
+      tasks: [card(), review],
+      verdicts: { "T-2": { ok: true, verdict: "APPROVE", findings: "", report: {} } },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(anonymous.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(anonymous.actions[0].reason, "report_author_mismatch");
+    assert.ok(anonymous.actions[0].note.includes("Reviewer"));
+    assert.equal(anonymous.alerts[0].author, null);
+  });
+
+  it("exhausts bounded reopens on repeated author mismatch and holds the original with E2", () => {
+    const mismatchedVerdict = {
+      ok: true,
+      verdict: "APPROVE",
+      findings: "",
+      report: { author: { id: "Worker", display_name: "Worker", kind: "agent" }, author_id: "Worker" },
+    };
+    const makeReview = (retry) =>
+      reviewCard({
+        assignee_id: "Reviewer",
+        assignee: { id: "Reviewer", display_name: "Reviewer", kind: "agent" },
+        meta: {
+          review_of: "T-1",
+          flow: "B",
+          review_round: 1,
+          ...(retry === undefined ? {} : { review_retry: String(retry) }),
+        },
+      });
+
+    const first = planWorkflowTick({
+      tasks: [card(), makeReview(0)],
+      verdicts: { "T-2": mismatchedVerdict },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(first.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(first.actions[0].retry, 1);
+    assert.equal(first.actions[0].reason, "report_author_mismatch");
+    assert.deepEqual(first.alerts.map((alert) => alert.type), ["review_report_not_by_reviewer"]);
+
+    const second = planWorkflowTick({
+      tasks: [card(), makeReview(1)],
+      verdicts: { "T-2": mismatchedVerdict },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(second.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(second.actions[0].retry, 2);
+    assert.equal(second.actions[0].reason, "report_author_mismatch");
+    assert.deepEqual(second.alerts.map((alert) => alert.type), ["review_report_not_by_reviewer"]);
+
+    const third = planWorkflowTick({
+      tasks: [card(), makeReview(2)],
+      verdicts: { "T-2": mismatchedVerdict },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.equal(
+      third.actions.some((action) => action.type === "reopen_review"),
+      false,
+      "exhausted mismatch emits no further reopen_review",
+    );
+    assert.deepEqual(third.actions.map((action) => action.type), ["hold_card"]);
+    assert.equal(third.actions[0].code, "review_reopen_exhausted");
+    assert.equal(third.actions[0].e_code, "E2");
+    assert.equal(third.actions[0].blocked_reason, "decision");
+    assert.equal(third.actions[0].close_review, true);
+    assert.ok(third.actions[0].question.includes("Reviewer"), "hold question names the expected reviewer");
+    assert.ok(third.actions[0].question.includes("Worker"), "hold question names the mismatched report author");
+    assert.ok(third.alerts.some((alert) => alert.type === "review_report_not_by_reviewer"));
+    const exhaustedAlert = third.alerts.find((alert) => alert.type === "review_retries_exhausted");
+    assert.ok(exhaustedAlert, "exhausted mismatch raises review_retries_exhausted");
+    assert.equal(exhaustedAlert.reason, "report_author_mismatch");
+    assert.equal(exhaustedAlert.expected, "Reviewer");
+    assert.equal(exhaustedAlert.author, "Worker");
+  });
+
+  it("does not reopen an author-mismatched review whose original is already done", () => {
     const result = planReviewOutcomes({
-      tasks: [card(), reviewCard()],
+      tasks: [card({ status: "done" }), reviewCard()],
       verdicts: {
         "T-2": {
           ok: true,
@@ -1116,8 +1224,6 @@ describe("planReviewOutcomes", () => {
     });
     assert.deepEqual(result.actions, []);
     assert.deepEqual(result.alerts.map((alert) => alert.type), ["review_report_not_by_reviewer"]);
-    assert.equal(result.alerts[0].expected, "jobs");
-    assert.equal(result.alerts[0].author, "linus");
   });
 
   it("reports a review card that has produced no verdict for too long", () => {
@@ -1992,8 +2098,223 @@ describe("loop breakers — a human release wins", () => {
 });
 
 // ---------------------------------------------------------------------------
+// The guard reads the record rows (TP-0597) — meta.review_rejects is the mirror
+// ---------------------------------------------------------------------------
+
+describe("loop breakers — the count derives from the record rows", () => {
+  const tick = (tasks, reworkRejectsByRef, config = {}) =>
+    planWorkflowTick({
+      tasks,
+      verdicts: {},
+      reportsByRef: {},
+      reworkRejectsByRef,
+      config: { ...CONFIG, ...config },
+      now: NOW,
+    });
+  const reject = { ok: true, verdict: "REJECT", findings: "- the gate is untested", report: REVIEWER_REPORT };
+  const evolutionCard = (fields = {}) =>
+    card({
+      id: "id-E-1",
+      identifier: "E-1",
+      title: "Evolve the thing",
+      status: "todo",
+      kind: "evolution",
+      assignee_id: null,
+      assignee: null,
+      evolution: {
+        goal: "reach the goal",
+        criteria: ["the gate is green", "the docs match"],
+        evaluation: { "the gate is green": "review", "the docs match": "review" },
+        slice_rounds: 12,
+        max_rounds: 12,
+        frozen_by: "Terry",
+        frozen_at: "2026-11-17T00:00:00.000Z",
+      },
+      ...fields,
+    });
+
+  it("holds on the record count when the stale mirror disagrees", () => {
+    // A legacy card whose mirror started mid-life: the record says four
+    // applied rejections, the mirror says zero. The record wins.
+    const result = tick(
+      [card({ status: "todo", delivery_round: 5, meta: { review_rejects: "0" } })],
+      { "T-1": 4 },
+    );
+    assert.equal(result.actions[0].type, "hold_card", "the record rows are the guard's source");
+    assert.equal(result.actions[0].marker.loop_hold_retry_base, "4", "the hold parks at the record count");
+  });
+
+  it("agrees with the mirror while the dual-source period lasts", () => {
+    const byMirror = tick([
+      card({ status: "todo", delivery_round: 5, meta: { review_rejects: "4", loop_hold_retry_base: "0" } }),
+    ]);
+    const byRecord = tick(
+      [card({ status: "todo", delivery_round: 5, meta: { review_rejects: "4", loop_hold_retry_base: "0" } })],
+      { "T-1": 4 },
+    );
+    assert.deepEqual(byRecord.actions, byMirror.actions, "both sources plan the same hold");
+  });
+
+  it("falls back to the mirror when the caller supplies no record count", () => {
+    const result = tick([
+      card({ status: "todo", delivery_round: 5, meta: { review_rejects: "4", loop_hold_retry_base: "0" } }),
+    ]);
+    assert.equal(result.actions[0].type, "hold_card", "the mirror read is the dual-source fallback");
+  });
+
+  it("seeds the mirror write from the record count", () => {
+    const result = outcomes({
+      tasks: [card({ meta: { review_rejects: "1" } }), reviewCard()],
+      verdicts: { "T-2": reject },
+      reworkRejectsByRef: { "T-1": 3 },
+      config: CONFIG,
+    });
+    assert.equal(result.actions[0].reviewRejects, 4, "the applied rejection extends the record count");
+    assert.equal(result.actions[0].held, undefined);
+  });
+
+  it("never reads the record count into an evolution's budget", () => {
+    const result = tick([evolutionCard({ delivery_round: 5 })], { "E-1": 99 });
+    assert.deepEqual(
+      result.actions.filter((action) => action.type === "hold_card"),
+      [],
+      "an evolution is replanned, never rework-parked (ADR 0027)",
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Landing resolutions — the verdict survives a semantic conflict
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Breakers are constitution (TP-0595) — config may tighten, never relax
+// ---------------------------------------------------------------------------
+
+describe("breakers are constitution (TP-0595)", () => {
+  const tick = (tasks, config = {}) =>
+    planWorkflowTick({ tasks, verdicts: {}, reportsByRef: {}, config: { ...CONFIG, ...config } });
+
+  it("clamps the rework bound the epoch reads", () => {
+    // `reviewRejectEpoch` is the one reader: the hold decision, the hold's
+    // marker and any display all see the same clamped number.
+    assert.equal(
+      reviewRejectEpoch(card({ meta: { review_rejects: "9" } }), { reworkMaxRounds: 99 }).max,
+      4,
+      "a configured 99 cannot buy a ninth rejection",
+    );
+    assert.equal(reviewRejectEpoch(card(), { reworkMaxRounds: 2 }).max, 2, "tightening is honored");
+    assert.equal(
+      reviewRejectEpoch(card(), { reworkMaxRounds: 0 }).max,
+      4,
+      "a non-positive bound is not a bound",
+    );
+    assert.equal(reviewRejectEpoch(card(), {}).max, 4);
+  });
+
+  it("parks at the constant however high the configured rework bound", () => {
+    const result = tick(
+      [card({ status: "todo", delivery_round: 5, meta: { review_rejects: "4", loop_hold_retry_base: "0" } })],
+      { reworkMaxRounds: 99 },
+    );
+    assert.deepEqual(types(result), ["hold_card"]);
+    assert.equal(result.actions[0].code, "rework_cap");
+    assert.equal(
+      result.actions[0].marker.loop_hold_retry_base,
+      "4",
+      "the epoch records the constant, not the requested bound",
+    );
+  });
+
+  it("caps one pass at 20 writes however high the configured cap", () => {
+    const tasks = Array.from({ length: 25 }, (_, index) =>
+      card({ identifier: `T-${index + 1}`, status_changed_at: `2026-10-19T09:00:0${index % 10}.000Z` }),
+    );
+    const result = planWorkflowTick({ tasks, config: { ...CONFIG, maxActions: 99 }, now: NOW });
+    assert.equal(result.actions.length, 20, "the write cap is the constant, not the config");
+    // All 25 deliveries are dispatches, so the overflow surfaces as
+    // `dispatch_capped` — and its cap is the clamped constant.
+    assert.equal(result.alerts.find((alert) => alert.type === "dispatch_capped")?.cap, 20);
+  });
+
+  it("caps dispatch planning at the same constant", () => {
+    const tasks = Array.from({ length: 25 }, (_, index) =>
+      card({ identifier: `T-${index + 1}`, status_changed_at: `2026-10-19T09:00:0${index % 10}.000Z` }),
+    );
+    const result = planReviewDispatch({ tasks, config: { ...CONFIG, maxActions: 99 } });
+    assert.ok(
+      result.actions.length <= 20,
+      `dispatch planned ${result.actions.length} writes past the clamped cap`,
+    );
+  });
+
+  it("keeps a zero tightening and clamps the reopen bound", () => {
+    // "Write nothing" is a legal tightening: 0 stays 0 instead of relaxing to 20.
+    const zero = planReviewDispatch({ tasks: [card()], config: { ...CONFIG, maxActions: 0 } });
+    assert.deepEqual(zero.actions, []);
+    // A configured 99 cannot buy a third verdict re-dispatch: retry 2 meets the
+    // clamped bound of 2 and the gap reaches the human.
+    const epic = card({ kind: "epic", identifier: "E-1" });
+    const child = card({ identifier: "T-9", status: "done", parent_id: "id-E-1" });
+    const review = reviewCard({
+      meta: { review_of: "E-1", flow: "B", review_round: 1, review_retry: "2" },
+    });
+    const exhausted = planReviewOutcomes({
+      tasks: [epic, child, review],
+      verdicts: { "T-2": { ok: true, verdict: "APPROVE", findings: "", report: REVIEWER_REPORT } },
+      reportsByRef: {},
+      config: { ...CONFIG, reviewReopenMax: 99 },
+    });
+    assert.deepEqual(exhausted.actions.map((action) => action.type), ["hold_card"]);
+    assert.equal(exhausted.actions[0].code, "review_reopen_exhausted");
+  });
+
+  it("clamps the evolution default fill to the safety cap", () => {
+    // The brief/evolutionCard shapes mirror the evolution describe above.
+    const brief = (fields = {}) => ({
+      goal: "reach the goal",
+      criteria: ["the gate is green", "the docs match"],
+      evaluation: { "the gate is green": "review", "the docs match": "review" },
+      slice_rounds: 12,
+      max_rounds: 12,
+      frozen_by: "Terry",
+      frozen_at: "2026-11-17T00:00:00.000Z",
+      ...fields,
+    });
+    const evolutionCard = (fields = {}) =>
+      card({
+        id: "id-E-1",
+        identifier: "E-1",
+        title: "Evolve the thing",
+        status: "todo",
+        kind: "evolution",
+        assignee_id: null,
+        assignee: null,
+        evolution: brief(),
+        ...fields,
+      });
+    const unset = { slice_rounds: undefined, max_rounds: undefined };
+
+    const relaxed = planWorkflowTick({
+      tasks: [evolutionCard({ delivery_round: 13, evolution: brief(unset) })],
+      config: { ...CONFIG, evolutionMaxRounds: 99 },
+      now: NOW,
+    });
+    assert.deepEqual(types(relaxed), ["hold_card"], "an operator default of 99 cannot unfreeze the cap");
+    assert.equal(relaxed.actions[0].code, "evolution_cap");
+
+    const frozen = planWorkflowTick({
+      tasks: [evolutionCard({ delivery_round: 13, evolution: brief({ slice_rounds: 12, max_rounds: 20 }) })],
+      config: { ...CONFIG, evolutionMaxRounds: 99 },
+      now: NOW,
+    });
+    assert.deepEqual(
+      types(frozen),
+      ["dispatch_evolution_plan"],
+      "a person's freeze wins above the constant; the clamp binds only the default fill",
+    );
+  });
+});
 
 describe("landing resolutions", () => {
   const approveDelta = {

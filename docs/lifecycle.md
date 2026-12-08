@@ -74,8 +74,14 @@ A `blocked` card may also be **a loop hold**: the board's workflow plan parks a 
 kept coming back (`blocked_reason=decision`, plus a `question` comment,
 `meta.loop_hold_round` and the reject-count epoch in `meta.loop_hold_retry_base`), and the
 loop parks a card it repeatedly failed to run (`resource`/`external`). The rework hold counts
-**review rejections only** (`meta.review_rejects`); landing conflicts and acceptance refusals
-do not spend it, and a delivered round is always reviewed before a hold. A hold is cleared only
+**review rejections only**, and it reads them from the **record rows**: every applied
+rejection posts exactly one `change` comment opening
+`VERDICT: REJECT (review <ref>, round <round>).` (`foundation/reject-record.mjs` owns the
+shape), and `comments.countAppliedRejections` counts those rows — the comment trail is both
+what a human reads and what the guard counts. `meta.review_rejects` stays written as the
+migration mirror; a held retry writes neither the marker nor the comment, so landing
+conflicts and acceptance refusals still never spend the budget, and a delivered round is
+always reviewed before a hold. A hold is cleared only
 by a human moving the card back (`blocked → todo|backlog|in_progress`); it never auto-resumes. See
 [ADR 0009](adr/0009-a-cycle-stops-at-a-human-decision.md) and
 [scheduling.md](scheduling.md#liveness-bounds-every-cycle-has-a-stop).
@@ -467,7 +473,7 @@ card in place and raises an alert; the next tick re-plans.
 |---|---|
 | the report has no readable verdict | `verdict_unreadable`, re-dispatch (`reopen_review`) |
 | an `APPROVE` that fails coverage or anchor checks | `verdict_incomplete` / `verdict_unsupported`, same bounded re-dispatch |
-| the report's author is not the review card's assignee | `review_report_not_by_reviewer`, no write |
+| the report's author is not the review card's assignee | `review_report_not_by_reviewer`, same bounded re-dispatch |
 | the original is not in the snapshot | `original_unseen` — an invariant finding: the complete snapshot always carries a live review's original |
 | the original is `done`, the verdict is `REJECT` | `verdict_conflict`, no write |
 | the review card is not `in_review` (todo / in_progress / blocked / awaiting) past the aging threshold | `review_aging` |

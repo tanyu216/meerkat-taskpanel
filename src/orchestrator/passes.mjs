@@ -31,7 +31,12 @@ import {
   UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import { BLOCKED_REASON, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
-import { QUESTION_LANE_ROLE, QUEUE_KIND, QUEUE_STATUS } from "../foundation/loop-state.mjs";
+import {
+  DISPATCH_REJECT_REASON,
+  QUESTION_LANE_ROLE,
+  QUEUE_KIND,
+  QUEUE_STATUS,
+} from "../foundation/loop-state.mjs";
 import {
   localProjectIdentities,
   readProjectMapForEdit,
@@ -112,14 +117,15 @@ import {
   runQuestionTick,
 } from "./runners.mjs";
 import { syncRoleCatalog } from "./role-sync.mjs";
+import { settleIntakeExhausted, settleIntakeUnroutable } from "./board-port.mjs";
 import {
+  acquireContinueLock,
   createLogger,
   isProcessAlive,
   loadRegistry,
+  releaseContinueLock,
   runCli,
   saveRegistry,
-  settleIntakeExhausted,
-  settleIntakeUnroutable,
 } from "./runtime.mjs";
 import { poolStatus } from "./session.mjs";
 
@@ -397,7 +403,7 @@ function deferralRecorderFor(opts, stateDir, log) {
 export async function recordPatrolAdmissionFailure(input, failure) {
   const {
     identifier,
-    code = "ADMISSION_FAILED",
+    code = DISPATCH_REJECT_REASON.ADMISSION_FAILED,
     reason,
     round,
     version = null,
@@ -450,14 +456,14 @@ export async function settlePatrolDispatchFailure(input, failure) {
   } = failure;
   const { log, deferrals, hold, release, stopWatch = async () => {}, discard = () => {} } = input;
   const entry = deferrals.record(identifier, {
-    code: "DISPATCH_FAILED",
+    code: DISPATCH_REJECT_REASON.DISPATCH_FAILED,
     reason,
     round,
     version: null,
   });
   if (shouldHoldDeferral(entry)) {
     const held = await hold(identifier, {
-      code: "DISPATCH_FAILED",
+      code: DISPATCH_REJECT_REASON.DISPATCH_FAILED,
       reason,
       blockedReason: BLOCKED_REASON.RESOURCE,
     });
@@ -469,7 +475,7 @@ export async function settlePatrolDispatchFailure(input, failure) {
       // The claim is still held: fall through to the hard stop rather than
       // leaving an in_progress card with no owner.
       const held = await hold(identifier, {
-        code: "CLAIM_RELEASE_FAILED",
+        code: DISPATCH_REJECT_REASON.CLAIM_RELEASE_FAILED,
         reason,
         blockedReason: BLOCKED_REASON.RESOURCE,
       });
@@ -510,14 +516,21 @@ export function createProjectAdmission(input) {
         return {
           ok: false,
           why: "the card names no project",
-          code: "ADMISSION_NO_PROJECT",
+          code: DISPATCH_REJECT_REASON.ADMISSION_NO_PROJECT,
           accounted: true,
         };
       }
       const target = resolveWakeTarget({ project, projectsJson: opts.projectsJson });
       if (target.ok !== true) {
         const first = String(target.message ?? "").split("\n")[0];
-        return { ok: false, why: `${target.code}: ${first}`, code: target.code, accounted: true };
+        // The fold names the ledger code here, at the branch that refuses; the
+        // underlying `PROJECT_DIR_*` cause survives in the prose.
+        return {
+          ok: false,
+          why: `${target.code}: ${first}`,
+          code: DISPATCH_REJECT_REASON.ADMISSION_PROJECT_DIR,
+          accounted: true,
+        };
       }
       const projectDir = target.dir;
       const key = capacityKey(project, projectDir);
@@ -526,7 +539,7 @@ export function createProjectAdmission(input) {
         return {
           ok: false,
           why: `project ${project} is at its concurrency cap`,
-          code: "ADMISSION_CONCURRENCY_CAP",
+          code: DISPATCH_REJECT_REASON.ADMISSION_CONCURRENCY_CAP,
           accounted: false,
         };
       }
@@ -550,10 +563,12 @@ export function createProjectAdmission(input) {
         log,
       });
       if (prepared.ok !== true) {
+        // Same fold: one ledger code for "the lane's workspace is unusable",
+        // the `WORKSPACE_*` cause kept in the prose.
         return {
           ok: false,
           why: prepared.why,
-          code: prepared.code ?? "ADMISSION_FAILED",
+          code: DISPATCH_REJECT_REASON.ADMISSION_WORKSPACE,
           accounted: true,
         };
       }
@@ -585,7 +600,7 @@ export function createProjectAdmission(input) {
           return {
             ok: false,
             why: `card brief watch failed: ${watched?.error ?? "unknown error"}`,
-            code: "ADMISSION_BRIEF_WATCH_FAILED",
+            code: DISPATCH_REJECT_REASON.ADMISSION_BRIEF_WATCH_FAILED,
             accounted: true,
           };
         }
@@ -596,7 +611,7 @@ export function createProjectAdmission(input) {
           return {
             ok: false,
             why: `card is already terminal (${watched.reason ?? "terminal"})`,
-            code: "ADMISSION_CARD_TERMINAL",
+            code: DISPATCH_REJECT_REASON.ADMISSION_CARD_TERMINAL,
             accounted: false,
           };
         }
@@ -677,7 +692,13 @@ export function createQueueDispatch(input) {
     const context =
       typeof admission.contextFor === "function" ? admission.contextFor(action.identifier) : null;
     const dir = context?.targetDir ?? admission.dirFor(action.identifier);
-    if (dir === null || dir === undefined) return { ok: false, error: "no admitted project directory" };
+    if (dir === null || dir === undefined) {
+      return {
+        ok: false,
+        code: DISPATCH_REJECT_REASON.ADMISSION_FAILED,
+        error: "no admitted project directory",
+      };
+    }
     // Roles and the decision policy resolve from the project checkout, not the
     // worktree: `.meerkat/roles/` lives at the project root.
     const projectDir = context?.projectDir ?? dir;
@@ -687,6 +708,10 @@ export function createQueueDispatch(input) {
     if (!executorReady) {
       return {
         ok: false,
+        code:
+          handoffRow.assignmentMismatch !== null && handoffRow.assignmentMismatch !== undefined
+            ? DISPATCH_REJECT_REASON.ASSIGNMENT_MISMATCH
+            : DISPATCH_REJECT_REASON.REVIEWER_ROLE_MISSING,
         error:
           handoffRow.assignmentMismatch ??
           `review card assignee ${action.agent} is not an installed reviewer-lane role; not dispatching ${action.identifier}`,
@@ -708,6 +733,7 @@ export function createQueueDispatch(input) {
       const who = handoffRow.agent_role ?? action.agent;
       return {
         ok: false,
+        code: DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM,
         error: `no available platform carries role ${who}; not dispatching ${action.identifier}`,
       };
     }
@@ -1217,10 +1243,17 @@ export async function runPollOnce(opts, env = process.env) {
         action,
         card,
       );
-      if (target.assignmentMismatch) return { ok: false, why: target.assignmentMismatch };
+      if (target.assignmentMismatch) {
+        return {
+          ok: false,
+          code: DISPATCH_REJECT_REASON.ASSIGNMENT_MISMATCH,
+          why: target.assignmentMismatch,
+        };
+      }
       if (target.actorKind !== null) return { ok: true };
       return {
         ok: false,
+        code: DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM,
         why: `role ${target.role?.agent ?? action.agent ?? "?"} is installed on no available kind`,
       };
     },
@@ -1246,7 +1279,10 @@ export async function runPollOnce(opts, env = process.env) {
     // human-owned decision, never auto-cancelled and never retried forever.
     holdCard: (identifier, { code, reason, blockedReason }) => {
       const bucket =
-        blockedReason ?? (code === "DISPATCH_FAILED" ? BLOCKED_REASON.RESOURCE : BLOCKED_REASON.EXTERNAL);
+        blockedReason ??
+          (code === DISPATCH_REJECT_REASON.DISPATCH_FAILED
+            ? BLOCKED_REASON.RESOURCE
+            : BLOCKED_REASON.EXTERNAL);
       return holdOnBoard(opts, log, identifier, { code, reason, blockedReason: bucket });
     },
     limit: budget,
@@ -1582,7 +1618,9 @@ export async function runPatrolOnce(opts, env = process.env) {
       if (prepared.ok !== true) {
         await recordPatrolAdmissionFailure(settlement, {
           identifier: alert.identifier,
-          code: prepared.code ?? "ADMISSION_FAILED",
+          // The same fold the poll's admission names: one ledger code for the
+          // unusable lane, the `WORKSPACE_*` cause kept in the prose.
+          code: DISPATCH_REJECT_REASON.ADMISSION_WORKSPACE,
           reason: prepared.why,
           round: Number(task?.delivery_round ?? 1),
           version: Number.isInteger(task?.version) ? task.version : null,
@@ -1610,7 +1648,7 @@ export async function runPatrolOnce(opts, env = process.env) {
             `card brief watch failed: ${watched.error ?? "unknown error"}`;
           await recordPatrolAdmissionFailure(settlement, {
             identifier: alert.identifier,
-            code: "ADMISSION_BRIEF_WATCH_FAILED",
+            code: DISPATCH_REJECT_REASON.ADMISSION_BRIEF_WATCH_FAILED,
             reason,
             round: Number(task?.delivery_round ?? 1),
             version: Number.isInteger(task?.version) ? task.version : null,
@@ -1676,7 +1714,10 @@ export async function runPatrolOnce(opts, env = process.env) {
         round,
       });
       if (!executorReady) {
-        log(`patrol: ${alert.identifier} needs a reviewer-lane assignee; ${action.agent} is not one — not dispatching`);
+        log(
+          `patrol: [${DISPATCH_REJECT_REASON.REVIEWER_ROLE_MISSING}] ${alert.identifier} needs a ` +
+            `reviewer-lane assignee; ${action.agent} is not one — not dispatching`,
+        );
         return settlePatrolDispatchFailure(settlement, {
           identifier: alert.identifier,
           reason: `${action.agent} is not a reviewer-lane assignee`,
@@ -1687,7 +1728,10 @@ export async function runPatrolOnce(opts, env = process.env) {
         });
       }
       if (actorKind === null) {
-        log(`patrol: no available platform carries ${action.agent}'s role — not dispatching ${alert.identifier}`);
+        log(
+          `patrol: [${DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM}] no available platform carries ` +
+            `${action.agent}'s role — not dispatching ${alert.identifier}`,
+        );
         return settlePatrolDispatchFailure(settlement, {
           identifier: alert.identifier,
           reason: `no available platform carries ${action.agent}'s role`,
@@ -1801,6 +1845,98 @@ export async function runWorkflowOnce(opts, env = process.env) {
   }
   const result = await runWorkflowPass(opts, config, log);
   return result?.failed > 0 ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
+// The tick — the supervisor runs the deterministic passes in-process
+// ---------------------------------------------------------------------------
+
+/**
+ * Run one tick: take the single-flight lock, then run
+ * `patrol → workflow → poll` in this process. Poll is last so a review card
+ * dispatched in this tick can be claimed immediately. No agent is spawned here;
+ * the resident pool opens worker/reviewer/director sessions from the queue.
+ */
+export async function runContinue(opts, deps = {}) {
+  const log = deps.log ?? createLogger(opts);
+  const continueEnabled = deps.continueEnabled ?? true;
+  const isAlive = deps.isAlive ?? isProcessAlive;
+  const now = deps.now ?? Date.now;
+  const onSkip = deps.onSkip ?? null;
+  const onAcquired = deps.onAcquired ?? null;
+  const env = deps.env ?? process.env;
+  const runPatrol = deps.runPatrol ?? runPatrolOnce;
+  const runWorkflow = deps.runWorkflow ?? runWorkflowOnce;
+  const runPoll = deps.runPoll ?? runPollOnce;
+
+  if (!continueEnabled) {
+    log("tick: disabled (--continue=no)");
+    return 0;
+  }
+
+  if (deps.requirePool === true) {
+    const pool = (deps.poolStatus ?? poolStatus)({ opts, isAlive, now });
+    if (!pool.live) {
+      log(
+        `tick: event dispatch skipped — no resident session pool (${pool.reason ?? UNKNOWN_VALUE}); ` +
+          "worker dispatch paused",
+      );
+      return 0;
+    }
+  }
+
+  if (opts.dryRun) {
+    log(
+      `tick: would run patrol → workflow${deps.requirePool === true ? "" : " → poll"} ` +
+        `on ${opts.actorKind}`,
+    );
+    return 0;
+  }
+
+  const maxAgeMs = Math.max(2 * opts.continueInterval * 1000, 2 * 60 * 60 * 1000);
+  let lock;
+  try {
+    lock = acquireContinueLock(opts.continueState, { isAlive, now, maxAgeMs });
+  } catch (err) {
+    log(`tick: could not take the lock (${err.message}) — skipping`);
+    return 1;
+  }
+  if (!lock.acquired) {
+    const holder = lock.holder;
+    const who = holder === null ? "another tick is starting" : `previous tick pid ${holder.pid} still running`;
+    log(`tick: skipped — ${who}`);
+    onSkip?.(holder);
+    return 0;
+  }
+  onAcquired?.(lock.holder);
+
+  try {
+    await runPatrol(opts, env);
+    await runWorkflow(opts, env);
+    await runPoll(opts, env);
+    return 0;
+  } catch (err) {
+    log(`tick: pass failed: ${err.message}`, { level: "error" });
+    return 1;
+  } finally {
+    releaseContinueLock(opts.continueState);
+  }
+}
+
+/**
+ * One tick with the real per-kind config and logger.
+ */
+export async function runContinueOnce(opts, env = process.env, hooks = {}) {
+  const log = createLogger(opts);
+  const { continueEnabled } = resolveLoopConfig(opts, env);
+  return runContinue(opts, {
+    log,
+    env,
+    continueEnabled,
+    requirePool: hooks.requirePool === true,
+    onSkip: hooks.onSkip,
+    onAcquired: hooks.onAcquired,
+  });
 }
 
 const PASSES = Object.freeze({

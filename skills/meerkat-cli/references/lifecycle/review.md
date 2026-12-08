@@ -2,7 +2,7 @@
 
 > The review card is the object of flow B. The delivery gate is `delivery.md`; the acceptance
 > modes are `acceptance.md`; the reviewer's own procedure is the `reviewer` role skill's
-> `references/review-protocol.md`.
+> the `reviewer` role skill (`skills/reviewer/SKILL.md`).
 
 ## Two flows
 
@@ -68,7 +68,7 @@ key is `loop-review|<original-ref>|r<round>`.
 
 The board parses the verdict and the loop performs the writes. This section is what the board
 requires and does; the reviewer's own steps — the ledger, the delivered sha, the anchors and
-the security audit — are the `reviewer` role skill's `references/review-protocol.md`.
+the security audit — are the `reviewer` role skill's (`SKILL.md`).
 
 ### Writing it
 
@@ -125,7 +125,8 @@ and move neither card. What the loop does next depends on why the target moved:
   is canceled rather than closed, because `done` is reachable only from `in_review`.
 - **The original is `done` at the same round** — the loop raises `verdict_unreadable` and
   leaves the review card open. A human cancels it in one move: `in_review → canceled`.
-- **The verdict cannot be read, or an `APPROVE` does not cover its baseline** — the loop
+- **The verdict cannot be read, was written by someone other than the assigned reviewer, or an
+  `APPROVE` does not cover its baseline** — the loop
   re-dispatches the review card for a second review (`meta.review_retry`, at most two
   reopens); when the bound is reached it raises `review_retries_exhausted` and leaves the card
   for a human. A done original is not reopened: there is nothing left to review.
@@ -233,9 +234,9 @@ the next pass.
 
 ## Review-side refusals
 
-A review card can be refused by the same codes as any other card — `REPORT_REQUIRED`,
-`REPORT_ROUND_MISMATCH`, `ACCEPTANCE_FORBIDDEN`, `REVIEW_PENDING`, `REVIEW_REQUIRED`,
-`REVIEW_CARD_MARKER_INVALID`, `VALIDATION_FAILED` — plus `INVALID_TRANSITION` for a reopen.
+A review card can be refused by `REPORT_REQUIRED`, `REPORT_ROUND_MISMATCH`,
+`ACCEPTANCE_FORBIDDEN`, `REVIEW_PENDING`, `REVIEW_REQUIRED`, `REVIEW_CARD_MARKER_INVALID`,
+`REVIEW_AUTHOR_MISMATCH`, `VALIDATION_FAILED` — plus `INVALID_TRANSITION` for a reopen.
 (`in_review → canceled` is legal since TP-0125.) The reopen, parent/child and review-of-review refusals are
 also database triggers, so a raw writer cannot bypass the command layer. The full
 table, with when each fires, is in

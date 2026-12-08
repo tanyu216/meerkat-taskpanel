@@ -89,8 +89,12 @@ describe("web/session-workspace — the drawer's rendering", () => {
   const drawer = readFileSync(DRAWER, "utf8");
 
   it("feeds every trail row through the view function", () => {
+    const detailStore = readFileSync(
+      new URL("../../web/src/stores/detail.js", import.meta.url),
+      "utf8",
+    );
     assert.match(
-      drawer,
+      detailStore,
       /workspace:\s*sessionWorkspace\(row\)/,
       "sessionTrail must carry `workspace: sessionWorkspace(row)`",
     );

@@ -11,6 +11,7 @@ import { after, describe, it } from "node:test";
 
 import { createCommands, createContext } from "../../../src/core/commands/index.mjs";
 import { ACCEPTANCE_MAX_ITEMS } from "../../../src/foundation/constants.mjs";
+import { formatRejectRecordLine } from "../../../src/foundation/reject-record.mjs";
 import { createRepositories } from "../../../src/core/storage/repositories/index.mjs";
 import { cleanupTempDirs, insertReport, insertTask, withBoard } from "../../helpers/sqlite-fixture.mjs";
 
@@ -711,21 +712,38 @@ describe("commands/workflowTick — the loop's evolution defaults", () => {
 
   const actionOf = (result, type) => result.workflow.actions.find((item) => item.type === type);
 
-  it("caps a legacy card at the loop's safety, not the code default", async () => {
+  it("caps a legacy card at the code default: the fill may tighten, never relax", async () => {
     await legacyEvolution(({ db, commands, id }) => {
       db.prepare("UPDATE tasks SET delivery_round = 13 WHERE id = ?").run(id);
 
       // No loop value: the code default of 12 is the only cap.
       assert.equal(actionOf(commands.workflowTick({}), "hold_card")?.code, "evolution_cap");
 
-      // The loop's 30 is what a round-13 card must be measured against.
+      // Breakers are constitution (TP-0595): a raised fill cannot unfreeze the
+      // cap — 13..64 is a person's freeze on the card, never configuration. The
+      // hold carries TP-0601's parking marker (ADR 0046) for the crash-replay read.
       const raised = commands.workflowTick({ evolutionMaxRounds: 30 });
-      assert.equal(
-        actionOf(raised, "hold_card"),
-        undefined,
-        `the raised cap must not hold: ${JSON.stringify(raised.workflow.actions)}`,
+      const parked = actionOf(raised, "hold_card");
+      assert.ok(
+        parked,
+        `the raised fill must not unhold: ${JSON.stringify(raised.workflow.actions)}`,
       );
-      assert.ok(actionOf(raised, "dispatch_evolution_plan"), "round 13 still plans");
+      assert.equal(parked.code, "evolution_cap");
+      assert.equal(parked.marker.loop_hold_code, "evolution_cap");
+
+      // The fill still reaches the planner through the board (ADR 0027): a
+      // tightened cap holds a round the code default would let plan.
+      db.prepare("UPDATE tasks SET delivery_round = 8 WHERE id = ?").run(id);
+      assert.ok(
+        actionOf(commands.workflowTick({}), "dispatch_evolution_plan"),
+        "round 8 plans at the default 12",
+      );
+      const tightened = commands.workflowTick({ evolutionMaxRounds: 6 });
+      assert.equal(
+        actionOf(tightened, "hold_card")?.code,
+        "evolution_cap",
+        JSON.stringify(tightened.workflow.actions),
+      );
     });
   });
 
@@ -743,6 +761,86 @@ describe("commands/workflowTick — the loop's evolution defaults", () => {
         "checkpoint",
         JSON.stringify(sliced.workflow.actions),
       );
+    });
+  });
+});
+
+describe("commands/workflowTick — the guard reads the record rows (TP-0597)", () => {
+  /**
+   * A card back in `todo` after one reviewed round — the shape the loop's
+   * two-hop reject leaves behind — plus `count` applied-rejection record
+   * comments and a stale mirror value in `meta.review_rejects`.
+   */
+  function reworkedCard(commands) {
+    const original = commands.createTask({
+      projectId: "proj",
+      title: "Keeps coming back",
+      assignee: "linus",
+      acceptanceMode: "auto",
+      actor: HUMAN,
+    });
+    commands.moveStatus({ id: original.id, to: "in_progress", actor: WORKER });
+    commands.deliver({ taskId: original.id, report: DELIVERY, actor: WORKER });
+    // The loop's two-hop reject: in_review → in_progress (the round bump) → todo.
+    commands.moveStatus({ id: original.id, to: "in_progress", actor: WORKER });
+    commands.moveStatus({ id: original.id, to: "todo", actor: WORKER });
+    return original;
+  }
+
+  function seedRejections(commands, task, count) {
+    for (let index = 1; index <= count; index += 1) {
+      commands.addComment({
+        taskId: task.id,
+        body: `${formatRejectRecordLine({ reviewRef: "TP-0500", round: index })}\n\n1. fix it`,
+        kind: "change",
+        actor: WORKER,
+      });
+    }
+  }
+
+  it("parks on the record count when the mirror is stale", async () => {
+    await board(({ db, repos, commands }) => {
+      const original = reworkedCard(commands);
+      seedRejections(commands, original, 4);
+      // The legacy shape: the mirror started mid-life and says zero rejections.
+      db.prepare("UPDATE tasks SET meta_json = JSON_SET(meta_json, '$.review_rejects', '0') WHERE id = ?").run(
+        original.id,
+      );
+
+      const result = commands.workflowTick({});
+      const hold = result.workflow.actions.find((action) => action.type === "hold_card");
+      assert.ok(hold, "the record rows are the guard's source, whatever the mirror says");
+      assert.equal(hold.code, "rework_cap");
+      assert.equal(hold.marker.loop_hold_retry_base, "4", "the hold parks at the record count");
+    });
+  });
+
+  it("plans the same hold while both sources agree (dual-source period)", async () => {
+    await board(({ db, repos, commands }) => {
+      const original = reworkedCard(commands);
+      seedRejections(commands, original, 4);
+      // What the executor writes alongside the fourth record comment.
+      db.prepare("UPDATE tasks SET meta_json = JSON_SET(meta_json, '$.review_rejects', '4') WHERE id = ?").run(
+        original.id,
+      );
+
+      const agreed = commands.workflowTick({});
+      const hold = agreed.workflow.actions.find((action) => action.type === "hold_card");
+      assert.ok(hold, "the bound fires from either source");
+      assert.equal(hold.marker.loop_hold_retry_base, "4");
+
+      // And a card whose mirror alone reaches the bound keeps holding when the
+      // caller supplies no record read (the fallback the unit tests use).
+      // `loop_hold_at` is the tick's clock and differs between the two runs,
+      // so the comparison is on everything the decision carries.
+      const fallback = commands.workflowTick({});
+      const stampless = (actions) =>
+        actions.map((action) =>
+          action.marker === undefined
+            ? action
+            : { ...action, marker: { ...action.marker, loop_hold_at: "<clock>" } },
+        );
+      assert.deepEqual(stampless(fallback.workflow.actions), stampless(agreed.workflow.actions));
     });
   });
 });

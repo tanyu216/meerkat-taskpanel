@@ -195,7 +195,7 @@ changing with it; it does not parse prose.
   an agent-class failure (the turn ran and produced a bad outcome), a spawn failure, or
   anything unclassifiable parks the card on the first failure with a hold that names the
   reason. A retry is a paid turn, so the whitelist is deny-by-default
-  (ADR [0046](adr/0046-failure-reasons-drive-the-retry-whitelist.md)).
+  (ADR [0048](adr/0048-failure-reasons-drive-the-retry-whitelist.md)).
 - A `processing` row whose process is gone is recovered by the resident pool's **dead-row
   scan** (`DEAD_ROW_SCAN_MS`, 1 s), armed after the startup reattach and its post-drain pass.
   It skips in-flight rows and busy session keys, never preempts a live pool's claim, and never
@@ -221,6 +221,43 @@ changing with it; it does not parse prose.
 - A one-shot pass is bounded by its CLI child bound; an unreadable board fails the pass, not
   the process.
 
+### Guard counts: where each lives, and what the guard reads
+
+Every bounded cycle's counter and its bound are pinned by the recovery inventory
+(`test/contract/recovery-inventory.test.mjs`). This is where each count **lives** and what
+its guard **reads** — the audit-as-state-machine rule (TP-0597) is: when record rows already
+carry the count, the guard reads the rows, and a separate counter is at most a migration
+mirror.
+
+**Loop side** (JSON files under the loop state dir; a failed dispatch never reaches the
+board, so there is no record surface to derive from — building one is a recorded decision,
+not a drift):
+
+| Count | Lives in | Guard |
+|---|---|---|
+| delivery attempts | queue row `attempts` (`cards.queue.json`) | cap 3 → row `failed` + hold; `rowDispatches` bounds the director lane (2) |
+| crash recoveries | queue row `recoveries`, the session rows' own counters | cap 3 → park |
+| admission-deferral streak | `deferrals.json` `count` (plus `claim_refusals`) | alert 3, hold 5, dispatch 3 (`shouldHoldDeferral`) |
+| boot-failure streak | the boot ledger | `BOOT_FAILURE_THRESHOLD` 3 |
+
+**Board side** (SQLite; every write leaves a `task_activities` row and `comments` refuses
+UPDATE/DELETE, so the comment trail is an append-only record):
+
+| Count | Lives in | Guard reads |
+|---|---|---|
+| applied rework rejections | the `VERDICT: REJECT (review …, round …).` record comments (`foundation/reject-record.mjs` owns the shape) | **the record rows**, through `comments.countAppliedRejections` → `reviewRejectEpoch`; `meta.review_rejects` stays written as the mirror and retires after the dual-source period |
+| review re-dispatches | `meta.review_retry` on the review card | the mirror (the reopen note's body embeds prose, and the reopen moves are shared with human moves — a weaker record signature; the next candidate) |
+| landing-resolution rejections | `meta.landing_resolution_rejects` on the resolution card | the mirror (the `escalate` tier reset writes `0`, so the epoch needs a decision first) |
+| delivery/rework rounds | `delivery_round`, `meta.rework_round` | markers, not counters — already record-carried |
+| handoff round settlement | `meta.handoff_consumed_round` / `handoff_declined_round` | markers through the one reader (`foundation/handoff-round.mjs`) |
+
+The record read has one named failure mode: a crash between the rejection's `setMeta` and
+its comment leaves the mirror one ahead of the record, and the record wins — costing at most
+one extra rework round before the human hold, never a premature park (at-most-once is the
+deliberate bias). An evolution's rejection posts the same record line but is a **replan**
+(ADR [0027](adr/0027-evolution-is-a-card-kind.md)); the rework breaker never reads an
+evolution card, so the line's meaning is partitioned by the card's own kind.
+
 ### Settled levels
 
 `taskctl loop` (and `doctor`) report the pool's state from one shared verdict:
@@ -232,6 +269,49 @@ phase, the heartbeat. A turn in flight is not a liveness fact (ADR 0039), so the
 `tickStartedAt` marker; planning is still decoupled from turns
 (ADR [0029](adr/0029-planning-is-decoupled-from-turns.md)) through the in-process registry,
 which decides card-in-flight and is never persisted.
+
+## Breakers are constitution: the limits inventory
+
+Every loop limit is one of two kinds, decided once and recorded here (TP-0595, from the
+benchmark lesson: "Fixed on purpose: they are backstops against members passing work around
+forever, **not tuning knobs**" — a breaker that can be loosened from configuration *is*
+loosened at the incident):
+
+- **Constitution** — a hard-coded constant. The workflow breaker bounds accept a stored
+  value that *tightens* them and clamp anything above the constant, at both readers: the
+  loop's resolver (`foundation/scheduling.mjs`) and the domain planners every transport
+  flows through (`core/domain/workflow.mjs`'s `breakerBound` — loop argv, a hand-run
+  `issue reconcile --workflow`, HTTP alike). Old deployments keep the keys; a value past
+  the constant is absorbed, never applied. The schema bands stay: a malformed evolution
+  value still refuses.
+- **Knob** — a deployment fact: host capacity, a clock cadence, an alerting threshold.
+  It stays configurable because loosening it thrashes the operator's own machine or delays
+  an alert — it never lets work loop forever.
+
+The values themselves are pinned by `test/contract/recovery-inventory.test.mjs` and the
+workflow suites; this table records the classification and its reason.
+
+| Limit | Value | Kind | Why |
+|---|---|---|---|
+| review-rejection breaker | `DEFAULT_REWORK_MAX_ROUNDS` = 4 | constitution (tighten-only) | the park decision; a human release starts a fresh epoch of the same size (`loop_hold_retry_base`), so configuration must not widen it |
+| one pass's write cap | `DEFAULT_WORKFLOW_MAX_ACTIONS` = 20 | constitution (tighten-only) | the blast radius of one workflow pass on the shared board; a large board digests by iterating passes, not by raising the gate |
+| evolution default cap | `EVOLUTION_MAX_ROUNDS_DEFAULT` = 12 (hard cap 64 needs an ADR) | constitution (tighten-only default fill) | the environment must not mint what only a person may freeze: 13..64 stays reachable only through a card's own `max_rounds`, which always wins |
+| verdict re-dispatch retries | `DEFAULT_REVIEW_REOPEN_MAX` = 2 | constitution | no transport plumbs an override; the planner-internal `config.reviewReopenMax` clamps the same way |
+| queue dispatch attempts / crash recoveries | `DEFAULT_CARD_MAX_ATTEMPTS` / `DEFAULT_RECOVERY_MAX` = 3 / 3 | constitution | `orchestrator/queue.mjs` constants; never configurable |
+| director-lane attempts | `DIRECTOR_MAX_ATTEMPTS` = 2 | constitution | `orchestrator/session.mjs` |
+| deferral ladder | alert 3 / hold 5 / dispatch-hold 3 | constitution | `orchestrator/deferrals.mjs` |
+| boot failures + backoff ladder | 3 then 5s/15s/60s/300s | constitution | `orchestrator/boot-health.mjs` |
+| `taskctl` child bound | `CLI_TIMEOUT_MS` 60 s, `CLI_MAX_OUTPUT_BYTES` 32 MiB | constitution | "no configuration key" is the recorded decision on each constant |
+| transcript prompt bounds | 12 turns / 8 000 chars | constitution | `orchestrator/worker-session.mjs` |
+| pool budgets (start, kill grace, stale, reattach, drain) | 5 min / 60 s / 90 s / 120 s / 10 s | constitution | `foundation/loop-state.mjs`; the time contract above owns the clock table |
+| claim windows | fresh 10 min / same-holder 30 min / takeover 6 h | constitution | `foundation/constants.mjs` |
+| fleet / project / pool session caps | `maxConcurrency` 8, `projectConcurrency`, `sessionPoolMax` 8 | knob | host capacity facts; loosening them thrashes the operator's own machine |
+| clocks | ping 60 s, continue 600 s, patrol 300 s, poll 1 s, idle 30 min, session age 24 h, event cadence | knob | cadence, not safety; each is a bound on another (§ The time contract) |
+| silent-review aging | `reviewAgingMinutes` 60 | knob | alerts only, never holds |
+| evolution checkpoint cadence | `evolutionSliceRounds` 1..12 | knob | a cadence, not a budget (ADR 0027) |
+| lane read caps | `--board-limit` 500, `--trail-limit` | knob | pagination; the workflow and SLA snapshots stay complete by design |
+| host CPU brake | `cpuPausePct` | knob | hardware-dependent; it pauses dispatch, never loops it |
+| policy switches | `claimUnassigned`, `recoverStale`, `recoverWedged`, `continue`, `eventContinue`, `workflow`, `patrolLlm`, `workspace`, `landing`, … | knob | on/off behaviour, not numeric limits; switching recovery off stalls visibly, never loops |
 
 ## The board's own health
 
@@ -627,9 +707,11 @@ leaves the card `todo` for a person (console `evolution-stopped`, doctor `STOPPE
 `escalate` becomes the one crash-safe `hold_card(escalation)` path. A release or reopen writes
 the same slice baseline in the move's own transaction; the safety cap is absolute and never
 reset. The loop's `--evolution-slice-rounds` (1..12, default 12) and `--evolution-max-rounds`
-(1..64, default 12) are the defaults a frozen card value overrides, carried to the planner
-through `issue reconcile`; an out-of-range value is a `VALIDATION_FAILED` refusal at loop
-start. Status, gate and budget are [evolutions.md](evolutions.md)'s subject.
+(default 12) are the defaults a frozen card value overrides, carried to the planner through
+`issue reconcile`; an out-of-range value is a `VALIDATION_FAILED` refusal at loop start.
+The max-rounds default is a breaker bound: it may tighten 12, never relax it — 13..64 is
+reachable only through a person's freeze on the card (§ Breakers are constitution).
+Status, gate and budget are [evolutions.md](evolutions.md)'s subject.
 
 ## Role skills and platform routing
 
@@ -689,6 +771,41 @@ is what a card meets. `--workspace=shared` is the explicit opt-out.
 Admission failure is not a claim failure: the card is held unclaimed, recorded in
 `deferrals.json`, and retried with a bounded backoff (30 s → 1 h from the third failure).
 The doctor reports three consecutive failures even though no queue row exists.
+
+### Dispatch rejection codes
+
+Every refusal between "the scan saw the card" and "the worker is running" names one stable
+`DISPATCH_REJECT_REASON` (`src/foundation/loop-state.mjs`), decided **at the branch that
+refuses** — nothing downstream reverse-parses the prose to recover a reason (ADR 0046).
+The deferral ledger's `code`, the claim-identity plan, the authorize verdict and the dispatch
+refusals all carry a member; `ADMISSION_FAILED` is the deny-by-default fallback, and a card the
+loop finally parks takes the code onto `meta.loop_hold_code`, which `taskctl doctor`'s
+`looping.held` rows and the card wire read.
+
+| Code | The branch that names it |
+|---|---|
+| `ADMISSION_NO_PROJECT` | the card names no project |
+| `ADMISSION_CONCURRENCY_CAP` | the project is at its concurrency cap (backpressure, unaccounted) |
+| `ADMISSION_BRIEF_WATCH_FAILED` | the card brief watch could not be registered |
+| `ADMISSION_CARD_TERMINAL` | the card was written once and is already terminal |
+| `ADMISSION_PROJECT_DIR` | the project map refuses the card's project (the prose keeps which `PROJECT_DIR_*` cause) |
+| `ADMISSION_WORKSPACE` | the card's lane workspace is unusable (the prose keeps which `WORKSPACE_*` cause) |
+| `ADMISSION_FAILED` | an unmapped admission refusal — deny by default, never a new string |
+| `DISPATCH_FAILED` | the dispatch could not start a worker; the claim goes back (parked at the tighter bound, three) |
+| `REASSIGN_FAILED` | the audited Worker-fallback reassignment was refused |
+| `CLAIM_RELEASE_FAILED` | a claimed card could not be moved back to `todo` after a failed dispatch |
+| `WORKER_SESSION_UNRESTORABLE` | the card's worker session could not be restored; the recovery bound parked it |
+| `REVIEW_SESSION_UNRESTORABLE` | the card's reviewer session could not be restored |
+| `STALE_CLAIM_EXHAUSTED` | a dead row whose attempt bound ran out before a live owner appeared |
+| `CLAIM_IDENTITY_MISSING` | nobody can claim it: no scan/default identity, or an unreadable patrol age |
+| `REVIEW_UNASSIGNED` | an unassigned review card has no reviewer to run it |
+| `ASSIGNEE_HUMAN` | a person owns the card; the loop never claims or re-routes it |
+| `ASSIGNEE_WRONG_LANE` | the assignee names the other lane's role — a misroute for the director |
+| `HOLDER_ONLY_WINDOW` | inside the 10 min–6 h window only the live holder may re-claim (`stale_same`) |
+| `REVIEWER_ROLE_MISSING` | the review card's assignee is no installed reviewer-lane role |
+| `ROLE_NOT_INSTALLED` | the role that could run the card is not installed |
+| `ROLE_NO_PLATFORM` | the role is installed on no available kind (`actorKind === null`) |
+| `ASSIGNMENT_MISMATCH` | the dispatch would run as a role the card's assignee does not name (ADR 0015) |
 
 ## Where the supervisor runs
 
