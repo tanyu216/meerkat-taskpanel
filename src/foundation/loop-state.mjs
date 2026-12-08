@@ -303,6 +303,78 @@ export const SUPERVISOR_VERDICT = Object.freeze({
 export const SUPERVISOR_VERDICTS = Object.freeze(Object.values(SUPERVISOR_VERDICT));
 
 /**
+ * Why the loop refused to dispatch a card — the one closed vocabulary for every
+ * poll / admission / session-gating rejection (TP-0601).
+ *
+ * The code is named **at the branch that decides** the rejection; nothing
+ * reverse-parses prose to recover one. The deferral ledger's `code`, the
+ * claim-identity plan, the authorize verdict and the dispatch refusals all name
+ * a member; `ADMISSION_FAILED` is the deny-by-default fallback (an unmapped
+ * refusal is this member, never a new string). A held card carries the code on
+ * `meta.loop_hold_code`, which is also what the wire projects.
+ *
+ * The spellings are SCREAMING_SNAKE and frozen by history: in-flight ledgers on
+ * user machines carry them, and `deferralHoldBound` keys the tighter dispatch
+ * bound on `DISPATCH_FAILED` — a rename would flip held-streak bounds on state
+ * the previous build wrote. They are a *different family* from the turn-failure
+ * `failure_reason` (an orchestrator enum over settled turns, snake_case): same
+ * organizational face — one frozen vocabulary, codes at branches, deny by
+ * default — not the same words.
+ */
+export const DISPATCH_REJECT_REASON = Object.freeze({
+  // ---- admission (project admission, pre-claim) ------------------------------------
+  /** The card names no project. */
+  ADMISSION_NO_PROJECT: "ADMISSION_NO_PROJECT",
+  /** The project is at its per-project concurrency cap (backpressure, unaccounted). */
+  ADMISSION_CONCURRENCY_CAP: "ADMISSION_CONCURRENCY_CAP",
+  /** The card brief watch could not be registered. */
+  ADMISSION_BRIEF_WATCH_FAILED: "ADMISSION_BRIEF_WATCH_FAILED",
+  /** The card was written once and is already terminal — claiming it wins nothing. */
+  ADMISSION_CARD_TERMINAL: "ADMISSION_CARD_TERMINAL",
+  /** The project map refused the card's project (any `PROJECT_DIR_*` cause; the prose keeps which). */
+  ADMISSION_PROJECT_DIR: "ADMISSION_PROJECT_DIR",
+  /** The card's lane workspace is not usable (any `WORKSPACE_*` cause; the prose keeps which). */
+  ADMISSION_WORKSPACE: "ADMISSION_WORKSPACE",
+  /** An unmapped admission refusal — deny by default, never a new string. */
+  ADMISSION_FAILED: "ADMISSION_FAILED",
+  // ---- dispatch (post-claim) --------------------------------------------------------
+  /** The dispatch could not start a worker; the claim goes back. Parked at the tighter bound. */
+  DISPATCH_FAILED: "DISPATCH_FAILED",
+  /** The audited Worker-fallback reassignment was refused. */
+  REASSIGN_FAILED: "REASSIGN_FAILED",
+  /** A claimed card could not be moved back to `todo` after a failed dispatch. */
+  CLAIM_RELEASE_FAILED: "CLAIM_RELEASE_FAILED",
+  // ---- session recovery (the pool cannot restore the dispatch's session) -------------
+  /** The card's worker session could not be restored; the recovery bound parked it. */
+  WORKER_SESSION_UNRESTORABLE: "WORKER_SESSION_UNRESTORABLE",
+  /** The card's reviewer session could not be restored; the recovery bound parked it. */
+  REVIEW_SESSION_UNRESTORABLE: "REVIEW_SESSION_UNRESTORABLE",
+  /** A dead row whose attempt bound ran out before a live owner appeared. */
+  STALE_CLAIM_EXHAUSTED: "STALE_CLAIM_EXHAUSTED",
+  // ---- session gating (claim identity / role routing, pre-claim) ---------------------
+  /** Nobody can claim it: no scan/default identity, or a patrol alert age that cannot be read. */
+  CLAIM_IDENTITY_MISSING: "CLAIM_IDENTITY_MISSING",
+  /** An unassigned review card has no reviewer to run it. */
+  REVIEW_UNASSIGNED: "REVIEW_UNASSIGNED",
+  /** A person owns the card; the loop never claims or re-routes it. */
+  ASSIGNEE_HUMAN: "ASSIGNEE_HUMAN",
+  /** The assignee names the other lane's role — a misroute for the director, never a swap. */
+  ASSIGNEE_WRONG_LANE: "ASSIGNEE_WRONG_LANE",
+  /** Inside the 10 min–6 h window only the live holder may re-claim (`stale_same`). */
+  HOLDER_ONLY_WINDOW: "HOLDER_ONLY_WINDOW",
+  /** The review card's assignee is no installed reviewer-lane role. */
+  REVIEWER_ROLE_MISSING: "REVIEWER_ROLE_MISSING",
+  /** The role that could run the card is not installed (the assignee's, or the Worker fallback's). */
+  ROLE_NOT_INSTALLED: "ROLE_NOT_INSTALLED",
+  /** The role is installed on no available kind — no platform carries it (`actorKind === null`). */
+  ROLE_NO_PLATFORM: "ROLE_NO_PLATFORM",
+  /** The dispatch would run as a role the card's assignee does not name (ADR 0015). */
+  ASSIGNMENT_MISMATCH: "ASSIGNMENT_MISMATCH",
+});
+
+export const DISPATCH_REJECT_REASONS = Object.freeze(Object.values(DISPATCH_REJECT_REASON));
+
+/**
  * When the outside authority may act on a pool stuck in the starting phase —
  * the only kill deadline in the loop.
  *

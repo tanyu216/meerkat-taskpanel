@@ -34,6 +34,8 @@ import { describe, it } from "node:test";
 import { literalsIn } from "../../scripts/verify/business-strings.mjs";
 import {
   CONTROL_MODE,
+  DELIVERY_OUTCOME,
+  DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   POOL_VERDICT,
   QUEUE_KIND,
@@ -59,10 +61,12 @@ const SOURCE_EXTENSIONS = Object.freeze([".mjs", ".js", ".vue"]);
 const VOCABULARIES = Object.freeze({
   QUEUE_STATUS,
   LEDGER_STATUS,
+  DELIVERY_OUTCOME,
   QUEUE_KIND,
   CONTROL_MODE,
   POOL_VERDICT,
   SUPERVISOR_VERDICT,
+  DISPATCH_REJECT_REASON,
 });
 
 /**
@@ -218,6 +222,11 @@ const LOCAL_LITERALS = Object.freeze([
     value: "busy",
     meaning: "the cards-queue file lock's busy reason, not SUPERVISOR_VERDICT.BUSY",
   },
+  {
+    file: "src/server/config-watch.mjs",
+    value: "absent",
+    meaning: "the config file's presence state, not SUPERVISOR_VERDICT.ABSENT",
+  },
   // ---- alert / dropped-reason vocabularies -------------------------------------------------
   {
     file: "src/foundation/scheduling.mjs",
@@ -268,6 +277,11 @@ const LOCAL_LITERALS = Object.freeze([
     file: "src/foundation/sla-patrol.mjs",
     value: "absent",
     meaning: "the peer-liveness evidence state, not SUPERVISOR_VERDICT.ABSENT",
+  },
+  {
+    file: "src/server/config-watch.mjs",
+    value: "absent",
+    meaning: "the config file's presence state, not SUPERVISOR_VERDICT.ABSENT",
   },
   {
     file: "src/orchestrator/status.mjs",

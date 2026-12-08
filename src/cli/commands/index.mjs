@@ -31,6 +31,7 @@ import { COMMANDS as relationCommands } from "./relation.mjs";
 import { COMMANDS as reportCommands } from "./report.mjs";
 import { COMMANDS as roleCommands } from "./role.mjs";
 import { COMMANDS as sessionCommands } from "./session.mjs";
+import { COMMANDS as skillCommands } from "./skill.mjs";
 import { COMMANDS as slaCommands } from "./sla.mjs";
 import { COMMANDS as tokenCommands } from "./token.mjs";
 import { COMMANDS as worktreeCommands } from "./worktree.mjs";
@@ -67,6 +68,11 @@ export const groups = Object.freeze([
     name: "role",
     summary: "The local role catalog the supervisor discovers (never board state).",
     commands: roleCommands,
+  },
+  {
+    name: "skill",
+    summary: "The local foreign-skill origin ledger (never board state).",
+    commands: skillCommands,
   },
   {
     name: "worktree",

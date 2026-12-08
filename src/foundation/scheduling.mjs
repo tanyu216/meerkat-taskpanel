@@ -20,6 +20,7 @@
  * `errors.mjs` (both pure) are used here.
  */
 
+import { buildWakeCommand } from "./actor-kinds.mjs";
 import { cardDirRel, cardFileRel } from "./card-brief.mjs";
 import { ACCEPTANCE_MODE, ROLE_LANE } from "./board-vocabulary.mjs";
 import {
@@ -37,6 +38,7 @@ import {
   HUMAN_KIND,
   STATUS_IN_PROGRESS,
 } from "./constants.mjs";
+import { DISPATCH_REJECT_REASON } from "./loop-state.mjs";
 import { renderDecisionPacket } from "./decision-packet.mjs";
 import { parseEnvBool, parseEnvText } from "./env-file.mjs";
 import { DomainError, ERROR_CODE } from "./errors.mjs";
@@ -409,9 +411,19 @@ function roleCanStart(role, input) {
   return platform.effective !== null;
 }
 
-/** A deferred candidate: the loop leaves the card alone this tick. */
-function defer(why) {
-  return { kind: "defer", why };
+/**
+ * A deferred candidate: the loop leaves the card alone this tick.
+ *
+ * The rejection code is decided here, at the branch that defers — a stable
+ * `DISPATCH_REJECT_REASON` beside the prose — so no consumer ever reverse-parses
+ * `why` to recover the reason (TP-0601). The code is the classification; `why`
+ * stays the human-readable detail.
+ *
+ * @param {string} code a `DISPATCH_REJECT_REASON` member
+ * @param {string} why the prose detail, naming the card's own facts
+ */
+function defer(code, why) {
+  return { kind: "defer", code, why };
 }
 
 /**
@@ -454,7 +466,7 @@ function defer(why) {
  *
  * @param {object|null} candidate a candidate from `issue candidates`
  * @param {{roleSet?: object|null, primaryKind?: string|null, kindOrder?: string|string[]|null, kindAvailable?: ((kind: string) => boolean)|null, defaultAgent?: string|null, scanAgent?: string|null}} [input]
- * @returns {{kind: "claim", agent: string, reassign?: {from: string, to: string, reason: string}}|{kind: "defer", why: string}}
+ * @returns {{kind: "claim", agent: string, reassign?: {from: string, to: string, reason: string}}|{kind: "defer", code: string, why: string}}
  */
 export function planClaimIdentity(candidate, input = {}) {
   const scanAgent = nonBlank(candidate?.agent) ?? nonBlank(input.scanAgent);
@@ -465,7 +477,9 @@ export function planClaimIdentity(candidate, input = {}) {
   //    identity (and the public pool's explicit default) byte-for-byte.
   if (candidate === null || typeof candidate !== "object" || !Object.hasOwn(candidate, "assignee")) {
     const agent = candidate?.reason === "unassigned" ? (defaultAgent ?? scanAgent) : scanAgent;
-    return agent === null ? defer("no claim identity") : { kind: "claim", agent };
+    return agent === null
+      ? defer(DISPATCH_REJECT_REASON.CLAIM_IDENTITY_MISSING, "no claim identity")
+      : { kind: "claim", agent };
   }
 
   const review = typeof candidate.review_of === "string" && candidate.review_of !== "";
@@ -473,9 +487,16 @@ export function planClaimIdentity(candidate, input = {}) {
 
   // 2. The public pool: an unassigned card is Worker's, explicitly.
   if (assignee === null) {
-    if (review) return defer("an unassigned review card has no reviewer to run it");
+    if (review) {
+      return defer(
+        DISPATCH_REJECT_REASON.REVIEW_UNASSIGNED,
+        "an unassigned review card has no reviewer to run it",
+      );
+    }
     const agent = defaultAgent ?? scanAgent;
-    if (agent === null) return defer("no claim identity");
+    if (agent === null) {
+      return defer(DISPATCH_REJECT_REASON.CLAIM_IDENTITY_MISSING, "no claim identity");
+    }
     // 2a. The holder-only window applies to the public pool too: inside
     //     10min–6h the board admits only the holder of an `in_progress` card,
     //     while the pool's designed executor is `defaultAgent` (Worker). When
@@ -485,6 +506,7 @@ export function planClaimIdentity(candidate, input = {}) {
     //     defect this decision removes. Past the bound `stale_any` frees it.
     if (candidate.reason === "stale_same" && scanAgent !== null && !sameName(agent, scanAgent)) {
       return defer(
+        DISPATCH_REJECT_REASON.HOLDER_ONLY_WINDOW,
         `stale_same: ${scanAgent} holds the live claim on this unassigned card, but the ` +
           `public pool claims as ${agent} (only the holder may re-claim it within 6 hours)`,
       );
@@ -494,7 +516,7 @@ export function planClaimIdentity(candidate, input = {}) {
 
   // 3. A person owns the card: the loop never claims or re-routes it.
   if (String(candidate.assignee_kind ?? "").trim().toLowerCase() === HUMAN_KIND) {
-    return defer(`assigned to a human (${assignee})`);
+    return defer(DISPATCH_REJECT_REASON.ASSIGNEE_HUMAN, `assigned to a human (${assignee})`);
   }
 
   const lane = review ? "reviewer" : ROLE_LANE.WORKER;
@@ -506,7 +528,10 @@ export function planClaimIdentity(candidate, input = {}) {
   // 4a. The name is a role, just not the lane this card needs: a misroute is a
   //     deferral for the director, never a quiet swap to another role.
   if (roleSet !== null && role === null && selectRole(roleSet, assignee, otherLane) !== null) {
-    return defer(`assignee ${assignee} is a ${otherLane}-lane role, not a ${lane}`);
+    return defer(
+      DISPATCH_REJECT_REASON.ASSIGNEE_WRONG_LANE,
+      `assignee ${assignee} is a ${otherLane}-lane role, not a ${lane}`,
+    );
   }
 
   // 5a. The board's holder-only window: only the holder may re-claim a
@@ -519,6 +544,7 @@ export function planClaimIdentity(candidate, input = {}) {
   const claimAgent = role === null ? assignee : role.agent;
   if (candidate.reason === "stale_same" && scanAgent !== null && !sameName(claimAgent, scanAgent)) {
     return defer(
+      DISPATCH_REJECT_REASON.HOLDER_ONLY_WINDOW,
       `stale_same: ${scanAgent} holds the live claim, but the card is assigned to ${assignee} ` +
         `(only the holder may re-claim it within 6 hours)`,
     );
@@ -529,10 +555,16 @@ export function planClaimIdentity(candidate, input = {}) {
   if (review) {
     // 6. A review is only ever run by its assigned reviewer role.
     if (role === null) {
-      return defer(`review card assignee ${assignee} is not an installed reviewer-lane role`);
+      return defer(
+        DISPATCH_REJECT_REASON.REVIEWER_ROLE_MISSING,
+        `review card assignee ${assignee} is not an installed reviewer-lane role`,
+      );
     }
     if (!roleCanStart(role, input)) {
-      return defer(`reviewer role ${role.agent} is installed on no available kind`);
+      return defer(
+        DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM,
+        `reviewer role ${role.agent} is installed on no available kind`,
+      );
     }
     return { kind: "claim", agent: role.agent };
   }
@@ -540,22 +572,41 @@ export function planClaimIdentity(candidate, input = {}) {
   // 5. The assignee's own role, when it can start, is the executor.
   if (role !== null && roleCanStart(role, input)) return { kind: "claim", agent: role.agent };
 
+  // Both facts come off the same branch: the prose and the code are decided
+  // here together, never re-derived from the text.
   const why = role === null ? "not installed" : "installed on no available kind";
+  const whyCode =
+    role === null
+      ? DISPATCH_REJECT_REASON.ROLE_NOT_INSTALLED
+      : DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM;
 
   // 8. Only a rotted stale work card is a recovery case that may be re-routed.
   if (candidate.reason !== "stale_any") {
-    return defer(`assignee ${assignee} is ${why}`);
+    return defer(whyCode, `assignee ${assignee} is ${why}`);
   }
 
   // 7. Worker is the explicit, audited fallback — a formal reassignment whose
-  //    comment names the old assignee and why it could not run.
+  //    comment names the old assignee and why it could not run. The fallback's
+  //    refusals name the same two codes the assignee's own role would (the
+  //    prose says it is the fallback that cannot run).
   const worker = selectWorkerRole(roleSet);
-  if (worker === null) return defer("no Worker role is installed for the fallback");
+  if (worker === null) {
+    return defer(
+      DISPATCH_REJECT_REASON.ROLE_NOT_INSTALLED,
+      "no Worker role is installed for the fallback",
+    );
+  }
   if (!roleCanStart(worker, input)) {
-    return defer(`Worker role ${worker.agent} is installed on no available kind`);
+    return defer(
+      DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM,
+      `Worker role ${worker.agent} is installed on no available kind`,
+    );
   }
   if (sameName(worker.agent, assignee) || sameName(worker.id, assignee)) {
-    return defer(`assignee ${assignee} has no available role and Worker is the assignee`);
+    return defer(
+      DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM,
+      `assignee ${assignee} has no available role and Worker is the assignee`,
+    );
   }
   return {
     kind: "claim",
@@ -590,11 +641,16 @@ export function planClaimIdentity(candidate, input = {}) {
  *
  * @param {object} task a wire Task DTO from `issue list`
  * @param {{ageMs?: number, roleSet?: object|null, primaryKind?: string|null, kindOrder?: string|string[]|null, kindAvailable?: ((kind: string) => boolean)|null, defaultAgent?: string|null, scanAgent?: string|null}} [input]
- * @returns {{kind: "claim", agent: string, reassign?: {from: string, to: string, reason: string}}|{kind: "defer", why: string}}
+ * @returns {{kind: "claim", agent: string, reassign?: {from: string, to: string, reason: string}}|{kind: "defer", code: string, why: string}}
  */
 export function planPatrolClaim(task, input = {}) {
   const ageMs = Number(input.ageMs);
-  if (!Number.isFinite(ageMs) || ageMs < 0) return defer("patrol heartbeat age is unreadable");
+  if (!Number.isFinite(ageMs) || ageMs < 0) {
+    return defer(
+      DISPATCH_REJECT_REASON.CLAIM_IDENTITY_MISSING,
+      "patrol heartbeat age is unreadable",
+    );
+  }
   return planClaimIdentity(
     {
       identifier: String(task?.identifier ?? ""),
@@ -875,26 +931,7 @@ export function planStrandedTodoAlerts(input = {}) {
  * @returns {{command: string, args: string[]}}
  */
 export function wakeCommand(input = {}) {
-  const prompt = String(input.prompt ?? "");
-  const resumeSid = input.resumeSid ?? null;
-  switch (input.actorKind) {
-    case "claude":
-      return { command: "claude", args: resumeSid ? ["-p", prompt, "--resume", String(resumeSid)] : ["-p", prompt] };
-    case "codex":
-      return resumeSid
-        ? { command: "codex", args: ["exec", "resume", String(resumeSid), prompt] }
-        : { command: "codex", args: ["exec", prompt] };
-    case "pi":
-      return resumeSid
-        ? { command: "pi", args: ["--print", "--session", String(resumeSid), prompt] }
-        : { command: "pi", args: ["--print", prompt] };
-    default:
-      throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
-        message: `unknown agent kind '${input.actorKind}'`,
-        details: { field: "actorKind", value: input.actorKind },
-        hint: { fix: "--actor-kind claude|codex|pi" },
-      });
-  }
+  return buildWakeCommand(input);
 }
 
 /**
@@ -1151,9 +1188,8 @@ export function buildResidentEnvelope(input) {
     `  taskctl comment add ${ref} --kind question --file - <flags>`,
     `  taskctl issue wait ${ref} --question <id> <flags>`,
     roundsPath === null
-      ? "The round method is the meerkat-director skill's rounds.md. Your role skill is"
-      : `The round method is ${roundsPath}. Your role skill is`,
-    "already loaded; read the branch file it names once and follow it.",
+      ? "Your role skill is loaded at session open; follow its workflow steps."
+      : `Decision rounds reference: ${roundsPath}. Your role skill is loaded at session open; follow its workflow steps.`,
   ].join("\n");
 }
 
@@ -1206,10 +1242,25 @@ function promptPath(value) {
 }
 
 /**
- * The static board text a worker-lane card session receives when its role.json
- * carries no `system_prompt` (an older install, or a role-less card).
+ * Workflow-level fallback for any worker-lane role (Developer, Tester, Worker)
+ * when its role SKILL.md is missing or failed to load.
+ */
+export const WORKER_WORKFLOW_FALLBACK = [
+  "Role workflow fallback (Worker lane):",
+  "1. Read the task card and frozen acceptance criteria; adopt or write a concise plan in plan.md.",
+  "2. Before making changes, read docs/tech-spec.md and relevant project specifications.",
+  "3. Execute the smallest correct change (test-first / TDD for code; real-behaviour coverage for tests).",
+  "4. Self-review your diff and verification results against the specification and every acceptance item.",
+  "5. Commit the work and hand off at in_review with verifiable evidence. Raise a question for unauthorized changes.",
+].join("\n");
+
+/**
+ * The static board text + workflow fallback a worker-lane card session receives
+ * when its role skill is missing or its role.json carries no `system_prompt`.
  */
 export const WORKER_SYSTEM_PROMPT_FALLBACK = [
+  WORKER_WORKFLOW_FALLBACK,
+  "",
   "Read the task card first; it is authoritative for this card. Write and maintain the plan in the process directory.",
   "The supervisor owns card.md and refreshes it from the board.",
   "Carry the Flags above on every write.",
@@ -1218,12 +1269,27 @@ export const WORKER_SYSTEM_PROMPT_FALLBACK = [
   "  taskctl issue heartbeat <ref> <flags>",
   "  taskctl issue deliver <ref> --report-file - <flags>",
   "For a question, route it to the director: leave a `question` comment and hold the card with `issue wait`.",
-  '  taskctl comment add <ref> --kind question --file - <flags>',
+  "  taskctl comment add <ref> --kind question --file - <flags>",
   "  taskctl issue wait <ref> --question <id> <flags>",
 ].join("\n");
 
-/** The reviewer-lane counterpart: the Step 0 validity check and the verdict form. */
+/**
+ * Workflow-level fallback for any reviewer-lane role when its role SKILL.md is
+ * missing or failed to load.
+ */
+export const REVIEWER_WORKFLOW_FALLBACK = [
+  "Role workflow fallback (Reviewer lane):",
+  "1. Confirm independence (delegate to a fresh read-only reviewer if this session authored the delivery) and verify the target card is still in_review at the expected round.",
+  "2. Build a verification ledger from the task description, plan, comments, prior findings and frozen acceptance criteria.",
+  "3. Inspect the delivered commit or artifact read-only against the matching scenario (development review, testing review, generic review, plus any project docs/agents/review-scenarios/).",
+  "4. Re-check that earlier-round findings are resolved or explicitly deferred.",
+  "5. Deliver one clear verdict (VERDICT: APPROVE or VERDICT: REJECT) with falsifiable evidence; insufficient evidence is REJECT.",
+].join("\n");
+
+/** The reviewer-lane counterpart: workflow fallback, Step 0 validity check and the verdict form. */
 export const REVIEWER_SYSTEM_PROMPT_FALLBACK = [
+  REVIEWER_WORKFLOW_FALLBACK,
+  "",
   "Read the task card first; it is authoritative. The supervisor owns card.md and keeps it fresh from the board.",
   "Carry the Flags above on every write.",
   "Board: heartbeat this review card; the card under review keeps its own holder. Deliver one",
@@ -1238,6 +1304,23 @@ export const REVIEWER_SYSTEM_PROMPT_FALLBACK = [
 ].join("\n");
 
 /**
+ * Built-in fallback charter for the Director decision lane when the `director`
+ * skill is missing or fails to load.
+ */
+export const DIRECTOR_SYSTEM_PROMPT_FALLBACK = [
+  "Role workflow fallback (Director decision hub):",
+  "You are the read-only decision hub (worker -> director -> human). Choose the most correct",
+  "permanent solution guided by the six design principles (simple, reliable, efficient, elegant,",
+  "not over-engineered, high cohesion and low coupling).",
+  "1. Intake: split a human request into independent deliverable cards and assign one role per card.",
+  "2. Route: assign one accountable worker-lane role from the catalog (unmatched shapes go to Worker).",
+  "3. Question: verify the card is still in_progress, answer and release to todo, or escalate an unsure reserved matter (E1-E5) to awaiting.",
+  "4. Triage: disposition every handoff and review observation (reuse, create, decline or escalate) and record the consumed/declined round marker.",
+  "5. Replan/Checkpoint: review the evolution digest and unmet criteria, record any checkpoint decision, and plan the smallest next increment.",
+  "Boundaries: never claim work cards, edit production code, move any card to done, or use --as-human.",
+].join("\n");
+
+/**
  * The system prompt a card session is opened with.
  *
  * The runtime half — who the agent is, the card, the plan, the flags, and for a
@@ -1246,9 +1329,14 @@ export const REVIEWER_SYSTEM_PROMPT_FALLBACK = [
  * (or the lane fallback when the role carries none): it is never templated, so
  * a role file cannot silently rewrite the card's paths.
  *
+ * When `skillLoaded === false`, the lane's workflow fallback is guaranteed to
+ * be included even if `staticPrompt` came from `role.json`, so a missing or
+ * unreadable role SKILL.md never leaves the session without workflow guidance.
+ *
  * Pure: paths arrive already resolved and this only joins text.
  *
  * @param {{staticPrompt?: string|null, fallbackPrompt?: string|null, lane?: string|null,
+ *   skillLoaded?: boolean,
  *   agent?: string|null, project?: string|null, cardRef?: string|null,
  *   cardPath?: string|null, planPath?: string|null, processDir?: string|null,
  *   flags?: string|null, reviewRef?: string|null, reviewPath?: string|null,
@@ -1291,7 +1379,37 @@ export function buildSessionSystemPrompt(input = {}) {
   lines.push(`Flags: ${promptText(input.flags) ?? "<flags>"}`);
   const staticPrompt =
     promptText(input.staticPrompt) ?? promptText(input.fallbackPrompt) ?? "";
+  const workflowFallback = reviewer ? REVIEWER_WORKFLOW_FALLBACK : WORKER_WORKFLOW_FALLBACK;
+  if (input.skillLoaded === false && !staticPrompt.includes(workflowFallback)) {
+    lines.push("", workflowFallback);
+  }
   if (staticPrompt !== "") lines.push("", staticPrompt);
+  return lines.join("\n");
+}
+
+/**
+ * The system prompt a Director decision-lane session is opened with.
+ *
+ * When the `director` skill is missing or cannot be loaded (`skillLoaded === false`),
+ * `DIRECTOR_SYSTEM_PROMPT_FALLBACK` is appended so the decision lane still receives
+ * the full decision ladder, workflow and read-only boundaries.
+ *
+ * @param {{actorKind?: string|null, project?: string|null, dir?: string|null, skillLoaded?: boolean}} [input]
+ * @returns {string}
+ */
+export function buildDirectorSystemPrompt(input = {}) {
+  const actorKind = promptText(input.actorKind) ?? "claude";
+  const project = promptText(input.project) ?? "<project id>";
+  const dir = promptPath(input.dir);
+  const lines = [
+    `You are ${DIRECTOR_ACTOR_ID} for the ${project} project.`,
+    ...(dir === null ? [] : [`Project directory: ${dir}`]),
+    `Flags: --agent ${DIRECTOR_ACTOR_ID} --actor-kind=${actorKind}`,
+    "Carry these Flags on every write. Never claim work cards, move a card to done, or use --as-human.",
+  ];
+  if (input.skillLoaded === false) {
+    lines.push("", DIRECTOR_SYSTEM_PROMPT_FALLBACK);
+  }
   return lines.join("\n");
 }
 
@@ -1515,6 +1633,8 @@ export function buildQuestionPrompt(rows, input = {}) {
   );
   if (typeof input.directorSkillPath === "string" && input.directorSkillPath !== "") {
     lines.push("", `Director skill: ${input.directorSkillPath}`);
+  } else if (input.directorSkillLoaded === false) {
+    lines.push("", DIRECTOR_SYSTEM_PROMPT_FALLBACK);
   }
   if (typeof input.routing === "string" && input.routing.trim() !== "") {
     lines.push("", "## Routing table", input.routing.trim());

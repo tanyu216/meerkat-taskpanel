@@ -16,6 +16,7 @@ describe("turn errors — transient or real", () => {
     assert.equal(isTransientTurnError("claude exited (code=0, signal=null)"), true);
     assert.equal(isTransientTurnError("codex app-server exited (code=0, signal=null)"), true);
     assert.equal(isTransientTurnError("pi exited (code=0, signal=null)"), true);
+    assert.equal(isTransientTurnError("antigravity acp exited (code=0, signal=null)"), true);
     assert.equal(
       isTransientTurnError("session: card T-1 failed: claude exited (code=0, signal=null)"),
       true,
@@ -46,5 +47,21 @@ describe("turn errors — transient or real", () => {
     ]) {
       assert.equal(isTransientTurnError(value), false, `${JSON.stringify(value)} is a real failure`);
     }
+  });
+
+  it("prefers structured cleanExit on a TurnOutcome over prose regex matching", () => {
+    assert.equal(
+      isTransientTurnError({ ok: false, cleanExit: true, error: "future-kind exited cleanly" }),
+      true,
+    );
+    assert.equal(
+      isTransientTurnError({ ok: false, cleanExit: false, error: "claude exited (code=0, signal=null)" }),
+      false,
+    );
+    assert.equal(
+      isTransientTurnError({ ok: false, error: "antigravity acp exited (code=0, signal=null)" }),
+      true,
+    );
+    assert.equal(isTransientTurnError({ ok: false, error: "boom" }), false);
   });
 });

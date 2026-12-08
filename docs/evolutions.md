@@ -171,8 +171,9 @@ loop's record of a decision, not a second round source.
 
 The budgets use different formulas per kind but the same keys:
 
-- a work card: `meta.review_rejects - meta.loop_hold_retry_base`, capped by
-  `--rework-max-rounds`;
+- a work card: applied rejections since the epoch base — read from the record rows
+  (`comments.countAppliedRejections`; `meta.review_rejects` is the migration mirror,
+  TP-0597) minus `meta.loop_hold_retry_base`, capped by `--rework-max-rounds`;
 - an evolution, **safety** (absolute): `delivery_round - 1 >= evolution_json.max_rounds`. It is
   a total cap; no checkpoint or release resets it. At the bound the card holds
   `evolution_cap`;

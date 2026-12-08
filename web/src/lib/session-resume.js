@@ -24,6 +24,7 @@ export const RESUME_COMMANDS = Object.freeze({
   claude: "claude --resume",
   codex: "codex resume",
   pi: "pi --session-id",
+  antigravity: "agy --resume",
 });
 
 /** The `meta` key the loop writes; `board-session.mjs` owns the name. */

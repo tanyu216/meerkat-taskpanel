@@ -101,6 +101,7 @@ describe("domain/session-telemetry — normalise", () => {
           last_at: "2026-11-24T19:08:00.000Z",
           via: ["main"],
           catalog: true,
+          hash: "a".repeat(64),
           extra: "dropped",
         },
         { name: "meerkat-cli", sources: ["file-read"] },
@@ -116,15 +117,25 @@ describe("domain/session-telemetry — normalise", () => {
         last_at: "2026-11-24T19:08:00.000Z",
         via: ["main"],
         catalog: true,
+        hash: "a".repeat(64),
       },
     ]);
   });
 
-  it("defaults a skill's counters and catalog flag", () => {
+  it("defaults a skill's counters, catalog flag and delivery hash", () => {
     const out = normalizeSessionTelemetry({ skills: [{ name: "pdf" }] });
     assert.deepEqual(out.skills, [
-      { name: "pdf", sources: [], invocations: 0, reads: 0, partial_reads: 0, last_at: null, via: [], catalog: true },
+      { name: "pdf", sources: [], invocations: 0, reads: 0, partial_reads: 0, last_at: null, via: [], catalog: true, hash: null },
     ]);
+  });
+
+  it("a delivery hash is the sha256 hex the skill fingerprint emits, or nothing", () => {
+    // TP-0589 — the hash is the one `skillFingerprint` definition; anything else
+    // cannot be compared against the origin ledger, so it is refused.
+    refuses(() => normalizeSessionTelemetry({ skills: [{ name: "x", hash: "deadbeef" }] }), "skills[0].hash");
+    refuses(() => normalizeSessionTelemetry({ skills: [{ name: "x", hash: 42 }] }), "skills[0].hash");
+    const out = normalizeSessionTelemetry({ skills: [{ name: "x", hash: null }] });
+    assert.equal(out.skills[0].hash, null);
   });
 
   it("accepts a real zero and never invents one", () => {
@@ -154,6 +165,7 @@ describe("domain/session-telemetry — normalise", () => {
     refuses(() => normalizeSessionTelemetry({ skills: [{ name: "x", invocations: -1 }] }), "skills[0].invocations");
     refuses(() => normalizeSessionTelemetry({ skills: [{ name: "" }] }), "skills[0].name");
     refuses(() => normalizeSessionTelemetry({ skills: [{ name: "x", sources: [1] }] }), "skills[0].sources");
+    refuses(() => normalizeSessionTelemetry({ skills: [{ name: "x", hash: "zz" }] }), "skills[0].hash");
   });
 });
 

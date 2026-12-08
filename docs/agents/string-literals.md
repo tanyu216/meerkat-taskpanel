@@ -145,13 +145,15 @@ the loop meaning to its constant, keep the local meaning spelled.
 | `running` | ledger row `LEDGER_STATUS.RUNNING`; pool `POOL_VERDICT.RUNNING`; supervisor `SUPERVISOR_VERDICT.RUNNING` | worker/session record phase; board `running` / `presence.running`; continue-lock acquisition reason |
 | `done` | queue row `QUEUE_STATUS.DONE` | card status `STATUS_DONE`; CLI flag / message word; watch outcome; browser mirror |
 | `starting` | pool `POOL_VERDICT.STARTING` | subscriber connection state; TaskPanel guard state; continue-lock reason |
-| `absent` | supervisor `SUPERVISOR_VERDICT.ABSENT` | lane landing state; close-out card state; peer-liveness evidence; role-record state; cron unit presence |
+| `absent` | supervisor `SUPERVISOR_VERDICT.ABSENT` | lane landing state; close-out card state; peer-liveness evidence; role-record state; cron unit presence; the config file's presence state |
 | `question` | queue kind `QUEUE_KIND.QUESTION` | `COMMENT_KIND.QUESTION`; waiting-reason kind; CLI flag / wire field name |
 | `pending` | queue row `QUEUE_STATUS.PENDING` | `INTAKE_STATUS.PENDING`; acceptance report row status |
 | `busy` | supervisor `SUPERVISOR_VERDICT.BUSY` | the cards-queue file lock's busy reason |
 | `partial` | supervisor `SUPERVISOR_VERDICT.PARTIAL` | `ACCEPTANCE_STATUS.PARTIAL` |
 | `external` | control mode `CONTROL_MODE.EXTERNAL` | the `BLOCKED_REASON.EXTERNAL` declaration |
-| `handoff`, `processing`, `dispatched`, `spawned`, `completed`, `gone`, `unresponsive`, `wedged`, `configured-idle`, `internal` | their one loop constant | none in the tree; a new local meaning needs a recorded allow-list row |
+| `completed` | ledger row `LEDGER_STATUS.COMPLETED`; delivery record `DELIVERY_OUTCOME.COMPLETED` | none in the tree — delivery sites bind `DELIVERY_OUTCOME.COMPLETED` (TP-0637) |
+| `failed` | queue row `QUEUE_STATUS.FAILED` / ledger row `LEDGER_STATUS.FAILED`; delivery record `DELIVERY_OUTCOME.FAILED` | the card-turn outcome, the CLI flag and the board/browser mirrors have their own rows (delivery sites bind `DELIVERY_OUTCOME.FAILED`, TP-0637) |
+| `handoff`, `processing`, `dispatched`, `spawned`, `gone`, `unresponsive`, `wedged`, `configured-idle`, `internal` | their one loop constant | none in the tree; a new local meaning needs a recorded allow-list row |
 
 `LIVE_STATUSES` keeps `reattaching` as a plain literal: it is a legacy live-status a stale
 `subagents.state.json` row may carry, with no writer in this tree. It is **not** a
@@ -490,7 +492,7 @@ of a domain value.
 | `off` | `src/foundation/log.mjs` | the log level name and its aliases | exempt — log-level vocabulary |
 | `off` | `src/foundation/scheduling.mjs` | the `off` acceptance mode | bind `ACCEPTANCE_MODE.OFF` |
 | `off` | `src/orchestrator/passes.mjs` | an on/off display word in the startup log | exempt — presentation word in a log line |
-| `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | exempt — the label-GC switch's two-word vocabulary (TP-0561's hot reload re-spells it; baseline 2 → 3) |
+| `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | bind `LABEL_GC_OFF` — the label-GC switch's own constant |
 | `off` | `web/src/components/combo/ComboField.vue` | the `autocomplete: "off"` HTML attribute value | exempt — language-necessary — an HTML attribute value |
 | `out_of_bounds` | `src/foundation/sla-patrol.mjs` | the blocked reason releasable by an assignee change | bind `BLOCKED_REASON.OUT_OF_BOUNDS` |
 | `parent` | `src/cli/commands/issue.mjs` | the table column label and the `--parent` flag/key | exempt — field / CLI / UI position |
@@ -553,7 +555,7 @@ of a domain value.
 | `review` | `src/core/domain/evolution.mjs` | the evolution evaluation word | exempt — evaluation vocabulary (`review` vs a command) — declared in its owning module |
 | `review` | `src/core/storage/md/sections.mjs` | the evaluation word's render fallback | exempt — the same evaluation vocabulary |
 | `review` | `src/foundation/wire.mjs` | the review card kind and the wire `role` | bind `TASK_KIND.REVIEW` |
-| `review` | `src/orchestrator/session.mjs` | the lane word in the ledger `lastResult` / turn-failed message — the live settlement, TP-0576's crash-recovery rebuild, and the failure text | exempt — presentation label in a session message (TP-0576's drain rebuild re-spells it; baseline 2 → 3, TP-0637) |
+| `review` | `src/orchestrator/session.mjs` | a word in a turn-result / turn-failed message (live settlement `lastResult` and fallback error text; crash-recovery drain moved to `session-drains.mjs`) | exempt — presentation label in a session message (baseline 2) |
 | `review` | `web/src/lib/evolution.js` | the ledger's report source | exempt — provenance label (`review`/`delivery`) |
 | `running` | `src/cli/commands/board.mjs` | a display word (`running` / `not running`) | exempt — presentation word |
 | `running` | `src/core/commands/agent-sessions.mjs` | a session's live status | bind `SESSION_STATUS.RUNNING` |

@@ -1,7 +1,10 @@
 # The role layer
 
-A **role** is a standalone skill: `skills/<role>/` carries `SKILL.md` (the workflow), `role.json`
-(the machine-readable identity, with the `meerkat-role` marker) and `references/`. The board
+A **role** is a standalone skill: `skills/<role>/` carries `SKILL.md` (the workflow) and `role.json`
+(the machine-readable identity, with the `meerkat-role` marker). The standard roles fall into two
+lanes — `worker` (`Developer`, `Tester`, `Worker`) and `reviewer` (`Reviewer`) — while `Director`
+(`skills/director/SKILL.md`) serves as the read-only decision hub. Each lane carries a built-in
+fallback prompt in `src/foundation/scheduling.mjs` when its skill is missing or fails to load. The board
 does not know roles; `taskd` stores a card's assignee as an actor id, and every role decision is
 made on the host that discovered the skills. This page describes discovery, routing, the local
 catalog, the skills' wording discipline and the one place roles touch a write.

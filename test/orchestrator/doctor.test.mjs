@@ -1853,6 +1853,40 @@ describe("taskctl doctor — looping cards", () => {
     assert.ok(report.attention_reasons.includes("looping: 2"));
   });
 
+  // TP-0601: the dispatch hold stamps `meta.loop_hold_code` on the card it
+  // parks, so the park is visible here with the branch's reject code — a hold
+  // that writes no marker is still a blocked card (the case above), but the
+  // stamped one is the evidence row.
+  it("lists a dispatch-held card under looping.held with its reject code", async () => {
+    const dir = tempDir();
+    const { script } = sentinel(dir, {
+      tasks: [
+        {
+          id: "id-801",
+          identifier: "T-801",
+          title: "Parked by the loop",
+          status: "blocked",
+          delivery_round: 2,
+          blocked_reason: "resource",
+          status_changed_at: at(25 * MIN),
+          meta: { loop_hold_code: "DISPATCH_FAILED", loop_hold_at: at(25 * MIN) },
+        },
+      ],
+    });
+    seedState(dir);
+
+    const report = doctorReport(optsFor(dir, script), { HOME: dir }, deps());
+
+    assert.deepEqual(
+      report.looping.held.map((card) => [card.ref, card.code, card.e_code]),
+      [["T-801", "DISPATCH_FAILED", null]],
+      "the dispatch hold's reject code is the evidence row",
+    );
+    assert.equal(report.looping.held[0].age_ms, 25 * MIN);
+    assert.ok(report.attention_reasons.includes("looping: 1"));
+    assert.equal(report.ok, true);
+  });
+
   it("reports nothing at the thresholds' edge", () => {
     const dir = tempDir();
     const { script } = sentinel(dir, {
