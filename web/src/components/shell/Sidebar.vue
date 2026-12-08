@@ -25,6 +25,7 @@ import {
   isAgentKind,
   platformForActor,
   selectProject,
+  waitingByProject,
   waitingCount,
   writeAssigneeFilter,
 } from "../../stores/board.js";
@@ -70,6 +71,7 @@ const projects = computed(() =>
     // array holds only the *current* project's tasks, so reading `.length` here
     // filled one row in three (Terry's fidelity finding, 2026-10-12).
     count: project.task_count ?? null,
+    waiting: waitingByProject.value.get(project.id) ?? 0,
     rank: index + 1,
     score: board.orderDebug[project.id]?.total ?? 0,
   })),
@@ -132,6 +134,15 @@ const agents = computed(() => {
 const ROUTABLE = ["board", "list", "activity", "waiting"];
 function onNav(item) {
   if (ROUTABLE.includes(item)) navigate(item);
+}
+
+/**
+ * Choosing a project from the sidebar while on the board-wide waiting desk
+ * switches to that project and lands on its kanban board (TP-0661).
+ */
+function onSelectProject(id) {
+  if (id !== board.currentProjectId) selectProject(id).catch(() => {});
+  if (view.value === "waiting") navigate("board");
 }
 
 /**
@@ -237,7 +248,7 @@ function onAssignee(name) {
           :data-order-score="project.score"
           :aria-current="project.id === board.currentProjectId ? 'page' : undefined"
           :title="project.name"
-          @click="selectProject(project.id).catch(() => {})"
+          @click="onSelectProject(project.id)"
         >
           <!-- The prefix monogram is the rail's stand-in for the name, so it is
                desktop-hidden and rail-visible — one element, two faces
@@ -271,12 +282,25 @@ function onAssignee(name) {
                rail's hide hook, and no longer carries `data-project-count` at
                all — so the hook names the number and only the number. `0`
                renders, an unknown count (`null`) does not. -->
+          <!-- TP-0661 — when a project has waiting items, a brand-coloured
+               waiting badge replaces `task_count`; at 0 it falls back to
+               `task_count`. Both stay resident and swap via `hidden`, keeping
+               B03's `[data-project-count]` contract intact while painting only
+               the active badge. -->
           <span
             v-if="project.count !== null"
             class="badge badge-sm td-count"
             :data-project-count="project.count"
             data-side-count
+            :hidden="project.waiting > 0"
           >{{ project.count }}</span>
+          <span
+            class="badge badge-sm td-mono td-project-waiting bg-primary text-primary-content"
+            :data-project-waiting="project.waiting"
+            data-side-count
+            :hidden="project.waiting === 0"
+            :title="$t('sidebar.projectWaiting', project.waiting)"
+          >{{ project.waiting }}</span>
         </button>
       </div>
     </section>

@@ -73,7 +73,7 @@ the board. Actors are created by use and are never renamed or deleted.
 _Avoid_: user, owner, person
 
 **Actor kind**:
-Which application wrote: a platform slug (`claude`, `codex`, `pi`, `openclaw`), the board's
+Which application wrote: a platform slug (`claude`, `codex`, `pi`, `antigravity`, `openclaw`), the board's
 own `system`, or `human` — the one reserved value a caller may not
 declare. It is recorded on every write and read back as `author_kind` / `owner_kind`;
 the CLI flag is `--actor-kind`. It is **not** the identity: that is the actor id
@@ -529,12 +529,20 @@ _Avoid_: worker pool, daemon, agent team
 
 **Primary agent kind**:
 The explicit `--supervisor=enable` actor kind when one is named, else the first
-`claude|codex|pi` in normalized `--target` order (`--target all` → `claude`). It is the kind
+`claude|codex|pi|antigravity` in normalized `--target` order (`--target all` → `claude`). It is the kind
 `install.sh` gives the team skills — the director, the chat console, `meerkat-setup`,
 `coding-init` and a fresh install's role skills. An upgrade refreshes a role on the kind that already carries it
 instead.
 _中文_: 主 agent kind
 _Avoid_: main platform, default agent, config key
+
+**Skill host**:
+A personal-assistant install target (`openclaw`, `workbuddy`, `doubao-gui`) that receives only
+the board skill (`meerkat-cli`) and the chat console (`meerkat-chat`). A skill host is not a
+loop actor kind: it carries no team or role skills, no per-kind config, and no scheduling unit,
+and `--target all` never includes it.
+_中文_: 技能宿主
+_Avoid_: agent kind (a skill host never runs the loop), platform
 
 **Intake request**:
 A human's free-text description of work, submitted before any card exists (`0007`). It is

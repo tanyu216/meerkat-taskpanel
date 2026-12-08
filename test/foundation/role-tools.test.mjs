@@ -11,9 +11,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  LANE_BOARD_VERBS,
   READ_ONLY_DENIED_TOOLS,
   READ_ONLY_LANES,
   isReadOnlyLane,
+  laneBoardVerbs,
   nativeAgentToolLines,
   readOnlyDeniedTools,
 } from "../../src/foundation/role-tools.mjs";
@@ -55,5 +57,69 @@ describe("lane tool surface", () => {
     assert.deepEqual(nativeAgentToolLines("reviewer", "codex"), []);
     assert.deepEqual(nativeAgentToolLines("director", "codex"), []);
     assert.equal(readOnlyDeniedTools("director", "codex"), null);
+  });
+});
+
+describe("lane board surface", () => {
+  it("is keyed by lane and carries only the decision lane today", () => {
+    assert.deepEqual(Object.keys(LANE_BOARD_VERBS), ["director"]);
+    assert.equal(laneBoardVerbs("director"), LANE_BOARD_VERBS.director);
+  });
+
+  it("gates nothing for the lanes without a board surface", () => {
+    // A missing entry is an unrestricted lane — the worker's surface is the whole
+    // board, and a human terminal never carries the lane env at all.
+    for (const lane of ["worker", "reviewer", "mystery", undefined, ""]) {
+      assert.equal(laneBoardVerbs(lane), null, `${lane}: no gate`);
+    }
+  });
+
+  it("is the decision whitelist: the decisions' reads and writes, nothing else", () => {
+    // The audit's result (TP-0594): every command the loop's question prompt and
+    // the director skill name, and none of the work verbs. Frozen so a new
+    // command cannot join by drift.
+    assert.deepEqual([...LANE_BOARD_VERBS.director].sort(), [
+      // reads — the decision's facts
+      "comment list",
+      "intake get",
+      "intake list",
+      "issue get",
+      "issue list",
+      "project dir",
+      "relation list",
+      "role list",
+      // writes — the decision and the release
+      "comment add",
+      "intake complete",
+      "intake fail",
+      "issue assign",
+      "issue create",
+      "issue meta",
+      "issue move",
+      "issue update",
+      "relation add",
+    ].sort());
+  });
+
+  it("keeps the work verbs off the decision surface", () => {
+    const surface = LANE_BOARD_VERBS.director;
+    for (const verb of [
+      "issue claim",
+      "issue deliver",
+      "issue heartbeat",
+      "issue wait",
+      "issue archive",
+      "issue reopen",
+      "issue reconcile",
+      "attachment add",
+      "project map",
+      "role sync",
+      "worktree create",
+      "session set",
+      "report template",
+      "export md",
+    ]) {
+      assert.equal(surface.includes(verb), false, `${verb} is not a decision verb`);
+    }
   });
 });

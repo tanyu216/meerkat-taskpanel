@@ -131,14 +131,14 @@ it; use the value-file form when the shell's process list is a concern.
 
 ## What the installer places
 
-`install.sh` copies `meerkat-setup`, `coding-init`, `meerkat-director` and `meerkat-chat` to
+`install.sh` copies `meerkat-setup`, `coding-init`, `director` and `meerkat-chat` to
 the **primary kind**, and the board skill to every selected kind. Role skills go to the kinds
 that already carry them (a fresh role defaults to the primary kind).
 The runtime finds the director wherever it is installed, so its location is never a config
 value.
 
-Project initialization is not this step's: the scaffold and its build entry, the project
-documents, the `docs/agents/` project rules, agent instructions, the branch & worktree workflow
-and guard, CI gates and security toolchain ship with **`coding-init`**. Point at
-`<coding-init-skill-dir>/scripts/security-tools.mjs --check` and let the human run
-`/coding-init` after the architecture is approved.
+Project initialization is not this step's: system architecture design, the scaffold and its build
+entry, the project documents, the `docs/agents/` project rules, agent instructions, the branch &
+worktree workflow and guard, CI gates and security toolchain ship with **`coding-init`**. Point at
+`<coding-init-skill-dir>/scripts/security-tools.mjs --check` and let the human run `/coding-init`
+to design or read the architecture and initialize the project.

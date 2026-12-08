@@ -14,6 +14,7 @@
 | `REVIEW_PENDING` | 409 | A human closing a `human` card with current-round review cards still open, or leaving `auto` while one is open. |
 | `REVIEW_REQUIRED` | 409 | An `auto` or `human` card reaching `done` with no APPROVE verdict for the current round. |
 | `REVIEW_CARD_MARKER_INVALID` | 409 | A write tried to give a review card a non-`off` mode (flow B is never reviewed again). |
+| `REVIEW_AUTHOR_MISMATCH` | 409 | Agent report ≠ review `assignee_id` (`human` exempt). |
 | `VALIDATION_FAILED` | 400 | Unknown status; create in `in_progress`/`awaiting`; an epic's illegal initial status; an unknown `awaiting_reason`/`blocked_reason`; a malformed waiver; a `review_of` whose original is not `in_review`; a `review_of` that names a review card; a `review_round` that is not the original's current `delivery_round`; a markerless `kind=review`; a `parent` edge with a review card on either end. |
 | `ASSIGNEE_NOT_IN_CATALOG` | 400 | **CLI-only.** `issue create`/`issue assign` named an `--assignee` outside the local role catalog (`taskctl role list`) while the catalog is non-empty. `--force-create` admits it. A direct HTTP write never sees this check. |
 | `ASSIGNEE_NOT_REVIEWER` | 400 | **CLI-only.** A review card (`--review-of`) named an assignee that is not a reviewer-lane role; the catalog's `default_reviewer` is the default. `--force-create`, `--assignee-id` and a human assignee are refused on a review card. |
@@ -24,6 +25,7 @@
 | `not_claimable` | 409 | A claim on an epic. |
 | `EXECUTION_STATE_CORRUPT` | 500 | An `in_progress` work card has no holder (an unowned epic is the designed auto-start state). |
 | `REPORT_ROUND_MISMATCH` | 409 | A report names a round other than the card's current round, or duplicates `(task, round)`. |
+| `LANE_VERB_FORBIDDEN` | 409 | **CLI-only.** The session carries a restricted lane pin (`TASKCTL_LANE`, pinned by the loop at spawn) and the command is outside that lane's board surface — refused before any board contact; `details` name the lane and the command. The decision lane's surface is its whitelist: the work itself is a card for a worker. No pin, no gate. |
 
 `status` is a **move, never a patch**: `issue update` has no `--status`, and `PATCH {status}`
 is refused with `INVALID_TRANSITION`.

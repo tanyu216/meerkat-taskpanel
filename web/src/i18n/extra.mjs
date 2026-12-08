@@ -96,6 +96,7 @@ export const EXTRA = {
     "error.claimOnBacklog": "%s is in Backlog, where nothing can be claimed.",
     "error.acceptanceForbidden": "%s cannot be closed by you under this card's acceptance mode.",
     "error.reviewPending": "%s still has an open review for this delivery round — finish or cancel it first.",
+    "error.reviewAuthorMismatch": "Only this review card's assigned reviewer (or a human) may write its report.",
     "error.childrenOpen": "%s still has an unfinished child card — finish or cancel it first.",
     // ADR 0027 §6.1 — the evolution APPROVE gate. The two shaped failures have
     // their own sentences; this one is the generic "not every criterion is met".
@@ -328,6 +329,13 @@ export const EXTRA = {
     "waiting.open.unblock": "Unblock %s",
     "waiting.open.accept": "Accept %s",
     "waiting.preview.acceptance": "Round %s · %s acceptance items",
+    // TP-0661 — app-only copy for the global inbox desk (the prototype's static
+    // markup has no live submit state, empty-actor fallback, or switcher swap).
+    "topbar.allProjects": "All projects",
+    "sidebar.projectWaiting": "%s waiting on you",
+    "waiting.reply.sending": "Sending…",
+    "waiting.reply.aria": "Reply to %s",
+    "waiting.reply.placeholderAny": "Write a reply…",
     // The event vocabulary the prototype never had: archive, sessions, import
     // progress, and the generic fallback an unknown event reads as.
     "activity.archived": "archived this task",
@@ -398,6 +406,7 @@ export const EXTRA = {
     "error.claimOnBacklog": "%s 位于 Backlog，其中的卡片不能认领。",
     "error.acceptanceForbidden": "按这张卡的验收模式，%s 不能由你关闭。",
     "error.reviewPending": "%s 本轮仍有一张未解决的审核卡 —— 请先完成或取消它。",
+    "error.reviewAuthorMismatch": "只有该审核卡指派的评审者（或人工）才能写入报告。",
     "error.childrenOpen": "%s 仍有未完成的子任务卡 —— 请先完成或取消它。",
     "error.acceptanceIncomplete": "本轮报告未能满足全部冻结的验收判据。",
     "error.evolutionCriterionNa": "冻结的持续改进判据不能用“不适用”作答 —— 请给出证据，或驳回本轮。",
@@ -534,6 +543,13 @@ export const EXTRA = {
     "waiting.open.unblock": "解除阻塞 %s",
     "waiting.open.accept": "验收 %s",
     "waiting.preview.acceptance": "第 %s 轮 · %s 条验收项",
+    // TP-0661 — 跨项目收件箱台的应用侧独有文案（顶栏全板范围、侧栏徽标提示、
+    // 卡内联回复发送中与无障碍标签）。
+    "topbar.allProjects": "全部项目",
+    "sidebar.projectWaiting": "%s 件在等你",
+    "waiting.reply.sending": "发送中…",
+    "waiting.reply.aria": "回复 %s",
+    "waiting.reply.placeholderAny": "输入回复…",
     "activity.archived": "归档了任务",
     "activity.session": "记录了会话",
     "activity.progress": "记录了进度",

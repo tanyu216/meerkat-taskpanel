@@ -30,7 +30,7 @@ const CREATE = read("skills/meerkat-cli/references/scenarios/create.md");
 const EPIC = read("skills/meerkat-cli/references/lifecycle/epic-splitting.md");
 const DOC = read("docs/agents/epic-graphs.md");
 const ASSET = read("skills/coding-init/assets/epic-graphs.md");
-const TRIAGE = read("skills/meerkat-director/references/triage.md");
+const TRIAGE = read("skills/director/SKILL.md");
 const ADMIN = read("docs/agents/create-card.md");
 
 describe("generic layer: no classification contract", () => {
@@ -82,11 +82,11 @@ describe("epic graph: one source, absent by default", () => {
 
   it("maps graph B's stages to the right role and mode", () => {
     for (const row of [
-      "| design | Jobs | human | — | none |",
-      "| dev | Linus | auto | design | yes |",
-      "| test-design | Turing | auto | design | yes |",
-      "| test-exec | Turing | auto | dev, test-design | yes |",
-      "| product-acceptance | Jobs | auto | test-exec | yes |",
+      "| design | Worker | human | — | none |",
+      "| dev | Developer | auto | design | yes |",
+      "| test-design | Tester | auto | design | yes |",
+      "| test-exec | Tester | auto | dev, test-design | yes |",
+      "| product-acceptance | Worker | auto | test-exec | yes |",
     ]) {
       assert.ok(DOC.split("\n").includes(row), `the graph carries ${row}`);
     }
@@ -172,19 +172,17 @@ describe("epic graph recipe", () => {
 });
 
 describe("director triage: the same convention", () => {
-  it("reads the graph, adopts a delivered producer and only fills the missing stages", () => {
+  it("reads the graph, reuses existing cards and fills only missing stages", () => {
     assert.match(TRIAGE, /docs\/agents\/epic-graphs\.md/);
-    assert.match(TRIAGE, /graph's `Epic mode`/, "the epic's mode is the graph's");
-    assert.match(TRIAGE, /Adopt the delivered producer\s+as its matching stage/i);
-    assert.match(TRIAGE, /fill only what is missing/i);
-    assert.match(TRIAGE, /--parent <epic> --target <stage-id>/);
+    assert.match(TRIAGE, /reuse existing\s+downstream cards/i);
+    assert.match(TRIAGE, /create only missing ones/i);
     assert.doesNotMatch(TRIAGE, /taskctl issue create/, "the generic create block stays in the prompt/recipe");
     assert.doesNotMatch(TRIAGE, /--idem/, "no second idempotency for a graph stage");
   });
 
   it("keeps the E1 check for a scope-expanding child", () => {
-    assert.match(TRIAGE, /business\s+strategy \(E1\)/i);
-    assert.match(TRIAGE, /create it when the director is sure/i);
-    assert.match(TRIAGE, /when it is unsure[\s\S]{0,80}escalat/i);
+    assert.match(TRIAGE, /business\s+strategy\/scope expansion \(`E1`\)/i);
+    assert.match(TRIAGE, /Decide every open matter/i);
+    assert.match(TRIAGE, /Escalate to the human only when unsure/i);
   });
 });

@@ -2144,6 +2144,27 @@ five items. Its frame is therefore driven by the capture script moving two attri
 queue stands down and the empty state stands up — the same arrangement the activity design's own
 empty-state frames used, and the same disclosure.
 
+**Revision, 2026-12-07 (TP-0661 — cross-project global inbox desk).** `/waiting` (B27) is
+promoted from a per-project projection to a board-wide inbox desk (`design/specs/cross-project-waiting.md`
+§4, A direction + C's duty board and inline reply seat; B03 nav count unchanged at 4):
+
+- **Un-narrowed board-wide read.** The queue derives from a single board-wide non-terminal read
+  (`GET /api/v1/tasks?active=1`, no `project_id`), immune to both board filters and the sidebar's
+  assignee narrowing (reversing TP-0021's per-project assignee narrowing, which would silently hide
+  cross-project owed items). The nav pill and sidebar `[data-project-waiting]` badges share the
+  same derivation.
+- **Grouped desk + tabs + inline reply.** Rows carry a `[data-waiting-project]` badge (`prefix` +
+  name) and `data-waiting-age="fresh|warn|stale"` (`>12h` amber, `>72h` red — single named rule),
+  group under `question | blocked | acceptance` with `[data-waiting-tabs]` as pure appearance
+  filtering, and offer `[data-waiting-reply]` inline on `question` rows (wired to `addComment`).
+- **Duty board + pulse rail.** `[data-waiting-rail]` shows per-project `running / in_review`
+  (「在审」) and waiting counts plus board totals; at 0 items `[data-waiting-empty]` (B12 `-lg`)
+  pairs with `[data-waiting-duty]` showing per-project `running / in_review / todo` and next card.
+- **Sidebar & topbar.** Sidebar project rows swap `[data-project-count]` for a brand-coloured
+  `[data-project-waiting]` badge when waiting > 0 (falling back to `task_count` at 0); the topbar
+  project switcher shows `All projects` / `全部项目` on `/waiting` and jumps to the chosen project's
+  kanban board on selection.
+
 ### 30.5 Checked
 
 `verify/probe-waiting.mjs` (the card's workspace, not the repository) drives a real Chromium

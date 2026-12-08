@@ -310,7 +310,7 @@ describe("cli/session — telemetry flags (TP-0416)", () => {
         ]),
       );
       assert.deepEqual(set.session.telemetry.skills, [
-        { name: "meerkat-cli", sources: ["skill-tool"], invocations: 2, reads: 0, partial_reads: 0, last_at: null, via: [], catalog: true },
+        { name: "meerkat-cli", sources: ["skill-tool"], invocations: 2, reads: 0, partial_reads: 0, last_at: null, via: [], catalog: true, hash: null },
       ]);
 
       for (const bad of ["not-json", '{"name":"x"}']) {

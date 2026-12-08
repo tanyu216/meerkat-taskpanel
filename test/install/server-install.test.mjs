@@ -9,6 +9,7 @@
 
 import assert from "node:assert/strict";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -22,7 +23,13 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, describe, it } from "node:test";
 
-import { installServer, planWebInstall } from "../../scripts/install/lib/server-install.mjs";
+import {
+  installServer,
+  planWebInstall,
+  readInstallState,
+  srcDigest,
+  verifySrcCopy,
+} from "../../scripts/install/lib/server-install.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const dirs = [];
@@ -175,5 +182,74 @@ describe("server-install — the tree", () => {
     const report = installServer({ root: source, dest, skipWebBuild: true });
     assert.equal(report.ok, false);
     assert.match(report.error, /src is missing|is missing/);
+  });
+});
+
+// BM-18: the install reconciles after the write — the digest that gates every
+// restart decision must describe the tree that actually landed, not the tree
+// the copy was asked to produce (the Multica "read the commit back after the
+// checkout" discipline; here the digest is the commit-number analogue).
+describe("server-install — reconciliation (BM-18)", () => {
+  it("records the destination tree's digest, not just the source's intent", () => {
+    const source = sourceRoot();
+    const dest = join(tempDir("server-recon"), ".meerkat-taskpanel");
+    const report = installServer({ root: source, dest, skipWebBuild: true });
+    assert.equal(report.ok, true, report.error);
+    assert.equal(
+      srcDigest(join(dest, "src")),
+      report.srcDigest,
+      ".install-state.json's digest must match the copied tree on disk",
+    );
+    assert.equal(readInstallState(dest)?.srcDigest, report.srcDigest);
+  });
+
+  it("verifySrcCopy: every source file landed; extras are allowed, divergence is not", () => {
+    const source = tempDir("server-recon-src");
+    const tree = tempDir("server-recon-dest");
+    mkdirSync(join(source, "server"), { recursive: true });
+    mkdirSync(join(tree, "server"), { recursive: true });
+    writeFileSync(join(source, "server", "main.mjs"), "// server\n");
+    writeFileSync(join(source, "cli.mjs"), "// cli\n");
+    cpSync(join(source), join(tree), { recursive: true, force: true });
+
+    // Extra files are legitimate — a non-`--force` upgrade keeps stale files.
+    writeFileSync(join(tree, "stale.mjs"), "// extra\n");
+    const good = verifySrcCopy(source, tree);
+    assert.equal(good.ok, true, good.error);
+
+    // A drifted managed file is a refusal, named.
+    writeFileSync(join(tree, "server", "main.mjs"), "// drifted\n");
+    const drifted = verifySrcCopy(source, tree);
+    assert.equal(drifted.ok, false);
+    assert.match(drifted.error, /reconciliation failed/);
+    assert.match(drifted.error, /server\/main\.mjs/);
+    assert.match(drifted.error, /re-run/);
+
+    // A missing managed file is a refusal, named.
+    rmSync(join(tree, "cli.mjs"));
+    writeFileSync(join(tree, "server", "main.mjs"), "// server\n");
+    const missing = verifySrcCopy(source, tree);
+    assert.equal(missing.ok, false);
+    assert.match(missing.error, /cli\.mjs/);
+    assert.match(missing.error, /missing/);
+  });
+
+  it("the digest answers for the bytes on disk after every run, including a repair", () => {
+    const source = sourceRoot();
+    const dest = join(tempDir("server-recon-fail"), ".meerkat-taskpanel");
+    const first = installServer({ root: source, dest, skipWebBuild: true });
+    assert.equal(first.ok, true, first.error);
+
+    // Drift the installed tree under the installer (the failure this discipline
+    // exists to catch would look like this from the outside). The next install's
+    // unconditional copy repairs it, and the record must describe the repaired
+    // bytes — never a stale intent.
+    writeFileSync(join(dest, "src", "server", "main.mjs"), "// drifted on the target\n");
+    assert.notEqual(srcDigest(join(dest, "src")), first.srcDigest);
+
+    const repaired = installServer({ root: source, dest, skipWebBuild: true });
+    assert.equal(repaired.ok, true, repaired.error);
+    assert.equal(srcDigest(join(dest, "src")), repaired.srcDigest);
+    assert.equal(readInstallState(dest)?.srcDigest, repaired.srcDigest);
   });
 });

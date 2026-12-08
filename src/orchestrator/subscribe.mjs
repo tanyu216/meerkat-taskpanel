@@ -54,7 +54,7 @@ import { beginBootHealth } from "./boot-health.mjs";
 import { isInterruptActivity, requestInterrupt } from "./interrupts.mjs";
 import { parseArgs, resolveLoopConfig, selectMode, USAGE } from "./options.mjs";
 import { createLogger, saveSubscribeState, streamCli, subscribeStatePath } from "./runtime.mjs";
-import { runContinueOnce } from "./runners.mjs";
+import { runContinueOnce } from "./passes.mjs";
 
 /** The reconnect ladder: 1 s, 2 s, 4 s … capped at 30 s. */
 export function nextBackoff(current) {

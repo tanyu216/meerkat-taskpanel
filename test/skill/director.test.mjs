@@ -29,37 +29,18 @@ import {
 import { STATUSES } from "../../src/core/domain/enums.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const DIRECTOR_SKILL = join(ROOT, "skills", "meerkat-director");
-const DIRECTOR_SKILL_NAME = "meerkat-director";
+const DIRECTOR_SKILL = join(ROOT, "skills", "director");
+const DIRECTOR_SKILL_NAME = "director";
 
-describe("director skill: docs only", () => {
-  it("carries only its decision charter and policy, and no execution body", () => {
+describe("director skill: single-file workflow charter", () => {
+  it("carries only SKILL.md and no execution body or fragmented references", () => {
     assert.ok(existsSync(join(DIRECTOR_SKILL, "SKILL.md")), "the skill must keep its charter");
-    for (const name of [
-      "core.md",
-      "intake.md",
-      "question.md",
-      "route.md",
-      "triage.md",
-      "replan.md",
-      "escalation.md",
-      "rounds.md",
-    ]) {
-      assert.ok(
-        existsSync(join(DIRECTOR_SKILL, "references", name)),
-        `references/${name} must land`,
-      );
-    }
-    assert.equal(
-      existsSync(join(DIRECTOR_SKILL, "references/operation.md")),
-      false,
-      "the operator mechanics are not the director's charter",
-    );
-    for (const retired of ["manifest.txt", "scripts", "templates", "src", "body"]) {
+    assert.equal(existsSync(join(DIRECTOR_SKILL, "role.json")), false, "director is not a worker/reviewer role");
+    for (const retired of ["references", "manifest.txt", "scripts", "templates", "src", "body"]) {
       assert.equal(
         existsSync(join(DIRECTOR_SKILL, retired)),
         false,
-        `the supervisor ships with the toolkit; the director must not carry ${retired}`,
+        `the director skill stays single-file and must not carry ${retired}`,
       );
     }
   });
@@ -82,344 +63,36 @@ describe("director skill: SKILL.md", () => {
     assert.equal(text.includes("$ARGUMENTS"), false);
   });
 
-  it("names the four decisions and their moves", () => {
-    assert.match(text, /`question`/);
-    assert.match(text, /`route`/);
-    assert.match(text, /`triage`/);
-    assert.match(text, /`replan`/);
-    assert.match(text, /`checkpoint`/);
-    assert.match(text, /references\/replan\.md/, "the replan program has its own file");
-    assert.match(text, /escalation/i);
-    assert.match(text, /note/i);
-    assert.match(text, /assign/i);
-    assert.match(text, /`awaiting`/);
-    assert.match(text, /E1[–-]E5/);
-  });
-
-  it("names the triage close-out and routes its dispositions to triage.md", () => {
-    assert.match(text, /close it out/i);
-    assert.match(text, /one disposition per open item/i);
-    assert.match(
-      text,
-      /references\/triage\.md/,
-      "the four dispositions have one home in the triage ledger",
-    );
-  });
-
-  it("states the decision boundary without restating the scheduler", () => {
-    assert.match(text, /stay with the board and the roles/i);
-    assert.match(text, /Claims, execution and closure belong to the roles, the board and the human/i);
-    assert.match(text, /the decision and the release/i);
-    assert.match(text, /a note records the answer/i, "the release concludes; the note records");
-    assert.doesNotMatch(
-      text,
-      /deterministic passes|patrol|workflow|poll|queue|row|attempt|retry|session|prompt/i,
-    );
-    assert.doesNotMatch(text, /taskctl/i);
-  });
-
-  it("names the ladder, the board contract and the single decision-authority source", () => {
+  it("names all decision types, the ladder, design principles and E1-E5 escalation", () => {
+    assert.match(text, /\bIntake\b/);
+    assert.match(text, /\bRoute\b/);
+    assert.match(text, /\bQuestion\b/);
+    assert.match(text, /\bTriage\b/);
+    assert.match(text, /\bReplan\b/);
+    assert.match(text, /\bCheckpoint\b/);
     assert.match(text, /worker\s+→\s+director\s+→\s+human/);
-    assert.match(text, /single decision-authority source/);
-    assert.match(text, /references\/core\.md/);
-    assert.match(
-      text,
-      /Call the `meerkat-cli` board skill/,
-      "the board contract is a call, not a passive reference",
-    );
+    assert.match(text, /six design principles/i);
+    assert.match(text, /E1–E5/);
   });
 
-  it("carries the criterion at charter level and points at the shared core", () => {
-    const opening = text.slice(0, text.indexOf("## What you receive"));
-    assert.match(opening, /most correct solution/i);
-    assert.match(opening, /permanent fix/i);
-    assert.match(opening, /six design principles/i);
-    assert.match(opening, /implementation speed and\s+workload/i);
-    assert.match(opening, /references\/core\.md/);
-  });
-});
-
-describe("director skill: references", () => {
-  const refsDir = join(DIRECTOR_SKILL, "references");
-  const ref = (name) => readFileSync(join(refsDir, name), "utf8");
-
-  it("is the shared core plus one file per decision and the round method", () => {
-    assert.deepEqual(
-      readdirSync(refsDir)
-        .filter((name) => name.endsWith(".md"))
-        .sort(),
-      ["core.md", "escalation.md", "intake.md", "question.md", "replan.md", "rounds.md", "route.md", "triage.md"],
-    );
+  it("stays workflow-only without scheduler internals, taskctl commands or install prose", () => {
+    assert.doesNotMatch(text, /\btaskctl\b/i);
+    assert.doesNotMatch(text, /install\.sh|--supervisor=/);
+    assert.match(text, /Read-only decision lane/i);
+    assert.match(text, /never claim work cards/i);
   });
 
-  it("keeps the ladder, the director's authority and the recording in the shared core", () => {
-    const core = ref("core.md");
-    assert.match(core, /worker  →  director  →  human/);
-    assert.match(core, /The director decides/);
-    assert.match(core, /## The default/);
-    assert.match(core, /director decides every open matter/i);
-    assert.match(core, /reserves the human only for an unsure/i);
-    assert.match(core, /The reviewer/);
-    assert.match(core, /## Recording/);
-    assert.match(core, /awaiting/);
-    assert.doesNotMatch(core, /## Decision rounds/);
-    assert.doesNotMatch(core, /## The human decides/);
-  });
-
-  it("puts the criterion between the ladder and the director's authority", () => {
-    const core = ref("core.md");
-    const ladder = core.indexOf("## The ladder");
-    const criterion = core.indexOf("## The criterion");
-    const decides = core.indexOf("## The director decides");
-    assert.ok(ladder >= 0 && criterion > ladder && decides > criterion);
-    assert.equal((core.match(/^## The criterion$/gm) ?? []).length, 1);
-
-    const section = core.slice(criterion, decides);
-    assert.match(section, /most correct solution/i);
-    assert.match(section, /removes the cause[\s\S]{0,40}permanently and effectively/i);
-    assert.match(section, /Correctness\s+alone ranks/i);
-    assert.match(section, /implementation speed and workload/i);
-    assert.match(section, /stopgap[\s\S]{0,200}permanent fix/i);
-    for (const principle of [
-      /simple/i,
-      /reliable/i,
-      /efficient/i,
-      /elegant/i,
-      /not\s+over-engineered/i,
-      /high\s+cohesion,\s+low\s+coupling/i,
-    ]) {
-      assert.match(section, principle, "the six design principles measure the decision");
-    }
-    assert.match(section, /decision map in `escalation\.md`/i);
-  });
-
-  it("puts the worker boundary and the question rule in question.md", () => {
-    const question = ref("question.md");
-    assert.match(question, /worker/i);
-    assert.match(question, /default is\s+the director's/i, "the director decides by default");
-    assert.match(
-      question,
-      /an item the map reserves goes up \(`escalation\.md`/i,
-      "only the map's reserved item escalates; the unsure definition has one home",
-    );
-    assert.match(question, /one round is one question per card/i);
-    assert.equal(
-      (question.match(/one round is one question per card/gi) ?? []).length,
-      1,
-      "the rule is stated once",
-    );
-  });
-
-  it("puts the route rule in route.md", () => {
-    const route = ref("route.md");
-    assert.match(route, /one accountable role/i);
-    assert.match(route, /Worker/);
-    assert.match(route, /role catalog/i);
-  });
-
-  it("reads a universal outcome as an evolution candidate, not a task", () => {
-    const intake = ref("intake.md");
-    assert.match(intake, /\*every run\*/, "the universal signal is named");
-    assert.match(intake, /永远/, "the signal is shown in the language people use");
-    assert.match(intake, /evolution candidate/, "the reading is named");
-    assert.match(intake, /no bugs/i, "the bug-free outcome is a signal");
-    assert.match(intake, /production-ready/i, "release readiness is a signal");
-    assert.match(intake, /continuously improve/i, "continuous improvement is a signal");
-    assert.match(
-      intake,
-      /unclaimable[\s\S]{0,120}costs nothing until a person confirms/i,
-      "an ambiguous description takes the free draft path",
-    );
-  });
-
-  it("reads the goal against the stated criteria in an evolution draft", () => {
-    // The draft is the last moment the goal can be strengthened before the person
-    // freezes it: each property the goal promises needs a criterion that measures it,
-    // and a proposed addition travels with the confirm request.
-    const intake = ref("intake.md");
-    const section = intake.slice(intake.indexOf("## When the description is an evolution"));
-    assert.match(section, /goal/i, "the goal is read against the list");
-    assert.match(section, /property|properties/i, "each promised property is named");
-    assert.match(section, /criterion/i, "the property maps to a criterion");
-    assert.match(section, /confirm.request/i, "a proposed addition travels with the confirmation");
-    assert.match(section, /evaluation method/i, "the proposal carries its evaluation method");
-    assert.match(section, /person confirms|confirms it/i, "the person freezes the proposal");
-  });
-
-  it("looks past the frozen criteria at a checkpoint", () => {
-    // The review judges the frozen criteria; the checkpoint is the one moment the
-    // iteration asks whether those criteria still cover the goal. The divergence is
-    // bounded and every candidate is dispositioned; a criterion, goal or cap is the
-    // person's.
-    const replan = ref("replan.md");
-    assert.match(replan, /at a checkpoint/i, "the checkpoint turn is named");
-    assert.match(replan, /goal/i, "the goal is the divergence input");
-    assert.match(replan, /at most five/i, "the candidate list is bounded");
-    assert.match(replan, /evidence/i, "a candidate cites evidence");
-    assert.match(replan, /disposition/i, "every candidate ends in one disposition");
-    for (const disposition of ["created", "declined", "escalated"]) {
-      assert.match(replan, new RegExp(disposition, "i"), `the ${disposition} disposition`);
-    }
-    assert.match(replan, /E2/, "a goal change is the person's");
-  });
-
-  it("delegates a bounded lens at a checkpoint and a replan", () => {
-    // ADR 0036: the divergence may run as at most three one-shot lens children,
-    // one lens each; the parent verifies, dispositions, writes and counts, and a
-    // kind without subagents runs each lens in-turn.
-    const replan = ref("replan.md");
-    assert.match(replan, /at a checkpoint and a replan/i, "the REJECT replan joins the checkpoint");
-    assert.match(replan, /one-shot lens/i, "the child is one-shot");
-    assert.match(replan, /at most three/i, "the lens count is bounded");
-    assert.match(replan, /goal coverage/i);
-    assert.match(replan, /at most five/i, "the candidate ledger bound stays");
-    assert.match(replan, /evidence anchor/i, "each lens returns evidence anchors");
-    assert.match(replan, /evaluation method/i);
-    assert.match(replan, /why now/i, "the candidate carries why now");
-    assert.match(replan, /verify every anchor/i, "the parent verifies the anchors");
-    assert.match(replan, /disposition every candidate/i);
-    assert.match(replan, /perform every board write/i, "the parent keeps the board writes");
-    assert.match(replan, /lens, candidate and adopted counts/i, "the record carries the counts");
-    assert.match(replan, /in-turn/i, "the no-subagent fallback");
-  });
-
-  it("puts the triage markers and the E1 check in triage.md", () => {
-    const triage = ref("triage.md");
-    assert.match(triage, /handoff_consumed_round/, "the triage marker has one home");
-    assert.match(triage, /handoff_declined_round/);
-    assert.match(triage, /business\s+strategy \(E1\)/i, "a scope expansion is business strategy");
-    assert.match(triage, /create it when the director is sure/i);
-    assert.match(triage, /when it is unsure[\s\S]{0,80}escalat/i);
-  });
-
-  it("closes out every open item before recording the round marker", () => {
-    const triage = ref("triage.md");
-    assert.match(triage, /close-out/i);
-    assert.match(triage, /the report's `leftovers`/i, "the report leftovers are a ledger input");
-    assert.match(triage, /review cards of the same round/i);
-    assert.match(triage, /observations/i);
-    assert.match(triage, /cards that already name this card/i, "filed follow-ups are ledger inputs");
-    assert.match(triage, /meta\.fixes/);
-    assert.match(triage, /exactly one disposition/i);
-    for (const disposition of ["owned", "created", "declined", "escalated"]) {
-      assert.match(triage, new RegExp(`\\*\\*${disposition}\\*\\*`), `the ${disposition} disposition`);
-    }
-    assert.match(triage, /leaves the round open/i, "an un-dispositioned item keeps the round open");
-  });
-
-  it("reads the project graph, adopts a producer and only fills what is missing", () => {
-    const triage = ref("triage.md");
-    assert.match(triage, /docs\/agents\/epic-graphs\.md/, "the project graph is the content source");
-    assert.match(
-      triage,
-      /classification lives in the\s+project's `docs\/agents\/epic-graphs\.md`/i,
-      "classification meta's home is named",
-    );
-    assert.match(triage, /adopt the delivered producer\s+as its matching stage/i);
-    assert.match(triage, /fill only what is missing/i);
-    assert.match(triage, /--parent <epic> --target <stage-id>/, "the recipe's idempotency convention");
-    assert.match(triage, /Epic mode/, "the graph's epic mode is honored");
-    assert.doesNotMatch(triage, /--idem/, "no second, loop-handoff idempotency for a graph stage");
-  });
-
-  it("puts the E1-E5 map and the project refinement in escalation.md", () => {
-    const policy = ref("escalation.md");
-    assert.match(policy, /E1/);
-    assert.match(policy, /awaiting/);
-    assert.match(policy, /director decides every open matter/i, "the director is the default");
-    assert.match(policy, /business strategy/i);
-    assert.match(policy, /technical architecture/i);
-    assert.match(policy, /implementation approach/i);
-    assert.match(policy, /two or more answers stay defensible/i, "the unsure test is stated");
-    assert.match(policy, /destructive or irreversible operation/i, "a reserved action is named");
-    assert.match(policy, /release\/deploy/i, "release/deploy is a reserved action");
-    assert.match(policy, /default decider is `director`/i);
-    assert.match(policy, /E3[\s\S]{0,120}director/i, "E3 has no default human backstop");
-    assert.match(policy, /docs\/agents\/decision-policy\.md/, "the project policy file is named");
-    assert.doesNotMatch(
-      policy,
-      /docs\/decision-policy\.md/,
-      "the top-level path is not discovered",
-    );
-    assert.match(policy, /item by item/i, "the override is item by item");
-    assert.match(policy, /keeps its default/i, "unmentioned items keep the default");
-    assert.match(policy, /`human` or `director`/, "a project entry names its decider");
-    assert.match(policy, /unreadable[\s\S]*apply the default/i, "an unusable file falls back");
-    assert.match(policy, /code set itself\s+stays fixed/i, "the E-code vocabulary is fixed");
-    assert.match(policy, /ladder[\s\S]{0,120}fixed/i, "the ladder cannot be overridden");
-    assert.match(policy, /Record which source decided/i, "the deciding source is recorded");
-  });
-
-  it("states every boundary as a positive action", () => {
-    const files = [
-      ["SKILL.md", readFileSync(join(DIRECTOR_SKILL, "SKILL.md"), "utf8")],
-      ...readdirSync(refsDir)
-        .filter((name) => name.endsWith(".md"))
-        .map((name) => [name, ref(name)]),
-    ];
-    const negative = /\b(?:do not|don't|never|must not|cannot|can't)\b/i;
-    for (const [name, body] of files) {
-      assert.doesNotMatch(body, negative, `${name}: state the positive action`);
-    }
-  });
-
-  it("puts the round protocol in rounds.md", () => {
-    const rounds = ref("rounds.md");
-    assert.match(rounds, /## Decision rounds/);
-    assert.match(rounds, /frontier/);
-    assert.match(rounds, /so "yes" accepts/i);
-    assert.match(rounds, /Facts are the asker's job/i);
-    assert.match(rounds, /outside\s+the\s+roles/i, "the design mode allows an outside worker");
-  });
-
-  it("carries no human-console or taskctl/scheduler mechanics", () => {
-    // The human console is `meerkat-chat`'s, the commands are the board skill's,
-    // and the scheduler is the supervisor's. The director's charter must not
-    // restate any of them — not even as a pointer.
-    const files = [
-      ["SKILL.md", readFileSync(join(DIRECTOR_SKILL, "SKILL.md"), "utf8")],
-      ...readdirSync(refsDir)
-        .filter((name) => name.endsWith(".md"))
-        .map((name) => [`references/${name}`, ref(name)]),
-    ];
-    for (const [name, body] of files) {
-      assert.doesNotMatch(
-        body,
-        /meerkat-chat|human console|TASKCTL_HUMAN|--as-human|taskctl doctor|taskctl console/i,
-        `${name}: the human console is not the director's`,
-      );
-      assert.doesNotMatch(
-        body,
-        /taskctl|issue (assign|move|wait|meta|create)|comment add|--agent|--actor-kind|--if-version|queue|poll|attempt|retry|settle|session|prompt|process directory|\.meerkat/i,
-        `${name}: commands and scheduling are other surfaces`,
-      );
-    }
-  });
-
-  it("keeps each file within its line ceiling", () => {
-    const lines = (name) => readFileSync(join(refsDir, name), "utf8").split("\n").length;
-    for (const name of [
-      "core.md",
-      "intake.md",
-      "question.md",
-      "route.md",
-      "triage.md",
-      "replan.md",
-      "escalation.md",
-      "rounds.md",
-    ]) {
-      assert.ok(lines(name) <= 130, `${name}: ${lines(name)} lines`);
-    }
-    assert.ok(
-      readFileSync(join(DIRECTOR_SKILL, "SKILL.md"), "utf8").split("\n").length <= 90,
-      "SKILL.md stays an index",
-    );
-  });
-
-  it("keeps installation out of the skill", () => {
-    const skill = readFileSync(join(DIRECTOR_SKILL, "SKILL.md"), "utf8");
-    assert.doesNotMatch(skill, /install\.sh/);
-    assert.doesNotMatch(skill, /--supervisor=/);
+  it("states the protocol: the decision turn decides, and the work itself is a violation", () => {
+    // TP-0594 — "the lane never implements" was a habit; the protocol clause is
+    // the charter: decisions only, doing the work is the named violation, and
+    // the guardrail (the lane's board surface refusing a work verb) is stated
+    // beside it.
+    assert.match(text, /## The protocol/);
+    assert.match(text, /the work itself stays a\s+card's claim/);
+    assert.match(text, /breaks the protocol/);
+    assert.match(text, /decision whitelist/);
+    assert.match(text, /a work verb comes back refused/);
+    assert.match(text, /the card is the delegation/);
   });
 });
 
@@ -548,7 +221,7 @@ describe("board skill: references resolve where the skill is installed", () => {
 
   it("points the decision ownership it describes at the director skill", () => {
     const text = read("SKILL.md");
-    assert.match(text, /meerkat-director/);
+    assert.match(text, /\bdirector\b/);
     assert.equal(text.includes("scripts/supervisor.mjs]("), false, "no relative link to the executor");
   });
 
@@ -667,7 +340,7 @@ describe("board skill: the acceptance matrix has one home", () => {
   it("leaves the director skill a charter, not another copy", () => {
     const loopSkill = readFileSync(join(DIRECTOR_SKILL, "SKILL.md"), "utf8");
     assert.equal(loopSkill.includes(BEGIN), false, "the loop restates no matrix");
-    assert.match(loopSkill, /acceptance_mode[^\n]*authoritative/i);
+    assert.match(loopSkill, /execution, scheduling and\s+acceptance stay with the roles/i);
   });
 
   it("states the two defaults: planning/design off, every other card auto", () => {

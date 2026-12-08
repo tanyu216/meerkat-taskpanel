@@ -23,7 +23,7 @@
       "files": [],
       "assertions": [
         "The install uses --target <kind> and includes the server when the board is local (or explains why it skipped it).",
-        "<home>/.claude/skills/meerkat-director/SKILL.md and <home>/.claude/skills/{jobs,linus,turing,reviewer,worker}/SKILL.md exist after installation.",
+        "<home>/.claude/skills/director/SKILL.md and <home>/.claude/skills/{developer,tester,reviewer,worker}/SKILL.md exist after installation.",
         "Each installed role skill carries a role.json with schema \"meerkat-role\".",
         "A second identical run leaves the role skills and native agent definitions unchanged, and every action reports unchanged.",
         "The entry sub-step calls the init skill once and does not write the project's instruction entry itself.",

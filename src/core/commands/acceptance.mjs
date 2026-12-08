@@ -22,8 +22,8 @@
  * delivery gate.
  */
 
-import { EVIDENCE_KIND } from "../../foundation/board-vocabulary.mjs";
-import { ACCEPTANCE_TRUNCATION_MARKER, HUMAN_KIND } from "../../foundation/constants.mjs";
+import { DICTIONARY_KIND, EVIDENCE_KIND } from "../../foundation/board-vocabulary.mjs";
+import { ACCEPTANCE_TRUNCATION_MARKER, HUMAN_KIND, UNKNOWN_VALUE } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE, isDomainError } from "../../foundation/errors.mjs";
 import { isTerminalStatus } from "../domain/status.mjs";
 import {
@@ -207,6 +207,55 @@ export function assertDeliveryEvidenceAnchors(task, report) {
       fix:
         "cite the anchor in the note, e.g. a met item's note ends with (evidence[1]); mark it " +
         "not_met or partial instead if there is nothing to point at",
+    },
+  });
+}
+
+/**
+ * A review card's report must be written by its assigned reviewer (or a human).
+ *
+ * Defense-in-depth on the write path (TP-0568): catching an agent author
+ * mismatch where the report is written turns a silent verdict-application
+ * deadlock into an immediate refusal with the exact `--agent` flag to retry.
+ * Comparison uses resolved `actors.id` row ids directly (`===`), never a
+ * case-insensitive name match; human authors and unassigned review cards are
+ * exempt.
+ *
+ * @param {object} ctx
+ * @param {object} task the card receiving the report
+ * @param {object|null|undefined} report the prepared report (with `authorKind` and `authorId`)
+ * @returns {true}
+ * @throws {DomainError} REVIEW_AUTHOR_MISMATCH
+ */
+export function assertVerdictAuthor(ctx, task, report) {
+  if (task?.reviewOfId === null || task?.reviewOfId === undefined) return true;
+  if (task.assigneeId === null || task.assigneeId === undefined) return true;
+  if (report?.authorKind === HUMAN_KIND) return true;
+  if (report?.authorId === task.assigneeId) return true;
+
+  const assigneeEntry = ctx.repos.dictionary.getById(DICTIONARY_KIND.ASSIGNEE, task.assigneeId);
+  const authorEntry =
+    typeof report?.authorId === "string" && report.authorId !== ""
+      ? ctx.repos.dictionary.getById(DICTIONARY_KIND.ASSIGNEE, report.authorId)
+      : null;
+  const expectedName = assigneeEntry?.displayName ?? task.assigneeId;
+  const receivedName = authorEntry?.displayName ?? report?.authorId ?? null;
+
+  throw new DomainError(ERROR_CODE.REVIEW_AUTHOR_MISMATCH, {
+    message:
+      `${task.identifier ?? "the review card"}: review report author (${receivedName ?? UNKNOWN_VALUE}) ` +
+      `does not match the assigned reviewer (${expectedName})`,
+    details: {
+      taskId: task.id ?? null,
+      identifier: task.identifier ?? null,
+      expected: expectedName,
+      expectedId: task.assigneeId,
+      received: receivedName,
+      receivedId: report?.authorId ?? null,
+      authorKind: report?.authorKind ?? null,
+    },
+    hint: {
+      fix: `this review card is assigned to ${expectedName}; carry --agent ${expectedName} on the write`,
     },
   });
 }
