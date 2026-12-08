@@ -161,6 +161,7 @@ import {
   CPU_SAMPLE_WINDOW_MS,
   DEAD_ROW_SCAN_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  DELIVERY_OUTCOME,
   DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   OPENER_TIMEOUT_MS,
@@ -2500,7 +2501,7 @@ export function createSessionPool(input = {}) {
       // drain consumes it here within a beat, and from disk after a crash.
       const walked = completeCards(stateDir, [row.id], {
         delivery: {
-          outcome: "completed",
+          outcome: DELIVERY_OUTCOME.COMPLETED,
           report: String(outcome.result ?? ""),
           sessionKey: job.key,
           actorKind: opts.actorKind,
@@ -2582,7 +2583,7 @@ export function createSessionPool(input = {}) {
         error: `worker session resume/replay failed: ${error}`,
         failureReason: classifyTurnError(error),
         delivery: {
-          outcome: "failed",
+          outcome: DELIVERY_OUTCOME.FAILED,
           report: error,
           error: `worker session resume/replay failed: ${error}`,
           hold: {
@@ -2884,7 +2885,7 @@ export function createSessionPool(input = {}) {
       error,
       failureReason: reason,
       delivery: {
-        outcome: "failed",
+        outcome: DELIVERY_OUTCOME.FAILED,
         report: error,
         hold: { code: "HANDOFF_FAILED", blockedReason: BLOCKED_REASON.RESOURCE },
       },
