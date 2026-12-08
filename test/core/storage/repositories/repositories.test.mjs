@@ -1241,7 +1241,7 @@ describe("repositories/sessions and attachments and activities", () => {
     });
   });
 
-  it("isolates cross-platform sessions and telemetry for the same (task, seg, owner) (ADR 0048)", async () => {
+  it("isolates cross-platform sessions and telemetry for the same (task, seg, owner) (ADR 0049)", async () => {
     await board(({ repos }) => {
       const task = makeTask(repos);
       const claude = repos.sessions.upsertByNaturalKey({
@@ -1261,6 +1261,29 @@ describe("repositories/sessions and attachments and activities", () => {
           turns: 2,
         },
       });
+      // Concurrent running session on a second platform is still refused by 0014's one-in-flight guard.
+      assert.throws(
+        () =>
+          repos.sessions.upsertByNaturalKey({
+            taskId: task.id,
+            seg: "worker",
+            owner: "Linus",
+            ownerKind: "codex",
+            sessionId: "sid-codex-race",
+            status: "running",
+            ts: TS2,
+          }),
+        (err) => err.code === "SESSION_IN_FLIGHT",
+      );
+
+      // Closing claude leaves its row and telemetry intact, allowing codex to run sequentially.
+      const closedClaude = repos.sessions.closeByNaturalKey(task.id, "worker", "Linus", {
+        ownerKind: "claude",
+        ts: TS2,
+      });
+      assert.equal(closedClaude.id, claude.id);
+      assert.equal(closedClaude.status, "closed");
+
       const codex = repos.sessions.upsertByNaturalKey({
         taskId: task.id,
         seg: "worker",
@@ -1298,7 +1321,7 @@ describe("repositories/sessions and attachments and activities", () => {
       assert.equal(closedCodex.turns, 5);
 
       const claudeAfter = repos.sessions.find(task.id, "worker", "Linus", "claude");
-      assert.equal(claudeAfter.status, "running", "claude row was not closed or overwritten");
+      assert.equal(claudeAfter.status, "closed", "claude row was not overwritten");
       assert.equal(claudeAfter.turns, 2);
       assert.equal(claudeAfter.tokensInput, 1000);
     });

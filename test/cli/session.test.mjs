@@ -88,7 +88,7 @@ describe("cli/session", () => {
     });
   });
 
-  it("isolates cross-platform sessions on the same (task, seg, owner) and closes by --owner-kind (ADR 0048)", async () => {
+  it("isolates cross-platform sessions on the same (task, seg, owner) and closes by --owner-kind (ADR 0049)", async () => {
     await withCli(async ({ run }) => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
@@ -99,6 +99,25 @@ describe("cli/session", () => {
           "--model", "claude-opus-4-6", "--turns", "2", "--json",
         ]),
       ).session;
+
+      // While claude is running, a concurrent running session on another platform is refused (ADR 0048 / 0014).
+      const concurrent = run([
+        "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "codex", "--owner", "Linus",
+        "--model", "gpt-5.4", "--turns", "3", "--json",
+      ]);
+      assert.equal(concurrent.status, 1);
+      assert.equal(JSON.parse(concurrent.stdout).error.code, "SESSION_IN_FLIGHT");
+
+      // Closing claude by --owner-kind frees the in-flight slot while keeping claude's telemetry row.
+      const closedClaude = dataOf(
+        run([
+          "session", "close", "DEMO-0001", "--seg", "worker", "--owner", "Linus", "--owner-kind", "claude", "--json",
+        ]),
+      ).session;
+      assert.equal(closedClaude.id, claude.id);
+      assert.equal(closedClaude.status, "closed");
+
+      // Sequential fallback/rework on codex creates an isolated row without clobbering claude.
       const codex = dataOf(
         run([
           "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "codex", "--owner", "Linus",
@@ -110,18 +129,18 @@ describe("cli/session", () => {
       const listed = dataOf(run(["session", "list", "DEMO-0001", "--json"])).sessions;
       assert.equal(listed.length, 2);
 
-      const closed = dataOf(
+      const closedCodex = dataOf(
         run([
           "session", "close", "DEMO-0001", "--seg", "worker", "--owner", "Linus", "--owner-kind", "codex", "--json",
         ]),
       ).session;
-      assert.equal(closed.id, codex.id);
-      assert.equal(closed.status, "closed");
+      assert.equal(closedCodex.id, codex.id);
+      assert.equal(closedCodex.status, "closed");
 
       const after = dataOf(run(["session", "list", "DEMO-0001", "--json"])).sessions;
       const claudeRow = after.find((s) => s.owner_kind === "claude");
       const codexRow = after.find((s) => s.owner_kind === "codex");
-      assert.equal(claudeRow.status, "running");
+      assert.equal(claudeRow.status, "closed");
       assert.equal(claudeRow.telemetry.model, "claude-opus-4-6");
       assert.equal(codexRow.status, "closed");
       assert.equal(codexRow.telemetry.model, "gpt-5.4");

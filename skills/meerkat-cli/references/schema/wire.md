@@ -156,3 +156,5 @@ which is what makes "this run delivered the recorded skill" checkable.
 | the discussion and decisions | `issue get` → `data.comments[]` (newest first, capped by `--limit`), or `comment list <ref>` |
 | who worked on it | `issue get` → `data.sessions[]`, or `session list <ref>` |
 | the `--if-version` a write needs | `data.task.version` |
+
+`REVIEW_AUTHOR_MISMATCH` (409): review-card agent report ≠ `assignee_id` (`human` exempt; `expected`/`received`).

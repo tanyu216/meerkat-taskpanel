@@ -51,6 +51,7 @@ import {
   firstSentence,
   isBlockedDecision,
   payloadCommentOf,
+  waitingCountsByProject,
 } from "../lib/waiting-queue.js";
 // The preview's sentence rule moved into the projection (a row's field); it is
 // re-exported here so an existing import site keeps its one store entry point.
@@ -196,18 +197,33 @@ export const board = reactive({
    */
   taskTotal: 0,
   /**
-   * The non-terminal cards, read in full (up to `ACTIVE_READ_LIMIT`) for the
-   * waiting and acceptance queues. Those queues cannot be derived from the
-   * column pages: the card that waits may sit beyond a column's first page.
-   * `activeLoaded` is whether this read has landed; before that the queues fall
-   * back to the visible reading so a store test that seeds `tasks` still works.
+   * The non-terminal cards of the **current project**, read in full (up to
+   * `ACTIVE_READ_LIMIT`) for the consumers that must stay project-scoped: the
+   * sidebar's presence busy-set, the create-dialog rosters and the feed's task
+   * anchor. (The inbox desk has its own board-wide reading, `inboxTasks`
+   * below — TP-0661.) `activeLoaded` is whether this read has landed.
    */
   activeTasks: [],
   activeTotal: 0,
   activeLoaded: false,
   activeLoading: false,
-  /** The active read hit its cap (or failed) — the queues may be missing cards. */
+  /** The active read hit its cap (or failed) — its consumers may miss cards. */
   activeIncomplete: false,
+  /**
+   * TP-0661 — the **board-wide** non-terminal reading the inbox desk (the
+   * waiting view, its duty board and rail, the nav pill and the sidebar's
+   * waiting badges) derives from: one read **without** `project_id`, so it is
+   * nobody's project reading and no project switch withdraws it. The per-
+   * project `activeTasks` above stays for its own consumers (presence, the
+   * create-dialog rosters, the feed anchor), which must not gain other
+   * projects' cards.
+   */
+  inboxTasks: [],
+  inboxTotal: 0,
+  inboxLoaded: false,
+  inboxLoading: false,
+  /** The inbox read hit its cap (or failed) — the desk may be missing cards. */
+  inboxIncomplete: false,
   /**
    * The project+filter key the loaded column pages describe. A view re-entry
    * compares it with `boardFilterKey()` so only a stale reading is re-fetched.
@@ -282,9 +298,10 @@ export const board = reactive({
  */
 export const COLUMN_PAGE = 100;
 /**
- * The active read's cap. The waiting and acceptance queues need every
- * non-terminal card, so this is a ceiling on a queue read, never the board's
- * display set — an active set this large is flagged (`activeIncomplete`), never
+ * The active and inbox reads' cap. Both need every non-terminal card — the
+ * per-project set for presence and rosters, the board-wide one for the inbox
+ * desk — so this is a ceiling on those reads, never the board's display set; a
+ * set this large is flagged (`activeIncomplete` / `inboxIncomplete`), never
  * silently cut.
  */
 export const ACTIVE_READ_LIMIT = 5_000;
@@ -665,7 +682,7 @@ export const boardEmpty = computed(() => board.loaded && totalVisible.value === 
 export const projectLoading = computed(() => board.loading && !board.loaded);
 
 /**
- * The cards the 「等你回复」view shows, and the number its nav pill prints.
+ * The cards the 「等你处理」desk shows, and the number its nav pill prints.
  *
  * One predicate for both (design §8-05): the view and the count read the same
  * derivation, so they cannot disagree.
@@ -675,25 +692,23 @@ export const projectLoading = computed(() => board.loading && !board.loaded);
  * the card in the queue until a human moves it — the comment alone does not
  * resume a blocked card.
  *
- * Derived from the **active reading** — the on-demand non-terminal read, not
- * the column pages: a card that waits may sit beyond a column's first page, and
- * a queue that can hide the overdue item is not a queue. Before that read lands
- * (and in a store test, which seeds `tasks` directly) it falls back to the
- * visible reading. Narrowed by the **assignee condition alone** (TP-0021): the
- * waiting view hides the filter bar, so a status / priority / label / search
- * filter narrowing this queue would be invisible to the reader
- * (`design/DESIGN.md` §30.6). The assignee narrowing stays because it is the
- * sidebar's name narrowing — *whose* queue is being read — not a board-view
- * filter.
+ * Derived from the **inbox reading** (`board.inboxTasks`) — the board-wide
+ * non-terminal read (TP-0661), not the column pages and not the current
+ * project's active read: the desk answers "what waits on me" across the whole
+ * board, and a queue that can hide the overdue item because it sits in another
+ * project is not a queue. Before the read lands the desk is simply empty; the
+ * view's loading window covers the wait.
+ *
+ * **No narrowing at all.** The board's status / priority / label / search
+ * filters never reached the queue (TP-0021), and since TP-0661 neither does the
+ * sidebar's assignee condition: the desk's subject is the human, its rows are
+ * what waits on *them*, and a project-local name silently hiding a
+ * cross-project owed card would be §30.6's invisible-narrowing failure at board
+ * scale. The desk's own tabs are the one appearance filter it carries, and
+ * those are visible on the desk itself.
  */
-export const queueTasks = computed(() =>
-  board.activeLoaded ? board.activeTasks : board.tasks,
-);
-
 export const waitingTasks = computed(() =>
-  queueTasks.value.filter(
-    (task) => (isAwaiting(task) || isBlockedDecision(task)) && passesAssignee(task),
-  ),
+  board.inboxTasks.filter((task) => isAwaiting(task) || isBlockedDecision(task)),
 );
 
 /**
@@ -701,33 +716,26 @@ export const waitingTasks = computed(() =>
  * own `acceptance_mode` is `human` **and** whose server-derived
  * `acceptance_ready` is true.
  *
- * Read from the **active reading** (`queueTasks`) rather than `visibleTasks`: an
- * acceptance is not a board column, so a status filter must not make it
- * disappear, and the card may sit beyond a column's loaded page. The readiness
- * itself is the board's: `core/commands/acceptance.mjs#acceptanceReady` derives
- * it from the close gates, so this list cannot offer an act the server would
- * refuse. The live stream keeps the original's field honest by re-reading it
- * when its review card or a child changes (`handleActivity`).
+ * Read from the **inbox reading** like the question half, and narrowed by
+ * nothing (TP-0661). The readiness itself is the board's:
+ * `core/commands/acceptance.mjs#acceptanceReady` derives it from the close
+ * gates, so this list cannot offer an act the server would refuse. The live
+ * stream keeps the original's field honest by re-reading the inbox when its
+ * review card or a child changes (`handleActivity`).
  */
-export const acceptanceTasks = computed(() => acceptanceWaitingTasks(queueTasks.value));
+export const acceptanceTasks = computed(() => acceptanceWaitingTasks(board.inboxTasks));
+
+/** The nav pill: the desk's whole count — questions plus acceptances, board-wide. */
+export const waitingCount = computed(() => waitingTasks.value.length + acceptanceTasks.value.length);
 
 /**
- * The acceptance rows the assignee narrowing leaves.
- *
- * The **derivation** above runs over the queue reading; the narrowing is applied
- * to its result, never to its input — filtering the input would let a child
- * assigned to someone else count as resolved
- * (`lib/waiting-queue.js#acceptanceRowsFrom`).
- *
- * Only the assignee condition applies — the same `passesAssignee` predicate the
- * question half uses (TP-0021): an acceptance is not a board column, so a
- * status/priority/label filter must not make it disappear, and the two halves of
- * one queue must not apply different rules.
+ * Per-project waiting count derived from the desk's own two halves, so the
+ * sidebar's brand badge, the rail badge, the nav pill and the rows read one
+ * derivation and cannot disagree (TP-0661).
  */
-export const visibleAcceptanceTasks = computed(() => acceptanceTasks.value.filter((task) => passesAssignee(task)));
-
-/** The nav pill: the awaiting rows plus the acceptance rows the narrowing leaves. */
-export const waitingCount = computed(() => waitingTasks.value.length + visibleAcceptanceTasks.value.length);
+export const waitingByProject = computed(() =>
+  waitingCountsByProject([...waitingTasks.value, ...acceptanceTasks.value]),
+);
 
 /**
  * Load the payload comment for every awaiting card of the current project.
@@ -918,7 +926,26 @@ function adjustColumnTotal(status, delta) {
   page.total = Math.max(0, page.total + delta);
 }
 
+function replaceInboxTask(task) {
+  if (!task?.id) return;
+  const terminal =
+    task.status === STATUS.DONE || task.status === STATUS.CANCELED || Boolean(task.archived_at);
+  const index = board.inboxTasks.findIndex((item) => item.id === task.id);
+  if (terminal) {
+    if (index !== -1) board.inboxTasks = board.inboxTasks.filter((item) => item.id !== task.id);
+  } else if (index !== -1) {
+    board.inboxTasks = board.inboxTasks.map((item) => (item.id === task.id ? task : item));
+  } else if (board.inboxLoaded) {
+    board.inboxTasks = [task, ...board.inboxTasks];
+  }
+}
+
 function replaceTask(task) {
+  // TP-0661 — the inbox desk is board-wide and the drawer may have a card from
+  // another project open (entered from `/waiting`), so both follow the card
+  // before the project-local guard stops foreign cards from entering `board.tasks`.
+  replaceInboxTask(task);
+  if (board.detail?.task?.id === task.id) board.detail = { ...board.detail, task };
   // A card that names another project does not belong in this list. The live
   // stream can deliver a `task_updated` for the project the reader just left
   // (and a switch empties the list before its own read lands), so an unguarded
@@ -937,11 +964,13 @@ function replaceTask(task) {
       adjustColumnTotal(stageOf(task), 1);
     }
   }
-  if (board.detail?.task?.id === task.id) board.detail = { ...board.detail, task };
 }
 
 /** Drop a card that left the board (archived, or a project that vanished). */
 function removeTaskLocal(id) {
+  if (board.inboxTasks.some((item) => item.id === id)) {
+    board.inboxTasks = board.inboxTasks.filter((item) => item.id !== id);
+  }
   const existing = board.tasks.find((item) => item.id === id);
   if (existing === undefined) return;
   board.tasks = board.tasks.filter((item) => item.id !== id);
@@ -949,6 +978,9 @@ function removeTaskLocal(id) {
 }
 
 function patchTaskLocal(id, patch) {
+  if (board.inboxTasks.some((item) => item.id === id)) {
+    board.inboxTasks = board.inboxTasks.map((item) => (item.id === id ? { ...item, ...patch } : item));
+  }
   const existing = board.tasks.find((item) => item.id === id);
   if (existing !== undefined && patch.status !== undefined && patch.status !== existing.status) {
     adjustColumnTotal(stageOf(existing), -1);
@@ -1038,16 +1070,18 @@ function resetActive() {
 }
 
 /**
- * Read the non-terminal set in full for the waiting and acceptance queues.
+ * Read the current project's non-terminal set in full (presence, the create-
+ * dialog rosters, the feed's task anchor).
  *
- * The board's columns page, so the card that waits on a human may sit beyond a
- * column's first page. This read is the one place that needs the whole active
- * set — `status=NON_TERMINAL_STATUSES` — and it is deliberately separate from
- * `loadTasks`: a filter change re-reads the columns, never this queue.
+ * The board's columns page, so a card beyond a column's first page still counts.
+ * This read is deliberately separate from `loadTasks` (a filter change re-reads
+ * the columns, never this one) and from the inbox desk's board-wide reading
+ * (`loadInboxTasks`, TP-0661) — the desk is nobody's project reading, and these
+ * consumers must not gain other projects' cards.
  *
- * A failed read keeps `activeLoaded` false, so the queues fall back to the
- * visible reading and the next board load retries; a cap overrun sets
- * `activeIncomplete`, which the shell's banner states rather than hiding.
+ * A failed read keeps `activeLoaded` false and the next board load retries; a
+ * cap overrun sets `activeIncomplete`, which the shell's banner states rather
+ * than hiding.
  */
 export async function loadActiveTasks() {
   const projectId = board.currentProjectId;
@@ -1085,6 +1119,51 @@ export async function loadActiveTasks() {
     }
   } finally {
     if (token === activeToken) board.activeLoading = false;
+  }
+}
+
+let inboxToken = 0;
+
+/**
+ * Read the **whole board's** non-terminal set for the inbox desk (TP-0661).
+ *
+ * The waiting view's own reading: the same non-terminal scope the per-project
+ * active read takes, asked **without** `project_id` (`active=1` — the route's
+ * whole-board form, `routes/tasks.mjs`). One read serves the desk's rows, its
+ * duty board and rail, the nav pill and the sidebar's per-project waiting
+ * badges, so all of them read one answer.
+ *
+ * A project switch neither resets nor re-keys it — the desk is nobody's project
+ * reading — so it fires once at boot (with the first board load) and again on
+ * every event burst; a failed or capped read is stated (`inboxIncomplete`) and
+ * the next burst retries it. One read at a time, like the active read.
+ */
+export async function loadInboxTasks() {
+  if (board.inboxLoading) return;
+  const token = ++inboxToken;
+  board.inboxLoading = true;
+  try {
+    const data = await api.tasks({
+      active: 1,
+      include_archived: 0,
+      limit: ACTIVE_READ_LIMIT,
+    });
+    if (token !== inboxToken) return;
+    const rows = data.tasks ?? [];
+    board.inboxTasks = rows;
+    board.inboxTotal = Number.isInteger(data.total)
+      ? data.total
+      : Number.isInteger(data.active_total)
+        ? data.active_total
+        : rows.length;
+    board.inboxIncomplete = Number.isInteger(data.total) ? data.total > rows.length : false;
+    board.inboxLoaded = true;
+  } catch {
+    // The desk keeps its previous reading; the banner says it may be
+    // incomplete, and the next burst retries this one read.
+    if (token === inboxToken) board.inboxIncomplete = true;
+  } finally {
+    if (token === inboxToken) board.inboxLoading = false;
   }
 }
 
@@ -1136,8 +1215,10 @@ async function loadColumnPage(status, projectId, token) {
  * `board.loaded` is set only after all seven settle, so the skeleton covers
  * every first page and a cold board never claims emptiness halfway through.
  *
- * The non-terminal queue read (`loadActiveTasks`) starts once per project, not
- * once per filter: the queues are not a function of the board's filters.
+ * The non-terminal active read (`loadActiveTasks`) starts once per project, not
+ * once per filter: it is not a function of the board's filters. The inbox desk's
+ * board-wide read (`loadInboxTasks`, TP-0661) fires here once at boot; the event
+ * burst re-reads it.
  *
  * `keep` is a filter re-read: the cards stay on screen and each column's new
  * page merges into them, so the client-side filter applies the new conditions
@@ -1183,6 +1264,12 @@ export async function loadTasks({ keep = false } = {}) {
     board.error = null;
     if (!board.activeLoading && (activeProjectId !== projectId || !board.activeLoaded)) {
       void loadActiveTasks();
+    }
+    // TP-0661 — the inbox desk reads the whole board once; this trigger is the
+    // boot path (the burst re-reads it on every event). Its own guard makes a
+    // re-entry (a project switch, a filter re-read) a no-op while loaded.
+    if (!board.inboxLoading && !board.inboxLoaded) {
+      void loadInboxTasks();
     }
   } catch (err) {
     // The shell's B17 panel is the document's one load-failure surface; a failed
@@ -1884,7 +1971,7 @@ export async function openDetail(identifier, { tab, focus } = {}) {
       isEvolution(taskData.task) && typeof taskData.task.identifier === "string"
         ? api
             .tasks({
-              project_id: board.currentProjectId,
+              project_id: taskData.task.project_id ?? board.currentProjectId,
               meta: `evolution_of=${taskData.task.identifier}`,
               limit: 500,
             })
@@ -2071,7 +2158,8 @@ function handleActivity(activity, revision) {
       // acceptance_ready counterpart matters.
       const self =
         board.tasks.find((item) => item.id === target) ??
-        board.activeTasks.find((item) => item.id === target);
+        board.activeTasks.find((item) => item.id === target) ??
+        board.inboxTasks.find((item) => item.id === target);
       for (const id of [self?.review_of_id, self?.parent_id]) {
         if (typeof id === "string" && id !== "") scheduleTaskRefresh(id);
       }
@@ -2141,15 +2229,22 @@ function scheduleSharedRefresh() {
         /* idem */
       }
     } else {
-      // The waiting and acceptance queues read the active snapshot, not the
-      // column pages. A card that became `awaiting` (or ready for acceptance)
-      // in this burst is only in the new active set, so re-read it here — one
-      // read per 2-second burst, not one per event.
+      // The per-project active snapshot (presence, rosters, the feed anchor) is
+      // re-read here: a card that started or moved in this burst is only in the
+      // new set. One read per 2-second burst, not one per event.
       try {
         await loadActiveTasks();
       } catch {
-        /* the banner owns a failed queue read, the next burst retries */
+        /* the banner owns a failed read, the next burst retries */
       }
+    }
+    // TP-0661 — the inbox desk re-reads on every burst, in both branches: the
+    // desk is board-wide, so an event on any project can change it, and a
+    // project switch does not stand in its way.
+    try {
+      await loadInboxTasks();
+    } catch {
+      /* the banner owns a failed desk read, the next burst retries */
     }
     try {
       await loadRosters();

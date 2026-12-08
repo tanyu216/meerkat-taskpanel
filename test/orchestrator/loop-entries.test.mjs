@@ -25,6 +25,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,6 +34,8 @@ import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
 import { readOpenQuestions, readPendingIntake } from "../../src/orchestrator/board.mjs";
+import { TASK_GC_META_FILE } from "../../src/foundation/card-brief.mjs";
+import { RUNTIME_ORPHAN_TTL_MS } from "../../src/orchestrator/runtime-gc.mjs";
 import {
   claimPatrolCard,
   createProjectAdmission,
@@ -1511,7 +1514,7 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     assert.equal(claim.includes("--if-version"), false, "no reassignment, so no version guard");
   });
 
-  it("claims a stale patrol card with the resolved target actorKind instead of opts.actorKind (ADR 0048)", () => {
+  it("claims a stale patrol card with the resolved target actorKind instead of opts.actorKind (ADR 0049)", () => {
     const dir = tempDir("tp-patrol-claim-kind-");
     const record = join(dir, "calls.jsonl");
     const script = join(dir, "claim-cli.mjs");
@@ -1538,7 +1541,7 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     assert.equal(claim[claim.indexOf("--actor-kind") + 1], "codex", "uses target actorKind, not supervisor primary");
   });
 
-  it("poll claims with the role's target actorKind when the role runs on a non-primary or fallback platform (ADR 0048)", async () => {
+  it("poll claims with the role's target actorKind when the role runs on a non-primary or fallback platform (ADR 0049)", async () => {
     const dir = tempDir("tp-poll-target-kind-");
     const app = join(dir, "app");
     mkdirSync(app, { recursive: true });
@@ -1596,7 +1599,7 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     assert.equal(queue.cards[0].actor_kind, "codex", "queued handoff matches the claimed platform");
   });
 
-  it("patrol claims with the role's target actorKind when recovering a stale card on a non-primary platform (ADR 0048)", async () => {
+  it("patrol claims with the role's target actorKind when recovering a stale card on a non-primary platform (ADR 0049)", async () => {
     const dir = tempDir("tp-patrol-target-kind-");
     const app = join(dir, "app");
     mkdirSync(app, { recursive: true });
@@ -1953,6 +1956,56 @@ describe("the patrol's cleanup sees the terminal cards local files name", () => 
       listCalls.filter((call) => call.includes("--identifier")).length,
       1,
       "one batched read of the locally named refs",
+    );
+  });
+
+  // TP-0585 — the runtime GC rides the same patrol pass: a terminal card's
+  // task dir is reclaimed, an orphan past the TTL goes, a stray file stays,
+  // and the round logs its counts.
+  it("reclaims a terminal card's task dir and an aged orphan, logging the counts", () => {
+    const dir = tempDir("tp-patrol-gc-");
+    const { script, record } = cleanupSentinel(dir);
+    const meerkat = join(dir, ".meerkat");
+    const doneDir = join(meerkat, "T-DONE");
+    mkdirSync(doneDir, { recursive: true });
+    writeFileSync(join(doneDir, "card.md"), "# done\n");
+    writeFileSync(
+      join(doneDir, TASK_GC_META_FILE),
+      `${JSON.stringify({ version: 1, task: "T-DONE", created_at: new Date().toISOString() })}\n`,
+    );
+    const orphan = join(meerkat, "TP-GONE");
+    mkdirSync(orphan, { recursive: true });
+    const old = new Date(Date.now() - 2 * RUNTIME_ORPHAN_TTL_MS);
+    utimesSync(orphan, old, old);
+    writeFileSync(join(meerkat, "stray.txt"), "not a task dir\n");
+    // The loop's project enumeration comes from the workspace registry.
+    writeFileSync(
+      join(dir, "workspaces.json"),
+      JSON.stringify({
+        version: 1,
+        workspaces: [
+          { identifier: "T-DONE", round: 1, path: dir, branch: "lane/T-DONE", project: "P", project_dir: dir },
+        ],
+      }),
+    );
+
+    const run = runEntry(
+      "passes.mjs",
+      [
+        "--actor-kind", "claude", "--agent", "alice",
+        "--cli", script, "--repo", dir,
+        "--state", join(dir, "state.json"), "--log", join(dir, "log"),
+      ],
+      { TP_SENTINEL: record },
+      "patrol",
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(existsSync(doneDir), false, "the terminal card's dir is reclaimed");
+    assert.equal(existsSync(orphan), false, "the orphan past the TTL is reclaimed");
+    assert.equal(existsSync(join(meerkat, "stray.txt")), true, "a stray file is not a task dir");
+    assert.match(
+      readFileSync(join(dir, "log"), "utf8"),
+      /runtime_gc: dirs=2 kept_locked=0 kept_active=0 reclaimed=1 orphaned=1 artifacts=0 unreadable=0/,
     );
   });
 

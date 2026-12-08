@@ -53,7 +53,7 @@ export function uuidv5(name, namespace = SESSION_ID_NAMESPACE) {
 
 /**
  * Deterministic agent-session id: the natural key is `(task, seg, owner_kind, owner)`
- * (ADR 0048), so a resumed session keeps its id without a lookup while distinct
+ * (ADR 0049), so a resumed session keeps its id without a lookup while distinct
  * platforms running the same role on one card stay isolated. Omitting `ownerKind`
  * keeps the legacy 3-part derivation for callers that do not pass a platform kind.
  *

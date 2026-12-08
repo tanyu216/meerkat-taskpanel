@@ -366,6 +366,59 @@ describe("domain/claim — the in_progress windows", () => {
     assert.equal(assigned.code, "EXECUTION_ACTIVE");
   });
 
+  it("refuses cross-platform reuse and <=6h reclaim by the same role when claimedKind differs (ADR 0049)", () => {
+    // Case 1: generic assigneeKind="agent", fresh heartbeat held by claude/Linus -> codex/Linus conflicts.
+    const genericFresh = decideClaim(
+      held({ assigneeId: "dict-linus", assigneeKind: "agent", claimedBy: "dict-linus", claimedKind: "claude", heartbeatAt: FRESH }),
+      { actor: "dict-linus", actorKind: "codex", now: NOW, resolveAssignee: resolveLinus, describeHolder: () => "Linus" },
+    );
+    assert.equal(genericFresh.action, CLAIM_ACTIONS.CONFLICT);
+    assert.equal(genericFresh.code, "EXECUTION_ACTIVE");
+    assert.match(genericFresh.reason, /claude/);
+
+    // Case 2: pinned assigneeKind="claude", fresh heartbeat held by claude/Linus -> codex/Linus conflicts.
+    const pinnedFresh = decideClaim(
+      held({ assigneeId: "dict-linus", assigneeKind: "claude", claimedBy: "dict-linus", claimedKind: "claude", heartbeatAt: FRESH }),
+      { actor: "dict-linus", actorKind: "codex", now: NOW, resolveAssignee: resolveLinus, describeHolder: () => "Linus" },
+    );
+    assert.equal(pinnedFresh.action, CLAIM_ACTIONS.CONFLICT);
+    assert.equal(pinnedFresh.code, "EXECUTION_ACTIVE");
+
+    // Case 3: pinned or generic, mid-stale (10m..6h) held by claude/Linus -> codex/Linus cannot silently reclaim.
+    for (const assigneeKind of ["claude", "agent"]) {
+      const midConflict = decideClaim(
+        held({ assigneeId: "dict-linus", assigneeKind, claimedBy: "dict-linus", claimedKind: "claude", heartbeatAt: MID }),
+        { actor: "dict-linus", actorKind: "codex", now: NOW, resolveAssignee: resolveLinus, describeHolder: () => "Linus" },
+      );
+      assert.equal(midConflict.action, CLAIM_ACTIONS.CONFLICT, assigneeKind);
+      assert.equal(midConflict.code, "EXECUTION_ACTIVE", assigneeKind);
+      assert.match(midConflict.reason, /claude/);
+    }
+
+    // Same platform (case-insensitive) still reuses fresh and re-claims mid-stale normally.
+    const sameFresh = decideClaim(
+      held({ assigneeId: "dict-linus", assigneeKind: "agent", claimedBy: "dict-linus", claimedKind: "claude", heartbeatAt: FRESH }),
+      { actor: "dict-linus", actorKind: "CLAUDE", now: NOW, resolveAssignee: resolveLinus },
+    );
+    assert.equal(sameFresh.action, CLAIM_ACTIONS.REUSE);
+    assert.equal(sameFresh.code, null);
+
+    const sameMid = decideClaim(
+      held({ assigneeId: "dict-linus", assigneeKind: "claude", claimedBy: "dict-linus", claimedKind: "claude", heartbeatAt: MID }),
+      { actor: "dict-linus", actorKind: "claude", now: NOW, resolveAssignee: resolveLinus },
+    );
+    assert.equal(sameMid.action, CLAIM_ACTIONS.TAKE);
+    assert.equal(sameMid.reclaim, true);
+    assert.equal(sameMid.steal, undefined);
+
+    // Omitted claimedKind or actorKind stays backward-compatible with legacy callers.
+    const legacyNoClaimedKind = decideClaim(
+      held({ claimedBy: "dict-linus", claimedKind: null, heartbeatAt: FRESH }),
+      { actor: "dict-linus", actorKind: "codex", now: NOW, resolveAssignee: resolveNone },
+    );
+    assert.equal(legacyNoClaimedKind.action, CLAIM_ACTIONS.REUSE);
+  });
+
   it("lets the assignee take its own rotten claim back, without an override", () => {
     const verdict = decideClaim(held({ assigneeId: "dict-linus", heartbeatAt: VERY_STALE }), {
       actor: "linus",

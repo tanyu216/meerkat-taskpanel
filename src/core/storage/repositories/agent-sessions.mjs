@@ -1,8 +1,8 @@
 /**
- * Agent sessions — the resume trail (§4.1, ADR 0048).
+ * Agent sessions — the resume trail (§4.1, ADR 0049).
  *
  * The natural key is `(task_id, seg, owner_kind, owner)`; the primary key is
- * the UUIDv5 of those four (preserving an existing pre-0014 row's id on
+ * the UUIDv5 of those four (preserving an existing pre-0015 row's id on
  * same-platform re-registration), so a segmented agent that restarts on the
  * same platform lands on the same row while cross-platform runs of the same
  * role stay isolated with independent telemetry.
@@ -202,7 +202,7 @@ export function createAgentSessionsRepository(db) {
       }
       // A re-registration may carry only what changed: fields the caller left
       // out keep their current value instead of being blanked. Matching on
-      // `(task_id, seg, owner_kind, owner)` isolates platforms (ADR 0048) and
+      // `(task_id, seg, owner_kind, owner)` isolates platforms (ADR 0049) and
       // reuses an existing row's id (including rows upgraded from before 0014).
       const current = db
         .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner_kind = ? AND owner = ?")
@@ -314,7 +314,7 @@ export function createAgentSessionsRepository(db) {
      * Close the session named by its natural key, or raise `NOT_FOUND`.
      *
      * When `ownerKind` is supplied, matches the exact `(task_id, seg, owner_kind,
-     * owner)` row (ADR 0048). When omitted (legacy callers), prefers a `running`
+     * owner)` row (ADR 0049). When omitted (legacy callers), prefers a `running`
      * row for `(task_id, seg, owner)` and then the most recent row.
      *
      * @param {string} taskId @param {string} seg @param {string} owner

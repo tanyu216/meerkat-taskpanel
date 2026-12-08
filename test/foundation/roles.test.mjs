@@ -206,7 +206,7 @@ describe("loadRoles — discovery", () => {
     }
   });
 
-  it("preserves per-platform nativeAgent and systemPrompt inside variants[kind] across kinds (ADR 0048)", () => {
+  it("preserves per-platform nativeAgent and systemPrompt inside variants[kind] across kinds (ADR 0049)", () => {
     const f = fixture();
     try {
       writeRole(f, "claude", "linus", {

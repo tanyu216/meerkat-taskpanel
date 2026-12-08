@@ -42,7 +42,7 @@ skills tree, `<home>/<agent-dir>/skills/*/role.json`:
 - hits are merged by role id. The first hit wins and decides the role-level defaults and agent name;
   later hits on other kinds add their kind to `installedOn` and record that kind's files,
   `native_agent` and `system_prompt` in `variants[kind]`, so each platform keeps its own carrier
-  configuration (ADR 0048). Duplicate `role.id` or `agent` entries within the same kind warn and
+  configuration (ADR 0049). Duplicate `role.id` or `agent` entries within the same kind warn and
   keep the first copy.
 
 `role.json` is validated with bounded sizes, an id grammar, a lane vocabulary
@@ -182,7 +182,7 @@ worker, the Director, a human — goes through `taskctl`.
 ## How this differs from the `actors` dictionary
 
 The board's `actors` dictionary is the accountable identity record every write points at — keyed
-once by `UNIQUE(normalized_name)` (`Actor = Role / Person`, never split per platform, ADR 0048). It
+once by `UNIQUE(normalized_name)` (`Actor = Role / Person`, never split per platform, ADR 0049). It
 is **not** a role registry; it has no lanes, shapes or platform installation. A role name reaches
 the board only when a card is assigned to it (or the actor first appears in a write), and the
 dictionary never decides which roles are valid, claimable or installed. Execution platform
@@ -203,5 +203,5 @@ discovery; the dictionary is the board's authority for who wrote what.
   to worker-lane roles.
 
 See ADR 0007 (roles are skills; installation location routes), ADR 0012 (the kind order comes
-from the install), ADR 0013 (the local catalog and the discovered scan set) and ADR 0048
+from the install), ADR 0013 (the local catalog and the discovered scan set) and ADR 0049
 (three-layer decoupling of actor identity, platform kind and model, and per-kind role variants).

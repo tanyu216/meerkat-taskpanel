@@ -72,7 +72,9 @@ export function watchPath(dir, identifier) {
  *
  * @param {string} file
  * @param {string} markdown
- * @param {{run?: Function}} [options] the git seam, injectable for tests
+ * @param {{run?: Function, task?: string}} [options] the git seam, injectable
+ *   for tests; `task` names the card whose directory this brief creates, so the
+ *   directory carries its GC metadata (TP-0585)
  * @returns {{path: string, changed: boolean, exclude: object|null}}
  */
 export function writeCardFile(file, markdown, options = {}) {
@@ -82,7 +84,7 @@ export function writeCardFile(file, markdown, options = {}) {
       details: { path: file },
     });
   }
-  const outcome = writeCardFileAtomic({ file, content: markdown });
+  const outcome = writeCardFileAtomic({ file, content: markdown, task: options.task });
   const projectDir = runtimeProjectDir(file);
   let exclude = null;
   if (projectDir !== null) {

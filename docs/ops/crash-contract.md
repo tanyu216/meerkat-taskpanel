@@ -32,8 +32,10 @@ still runs; the recovery rows prove the recovery itself.
 
 Two boundaries that look like faults are not:
 
-- **EPIPE** — a one-shot CLI whose reader closed early (`… | head`) exits `0`; a long-lived entry
-  swallows the EPIPE and keeps running. Any **other** stream error is re-thrown into Layer 2.
+- **Closed pipe (`EPIPE` / `ENOTCONN`)** — a one-shot CLI whose reader closed early (`… | head`)
+  exits `0`; a long-lived entry swallows the closed-pipe write error (`EPIPE`, or `ENOTCONN` on
+  macOS/libuv socketpair pipes) and keeps running. Any **other** stream error is re-thrown into
+  Layer 2.
 - **A failed one-shot CLI command** — the command's non-zero exit is its result, not a crash. The
   CLI dispatcher still installs the Layer 2 boundary, so an *escaped rejection* in a command is a
   crash, exactly as in a daemon.

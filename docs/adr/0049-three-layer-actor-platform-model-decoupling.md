@@ -1,4 +1,4 @@
-# 0048 — Three-layer decoupling: Actor as role identity, platform and model as runtime attributes
+# 0049 — Three-layer decoupling: Actor as role identity, platform and model as runtime attributes
 
 ## Status
 
@@ -46,9 +46,15 @@ Adopt **Route A — three-layer decoupling** — keeping three orthogonal concer
      agent platform running the matching role may claim the card directly.
    - Supervisor `poll` and `patrol` claim paths pass the dispatch-resolved `target.actorKind` to
      `issue claim`, keeping `tasks.claimed_kind` consistent with the worker session that runs.
+   - When a card is already `in_progress`, re-claiming within the fresh or stale-holder window
+     (`<= 6h`) also requires `actor.kind` to match `tasks.claimed_kind`, so a second platform
+     running the same role cannot reuse or silently take over an active execution (returns
+     `EXECUTION_ACTIVE`).
    - `agent_sessions` isolates rows per platform via `ux_sessions_natural(task_id, seg, owner_kind,
-     owner)` (migration `0014_sessions_natural_key_owner_kind.sql`), so cross-platform executions of
-     the same role on one card keep independent session rows and telemetry snapshots.
+     owner)` (migration `0015_sessions_natural_key_owner_kind.sql`), while `ux_sessions_one_inflight`
+     (migration `0014`, ADR 0048) continues to enforce at most one `running` session per card across
+     all platforms; sequential cross-platform executions (fallback or rework after closing/failing
+     the earlier run) keep independent session rows and telemetry snapshots.
    - Role discovery (`src/foundation/roles.mjs`) stores each platform's `nativeAgent` and
      `systemPrompt` inside `variants[kind]` alongside its file paths, warning on duplicate `agent`
      or `id` within the same `kind` while preserving all cross-kind variants for the same `role.id`.
@@ -69,8 +75,9 @@ Adopt **Route A — three-layer decoupling** — keeping three orthogonal concer
   this turn*. Keeping those axes orthogonal lets a card move seamlessly from generic assignment
   (`assignee_kind = 'agent'`) to any capable platform, pin to a specific platform when needed, or
   fall back / rework on another platform without losing attribution or overwriting telemetry.
-- Append-only migration `0014` widens `ux_sessions_natural` without rewriting existing rows or
-  breaking legacy single-platform callers.
+- Append-only migration `0015` widens `ux_sessions_natural` without rewriting existing rows or
+  breaking legacy single-platform callers, and composes cleanly with `0014`'s per-card
+  `ux_sessions_one_inflight` guard (ADR 0048).
 
 ## Consequences
 
