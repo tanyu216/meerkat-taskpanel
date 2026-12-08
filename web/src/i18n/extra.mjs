@@ -329,6 +329,13 @@ export const EXTRA = {
     "waiting.open.unblock": "Unblock %s",
     "waiting.open.accept": "Accept %s",
     "waiting.preview.acceptance": "Round %s · %s acceptance items",
+    // TP-0661 — app-only copy for the global inbox desk (the prototype's static
+    // markup has no live submit state, empty-actor fallback, or switcher swap).
+    "topbar.allProjects": "All projects",
+    "sidebar.projectWaiting": "%s waiting on you",
+    "waiting.reply.sending": "Sending…",
+    "waiting.reply.aria": "Reply to %s",
+    "waiting.reply.placeholderAny": "Write a reply…",
     // The event vocabulary the prototype never had: archive, sessions, import
     // progress, and the generic fallback an unknown event reads as.
     "activity.archived": "archived this task",
@@ -536,6 +543,13 @@ export const EXTRA = {
     "waiting.open.unblock": "解除阻塞 %s",
     "waiting.open.accept": "验收 %s",
     "waiting.preview.acceptance": "第 %s 轮 · %s 条验收项",
+    // TP-0661 — 跨项目收件箱台的应用侧独有文案（顶栏全板范围、侧栏徽标提示、
+    // 卡内联回复发送中与无障碍标签）。
+    "topbar.allProjects": "全部项目",
+    "sidebar.projectWaiting": "%s 件在等你",
+    "waiting.reply.sending": "发送中…",
+    "waiting.reply.aria": "回复 %s",
+    "waiting.reply.placeholderAny": "输入回复…",
     "activity.archived": "归档了任务",
     "activity.session": "记录了会话",
     "activity.progress": "记录了进度",
