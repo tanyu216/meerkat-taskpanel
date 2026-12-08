@@ -52,7 +52,7 @@ export const CAPABILITY_REASON = Object.freeze({
   BACKEND_UNDETECTABLE_OPT_IN: "backend_undetectable_opt_in",
   CAPABILITY_ERROR: "capability_error",
   INVALID_VERDICT: "invalid_verdict",
-  SESSION_CLOSED: "session_closed",
+  SESSION_CLOSED: "capability_session_closed",
   NOT_A_RESUME: "not_a_resume",
   RESUME_NOT_VERIFIED: "resume_not_verified",
   RESUME_CONFIRMED: "resume_confirmed",
