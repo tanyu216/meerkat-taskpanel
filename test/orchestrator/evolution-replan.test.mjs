@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { buildQuestionPrompt } from "../../src/foundation/scheduling.mjs";
-import { readCheckpointOutcome, readReplanOutcome } from "../../src/orchestrator/runtime.mjs";
+import { readCheckpointOutcome, readReplanOutcome } from "../../src/orchestrator/board-port.mjs";
 
 const dirs = [];
 function tempDir() {

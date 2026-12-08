@@ -25,7 +25,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { installEntryCrashGuard, registerLongLivedEntry } from "../foundation/crash-guard.mjs";
-import { VERSION } from "../foundation/constants.mjs";
+import { DIRECTOR_SKILL_NAME, VERSION } from "../foundation/constants.mjs";
 import { readJsonFile, writeJsonFile } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { statePathsForDir, STOP_DRAIN_MS } from "../foundation/loop-state.mjs";
@@ -38,7 +38,7 @@ import { parseArgs, resolveLoopConfig, selectMode, USAGE } from "./options.mjs";
 import { availableKinds, isKindAvailable } from "./platforms.mjs";
 import { loadRoles } from "../foundation/roles.mjs";
 import { describeRolePlatforms } from "../foundation/role-platforms.mjs";
-import { runContinueOnce } from "./runners.mjs";
+import { runContinueOnce } from "./passes.mjs";
 import {
   boardProbeUrl,
   createLogger,
@@ -256,7 +256,7 @@ export async function main(argv, env = process.env, io = {}) {
       log(lines.length > 0 ? `roles: ${lines.join("; ")}` : "roles: none discovered");
       if (roleSet.roles.length > 0 && roleSet.director?.exists !== true) {
         log(
-          "roles: no meerkat-director skill found on any agent kind — decision rows fall back to the built-in summary",
+          `roles: no ${DIRECTOR_SKILL_NAME} skill found on any agent kind — decision rows fall back to the built-in director prompt`,
           { level: "warning" },
         );
       }

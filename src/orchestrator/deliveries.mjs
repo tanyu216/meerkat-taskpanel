@@ -18,16 +18,13 @@
  * only; no network, no dependencies.
  */
 
-import { mkdirSync, readFileSync, readdirSync, rmSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { BLOCKED_REASON } from "../foundation/board-vocabulary.mjs";
-import { STATE_FILES } from "../foundation/loop-state.mjs";
+import { BLOCKED_REASON, ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { DELIVERY_OUTCOMES, STATE_FILES } from "../foundation/loop-state.mjs";
 
+import { createDirectoryMailbox } from "./loop-store.mjs";
 import { WORKER_TRANSCRIPT_TURN_CHARS } from "./worker-session.mjs";
-
-/** The outcomes a record carries — the walks that have a consequence to lose. */
-export const DELIVERY_OUTCOMES = Object.freeze(["completed", "failed"]);
 
 /** The record file for one queue row id. */
 function deliveryFile(stateDir, id) {
@@ -63,7 +60,7 @@ function normaliseDeliveryRecord(record) {
     version: 1,
     id,
     card,
-    role: typeof value.role === "string" && value.role !== "" ? value.role : "worker",
+    role: typeof value.role === "string" && value.role !== "" ? value.role : ROLE_LANE.WORKER,
     round: Number.isFinite(Number(value.round)) && Number(value.round) > 0 ? Number(value.round) : 1,
     outcome,
     // The delivery report, clipped to the same bound as the transcript turn
@@ -90,6 +87,11 @@ function normaliseDeliveryRecord(record) {
   };
 }
 
+const deliveryMailbox = createDirectoryMailbox({
+  dirOf: deliveriesDir,
+  normalise: normaliseDeliveryRecord,
+});
+
 /**
  * Atomically write one pending-delivery record (temp + rename, the queue's
  * pattern). The caller writes it inside the queue lock, before the row's
@@ -104,22 +106,7 @@ export function writeDeliveryRecord(stateDir, record) {
   if (normalised === null) {
     return { ok: false, file: null, error: `refused an undeliverable record: ${JSON.stringify(record)}` };
   }
-  const dir = deliveriesDir(stateDir);
-  const file = deliveryFile(stateDir, normalised.id);
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(tmp, `${JSON.stringify(normalised, null, 2)}\n`, "utf8");
-    renameSync(tmp, file);
-    return { ok: true, file, error: null };
-  } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      // A stale temp file must not hide the real write error.
-    }
-    return { ok: false, file: null, error: `${file}: ${err.message}` };
-  }
+  return deliveryMailbox.write(stateDir, `${normalised.id}.json`, normalised);
 }
 
 /**
@@ -133,33 +120,8 @@ export function writeDeliveryRecord(stateDir, record) {
  * @returns {{records: object[], corrupt: string[]}}
  */
 export function readDeliveryRecords(stateDir) {
-  const index = { records: [], corrupt: [] };
-  const dir = deliveriesDir(stateDir);
-  let names;
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return index;
-  }
-  for (const name of names.filter((entry) => entry.endsWith(".json")).sort()) {
-    const file = join(dir, name);
-    let raw;
-    try {
-      raw = JSON.parse(readFileSync(file, "utf8"));
-    } catch {
-      rmSync(file, { force: true });
-      index.corrupt.push(file);
-      continue;
-    }
-    const record = normaliseDeliveryRecord(raw);
-    if (record === null) {
-      rmSync(file, { force: true });
-      index.corrupt.push(file);
-      continue;
-    }
-    index.records.push({ ...record, file });
-  }
-  return index;
+  const scanned = deliveryMailbox.scan(stateDir);
+  return { records: scanned.entries, corrupt: scanned.corrupt };
 }
 
 /**
@@ -171,11 +133,5 @@ export function readDeliveryRecords(stateDir) {
  * @returns {{ok: boolean, error: string|null}}
  */
 export function removeDeliveryRecord(stateDir, id) {
-  const file = deliveryFile(stateDir, String(id ?? ""));
-  try {
-    rmSync(file, { force: true });
-    return { ok: true, error: null };
-  } catch (err) {
-    return { ok: false, error: `${file}: ${err.message}` };
-  }
+  return deliveryMailbox.remove(deliveryFile(stateDir, String(id ?? "")));
 }

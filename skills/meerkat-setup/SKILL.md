@@ -1,6 +1,6 @@
 ---
 name: meerkat-setup
-description: Install, upgrade, configure and extend Meerkat TaskPanel on this machine, one capability at a time — taskctl/taskd install and upgrade, taskctl/taskd configuration and conflict repair, moving Jobs/Linus/Turing/custom roles between agent platforms, and creating a new role from the shipped template. Use whenever the user runs /meerkat-setup or asks to set up, upgrade, repair, configure, migrate or extend Meerkat TaskPanel, even if they do not name the skill. Project initialization — scaffold, build entry, documents, docs/agents rules, worktrees — is coding-init's.
+description: Install, upgrade, configure and extend Meerkat TaskPanel on this machine, one capability at a time — taskctl/taskd install and upgrade, taskctl/taskd configuration and conflict repair, moving Jobs/Linus/Turing/custom roles between agent platforms, and creating a new role from the shipped template. Use whenever the user runs /meerkat-setup or asks to set up, upgrade, repair, configure, migrate or extend Meerkat TaskPanel, even if they do not name the skill. Project initialization — system architecture design, scaffold, build entry, documents, docs/agents rules, worktrees — is coding-init's.
 disable-model-invocation: true
 ---
 
@@ -16,10 +16,10 @@ Four capabilities, worked as **four steps in a fixed order**, one step at a time
 Load only the reference a step needs; detection runs once, before Step 1. This skill is
 **command-only** (`disable-model-invocation: true`) because it installs software and writes
 files. Card operations are the `meerkat-cli` board skill's contract. **Project initialization is
-`coding-init`'s**: the scaffold and its Makefile build entry, the project documents, the
-`docs/agents/` project rules, the agent-instruction baseline, the branch & worktree workflow and
-guard, and the security toolchain. This skill installs and configures, points at `coding-init` for those,
-and ships no copy of a role's prose.
+`coding-init`'s**: system architecture design, the scaffold and its Makefile build entry, the
+project documents, the `docs/agents/` project rules, the agent-instruction baseline, the branch &
+worktree workflow and guard, and the security toolchain. This skill installs and configures, points
+at `coding-init` for those, and ships no copy of a role's prose.
 
 In the commands below, `<skill-dir>` is the directory containing this `SKILL.md` and
 `<checkout>` is the detected source tree. Run the bundled scripts and `install.sh` by
@@ -250,7 +250,7 @@ and logs a rename warning, and `install.sh --force` refreshes the skill.
   through it, kept alive with a heartbeat, and delivered to `in_review`; acceptance moves it
   to `done`. Never restate its verbs here or invent a side-channel queue.
 - **The decision ladder is worker → director → human**, and its round protocol and recording
-  rules are `meerkat-director`'s. Point at them; never copy them, and never record a human
+  rules are `director`'s. Point at them; never copy them, and never record a human
   decision as an agent's.
 - **The roles are standalone skills; installation location is the routing.** This skill
   ships **no copy of their content** — no role workflow, self-check or reviewer protocol.

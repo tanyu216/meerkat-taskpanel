@@ -16,6 +16,7 @@ import {
   EVENT_CONTINUE_MIN_MS,
   EVENT_DEBOUNCE_MAX_MS,
   EVENT_DEBOUNCE_MS,
+  RUNTIME_GC_ENV,
   SSE_SUBSCRIBE_IDLE_MS,
 } from "../foundation/constants.mjs";
 import {
@@ -48,6 +49,7 @@ const BACKGROUND_RETIRED =
 // The agent-directory and path vocabulary is shared with the orchestrator and
 // the installer now; re-exported because this module was its first home.
 export { AGENT_DIRS, agentPaths } from "../foundation/agent-paths.mjs";
+import { loopActorKindPipe } from "../foundation/actor-kinds.mjs";
 import {
   AGENT_DIRS,
   loopLogPath,
@@ -380,7 +382,7 @@ export function parseArgs(argv, env = process.env) {
   }
 
   if (!(opts.actorKind in AGENT_DIRS)) {
-    throw new Error(`unknown actor kind '${opts.actorKind}' (expected claude|codex|pi)`);
+    throw new Error(`unknown actor kind '${opts.actorKind}' (expected ${Object.keys(AGENT_DIRS).join("|")})`);
   }
 
   // The per-kind config is read before the state default: it may name the state
@@ -537,6 +539,17 @@ export function parseArgs(argv, env = process.env) {
     );
   }
   opts.landing = landing;
+  // TP-0585 — the runtime directory GC's kill switch: `off` stops the sweeper
+  // entirely, every other value (or none) runs it on the patrol pass.
+  opts.runtimeGc = String(
+    opts.runtimeGc ?? env[RUNTIME_GC_ENV] ?? opts.configFile[RUNTIME_GC_ENV] ?? "on",
+  )
+    .trim()
+    .toLowerCase();
+  if (opts.runtimeGc !== "on" && opts.runtimeGc !== "off") {
+    throw new Error(`MEERKAT_TASKPANEL_RUNTIME_GC must be on or off, got '${opts.runtimeGc}'`);
+  }
+  opts.runtimeGc = opts.runtimeGc !== "off";
   const resident = String(opts.resident ?? "auto").trim().toLowerCase();
   if (resident !== "auto" && resident !== "no") throw new Error("--resident must be auto or no");
   opts.resident = resident;
@@ -798,7 +811,7 @@ Options:
                             is every discovered worker role (plus the reviewer).
   --roles-dir <path>        Optional team roles root. Default: the project's
                             .meerkat/roles, then the loop skill's roles/.
-  --actor-kind claude|codex|pi
+  --actor-kind ${loopActorKindPipe()}
                             Which actor kind to wake (default: claude).
   --repo <path>             Repository root (default: this checkout; an agent-installed
                             copy takes it from --config — MEERKAT_TASKPANEL_REPO).

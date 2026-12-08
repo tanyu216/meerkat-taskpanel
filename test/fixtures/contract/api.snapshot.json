@@ -173,6 +173,10 @@
       "http": 409
     },
     {
+      "code": "LANE_VERB_FORBIDDEN",
+      "http": 409
+    },
+    {
       "code": "MD_GROWTH_GUARD",
       "http": 422
     },
@@ -269,6 +273,10 @@
       "http": 413
     },
     {
+      "code": "REVIEW_AUTHOR_MISMATCH",
+      "http": 409
+    },
+    {
       "code": "REVIEW_CARD_MARKER_INVALID",
       "http": 409
     },
@@ -310,6 +318,10 @@
     },
     {
       "code": "SESSION_DUPLICATE",
+      "http": 409
+    },
+    {
+      "code": "SESSION_IN_FLIGHT",
       "http": 409
     },
     {
@@ -1546,6 +1558,50 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/tasks/:ref/hold",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "blocked_reason": {
+              "enum": [
+                "clarify",
+                "decision",
+                "defect",
+                "dependency",
+                "external",
+                "out_of_bounds",
+                "resource",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            },
+            "hold_at": {
+              "type": "string"
+            },
+            "if_version": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/tasks/:ref/move",
       "request": {
         "body": {
@@ -1638,6 +1694,29 @@
       "path": "/api/v1/tasks/:ref/relations/:relationId",
       "request": {
         "body": null,
+        "query": null
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tasks/:ref/release",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "if_version": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
         "query": null
       }
     },
@@ -1993,6 +2072,52 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/api/v1/tasks/:ref/settle",
+      "request": {
+        "body": {
+          "additionalProperties": true,
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "if_version": {
+              "type": "integer"
+            },
+            "meta": {
+              "type": "object"
+            },
+            "must_fix": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "outcome": {
+              "enum": [
+                "approve",
+                "auto_accept",
+                "record_verdict",
+                "reject_task"
+              ],
+              "type": "string"
+            },
+            "review_note": {
+              "type": "string"
+            },
+            "review_ref": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome"
+          ],
+          "type": "object"
+        },
+        "query": null
+      }
+    },
+    {
       "method": "GET",
       "path": "/api/v1/tasks/candidates",
       "request": {
@@ -2240,6 +2365,7 @@
     {
       "fields": {
         "cost_usd": "number",
+        "delivery_receipt": "array",
         "duration": "object",
         "model": "string",
         "models": "array",

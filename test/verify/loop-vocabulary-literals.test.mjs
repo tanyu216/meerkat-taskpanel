@@ -34,6 +34,7 @@ import { describe, it } from "node:test";
 import { literalsIn } from "../../scripts/verify/business-strings.mjs";
 import {
   CONTROL_MODE,
+  DELIVERY_OUTCOME,
   DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   POOL_VERDICT,
@@ -60,6 +61,7 @@ const SOURCE_EXTENSIONS = Object.freeze([".mjs", ".js", ".vue"]);
 const VOCABULARIES = Object.freeze({
   QUEUE_STATUS,
   LEDGER_STATUS,
+  DELIVERY_OUTCOME,
   QUEUE_KIND,
   CONTROL_MODE,
   POOL_VERDICT,
@@ -216,9 +218,24 @@ const LOCAL_LITERALS = Object.freeze([
     meaning: "a Codex turn protocol status, not QUEUE/LEDGER failed",
   },
   {
+    file: "src/orchestrator/actor-kinds/antigravity.mjs",
+    value: "completed",
+    meaning: "an ACP `tool_call` / `tool_call_update` wire status, not LEDGER_STATUS.COMPLETED",
+  },
+  {
+    file: "src/orchestrator/actor-kinds/antigravity.mjs",
+    value: "failed",
+    meaning: "an ACP `tool_call_update` wire status, not QUEUE/LEDGER failed",
+  },
+  {
     file: "src/orchestrator/queue.mjs",
     value: "busy",
     meaning: "the cards-queue file lock's busy reason, not SUPERVISOR_VERDICT.BUSY",
+  },
+  {
+    file: "src/orchestrator/loop-store.mjs",
+    value: "busy",
+    meaning: 'the loop-store file lock\'s fallback reason (`lock.reason ?? "busy"`), not SUPERVISOR_VERDICT.BUSY',
   },
   // ---- alert / dropped-reason vocabularies -------------------------------------------------
   {
@@ -352,6 +369,11 @@ const LOCAL_LITERALS = Object.freeze([
     file: "web/src/lib/waiting-queue.js",
     value: "question",
     meaning: "the waiting-reason kind (`question|blocked|acceptance`), not QUEUE_KIND.QUESTION",
+  },
+  {
+    file: "web/src/lib/waiting-queue.js",
+    value: "stale",
+    meaning: "the waiting-queue wait-age band (`fresh|warn|stale`, >72h), not LEDGER_STATUS.STALE",
   },
   {
     file: "web/src/lib/acceptance.js",

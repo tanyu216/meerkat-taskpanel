@@ -214,7 +214,7 @@ function createSandbox(options) {
   const bin = join(dir, "bin");
   for (const path of [home, config, stateDir, repo, bin]) mkdirSync(path, { recursive: true });
 
-  for (const skill of ["meerkat-director", "meerkat"]) {
+  for (const skill of ["director", "meerkat"]) {
     const skillDir = join(home, ".claude", "skills", skill);
     mkdirSync(skillDir, { recursive: true });
     writeFileSync(join(skillDir, "SKILL.md"), `# ${skill}\n\nsoak fixture\n`);

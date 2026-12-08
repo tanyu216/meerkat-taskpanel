@@ -62,6 +62,7 @@ import {
 } from "./board.mjs";
 import { briefCards, openCardWatch, registerCardWatch, stopCardWatch } from "./card-watch.mjs";
 import { holdCard as holdOnBoard, releaseCard as releaseOnBoard } from "./holds.mjs";
+import { sweepRuntimeDirs } from "./runtime-gc.mjs";
 import {
   createDeferralRecorder,
   deferralGate,
@@ -117,14 +118,15 @@ import {
   runQuestionTick,
 } from "./runners.mjs";
 import { syncRoleCatalog } from "./role-sync.mjs";
+import { settleIntakeExhausted, settleIntakeUnroutable } from "./board-port.mjs";
 import {
+  acquireContinueLock,
   createLogger,
   isProcessAlive,
   loadRegistry,
+  releaseContinueLock,
   runCli,
   saveRegistry,
-  settleIntakeExhausted,
-  settleIntakeUnroutable,
 } from "./runtime.mjs";
 import { poolStatus } from "./session.mjs";
 
@@ -1434,11 +1436,12 @@ export async function runPatrolOnce(opts, env = process.env) {
     // The reality side: registrations git still carries and lane trees no
     // record names any more. It runs after the record sweep so a record the
     // sweep already resolved is not judged twice.
+    const sweepProjects = laneSweepProjects(opts, stateDir, entryFor);
     const laneCloseout = sweepLaneArtifacts({
       stateDir,
       tasks: cleanupTasks,
       absentRefs,
-      projects: laneSweepProjects(opts, stateDir, entryFor),
+      projects: sweepProjects,
       isBusy: (path) => busyPaths.has(path),
       entryFor,
       log,
@@ -1513,6 +1516,25 @@ export async function runPatrolOnce(opts, env = process.env) {
     const prunedStalls = pruneStallLedger(readStallLedger(stateDir).value, { nowMs: Date.now() });
     for (const drop of prunedStalls.dropped) log(`stall: dropping ${drop.identifier} (${drop.why})`);
     if (prunedStalls.dropped.length > 0) writeStallLedger(stateDir, prunedStalls.ledger);
+
+    // TP-0585 — the runtime directories' lifecycle: each project's
+    // `.meerkat/<id>/` and the loop state dir's debris. Liveness is the
+    // advisory lock's verdict first, then the board's, then the orphan TTL —
+    // never an age guess about a dir something may be using. One count line
+    // per round, even when it is all zeroes: a silent sweeper is indistinguishable
+    // from a dead one.
+    if (opts.runtimeGc !== false) {
+      const gc = sweepRuntimeDirs({
+        stateDir,
+        projects: sweepProjects,
+        tasks: cleanupTasks,
+        absentRefs,
+      });
+      log(
+        `runtime_gc: dirs=${gc.scanned} kept_locked=${gc.kept_locked} kept_active=${gc.kept_active} ` +
+          `reclaimed=${gc.reclaimed} orphaned=${gc.orphaned} artifacts=${gc.artifacts} unreadable=${gc.unreadable}`,
+      );
+    }
   }
 
   // A stale patrol turn must not act on a card that is parked on an unanswered
@@ -1844,6 +1866,98 @@ export async function runWorkflowOnce(opts, env = process.env) {
   }
   const result = await runWorkflowPass(opts, config, log);
   return result?.failed > 0 ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
+// The tick — the supervisor runs the deterministic passes in-process
+// ---------------------------------------------------------------------------
+
+/**
+ * Run one tick: take the single-flight lock, then run
+ * `patrol → workflow → poll` in this process. Poll is last so a review card
+ * dispatched in this tick can be claimed immediately. No agent is spawned here;
+ * the resident pool opens worker/reviewer/director sessions from the queue.
+ */
+export async function runContinue(opts, deps = {}) {
+  const log = deps.log ?? createLogger(opts);
+  const continueEnabled = deps.continueEnabled ?? true;
+  const isAlive = deps.isAlive ?? isProcessAlive;
+  const now = deps.now ?? Date.now;
+  const onSkip = deps.onSkip ?? null;
+  const onAcquired = deps.onAcquired ?? null;
+  const env = deps.env ?? process.env;
+  const runPatrol = deps.runPatrol ?? runPatrolOnce;
+  const runWorkflow = deps.runWorkflow ?? runWorkflowOnce;
+  const runPoll = deps.runPoll ?? runPollOnce;
+
+  if (!continueEnabled) {
+    log("tick: disabled (--continue=no)");
+    return 0;
+  }
+
+  if (deps.requirePool === true) {
+    const pool = (deps.poolStatus ?? poolStatus)({ opts, isAlive, now });
+    if (!pool.live) {
+      log(
+        `tick: event dispatch skipped — no resident session pool (${pool.reason ?? UNKNOWN_VALUE}); ` +
+          "worker dispatch paused",
+      );
+      return 0;
+    }
+  }
+
+  if (opts.dryRun) {
+    log(
+      `tick: would run patrol → workflow${deps.requirePool === true ? "" : " → poll"} ` +
+        `on ${opts.actorKind}`,
+    );
+    return 0;
+  }
+
+  const maxAgeMs = Math.max(2 * opts.continueInterval * 1000, 2 * 60 * 60 * 1000);
+  let lock;
+  try {
+    lock = acquireContinueLock(opts.continueState, { isAlive, now, maxAgeMs });
+  } catch (err) {
+    log(`tick: could not take the lock (${err.message}) — skipping`);
+    return 1;
+  }
+  if (!lock.acquired) {
+    const holder = lock.holder;
+    const who = holder === null ? "another tick is starting" : `previous tick pid ${holder.pid} still running`;
+    log(`tick: skipped — ${who}`);
+    onSkip?.(holder);
+    return 0;
+  }
+  onAcquired?.(lock.holder);
+
+  try {
+    await runPatrol(opts, env);
+    await runWorkflow(opts, env);
+    await runPoll(opts, env);
+    return 0;
+  } catch (err) {
+    log(`tick: pass failed: ${err.message}`, { level: "error" });
+    return 1;
+  } finally {
+    releaseContinueLock(opts.continueState);
+  }
+}
+
+/**
+ * One tick with the real per-kind config and logger.
+ */
+export async function runContinueOnce(opts, env = process.env, hooks = {}) {
+  const log = createLogger(opts);
+  const { continueEnabled } = resolveLoopConfig(opts, env);
+  return runContinue(opts, {
+    log,
+    env,
+    continueEnabled,
+    requirePool: hooks.requirePool === true,
+    onSkip: hooks.onSkip,
+    onAcquired: hooks.onAcquired,
+  });
 }
 
 const PASSES = Object.freeze({

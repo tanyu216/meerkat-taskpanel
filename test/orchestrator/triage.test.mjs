@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
-import { readTriageOutcome } from "../../src/orchestrator/runtime.mjs";
+import { readTriageOutcome } from "../../src/orchestrator/board-port.mjs";
 import { buildQuestionPrompt } from "../../src/foundation/scheduling.mjs";
 
 const dirs = [];

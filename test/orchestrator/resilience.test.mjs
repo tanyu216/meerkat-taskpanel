@@ -46,7 +46,7 @@ import { SESSION_LOCK_FILE } from "../../src/foundation/loop-state.mjs";
 import { WRITER_LOCK_FILENAME } from "../../src/foundation/constants.mjs";
 import { logFilePath } from "../../src/foundation/runtime-locator.mjs";
 import { readCards, recoverDeadRows, recoverStaleCards } from "../../src/orchestrator/queue.mjs";
-import { runContinue } from "../../src/orchestrator/runners.mjs";
+import { runContinue } from "../../src/orchestrator/passes.mjs";
 import {
   acquireContinueLock,
   isProcessAlive,

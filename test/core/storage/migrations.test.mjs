@@ -55,7 +55,7 @@ const TINY = {
 describe("storage/migrations — the shipped set", () => {
   it("reads the shipped migrations in version order with stable checksums", () => {
     const migrations = listMigrations();
-    assert.deepEqual(migrations.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
+    assert.deepEqual(migrations.map((m) => m.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014"]);
     assert.deepEqual(migrations.map((m) => m.name), [
       "init",
       "card_acceptance_model",
@@ -70,6 +70,7 @@ describe("storage/migrations — the shipped set", () => {
       "evolution_container_guards",
       "evolution_goal_and_criteria_128",
       "session_telemetry",
+      "one_inflight_run_per_card",
     ]);
     for (const migration of migrations) {
       assert.match(migration.checksum, /^[0-9a-f]{64}$/);
@@ -83,17 +84,17 @@ describe("storage/migrations — the shipped set", () => {
     const board = await createTempBoard({ migrate: false });
     try {
       const first = applyMigrations(board.db);
-      assert.deepEqual(first.applied.map((a) => a.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
+      assert.deepEqual(first.applied.map((a) => a.version), ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014"]);
       assert.deepEqual(first.skipped, []);
       for (const entry of first.applied) assert.equal(typeof entry.ms, "number");
 
       const second = applyMigrations(board.db);
       assert.deepEqual(second.applied, [], "re-apply must be a no-op");
-      assert.deepEqual(second.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
+      assert.deepEqual(second.skipped, ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014"]);
 
       const rows = board.db.prepare("SELECT version, checksum FROM schema_migrations ORDER BY version").all();
       assert.equal(rows.length, listMigrations().length, "one bookkeeping row per shipped file");
-      assert.deepEqual([...appliedMigrations(board.db).keys()], ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013"]);
+      assert.deepEqual([...appliedMigrations(board.db).keys()], ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014"]);
     } finally {
       board.close();
     }
@@ -1114,5 +1115,83 @@ describe("storage/migrations — the 0013 session telemetry columns", () => {
       db.prepare("UPDATE agent_sessions SET active_ms = NULL, cost_usd = NULL WHERE id = 's1'").run();
       assert.equal(db.prepare("SELECT active_ms FROM agent_sessions WHERE id = 's1'").get().active_ms, null);
     });
+  });
+});
+
+describe("storage/migrations — the 0014 one-in-flight-run upgrade", () => {
+  const shipped = listMigrations();
+  const through0013 = shipped.filter((m) => m.version <= "0013");
+  const fileName = (m) => `${m.version}_${m.name}.sql`;
+  const NEWEST = "2026-10-08T00:05:00.000Z";
+
+  /** A running row on a board that has the columns 0001 shipped (raw SQL on purpose). */
+  function insertSession(db, { id, task, seg, owner, status = "running", ts = TS }) {
+    db.prepare(
+      "INSERT INTO agent_sessions(id, task_id, seg, owner, owner_kind, session_id, status, ts) VALUES (?, ?, ?, ?, 'claude', ?, ?, ?)",
+    ).run(id, task, seg, owner, `native-${owner}`, status, ts);
+  }
+
+  it("repairs duplicate in-flight rows down to the newest one, then pins the index", async () => {
+    const dir = stageMigrations(Object.fromEntries(through0013.map((m) => [fileName(m), m.sql])));
+    const board = await createTempBoard({ migrate: false });
+    try {
+      applyMigrations(board.db, { dir });
+      insertProject(board.db);
+      insertTask(board.db, { id: "t1", identifier: "PROJ-1" });
+      // A pre-0014 board may carry two running rows for one card — the crashed
+      // turn whose row stayed `running`, then a second dispatch under another
+      // key. Nothing at 0013 refuses this, which is why 0014 must repair it
+      // before the index can exist.
+      insertSession(board.db, { id: "s-old", task: "t1", seg: "worker", owner: "linus" });
+      insertSession(board.db, { id: "s-new", task: "t1", seg: "worker", owner: "jobs", ts: NEWEST });
+
+      const upgraded = applyMigrations(board.db, { dir: defaultMigrationsDir() });
+      assert.deepEqual(upgraded.applied.map((m) => m.version), ["0014"]);
+
+      const rows = board.db
+        .prepare("SELECT id, status FROM agent_sessions WHERE task_id = 't1' ORDER BY id")
+        .all()
+        .map((row) => ({ ...row }));
+      assert.deepEqual(rows, [
+        { id: "s-new", status: "running" },
+        { id: "s-old", status: "failed" },
+      ], "the newest registration survives as the live run; the stale twin is failed");
+
+      // The index is live: a third in-flight row for the card is refused.
+      assert.equal(
+        reasonCode(() =>
+          insertSession(board.db, { id: "s-third", task: "t1", seg: "reviewer", owner: "linus" }),
+        ),
+        "SESSION_IN_FLIGHT",
+      );
+    } finally {
+      board.close();
+    }
+  });
+
+  it("leaves a single in-flight row, and its closed history, alone", async () => {
+    const dir = stageMigrations(Object.fromEntries(through0013.map((m) => [fileName(m), m.sql])));
+    const board = await createTempBoard({ migrate: false });
+    try {
+      applyMigrations(board.db, { dir });
+      insertProject(board.db);
+      insertTask(board.db, { id: "t1", identifier: "PROJ-1" });
+      // The ordinary shape: one lane's row, currently `running`, plus its own
+      // closed history on the same card. The repair touches duplicates only.
+      insertSession(board.db, { id: "s-hist", task: "t1", seg: "worker", owner: "linus", status: "closed" });
+      insertSession(board.db, { id: "s-live", task: "t1", seg: "reviewer", owner: "linus" });
+
+      applyMigrations(board.db, { dir: defaultMigrationsDir() });
+      const rows = board.db
+        .prepare("SELECT id, status FROM agent_sessions WHERE task_id = 't1' ORDER BY id")
+        .all()
+        .map((row) => ({ ...row }));
+      assert.deepEqual(rows, [
+        { id: "s-hist", status: "closed" },
+        { id: "s-live", status: "running" },
+      ], "a non-duplicated board is untouched");
+    } finally {
+      board.close();
+    }
   });
 });

@@ -49,6 +49,7 @@ export const DESIGN_PLATFORMS = Object.freeze([
   "grok",
   "hermes",
   "gemini",
+  "antigravity",
 ]);
 
 const DESIGN_PLATFORM_SET = new Set(DESIGN_PLATFORMS);

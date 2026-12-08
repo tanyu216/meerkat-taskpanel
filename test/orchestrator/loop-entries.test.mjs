@@ -25,6 +25,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,6 +34,8 @@ import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
 import { readOpenQuestions, readPendingIntake } from "../../src/orchestrator/board.mjs";
+import { TASK_GC_META_FILE } from "../../src/foundation/card-brief.mjs";
+import { RUNTIME_ORPHAN_TTL_MS } from "../../src/orchestrator/runtime-gc.mjs";
 import {
   claimPatrolCard,
   createProjectAdmission,
@@ -40,15 +43,23 @@ import {
   isGitCheckout,
   recordPatrolAdmissionFailure,
   reassignCard,
+  runContinue,
   runPatrolOnce,
   settlePatrolDispatchFailure,
 } from "../../src/orchestrator/passes.mjs";
+import {
+  readCardForRedispatch,
+  readIntakeOutcome,
+  readOpenQuestionForCard,
+  readRouteOutcome,
+  settleIntakeExhausted,
+  settleIntakeUnroutable,
+} from "../../src/orchestrator/board-port.mjs";
 import { createDeferralRecorder, readDeferralLedger } from "../../src/orchestrator/deferrals.mjs";
 import { holdCard, releaseCard } from "../../src/orchestrator/holds.mjs";
 import { claimCards, enqueueCard, QUEUE_FILES, readCards } from "../../src/orchestrator/queue.mjs";
 import { findWorkspace, upsertWorkspaceRecord } from "../../src/orchestrator/workspace.mjs";
 import {
-  runContinue,
   runIntakeTick,
   runPollTick,
   runQuestionTick,
@@ -58,13 +69,7 @@ import {
   acquireContinueLock,
   boardProbeUrl,
   loadContinueLock,
-  readCardForRedispatch,
-  readIntakeOutcome,
-  readOpenQuestionForCard,
-  readRouteOutcome,
   recordContinuePid,
-  settleIntakeExhausted,
-  settleIntakeUnroutable,
   killWedgedPool,
   probeBoardHealth,
   releaseContinueLock,
@@ -1803,6 +1808,56 @@ describe("the patrol's cleanup sees the terminal cards local files name", () => 
       listCalls.filter((call) => call.includes("--identifier")).length,
       1,
       "one batched read of the locally named refs",
+    );
+  });
+
+  // TP-0585 — the runtime GC rides the same patrol pass: a terminal card's
+  // task dir is reclaimed, an orphan past the TTL goes, a stray file stays,
+  // and the round logs its counts.
+  it("reclaims a terminal card's task dir and an aged orphan, logging the counts", () => {
+    const dir = tempDir("tp-patrol-gc-");
+    const { script, record } = cleanupSentinel(dir);
+    const meerkat = join(dir, ".meerkat");
+    const doneDir = join(meerkat, "T-DONE");
+    mkdirSync(doneDir, { recursive: true });
+    writeFileSync(join(doneDir, "card.md"), "# done\n");
+    writeFileSync(
+      join(doneDir, TASK_GC_META_FILE),
+      `${JSON.stringify({ version: 1, task: "T-DONE", created_at: new Date().toISOString() })}\n`,
+    );
+    const orphan = join(meerkat, "TP-GONE");
+    mkdirSync(orphan, { recursive: true });
+    const old = new Date(Date.now() - 2 * RUNTIME_ORPHAN_TTL_MS);
+    utimesSync(orphan, old, old);
+    writeFileSync(join(meerkat, "stray.txt"), "not a task dir\n");
+    // The loop's project enumeration comes from the workspace registry.
+    writeFileSync(
+      join(dir, "workspaces.json"),
+      JSON.stringify({
+        version: 1,
+        workspaces: [
+          { identifier: "T-DONE", round: 1, path: dir, branch: "lane/T-DONE", project: "P", project_dir: dir },
+        ],
+      }),
+    );
+
+    const run = runEntry(
+      "passes.mjs",
+      [
+        "--actor-kind", "claude", "--agent", "alice",
+        "--cli", script, "--repo", dir,
+        "--state", join(dir, "state.json"), "--log", join(dir, "log"),
+      ],
+      { TP_SENTINEL: record },
+      "patrol",
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(existsSync(doneDir), false, "the terminal card's dir is reclaimed");
+    assert.equal(existsSync(orphan), false, "the orphan past the TTL is reclaimed");
+    assert.equal(existsSync(join(meerkat, "stray.txt")), true, "a stray file is not a task dir");
+    assert.match(
+      readFileSync(join(dir, "log"), "utf8"),
+      /runtime_gc: dirs=2 kept_locked=0 kept_active=0 reclaimed=1 orphaned=1 artifacts=0 unreadable=0/,
     );
   });
 
@@ -3826,10 +3881,10 @@ describe("patrol admission settlement", () => {
     return { dir, record, input, stopped, discarded };
   }
 
-  /** The board moves this fixture made, as the argv tail from `issue`. */
+  /** The board hold/release transitions this fixture made, as the argv tail from `issue`. */
   function moves(record) {
     return calls(record)
-      .filter((call) => call.includes("issue") && call.includes("move"))
+      .filter((call) => call.includes("issue") && (call.includes("hold") || call.includes("release")))
       .map((call) => call.slice(call.indexOf("issue")));
   }
 
@@ -3845,7 +3900,7 @@ describe("patrol admission settlement", () => {
     });
     assert.deepEqual(result, { ok: false });
     assert.deepEqual(moves(f.record), [
-      ["issue", "move", "T-1", "todo", "--reason", "no reviewer-lane executor"],
+      ["issue", "release", "T-1", "--reason", "no reviewer-lane executor", "--file", "-"],
     ]);
     assert.equal(readDeferralLedger(f.dir).value.cards["T-1"].count, 1);
     assert.deepEqual(f.stopped, [{ ref: "T-1", out: "/tmp/T-1.md" }], "the watch is released");
@@ -3859,15 +3914,14 @@ describe("patrol admission settlement", () => {
     await settle();
     await settle();
     assert.deepEqual(
-      moves(f.record).map((call) => call[3]),
-      ["todo", "todo"],
+      moves(f.record).map((call) => call[1]),
+      ["release", "release"],
       "the first two failures hand the claim back",
     );
     await settle();
     const held = moves(f.record).at(-1);
-    assert.deepEqual(held.slice(0, 6), [
-      "issue", "move", "T-1", "blocked", "--blocked-reason", "resource",
-    ]);
+    assert.deepEqual(held.slice(0, 3), ["issue", "hold", "T-1"]);
+    assert.equal(held[held.indexOf("--blocked-reason") + 1], "resource");
     assert.equal(
       readDeferralLedger(f.dir).value.cards["T-1"],
       undefined,
@@ -3915,9 +3969,9 @@ describe("patrol admission settlement", () => {
     assert.deepEqual(moves(f.record), [], "an admission failure never moves the card");
     const fifth = await record(5);
     assert.equal(fifth.held, true);
-    assert.deepEqual(moves(f.record).at(-1).slice(0, 6), [
-      "issue", "move", "T-2", "blocked", "--blocked-reason", "external",
-    ]);
+    const held = moves(f.record).at(-1);
+    assert.deepEqual(held.slice(0, 3), ["issue", "hold", "T-2"]);
+    assert.equal(held[held.indexOf("--blocked-reason") + 1], "external");
     assert.equal(readDeferralLedger(f.dir).value.cards["T-2"], undefined);
   });
 });
@@ -4190,43 +4244,34 @@ describe("dispatch reject codes at the admission and dispatch branches (TP-0601)
     assert.match(outcome.error, /not an installed reviewer-lane role/);
   });
 
-  it("stamps the held card with loop_hold_code and loop_hold_at", async () => {
+  it("stamps the held card with loop_hold_code and loop_hold_at in one atomic issue hold call", async () => {
     const dir = tempDir("tp-hold-code-");
     const { script, record } = sentinelCli(dir);
     const opts = { cli: script, actorKind: "system", dryRun: false, cliEnv: { TP_SENTINEL: record } };
     const result = holdCard(opts, () => {}, "T-1", { code: "DISPATCH_FAILED", reason: "third failure" });
     assert.equal(result.ok, true);
-    const metaCalls = calls(record).filter(
-      (call) => call.includes("meta") && call.some((arg) => String(arg).startsWith("loop_hold_code=")),
-    );
-    assert.equal(metaCalls.length, 1, "the hold writes the marker once");
-    const [meta] = metaCalls;
+    const holdCalls = calls(record).filter((call) => call.includes("issue") && call.includes("hold"));
+    assert.equal(holdCalls.length, 1, "the hold runs as one atomic CLI command");
+    const [hold] = holdCalls;
     assert.deepEqual(
-      meta.slice(meta.indexOf("issue"), meta.indexOf("issue") + 3),
-      ["issue", "meta", "T-1"],
+      hold.slice(hold.indexOf("issue"), hold.indexOf("issue") + 3),
+      ["issue", "hold", "T-1"],
     );
-    assert.ok(meta.includes("loop_hold_code=DISPATCH_FAILED"), "the code is the branch's member");
-    assert.ok(
-      meta.some((arg) => String(arg).startsWith("loop_hold_at=")),
-      "the crash witness rides the marker",
-    );
-    assert.ok(!meta.some((arg) => arg.startsWith("loop_hold_round=")), "dispatch holds are not round-scoped");
+    assert.equal(hold[hold.indexOf("--code") + 1], "DISPATCH_FAILED", "the code is the branch's member");
+    assert.ok(hold.includes("--hold-at"), "the crash witness rides the atomic hold");
+    assert.ok(hold.includes("--file") && hold.includes("-"), "the comment body rides stdin");
   });
 
-  it("still holds the card when the marker write fails", async () => {
+  it("reports a refused atomic hold cleanly without partial writes", async () => {
     const dir = tempDir("tp-hold-code-fail-");
     const record = join(dir, "calls.jsonl");
-    // A sentinel that refuses only the `meta` verb: the comment and the move
-    // succeed, the marker write fails, and the hold must stand on the move.
     const script = join(dir, "refusing-cli.mjs");
     writeFileSync(
       script,
       [
         'import { appendFileSync } from "node:fs";',
-        'const meta = process.argv.slice(2).includes("meta");',
-        'if (!meta) appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(process.argv.slice(2))}\n`);',
-        "if (meta) process.exit(1);",
-        'process.stdout.write(`${JSON.stringify({ ok: true, data: { candidates: [], tasks: [], actions: [], comments: [], reports: [], workflow: { alerts: [], actions: [], changes: [], summary: {} } } })}\n`);',
+        'appendFileSync(process.env.TP_SENTINEL, `${JSON.stringify(process.argv.slice(2))}\n`);',
+        "process.exit(1);",
       ].join("\n"),
       "utf8",
     );
@@ -4235,9 +4280,8 @@ describe("dispatch reject codes at the admission and dispatch branches (TP-0601)
     const result = holdCard(opts, (line, meta) => {
       if (meta?.level === "warn") warnings.push(line);
     }, "T-1", { code: "ADMISSION_WORKSPACE", reason: "lane unusable" });
-    assert.equal(result.ok, true, "the hold stands on the move, not the marker");
-    const moveCalls = calls(record).filter((call) => call.includes("move"));
-    assert.equal(moveCalls.length, 1, "the move to blocked landed");
-    assert.ok(warnings.some((line) => /marker/.test(line)), "the failed marker is a warn, not a failure");
+    assert.equal(result.ok, false, "a refused atomic hold returns ok: false");
+    assert.equal(calls(record).length, 1, "only one atomic CLI call was attempted");
+    assert.ok(warnings.some((line) => /hold T-1: failed/.test(line)), "the refusal is logged as a warning");
   });
 });

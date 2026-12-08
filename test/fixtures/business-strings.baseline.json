@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-04",
+  "generated": "2026-12-07",
   "counts": [
     {
       "value": "assignee",
@@ -208,6 +208,11 @@
     },
     {
       "value": "failed",
+      "file": "src/orchestrator/actor-kinds/antigravity.mjs",
+      "count": 1
+    },
+    {
+      "value": "failed",
       "file": "src/orchestrator/actor-kinds/codex.mjs",
       "count": 2
     },
@@ -283,13 +288,18 @@
     },
     {
       "value": "off",
+      "file": "src/orchestrator/options.mjs",
+      "count": 2
+    },
+    {
+      "value": "off",
       "file": "src/orchestrator/passes.mjs",
       "count": 1
     },
     {
       "value": "off",
       "file": "src/server/index.mjs",
-      "count": 3
+      "count": 1
     },
     {
       "value": "off",
@@ -320,6 +330,11 @@
       "value": "path",
       "file": "src/cli/commands/report.mjs",
       "count": 1
+    },
+    {
+      "value": "path",
+      "file": "src/cli/commands/skill.mjs",
+      "count": 2
     },
     {
       "value": "path",

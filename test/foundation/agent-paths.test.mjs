@@ -20,11 +20,12 @@ import {
 import { CONFIG_DIR_ENV } from "../../src/foundation/constants.mjs";
 
 describe("agent-paths — the installed agent's directories", () => {
-  it("names the three agent directories", () => {
+  it("names the four agent directories", () => {
     assert.deepEqual(AGENT_DIRS, {
       claude: ".claude",
       codex: ".codex",
       pi: ".agents",
+      antigravity: ".gemini/config",
     });
   });
 
@@ -36,6 +37,11 @@ describe("agent-paths — the installed agent's directories", () => {
     // The loop state is not an agent-home path anymore; it lives at the config root.
     assert.equal(Object.hasOwn(paths, "state"), false);
     assert.equal(Object.hasOwn(paths, "stateDir"), false);
+
+    const agy = agentPaths("/home/op", "antigravity");
+    assert.equal(agy.agentDir, ".gemini/config");
+    assert.equal(agy.directorSkill, join("/home/op", ".gemini/config", "skills", "meerkat-director"));
+    assert.equal(agy.boardSkill, join("/home/op", ".gemini/config", "skills", "meerkat-cli"));
   });
 
   it("is not where the loop log lives — the log is one file for every kind", () => {
@@ -50,6 +56,7 @@ describe("agent-paths — the installed agent's directories", () => {
     assert.equal(legacyLoopStateDir("/home/op", "claude"), join("/home/op", ".claude", "meerkat-taskpanel"));
     assert.equal(legacyLoopStateDir("/home/op", "codex"), join("/home/op", ".codex", "meerkat-taskpanel"));
     assert.equal(legacyLoopStateDir("/home/op", "pi"), join("/home/op", ".agents", "meerkat-taskpanel"));
+    assert.equal(legacyLoopStateDir("/home/op", "antigravity"), join("/home/op", ".gemini/config", "meerkat-taskpanel"));
     assert.equal(legacyLoopStateDir("/home/op", "nope"), null);
   });
 

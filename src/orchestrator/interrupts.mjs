@@ -28,7 +28,7 @@
  * Node builtins only; no network, no dependencies.
  */
 
-import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -44,6 +44,7 @@ import {
 
 import { ACTIVITY_EVENT } from "../foundation/board-vocabulary.mjs";
 import { STATE_FILES } from "../foundation/loop-state.mjs";
+import { createDirectoryMailbox } from "./loop-store.mjs";
 
 /** The statuses in which a card keeps its execution claim (see `status.mjs`). */
 export const CLAIM_HOLDING = Object.freeze([
@@ -128,6 +129,21 @@ function normaliseRequest(request) {
   };
 }
 
+const interruptMailbox = createDirectoryMailbox({
+  dirOf: interruptsDir,
+  normalise: (raw) =>
+    normaliseRequest({
+      taskId: raw?.task_id,
+      card: raw?.card,
+      from: raw?.from,
+      to: raw?.to,
+      round: raw?.round,
+      reason: raw?.reason,
+      requestedBy: raw?.requested_by,
+      requestedAt: raw?.requested_at,
+    }),
+});
+
 /**
  * Write one request atomically. Same target = same file, so a duplicate writer
  * overwrites rather than accumulating.
@@ -147,22 +163,7 @@ export function requestInterrupt(stateDir, request = {}) {
   if (normalised === null) {
     return { ok: false, file: null, error: "an interrupt request needs a parsable requested_at" };
   }
-  const dir = interruptsDir(stateDir);
-  const file = join(dir, name);
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(tmp, `${JSON.stringify(normalised, null, 2)}\n`, "utf8");
-    renameSync(tmp, file);
-    return { ok: true, file, error: null };
-  } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      // A stale temp file must not hide the real write error.
-    }
-    return { ok: false, file: null, error: `${file}: ${err.message}` };
-  }
+  return interruptMailbox.write(stateDir, name, normalised);
 }
 
 /**
@@ -178,41 +179,10 @@ export function requestInterrupt(stateDir, request = {}) {
  * }}
  */
 export function readInterruptRequestIndex(stateDir) {
-  const index = { byTask: new Map(), byCard: new Map(), files: [], corrupt: [] };
-  const dir = interruptsDir(stateDir);
-  let names;
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return index;
-  }
-  for (const name of names.filter((entry) => entry.endsWith(".json")).sort()) {
-    const file = join(dir, name);
-    let raw;
-    try {
-      raw = JSON.parse(readFileSync(file, "utf8"));
-    } catch {
-      rmSync(file, { force: true });
-      index.corrupt.push(file);
-      continue;
-    }
-    const request = normaliseRequest({
-      taskId: raw?.task_id,
-      card: raw?.card,
-      from: raw?.from,
-      to: raw?.to,
-      round: raw?.round,
-      reason: raw?.reason,
-      requestedBy: raw?.requested_by,
-      requestedAt: raw?.requested_at,
-    });
-    if (request === null) {
-      rmSync(file, { force: true });
-      index.corrupt.push(file);
-      continue;
-    }
-    const entry = { ...request, file };
-    index.files.push(file);
+  const scanned = interruptMailbox.scan(stateDir);
+  const index = { byTask: new Map(), byCard: new Map(), files: [], corrupt: scanned.corrupt };
+  for (const entry of scanned.entries) {
+    index.files.push(entry.file);
     if (entry.task_id !== null) {
       const list = index.byTask.get(entry.task_id) ?? [];
       list.push(entry);
