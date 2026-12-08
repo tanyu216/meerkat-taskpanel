@@ -325,6 +325,10 @@
       "http": 409
     },
     {
+      "code": "SESSION_STALE_DISPATCH",
+      "http": 409
+    },
+    {
       "code": "SINGLE_PARENT_VIOLATION",
       "http": 409
     },

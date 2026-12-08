@@ -121,6 +121,7 @@ import {
   claimCards,
   completeCards,
   DEFAULT_CARD_MAX_ATTEMPTS,
+  dispatchFenceOf,
   ensureStateDir,
   isQuestionRow,
   isTerminalCardRow,
@@ -132,6 +133,7 @@ import {
   requeueCards,
   resumeCards,
   retireLegacyDispatched,
+  startCardDispatch,
   writeJsonFile,
 } from "./queue.mjs";
 import {
@@ -1687,6 +1689,7 @@ export function createSessionPool(input = {}) {
         const live = await revalidateCard({ card: card.card, row: card });
         if (live?.ok === false) {
           requeueCards(stateDir, [card.id], {
+            ...dispatchFenceOf(card),
             error: `redispatch check failed: ${live.error ?? UNKNOWN_VALUE}`,
           });
           droppedIds.push(card.id);
@@ -1695,6 +1698,7 @@ export function createSessionPool(input = {}) {
         }
         if (live?.status !== STATUS_TODO && live?.status !== STATUS_IN_PROGRESS) {
           completeCards(stateDir, [card.id], {
+            ...dispatchFenceOf(card),
             status: QUEUE_STATUS.DONE,
             error: `not re-dispatched: card is ${live?.status ?? UNKNOWN_VALUE}`,
           });
@@ -2191,6 +2195,43 @@ export function createSessionPool(input = {}) {
               cwd: entry.cwd,
             };
           }
+          // BM-08 — verify the triple dispatch fence `(id, dispatch_gen, dispatchedAt)`
+          // right before starting the turn: a stale generation superseded during
+          // earlier awaits (`revalidateBatch`, `ensureSession`, `ensureOpener`), or
+          // a queue lock/IO failure that leaves the fence unverified (OWASP A10),
+          // must fail closed and never start the turn.
+          const fence = dispatchFenceOf(row);
+          if (fence.expectedGeneration !== undefined) {
+            const started = startCardDispatch(stateDir, row.id, {
+              ...fence,
+              now: nowIso(now),
+            });
+            if (started.started !== true) {
+              const confirmedStale = started.ok === true;
+              log(
+                `session: ${row.card} ${confirmedStale ? "stale dispatch" : "dispatch start fence failed"} (gen ${fence.expectedGeneration}) refused before turn start (${started.reason})`,
+                {
+                  level: "warn",
+                  event: confirmedStale ? "stale_dispatch_refused" : "dispatch_start_refused",
+                  card: row.card,
+                  gen: fence.expectedGeneration,
+                  reason: started.reason,
+                  ...(started.error ? { error: started.error } : {}),
+                },
+              );
+              return {
+                ok: false,
+                interrupted: confirmedStale,
+                staleDispatch: confirmedStale,
+                startRefused: !confirmedStale,
+                error: confirmedStale
+                  ? `stale dispatch generation (${started.reason})`
+                  : `dispatch start fence failed (${started.reason}${started.error ? `: ${started.error}` : ""})`,
+                sessionId: entry.sessionId,
+                cwd: entry.cwd,
+              };
+            }
+          }
           const prompt =
             planMode === "replay"
               ? buildWorkerReplayPrompt({
@@ -2415,6 +2456,16 @@ export function createSessionPool(input = {}) {
    * @param {{status: "fulfilled", value: unknown} | {status: "rejected", reason: unknown}} settledJob
    * @returns {Promise<number>}
    */
+  /** Whether a queue CAS mutation (`completeCards` / `requeueCards` / `resumeCards`) hit the generation fence. */
+  function isStaleCasResult(result) {
+    return Array.isArray(result?.staleIds) && result.staleIds.length > 0;
+  }
+
+  /** Whether `completeCards` actually walked this generation's row terminal (not stale, not already settled, not IO error). */
+  function completedOwnRow(result) {
+    return result?.ok === true && Number(result.updated ?? 0) > 0 && !isStaleCasResult(result);
+  }
+
   async function settleOneJob(job, settledJob) {
     let dispatched = 0;
     const { dir, lane, entry, cards: batch } = job;
@@ -2437,19 +2488,53 @@ export function createSessionPool(input = {}) {
         settleInterrupted(row, job.entry ?? entry);
         return dispatched;
       }
+      let stale = false;
       for (const failedCard of batch) {
-        await settleFailedHandoff(failedCard, lane === "reviewer", error);
+        const res = await settleFailedHandoff(failedCard, lane === "reviewer", error);
+        if (res.stale === true) stale = true;
       }
       entry.worker.status = "idle";
-      entry.worker.lastError = error;
-      closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-      persistState();
-      if (/closed|exited|spawn error|timed out/.test(error)) {
-        await closeEntry(entry, { dropSession: false, boardStatus: SESSION_STATUS.FAILED });
+      if (!stale) {
+        entry.worker.lastError = error;
+        closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
+        persistState();
+        if (/closed|exited|spawn error|timed out/.test(error)) {
+          await closeEntry(entry, { dropSession: false, boardStatus: SESSION_STATUS.FAILED });
+        }
       }
       return dispatched;
     }
     const { outcome, plan = null } = settledJob.value;
+    // BM-08 — a stale dispatch that lost its generation fence before turn start
+    // leaves the newer generation's queue row and board session untouched.
+    if (outcome?.staleDispatch === true) {
+      entry.busy = false;
+      if (entry.worker !== undefined && entry.worker !== null) {
+        entry.worker.status = "idle";
+      }
+      persistState();
+      return dispatched;
+    }
+    // BM-08 — fail-closed when `startCardDispatch` could not verify the fence
+    // (lock contention or queue read/write failure): no turn was sent, the card
+    // is never held/parked, and we release our own row only if our fence still matches.
+    if (outcome?.startRefused === true) {
+      const error = String(outcome.error ?? "dispatch start fence failed");
+      const released = resumeCards(stateDir, [row.id], {
+        ...dispatchFenceOf(row),
+        error,
+      });
+      if (released.ok === true && (released.resumed > 0 || released.failed > 0)) {
+        closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
+      }
+      entry.busy = false;
+      if (entry.worker !== undefined && entry.worker !== null) {
+        entry.worker.status = "idle";
+        entry.worker.lastError = error;
+      }
+      if (!isStaleCasResult(released)) persistState();
+      return dispatched;
+    }
     if (outcome?.ok === true) {
       // A review turn's whole deliverable is the verdict, so a "successful"
       // turn that left the card in_progress did not do its job. Keep the row
@@ -2458,11 +2543,13 @@ export function createSessionPool(input = {}) {
         const live = await revalidateCard({ card: row.card, row });
         if (live?.ok === true && live.status === STATUS_IN_PROGRESS) {
           const error = "review turn ended without delivering a verdict";
-          await settleFailedHandoff(row, true, error);
+          const settleRes = await settleFailedHandoff(row, true, error);
           entry.worker.status = "idle";
-          entry.worker.lastError = error;
-          closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-          persistState();
+          if (settleRes.stale !== true) {
+            entry.worker.lastError = error;
+            closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
+            persistState();
+          }
           return dispatched;
         }
       }
@@ -2488,16 +2575,17 @@ export function createSessionPool(input = {}) {
             log(`session: worker ${row.card} asked a question and held — handoff closed`);
           } else {
             const error = "worker turn ended without delivering or asking";
-            await settleFailedHandoff(row, false, error);
+            const settleRes = await settleFailedHandoff(row, false, error);
             entry.worker.status = "idle";
-            entry.worker.lastError = error;
-            closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-            persistState();
+            if (settleRes.stale !== true) {
+              entry.worker.lastError = error;
+              closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
+              persistState();
+            }
             return dispatched;
           }
         }
       }
-      appendWorkerTurn(stateDir, job.key, { kind: "result", text: String(outcome.result ?? "") });
       // One terminal row per card turn. A card session is the whole unit of
       // work now: the queue's processing row held the slot, so the ledger
       // records the finished turn and nothing live.
@@ -2506,6 +2594,7 @@ export function createSessionPool(input = {}) {
       // the delivery report), written before the row moves; the redelivery
       // drain consumes it here within a beat, and from disk after a crash.
       const walked = completeCards(stateDir, [row.id], {
+        ...dispatchFenceOf(row),
         delivery: {
           outcome: DELIVERY_OUTCOME.COMPLETED,
           report: String(outcome.result ?? ""),
@@ -2518,6 +2607,19 @@ export function createSessionPool(input = {}) {
           level: "error",
         });
       }
+      // BM-08 — if queue CAS rejected our completion (stale generation or already
+      // settled), never overwrite the ledger or close the newer generation's board session.
+      if (!completedOwnRow(walked)) {
+        if (walked.ok === true) {
+          log(
+            `session: ${row.card} stale or already-settled completion skipped (gen ${row.dispatch_gen ?? 0}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
+            { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
+          );
+        }
+        entry.worker.status = "idle";
+        return dispatched;
+      }
+      appendWorkerTurn(stateDir, job.key, { kind: "result", text: String(outcome.result ?? "") });
       ledger = upsertSubagent(ledger, {
         sessionKey: job.key,
         lane: review ? "reviewer" : ROLE_LANE.WORKER,
@@ -2548,7 +2650,6 @@ export function createSessionPool(input = {}) {
     }
     const error = String(outcome?.error ?? `${review ? "review" : ROLE_LANE.WORKER} turn failed`);
     if (plan === "replay" || outcome?.resumeFailed === true) {
-      entry.worker.lastError = error;
       // A resume/replay that left a clean exit is the same transient failure as
       // a first turn: it never parks the card.
       if (isTransientTurnError(outcome)) {
@@ -2559,6 +2660,7 @@ export function createSessionPool(input = {}) {
           outcome,
         );
         entry.worker.status = "idle";
+        if (transientSettle.stale === true) return dispatched;
         entry.worker.lastError = error;
         // At the crash-recovery bound the card is parked; the conversation that
         // produced the clean exit must not be resumed. Below it the session is
@@ -2575,8 +2677,10 @@ export function createSessionPool(input = {}) {
         // A review has no question lane of its own: the session record is not
         // marked blocked, and the queue's attempt budget is what stops it. At
         // the bound the card gets the same execution hold as a worker's.
-        await settleFailedHandoff(row, true, `review session resume/replay failed: ${error}`);
+        const failedSettle = await settleFailedHandoff(row, true, `review session resume/replay failed: ${error}`);
         entry.worker.status = "idle";
+        if (failedSettle.stale === true) return dispatched;
+        entry.worker.lastError = error;
         await closeEntry(entry, {
           dropSession: true,
           boardStatus: SESSION_STATUS.FAILED,
@@ -2585,11 +2689,10 @@ export function createSessionPool(input = {}) {
         persistState();
         return dispatched;
       }
-      entry.worker.status = "stale";
-      entry.worker.blocked = true;
       // TP-0576 — the row walks terminal and `parkCard` holds the card below;
       // the record lets a crash between the two redeliver the hold.
-      completeCards(stateDir, [row.id], {
+      const walked = completeCards(stateDir, [row.id], {
+        ...dispatchFenceOf(row),
         status: QUEUE_STATUS.FAILED,
         error: `worker session resume/replay failed: ${error}`,
         failureReason: classifyTurnError(error),
@@ -2603,6 +2706,17 @@ export function createSessionPool(input = {}) {
           },
         },
       });
+      if (!completedOwnRow(walked)) {
+        log(
+          `session: worker ${row.card} stale or unwalked failed-resume skipped (gen ${row.dispatch_gen ?? 0}, ok=${walked.ok}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
+          { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
+        );
+        entry.worker.status = "idle";
+        return dispatched;
+      }
+      entry.worker.lastError = error;
+      entry.worker.status = "stale";
+      entry.worker.blocked = true;
       log(`session: worker ${row.card} is blocked after a failed resume: ${error}`, {
         level: "error",
       });
@@ -2614,6 +2728,7 @@ export function createSessionPool(input = {}) {
       return dispatched;
     }
     let stillWorkable = true;
+    let staleSettlement = false;
     if (revalidateCard !== null) {
       const live = await revalidateCard({ card: row.card, row });
       if (
@@ -2622,20 +2737,33 @@ export function createSessionPool(input = {}) {
         live.status !== STATUS_TODO &&
         live.status !== STATUS_IN_PROGRESS
       ) {
-        completeCards(stateDir, [row.id], {
+        const walked = completeCards(stateDir, [row.id], {
+          ...dispatchFenceOf(row),
           status: QUEUE_STATUS.DONE,
           error: `not re-dispatched: card is ${live.status}`,
         });
+        staleSettlement = !completedOwnRow(walked);
         entry.worker.status = "idle";
         stillWorkable = false;
-        log(
-          `session: ${review ? "review " : "worker "}${row.card} is ${live.status} after a failed turn — handoff completed`,
-        );
+        if (!staleSettlement) {
+          log(
+            `session: ${review ? "review " : "worker "}${row.card} is ${live.status} after a failed turn — handoff completed`,
+          );
+        }
       }
     }
-    let settleResult = { terminal: false };
+    let settleResult = { terminal: false, stale: false };
     if (stillWorkable) {
       settleResult = await settleFailedHandoff(row, review, error, outcome);
+      if (settleResult.stale === true) staleSettlement = true;
+    }
+    if (staleSettlement) {
+      log(
+        `session: ${row.card} stale or unwalked failure settlement skipped (gen ${row.dispatch_gen ?? 0})`,
+        { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
+      );
+      entry.worker.status = "idle";
+      return dispatched;
     }
     closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
     if (/closed|exited|spawn error/.test(error) || outcome?.cleanExit === true) {
@@ -2842,8 +2970,8 @@ export function createSessionPool(input = {}) {
     // re-read, a comment write). It outranks the failure: the card left the
     // claim cycle, so this turn must not spend an attempt.
     if (isRowInterrupted(row)) {
-      settleInterrupted(row, sessions.get(row.worker_key));
-      return { terminal: true };
+      const done = settleInterrupted(row, sessions.get(row.worker_key));
+      return { terminal: true, stale: isStaleCasResult(done) };
     }
     const label = review ? "review " : "worker ";
     // BM-03 — the failure_reason decides the retry. A whitelisted
@@ -2857,21 +2985,30 @@ export function createSessionPool(input = {}) {
       // unreadable board never moves a card, and the stale-claim recovery
       // owns the claim instead.
       const live = revalidateCard === null ? null : await revalidateCard({ card: row.card, row });
-      const closed = { status: QUEUE_STATUS.FAILED, error, failureReason: reason };
+      const closed = { ...dispatchFenceOf(row), status: QUEUE_STATUS.FAILED, error, failureReason: reason };
       if (live?.ok === true && live.status !== STATUS_IN_PROGRESS) {
-        completeCards(stateDir, [row.id], closed);
+        const walked = completeCards(stateDir, [row.id], closed);
+        if (!completedOwnRow(walked)) return { terminal: false, stale: true };
         log(`session: ${label}${row.card} is ${live.status} after a ${reason} failure — row failed, card not held`);
-        return { terminal: true };
+        return { terminal: true, stale: false };
       }
       if (live?.ok === false) {
-        completeCards(stateDir, [row.id], closed);
+        const walked = completeCards(stateDir, [row.id], closed);
+        if (!completedOwnRow(walked)) return { terminal: false, stale: true };
         log(
           `session: ${label}${row.card} failed (${reason}) and could not be re-checked — row failed, the stale-claim recovery owns the claim`,
           { level: "warn" },
         );
-        return { terminal: true };
+        return { terminal: true, stale: false };
       }
-      completeCards(stateDir, [row.id], closed);
+      const walked = completeCards(stateDir, [row.id], closed);
+      if (!completedOwnRow(walked)) {
+        log(
+          `session: ${label}${row.card} stale or unwalked ${reason} failure skipped (gen ${row.dispatch_gen ?? 0}, ok=${walked.ok}, updated=${walked.updated ?? 0}, stale=${walked.staleIds?.length ?? 0})`,
+          { level: "warn", event: "stale_dispatch_settle_skipped", card: row.card, gen: row.dispatch_gen ?? 0 },
+        );
+        return { terminal: false, stale: true };
+      }
       holdCard(opts, log, row.card, {
         code: "HANDOFF_FAILED",
         reason: error,
@@ -2887,12 +3024,13 @@ export function createSessionPool(input = {}) {
         `session: ${label}${row.card} failed (${reason}): ${error} — not retried; card held blocked/resource`,
         { level: "error" },
       );
-      return { terminal: true };
+      return { terminal: true, stale: false };
     }
     // TP-0576 — the cap arm walks the row terminal and then holds the card on
     // the board; the record carries both facts so a crash between them is
     // redelivered (the drain completes the walk and applies the hold).
     const result = requeueCards(stateDir, [row.id], {
+      ...dispatchFenceOf(row),
       error,
       failureReason: reason,
       delivery: {
@@ -2905,7 +3043,16 @@ export function createSessionPool(input = {}) {
       log(`session: ${label}${row.card} could not record the failure: ${result.error ?? "unknown error"}`, {
         level: "error",
       });
-      return { terminal: false };
+      return { terminal: false, stale: false };
+    }
+    if (isStaleCasResult(result)) {
+      log(`session: ${label}${row.card} stale failure requeue skipped (gen ${row.dispatch_gen ?? 0})`, {
+        level: "warn",
+        event: "stale_dispatch_settle_skipped",
+        card: row.card,
+        gen: row.dispatch_gen ?? 0,
+      });
+      return { terminal: false, stale: true };
     }
     if (result.failed > 0) {
       const attempts = Number(result.attempts?.[String(row.id)] ?? 0);
@@ -2924,16 +3071,16 @@ export function createSessionPool(input = {}) {
           "It will not be retried automatically. Fix the cause, then move this card back to `todo` (or `in_progress`).",
         ].join("\n"),
       });
-      return { terminal: true };
+      return { terminal: true, stale: false };
     }
     if (result.requeued > 0) {
       log(`session: ${label}${row.card} failed (${reason}): ${error} — requeued`);
-    } else {
-      log(`session: ${label}${row.card} failed (${reason}): ${error} — no live row to requeue`, {
-        level: "warn",
-      });
+      return { terminal: false, stale: false };
     }
-    return { terminal: false };
+    log(`session: ${label}${row.card} failed (${reason}): ${error} — no live row to requeue`, {
+      level: "warn",
+    });
+    return { terminal: false, stale: true };
   }
 
   /**
@@ -2949,17 +3096,18 @@ export function createSessionPool(input = {}) {
    * @param {object} row queue row (one card)
    * @param {boolean} review
    * @param {string} error
-   * @returns {Promise<{terminal: boolean}>}
+   * @returns {Promise<{terminal: boolean, stale?: boolean}>}
    */
   async function settleTransientHandoff(row, review, error, outcome = null) {
     // TP-0125 — a claim-cycle exit outranks the transient failure: it spends
     // neither an attempt nor a recovery.
     if (isRowInterrupted(row)) {
-      settleInterrupted(row, sessions.get(row.worker_key));
-      return { terminal: true };
+      const done = settleInterrupted(row, sessions.get(row.worker_key));
+      return { terminal: true, stale: isStaleCasResult(done) };
     }
     const label = review ? "review " : "worker ";
     const result = resumeCards(stateDir, [row.id], {
+      ...dispatchFenceOf(row),
       error,
       failureReason: classifyTurnError(outcome ?? error),
     });
@@ -2968,7 +3116,16 @@ export function createSessionPool(input = {}) {
         `session: ${label}${row.card} could not record the clean exit: ${result.error ?? "unknown error"}`,
         { level: "error" },
       );
-      return { terminal: false };
+      return { terminal: false, stale: false };
+    }
+    if (isStaleCasResult(result)) {
+      log(`session: ${label}${row.card} stale clean-exit resume skipped (gen ${row.dispatch_gen ?? 0})`, {
+        level: "warn",
+        event: "stale_dispatch_settle_skipped",
+        card: row.card,
+        gen: row.dispatch_gen ?? 0,
+      });
+      return { terminal: false, stale: true };
     }
     if (result.failed > 0) {
       const live = revalidateCard === null ? null : await revalidateCard({ card: row.card, row });
@@ -2976,7 +3133,7 @@ export function createSessionPool(input = {}) {
         log(
           `session: ${label}${row.card} is ${live.status} after the clean exit — not parked`,
         );
-        return { terminal: true };
+        return { terminal: true, stale: false };
       }
       if (live?.ok === false) {
         // Fail-soft: an unreadable board never moves a card. The row is closed
@@ -2985,7 +3142,7 @@ export function createSessionPool(input = {}) {
           `session: ${label}${row.card} could not be re-checked after repeated clean exits — not parked`,
           { level: "warn" },
         );
-        return { terminal: true };
+        return { terminal: true, stale: false };
       }
       parkCard(
         row.card,
@@ -2999,16 +3156,16 @@ export function createSessionPool(input = {}) {
         `session: ${label}${row.card} parked after repeated clean exits: ${error}`,
         { level: "error" },
       );
-      return { terminal: true };
+      return { terminal: true, stale: false };
     }
     if (result.resumed > 0) {
       log(`session: ${label}${row.card} clean exit: ${error} — requeued, no attempt spent`);
-    } else {
-      log(`session: ${label}${row.card} clean exit: ${error} — no live row to requeue`, {
-        level: "warn",
-      });
+      return { terminal: false, stale: false };
     }
-    return { terminal: false };
+    log(`session: ${label}${row.card} clean exit: ${error} — no live row to requeue`, {
+      level: "warn",
+    });
+    return { terminal: false, stale: true };
   }
 
   /**

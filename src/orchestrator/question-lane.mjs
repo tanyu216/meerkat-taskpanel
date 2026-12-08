@@ -22,6 +22,7 @@ import { settleIntakeExhausted } from "./board-port.mjs";
 import {
   claimCards,
   completeCards,
+  dispatchFenceOf,
   isQuestionRow,
   readCards,
   requeueCards,
@@ -286,15 +287,27 @@ export function createQuestionLane(deps) {
           if (live?.ok === true && live.settled !== true) unsettled.push(row);
           else settled.push(row);
         }
-        if (settled.length > 0) completeCards(stateDir, settled.map((card) => card.id));
+        let completedSettled = 0;
+        for (const card of settled) {
+          const walked = completeCards(stateDir, [card.id], dispatchFenceOf(card));
+          if (walked.ok === true && walked.updated > 0 && (walked.staleIds?.length ?? 0) === 0) {
+            completedSettled += 1;
+          }
+        }
         if (unsettled.length > 0) {
-          const retried = requeueCards(stateDir, unsettled.map((card) => card.id), {
-            maxAttempts: DIRECTOR_MAX_ATTEMPTS,
-            error: "director turn did not settle the question",
-            retryAt: new Date(now() + QUESTION_RETRY_BACKOFF_MS).toISOString(),
-          });
+          const failedIds = [];
+          const retryAt = new Date(now() + QUESTION_RETRY_BACKOFF_MS).toISOString();
           for (const row of unsettled) {
-            if (!(retried.failedIds ?? []).includes(String(row.id))) continue;
+            const retried = requeueCards(stateDir, [row.id], {
+              ...dispatchFenceOf(row),
+              maxAttempts: DIRECTOR_MAX_ATTEMPTS,
+              error: "director turn did not settle the question",
+              retryAt,
+            });
+            failedIds.push(...(retried.failedIds ?? []));
+          }
+          for (const row of unsettled) {
+            if (!failedIds.includes(String(row.id))) continue;
             if (row.intake === true) {
               settleIntakeExhausted(opts, row, log);
               continue;
@@ -319,19 +332,25 @@ export function createQuestionLane(deps) {
             `session: director did not settle ${unsettled
               .map((card) => card.card ?? card.request_id)
               .join(", ")} — ` +
-              (retried.failed > 0 ? "row failed after 2 attempts" : "retry scheduled"),
+              (failedIds.length > 0 ? "row failed after 2 attempts" : "retry scheduled"),
           );
         }
-        answered += settled.length;
+        answered += completedSettled;
         continue;
       }
-      const retried = requeueCards(stateDir, claimed.cards.map((card) => card.id), {
-        maxAttempts: DIRECTOR_MAX_ATTEMPTS,
-        error: outcome?.error ?? "question turn failed",
-        retryAt: new Date(now() + QUESTION_RETRY_BACKOFF_MS).toISOString(),
-      });
+      const failedIds = [];
+      const retryAt = new Date(now() + QUESTION_RETRY_BACKOFF_MS).toISOString();
       for (const row of claimed.cards) {
-        if (!(retried.failedIds ?? []).includes(String(row.id))) continue;
+        const retried = requeueCards(stateDir, [row.id], {
+          ...dispatchFenceOf(row),
+          maxAttempts: DIRECTOR_MAX_ATTEMPTS,
+          error: outcome?.error ?? "question turn failed",
+          retryAt,
+        });
+        failedIds.push(...(retried.failedIds ?? []));
+      }
+      for (const row of claimed.cards) {
+        if (!failedIds.includes(String(row.id))) continue;
         if (row.intake === true) {
           settleIntakeExhausted(opts, row, log);
           continue;
@@ -354,7 +373,7 @@ export function createQuestionLane(deps) {
       }
       log(
         `session: question turn for ${dir} failed: ${outcome?.error ?? "unknown error"} — ` +
-          (retried.failed > 0 ? "row failed after 2 attempts" : "retry scheduled"),
+          (failedIds.length > 0 ? "row failed after 2 attempts" : "retry scheduled"),
       );
       if (/closed|exited|spawn error|timed out/.test(String(outcome?.error ?? ""))) {
         await closeEntry(entry, { dropSession: false });
