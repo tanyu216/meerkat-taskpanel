@@ -378,7 +378,7 @@ export function createQuestionLane(deps) {
         `session: question turn for ${dir} failed: ${outcome?.error ?? "unknown error"} — ` +
           (failedIds.length > 0 ? "row failed after 2 attempts" : "retry scheduled"),
       );
-      if (/closed|exited|spawn error|timed out/.test(String(outcome?.error ?? ""))) {
+      if (/closed|exited|spawn error|timed out/.test(String(outcome?.error ?? "")) || outcome?.timedOut === true) {
         await closeEntry(entry, { dropSession: false });
       }
     }

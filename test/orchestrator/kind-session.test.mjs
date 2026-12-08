@@ -19,6 +19,7 @@ import {
   composeRoleSystemPrompt,
   createJsonRpcAdapter,
   createPerSessionAdapter,
+  interruptWithSignal,
 } from "../../src/orchestrator/kind-session.mjs";
 import {
   classifyTurnError,
@@ -580,6 +581,131 @@ describe("semantic turn watchdog integration (BM-10) — per-session & JSON-RPC"
       assert.equal(hang.ok, false);
       assert.equal(hang.timedOut, true);
       assert.equal(hang.timeoutKind, "idle");
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("escalates to SIGTERM after watchdog timeout when a per-session child ignores SIGINT (BM-10)", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-sigint-ignore.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      process.on("SIGINT", () => {});
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "warmup") {
+          console.log(JSON.stringify({ type: "done", sessionId: "s-sig", result: "ready" }));
+        }
+        // "hang" intentionally emits nothing and ignores SIGINT.
+      });
+      `,
+    );
+
+    const createSigPool = createPerSessionAdapter({
+      actorKind: "test-wd-sig",
+      defaultBin: "node",
+      args: () => [],
+      interrupt: interruptWithSignal,
+      send(prompt, ctx) {
+        ctx.writeJson({ prompt });
+      },
+      onLine(event, ctx) {
+        if (event.type === "done") {
+          ctx.observeTerminal();
+          ctx.finish({ ok: true, terminal: true, result: event.result });
+        }
+      },
+    });
+
+    const pool = createSigPool({ opts: { interruptGraceMs: 120 }, log: () => {}, bin });
+    try {
+      const session = pool.openSession({ cwd: dir });
+      assert.equal((await session.send("warmup")).ok, true);
+      const pid = session.pid;
+      assert.equal(typeof pid, "number");
+
+      const hang = await session.send("hang", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(hang.ok, false);
+      assert.equal(hang.timedOut, true);
+      assert.equal(hang.timeoutKind, "idle");
+
+      // Wait for SIGINT -> grace -> SIGTERM escalation to terminate the hung child.
+      const deadline = Date.now() + 2000;
+      while (!session.closed && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal(session.closed, true, "hung child ignoring SIGINT must be terminated via SIGTERM");
+      let alive = true;
+      try {
+        process.kill(pid, 0);
+      } catch {
+        alive = false;
+      }
+      assert.equal(alive, false, "child process pid must no longer be alive");
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("ignores late send() promise rejections from a timed-out turn so the next turn is not hijacked (BM-10)", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-late-reject-rpc.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let seq = 1;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "rpc-late-" + (seq++) } }));
+        } else if (msg.method === "prompt") {
+          const { prompt } = msg.params;
+          if (prompt === "turn1-late-error") {
+            setTimeout(() => {
+              console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "late turn1 cancelled" } }));
+            }, 220);
+          } else if (prompt === "turn2-ok") {
+            setTimeout(() => {
+              console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "turn2-clean" } }));
+            }, 260);
+          }
+        }
+      });
+      `,
+    );
+
+    const pool = createWatchdogRpcPool({ opts: {}, log: () => {}, bin });
+    try {
+      const session = pool.openSession({ cwd: dir });
+      const t1 = await session.send("turn1-late-error", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(t1.ok, false);
+      assert.equal(t1.timedOut, true);
+      assert.equal(t1.timeoutKind, "idle");
+
+      // Turn 2 runs while Turn 1's delayed RPC error arrives mid-flight.
+      const t2 = await session.send("turn2-ok", {
+        idleTimeoutMs: 800,
+        toolTimeoutMs: 1200,
+        watchdogTickMs: 20,
+      });
+      assert.equal(t2.ok, true, `turn 2 must not be killed by late turn 1 error: ${t2.error}`);
+      assert.equal(t2.result, "turn2-clean");
     } finally {
       await pool.close();
     }

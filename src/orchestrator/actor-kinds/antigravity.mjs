@@ -328,6 +328,7 @@ const antigravityPool = createJsonRpcAdapter({
     return ctx.rpc
       .request("session/prompt", promptParams({ sessionId: ctx.sessionId, prompt }))
       .then((result) => {
+        if (!ctx.isCurrentTurn()) return;
         ctx.markTerminalObserved();
         if (result?.usage !== undefined) emitUsage(usagePayloadFrom(result), ctx);
         const stopReason = String(result?.stopReason ?? result?.stop_reason ?? "end_turn");

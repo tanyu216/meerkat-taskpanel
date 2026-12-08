@@ -210,6 +210,7 @@ const codexPool = createJsonRpcAdapter({
     return ctx.rpc
       .request("turn/start", turnStartParams({ threadId: ctx.state.threadId, prompt }))
       .then((result) => {
+        if (!ctx.isCurrentTurn()) return;
         if (typeof result?.turn?.id === "string") ctx.state.turnId = result.turn.id;
       });
   },

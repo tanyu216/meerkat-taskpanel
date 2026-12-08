@@ -248,11 +248,22 @@ function createSkillEvidenceTracker({ cwd, emit }) {
  *
  * @param {{closed: boolean, exited: boolean, inFlight: boolean, kill: (sig: string) => void}} ctx
  */
-export async function interruptWithSignal(ctx) {
+export async function interruptWithSignal(ctx, options = {}) {
   if (ctx.closed || ctx.exited) return;
+  const rawGrace = options.graceMs ?? ctx.opts?.interruptGraceMs;
+  const graceMs = Number.isFinite(Number(rawGrace)) && Number(rawGrace) >= 0 ? Number(rawGrace) : 10_000;
+  // When called after timeout/finish (`!ctx.inFlight`), `!ctx.inFlight` is already
+  // true — waiting on it would immediately skip SIGTERM escalation and leak a
+  // SIGINT-ignoring hung child. Wait for process exit instead.
+  const waitForExit = options.forceExit === true || !ctx.inFlight;
+  const stepMs = Math.min(50, Math.max(10, Math.floor(graceMs / 4) || 10));
   ctx.kill("SIGINT");
-  const finished = await waitFor(() => !ctx.inFlight || ctx.closed, 10_000);
-  if (!finished && !ctx.closed) ctx.kill("SIGTERM");
+  const finished = await waitFor(
+    () => (waitForExit ? ctx.closed || ctx.exited : !ctx.inFlight || ctx.closed || ctx.exited),
+    graceMs,
+    stepMs,
+  );
+  if (!finished && !ctx.closed && !ctx.exited) ctx.kill("SIGTERM");
 }
 
 function declaredCapabilitiesOf(spec) {
@@ -568,12 +579,37 @@ function createSessionHarness({
               }
             }, timeoutMs)
           : null;
+        const turn = {
+          isCurrentTurn: () => current === active,
+          activity: (kind) => {
+            if (current === active) activity(kind);
+          },
+          toolStart: (id, name) => {
+            if (current === active) toolStart(id, name);
+          },
+          toolEnd: (id) => {
+            if (current === active) toolEnd(id);
+          },
+          observeTerminal: () => {
+            if (current === active) observeTerminal();
+          },
+          markTerminalObserved: () => {
+            if (current === active) observeTerminal();
+          },
+          emit: (event) => {
+            if (current === active) emit(event);
+          },
+          finish: (outcome) => {
+            if (current === active) finish(outcome);
+          },
+        };
         current = active;
         active.watchdog.start();
         try {
-          const maybePromise = dispatchTurn(prompt);
+          const maybePromise = dispatchTurn(prompt, turn);
           if (maybePromise && typeof maybePromise.catch === "function") {
             maybePromise.catch((err) => {
+              if (current !== active) return;
               finish({
                 ok: false,
                 error: err instanceof Error ? err.message : String(err),
@@ -582,7 +618,9 @@ function createSessionHarness({
             });
           }
         } catch (err) {
-          finish({ ok: false, error: err instanceof Error ? err.message : String(err) });
+          if (current === active) {
+            finish({ ok: false, error: err instanceof Error ? err.message : String(err) });
+          }
         }
       });
     },
@@ -748,7 +786,7 @@ export function createPerSessionAdapter(spec) {
           resumeId,
           onEvent: poolInput.onEvent ?? null,
           getPid: () => proc?.pid ?? null,
-          dispatchTurn: (prompt) => spec.send(prompt, ctx),
+          dispatchTurn: (prompt, turn) => spec.send(prompt, Object.assign(Object.create(ctx), turn)),
           capabilitySpec: spec.capabilities ?? {},
           getCtx: () => ctx,
           interrupt: typeof spec.interrupt === "function" ? () => spec.interrupt(ctx) : null,
@@ -787,6 +825,7 @@ export function createPerSessionAdapter(spec) {
             return driver.inFlight;
           },
           skills: driver.skills,
+          isCurrentTurn: () => driver.inFlight,
           activity: driver.activity,
           toolStart: driver.toolStart,
           toolEnd: driver.toolEnd,
@@ -1105,7 +1144,7 @@ export function createJsonRpcAdapter(spec) {
               };
             }
           },
-          dispatchTurn: (prompt) => spec.send(prompt, ctx),
+          dispatchTurn: (prompt, turn) => spec.send(prompt, Object.assign(Object.create(ctx), turn)),
           capabilitySpec: spec.capabilities ?? {},
           getCtx: () => ctx,
           interrupt: typeof spec.interrupt === "function" ? () => spec.interrupt(ctx) : null,
@@ -1138,6 +1177,7 @@ export function createJsonRpcAdapter(spec) {
             item.routeId = id;
           },
           skills: driver.skills,
+          isCurrentTurn: () => driver.inFlight,
           activity: driver.activity,
           toolStart: driver.toolStart,
           toolEnd: driver.toolEnd,

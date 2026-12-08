@@ -457,6 +457,7 @@ export function createSessionPool(input = {}) {
   const pollMs = Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs);
   const turnIdleMs = Number(opts.turnIdleMs ?? SESSION_DEFAULTS.turnIdleMs);
   const turnToolMs = Number(opts.turnToolMs ?? SESSION_DEFAULTS.turnToolMs);
+  const skillModeFor = typeof input.skillModeFor === "function" ? input.skillModeFor : skillLoadMode;
   // TP-0278 — the whole-host CPU gate. One reading per planning pass; the
   // threshold is a percentage of the machine, and an unreadable reading opens
   // the gate. `input.cpuSampler` wins, then `opts.cpuSampler` (the tests'
@@ -1851,7 +1852,7 @@ export function createSessionPool(input = {}) {
             "the reviewer's read-only boundary is prompt-only for this actor kind",
         );
       }
-      const skillMode = skillLoadMode(sessionKind);
+      const skillMode = skillModeFor(sessionKind);
       const files = role === null ? null : roleVariant(role, sessionKind);
       const skillReady = typeof files?.workflow === "string";
       const roleSkillPath = files?.skillDir ? join(files.skillDir, "SKILL.md") : null;
@@ -2774,7 +2775,7 @@ export function createSessionPool(input = {}) {
       return dispatched;
     }
     closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-    if (/closed|exited|spawn error/.test(error) || outcome?.cleanExit === true) {
+    if (/closed|exited|spawn error|timed out/.test(error) || outcome?.cleanExit === true || outcome?.timedOut === true) {
       // TP-0125 — a transient exit that reached its bound parks the card; the
       // next claim is fresh. Every other close keeps the record for the
       // same-round retry (or the blocked hold).
