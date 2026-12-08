@@ -170,7 +170,11 @@ script_dir() { cd "$(dirname "$0")" && pwd; }
 # script — so a helper called from `install.sh` (which sources this file) must not
 # build a path from it: `$0` there is the repository root.
 common_dir() { cd "$(dirname "${BASH_SOURCE[0]}")" && pwd; }
-repo_root() { cd "$(script_dir)/../.." && pwd; }
+# Always resolve from `common_dir` (where `_common.sh` lives), never `script_dir`
+# (`$0`): `install.sh` sources this file from the repository root, so `$0/../..`
+# would escape two levels above the checkout while sub-installers resolved the
+# checkout itself.
+repo_root() { cd "$(common_dir)/../.." && pwd; }
 
 # config_root — the one directory holding machine-local config: the program root
 # (`MEERKAT_TASKPANEL_REPO` for a combined install), unless
@@ -1402,6 +1406,25 @@ migrate_project_map() {
   return 0
 }
 
+# verify_skill_copy <dest> <label> — reconcile the copy after the write (BM-18).
+#
+# An install may only call a target done when the installed skill's `SKILL.md` is
+# a readable regular file *through the destination* — the one artifact a partial
+# `cp -R`, a failed `ln -s` or a dangling link actually breaks, and the file every
+# consumer opens first. A linked install is reconciled through the link, so a
+# dangling link is caught too (`-f` follows symlinks). A full per-file compare is
+# deliberately not done: the source tree is guarded by the skill tests, and this
+# is the failure mode a copy produces. The message names the remedy (`--force` re-copies).
+verify_skill_copy() {
+  verify_dest="$1"
+  verify_label="$2"
+  if [ ! -f "$verify_dest/SKILL.md" ] || [ ! -r "$verify_dest/SKILL.md" ]; then
+    echo "$verify_label: reconcile failed: $verify_dest/SKILL.md is missing or unreadable after the install — the copy did not land; re-run with --force" >&2
+    return 1
+  fi
+  return 0
+}
+
 # install_skill <agent_dir> <label> [skill] [copy-only] [destination]
 #   <agent_dir>  the agent's config directory under the target home, e.g. ".claude"
 #   <label>      human-readable actor kind, e.g. "claude"
@@ -1488,6 +1511,10 @@ install_skill() {
     cp -R "$src" "$dest"
     echo "$label: copied  $dest"
   fi
+
+  # Reconcile the write (BM-18) before anything else touches the destination:
+  # the target is only done when the skill actually landed.
+  verify_skill_copy "$dest" "$label" || return 1
 
   if [ -n "$kept_user_data" ]; then
     for entry in roles projects.json; do
