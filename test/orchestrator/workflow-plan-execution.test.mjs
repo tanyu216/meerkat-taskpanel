@@ -914,6 +914,32 @@ describe("workflow plan → execution", () => {
     assert.ok(order.includes("move:PROJ-0001:blocked"), "the original is parked, not re-reviewed");
   });
 
+  it("reopens a review card with expected and author in the note when the report author mismatches", async () => {
+    const original = card();
+    const review = reviewCard(original, {
+      assignee_id: "Reviewer",
+      assignee: { id: "Reviewer", display_name: "Reviewer", kind: "agent" },
+    });
+    const wrongAuthor = verdict("APPROVE");
+    wrongAuthor.report.author = { id: "Worker", display_name: "Worker", kind: "agent" };
+    const { plan, comments, order, result } = await throughBothHalves({
+      tasks: [original, review],
+      verdicts: { "PROJ-0002": wrongAuthor },
+    });
+    assert.deepEqual(plan.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(result.failed, 0);
+    const note = comments.find((entry) => entry.ref === "PROJ-0002" && entry.kind === "note");
+    assert.ok(note.body.includes("report_author_mismatch"), "the note names the failure reason");
+    assert.ok(note.body.includes("Reviewer"), "the note names the expected reviewer");
+    assert.ok(note.body.includes("Worker"), "the note names the mismatched report author");
+    assert.deepEqual(order, [
+      "comment:PROJ-0002:note",
+      `setMeta:PROJ-0002:{"review_retry":"1","review_reopen_at":"${NOW}"}`,
+      "move:PROJ-0002:in_progress",
+      "move:PROJ-0002:todo",
+    ]);
+  });
+
   it("parks the card in the same tick when a rejection reaches the bound", async () => {
     const original = card({ meta: { review_rejects: "3" } });
     const review = reviewCard(original);

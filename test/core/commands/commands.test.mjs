@@ -622,18 +622,22 @@ describe("commands/agent-sessions — the dead-row reaper", () => {
   it("records the process start token at registration, and only when a pid is given", async () => {
     await board(({ commands }) => {
       const task = commands.createTask({ projectId: "proj", title: "token", actor: AGENT });
+      // A card holds one in-flight run (0014), so the no-pid shape below models a
+      // fresh row on its own card — the state whose `meta` it actually tests.
+      const tokenless = commands.createTask({ projectId: "proj", title: "tokenless", actor: AGENT });
       const token = processStartToken(process.pid);
       // A platform that cannot report a token writes null; `pidMatches` then
       // falls back to the pid-only answer, which is the recorded degradation.
       const withPid = register(commands, task, { pid: process.pid });
       assert.equal(withPid.meta.pid_start, token);
 
-      const noPid = register(commands, task, { seg: "without-pid" });
+      const noPid = register(commands, tokenless, {});
       assert.equal("pid_start" in noPid.meta, false, "no pid means no token is written");
 
       // A re-registration that names a new (dead) pid overwrites the record;
       // the platform reports no token for a dead process, so the row degrades
-      // to pid-only rather than keeping a token that is not this pid's.
+      // to pid-only rather than keeping a token that is not this pid's. The same
+      // natural key is the upsert path — no second in-flight row.
       const replaced = register(commands, task, { pid: deadPid() });
       assert.equal(replaced.meta.pid_start, null);
     });
@@ -642,20 +646,24 @@ describe("commands/agent-sessions — the dead-row reaper", () => {
   it("reaps only a running row with a pid, past the grace, judged dead", async () => {
     let now = TS;
     await board(({ commands }) => {
-      const task = commands.createTask({ projectId: "proj", title: "reap", actor: AGENT });
-      const dead = register(commands, task, { seg: "dead", owner: "a", pid: deadPid() });
-      const live = register(commands, task, { seg: "live", owner: "b", pid: process.pid });
-      const noPid = register(commands, task, { seg: "no-pid", owner: "c" });
+      // One card per shape — a card holds one in-flight run (0014), and the
+      // shapes under test are three different rows, not three runs on one card.
+      const [deadTask, liveTask, noPidTask] = ["reap-dead", "reap-live", "reap-no-pid"].map((title) =>
+        commands.createTask({ projectId: "proj", title, actor: AGENT }),
+      );
+      const dead = register(commands, deadTask, { pid: deadPid() });
+      const live = register(commands, liveTask, { pid: process.pid });
+      const noPid = register(commands, noPidTask, {});
 
       now = TS2;
       const first = commands.reapDeadSessions({ graceMs: 0 });
       assert.equal(first.scanned, 3);
       assert.deepEqual(first.reaped.map((row) => row.id), [dead.id]);
       assert.equal(first.reaped[0].status, "failed");
-      assert.deepEqual(
-        commands.listSessions({ taskId: task.id }).map((row) => [row.id, row.status]).sort(),
-        [[dead.id, "failed"], [live.id, "running"], [noPid.id, "running"]].sort(),
-      );
+      const stateOf = (id) => commands.listSessions({ taskId: id }).map((row) => [row.id, row.status]);
+      assert.deepEqual(stateOf(deadTask.id), [[dead.id, "failed"]]);
+      assert.deepEqual(stateOf(liveTask.id), [[live.id, "running"]]);
+      assert.deepEqual(stateOf(noPidTask.id), [[noPid.id, "running"]]);
 
       // The audit row is the ordinary close event, with `failed` as its status.
       const closed = commands.reapDeadSessions({ graceMs: 0 });
@@ -700,18 +708,20 @@ describe("commands/agent-sessions — the dead-row reaper", () => {
   it("degrades to pid-only when the token is missing", async () => {
     let now = TS;
     await board(({ db, commands }) => {
-      const task = commands.createTask({ projectId: "proj", title: "tokenless", actor: AGENT });
-      const dead = register(commands, task, { seg: "dead", owner: "a", pid: deadPid() });
-      const live = register(commands, task, { seg: "live", owner: "b", pid: process.pid });
+      // Two cards, one shape each — one in-flight run per card (0014).
+      const deadTask = commands.createTask({ projectId: "proj", title: "tokenless-dead", actor: AGENT });
+      const liveTask = commands.createTask({ projectId: "proj", title: "tokenless-live", actor: AGENT });
+      const dead = register(commands, deadTask, { pid: deadPid() });
+      const live = register(commands, liveTask, { pid: process.pid });
       // A row written before tokens existed records none.
       db.prepare("UPDATE agent_sessions SET meta_json = '{}' WHERE id = ?").run(live.id);
       // `dead` records no token either: the pid was gone at registration.
-      assert.equal(commands.listSessions({ taskId: task.id }).find((row) => row.id === dead.id).meta.pid_start, null);
+      assert.equal(commands.listSessions({ taskId: deadTask.id })[0].meta.pid_start, null);
 
       now = TS2;
       const result = commands.reapDeadSessions({ graceMs: 0 });
       assert.deepEqual(result.reaped.map((row) => row.id), [dead.id]);
-      assert.equal(commands.listSessions({ taskId: task.id }).find((row) => row.id === live.id).status, "running");
+      assert.equal(commands.listSessions({ taskId: liveTask.id })[0].status, "running");
     }, { clock: () => now });
   });
 

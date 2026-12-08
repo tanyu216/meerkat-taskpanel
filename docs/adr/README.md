@@ -66,6 +66,7 @@ what a change must comply with.
 | [0045](0045-pending-delivery-store-is-files-not-sqlite.md) | The pending-delivery store is a `loop/deliveries/` file directory — one record per queue row, written before the row's terminal mutation; no SQLite staging table | Proposed |
 | [0046](0046-dispatch-reject-codes-are-decided-at-the-branch.md) | Dispatch rejections name one `DISPATCH_REJECT_REASON` member at the deciding branch; the ledger folds the domain pass-throughs and a parked card carries the code on `meta.loop_hold_code` | Proposed |
 | [0047](0047-architecture-design-belongs-to-coding-init.md) | System architecture design (`Create`, `Extend`, `Reconstruct`, `Conformance audit`) moves from `linus` into `coding-init` Step 1; `linus` focuses on implementation and refactoring (`ROLE_CAPABILITY_TAGS.linus` = `["implementation"]`) | Accepted |
+| [0048](0048-one-inflight-run-per-card.md) | One in-flight run per card, enforced by the partial unique index `ux_sessions_one_inflight` (0014); a second dispatch is refused `SESSION_IN_FLIGHT`, and liveness stays the reaper's judgment | Proposed |
 
 ## Writing one
 

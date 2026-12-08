@@ -150,11 +150,11 @@ the loop meaning to its constant, keep the local meaning spelled.
 | `absent` | supervisor `SUPERVISOR_VERDICT.ABSENT` | lane landing state; close-out card state; peer-liveness evidence; role-record state; cron unit presence; the config file's presence state |
 | `question` | queue kind `QUEUE_KIND.QUESTION` | `COMMENT_KIND.QUESTION`; waiting-reason kind; CLI flag / wire field name |
 | `pending` | queue row `QUEUE_STATUS.PENDING` | `INTAKE_STATUS.PENDING`; acceptance report row status |
-| `busy` | supervisor `SUPERVISOR_VERDICT.BUSY` | the cards-queue file lock's busy reason |
+| `busy` | supervisor `SUPERVISOR_VERDICT.BUSY` | the cards-queue (`queue.mjs`) and loop-store (`loop-store.mjs`) file locks' fallback busy reason |
 | `partial` | supervisor `SUPERVISOR_VERDICT.PARTIAL` | `ACCEPTANCE_STATUS.PARTIAL` |
 | `external` | control mode `CONTROL_MODE.EXTERNAL` | the `BLOCKED_REASON.EXTERNAL` declaration |
-| `completed` | ledger row `LEDGER_STATUS.COMPLETED` | `TURN_OUTCOME.COMPLETED` (`board-vocabulary.mjs`); the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`) — the redelivery drain's read/log and the `completeCards` witness in `session.mjs` |
-| `failed` | queue row `QUEUE_STATUS.FAILED` / ledger row `LEDGER_STATUS.FAILED` | `TURN_OUTCOME.FAILED` (`board-vocabulary.mjs`); the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`); the card-turn outcome, the CLI flag and the board/browser mirrors have their own rows |
+| `completed` | ledger row `LEDGER_STATUS.COMPLETED` | `TURN_OUTCOME.COMPLETED` (`board-vocabulary.mjs`); the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`) — the redelivery drain's read/log and the `completeCards` witness in `session.mjs`; ACP `tool_call` / `tool_call_update` wire status (`antigravity.mjs`) |
+| `failed` | queue row `QUEUE_STATUS.FAILED` / ledger row `LEDGER_STATUS.FAILED` | `TURN_OUTCOME.FAILED` (`board-vocabulary.mjs`); the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`); ACP `tool_call_update` wire status (`antigravity.mjs`) and Codex turn protocol status (`codex.mjs`); the card-turn outcome, the CLI flag and the board/browser mirrors have their own rows |
 | `handoff`, `processing`, `dispatched`, `spawned`, `gone`, `unresponsive`, `wedged`, `configured-idle`, `internal` | their one loop constant | none in the tree; a new local meaning needs a recorded allow-list row |
 
 `LIVE_STATUSES` keeps `reattaching` as a plain literal: it is a legacy live-status a stale
@@ -415,6 +415,7 @@ of a domain value.
 | `failed` | `src/core/commands/intake.mjs` | the intake lifecycle's failed state | bind `INTAKE_STATUS.FAILED` |
 | `failed` | `src/core/storage/repositories/agent-sessions.mjs` | part of the allowed session statuses | bind `SESSION_STATUS.FAILED` |
 | `failed` | `src/foundation/cycle-status.mjs` | a queue row's failure status | bind `QUEUE_STATUS.FAILED` |
+| `failed` | `src/orchestrator/actor-kinds/antigravity.mjs` | the ACP `tool_call_update` wire status | exempt — external runtime vocabulary — ACP's own wire word |
 | `failed` | `src/orchestrator/actor-kinds/codex.mjs` | the Codex protocol's turn/command status | exempt — external runtime vocabulary — Codex's own wire word |
 | `failed` | `src/orchestrator/queue.mjs` | a queue row's terminal failure | bind `QUEUE_STATUS.FAILED` |
 | `failed` | `src/orchestrator/session.mjs` | queue rows (terminal set, `completeCards`) | bind `QUEUE_STATUS.FAILED` — a queue row |
@@ -493,6 +494,7 @@ of a domain value.
 | `off` | `src/foundation/log.mjs` | the log level name and its aliases | exempt — log-level vocabulary |
 | `off` | `src/foundation/scheduling.mjs` | the `off` acceptance mode | bind `ACCEPTANCE_MODE.OFF` |
 | `off` | `src/orchestrator/passes.mjs` | an on/off display word in the startup log | exempt — presentation word in a log line |
+| `off` | `src/orchestrator/options.mjs` | the `MEERKAT_TASKPANEL_RUNTIME_GC=off` switch word (TP-0585) | exempt — the GC kill switch's two-word vocabulary, like the label-GC switch |
 | `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | bind `LABEL_GC_OFF` — the label-GC switch's own constant |
 | `off` | `web/src/components/combo/ComboField.vue` | the `autocomplete: "off"` HTML attribute value | exempt — language-necessary — an HTML attribute value |
 | `out_of_bounds` | `src/foundation/sla-patrol.mjs` | the blocked reason releasable by an assignee change | bind `BLOCKED_REASON.OUT_OF_BOUNDS` |
@@ -510,6 +512,7 @@ of a domain value.
 | `partial` | `src/orchestrator/doctor.mjs` | a supervisor verdict | bind `SUPERVISOR_VERDICT.PARTIAL` — never ACCEPTANCE_STATUS.PARTIAL |
 | `path` | `src/cli/commands/report.mjs` | the CLI evidence anchor | bind `EVIDENCE_KIND.PATH` |
 | `path` | `src/cli/commands/report.mjs` | the `--path` evidence flag | exempt — CLI name — the flag's own key |
+| `path` | `src/cli/commands/skill.mjs` | the `--path` flag and option key on `skill record` | exempt — CLI name — the flag's own name and key, not `EVIDENCE_KIND.PATH` |
 | `path` | `src/core/commands/acceptance.mjs` | the evidence anchor kind | bind `EVIDENCE_KIND.PATH` |
 | `path` | `src/core/domain/report.mjs` | the evidence anchor kind | bind `EVIDENCE_KIND.PATH` |
 | `path` | `src/core/storage/driver.mjs` | an error detail's `field` name | exempt — field position — a detail key |

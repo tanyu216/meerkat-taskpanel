@@ -105,6 +105,12 @@ describe("web/i18n — a code becomes a sentence", () => {
     for (const [code, key] of Object.entries(ERROR_TEXT_KEYS)) {
       assert.equal(errorTextKey({ code }), key, code);
     }
+    assert.equal(errorTextKey({ code: "REVIEW_AUTHOR_MISMATCH" }), "error.reviewAuthorMismatch");
+    for (const language of LANGUAGES) {
+      const text = errorText(language, { code: "REVIEW_AUTHOR_MISMATCH" }, ["TP-0568"]);
+      assert.notEqual(text, resolveText(language, GENERIC_ERROR_KEY));
+      assert.equal(text.includes("%s"), false);
+    }
   });
 
   it("falls back to error.generic for everything without a sentence", () => {

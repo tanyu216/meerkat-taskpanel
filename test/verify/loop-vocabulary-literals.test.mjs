@@ -242,9 +242,24 @@ const LOCAL_LITERALS = Object.freeze([
     meaning: "a Codex turn protocol status, not QUEUE/LEDGER failed",
   },
   {
+    file: "src/orchestrator/actor-kinds/antigravity.mjs",
+    value: "completed",
+    meaning: "an ACP `tool_call` / `tool_call_update` wire status, not LEDGER_STATUS.COMPLETED",
+  },
+  {
+    file: "src/orchestrator/actor-kinds/antigravity.mjs",
+    value: "failed",
+    meaning: "an ACP `tool_call_update` wire status, not QUEUE/LEDGER failed",
+  },
+  {
     file: "src/orchestrator/queue.mjs",
     value: "busy",
     meaning: "the cards-queue file lock's busy reason, not SUPERVISOR_VERDICT.BUSY",
+  },
+  {
+    file: "src/orchestrator/loop-store.mjs",
+    value: "busy",
+    meaning: 'the loop-store file lock\'s fallback reason (`lock.reason ?? "busy"`), not SUPERVISOR_VERDICT.BUSY',
   },
   {
     file: "src/server/config-watch.mjs",

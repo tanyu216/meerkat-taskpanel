@@ -16,6 +16,7 @@ import {
   EVENT_CONTINUE_MIN_MS,
   EVENT_DEBOUNCE_MAX_MS,
   EVENT_DEBOUNCE_MS,
+  RUNTIME_GC_ENV,
   SSE_SUBSCRIBE_IDLE_MS,
 } from "../foundation/constants.mjs";
 import {
@@ -538,6 +539,17 @@ export function parseArgs(argv, env = process.env) {
     );
   }
   opts.landing = landing;
+  // TP-0585 — the runtime directory GC's kill switch: `off` stops the sweeper
+  // entirely, every other value (or none) runs it on the patrol pass.
+  opts.runtimeGc = String(
+    opts.runtimeGc ?? env[RUNTIME_GC_ENV] ?? opts.configFile[RUNTIME_GC_ENV] ?? "on",
+  )
+    .trim()
+    .toLowerCase();
+  if (opts.runtimeGc !== "on" && opts.runtimeGc !== "off") {
+    throw new Error(`MEERKAT_TASKPANEL_RUNTIME_GC must be on or off, got '${opts.runtimeGc}'`);
+  }
+  opts.runtimeGc = opts.runtimeGc !== "off";
   const resident = String(opts.resident ?? "auto").trim().toLowerCase();
   if (resident !== "auto" && resident !== "no") throw new Error("--resident must be auto or no");
   opts.resident = resident;

@@ -418,6 +418,8 @@ describe("cli/issue — create, list, get", () => {
       });
       assert.equal(code, 0, `an early-closing reader must not crash the CLI: ${stderr}`);
       assert.equal(stderr.includes("EPIPE"), false, stderr);
+      assert.equal(stderr.includes("ENOTCONN"), false, stderr);
+      assert.equal(stderr.includes("process_crash"), false, stderr);
     });
   });
 });

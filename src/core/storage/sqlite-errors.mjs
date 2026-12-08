@@ -107,6 +107,12 @@ export const UNIQUE_KEY_CODES = Object.freeze([
     columns: ["agent_sessions.task_id", "agent_sessions.seg", "agent_sessions.owner"],
     code: ERROR_CODE.SESSION_DUPLICATE,
   },
+  // 0014's partial index `ux_sessions_one_inflight` prints only its keyed column,
+  // so `agent_sessions.task_id` alone names this table's per-card in-flight guard.
+  // It is a different refusal from `SESSION_DUPLICATE` (the natural key above):
+  // one says "this lane's row already exists", the other "another run is in
+  // flight on this card".
+  { columns: ["agent_sessions.task_id"], code: ERROR_CODE.SESSION_IN_FLIGHT },
   { columns: ["task_reports.task_id", "task_reports.round"], code: ERROR_CODE.REPORT_ROUND_MISMATCH },
   // 0019: one actor table, keyed by `UNIQUE(normalized_name)` — the old two-column
   // keys (`normalized_name, kind`) are gone with the tables.

@@ -139,6 +139,9 @@ these matter:
   runs them strict as the final remote-push gate, and the reviewer audits the manual
   `security-checklist.md`. The block threshold, waivers and strict switch are in
   `docs/tech-spec.md` § Security toolchain.
+- **Every rule's enforcement is mapped** in `docs/agents/rule-enforcement-map.md` — each rule
+  above and in `docs/agents/` is paired with the test, script, hook, CI job or board gate that
+  guards it, or `none`, which is the guard-work backlog.
 
 ## Git hooks
 
