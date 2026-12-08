@@ -843,4 +843,61 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       rmSync(fake.dir, { recursive: true, force: true });
     }
   });
+
+  it("suppresses idle budget while an ACP tool_call is in flight and converges true idle hangs (BM-10)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-agy-wd-"));
+    const bin = join(dir, "fake-agy-wd");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      const send = (obj) => console.log(JSON.stringify(obj));
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { agentInfo: { version: "1.5.23" } } });
+        if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "agy-wd" } });
+        if (msg.method === "session/prompt") {
+          const text = String(msg.params?.prompt?.[0]?.text ?? "");
+          if (text === "LONG_TOOL") {
+            send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "agy-wd", update: { sessionUpdate: "tool_call", toolCallId: "tc-1", toolName: "run_command", kind: "execute", status: "in_progress" } } });
+            setTimeout(() => {
+              send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "agy-wd", update: { sessionUpdate: "tool_call_update", toolCallId: "tc-1", status: "completed" } } });
+              send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "agy-wd", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "agy-tool-ok" } } } });
+              send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+            }, 260);
+          }
+          return;
+        }
+        if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+      });
+      `,
+      "utf8",
+    );
+    chmodSync(bin, 0o755);
+
+    const pool = createAntigravityPool({ bin, log: () => {} });
+    try {
+      const session = pool.openSession({ cwd: dir, role: "worker" });
+      const toolRes = await session.send("LONG_TOOL", {
+        idleTimeoutMs: 120,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(toolRes.ok, true, toolRes.error);
+      assert.equal(toolRes.result, "agy-tool-ok");
+
+      const hangRes = await session.send("HANG", {
+        idleTimeoutMs: 120,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(hangRes.ok, false);
+      assert.equal(hangRes.timedOut, true);
+      assert.equal(hangRes.timeoutKind, "idle");
+    } finally {
+      await pool.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

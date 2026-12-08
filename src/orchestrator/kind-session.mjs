@@ -29,7 +29,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { DEFAULT_TURN_IDLE_MS, DEFAULT_TURN_TOOL_MS } from "../foundation/loop-state.mjs";
 import { isSkillDocumentPath, skillDocumentPathsInCommand } from "./skill-catalog.mjs";
+import { createTurnWatchdog } from "./turn-watchdog.mjs";
 
 import { createAntigravityPool } from "./actor-kinds/antigravity.mjs";
 import { createClaudePool } from "./actor-kinds/claude.mjs";
@@ -215,6 +217,7 @@ function createSkillEvidenceTracker({ cwd, emit }) {
  */
 function createSessionHarness({
   cwd,
+  opts = {},
   resumeId = null,
   onEvent = null,
   getPid = () => null,
@@ -230,18 +233,51 @@ function createSessionHarness({
   let current = null;
   let awaitingReady = false;
 
+  const activity = (kind) => {
+    if (current !== null && current.terminalObserved !== true) {
+      current.watchdog?.recordActivity(kind);
+    }
+  };
+
+  const toolStart = (id, name) => {
+    if (current !== null && current.terminalObserved !== true) {
+      current.watchdog?.toolStart(id, name);
+    }
+  };
+
+  const toolEnd = (id) => {
+    if (current !== null && current.terminalObserved !== true) {
+      current.watchdog?.toolEnd(id);
+    }
+  };
+
+  const observeTerminal = () => {
+    if (current === null) return;
+    current.terminalObserved = true;
+    current.watchdog?.markTerminalObserved();
+    if (current.timer !== null) {
+      clearTimeout(current.timer);
+      current.timer = null;
+    }
+  };
+
   const emit = (event) => {
+    activity(event?.type);
     onEvent?.({ ...event, sessionId });
   };
 
   const skills = createSkillEvidenceTracker({ cwd, emit });
 
   const finish = (outcome) => {
-    if (outcome?.terminal === true) everSettledTerminal = true;
+    if (outcome?.terminal === true) {
+      everSettledTerminal = true;
+      observeTerminal();
+    }
     if (current === null) return;
     const active = current;
     current = null;
-    clearTimeout(active.timer);
+    if (active.timer !== null) clearTimeout(active.timer);
+    active.watchdog?.stop();
     const { terminal: _terminal, ...rest } = outcome;
     active.resolve({
       ...rest,
@@ -325,15 +361,56 @@ function createSessionHarness({
       }
       const timeoutMs = Number(options.timeoutMs);
       const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
+      const idleTimeoutMs =
+        options.idleTimeoutMs !== undefined
+          ? Number(options.idleTimeoutMs)
+          : bounded
+            ? 0
+            : opts.turnIdleMs !== undefined
+              ? Number(opts.turnIdleMs)
+              : DEFAULT_TURN_IDLE_MS;
+      const toolTimeoutMs =
+        options.toolTimeoutMs !== undefined
+          ? Number(options.toolTimeoutMs)
+          : bounded
+            ? 0
+            : opts.turnToolMs !== undefined
+              ? Number(opts.turnToolMs)
+              : DEFAULT_TURN_TOOL_MS;
       skills.resetTurn();
       return new Promise((resolveTurn) => {
-        const timer = bounded
+        const active = {
+          resolve: resolveTurn,
+          timer: null,
+          watchdog: null,
+          terminalObserved: false,
+        };
+        active.watchdog = createTurnWatchdog({
+          idleTimeoutMs,
+          toolTimeoutMs,
+          tickMs: options.watchdogTickMs ?? opts.watchdogTickMs,
+          suspendThresholdMs: options.watchdogSuspendThresholdMs ?? opts.watchdogSuspendThresholdMs,
+          now: options.watchdogNow ?? opts.watchdogNow,
+          onTimeout(info) {
+            if (current !== active || active.terminalObserved === true) return;
+            finish({
+              ok: false,
+              timedOut: true,
+              timeoutKind: info.kind,
+              error: info.error,
+            });
+            Promise.resolve(interrupt?.()).catch(() => {});
+          },
+        });
+        active.timer = bounded
           ? setTimeout(() => {
+              if (current !== active || active.terminalObserved === true) return;
               finish({ ok: false, timedOut: true, error: `turn timed out after ${timeoutMs}ms` });
               Promise.resolve(interrupt?.()).catch(() => {});
             }, timeoutMs)
           : null;
-        current = { resolve: resolveTurn, timer };
+        current = active;
+        active.watchdog.start();
         try {
           const maybePromise = dispatchTurn(prompt);
           if (maybePromise && typeof maybePromise.catch === "function") {
@@ -373,6 +450,10 @@ function createSessionHarness({
       sessionId = id;
     },
     learnSessionId,
+    activity,
+    toolStart,
+    toolEnd,
+    observeTerminal,
     emit,
     finish,
     markClosed,
@@ -494,6 +575,7 @@ export function createPerSessionAdapter(spec) {
 
         const { handle, driver } = createSessionHarness({
           cwd,
+          opts: poolInput.opts ?? {},
           resumeId,
           onEvent: poolInput.onEvent ?? null,
           getPid: () => proc?.pid ?? null,
@@ -540,6 +622,10 @@ export function createPerSessionAdapter(spec) {
             return driver.inFlight;
           },
           skills: driver.skills,
+          activity: driver.activity,
+          toolStart: driver.toolStart,
+          toolEnd: driver.toolEnd,
+          observeTerminal: driver.observeTerminal,
           emit: driver.emit,
           finish: driver.finish,
           learnSessionId: driver.learnSessionId,
@@ -818,6 +904,7 @@ export function createJsonRpcAdapter(spec) {
 
         const { handle, driver } = createSessionHarness({
           cwd,
+          opts,
           resumeId,
           onEvent: serverInput.onEvent ?? null,
           getPid: () => proc.pid,
@@ -878,6 +965,10 @@ export function createJsonRpcAdapter(spec) {
             item.routeId = id;
           },
           skills: driver.skills,
+          activity: driver.activity,
+          toolStart: driver.toolStart,
+          toolEnd: driver.toolEnd,
+          observeTerminal: driver.observeTerminal,
           emit: driver.emit,
           finish: driver.finish,
           learnSessionId: driver.learnSessionId,

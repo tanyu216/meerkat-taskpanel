@@ -115,6 +115,7 @@ function fakePool({ behavior, idPrefix = "sid" } = {}) {
         interruptCalls: 0,
         closed: false,
         prompts: [],
+        sendOptions: [],
         /**
          * A blocking test turn parks on `handle.release`; `interrupt()` is the
          * only thing that settles it, exactly the adapter contract the pool
@@ -130,9 +131,10 @@ function fakePool({ behavior, idPrefix = "sid" } = {}) {
           // reproduces that ordering here.
           await new Promise((resolve) => setTimeout(resolve, 0));
         },
-        async send(prompt) {
+        async send(prompt, options = {}) {
           this.prompts.push(prompt);
-          const result = (await behavior?.({ handle: this, prompt })) ?? {};
+          this.sendOptions.push(options);
+          const result = (await behavior?.({ handle: this, prompt, options })) ?? {};
           if (result.ok === false) {
             return {
               ok: false,
@@ -8175,6 +8177,36 @@ describe("session pool — BM-08 dispatch generation fence", () => {
     const closedCalls = cli().filter((argv) => argv.includes("session") && argv.includes("close"));
     assert.equal(parkCalls.length, 0, "stale gen-1 resume failure must not park gen-2's card");
     assert.equal(closedCalls.length, 0, "stale gen-1 resume failure must not close gen-2's board session");
+    await pool.stop();
+  });
+
+  it("forwards configured BM-10 semantic watchdog budgets (idle/tool, no wall-clock timeoutMs) on card turns", async (t) => {
+    const f = fixture(t);
+    const kindPool = fakePool();
+    const pool = createSessionPool({
+      opts: {
+        ...optsFor(f),
+        turnIdleMs: 90_000,
+        turnToolMs: 240_000,
+      },
+      kindPool,
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-WD-1", f.app),
+      round: 1,
+      worker_key: workerKey("T-WD-1", 1),
+    });
+
+    await pool.tick();
+
+    assert.equal(kindPool.opened.length, 1);
+    const cardSendOpts = kindPool.opened[0].sendOptions.at(-1);
+    assert.deepEqual(cardSendOpts, { idleTimeoutMs: 90_000, toolTimeoutMs: 240_000 });
+    assert.equal("timeoutMs" in cardSendOpts, false, "card turns carry no default wall-clock bound");
     await pool.stop();
   });
 });

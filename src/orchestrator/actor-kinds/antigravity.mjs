@@ -187,6 +187,10 @@ function emitUsage(payload, ctx) {
   });
 }
 
+function isTerminalToolStatus(status) {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+
 function noteCompletedTool(id, update, ctx) {
   const entry = ctx.skills.getTool(id);
   if (entry === undefined) return;
@@ -290,6 +294,7 @@ const antigravityPool = createJsonRpcAdapter({
     return ctx.rpc
       .request("session/prompt", promptParams({ sessionId: ctx.sessionId, prompt }))
       .then((result) => {
+        ctx.observeTerminal();
         if (result?.usage !== undefined) emitUsage(usagePayloadFrom(result), ctx);
         const stopReason = String(result?.stopReason ?? result?.stop_reason ?? "end_turn");
         const failed = stopReason === "error" || stopReason === "refusal" || stopReason === "cancelled";
@@ -307,6 +312,7 @@ const antigravityPool = createJsonRpcAdapter({
     const kind = String(update.sessionUpdate ?? update.type ?? "");
 
     if (kind === "agent_message_chunk" || kind === "agent_message") {
+      ctx.activity(kind);
       const chunk = contentText(update.content);
       if (chunk !== "") {
         ctx.state.text += chunk;
@@ -316,7 +322,12 @@ const antigravityPool = createJsonRpcAdapter({
     }
 
     if (kind === "tool_call") {
-      const id = typeof update.toolCallId === "string" ? update.toolCallId : null;
+      const id = typeof update.toolCallId === "string" && update.toolCallId !== "" ? update.toolCallId : null;
+      if (isTerminalToolStatus(update.status)) {
+        ctx.toolEnd(id);
+      } else {
+        ctx.toolStart(id, update.toolName ?? update.title ?? update.kind);
+      }
       if (id !== null) {
         ctx.skills.beginTool(id, {
           toolName: String(update.toolName ?? update.title ?? ""),
@@ -324,12 +335,20 @@ const antigravityPool = createJsonRpcAdapter({
           rawInput: update.rawInput !== null && typeof update.rawInput === "object" ? update.rawInput : {},
         });
         if (update.status === "completed") noteCompletedTool(id, update, ctx);
+        else if (isTerminalToolStatus(update.status)) ctx.skills.dropTool(id);
       }
       return;
     }
 
     if (kind === "tool_call_update") {
-      const id = typeof update.toolCallId === "string" ? update.toolCallId : null;
+      const id = typeof update.toolCallId === "string" && update.toolCallId !== "" ? update.toolCallId : null;
+      if (isTerminalToolStatus(update.status)) {
+        ctx.toolEnd(id);
+      } else if (id !== null) {
+        ctx.toolStart(id, update.toolName ?? update.title ?? update.kind);
+      } else {
+        ctx.activity(kind);
+      }
       if (id === null) return;
       const existing = ctx.skills.getTool(id) ?? { toolName: "", kind: "", rawInput: {} };
       ctx.skills.beginTool(id, {
@@ -342,11 +361,13 @@ const antigravityPool = createJsonRpcAdapter({
       });
       if (update.status === "completed") {
         noteCompletedTool(id, update, ctx);
-      } else if (update.status === "failed" || update.status === "cancelled") {
+      } else if (isTerminalToolStatus(update.status)) {
         ctx.skills.dropTool(id);
       }
       return;
     }
+
+    ctx.activity(kind || "session/update");
 
     const model = modelFromPayload(update);
     if (model !== null && model !== ctx.state.model) {

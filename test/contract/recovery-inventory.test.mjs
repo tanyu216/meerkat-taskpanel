@@ -19,6 +19,8 @@ import {
   EVOLUTION_SLICE_ROUNDS_MAX,
 } from "../../src/foundation/constants.mjs";
 import {
+  DEFAULT_TURN_IDLE_MS,
+  DEFAULT_TURN_TOOL_MS,
   LONG_TURN_VISIBLE_MS,
   SESSION_DEFAULTS,
   STALE_CLAIM_FALLBACK_MS,
@@ -70,10 +72,15 @@ describe("recovery inventory", () => {
     assert.equal(EVOLUTION_MAX_ROUNDS_DEFAULT, 12);
     assert.equal(EVOLUTION_MAX_ROUNDS_CAP, 64);
 
-    // Boot health and the resident pool's own defaults (no turn bound).
+    // Boot health and the resident pool's own defaults (no wall-clock turn bound;
+    // BM-10 semantic watchdog budgets: 2 h idle, 4 h tool-in-flight).
     assert.equal(BOOT_FAILURE_THRESHOLD, 3);
     assert.deepEqual(BOOT_BACKOFF_MS, [5_000, 15_000, 60_000, 300_000]);
     assert.equal(Object.hasOwn(SESSION_DEFAULTS, "turnTimeoutMs"), false);
+    assert.equal(DEFAULT_TURN_IDLE_MS, 2 * 60 * 60_000);
+    assert.equal(DEFAULT_TURN_TOOL_MS, 4 * 60 * 60_000);
+    assert.equal(SESSION_DEFAULTS.turnIdleMs, DEFAULT_TURN_IDLE_MS);
+    assert.equal(SESSION_DEFAULTS.turnToolMs, DEFAULT_TURN_TOOL_MS);
 
     // The fleet's card-session cap (`docs/scheduling.md` § Capacity); the
     // resident pool's own fallback stays in step with it.

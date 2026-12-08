@@ -455,6 +455,8 @@ export function createSessionPool(input = {}) {
   const projectIdleMs = Number(opts.projectIdleMs ?? SESSION_DEFAULTS.projectIdleMs);
   const sessionMaxAgeMs = Number(opts.sessionMaxAgeMs ?? SESSION_DEFAULTS.sessionMaxAgeMs);
   const pollMs = Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs);
+  const turnIdleMs = Number(opts.turnIdleMs ?? SESSION_DEFAULTS.turnIdleMs);
+  const turnToolMs = Number(opts.turnToolMs ?? SESSION_DEFAULTS.turnToolMs);
   // TP-0278 — the whole-host CPU gate. One reading per planning pass; the
   // threshold is a percentage of the machine, and an unreadable reading opens
   // the gate. `input.cpuSampler` wins, then `opts.cpuSampler` (the tests'
@@ -883,6 +885,8 @@ export function createSessionPool(input = {}) {
     const startedAt = now();
     const outcome = await entry.handle.send(text, {
       timeoutMs: OPENER_TIMEOUT_MS,
+      idleTimeoutMs: 0,
+      toolTimeoutMs: 0,
     });
     const durationMs = Math.max(0, now() - startedAt);
     // P3a — one `skill_opener` record per send, with the outcome and how long it
@@ -2271,8 +2275,12 @@ export function createSessionPool(input = {}) {
               ? `Role skill: ${job.skill.path} — read it before acting.\n\n`
               : "";
           appendWorkerTurn(stateDir, job.key, { kind: "dispatch", text: `${planMode} ${row.card}` });
-          // A card turn runs until its child exits; only the opener is timed.
-          const result = await entry.handle.send(`${fallback}${prompt}`);
+          // No default wall-clock bound (ADR 0039); semantic watchdog bounds awake
+          // idle silence vs tool-in-flight independently (BM-10 / TP-0583).
+          const result = await entry.handle.send(`${fallback}${prompt}`, {
+            idleTimeoutMs: turnIdleMs,
+            toolTimeoutMs: turnToolMs,
+          });
           if (result?.ok === true && skipOpener === true) {
             // The reopened conversation holds the skill (the adapter loaded it
             // at open) or the card prompt pointed at it; either way record it as
