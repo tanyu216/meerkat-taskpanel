@@ -7933,3 +7933,248 @@ describe("pending delivery redelivery — TP-0576 待交付/补交付", () => {
     await pool.stop();
   });
 });
+
+describe("session pool — BM-08 dispatch generation fence", () => {
+  /** Advance a claimed gen-1 row into a foreign gen-2 claim (simulating another pool taking over). */
+  function supersedeToGen2(f, idOrCard) {
+    const live = readCards(f.dir).value.cards.find(
+      (entry) => entry.id === idOrCard || entry.card === idOrCard,
+    );
+    assert.ok(live, `expected queue row for ${idOrCard}`);
+    const req = requeueCards(f.dir, [live.id], {
+      error: "recovered",
+      expectedGeneration: live.dispatch_gen,
+      expectedDispatchedAt: live.dispatchedAt,
+    });
+    assert.equal(req.requeued, 1, `expected gen-1 requeue to succeed (${JSON.stringify(req)})`);
+    const claimed = claimCards(f.dir, {
+      claimedBy: f.app,
+      pid: 99999,
+      limit: 1,
+      now: "2026-12-08T00:05:00.000Z",
+    });
+    assert.equal(claimed.cards.length, 1, "expected foreign gen-2 claim to succeed");
+  }
+
+  it("refuses to start a turn when a newer claim generation superseded the row before send", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    let sends = 0;
+    const kindPool = fakePool({
+      behavior: async () => {
+        sends += 1;
+        return { ok: true, result: "done" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+      revalidateCard: async ({ row }) => {
+        // Simulate another pass requeueing and reclaiming this row into gen 2
+        // during the async revalidate window before `sendCardTurn` starts.
+        supersedeToGen2(f, row.id);
+        return { ok: true, status: "in_progress" };
+      },
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    // Seed with attempts=1 so revalidateBatch runs on this dispatch.
+    enqueueCard(f.dir, {
+      ...card(f, "T-88", f.app),
+      round: 1,
+      attempts: 1,
+      worker_key: workerKey("T-88", 1),
+    });
+
+    await pool.tick();
+    assert.equal(sends, 0, "stale gen-1 dispatch must never start gen-2's turn");
+    assert.equal(
+      kindPool.opened.reduce((n, h) => n + h.prompts.length, 0),
+      0,
+      "no prompt is sent to the adapter handle",
+    );
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "processing", "gen-2 row remains in-flight");
+    assert.equal(row.dispatch_gen, 2);
+    assert.equal(row.claimedByPid, 99999);
+    assert.equal(
+      cli().filter((argv) => argv.includes("session") && argv.includes("close")).length,
+      0,
+      "stale gen-1 refusal must not close gen-2's board session",
+    );
+    await pool.stop();
+  });
+
+  it("fails closed without sending a turn when startCardDispatch hits queue lock contention", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    const lockPath = join(f.dir, `${QUEUE_FILES.cards}.lock`);
+    let sends = 0;
+    const kindPool = fakePool({
+      behavior: async () => {
+        sends += 1;
+        return { ok: true, result: "done" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+      revalidateCard: async () => {
+        // Simulate another live loop process holding cards.queue.json.lock
+        // right as `startCardDispatch` runs (e.g. while advancing gen 1 -> gen 2).
+        writeFileSync(
+          lockPath,
+          JSON.stringify({
+            version: 1,
+            pid: process.ppid,
+            token: "foreign-lock-holder",
+            acquiredAt: new Date().toISOString(),
+          }),
+          "utf8",
+        );
+        return { ok: true, status: "in_progress" };
+      },
+    });
+    t.after(() => {
+      rmSync(lockPath, { force: true });
+      return pool.stop();
+    });
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-89", f.app),
+      round: 1,
+      attempts: 1,
+      worker_key: workerKey("T-89", 1),
+    });
+
+    await pool.tick();
+    assert.equal(sends, 0, "startCardDispatch lock contention must fail closed before handle.send");
+    assert.equal(
+      kindPool.opened.reduce((n, h) => n + h.prompts.length, 0),
+      0,
+      "no prompt is sent to the adapter handle when start fence cannot be verified",
+    );
+    const closedCalls = cli().filter((argv) => argv.includes("session") && argv.includes("close"));
+    const holdCalls = cli().filter((argv) => argv.includes("issue") && (argv.includes("hold") || argv.includes("blocked")));
+    assert.equal(closedCalls.length, 0, "failed start fence must not close another holder's board session");
+    assert.equal(holdCalls.length, 0, "failed start fence must not park/hold the card");
+    rmSync(lockPath, { force: true });
+    await pool.stop();
+  });
+
+  it("skips ledger completion and closeBoardSession when gen-1 finishes after gen-2 superseded the row", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    const kindPool = fakePool({
+      behavior: async () => {
+        // While gen-1's turn is running, another pool takes over the row as gen 2.
+        supersedeToGen2(f, "T-90");
+        return { ok: true, result: "gen-1 finished late" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-90", f.app),
+      round: 1,
+      worker_key: workerKey("T-90", 1),
+    });
+
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "processing", "gen-2 row remains processing");
+    assert.equal(row.dispatch_gen, 2);
+    assert.equal(row.claimedByPid, 99999);
+    const closedCalls = cli().filter((argv) => argv.includes("session") && argv.includes("close"));
+    assert.equal(closedCalls.length, 0, "stale gen-1 completion must not close gen-2's board session");
+    const completedLedger = readLedger(f.dir).value.subagents.filter(
+      (item) => item.card === "T-90" && item.status === "completed",
+    );
+    assert.equal(completedLedger.length, 0, "stale gen-1 completion must not write completed to ledger");
+    await pool.stop();
+  });
+
+  it("skips holdCard and closeBoardSession when gen-1 hits a non-retryable failure after gen-2 takeover", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    const kindPool = fakePool({
+      behavior: async () => {
+        supersedeToGen2(f, "T-91");
+        return { ok: false, error: "error_max_turns" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+      revalidateCard: async () => ({ ok: true, status: "in_progress" }),
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-91", f.app),
+      round: 1,
+      worker_key: workerKey("T-91", 1),
+    });
+
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "processing", "gen-2 row remains processing");
+    assert.equal(row.dispatch_gen, 2);
+    assert.equal(row.claimedByPid, 99999);
+    const holdCalls = cli().filter((argv) => argv.includes("issue") && (argv.includes("hold") || argv.includes("blocked")));
+    const closedCalls = cli().filter((argv) => argv.includes("session") && argv.includes("close"));
+    assert.equal(holdCalls.length, 0, "stale gen-1 failure must not hold/block gen-2's card");
+    assert.equal(closedCalls.length, 0, "stale gen-1 failure must not close gen-2's board session");
+    await pool.stop();
+  });
+
+  it("skips parkCard and closeBoardSession when gen-1 fails resume/replay after gen-2 takeover", async (t) => {
+    const f = fixture(t);
+    const cli = recordCli(f);
+    const kindPool = fakePool({
+      behavior: async () => {
+        supersedeToGen2(f, "T-92");
+        return { ok: false, resumeFailed: true, error: "thread not found" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-92", f.app),
+      round: 1,
+      worker_key: workerKey("T-92", 1),
+    });
+
+    await pool.tick();
+
+    const [row] = readCards(f.dir).value.cards;
+    assert.equal(row.status, "processing", "gen-2 row remains processing");
+    assert.equal(row.dispatch_gen, 2);
+    assert.equal(row.claimedByPid, 99999);
+    const parkCalls = cli().filter((argv) => argv.includes("issue") && (argv.includes("hold") || argv.includes("blocked")));
+    const closedCalls = cli().filter((argv) => argv.includes("session") && argv.includes("close"));
+    assert.equal(parkCalls.length, 0, "stale gen-1 resume failure must not park gen-2's card");
+    assert.equal(closedCalls.length, 0, "stale gen-1 resume failure must not close gen-2's board session");
+    await pool.stop();
+  });
+});

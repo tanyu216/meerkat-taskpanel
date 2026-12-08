@@ -36,6 +36,7 @@ import { isLive, upsertSubagent } from "./ledger.mjs";
 import {
   completeCards,
   DEFAULT_CARD_MAX_ATTEMPTS,
+  dispatchFenceOf,
   isQuestionRow,
   isTerminalCardRow,
   readCards,
@@ -150,6 +151,15 @@ export function createSessionDrains(deps) {
     writeLedgerState();
   }
 
+  /** Whether `completeCards` walked this generation's row terminal (not stale / not already settled). */
+  function completedOwnRow(result) {
+    return (
+      result?.ok === true &&
+      Number(result.updated ?? 0) > 0 &&
+      !(Array.isArray(result.staleIds) && result.staleIds.length > 0)
+    );
+  }
+
   /** Interrupt one live handoff and make its row terminal. */
   async function abortEntry(entry, row, request) {
     const sameHandoff =
@@ -166,6 +176,32 @@ export function createSessionDrains(deps) {
         boundedWait(INTERRUPT_SETTLE_MS),
       ]);
     }
+    const completed = completeCards(stateDir, [row.id], {
+      ...dispatchFenceOf(row),
+      status: QUEUE_STATUS.INTERRUPTED,
+      error: "card left its claim cycle",
+    });
+    if (completed.ok !== true) {
+      return { ok: false, error: completed.error ?? "queue write failed" };
+    }
+    const stale = Array.isArray(completed.staleIds) && completed.staleIds.length > 0;
+    if (stale) {
+      return { ok: false, stale: true, error: "stale dispatch" };
+    }
+    const walkedHere = completedOwnRow(completed);
+    if (!walkedHere) {
+      const fence = dispatchFenceOf(row);
+      const current = readCards(stateDir).value.cards.find(
+        (item) => String(item.id) === String(row.id) && item.status === QUEUE_STATUS.INTERRUPTED,
+      );
+      const alreadyInterruptedOwnGen =
+        current !== undefined &&
+        (fence.expectedGeneration === undefined || Number(current.dispatch_gen ?? 0) === fence.expectedGeneration) &&
+        (fence.expectedDispatchedAt === undefined || current.dispatchedAt === fence.expectedDispatchedAt);
+      if (!alreadyInterruptedOwnGen) {
+        return { ok: false, stale: false, error: "stale or already-settled dispatch" };
+      }
+    }
     await Promise.race([
       // The row's close carries outcome=interrupted (TP-0611): the claim-cycle
       // exit is the turn's story even though the status stays `closed`.
@@ -173,14 +209,7 @@ export function createSessionDrains(deps) {
       boundedWait(INTERRUPT_SETTLE_MS),
     ]);
     forgetSession(entry.key);
-    const completed = completeCards(stateDir, [row.id], {
-      status: QUEUE_STATUS.INTERRUPTED,
-      error: "card left its claim cycle",
-    });
-    if (completed.ok !== true) {
-      return { ok: false, error: completed.error ?? "queue write failed" };
-    }
-    recordInterrupt(row, entry.key);
+    if (walkedHere) recordInterrupt(row, entry.key);
     if (request !== null && request !== undefined) removeInterruptRequest(request);
     return { ok: true, error: null };
   }
@@ -188,13 +217,19 @@ export function createSessionDrains(deps) {
   /** Settlement path for a turn whose card already left its claim cycle. */
   function settleInterrupted(row, entry) {
     const key = entry?.key ?? (typeof row?.worker_key === "string" ? row.worker_key : null);
-    forgetSession(key);
     const completed = completeCards(stateDir, [row.id], {
+      ...dispatchFenceOf(row),
       status: QUEUE_STATUS.INTERRUPTED,
       error: "card left its claim cycle",
     });
-    if (completed.ok === true) {
+    const stale = Array.isArray(completed.staleIds) && completed.staleIds.length > 0;
+    if (completedOwnRow(completed)) {
+      forgetSession(key);
       recordInterrupt(row, key);
+      clearRowInterrupted(row);
+    } else if (completed.ok === true && !stale) {
+      // Already walked terminal (e.g. `abortEntry` finalized it first): clear
+      // our local token without wiping a newer generation's session.
       clearRowInterrupted(row);
     }
     if (entry !== undefined && entry !== null) {
@@ -204,7 +239,7 @@ export function createSessionDrains(deps) {
         entry.worker.status = "idle";
       }
     }
-    persistState();
+    if (!stale) persistState();
     return completed;
   }
 
@@ -252,10 +287,11 @@ export function createSessionDrains(deps) {
         if (row.status === QUEUE_STATUS.PENDING) {
           markRowInterrupted(row);
           const completed = completeCards(stateDir, [row.id], {
+            allowedFrom: [QUEUE_STATUS.PENDING],
             status: QUEUE_STATUS.INTERRUPTED,
             error: "card left its claim cycle before its turn started",
           });
-          if (completed.ok === true) {
+          if (completedOwnRow(completed)) {
             forgetSession(row.worker_key);
             recordInterrupt(row, row.worker_key);
             consume();
@@ -295,10 +331,11 @@ export function createSessionDrains(deps) {
         }
         markRowInterrupted(row);
         const completed = completeCards(stateDir, [row.id], {
+          ...dispatchFenceOf(row),
           status: QUEUE_STATUS.INTERRUPTED,
           error: "card left its claim cycle; no live turn to interrupt",
         });
-        if (completed.ok === true) {
+        if (completedOwnRow(completed)) {
           forgetSession(row.worker_key);
           recordInterrupt(row, row.worker_key);
           consume();
