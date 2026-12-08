@@ -27,10 +27,13 @@ const viewIcons = {
 };
 
 /** Choosing a project is what the panel was open for, so it closes with the choice
- *  — the prototype's own handler clears `open` before it switches. */
+ *  — the prototype's own handler clears `open` before it switches. On the
+ *  board-wide waiting desk (`view === "waiting"`), choosing a project also
+ *  jumps to that project's kanban board (TP-0661). */
 function switchProject(id, event) {
   dismissMemberFrom(event);
   if (id !== board.currentProjectId) selectProject(id).catch(() => {});
+  if (view.value === "waiting") navigate("board");
 }
 </script>
 
@@ -120,7 +123,7 @@ function switchProject(id, event) {
         <svg class="td-icon size-3.5" data-project-switcher-icon viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M12 3 3 8l9 5 9-5-9-5ZM3 14l9 5 9-5" />
         </svg>
-        <span class="td-mono" data-project-current>{{ currentName }}</span>
+        <span class="td-mono" data-project-current>{{ view === "waiting" ? $t("topbar.allProjects") : currentName }}</span>
         <svg class="td-icon size-3.5" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M6 9.5 12 15.5 18 9.5" />
         </svg>
