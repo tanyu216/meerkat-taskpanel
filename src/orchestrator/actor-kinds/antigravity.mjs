@@ -10,6 +10,7 @@
  * Verified against Antigravity CLI (`agy`) 1.5.23 (`agy acp --stdio`).
  */
 
+import { CAPABILITY_REASON, RESUME_VERDICT } from "../adapter-capabilities.mjs";
 import { composeRoleSystemPrompt, createJsonRpcAdapter } from "../kind-session.mjs";
 
 const CLIENT_INFO = Object.freeze({ name: "meerkat-taskpanel-loop", version: "1.0.0" });
@@ -235,6 +236,10 @@ const antigravityPool = createJsonRpcAdapter({
   serverArgs: acpServerArgs,
   stderrFilter: /ERROR|WARN/i,
   initState: () => ({ model: null, text: "" }),
+  capabilities: {
+    terminalObserved: true,
+    resumeRejected: true,
+  },
 
   async handshake({ requestRaw }) {
     const result = await requestRaw("initialize", {
@@ -264,19 +269,48 @@ const antigravityPool = createJsonRpcAdapter({
         result = await ctx.rpc.request("session/resume", params);
       } catch (err) {
         if (err?.code === JSONRPC_METHOD_NOT_FOUND || /method not found/i.test(String(err?.message ?? ""))) {
-          result = await ctx.rpc.request("session/load", params);
+          try {
+            result = await ctx.rpc.request("session/load", params);
+          } catch (loadErr) {
+            if (loadErr?.fromServer === true && loadErr?.rpcMethod === "session/load") {
+              ctx.recordResumeVerdict(
+                RESUME_VERDICT.REJECTED,
+                CAPABILITY_REASON.RESUME_RPC_REJECTED,
+              );
+            }
+            throw loadErr;
+          }
         } else {
+          if (err?.fromServer === true && err?.rpcMethod === "session/resume") {
+            ctx.recordResumeVerdict(
+              RESUME_VERDICT.REJECTED,
+              CAPABILITY_REASON.RESUME_RPC_REJECTED,
+            );
+          }
           throw err;
         }
       }
     }
     const id = String(result?.sessionId ?? result?.session_id ?? resumeId ?? "");
     if (id === "") {
+      if (resumeId !== null) {
+        ctx.recordResumeVerdict(
+          RESUME_VERDICT.REJECTED,
+          CAPABILITY_REASON.RESUME_MISSING_SESSION_ID,
+        );
+      }
       return { ok: false, error: "antigravity session open returned no session id" };
     }
     ctx.setRouteId(id);
     if (!ctx.learnSessionId(id, { strict: true })) {
+      ctx.recordResumeVerdict(
+        RESUME_VERDICT.REJECTED,
+        CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH,
+      );
       return { ok: false, error: `resumed session id mismatch (${id} != ${resumeId})` };
+    }
+    if (resumeId !== null) {
+      ctx.recordResumeVerdict(RESUME_VERDICT.NOT_REJECTED, CAPABILITY_REASON.RESUME_CONFIRMED);
     }
     ctx.state.model = modelFromPayload(result);
     const runtimeVersion = ctx.serverMeta.runtimeVersion;
@@ -294,7 +328,7 @@ const antigravityPool = createJsonRpcAdapter({
     return ctx.rpc
       .request("session/prompt", promptParams({ sessionId: ctx.sessionId, prompt }))
       .then((result) => {
-        ctx.observeTerminal();
+        ctx.markTerminalObserved();
         if (result?.usage !== undefined) emitUsage(usagePayloadFrom(result), ctx);
         const stopReason = String(result?.stopReason ?? result?.stop_reason ?? "end_turn");
         const failed = stopReason === "error" || stopReason === "refusal" || stopReason === "cancelled";

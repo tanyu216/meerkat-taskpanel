@@ -1,0 +1,316 @@
+/**
+ * B28 · Agents view — pure roster, 5-metric strip and recent-runs projection (TP-0614).
+ *
+ * Consumes two existing server reads without re-implementing any aggregation
+ * formula in the browser:
+ *   * `GET /api/v1/tasks/sessions/summary?window=7d` (TP-0612) — per-role 7d
+ *     turns, outcomes, p50/p90 duration, cost_usd, last_active_at, running_tasks;
+ *   * `GET /api/v1/sessions?owner=<role>` — recent session rows for the
+ *     selected role, reusing the drawer session segment's formatting helpers
+ *     (`formatDuration`, `timeLadder`, `notReported` em dash).
+ *
+ * Presence stays derived from the board's own task state (`deriveAgentRoster`),
+ * shared 1:1 between `Sidebar.vue` and `AgentsView.vue` (`fidelity-agents-view.md`
+ * §9 O-1). Missing values stay `null` here so the template renders an em dash
+ * with an explanatory `title` and never fabricates `0` (Redlines R3/R4).
+ *
+ * Pure: no Vue, no DOM, no I/O.
+ */
+
+import { isAgentKind, platformForActor, platformOfKind } from "./actor-kind.js";
+import { SESSION_STATUS, STATUS } from "./board-enums.js";
+import { identifierText } from "./identifier.js";
+import { formatDuration } from "./session-telemetry.js";
+import { TIME_RUNGS_THREE, newestFirst, timeLadder } from "./time.js";
+
+/** Platforms allowed to display reported USD cost (Redline R4). */
+const COST_REPORTING_PLATFORM = "claude";
+
+/**
+ * Parse a finite non-negative number (number or numeric string), else `null`.
+ * Never coerces missing/malformed values to `0`.
+ *
+ * @param {unknown} value
+ * @returns {number|null}
+ */
+function parseNonNegativeNumber(value) {
+  if (typeof value === "number") return Number.isFinite(value) && value >= 0 ? value : null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * Format a finite non-negative USD cost as `$X.XX`, or `null` when missing.
+ *
+ * @param {unknown} value
+ * @returns {string|null}
+ */
+export function formatUsd(value) {
+  const num = parseNonNegativeNumber(value);
+  return num === null ? null : `$${num.toFixed(2)}`;
+}
+
+/**
+ * Derive the agent roster shared by `Sidebar.vue` and `AgentsView.vue`.
+ *
+ * Presence is board-derived: an agent is `"running"` while it holds a card in
+ * `in_progress` or `in_review`, `"idle"` otherwise. Rows stay grouped by
+ * platform in first-appearance order (stable sort preserves actor roster order
+ * inside each platform).
+ *
+ * @param {{assignees?: object[], tasks?: object[], activeTasks?: object[], activeLoaded?: boolean}} state
+ * @returns {Array<{name: string, platform: string, presence: "running"|"idle", activeTask: {identifier: string, title: string}|null}>}
+ */
+export function deriveAgentRoster(state = {}) {
+  const reading = state.activeLoaded ? (state.activeTasks ?? []) : (state.tasks ?? []);
+  /** @type {Map<string, {identifier: string, title: string}>} */
+  const busyByName = new Map();
+  for (const task of reading) {
+    if (task?.status !== STATUS.IN_PROGRESS && task?.status !== STATUS.IN_REVIEW) continue;
+    const name = task?.assignee?.display_name;
+    if (typeof name !== "string" || name === "" || busyByName.has(name)) continue;
+    busyByName.set(name, {
+      identifier: typeof task.identifier === "string" ? task.identifier : "",
+      title: typeof task.title === "string" ? task.title : "",
+    });
+  }
+
+  const rows = [];
+  const platformRank = new Map();
+  for (const entry of state.assignees ?? []) {
+    if (!isAgentKind(entry?.kind)) continue;
+    const name = entry.display_name;
+    if (typeof name !== "string" || name === "") continue;
+    const platform = platformForActor(name, entry.kind) ?? "claude";
+    if (!platformRank.has(platform)) platformRank.set(platform, platformRank.size);
+    const activeTask = busyByName.get(name) ?? null;
+    rows.push({
+      name,
+      platform,
+      presence: activeTask !== null ? SESSION_STATUS.RUNNING : "idle",
+      activeTask,
+    });
+  }
+  return rows.sort((a, b) => platformRank.get(a.platform) - platformRank.get(b.platform));
+}
+
+/**
+ * Match one roster row `(name, platform)` to a P2 summary entry without
+ * re-aggregating across entries.
+ *
+ * Prefers exact `(role_lower, owner_kind)`. If none matches, falls back to a
+ * unique case-insensitive `role` entry (covering actor rows written with the
+ * generic `agent` kind whose sessions recorded a concrete `owner_kind`). If a
+ * role has entries across multiple platforms and none matches `platform`,
+ * returns `null` rather than guessing or merging percentiles client-side.
+ *
+ * @param {string} name
+ * @param {string} platform
+ * @param {object[]} entries
+ * @returns {object|null}
+ */
+export function matchSummaryEntry(name, platform, entries) {
+  if (typeof name !== "string" || name === "" || !Array.isArray(entries)) return null;
+  const target = name.trim().toLowerCase();
+  const byRole = entries.filter(
+    (entry) => typeof entry?.role === "string" && entry.role.trim().toLowerCase() === target,
+  );
+  if (byRole.length === 0) return null;
+  const exact = byRole.find((entry) => entry.owner_kind === platform);
+  if (exact) return exact;
+  return byRole.length === 1 ? byRole[0] : null;
+}
+
+/**
+ * Format the duration p50/p90 cell from the P2 summary entry.
+ *
+ * @param {object|null} durationMs
+ * @returns {string|null}
+ */
+function formatSummaryDuration(durationMs) {
+  const p50 = formatDuration(durationMs?.p50);
+  const p90 = formatDuration(durationMs?.p90);
+  if (p50 === null && p90 === null) return null;
+  if (p50 !== null && p90 !== null) return `p50 ${p50} · p90 ${p90}`;
+  return p50 !== null ? `p50 ${p50}` : `p90 ${p90}`;
+}
+
+/**
+ * Build the view model for B28.1's roster rows, combining the board-derived
+ * roster with P2's 7d summary entries.
+ *
+ * @param {ReturnType<typeof deriveAgentRoster>} roster
+ * @param {object[]} summaryEntries
+ * @param {{now?: number}} [options]
+ */
+export function buildRosterRows(roster, summaryEntries, options = {}) {
+  const now = options.now ?? Date.now();
+  return (roster ?? []).map((agent) => {
+    const entry = matchSummaryEntry(agent.name, agent.platform, summaryEntries);
+    const turns = Number.isInteger(entry?.turns) && entry.turns > 0 ? entry.turns : null;
+    const hasWindowData = turns !== null;
+    const emptyReason = "agents.runs.empty";
+    const notReportedReason = "drawer.session.notReported";
+
+    // Current running card pill: prefer P2's `running_tasks[0]`, fall back to
+    // the board's active task so presence and pill stay consistent even before
+    // summary lands.
+    const runningTask = entry?.running_tasks?.[0] ?? null;
+    const rawNowId =
+      (typeof runningTask?.identifier === "string" && runningTask.identifier !== ""
+        ? runningTask.identifier
+        : agent.activeTask?.identifier) || null;
+    const nowIdentifier = rawNowId ? identifierText(rawNowId) : null;
+    const nowTitle = rawNowId ?? "";
+
+    const completed = Number.isInteger(entry?.outcomes?.completed) ? entry.outcomes.completed : 0;
+    const failed = Number.isInteger(entry?.outcomes?.failed) ? entry.outcomes.failed : 0;
+    const interrupted = Number.isInteger(entry?.outcomes?.interrupted) ? entry.outcomes.interrupted : 0;
+    const outcomeValue = hasWindowData ? `${completed} ✓ · ${failed} ✗` : null;
+    const outcomeTitle =
+      hasWindowData && interrupted > 0
+        ? `${completed} ✓ · ${failed} ✗ · ${interrupted} interrupted`
+        : outcomeValue ?? "";
+
+    const durationValue = hasWindowData ? formatSummaryDuration(entry?.duration_ms) : null;
+
+    // Redline R4: cost is claude-only; non-claude or missing stays null (never 0).
+    const isClaude = (entry?.owner_kind ?? agent.platform) === COST_REPORTING_PLATFORM && agent.platform === COST_REPORTING_PLATFORM;
+    const costValue = hasWindowData && isClaude ? formatUsd(entry?.cost_usd) : null;
+    const costMissingKey = hasWindowData ? notReportedReason : emptyReason;
+
+    const lastActiveIso = typeof entry?.last_active_at === "string" && entry.last_active_at !== "" ? entry.last_active_at : null;
+    const lastActiveTime = lastActiveIso ? timeLadder(lastActiveIso, now, TIME_RUNGS_THREE) : null;
+
+    return {
+      name: agent.name,
+      platform: agent.platform,
+      presence: agent.presence,
+      nowIdentifier,
+      nowTitle,
+      metrics: {
+        turns: {
+          value: hasWindowData ? String(turns) : null,
+          title: hasWindowData ? String(turns) : "",
+          missingKey: emptyReason,
+        },
+        outcome: {
+          value: outcomeValue,
+          title: outcomeTitle,
+          missingKey: emptyReason,
+        },
+        duration: {
+          value: durationValue,
+          title: durationValue ?? "",
+          missingKey: hasWindowData ? notReportedReason : emptyReason,
+        },
+        cost: {
+          value: costValue,
+          title: costValue ?? "",
+          missingKey: costMissingKey,
+        },
+        lastActive: {
+          value: lastActiveTime ? lastActiveIso : null,
+          iso: lastActiveIso,
+          time: lastActiveTime,
+          missingKey: emptyReason,
+        },
+      },
+    };
+  });
+}
+
+/**
+ * Project one wire session row onto `data-run-outcome`'s closed 3-value domain
+ * (`running | completed | failed`, `fidelity-agents-view.md` §1 & §2.4).
+ *
+ * @param {object} session
+ * @returns {"running"|"completed"|"failed"}
+ */
+function runOutcomeOf(session) {
+  if (session?.status === SESSION_STATUS.RUNNING) return SESSION_STATUS.RUNNING;
+  if (session?.status === SESSION_STATUS.FAILED) return SESSION_STATUS.FAILED;
+  if (session?.meta?.outcome === SESSION_STATUS.FAILED) return SESSION_STATUS.FAILED;
+  return "completed";
+}
+
+/**
+ * Project recent session rows for the selected role (B28.2), filtered to the
+ * 7d summary window (`since`, when available; running rows are always kept) and
+ * ordered newest-first.
+ *
+ * @param {object[]} sessions wire session rows from `GET /api/v1/sessions`
+ * @param {{since?: string|null, now?: number}} [options]
+ */
+export function buildRunRows(sessions, options = {}) {
+  const now = options.now ?? Date.now();
+  const sinceMs = typeof options.since === "string" && options.since !== "" ? Date.parse(options.since) : NaN;
+  const hasSince = Number.isFinite(sinceMs);
+
+  const inWindow = (sessions ?? []).filter((session) => {
+    if (!session || typeof session !== "object") return false;
+    if (session.status === SESSION_STATUS.RUNNING) return true;
+    if (!hasSince) return true;
+    const tsMs = Date.parse(session.ts ?? "");
+    return Number.isFinite(tsMs) && tsMs >= sinceMs;
+  });
+
+  const running = newestFirst(
+    inWindow.filter((session) => session.status === SESSION_STATUS.RUNNING),
+    "ts",
+  );
+  const settled = newestFirst(
+    inWindow.filter((session) => session.status !== SESSION_STATUS.RUNNING),
+    "ts",
+  );
+
+  return [...running, ...settled].map((session) => {
+    const platform =
+      platformOfKind(session.owner_kind) ??
+      platformForActor(session.owner, session.owner_kind) ??
+      "claude";
+    const outcome = runOutcomeOf(session);
+    const metaDuration = parseNonNegativeNumber(session.meta?.duration_ms);
+    const telemetryActive = parseNonNegativeNumber(session.telemetry?.duration?.active_ms);
+    const durationMs = metaDuration ?? telemetryActive;
+    const formattedDuration = formatDuration(durationMs);
+    const durationText =
+      formattedDuration === null
+        ? null
+        : outcome === SESSION_STATUS.RUNNING
+          ? `active ${formattedDuration}`
+          : formattedDuration;
+
+    // Redline R4: cost is claude-only; non-claude always null (em dash).
+    const rawCost =
+      platform === COST_REPORTING_PLATFORM
+        ? parseNonNegativeNumber(session.meta?.cost_usd) ?? parseNonNegativeNumber(session.telemetry?.cost_usd)
+        : null;
+    const costText = formatUsd(rawCost);
+
+    const startedIso =
+      (typeof session.telemetry?.duration?.started_at === "string" && session.telemetry.duration.started_at !== ""
+        ? session.telemetry.duration.started_at
+        : typeof session.ts === "string" && session.ts !== ""
+          ? session.ts
+          : null);
+    const started = startedIso ? timeLadder(startedIso, now, TIME_RUNGS_THREE) : null;
+
+    return {
+      id: session.id ?? session.session_id,
+      sessionId: session.session_id ?? session.id ?? "",
+      platform,
+      outcome,
+      durationText,
+      durationTitle: durationText ?? "",
+      costText,
+      startedIso,
+      started,
+    };
+  });
+}

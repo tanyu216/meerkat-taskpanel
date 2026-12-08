@@ -141,12 +141,11 @@ export const DOMAINS = Object.freeze({
     "antigravity",
   ]),
   /**
-   * Sidebar navigation (B03). M1 appends `waiting` — the one deliberate
-   * extension of this frozen baseline, approved with B03's count together
-   * (design §10-C6): the 「等你回复」view needs a native, countable, non-column
-   * entry point, and the nav item is the only one there is.
+   * Sidebar navigation (B03). M1 appended `waiting` (design §10-C6), and
+   * TP-0613/TP-0614 append `agents` — the fifth destination, opening B28's
+   * role observability view (`design/fidelity-agents-view.md` §2.1).
    */
-  NAV: Object.freeze(["board", "list", "activity", "waiting"]),
+  NAV: Object.freeze(["board", "list", "activity", "waiting", "agents"]),
   /** Board / list view toggle (B02). */
   VIEW: Object.freeze(["board", "list"]),
   /** Language menu options (B03/B21). */
@@ -612,8 +611,8 @@ const BLOCKS = [
     states: ["[data-project-waiting]"],
     rules: [
       { kind: "count", selector: "[data-sidebar]", equals: 1 },
-      // M1: 4 — `board | list | activity | waiting` (approved with DOMAINS.NAV).
-      { kind: "count", selector: "[data-nav-item]", equals: 4 },
+      // M1: 4 (`waiting`), TP-0613/TP-0614: 5 (`agents` — approved with DOMAINS.NAV).
+      { kind: "count", selector: "[data-nav-item]", equals: 5 },
       { kind: "count", selector: "[data-lang-option]", equals: 2 },
       { kind: "domain", selector: "[data-nav-item]", attribute: "data-nav-item", subset: DOMAINS.NAV },
       { kind: "domain", selector: "[data-presence]", attribute: "data-presence", subset: DOMAINS.PRESENCE },
@@ -798,7 +797,7 @@ const BLOCKS = [
       // bundle's retired-hook scan reads a valueless `absent` selector as "this
       // attribute must be gone from the app entirely".
       { kind: "count", selector: "[data-side-icon]", within: "[data-nav]", equals: 0 },
-      { kind: "computed", probe: "[data-nav] [data-nav-item] svg.td-icon", count: 4 },
+      { kind: "computed", probe: "[data-nav] [data-nav-item] svg.td-icon", count: 5 },
       { kind: "computed", probe: "[data-nav] [data-nav-item] svg.td-icon", property: "fill", equals: "none" },
       { kind: "computed", probe: "[data-nav] [data-nav-item] svg.td-icon", property: "strokeWidth", equals: "1.5px" },
       { kind: "computed", probe: "[data-nav] [data-nav-item] svg.td-icon", property: "strokeLinecap", equals: "round" },
@@ -3418,18 +3417,16 @@ const BLOCKS = [
     ],
   },
 
-  /* TP-0613 — the Active-agents design round's role observability view (B28).
-     `prototype-only` for now: the design baseline holds the block and P4
-     (TP-0614) ships it. When P4 lands it flips this entry to `active`, moves
-     the roster's state attributes per `design/fidelity-agents-view.md` §2,
-     and extends `DOMAINS.NAV` with `agents` (the sidebar's fifth destination,
-     the same kind of frozen-baseline extension M1's `waiting` was). */
+  /* TP-0613 / TP-0614 — the Active-agents role observability view (B28).
+     Active in the shipped app: fifth nav destination (`DOMAINS.NAV` + `agents`),
+     per-role 5-metric strip from P2's 7d summary, and recent runs scoped by the
+     selected role (`design/fidelity-agents-view.md`). */
   {
     id: "B28",
     title: "Agents view",
     root: "[data-agents-view]",
     scope: "shell",
-    status: "prototype-only",
+    status: "active",
     required: [
       "[data-agents-view]",
       "[data-agents-head]",

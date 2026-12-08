@@ -13,13 +13,14 @@
  */
 
 import { ROLE_LANE, TURN_OUTCOME } from "../foundation/board-vocabulary.mjs";
-import { STATUS_IN_PROGRESS } from "../foundation/constants.mjs";
+import { STATUS_IN_PROGRESS, UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import {
   DELIVERY_OUTCOME,
   DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   QUEUE_STATUS,
 } from "../foundation/loop-state.mjs";
+import { invokeInterrupt } from "./adapter-capabilities.mjs";
 import {
   readDeliveryRecords,
   removeDeliveryRecord,
@@ -168,7 +169,18 @@ export function createSessionDrains(deps) {
     if (!sameHandoff) return { ok: false, error: "entry does not own this handoff" };
     markRowInterrupted(row);
     entry.interrupted = true;
-    if (typeof entry.handle?.interrupt === "function") {
+    if (entry.handle?.capabilities !== undefined && entry.handle?.capabilities !== null) {
+      const intr = await Promise.race([
+        invokeInterrupt(entry.handle),
+        boundedWait(INTERRUPT_SETTLE_MS).then(() => null),
+      ]);
+      if (intr !== null && intr.supported === false) {
+        log(
+          `session: ${row.card} adapter (${entry.handle.actorKind ?? UNKNOWN_VALUE}) does not declare interrupt capability — closing session directly`,
+          { level: "warn", event: "interrupt_capability_unsupported", card: row.card },
+        );
+      }
+    } else if (typeof entry.handle?.interrupt === "function") {
       await Promise.race([
         Promise.resolve()
           .then(() => entry.handle.interrupt())

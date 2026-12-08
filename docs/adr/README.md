@@ -72,6 +72,7 @@ what a change must comply with.
 | [0051](0051-taskctl-exit-codes-are-a-ladder.md) | `taskctl` exits are a ladder — 0 ok · 1 general · 2 network · 3 auth · 4 not-found · 5 validation · 6 notable outcome · 78 EX_CONFIG — mapped total from code then HTTP status; a failure prints one actionable line, `--debug` the full chain | Proposed |
 | [0052](0052-three-layer-actor-platform-model-decoupling.md) | Three-layer decoupling: `Actor` keeps role/person identity (`UNIQUE(normalized_name)`), while `actor_kind` and `model` stay per-execution runtime attributes; platform-locked claim gate, target-kind supervisor claims, `(task_id, seg, owner_kind, owner)` session isolation, and per-kind role variants | Proposed |
 | [0053](0053-session-cas-and-dispatch-generation.md) | Run and queue transitions execute as guarded CAS updates with a monotonic `dispatch_gen` + `dispatched_at` fence, backed by `agent_sessions` triggers (0016) and `SESSION_STALE_DISPATCH` (409) | Proposed |
+| [0054](0054-adapter-capabilities-fail-closed-contract.md) | Resident adapter capabilities (`supplement`, `terminalObserved`, `resumeRejected`, `interrupt`) are optional nullable callbacks that fail closed on `null`/error, with an explicit opt-in undetectable list (`pi`) so outside backends distinguish `not_rejected` from `unknown` | Proposed |
 
 ## Writing one
 

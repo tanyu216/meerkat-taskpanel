@@ -13,6 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import {
+  CAPABILITY_REASON,
+  RESUME_VERDICT,
+  invokeResumeRejected,
+  invokeSupplement,
+  invokeTerminalObserved,
+} from "../../src/orchestrator/adapter-capabilities.mjs";
 import { createPiPool, sessionArgs } from "../../src/orchestrator/actor-kinds/pi.mjs";
 
 const FAKE = `#!/usr/bin/env node
@@ -528,5 +535,43 @@ describe("pi session — BM-10 tool-aware semantic watchdog", () => {
     assert.equal(hangRes.ok, false);
     assert.equal(hangRes.timedOut, true);
     assert.equal(hangRes.timeoutKind, "idle");
+  });
+});
+
+describe("pi session capabilities — BM-11 opt-in undetectable resumeRejected and terminalObserved", () => {
+  it("stays fail-closed unknown for resumeRejected (opt-in undetectable) while observing agent_settled", async (t) => {
+    const f = fixture(t);
+    const pool = createPiPool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => pool.close());
+
+    assert.equal(pool.declaredCapabilities.resumeRejectionUndetectable, true);
+    assert.equal(pool.declaredCapabilities.resumeRejected, false);
+    assert.equal(pool.declaredCapabilities.terminalObserved, true);
+    assert.equal(pool.declaredCapabilities.supplement, false);
+
+    const handle = pool.openSession({ cwd: f.project, sessionId: "pi-saved-1", role: "worker" });
+    assert.equal(handle.capabilities.resumeRejected, null);
+    assert.equal(handle.capabilities.supplement, null);
+    assert.equal((await invokeSupplement(handle, { text: "steer" })).supported, false);
+
+    const outcome = await handle.send("hello", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    assert.equal(outcome.terminalObserved, true);
+    assert.equal(invokeTerminalObserved(handle).observed, true);
+    assert.equal(outcome.resumeVerdict, RESUME_VERDICT.UNKNOWN);
+
+    // Even after a resumed turn completes, pi stays fail-closed unknown (never optimistic not_rejected).
+    const verdict = invokeResumeRejected(handle);
+    assert.equal(verdict.verdict, RESUME_VERDICT.UNKNOWN);
+    assert.equal(verdict.checked, false);
+    assert.equal(verdict.rejected, false);
+    assert.equal(verdict.supported, false);
+    assert.equal(verdict.optInUndetectable, true);
+    assert.equal(verdict.reason, CAPABILITY_REASON.BACKEND_UNDETECTABLE_OPT_IN);
+
+    const hung = await handle.send("HANG", { timeoutMs: 120 });
+    assert.equal(hung.timedOut, true);
+    assert.equal(hung.terminalObserved, false);
+    assert.equal(invokeTerminalObserved(handle).observed, false);
   });
 });

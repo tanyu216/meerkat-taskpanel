@@ -304,10 +304,9 @@ describe("web/blocks.contract — inventory completeness", () => {
   it("transcribes the prototype-only blocks in full but holds them out of the implementation", () => {
     const prototypeOnly = ALL_CONTRACT_ITEMS.filter((item) => item.status === PROTOTYPE_ONLY_STATUS);
     // The design brief's ruling of 2026-10-12: the sidebar legend (B15) and the
-    // states gallery (B18) are demonstrations, not requirements. TP-0613's B28
-    // joins them as pending — P4 (TP-0614) is the card that ships it, and the
-    // flip to `active` is part of that card's landing.
-    assert.deepEqual(prototypeOnly.map((item) => item.id), ["B15", "B18", "B28"]);
+    // states gallery (B18) are demonstrations, not requirements. B28 is now
+    // active (shipped in TP-0614).
+    assert.deepEqual(prototypeOnly.map((item) => item.id), ["B15", "B18"]);
 
     for (const item of prototypeOnly) {
       // Transcribed, not gutted: the baseline stays reviewable in one place …
