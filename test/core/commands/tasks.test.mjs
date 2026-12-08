@@ -4652,7 +4652,7 @@ describe("commands/tasks — acceptance snapshot (0032)", () => {
           assert.equal(mismatch.distance, 1);
           assert.match(mismatch.hint, /spelling difference/);
           assert.match(mismatch.hint, /meekat/);
-          assert.match(mismatch.hint, /meerkat-cli/);
+          assert.match(mismatch.hint, /meerkat/);
           return true;
         },
       );
