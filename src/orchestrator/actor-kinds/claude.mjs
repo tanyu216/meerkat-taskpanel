@@ -162,6 +162,7 @@ function noteToolUses(event, ctx) {
     const toolId = typeof block.id === "string" && block.id !== "" ? block.id : null;
     ctx.recordToolCall?.(toolId);
     if (toolId === null) continue;
+    ctx.toolStart(toolId, block.name);
     if (block.name === "Skill") {
       const name = typeof block.input?.skill === "string" ? block.input.skill.trim() : "";
       if (name !== "") ctx.skills.beginTool(block.id, { kind: "skill-tool", name, via });
@@ -202,6 +203,7 @@ function noteUserEvidence(event, ctx) {
   if (!Array.isArray(content)) return;
   for (const block of content) {
     if (block?.type === "tool_result" && typeof block.tool_use_id === "string") {
+      ctx.toolEnd(block.tool_use_id);
       ctx.skills.completeTool(block.tool_use_id, { ok: block.is_error !== true });
     } else if (block?.type === "text" && typeof block.text === "string") {
       slashFromText(block.text, slash);
@@ -264,6 +266,7 @@ const claudePool = createPerSessionAdapter({
       return;
     }
     if (event.type === "user") {
+      ctx.activity("user");
       noteUserEvidence(event, ctx);
       return;
     }

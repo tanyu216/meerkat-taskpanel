@@ -465,6 +465,9 @@ export function createSessionPool(input = {}) {
   const projectIdleMs = Number(opts.projectIdleMs ?? SESSION_DEFAULTS.projectIdleMs);
   const sessionMaxAgeMs = Number(opts.sessionMaxAgeMs ?? SESSION_DEFAULTS.sessionMaxAgeMs);
   const pollMs = Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs);
+  const turnIdleMs = Number(opts.turnIdleMs ?? SESSION_DEFAULTS.turnIdleMs);
+  const turnToolMs = Number(opts.turnToolMs ?? SESSION_DEFAULTS.turnToolMs);
+  const skillModeFor = typeof input.skillModeFor === "function" ? input.skillModeFor : skillLoadMode;
   // TP-0278 — the whole-host CPU gate. One reading per planning pass; the
   // threshold is a percentage of the machine, and an unreadable reading opens
   // the gate. `input.cpuSampler` wins, then `opts.cpuSampler` (the tests'
@@ -994,6 +997,8 @@ export function createSessionPool(input = {}) {
     const startedAt = now();
     const outcome = await entry.handle.send(text, {
       timeoutMs: OPENER_TIMEOUT_MS,
+      idleTimeoutMs: 0,
+      toolTimeoutMs: 0,
     });
     const durationMs = Math.max(0, now() - startedAt);
     // P3a — one `skill_opener` record per send, with the outcome and how long it
@@ -2058,7 +2063,7 @@ export function createSessionPool(input = {}) {
             "the reviewer's read-only boundary is prompt-only for this actor kind",
         );
       }
-      const skillMode = skillLoadMode(sessionKind);
+      const skillMode = skillModeFor(sessionKind);
       const files = role === null ? null : roleVariant(role, sessionKind);
       const skillReady = typeof files?.workflow === "string";
       const roleSkillPath = files?.skillDir ? join(files.skillDir, "SKILL.md") : null;
@@ -2492,8 +2497,12 @@ export function createSessionPool(input = {}) {
           if (typeof preTurnSid === "string" && preTurnSid !== "") {
             pinEntrySessionAsync(entry, preTurnSid);
           }
-          // A card turn runs until its child exits; only the opener is timed.
-          const rawResult = await entry.handle.send(`${fallback}${prompt}`);
+          // No default wall-clock bound (ADR 0039); semantic watchdog bounds awake
+          // idle silence vs tool-in-flight independently (BM-10 / TP-0583).
+          const rawResult = await entry.handle.send(`${fallback}${prompt}`, {
+            idleTimeoutMs: turnIdleMs,
+            toolTimeoutMs: turnToolMs,
+          });
           const observedEvents = Number(entry.turnToolsObserved ?? 0);
           let result = rawResult;
           if (rawResult !== null && typeof rawResult === "object") {
@@ -3096,10 +3105,15 @@ export function createSessionPool(input = {}) {
       retireEntrySession(entry, activeSessionId, poison.reason);
     }
     closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-    if (poison.poisoned || /closed|exited|spawn error/.test(error) || outcome?.cleanExit === true) {
-      // TP-0125 / BM-09 — a transient exit that reached its bound parks the
-      // card; a poisoned session is closed with its retirement recorded so the
-      // retry opens a fresh/replay handle instead of reusing the poisoned one.
+    if (
+      poison.poisoned ||
+      /closed|exited|spawn error|timed out/.test(error) ||
+      outcome?.cleanExit === true ||
+      outcome?.timedOut === true
+    ) {
+      // TP-0125 / BM-09 / BM-10 — a transient exit that reached its bound parks
+      // the card; a poisoned or timed-out session is closed with its retirement
+      // recorded so the retry opens a fresh/replay handle instead of reusing it.
       await closeEntry(entry, {
         dropSession: isTransientTurnError(outcome) && settleResult.terminal === true,
         boardStatus: SESSION_STATUS.FAILED,

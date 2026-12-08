@@ -47,7 +47,7 @@ import {
   transcriptFile,
   workerKey,
 } from "../../src/orchestrator/worker-session.mjs";
-import { POOL_REATTACH_MAX_MS } from "../../src/foundation/loop-state.mjs";
+import { OPENER_TIMEOUT_MS, POOL_REATTACH_MAX_MS } from "../../src/foundation/loop-state.mjs";
 import {
   POOL_HEARTBEAT_MS,
   POOL_STALE_MS,
@@ -115,8 +115,10 @@ function fakePool({ behavior, idPrefix = "sid", probeResumeRejected = null } = {
         resumeId: sessionId ?? null,
         pid: process.pid,
         interruptCalls: 0,
+        closeCalls: 0,
         closed: false,
         prompts: [],
+        sendOptions: [],
         /**
          * A blocking test turn parks on `handle.release`; `interrupt()` is the
          * only thing that settles it, exactly the adapter contract the pool
@@ -132,9 +134,10 @@ function fakePool({ behavior, idPrefix = "sid", probeResumeRejected = null } = {
           // reproduces that ordering here.
           await new Promise((resolve) => setTimeout(resolve, 0));
         },
-        async send(prompt) {
+        async send(prompt, options = {}) {
           this.prompts.push(prompt);
-          const result = (await behavior?.({ handle: this, prompt })) ?? {};
+          this.sendOptions.push(options);
+          const result = (await behavior?.({ handle: this, prompt, options })) ?? {};
           if (result.ok === false) {
             return {
               ok: false,
@@ -144,6 +147,8 @@ function fakePool({ behavior, idPrefix = "sid", probeResumeRejected = null } = {
               ...(result.resumeRejected !== undefined ? { resumeRejected: result.resumeRejected } : {}),
               ...(Object.hasOwn(result, "toolsObserved") ? { toolsObserved: result.toolsObserved } : {}),
               ...(typeof result.cleanExit === "boolean" ? { cleanExit: result.cleanExit } : {}),
+              ...(result.timedOut === true ? { timedOut: true } : {}),
+              ...(typeof result.timeoutKind === "string" ? { timeoutKind: result.timeoutKind } : {}),
               sessionId: this.sessionId,
               cwd,
             };
@@ -157,6 +162,7 @@ function fakePool({ behavior, idPrefix = "sid", probeResumeRejected = null } = {
           return { ok: true, result: "ok", sessionId: this.sessionId, cwd, ids };
         },
         async close() {
+          this.closeCalls += 1;
           this.closed = true;
         },
       };
@@ -8181,6 +8187,155 @@ describe("session pool — BM-08 dispatch generation fence", () => {
     const closedCalls = cli().filter((argv) => argv.includes("session") && argv.includes("close"));
     assert.equal(parkCalls.length, 0, "stale gen-1 resume failure must not park gen-2's card");
     assert.equal(closedCalls.length, 0, "stale gen-1 resume failure must not close gen-2's board session");
+    await pool.stop();
+  });
+
+  it("forwards configured BM-10 semantic watchdog budgets (idle/tool, no wall-clock timeoutMs) on card turns", async (t) => {
+    const f = fixture(t);
+    const kindPool = fakePool();
+    const pool = createSessionPool({
+      opts: {
+        ...optsFor(f),
+        turnIdleMs: 90_000,
+        turnToolMs: 240_000,
+      },
+      kindPool,
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-WD-1", f.app),
+      round: 1,
+      worker_key: workerKey("T-WD-1", 1),
+    });
+
+    await pool.tick();
+
+    assert.equal(kindPool.opened.length, 1);
+    const cardSendOpts = kindPool.opened[0].sendOptions.at(-1);
+    assert.deepEqual(cardSendOpts, { idleTimeoutMs: 90_000, toolTimeoutMs: 240_000 });
+    assert.equal("timeoutMs" in cardSendOpts, false, "card turns carry no default wall-clock bound");
+    await pool.stop();
+  });
+
+  it("closes and replaces a hung card handle after a BM-10 watchdog timeout so retry runs on a clean handle", async (t) => {
+    const f = fixture(t);
+    let attempt = 0;
+    const kindPool = fakePool({
+      behavior: () => {
+        attempt += 1;
+        if (attempt === 1) {
+          return {
+            ok: false,
+            timedOut: true,
+            timeoutKind: "idle",
+            error: "turn timed out after 7200000ms (idle watchdog)",
+          };
+        }
+        return {};
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f),
+      kindPool,
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-WD-EVICT", f.app),
+      round: 1,
+      worker_key: workerKey("T-WD-EVICT", 1),
+    });
+
+    await pool.tick();
+    assert.equal(kindPool.opened.length, 1);
+    const hungHandle = kindPool.opened[0];
+    assert.equal(hungHandle.closeCalls, 1, "watchdog timeout closes and evicts the hung handle");
+    assert.equal(hungHandle.closed, true, "hung handle is marked closed before retry");
+    const [requeued] = readCards(f.dir).value.cards;
+    assert.equal(requeued.status, "pending");
+    assert.equal(requeued.attempts, 1);
+
+    await pool.tick();
+    assert.equal(kindPool.opened.length, 2, "retry opens a fresh handle instead of reusing the hung one");
+    assert.notEqual(kindPool.opened[1], hungHandle);
+    assert.equal(hungHandle.prompts.length, 1, "timed-out handle receives no further prompts");
+    assert.equal(kindPool.opened[1].prompts.length, 1, "fresh handle runs the retry turn");
+    const [doneRow] = readCards(f.dir).value.cards;
+    assert.equal(doneRow.status, "done");
+    await pool.stop();
+  });
+
+  it("forwards configured BM-10 semantic watchdog budgets on director turns and keeps ensureOpener on OPENER_TIMEOUT_MS", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });
+    const kindPool = fakePool();
+    const pool = createSessionPool({
+      opts: {
+        ...optsFor(f),
+        turnIdleMs: 90_000,
+        turnToolMs: 240_000,
+      },
+      kindPool,
+      skillModeFor: () => "opener",
+      deliveryScanMs: 3_600_000,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    // 1. Card turn with opener-mode skill: ensureOpener keeps OPENER_TIMEOUT_MS (watchdogs disabled),
+    // while the card turn itself receives the configured semantic watchdog budgets with no wall clock.
+    enqueueCard(f.dir, {
+      ...card(f, "T-WD-OPENER", f.app),
+      agent: "Linus",
+      round: 1,
+      worker_key: workerKey("T-WD-OPENER", 1),
+    });
+    await pool.tick();
+
+    const workerHandle = kindPool.opened.find((h) => h.role === "worker");
+    assert.ok(workerHandle, "worker handle opened");
+    assert.equal(workerHandle.sendOptions.length, 2, "opener turn followed by card turn");
+    assert.deepEqual(
+      workerHandle.sendOptions[0],
+      { timeoutMs: OPENER_TIMEOUT_MS, idleTimeoutMs: 0, toolTimeoutMs: 0 },
+      "ensureOpener keeps OPENER_TIMEOUT_MS and disables semantic watchdogs",
+    );
+    assert.deepEqual(
+      workerHandle.sendOptions[1],
+      { idleTimeoutMs: 90_000, toolTimeoutMs: 240_000 },
+      "card turn carries configured idle/tool budgets with no wall-clock timeoutMs",
+    );
+    assert.equal("timeoutMs" in workerHandle.sendOptions[1], false);
+
+    // 2. Director question turn (question-lane.mjs): forwards configured idle/tool budgets with no wall clock.
+    enqueueCard(f.dir, {
+      id: "question:T-WD-DIR:q-wd-1",
+      queue_kind: "question",
+      role: "question",
+      card: "T-WD-DIR",
+      project: "P",
+      agent: "Linus",
+      target_dir: f.app,
+      question_id: "q-wd-1",
+      question: "decide budget",
+      asked_at: "2026-01-01T00:00:00Z",
+    });
+    await pool.routeQuestionsNow();
+
+    const directorHandle = kindPool.opened.find((h) => h.role === "director");
+    assert.ok(directorHandle, "director handle opened");
+    const directorSendOpts = directorHandle.sendOptions.at(-1);
+    assert.deepEqual(
+      directorSendOpts,
+      { idleTimeoutMs: 90_000, toolTimeoutMs: 240_000 },
+      "director turn carries configured idle/tool budgets with no wall-clock timeoutMs",
+    );
+    assert.equal("timeoutMs" in directorSendOpts, false);
     await pool.stop();
   });
 });

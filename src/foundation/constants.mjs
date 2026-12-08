@@ -245,6 +245,16 @@ export const STATE_DIR_ENV = "MEERKAT_TASKPANEL_STATE_DIR";
  * kill switch; everything else about it is a recorded constant.
  */
 export const RUNTIME_GC_ENV = "MEERKAT_TASKPANEL_RUNTIME_GC";
+/**
+ * Semantic turn watchdog idle budget, in milliseconds (BM-10 / TP-0583).
+ * Bounds awake silence while no tool call is in flight; 0 disables it.
+ */
+export const TURN_IDLE_MS_ENV = "MEERKAT_TASKPANEL_TURN_IDLE_MS";
+/**
+ * Semantic turn watchdog tool-in-flight budget, in milliseconds (BM-10 / TP-0583).
+ * Independent larger budget while at least one tool call is in flight; 0 disables it.
+ */
+export const TURN_TOOL_MS_ENV = "MEERKAT_TASKPANEL_TURN_TOOL_MS";
 
 /**
  * Keys `.env` may carry. Anything else in our namespaces is a typo; keys
@@ -326,6 +336,8 @@ export const LOOP_CONFIG_KEYS = Object.freeze([
   "MEERKAT_TASKPANEL_SLA_PEER",
   STATE_DIR_ENV,
   "MEERKAT_TASKPANEL_SUBAGENT_BACKGROUND",
+  TURN_IDLE_MS_ENV,
+  TURN_TOOL_MS_ENV,
   "MEERKAT_TASKPANEL_WORKFLOW",
   "MEERKAT_TASKPANEL_WORKFLOW_MAX_ACTIONS",
   "MEERKAT_TASKPANEL_WORKSPACE",

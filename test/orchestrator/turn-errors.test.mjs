@@ -208,4 +208,18 @@ describe("turn errors — transient or real (existing contract)", () => {
     );
     assert.equal(isTransientTurnError({ ok: false, error: "boom" }), false);
   });
+
+  it("classifies BM-10 semantic watchdog timeouts (string and structured timedOut) as retryable turn_timeout", () => {
+    for (const sample of [
+      "turn timed out after 7200000ms (idle watchdog)",
+      "turn timed out after 14400000ms (tool watchdog)",
+      { ok: false, timedOut: true, timeoutKind: "idle", error: "turn timed out after 7200000ms (idle watchdog)" },
+      { ok: false, timedOut: true, timeoutKind: "tool", error: "custom watchdog message" },
+    ]) {
+      const reason = classifyTurnError(sample);
+      assert.equal(reason, FAILURE_REASON.TURN_TIMEOUT);
+      assert.equal(isRetryableFailureReason(reason), true);
+      assert.equal(isTransientTurnError(sample), false);
+    }
+  });
 });

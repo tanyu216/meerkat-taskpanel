@@ -720,6 +720,130 @@ describe("claude session telemetry — the skill evidence (TP-0419)", () => {
   });
 });
 
+describe("claude session — BM-10 tool-aware semantic watchdog", () => {
+  it("suppresses idle budget while any tool_use is in flight and converges true idle hangs", async (t) => {
+    const f = fixture(t);
+    const bin = join(f.dir, "fake-claude-watchdog");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      process.on("SIGINT", () => {});
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        const prompt = String(msg?.message?.content ?? "");
+        if (prompt === "WARMUP") {
+          console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "c-wd-1" }));
+          console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "c-wd-1", result: "ready" }));
+          return;
+        }
+        if (prompt === "LONG_TOOL") {
+          console.log(JSON.stringify({
+            type: "assistant",
+            session_id: "c-wd-1",
+            message: { role: "assistant", content: [{ type: "tool_use", id: "tu-edit-1", name: "Edit", input: { file_path: "a.js" } }] },
+          }));
+          setTimeout(() => {
+            console.log(JSON.stringify({
+              type: "user",
+              session_id: "c-wd-1",
+              message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-edit-1", content: "ok" }] },
+            }));
+            console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "c-wd-1", result: "edited" }));
+          }, 260);
+          return;
+        }
+        // HANG emits nothing.
+      });
+      `,
+      "utf8",
+    );
+    chmodSync(bin, 0o755);
+
+    const pool = createClaudePool({ opts: {}, log: f.log, bin });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    assert.equal((await handle.send("WARMUP")).ok, true);
+
+    const toolRes = await handle.send("LONG_TOOL", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(toolRes.ok, true, toolRes.error);
+    assert.equal(toolRes.result, "edited");
+
+    const hangRes = await handle.send("HANG", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(hangRes.ok, false);
+    assert.equal(hangRes.timedOut, true);
+    assert.equal(hangRes.timeoutKind, "idle");
+  });
+
+  it("escalates to SIGTERM on idle watchdog timeout when the Claude child ignores SIGINT and marks TerminalObserved on result", async (t) => {
+    const f = fixture(t);
+    const bin = join(f.dir, "fake-claude-sigterm");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      process.on("SIGINT", () => {});
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        const prompt = String(msg?.message?.content ?? "");
+        if (prompt === "RESULT_OK") {
+          console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "c-sig-1" }));
+          console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "c-sig-1", result: "terminal-ok" }));
+          return;
+        }
+        // HANG ignores SIGINT and never emits result.
+      });
+      `,
+      "utf8",
+    );
+    chmodSync(bin, 0o755);
+
+    const pool = createClaudePool({ opts: { interruptGraceMs: 120 }, log: f.log, bin });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+
+    const okRes = await handle.send("RESULT_OK");
+    assert.equal(okRes.ok, true, okRes.error);
+    assert.equal(okRes.terminalObserved, true, "real result frame sets TerminalObserved");
+    assert.equal(invokeTerminalObserved(handle).observed, true);
+
+    const pid = handle.pid;
+    assert.equal(typeof pid, "number");
+    const hangRes = await handle.send("HANG", {
+      idleTimeoutMs: 100,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(hangRes.ok, false);
+    assert.equal(hangRes.timedOut, true);
+    assert.equal(hangRes.timeoutKind, "idle");
+    assert.equal(hangRes.terminalObserved, false);
+
+    const deadline = Date.now() + 2000;
+    while (!handle.closed && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(handle.closed, true, "SIGINT-ignoring hung Claude process must be terminated via SIGTERM");
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      alive = false;
+    }
+    assert.equal(alive, false, "hung Claude child pid must exit after SIGTERM escalation");
+  });
+});
+
 describe("claude session capabilities — BM-11 fail-closed contract and tri-state resumeRejected", () => {
   it("distinguishes not_rejected (matching session_id), unknown (pre-init exit), and rejected (mismatched session_id)", async (t) => {
     const f = fixture(t);

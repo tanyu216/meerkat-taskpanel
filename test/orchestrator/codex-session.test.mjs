@@ -602,6 +602,63 @@ describe("codex session telemetry — the skill evidence (TP-0419)", () => {
   });
 });
 
+describe("codex session — BM-10 tool-aware semantic watchdog", () => {
+  it("suppresses idle budget while a commandExecution item is in flight and converges true idle hangs", async (t) => {
+    const f = fixture(t);
+    const bin = join(f.dir, "fake-codex-watchdog");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      const send = (obj) => console.log(JSON.stringify(obj));
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: {} });
+        if (msg.method === "thread/start") return send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: "th-wd", sessionId: "th-wd" } } });
+        if (msg.method === "turn/start") {
+          const text = String(msg.params?.input?.[0]?.text ?? "");
+          send({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: "turn-wd", status: "inProgress" } } });
+          if (text === "LONG_TOOL") {
+            send({ jsonrpc: "2.0", method: "item/started", params: { threadId: "th-wd", item: { id: "cmd-1", type: "commandExecution", command: "sleep 1" } } });
+            setTimeout(() => {
+              send({ jsonrpc: "2.0", method: "item/completed", params: { threadId: "th-wd", item: { id: "cmd-1", type: "commandExecution", status: "completed", exitCode: 0, command: "sleep 1" } } });
+              send({ jsonrpc: "2.0", method: "item/agentMessage/delta", params: { threadId: "th-wd", delta: "codex-tool-ok" } });
+              send({ jsonrpc: "2.0", method: "turn/completed", params: { threadId: "th-wd", turn: { id: "turn-wd", status: "completed" } } });
+            }, 260);
+          }
+          return;
+        }
+        if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+      });
+      `,
+      "utf8",
+    );
+    chmodSync(bin, 0o755);
+
+    const pool = createCodexPool({ opts: {}, bin, log: f.log });
+    t.after(() => pool.close());
+    const session = pool.openSession({ cwd: f.app, role: "worker" });
+
+    const toolRes = await session.send("LONG_TOOL", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(toolRes.ok, true, toolRes.error);
+    assert.equal(toolRes.result, "codex-tool-ok");
+
+    const hangRes = await session.send("HANG", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(hangRes.ok, false);
+    assert.equal(hangRes.timedOut, true);
+    assert.equal(hangRes.timeoutKind, "idle");
+  });
+});
+
 describe("codex session capabilities — BM-11 fail-closed contract and tri-state resumeRejected", () => {
   it("distinguishes not_rejected, unknown (spawn/init/crash), and rejected (RPC error) and tracks terminalObserved", async (t) => {
     const f = fixture(t);

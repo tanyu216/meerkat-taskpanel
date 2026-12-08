@@ -479,6 +479,65 @@ describe("pi session telemetry — the skill evidence (TP-0419)", () => {
   });
 });
 
+describe("pi session — BM-10 tool-aware semantic watchdog", () => {
+  it("suppresses idle budget between tool_execution_start and tool_execution_end and converges true idle hangs", async (t) => {
+    const f = fixture(t);
+    const bin = join(f.dir, "fake-pi-watchdog");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      const send = (obj) => console.log(JSON.stringify(obj));
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.type === "get_state") return send({ type: "response", id: msg.id, success: true, data: { sessionId: "pi-wd" } });
+        if (msg.type === "abort") return send({ type: "response", id: msg.id, success: true, data: {} });
+        if (msg.type === "prompt") {
+          send({ type: "response", id: msg.id, success: true, data: {} });
+          if (msg.message === "WARMUP") {
+            send({ type: "agent_settled" });
+            return;
+          }
+          if (msg.message === "LONG_TOOL") {
+            send({ type: "tool_execution_start", toolCallId: "pi-t1", toolName: "bash", args: { command: "sleep 1" } });
+            setTimeout(() => {
+              send({ type: "tool_execution_end", toolCallId: "pi-t1", toolName: "bash", isError: false });
+              send({ type: "message_end", message: { role: "assistant", content: "pi-tool-ok" } });
+              send({ type: "agent_settled" });
+            }, 260);
+          }
+        }
+      });
+      `,
+      "utf8",
+    );
+    chmodSync(bin, 0o755);
+
+    const pool = createPiPool({ opts: {}, bin, log: f.log });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    assert.equal((await handle.send("WARMUP")).ok, true);
+
+    const toolRes = await handle.send("LONG_TOOL", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(toolRes.ok, true, toolRes.error);
+    assert.equal(toolRes.result, "pi-tool-ok");
+
+    const hangRes = await handle.send("HANG", {
+      idleTimeoutMs: 120,
+      toolTimeoutMs: 800,
+      watchdogTickMs: 20,
+    });
+    assert.equal(hangRes.ok, false);
+    assert.equal(hangRes.timedOut, true);
+    assert.equal(hangRes.timeoutKind, "idle");
+  });
+});
+
 describe("pi session capabilities — BM-11 opt-in undetectable resumeRejected and terminalObserved", () => {
   it("stays fail-closed unknown for resumeRejected (opt-in undetectable) while observing agent_settled", async (t) => {
     const f = fixture(t);

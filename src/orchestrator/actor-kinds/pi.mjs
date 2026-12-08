@@ -212,9 +212,11 @@ const piPool = createPerSessionAdapter({
     }
 
     if (event.type === "tool_execution_start") {
-      ctx.recordToolCall?.(typeof event.toolCallId === "string" ? event.toolCallId : null);
-      if (typeof event.toolCallId === "string" && event.toolCallId !== "") {
-        ctx.skills.beginTool(event.toolCallId, {
+      const id = typeof event.toolCallId === "string" && event.toolCallId !== "" ? event.toolCallId : null;
+      ctx.recordToolCall?.(id);
+      ctx.toolStart(id, event.toolName);
+      if (id !== null) {
+        ctx.skills.beginTool(id, {
           toolName: String(event.toolName ?? ""),
           args: event.args ?? {},
         });
@@ -223,11 +225,14 @@ const piPool = createPerSessionAdapter({
     }
 
     if (event.type === "tool_execution_end") {
+      const id = typeof event.toolCallId === "string" && event.toolCallId !== "" ? event.toolCallId : null;
+      ctx.toolEnd(id);
       noteToolEnd(event, ctx);
       return;
     }
 
     if (event.type === "message_end") {
+      ctx.activity("message_end");
       const message = event.message ?? {};
       const text = assistantText(message);
       if (text !== "") ctx.state.text += text;

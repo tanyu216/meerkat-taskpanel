@@ -18,6 +18,8 @@ import {
   EVENT_DEBOUNCE_MS,
   RUNTIME_GC_ENV,
   SSE_SUBSCRIBE_IDLE_MS,
+  TURN_IDLE_MS_ENV,
+  TURN_TOOL_MS_ENV,
 } from "../foundation/constants.mjs";
 import {
   DEFAULT_CONTINUE_SECONDS,
@@ -56,7 +58,14 @@ import {
   resolveConfigDir,
   resolveKindConfigPath,
 } from "../foundation/agent-paths.mjs";
-import { CONTROL_MODE, DEFAULT_CPU_PAUSE_PCT, STATE_FILES, statePathsForDir } from "../foundation/loop-state.mjs";
+import {
+  CONTROL_MODE,
+  DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_TURN_IDLE_MS,
+  DEFAULT_TURN_TOOL_MS,
+  STATE_FILES,
+  statePathsForDir,
+} from "../foundation/loop-state.mjs";
 import { resolveLoopState } from "../foundation/state-dir.mjs";
 
 /** Parse a `KEY=value` env file, or `{}` when it is absent/unreadable. */
@@ -140,6 +149,26 @@ function resolvePositive(input, fallback) {
     if (value === undefined || value === null || value === "") continue;
     const parsed = typeof value === "number" ? value : Number.parseInt(String(value).trim(), 10);
     if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  return fallback;
+}
+
+/**
+ * First strict non-negative integer (digits only) among flag > env > config,
+ * else fallback. Rejects partial prefixes like `100ms` or decimals like `12.5`
+ * so a typo falls back cleanly instead of silently truncating.
+ */
+function resolveStrictNonNegative(input, fallback) {
+  for (const value of [input.flag, input.env, input.file]) {
+    if (value === undefined || value === null || value === "") continue;
+    if (typeof value === "number") {
+      if (Number.isInteger(value) && value >= 0) return value;
+      continue;
+    }
+    const text = String(value).trim();
+    if (!/^\d+$/.test(text)) continue;
+    const parsed = Number(text);
+    if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
   }
   return fallback;
 }
@@ -302,6 +331,9 @@ function defaultOptions(env) {
     // The host CPU gate's threshold. No flag: install/environment policy, like
     // the kind order — a per-invocation value would make a pause unreproducible.
     cpuPausePct: undefined,
+    // BM-10 semantic turn watchdog budgets (ms; 0 disables). Install/env policy.
+    turnIdleMs: undefined,
+    turnToolMs: undefined,
     claimUnassigned: undefined,
     recoverStale: undefined,
     recoverWedged: undefined,
@@ -509,6 +541,24 @@ export function parseArgs(argv, env = process.env) {
       file: opts.configFile.MEERKAT_TASKPANEL_CPU_PAUSE_PCT,
     },
     DEFAULT_CPU_PAUSE_PCT,
+  );
+  // BM-10 semantic turn watchdog budgets: idle silence vs tool-in-flight (ms;
+  // 0 disables that leg). Invalid values fall back to the recorded defaults.
+  opts.turnIdleMs = resolveStrictNonNegative(
+    {
+      flag: opts.turnIdleMs,
+      env: env[TURN_IDLE_MS_ENV],
+      file: opts.configFile[TURN_IDLE_MS_ENV],
+    },
+    DEFAULT_TURN_IDLE_MS,
+  );
+  opts.turnToolMs = resolveStrictNonNegative(
+    {
+      flag: opts.turnToolMs,
+      env: env[TURN_TOOL_MS_ENV],
+      file: opts.configFile[TURN_TOOL_MS_ENV],
+    },
+    DEFAULT_TURN_TOOL_MS,
   );
   // A git project's cards get their own worktree by default. `shared` is the
   // explicit old behaviour: every card in the project's checkout.

@@ -99,6 +99,7 @@ export function classifyTurnError(outcomeOrError) {
   let source = outcomeOrError;
   if (typeof outcomeOrError === "object" && !(outcomeOrError instanceof Error)) {
     if (outcomeOrError.cleanExit === true) return FAILURE_REASON.CLEAN_EXIT;
+    if (outcomeOrError.timedOut === true) return FAILURE_REASON.TURN_TIMEOUT;
     if (outcomeOrError.cleanExit === false) cleanExitOverride = false;
     source = outcomeOrError.error;
     if (source === null || source === undefined) return FAILURE_REASON.UNKNOWN;

@@ -15,7 +15,7 @@ import { join } from "node:path";
 
 import { BLOCKED_REASON } from "../foundation/board-vocabulary.mjs";
 import { DIRECTOR_ACTOR_ID, DIRECTOR_SKILL_NAME } from "../foundation/constants.mjs";
-import { QUEUE_KIND, QUEUE_STATUS } from "../foundation/loop-state.mjs";
+import { QUEUE_KIND, QUEUE_STATUS, SESSION_DEFAULTS } from "../foundation/loop-state.mjs";
 import { loadRoles, skillFingerprint, skillLoadMode } from "../foundation/roles.mjs";
 import { buildDirectorSystemPrompt, buildQuestionPrompt } from "../foundation/scheduling.mjs";
 import { settleIntakeExhausted } from "./board-port.mjs";
@@ -209,6 +209,8 @@ export function createQuestionLane(deps) {
           !charterLoaded && typeof directorSkillDir === "string"
             ? join(directorSkillDir, "SKILL.md")
             : null;
+        const turnIdleMs = Number(opts?.turnIdleMs ?? SESSION_DEFAULTS.turnIdleMs);
+        const turnToolMs = Number(opts?.turnToolMs ?? SESSION_DEFAULTS.turnToolMs);
         outcome = await entry.handle.send(
           buildQuestionPrompt(claimed.cards, {
             actorKind: directorKind,
@@ -216,6 +218,7 @@ export function createQuestionLane(deps) {
             directorSkillLoaded: charterLoaded,
             routing: roleSet?.routing?.text ?? null,
           }),
+          { idleTimeoutMs: turnIdleMs, toolTimeoutMs: turnToolMs },
         );
       } finally {
         entry.busy = false;
@@ -375,7 +378,7 @@ export function createQuestionLane(deps) {
         `session: question turn for ${dir} failed: ${outcome?.error ?? "unknown error"} — ` +
           (failedIds.length > 0 ? "row failed after 2 attempts" : "retry scheduled"),
       );
-      if (/closed|exited|spawn error|timed out/.test(String(outcome?.error ?? ""))) {
+      if (/closed|exited|spawn error|timed out/.test(String(outcome?.error ?? "")) || outcome?.timedOut === true) {
         await closeEntry(entry, { dropSession: false });
       }
     }

@@ -106,6 +106,21 @@ export const STATE_FILES = Object.freeze({
 export const CPU_SAMPLE_WINDOW_MS = 5_000;
 export const DEFAULT_CPU_PAUSE_PCT = 90;
 
+/**
+ * BM-10 semantic turn watchdog defaults (TP-0583).
+ *
+ * A card turn keeps no default wall-clock bound (ADR 0039): productive long
+ * runs are never cut for running long. Instead, the semantic watchdog bounds
+ * *awake* silence: 2 h when no tool call is in flight (`DEFAULT_TURN_IDLE_MS`),
+ * and an independent 4 h budget while at least one tool call is in flight
+ * (`DEFAULT_TURN_TOOL_MS`). Host sleep/suspend gaps above
+ * `WATCHDOG_SUSPEND_THRESHOLD_MS` are excluded from accumulated silence.
+ */
+export const DEFAULT_TURN_IDLE_MS = 2 * 60 * 60 * 1000;
+export const DEFAULT_TURN_TOOL_MS = 4 * 60 * 60 * 1000;
+export const WATCHDOG_TICK_MS = 5_000;
+export const WATCHDOG_SUSPEND_THRESHOLD_MS = 30_000;
+
 /** The resident pool's defaults; every CLI flag overrides one. */
 export const SESSION_DEFAULTS = Object.freeze({
   maxConcurrency: 8,
@@ -115,6 +130,8 @@ export const SESSION_DEFAULTS = Object.freeze({
   sessionMaxAgeMs: 24 * 60 * 60 * 1000,
   pollMs: 1000,
   cpuPausePct: DEFAULT_CPU_PAUSE_PCT,
+  turnIdleMs: DEFAULT_TURN_IDLE_MS,
+  turnToolMs: DEFAULT_TURN_TOOL_MS,
 });
 
 /** The pool's exclusive lock, beside the queue files. */
