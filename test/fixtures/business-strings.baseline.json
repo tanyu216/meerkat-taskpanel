@@ -298,11 +298,6 @@
     },
     {
       "value": "off",
-      "file": "src/server/index.mjs",
-      "count": 1
-    },
-    {
-      "value": "off",
       "file": "web/src/components/combo/ComboField.vue",
       "count": 1
     },
