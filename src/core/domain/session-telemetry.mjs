@@ -144,14 +144,22 @@ function optionalMember(input, key, field, allowed) {
  *
  * The evidence model is plan §3.5: a name, every source that loaded it, the
  * counters, the last observation and whether the path resolved through the
- * catalog. Unknown keys are dropped — a later phase may add a member without
- * teaching this validator, but only the documented ones reach the board.
+ * catalog. `hash` (TP-0589 · BM-15) is the skill directory's content
+ * fingerprint **at delivery time** — the one `skillFingerprint` sha256, so the
+ * dispatch receipt and the origin ledger speak the same number; `null` when
+ * the content could not be fingerprinted (a path outside the catalog, a
+ * vanished dir). Unknown keys are dropped — a later phase may add a member
+ * without teaching this validator, but only the documented ones reach the
+ * board.
  *
  * @param {unknown} entry
  * @param {number} index
  * @returns {{name: string, sources: string[], invocations: number, reads: number,
- *   partial_reads: number, last_at: string|null, via: string[], catalog: boolean}}
+ *   partial_reads: number, last_at: string|null, via: string[], catalog: boolean,
+ *   hash: string|null}}
  */
+const SKILL_HASH_PATTERN = /^[0-9a-f]{64}$/;
+
 function normalizeSkill(entry, index) {
   if (!isPlainObject(entry)) invalid(`skills[${index}]`, entry, "must be an object");
   const name = typeof entry.name === "string" ? entry.name.trim() : "";
@@ -172,6 +180,10 @@ function normalizeSkill(entry, index) {
   if (lastAt !== null && (typeof lastAt !== "string" || Number.isNaN(Date.parse(lastAt)))) {
     invalid(`skills[${index}].last_at`, lastAt, "must be an ISO timestamp or null");
   }
+  const hash = entry.hash ?? null;
+  if (hash !== null && (typeof hash !== "string" || !SKILL_HASH_PATTERN.test(hash))) {
+    invalid(`skills[${index}].hash`, entry.hash, "must be a sha256 hex digest or null");
+  }
   return {
     name,
     sources: strings(entry.sources, "sources"),
@@ -181,6 +193,7 @@ function normalizeSkill(entry, index) {
     last_at: lastAt,
     via: strings(entry.via, "via"),
     catalog: entry.catalog !== false,
+    hash,
   };
 }
 

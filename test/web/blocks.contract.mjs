@@ -138,6 +138,7 @@ export const DOMAINS = Object.freeze({
     "grok",
     "hermes",
     "gemini",
+    "antigravity",
   ]),
   /**
    * Sidebar navigation (B03). M1 appends `waiting` — the one deliberate

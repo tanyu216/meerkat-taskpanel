@@ -1,10 +1,33 @@
 # The role layer
 
-A **role** is a standalone skill: `skills/<role>/` carries `SKILL.md` (the workflow), `role.json`
-(the machine-readable identity, with the `meerkat-role` marker) and `references/`. The board
+A **role** is a standalone skill: `skills/<role>/` carries `SKILL.md` (the workflow) and `role.json`
+(the machine-readable identity, with the `meerkat-role` marker). The standard roles fall into two
+lanes — `worker` (`Developer`, `Tester`, `Worker`) and `reviewer` (`Reviewer`) — while `Director`
+(`skills/director/SKILL.md`) serves as the read-only decision hub. Each lane carries a built-in
+fallback prompt in `src/foundation/scheduling.mjs` when its skill is missing or fails to load. The board
 does not know roles; `taskd` stores a card's assignee as an actor id, and every role decision is
 made on the host that discovered the skills. This page describes discovery, routing, the local
-catalog and the one place roles touch a write.
+catalog, the skills' wording discipline and the one place roles touch a write.
+
+## The skills' wording: context, not authority
+
+A role skill carries **context** — the duties, the process and the boundaries — and never a
+capability promise. Injection is not authorization: what a session may actually do is decided by
+the enforcement surfaces, and the prose stays subordinate to them —
+
+- the **lane tool surface** (`src/foundation/role-tools.mjs`): worker lanes run with every tool;
+  the director and reviewer lanes are read-only (the write tools are denied);
+- the **board's own rules**: acceptance authority (`acceptance_mode` names the closer), review
+  routing, the transition gates and the human-only acts (`--as-human`, the human-only evolution
+  edits).
+
+Write duties ("run the self-check", "stop at `in_review`"). When a sentence must state what the
+role is able to do, name the authority that grants or bounds it — the lane, the board rule, or
+the role that owns the act (the reviewer's Limits section and the chat skill's "What you are not"
+are the models). A capability sentence with no named authority is a wording defect: fix the
+sentence; the enforcement is widened only by a recorded decision, never to match the prose. The
+rule binds every role skill under `skills/`, including ones added later — `test/skill/roles.test.mjs`
+keeps promise vocabulary off the skill pages and the identity files.
 
 ## Discovery
 

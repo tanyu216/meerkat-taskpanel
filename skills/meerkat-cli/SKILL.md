@@ -6,7 +6,7 @@ description: Operate a Meerkat TaskPanel card via `taskctl` — claim, heartbeat
 # Meerkat TaskPanel
 
 A local-first task board for AI Agent teams, driven through `taskctl`. This page is the
-**universal contract**; scheduling is the supervisor's and `meerkat-director` decides the rest.
+**universal contract**; scheduling is the supervisor's and `director` decides the rest.
 `src/…` and `docs/…` name the source repository. Three layers: this page, a scenario page per
 operation (Start here), the deep authorities (Deep references).
 
@@ -103,7 +103,7 @@ or a `backlog` one is not yours. [execute.md](references/scenarios/execute.md).
   `--drop-acceptance` refuse `ACCEPTANCE_LOCKED` in review: rework first. **Empty but seeded** —
   append; the next round freezes it.
 - **All empty** — derive **1–6** concrete, externally checkable items (never pad) only when the
-  handoff or the `meerkat-director` pre-authorized it, persist with
+  handoff or the `director` pre-authorized it, persist with
   `--meta acceptance_derived=yes` and a `note`; otherwise ask with an agent `question` and
   **hold** with `issue wait` (card `in_progress`). Never on an **epic** or a **review card**.
 - **The report covers the snapshot**: every item by text; `met`/`not_applicable` (with a note)

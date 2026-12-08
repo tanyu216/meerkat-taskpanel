@@ -49,7 +49,7 @@ what a change must comply with.
 | [0028](0028-the-role-install-record-is-a-reconciled-projection.md) | The role install record (`recorded_on`, `record.orphans`) lives in `roles.json` as a reconciled projection; disk stays the routing truth, drift is reported | Accepted |
 | [0029](0029-planning-is-decoupled-from-turns.md) | A dispatch pass plans and starts its sends, and each turn settles on one chain as it finishes; a card is never dispatched twice while in flight | Proposed — the `tickStartedAt` marker is removed by ADR 0039 |
 | [0030](0030-dead-rows-recover-immediately.md) | A resident pool scans for dead rows on a 1 s clock; a gone process's row returns to `pending` (resume or requeue, capped), a live process is never preempted | Proposed |
-| [0031](0031-system-initialization-belongs-to-coding-init.md) | System initialization — scaffold, documents, agent instructions, CI gates, security toolchain — lives in the command-only `coding-init` skill; Linus designs the architecture; CI is the final remote-push gate | Accepted |
+| [0031](0031-system-initialization-belongs-to-coding-init.md) | System initialization — scaffold, documents, agent instructions, CI gates, security toolchain — lives in the command-only `coding-init` skill; Linus designs the architecture; CI is the final remote-push gate | Accepted — Linus-architecture clause superseded by ADR 0047 |
 | [0032](0032-project-rules-and-worktrees-belong-to-coding-init.md) | The `docs/agents/` project rules, the worktree rules and guard, and the Makefile build entry belong to `coding-init`; `setup-meerkat` keeps the machine — install, configuration and roles | Accepted |
 | [0033](0033-gate-layers-ship-with-coding-init.md) | One gate list as `make` targets; `coding-init` ships the pre-commit/pre-push/pre-tag templates and a GitLab CI template; hooks are feedback, CI is the authority | Accepted |
 | [0034](0034-host-cpu-pause-gate.md) | A whole-host CPU threshold (default 90%, 5 s window) pauses new card and director turns; in-flight turns, recovery and poll are never gated, and an unreadable reading opens the gate | Proposed |
@@ -63,6 +63,8 @@ what a change must comply with.
 | [0042](0042-worktree-guard-scope-is-a-committed-project-file.md) | `docs/agents/worktree-scope.json` decides the worktree guard's scope: `enforce` arms or disarms the project, `free` names the repo-relative subtrees that stay writable; absent, the rules page remains the marker | Proposed |
 | [0043](0043-a-collection-answers-status-an-item-answers-content.md) | A collection (`issue list`) answers status and routing; an item (`issue get`) answers the full card plus its direct collections in one read; `--include` is removed | Proposed |
 | [0044](0044-codeql-alert-threshold-matches-ts-42.md) | The CodeQL check-run threshold stays at High or higher, matching TS-42's High/Critical posture; alerts are dispositioned in GitHub with a recorded reason | Proposed |
+| [0046](0046-dispatch-reject-codes-are-decided-at-the-branch.md) | Dispatch rejections name one `DISPATCH_REJECT_REASON` member at the deciding branch; the ledger folds the domain pass-throughs and a parked card carries the code on `meta.loop_hold_code` | Proposed |
+| [0047](0047-architecture-design-belongs-to-coding-init.md) | System architecture design (`Create`, `Extend`, `Reconstruct`, `Conformance audit`) moves from `linus` into `coding-init` Step 1; `linus` focuses on implementation and refactoring (`ROLE_CAPABILITY_TAGS.linus` = `["implementation"]`) | Accepted |
 
 ## Writing one
 

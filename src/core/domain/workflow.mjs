@@ -263,10 +263,21 @@ function holdQuestionFor({ ref, code, round, base, rejects = null, gap = {} }) {
  * The review-rejection budget: the applied rejection count, the epoch base and
  * the bound.
  *
- * The counter is written only by the reject paths. A landing conflict, an
+ * The count comes from the **record rows** when the caller read them: every
+ * applied rejection posts exactly one `change` comment on the original
+ * (`foundation/reject-record.mjs` owns the shape), and
+ * `comments.countAppliedRejections` counts those rows — one timeline serves
+ * both the human and the guard (TP-0597). `meta.review_rejects` stays written
+ * as the migration mirror and is read only when no record count was supplied
+ * (unit tests, legacy callers); the mirror retires once the record read has
+ * proven out.
+ *
+ * The mirror is written only by the reject paths. A landing conflict, an
  * acceptance refusal, a review re-dispatch and the hold itself never increment
- * it, so those rounds cannot consume the budget. `loop_hold_retry_base` carries
- * the reject count **at the last hold** for `rework_cap` — writing it at the hold
+ * it, and the record rows inherit that property from the executor's `held`
+ * replay (a held retry re-posts neither the marker nor the comment), so those
+ * rounds cannot consume the budget. `loop_hold_retry_base` carries the reject
+ * count **at the last hold** for `rework_cap` — writing it at the hold
  * is what makes a human release a fresh epoch of the same size (for
  * `review_reopen_exhausted` the key carries the retry count). A legacy hold
  * written before the counter existed has no `review_rejects`; its base is a
@@ -274,12 +285,13 @@ function holdQuestionFor({ ref, code, round, base, rejects = null, gap = {} }) {
  *
  * @param {object|null|undefined} task
  * @param {object} [config]
+ * @param {number|undefined} [derivedRejects] the count from the record rows
  * @returns {{rejects: number, base: number, max: number, releasedByHuman: boolean}}
  */
-export function reviewRejectEpoch(task, config = {}) {
+export function reviewRejectEpoch(task, config = {}, derivedRejects = undefined) {
   const meta = task?.meta ?? {};
   const count = intOrNull(meta.review_rejects);
-  const rejects = count ?? 0;
+  const rejects = Number.isInteger(derivedRejects) && derivedRejects >= 0 ? derivedRejects : (count ?? 0);
   // `loop_hold_retry_base` is a retry count for `review_reopen_exhausted`; only a
   // `rework_cap` hold wrote it as a reject-count epoch.
   const epochHold = String(meta.loop_hold_code ?? "") === "rework_cap";
@@ -292,10 +304,7 @@ export function reviewRejectEpoch(task, config = {}) {
   // stays there, so the next hold lands a full bound later — a fresh epoch, not
   // an unbounded one.
   const base = rawBase;
-  const max =
-    Number.isFinite(config.reworkMaxRounds) && config.reworkMaxRounds > 0
-      ? config.reworkMaxRounds
-      : DEFAULT_REWORK_MAX_ROUNDS;
+  const max = breakerBound(config.reworkMaxRounds, DEFAULT_REWORK_MAX_ROUNDS);
   return { rejects, base, max, releasedByHuman };
 }
 
@@ -308,6 +317,8 @@ export function reviewRejectEpoch(task, config = {}) {
  * live worker, and yanking it would race that turn. `blocked` is the only
  * status reachable from every active state (`awaiting` is `in_progress`-only),
  * and it is already covered by the SLA's `blocked_clarification` row.
+ *
+ * @param {{tasks?: object[], reworkRejectsByRef?: Record<string, number>, config?: object, now?: string|number}} [input]
  *
  * Idempotent by construction: `meta.loop_hold_round` is the round the card was
  * held at, so it also suppresses a second hold at the same round. A human who
@@ -355,7 +366,11 @@ export function planLoopBreakers(input = {}) {
     // meta write and the move (retry only the move) or a **human release**.
     // `status_changed_at` after `loop_hold_at` distinguishes them: a move the
     // human made is newer than the hold, and must not be undone by re-parking.
-    const { rejects, base, max, releasedByHuman } = reviewRejectEpoch(task, config);
+    const { rejects, base, max, releasedByHuman } = reviewRejectEpoch(
+      task,
+      config,
+      input.reworkRejectsByRef?.[ref],
+    );
     const alreadyHeld =
       typeof meta.loop_hold_code === "string" &&
       meta.loop_hold_code !== "" &&
@@ -420,6 +435,20 @@ function intOrNull(value) {
   if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
   if (typeof value === "string" && /^\d+$/.test(value.trim())) return Number.parseInt(value, 10);
   return null;
+}
+
+/**
+ * A breaker bound: the caller may tighten it below `constant`, never relax it
+ * above (TP-0595 — a breaker is constitution, not a tuning knob; once it can
+ * be loosened from configuration it is loosened at the incident).
+ *
+ * `min` is the smallest honored value: `1` for a strictly-positive bound, `0`
+ * where "do nothing" is a legal tightening (`maxActions`, `reviewReopenMax`).
+ * An unreadable value resolves to the constant — the same fallback every
+ * reader had before the clamp, so only the relax direction changed.
+ */
+function breakerBound(value, constant, min = 1) {
+  return Number.isFinite(value) && value >= min ? Math.min(value, constant) : constant;
 }
 
 function instant(value) {
@@ -923,9 +952,7 @@ export function classifyReconcileActions(actions, input = {}) {
 export function planReviewDispatch(input = {}) {
   const tasks = Array.isArray(input.tasks) ? input.tasks : [];
   const config = input.config ?? {};
-  const maxActions = Number.isFinite(config.maxActions) && config.maxActions >= 0
-    ? config.maxActions
-    : DEFAULT_WORKFLOW_MAX_ACTIONS;
+  const maxActions = breakerBound(config.maxActions, DEFAULT_WORKFLOW_MAX_ACTIONS, 0);
   const skip = input.skipRefs instanceof Set ? input.skipRefs : new Set(input.skipRefs ?? []);
 
   const byId = reviewIdentityIndex(tasks);
@@ -1203,6 +1230,8 @@ function reviewChecklist(task, ref) {
  * @param {{
  *   tasks?: object[],
  *   verdicts?: Record<string, {ok: boolean, verdict?: string, findings?: string, findingsFull?: string, reason?: string, report?: object}>,
+ *   reportsByRef?: Record<string, object>,
+ *   reworkRejectsByRef?: Record<string, number>,
  *   config?: object,
  *   now?: string|number,
  * }} input
@@ -1230,17 +1259,11 @@ export function planReviewOutcomes(input = {}) {
   const alerts = [];
   const actions = [];
 
-  const reopenMax =
-    Number.isFinite(input.config?.reviewReopenMax) && input.config.reviewReopenMax >= 0
-      ? input.config.reviewReopenMax
-      : DEFAULT_REVIEW_REOPEN_MAX;
+  const reopenMax = breakerBound(input.config?.reviewReopenMax, DEFAULT_REVIEW_REOPEN_MAX, 0);
   // The resolution card's per-tier rework bound. The same number the loop
   // breaker uses, read once here so a delta REJECT knows when to step the
   // assignee → Worker → human ladder.
-  const reworkMax =
-    Number.isFinite(input.config?.reworkMaxRounds) && input.config.reworkMaxRounds > 0
-      ? input.config.reworkMaxRounds
-      : DEFAULT_REWORK_MAX_ROUNDS;
+  const reworkMax = breakerBound(input.config?.reworkMaxRounds, DEFAULT_REWORK_MAX_ROUNDS);
   const retriesOf = (review) => intOrNull(review?.meta?.review_retry) ?? 0;
   // A verdict the loop cannot apply is re-dispatched, not parked. The retry
   // marker is written by the runner before the two-hop move, so a crash between
@@ -1895,6 +1918,7 @@ export function planReviewOutcomes(input = {}) {
       const { rejects, base: rejectBase, max: rejectMax } = reviewRejectEpoch(
         original,
         input.config ?? {},
+        input.reworkRejectsByRef?.[originalRef],
       );
       const writtenRejects = reworkHeld ? rejects : rejects + 1;
 
@@ -2135,10 +2159,7 @@ export function planReviewOutcomes(input = {}) {
 export function planAutoAccept(input = {}) {
   const tasks = Array.isArray(input.tasks) ? input.tasks : [];
   const config = input.config ?? {};
-  const maxActions =
-    Number.isFinite(config.maxActions) && config.maxActions >= 0
-      ? config.maxActions
-      : DEFAULT_WORKFLOW_MAX_ACTIONS;
+  const maxActions = breakerBound(config.maxActions, DEFAULT_WORKFLOW_MAX_ACTIONS, 0);
   const skip = input.skipRefs instanceof Set ? input.skipRefs : new Set(input.skipRefs ?? []);
 
   const byId = reviewIdentityIndex(tasks);
@@ -2739,13 +2760,15 @@ function evolutionIncrementOf(tasks, evolution, round) {
  * The safety cap the person froze, else the loop's default, else the code default.
  *
  * A card's own `max_rounds` always wins: it is the person's freeze, and an
- * operator's `MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS` must not raise it.
+ * operator's `MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS` must not raise it — the
+ * config default-fill is a breaker bound, so it may tighten the constant and
+ * never relax it (TP-0595). The freeze path bypasses this clamp on purpose:
+ * a person may set 13..64 on a card, configuration may not.
  */
 function evolutionMaxRoundsOf(card, config = {}) {
   return (
     intOrNull(card?.evolution?.max_rounds) ??
-    intOrNull(config?.evolutionMaxRounds) ??
-    EVOLUTION_MAX_ROUNDS_DEFAULT
+    breakerBound(intOrNull(config?.evolutionMaxRounds), EVOLUTION_MAX_ROUNDS_DEFAULT)
   );
 }
 
@@ -3093,6 +3116,8 @@ function planEvolutionPhase(input = {}) {
  * @param {{
  *   tasks?: object[],
  *   verdicts?: Record<string, object>,
+ *   reportsByRef?: Record<string, object>,
+ *   reworkRejectsByRef?: Record<string, number>,
  *   reconcileActions?: object[],
  *   blockEdges?: {source: string, target: string}[],
  *   config?: object,
@@ -3119,6 +3144,10 @@ export function planWorkflowTick(input = {}) {
     tasks,
     verdicts: input.verdicts ?? {},
     reportsByRef: input.reportsByRef ?? {},
+    // TP-0597 — the guard's count derives from the applied-rejection record
+    // rows; the caller reads them through `comments.countAppliedRejections`.
+    // Absent (unit tests, legacy callers) falls back to the mirror.
+    reworkRejectsByRef: input.reworkRejectsByRef ?? {},
     config,
     now: input.now ?? null,
     blockEdges,
@@ -3126,6 +3155,7 @@ export function planWorkflowTick(input = {}) {
 
   const breakers = planLoopBreakers({
     tasks,
+    reworkRejectsByRef: input.reworkRejectsByRef ?? {},
     config,
     now: input.now ?? null,
   });
@@ -3198,9 +3228,7 @@ export function planWorkflowTick(input = {}) {
     skipRefs: handled,
   });
 
-  const cap = Number.isFinite(config.maxActions) && config.maxActions >= 0
-    ? config.maxActions
-    : DEFAULT_WORKFLOW_MAX_ACTIONS;
+  const cap = breakerBound(config.maxActions, DEFAULT_WORKFLOW_MAX_ACTIONS, 0);
   // Holds come first: a backlog of reviews must never starve the stop signal.
   const planned = [
     ...breakers.actions,
