@@ -13,8 +13,9 @@
  *   - `composeRoleSystemPrompt`: canonical `"Skill directory: ..."` preamble + system prompt.
  *   - `createStdioProcess`: child spawn with `TP_NODE` + `agentEnv`, UTF-8 `lineSplitter`,
  *     stdin EPIPE protection, and structured `{ code, signal, cleanExit }` exit facts.
- *   - `createJsonRpcServerPool`: per-`TASKCTL_AGENT` multiplexed JSON-RPC 2.0 server pool
- *     built on `createStdioProcess`.
+ *   - `createJsonRpcServerPool`: per-canonical-`agentEnv` multiplexed JSON-RPC 2.0 server pool
+ *     built on `createStdioProcess` (isolating `TASKCTL_AGENT`, `TASKCTL_LANE`, and combined
+ *     lane identities).
  *
  * Adapter-authoring factories (zero dead fields, zero manual EPIPE/`cleanExit` glue):
  *   - `createPerSessionAdapter(spec)` — for 1-process-per-session CLIs (`claude`, `pi`).
@@ -28,7 +29,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
-import { AGENT_ENV } from "../foundation/constants.mjs";
 import { isSkillDocumentPath, skillDocumentPathsInCommand } from "./skill-catalog.mjs";
 
 import { createAntigravityPool } from "./actor-kinds/antigravity.mjs";
@@ -623,10 +623,35 @@ export function createPerSessionAdapter(spec) {
   };
 }
 
+function normalizeAgentEnv(agentEnv) {
+  if (agentEnv === null || agentEnv === undefined || typeof agentEnv !== "object") return [];
+  return Object.entries(agentEnv)
+    .filter(([, value]) => value !== undefined && value !== null && String(value) !== "")
+    .map(([key, value]) => [key, String(value)])
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * Canonical server-pool cache key for a session's `agentEnv`.
+ *
+ * Absent or empty `agentEnv` maps to `""` so unpinned sessions keep the default
+ * slot (`pool.pid`). Non-empty maps sort all defined non-empty entries into a
+ * deterministic JSON array so distinct `TASKCTL_AGENT`, `TASKCTL_LANE`, or
+ * combined lane identities never share a multiplexed JSON-RPC server process.
+ *
+ * @param {Record<string, unknown>|null|undefined} agentEnv
+ * @returns {string}
+ */
+export function agentEnvKey(agentEnv) {
+  const entries = normalizeAgentEnv(agentEnv);
+  return entries.length === 0 ? "" : JSON.stringify(entries);
+}
+
 /**
  * Factory for multiplexed JSON-RPC 2.0 stdio server adapters (`codex`, `antigravity`).
  *
- * Manages one server process per distinct `TASKCTL_AGENT` (TP-0567), handshake gating,
+ * Manages one server process per canonical `agentEnv` identity (TP-0567 / TP-0594:
+ * isolating `TASKCTL_AGENT`, `TASKCTL_LANE`, and combined lane identities), handshake gating,
  * request/response correlation preserving numeric `err.code`, server-initiated request
  * auto-replies, notification routing, EPIPE safety, and structured `cleanExit` propagation.
  *
@@ -881,7 +906,8 @@ export function createJsonRpcAdapter(spec) {
     const servers = new Map();
 
     const serverFor = (agentEnv) => {
-      const key = String(agentEnv?.[AGENT_ENV] ?? "");
+      const entries = normalizeAgentEnv(agentEnv);
+      const key = entries.length === 0 ? "" : JSON.stringify(entries);
       let server = servers.get(key);
       if (server === undefined) {
         server = createServer({
@@ -891,7 +917,7 @@ export function createJsonRpcAdapter(spec) {
           onEvent: poolInput.onEvent ?? null,
           env: {
             ...(poolInput.env ?? process.env),
-            ...(agentEnv ?? {}),
+            ...Object.fromEntries(entries),
             TP_NODE: process.execPath,
           },
         });

@@ -38,6 +38,7 @@ import {
   STATUS_IN_REVIEW,
   STATUS_TODO,
   AGENT_ENV,
+  LANE_ENV,
   BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import { CLI_EXIT } from "../foundation/constants.mjs";
@@ -157,6 +158,7 @@ import {
   CPU_SAMPLE_WINDOW_MS,
   DEAD_ROW_SCAN_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  DELIVERY_OUTCOME,
   DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   OPENER_TIMEOUT_MS,
@@ -1128,12 +1130,19 @@ export function createSessionPool(input = {}) {
         : storedAge < sessionMaxAgeMs
           ? stored?.sessionId ?? null
           : null;
+    // TP-0594 — a restricted lane's board surface rides the session environment:
+    // the CLI gate reads TASKCTL_LANE, so the pin is an environment fact like
+    // TASKCTL_AGENT (TP-0567), present on every turn of the lane including the
+    // resumed ones.
+    const laneEnv =
+      options.role === "director" ? { [LANE_ENV]: "director" } : null;
     const handle = getKindPool(actorKind).openSession({
       cwd: options.cwd,
       sessionId: resumeId,
       role: options.role,
       skillPath: options.skillPath ?? null,
       systemPrompt: options.systemPrompt ?? null,
+      ...(laneEnv === null ? {} : { agentEnv: laneEnv }),
     });
     const entry = {
       key,
@@ -2489,7 +2498,7 @@ export function createSessionPool(input = {}) {
       // drain consumes it here within a beat, and from disk after a crash.
       const walked = completeCards(stateDir, [row.id], {
         delivery: {
-          outcome: "completed",
+          outcome: DELIVERY_OUTCOME.COMPLETED,
           report: String(outcome.result ?? ""),
           sessionKey: job.key,
           actorKind: opts.actorKind,
@@ -2569,7 +2578,7 @@ export function createSessionPool(input = {}) {
         status: QUEUE_STATUS.FAILED,
         error: `worker session resume/replay failed: ${error}`,
         delivery: {
-          outcome: "failed",
+          outcome: DELIVERY_OUTCOME.FAILED,
           report: error,
           error: `worker session resume/replay failed: ${error}`,
           hold: {
@@ -2827,7 +2836,7 @@ export function createSessionPool(input = {}) {
     const result = requeueCards(stateDir, [row.id], {
       error,
       delivery: {
-        outcome: "failed",
+        outcome: DELIVERY_OUTCOME.FAILED,
         report: error,
         hold: { code: "HANDOFF_FAILED", blockedReason: BLOCKED_REASON.RESOURCE },
       },

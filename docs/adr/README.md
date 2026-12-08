@@ -67,7 +67,8 @@ what a change must comply with.
 | [0046](0046-dispatch-reject-codes-are-decided-at-the-branch.md) | Dispatch rejections name one `DISPATCH_REJECT_REASON` member at the deciding branch; the ledger folds the domain pass-throughs and a parked card carries the code on `meta.loop_hold_code` | Proposed |
 | [0047](0047-architecture-design-belongs-to-coding-init.md) | System architecture design (`Create`, `Extend`, `Reconstruct`, `Conformance audit`) moves from `linus` into `coding-init` Step 1; `linus` focuses on implementation and refactoring (`ROLE_CAPABILITY_TAGS.linus` = `["implementation"]`) | Accepted |
 | [0048](0048-one-inflight-run-per-card.md) | One in-flight run per card, enforced by the partial unique index `ux_sessions_one_inflight` (0014); a second dispatch is refused `SESSION_IN_FLIGHT`, and liveness stays the reaper's judgment | Proposed |
-| [0049](0049-taskctl-exit-codes-are-a-ladder.md) | `taskctl` exits are a ladder — 0 ok · 1 general · 2 network · 3 auth · 4 not-found · 5 validation · 6 notable outcome · 78 EX_CONFIG — mapped total from code then HTTP status; a failure prints one actionable line, `--debug` the full chain | Proposed |
+| [0049](0049-the-decision-lanes-board-surface-is-an-allowlist.md) | The decision lane's board surface is a fail-closed allowlist: the loop pins `TASKCTL_LANE` at spawn and the CLI refuses off-surface verbs with `LANE_VERB_FORBIDDEN` before any board contact | Accepted |
+| [0050](0050-taskctl-exit-codes-are-a-ladder.md) | `taskctl` exits are a ladder — 0 ok · 1 general · 2 network · 3 auth · 4 not-found · 5 validation · 6 notable outcome · 78 EX_CONFIG — mapped total from code then HTTP status; a failure prints one actionable line, `--debug` the full chain | Proposed |
 
 ## Writing one
 

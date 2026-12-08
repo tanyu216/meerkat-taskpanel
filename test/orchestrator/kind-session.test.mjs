@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import {
+  agentEnvKey,
   composeRoleSystemPrompt,
   createJsonRpcAdapter,
   createPerSessionAdapter,
@@ -258,5 +259,74 @@ describe("createJsonRpcAdapter — per-agent server pooling, handshake, error.co
     assert.equal(isTransientTurnError(crash), true);
 
     await pool.close();
+  });
+
+  it("canonicalizes agentEnv into order-independent, lane-safe server pool keys", () => {
+    assert.equal(agentEnvKey(undefined), "");
+    assert.equal(agentEnvKey(null), "");
+    assert.equal(agentEnvKey({}), "");
+    assert.equal(agentEnvKey({ TASKCTL_AGENT: "", TASKCTL_LANE: undefined }), "");
+    assert.notEqual(agentEnvKey({ TASKCTL_LANE: "director" }), "");
+    assert.notEqual(
+      agentEnvKey({ TASKCTL_LANE: "director" }),
+      agentEnvKey({ TASKCTL_AGENT: "director" }),
+    );
+    assert.equal(
+      agentEnvKey({ TASKCTL_AGENT: "Linus", TASKCTL_LANE: "director" }),
+      agentEnvKey({ TASKCTL_LANE: "director", TASKCTL_AGENT: "Linus" }),
+    );
+    assert.notEqual(
+      agentEnvKey({ A: "1=2", B: "3" }),
+      agentEnvKey({ A: "1", "2,B": "3" }),
+    );
+  });
+
+  it("isolates unpinned and TASKCTL_LANE=director servers in both open orders", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-rpc-lane.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let seq = 1;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { version: "1.0.0" } }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "sid-" + (seq++) } }));
+        } else if (msg.method === "prompt") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: JSON.stringify({ pid: process.pid, lane: process.env.TASKCTL_LANE ?? null }) } }));
+        }
+      });
+      `,
+    );
+
+    const baseEnv = { ...process.env };
+    delete baseEnv.TASKCTL_AGENT;
+    delete baseEnv.TASKCTL_LANE;
+
+    // Order 1: unpinned first, then director
+    const pool1 = createRpcPool({ opts: {}, log: () => {}, bin, env: baseEnv });
+    const w1 = pool1.openSession({ cwd: dir });
+    const d1 = pool1.openSession({ cwd: dir, agentEnv: { TASKCTL_LANE: "director" } });
+    const rW1 = JSON.parse((await w1.send("hi")).result);
+    const rD1 = JSON.parse((await d1.send("hi")).result);
+    assert.equal(rW1.lane, null);
+    assert.equal(rD1.lane, "director");
+    assert.notEqual(rW1.pid, rD1.pid);
+    await pool1.close();
+
+    // Order 2: director first, then unpinned
+    const pool2 = createRpcPool({ opts: {}, log: () => {}, bin, env: baseEnv });
+    const d2 = pool2.openSession({ cwd: dir, agentEnv: { TASKCTL_LANE: "director" } });
+    const w2 = pool2.openSession({ cwd: dir });
+    const rD2 = JSON.parse((await d2.send("hi")).result);
+    const rW2 = JSON.parse((await w2.send("hi")).result);
+    assert.equal(rD2.lane, "director");
+    assert.equal(rW2.lane, null);
+    assert.notEqual(rD2.pid, rW2.pid);
+    await pool2.close();
   });
 });
