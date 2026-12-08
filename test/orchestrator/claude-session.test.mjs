@@ -88,6 +88,13 @@ rl.on("line", (line) => {
       parent_tool_use_id: "sub-1",
     });
   }
+  if (text.includes("TOOL_NO_ID")) {
+    process.stdout.write(JSON.stringify({
+      type: "assistant",
+      session_id: sid,
+      message: { content: [{ type: "tool_use", name: "Bash", input: { command: "echo hi" } }] },
+    }) + "\\n");
+  }
   if (text.includes("HANG")) return;
   if (text.includes("ERR_SUCCESS_SUBTYPE")) {
     process.stdout.write(JSON.stringify({
@@ -692,5 +699,16 @@ describe("claude session telemetry — the skill evidence (TP-0419)", () => {
       "slash:help",
       "slash:meerkat-cli",
     ]);
+  });
+
+  it("counts tool_use blocks in toolsObserved even when block.id is missing (BM-09)", async (t) => {
+    const f = fixture(t);
+    const pool = createClaudePool({ opts: {}, log: f.log, bin: f.bin });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await handle.send("TOOL_NO_ID", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    assert.equal(outcome.toolsObserved, 1, "tool_use without string id must still be counted");
+    await handle.close();
   });
 });

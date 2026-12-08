@@ -3369,7 +3369,7 @@ describe("worker session resume", () => {
       behavior: () => {
         calls += 1;
         if (calls === 1) return {};
-        if (calls === 2) return { ok: false, resumeFailed: true, error: "session not found" };
+        if (calls === 2) return { ok: false, resumeFailed: true, toolsObserved: 0, error: "session not found" };
         return {};
       },
     });
@@ -3411,7 +3411,7 @@ describe("worker session resume", () => {
       behavior: () => {
         calls += 1;
         if (calls === 1) return {};
-        return { ok: false, resumeFailed: calls === 2, error: "cannot resume" };
+        return { ok: false, resumeFailed: calls === 2, toolsObserved: 0, error: "cannot resume" };
       },
     });
     const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
@@ -8493,6 +8493,273 @@ describe("session pool — BM-09 resume/session full lifecycle", () => {
       assert.equal(fake.opened[1].resumeId, firstSid, "clean retry resumes the inherited session id");
       assert.equal(readCards(f.dir).value.cards[0].status, "done");
       await pool.stop();
+    }
+  });
+
+  it("fails closed (denies in-place fresh rerun) when an adapter omits toolsObserved on resume rejection", async (t) => {
+    const f = fixture(t);
+    let calls = 0;
+    const fake = fakePool({
+      behavior: () => {
+        calls += 1;
+        if (calls === 1) return {};
+        if (calls === 2) {
+          // Deliberately omit `toolsObserved` — unknown tool count must fail closed.
+          return {
+            ok: false,
+            resumeRejected: RESUME_REJECTED.REJECTED,
+            error: "session expired on backend",
+          };
+        }
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    const key = workerKey("T-omit-tools", 1);
+    enqueueCard(f.dir, { ...card(f, "T-omit-tools", f.app), round: 1, worker_key: key });
+    await pool.tick();
+    const firstSid = fake.opened[0].sessionId;
+
+    enqueueCard(f.dir, {
+      id: "T-omit-tools-resume",
+      ...card(f, "T-omit-tools", f.app),
+      round: 1,
+      worker_key: key,
+    });
+    await pool.tick();
+
+    assert.equal(
+      fake.opened.filter((h) => h.role === "worker").length,
+      1,
+      "omitted toolsObserved must fail closed and NOT open a fresh rerun session",
+    );
+    assert.equal(calls, 2, "must not invoke a third in-place rerun turn");
+    const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const rec = state.projects[key];
+    assert.equal(rec.sessionId, null, "rejected session id cleared from active pointer");
+    assert.ok(
+      rec.poisonedSessions.some((p) => p.sessionId === firstSid && p.reason === "resume_rejected"),
+      "rejected session id is still retired in poisonedSessions",
+    );
+    await pool.stop();
+  });
+
+  it("retires the original rejected resumeId (not the mismatched new id) on real createPerSessionAdapter resumeMismatch", async (t) => {
+    const makeMismatchClaudeBin = (dir, { emitToolOnMismatch = false } = {}) => {
+      const bin = join(dir, emitToolOnMismatch ? "fake-claude-mismatch-tools.mjs" : "fake-claude-mismatch.mjs");
+      const argvLog = join(dir, emitToolOnMismatch ? "argv-tools.jsonl" : "argv-notools.jsonl");
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(argvLog)}, JSON.stringify(args) + "\\n");
+const resumeIdx = args.indexOf("--resume");
+const requested = resumeIdx === -1 ? null : args[resumeIdx + 1];
+const isMismatch = requested !== null;
+const sid = isMismatch ? "new-sid-after-mismatch" : "fresh-sid-clean";
+process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "deepseek-flash", claude_code_version: "2.1.292" }) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => {
+  if (isMismatch) {
+    if (${emitToolOnMismatch ? "true" : "false"}) {
+      process.stdout.write(JSON.stringify({
+        type: "assistant",
+        session_id: sid,
+        message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "echo side-effect" } }] },
+      }) + "\\n");
+    }
+    process.stdout.write(JSON.stringify({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      session_id: sid,
+      result: "resumed session invalid",
+    }) + "\\n");
+    return;
+  }
+  process.stdout.write(JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    session_id: sid,
+    result: "done",
+  }) + "\\n");
+});
+`,
+        "utf8",
+      );
+      chmodSync(bin, 0o755);
+      return { bin, argvLog };
+    };
+
+    const wrapRealClaudePool = (opts, bin) => {
+      let forwardEvent = null;
+      const real = createClaudePool({
+        opts,
+        log: () => {},
+        bin,
+        onEvent: (event) => forwardEvent?.(event),
+      });
+      return {
+        openSession: (openOpts) => real.openSession(openOpts),
+        close: () => real.close(),
+        get size() {
+          return real.size;
+        },
+        set onEvent(fn) {
+          forwardEvent = fn;
+        },
+      };
+    };
+
+    // Leg A: real adapter resumeMismatch with toolsObserved === 0 -> retires old-poisoned-sid,
+    // does NOT poison or pin new-sid-after-mismatch, and reruns once in a fresh session.
+    {
+      const f = fixture(t);
+      const { bin, argvLog } = makeMismatchClaudeBin(f.dir, { emitToolOnMismatch: false });
+      const key = workerKey("T-real-mm0", 1);
+      writeFileSync(
+        join(f.dir, "sessions.state.json"),
+        JSON.stringify({
+          version: 3,
+          projects: {
+            [key]: {
+              kind: "worker-session",
+              actorKind: "claude",
+              role: "worker",
+              card: "T-real-mm0",
+              round: 1,
+              cwd: f.app,
+              worktree: f.app,
+              sessionId: "old-poisoned-sid",
+              poisonedSessions: [],
+              status: "idle",
+              startedAt: new Date().toISOString(),
+              lastUsedAt: new Date().toISOString(),
+            },
+          },
+        }),
+        "utf8",
+      );
+      const opts = optsFor(f);
+      const realPool = wrapRealClaudePool(opts, bin);
+      t.after(() => realPool.close());
+      const pool = createSessionPool({ opts, kindPool: realPool });
+      t.after(() => pool.stop());
+      await pool.start();
+
+      enqueueCard(f.dir, { id: "T-real-mm0-1", ...card(f, "T-real-mm0", f.app), round: 1, worker_key: key });
+      await pool.tick();
+
+      const spawns = readFileSync(argvLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(spawns.length, 2, "tools==0 allows one in-place fresh rerun on real adapter");
+      assert.ok(spawns[0].includes("--resume") && spawns[0].includes("old-poisoned-sid"));
+      assert.equal(spawns[1].includes("--resume"), false, "in-place rerun opens fresh without --resume");
+
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec = state.projects[key];
+      assert.deepEqual(
+        rec.poisonedSessions.map((p) => p.sessionId),
+        ["old-poisoned-sid"],
+        "must retire the rejected old-poisoned-sid, NOT new-sid-after-mismatch",
+      );
+      assert.equal(rec.poisonedSessions[0].reason, "resume_rejected");
+      assert.equal(rec.sessionId, "fresh-sid-clean");
+
+      const [row] = readCards(f.dir).value.cards;
+      assert.equal(row.status, "done");
+      assert.notEqual(
+        row.session_id,
+        "new-sid-after-mismatch",
+        "mismatched init must never pin new-sid-after-mismatch onto the queue row",
+      );
+      await pool.stop();
+    }
+
+    // Leg B: real adapter resumeMismatch with toolsObserved === 1 -> denies in-place rerun,
+    // retires old-poisoned-sid-tools (NOT new-sid-after-mismatch), clears active sessionId,
+    // and never resumes old-poisoned-sid-tools again on a subsequent dispatch.
+    {
+      const f = fixture(t);
+      const { bin, argvLog } = makeMismatchClaudeBin(f.dir, { emitToolOnMismatch: true });
+      const key = workerKey("T-real-mm1", 1);
+      writeFileSync(
+        join(f.dir, "sessions.state.json"),
+        JSON.stringify({
+          version: 3,
+          projects: {
+            [key]: {
+              kind: "worker-session",
+              actorKind: "claude",
+              role: "worker",
+              card: "T-real-mm1",
+              round: 1,
+              cwd: f.app,
+              worktree: f.app,
+              sessionId: "old-poisoned-sid-tools",
+              poisonedSessions: [],
+              status: "idle",
+              startedAt: new Date().toISOString(),
+              lastUsedAt: new Date().toISOString(),
+            },
+          },
+        }),
+        "utf8",
+      );
+      const opts = optsFor(f);
+      const realPool = wrapRealClaudePool(opts, bin);
+      t.after(() => realPool.close());
+      const pool = createSessionPool({ opts, kindPool: realPool });
+      t.after(() => pool.stop());
+      await pool.start();
+
+      enqueueCard(f.dir, { id: "T-real-mm1-1", ...card(f, "T-real-mm1", f.app), round: 1, worker_key: key });
+      await pool.tick();
+
+      const spawns1 = readFileSync(argvLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(spawns1.length, 1, "tools>0 denies in-place fresh rerun on real adapter");
+
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec = state.projects[key];
+      assert.deepEqual(
+        rec.poisonedSessions.map((p) => p.sessionId),
+        ["old-poisoned-sid-tools"],
+        "must retire old-poisoned-sid-tools, NOT new-sid-after-mismatch",
+      );
+      assert.equal(rec.poisonedSessions[0].reason, "resume_rejected");
+      assert.equal(rec.sessionId, null, "mismatched new id must NOT be persisted as active sessionId");
+
+      const [row] = readCards(f.dir).value.cards;
+      assert.notEqual(row.session_id, "new-sid-after-mismatch");
+      await pool.stop();
+
+      // Simulate restart + manual unblock with old-poisoned-sid-tools restored on disk:
+      // the poisoned id must NEVER be passed to --resume a second time.
+      rec.blocked = false;
+      rec.sessionId = "old-poisoned-sid-tools";
+      rec.needsReplay = false;
+      writeFileSync(join(f.dir, "sessions.state.json"), JSON.stringify(state, null, 2), "utf8");
+
+      const realPool2 = wrapRealClaudePool(opts, bin);
+      t.after(() => realPool2.close());
+      const pool2 = createSessionPool({ opts, kindPool: realPool2 });
+      t.after(() => pool2.stop());
+      await pool2.start();
+      enqueueCard(f.dir, { id: "T-real-mm1-2", ...card(f, "T-real-mm1", f.app), round: 1, worker_key: key });
+      await pool2.tick();
+
+      const spawns2 = readFileSync(argvLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(spawns2.length, 2, "second dispatch spawns a fresh session");
+      assert.equal(
+        spawns2[1].includes("--resume"),
+        false,
+        "poisoned old-poisoned-sid-tools must NEVER be resumed a second time",
+      );
+      await pool2.stop();
     }
   });
 });

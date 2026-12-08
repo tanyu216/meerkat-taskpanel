@@ -243,7 +243,11 @@ function createSessionHarness({
   };
 
   const emit = (event) => {
-    onEvent?.({ ...event, sessionId });
+    onEvent?.({
+      ...event,
+      sessionId,
+      ...(resumeMismatch === true ? { resumeMismatch: true, resumeId } : {}),
+    });
   };
 
   const skills = createSkillEvidenceTracker({ cwd, emit, onToolCall: recordToolCall });
@@ -327,6 +331,12 @@ function createSessionHarness({
     },
     get sessionId() {
       return sessionId;
+    },
+    get resumeId() {
+      return resumeId;
+    },
+    get resumeMismatch() {
+      return resumeMismatch;
     },
     get closed() {
       return isClosed;
@@ -425,6 +435,12 @@ function createSessionHarness({
   const driver = {
     get sessionId() {
       return sessionId;
+    },
+    get resumeId() {
+      return resumeId;
+    },
+    get resumeMismatch() {
+      return resumeMismatch;
     },
     get closed() {
       return isClosed;

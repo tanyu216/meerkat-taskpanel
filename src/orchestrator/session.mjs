@@ -726,6 +726,23 @@ export function createSessionPool(input = {}) {
     return { reaped: victims.length, killed: survivors.length };
   }
 
+  function effectiveEntrySessionId(entry) {
+    if (entry?.handle?.resumeMismatch === true) return entry.sessionId ?? null;
+    return entry?.handle?.sessionId ?? entry?.sessionId ?? null;
+  }
+
+  function isResumeMismatchEvent(entry, event) {
+    if (event?.resumeMismatch === true || entry?.handle?.resumeMismatch === true) return true;
+    const requested = entry?.handle?.resumeId ?? entry?.resumeId ?? null;
+    return (
+      typeof requested === "string" &&
+      requested !== "" &&
+      typeof event?.sessionId === "string" &&
+      event.sessionId !== "" &&
+      event.sessionId !== requested
+    );
+  }
+
   function workerPersistRecord(entry, previous = {}) {
     if (entry.busy === true) sampleActiveTurnDuration(entry);
     const worker = entry.worker ?? {};
@@ -734,7 +751,7 @@ export function createSessionPool(input = {}) {
       previous.poisonedSessions,
       worker.poisonedSessions,
     );
-    const rawSessionId = entry.handle?.sessionId ?? entry.sessionId ?? null;
+    const rawSessionId = effectiveEntrySessionId(entry);
     const sessionId = isPoisonedSession(poisonedSessions, rawSessionId) ? null : rawSessionId;
     return {
       ...previous,
@@ -1145,6 +1162,7 @@ export function createSessionPool(input = {}) {
       role: laneRole,
       actorKind,
       handle,
+      resumeId,
       sessionId: resumeId,
       startedAt: nowIso(now),
       lastUsedAt: nowIso(now),
@@ -1221,13 +1239,14 @@ export function createSessionPool(input = {}) {
       // resume turn, not a fresh briefing. The live id comes from the adapter
       // once it has spoken; before that the first turn is still in flight.
       if (isWorkerKey(key) && open.worker !== undefined) {
-        const liveId = open.handle?.sessionId ?? open.sessionId ?? null;
+        const liveId = effectiveEntrySessionId(open);
         const poisoned = mergePoisonedSessions(
           open.worker.poisonedSessions,
           state.projects?.[key]?.poisonedSessions,
           options?.worker?.row?.poisoned_sessions,
         );
         if (
+          open.handle?.resumeMismatch === true ||
           (liveId !== null && isPoisonedSession(poisoned, liveId)) ||
           (options?.worker?.row?.session_inherited === false && open.worker.planMode === "resume")
         ) {
@@ -1286,6 +1305,7 @@ export function createSessionPool(input = {}) {
       role: options.role,
       actorKind,
       handle,
+      resumeId,
       sessionId: resumeId,
       startedAt: nowIso(now),
       lastUsedAt: nowIso(now),
@@ -1323,13 +1343,14 @@ export function createSessionPool(input = {}) {
       entry = null;
     }
     if (entry !== null && isWorkerKey(key) && entry.worker !== undefined) {
-      const liveId = entry.handle?.sessionId ?? entry.sessionId ?? null;
+      const liveId = effectiveEntrySessionId(entry);
       const poisoned = mergePoisonedSessions(
         entry.worker.poisonedSessions,
         state.projects?.[key]?.poisonedSessions,
         options?.worker?.row?.poisoned_sessions,
       );
       if (
+        entry.handle?.resumeMismatch === true ||
         (liveId !== null && isPoisonedSession(poisoned, liveId)) ||
         (options?.worker?.row?.session_inherited === false && entry.worker.planMode === "resume")
       ) {
@@ -1351,8 +1372,15 @@ export function createSessionPool(input = {}) {
     if (eventSession !== null) {
       eventSession.lastUsedAt = nowIso(now);
       // BM-09 — as soon as the adapter emits a session id, pin it into the
-      // empty slot asynchronously (non-blocking, fill-empty-slot only).
-      if (event.type === "session_id" && typeof event.sessionId === "string" && event.sessionId !== "") {
+      // empty slot asynchronously (non-blocking, fill-empty-slot only). Never
+      // overwrite or pin a mismatched session id emitted after a rejected resume.
+      const resumeMismatched = isResumeMismatchEvent(eventSession, event);
+      if (
+        event.type === "session_id" &&
+        typeof event.sessionId === "string" &&
+        event.sessionId !== "" &&
+        !resumeMismatched
+      ) {
         if (typeof eventSession.sessionId !== "string" || eventSession.sessionId === "") {
           eventSession.sessionId = event.sessionId;
           const telemetry = sessionTelemetryOf(eventSession);
@@ -1367,7 +1395,7 @@ export function createSessionPool(input = {}) {
       if (event.type === "tool_use" || event.type === "tool") {
         eventSession.turnToolsObserved = Number(eventSession.turnToolsObserved ?? 0) + 1;
       }
-      if (event.type === "init" && typeof event.sessionId === "string") {
+      if (event.type === "init" && typeof event.sessionId === "string" && !resumeMismatched) {
         eventSession.sessionId = event.sessionId;
         // TP-0416 — the conversation switch happens **before** the model below
         // is recorded: a new native id restarts the counters (plan §5.3), and
@@ -1387,7 +1415,7 @@ export function createSessionPool(input = {}) {
       // `message_end` (Pi). Kept as a set in first-seen order; P2 reorders by
       // output-token share once the cumulative usage is captured. Never derived
       // from `owner_kind`: a gateway can route one harness to any model.
-      if ((event.type === "init" || event.type === "model")
+      if (((event.type === "init" && !resumeMismatched) || event.type === "model")
         && typeof event.model === "string"
         && event.model.trim() !== "") {
         const model = event.model.trim();
@@ -1400,7 +1428,7 @@ export function createSessionPool(input = {}) {
       // TP-0480 — the runtime build rides `init` too, so the row can be complete
       // (model, conversation, build) while the turn still runs. The board write
       // is best-effort by construction: a refusal or a down board only logs.
-      if (event.type === "init") {
+      if (event.type === "init" && !resumeMismatched) {
         const telemetry = sessionTelemetryOf(eventSession);
         if (
           telemetry !== null
@@ -1566,7 +1594,7 @@ export function createSessionPool(input = {}) {
             entry.worker?.poisonedSessions,
           )
         : undefined;
-      const rawSessionId = entry.handle.sessionId ?? entry.sessionId ?? null;
+      const rawSessionId = effectiveEntrySessionId(entry);
       const safeSessionId =
         poisonedSessions !== undefined && isPoisonedSession(poisonedSessions, rawSessionId)
           ? null
@@ -2460,7 +2488,7 @@ export function createSessionPool(input = {}) {
           // BM-09 — if the session already holds a native id (e.g. opened via
           // JSON-RPC `open()` or inherited), pin the empty slot asynchronously
           // before the turn runs; fill-empty-slot semantics prevent overwrite.
-          const preTurnSid = entry.handle?.sessionId ?? entry.sessionId ?? null;
+          const preTurnSid = effectiveEntrySessionId(entry);
           if (typeof preTurnSid === "string" && preTurnSid !== "") {
             pinEntrySessionAsync(entry, preTurnSid);
           }
@@ -2470,14 +2498,21 @@ export function createSessionPool(input = {}) {
           let result = rawResult;
           if (rawResult !== null && typeof rawResult === "object") {
             const hasExplicitTools = Object.hasOwn(rawResult, "toolsObserved");
-            const toolsObserved = hasExplicitTools
-              ? typeof rawResult.toolsObserved === "number" &&
+            if (hasExplicitTools) {
+              const toolsObserved =
+                typeof rawResult.toolsObserved === "number" &&
                 Number.isInteger(rawResult.toolsObserved) &&
                 rawResult.toolsObserved >= 0
-                ? Math.max(rawResult.toolsObserved, observedEvents)
-                : rawResult.toolsObserved
-              : observedEvents;
-            result = { ...rawResult, toolsObserved };
+                  ? Math.max(rawResult.toolsObserved, observedEvents)
+                  : observedEvents > 0
+                    ? observedEvents
+                    : rawResult.toolsObserved;
+              result = { ...rawResult, toolsObserved };
+            } else if (observedEvents > 0) {
+              // Only positive observed tool events prove side effects when the
+              // adapter omitted `toolsObserved`; never synthesize `0` (fail closed).
+              result = { ...rawResult, toolsObserved: observedEvents };
+            }
             if (
               typeof rawResult.sessionId === "string" &&
               rawResult.sessionId !== "" &&
@@ -2545,7 +2580,11 @@ export function createSessionPool(input = {}) {
         outcome = { ...outcome, resumeRejected };
       }
       const attemptedSessionId =
-        entry.handle?.resumeId ?? entry.sessionId ?? state.projects?.[job.key]?.sessionId ?? null;
+        entry.handle?.resumeId ??
+        entry.resumeId ??
+        entry.sessionId ??
+        state.projects?.[job.key]?.sessionId ??
+        null;
       if (resumeRejected === RESUME_REJECTED.REJECTED) {
         retireEntrySession(entry, attemptedSessionId, "resume_rejected");
         persistState();
@@ -2917,7 +2956,13 @@ export function createSessionPool(input = {}) {
     const resumeRejected = resolveResumeRejected(outcome, { wasResume: plan === "resume" });
     const poison = evaluateSessionPoison({ failureReason, resumeRejected });
     const activeSessionId =
-      entry.handle?.sessionId ?? entry.sessionId ?? state.projects?.[entry.key]?.sessionId ?? null;
+      resumeRejected === RESUME_REJECTED.REJECTED || outcome?.resumeMismatch === true
+        ? (entry.handle?.resumeId ??
+          entry.resumeId ??
+          entry.sessionId ??
+          state.projects?.[entry.key]?.sessionId ??
+          null)
+        : (effectiveEntrySessionId(entry) ?? state.projects?.[entry.key]?.sessionId ?? null);
     if (
       inPlaceReran === true ||
       resumeRejected === RESUME_REJECTED.REJECTED ||

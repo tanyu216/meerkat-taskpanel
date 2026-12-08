@@ -171,6 +171,7 @@ describe("createPerSessionAdapter — lifecycle, EPIPE, cleanExit, and TP-0419 s
 
   it("marks resumeFailed when runtime returns a mismatched sessionId", async () => {
     const dir = makeTempDir();
+    const events = [];
     const bin = makeFakeCli(
       dir,
       "mismatch.mjs",
@@ -180,13 +181,22 @@ describe("createPerSessionAdapter — lifecycle, EPIPE, cleanExit, and TP-0419 s
       });
       `,
     );
-    const pool = createEchoPool({ opts: {}, log: () => {}, bin });
+    const pool = createEchoPool({ opts: {}, log: () => {}, bin, onEvent: (e) => events.push(e) });
     const session = pool.openSession({ cwd: dir, sessionId: "expected-id" });
+    assert.equal(session.resumeId, "expected-id", "handle exposes the requested resumeId before send");
+    assert.equal(session.resumeMismatch, false);
     const res = await session.send("go");
     assert.equal(res.resumeFailed, true);
     assert.equal(res.resumeMismatch, true);
     assert.equal(res.resumeRejected, RESUME_REJECTED.REJECTED);
     assert.equal(res.sessionId, "other-id");
+    assert.equal(session.resumeId, "expected-id", "handle preserves original resumeId after mismatch");
+    assert.equal(session.resumeMismatch, true, "handle exposes resumeMismatch=true after mismatch");
+    assert.equal(
+      events.filter((e) => e.type === "session_id").length,
+      0,
+      "mismatch must not emit session_id pin event for the mismatched new id",
+    );
     await pool.close();
   });
 
