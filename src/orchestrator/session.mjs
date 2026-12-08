@@ -88,7 +88,11 @@ import {
 } from "./board-port.mjs";
 import { drainInFlight, runCli, runCliAsync } from "./runtime.mjs";
 import { createBoardSession } from "./board-session.mjs";
-import { isTransientTurnError } from "./turn-errors.mjs";
+import {
+  classifyTurnError,
+  isRetryableFailureReason,
+  isTransientTurnError,
+} from "./turn-errors.mjs";
 import {
   appendWorkerTurn,
   buildWorkerDispatchPrompt,
@@ -2546,6 +2550,7 @@ export function createSessionPool(input = {}) {
           row,
           review,
           `session resume/replay failed: ${error}`,
+          outcome,
         );
         entry.worker.status = "idle";
         entry.worker.lastError = error;
@@ -2576,6 +2581,7 @@ export function createSessionPool(input = {}) {
       completeCards(stateDir, [row.id], {
         status: QUEUE_STATUS.FAILED,
         error: `worker session resume/replay failed: ${error}`,
+        failureReason: classifyTurnError(error),
         delivery: {
           outcome: DELIVERY_OUTCOME.FAILED,
           report: error,
@@ -2820,7 +2826,7 @@ export function createSessionPool(input = {}) {
   async function settleFailedHandoff(row, review, error, outcome = null) {
     // A transient exit has its own counter and its own interrupt re-check;
     // dispatch first so that arm is guarded by `settleTransientHandoff` alone.
-    if (isTransientTurnError(outcome ?? error)) return settleTransientHandoff(row, review, error);
+    if (isTransientTurnError(outcome ?? error)) return settleTransientHandoff(row, review, error, outcome);
     // TP-0125 — a marker can arrive during the settle's own awaits (a board
     // re-read, a comment write). It outranks the failure: the card left the
     // claim cycle, so this turn must not spend an attempt.
@@ -2829,11 +2835,55 @@ export function createSessionPool(input = {}) {
       return { terminal: true };
     }
     const label = review ? "review " : "worker ";
+    // BM-03 — the failure_reason decides the retry. A whitelisted
+    // infrastructure failure rides the attempt bound below; an agent, config
+    // or unknown failure parks the card at once, because a retry re-spends a
+    // paid turn on a failure that will repeat (docs/adr/0050).
+    const reason = classifyTurnError(outcome ?? error);
+    if (!isRetryableFailureReason(reason)) {
+      // The park re-reads the card first: a card the human moved while the
+      // turn unwound is not held (the same guard the crash bound uses); an
+      // unreadable board never moves a card, and the stale-claim recovery
+      // owns the claim instead.
+      const live = revalidateCard === null ? null : await revalidateCard({ card: row.card, row });
+      const closed = { status: QUEUE_STATUS.FAILED, error, failureReason: reason };
+      if (live?.ok === true && live.status !== STATUS_IN_PROGRESS) {
+        completeCards(stateDir, [row.id], closed);
+        log(`session: ${label}${row.card} is ${live.status} after a ${reason} failure — row failed, card not held`);
+        return { terminal: true };
+      }
+      if (live?.ok === false) {
+        completeCards(stateDir, [row.id], closed);
+        log(
+          `session: ${label}${row.card} failed (${reason}) and could not be re-checked — row failed, the stale-claim recovery owns the claim`,
+          { level: "warn" },
+        );
+        return { terminal: true };
+      }
+      completeCards(stateDir, [row.id], closed);
+      holdCard(opts, log, row.card, {
+        code: "HANDOFF_FAILED",
+        reason: error,
+        body: [
+          `The loop stopped dispatching this card: its turn failed with a \`${reason}\` failure, which is not retried automatically.`,
+          "",
+          String(error ?? "").slice(0, 500),
+          "",
+          "Fix the cause, then move this card back to `todo` (or `in_progress`).",
+        ].join("\n"),
+      });
+      log(
+        `session: ${label}${row.card} failed (${reason}): ${error} — not retried; card held blocked/resource`,
+        { level: "error" },
+      );
+      return { terminal: true };
+    }
     // TP-0576 — the cap arm walks the row terminal and then holds the card on
     // the board; the record carries both facts so a crash between them is
     // redelivered (the drain completes the walk and applies the hold).
     const result = requeueCards(stateDir, [row.id], {
       error,
+      failureReason: reason,
       delivery: {
         outcome: DELIVERY_OUTCOME.FAILED,
         report: error,
@@ -2849,14 +2899,14 @@ export function createSessionPool(input = {}) {
     if (result.failed > 0) {
       const attempts = Number(result.attempts?.[String(row.id)] ?? 0);
       log(
-        `session: ${label}${row.card} failed: ${error} — row failed after ${attempts} attempt(s); card held blocked/resource`,
+        `session: ${label}${row.card} failed (${reason}): ${error} — row failed after ${attempts} attempt(s); card held blocked/resource`,
         { level: "error" },
       );
       holdCard(opts, log, row.card, {
         code: "HANDOFF_FAILED",
         reason: error,
         body: [
-          `The loop stopped dispatching this card after ${attempts} failed handoff turn(s).`,
+          `The loop stopped dispatching this card after ${attempts} failed handoff turn(s) (last failure: \`${reason}\`).`,
           "",
           String(error ?? "").slice(0, 500),
           "",
@@ -2866,9 +2916,9 @@ export function createSessionPool(input = {}) {
       return { terminal: true };
     }
     if (result.requeued > 0) {
-      log(`session: ${label}${row.card} failed: ${error} — requeued`);
+      log(`session: ${label}${row.card} failed (${reason}): ${error} — requeued`);
     } else {
-      log(`session: ${label}${row.card} failed: ${error} — no live row to requeue`, {
+      log(`session: ${label}${row.card} failed (${reason}): ${error} — no live row to requeue`, {
         level: "warn",
       });
     }
@@ -2890,7 +2940,7 @@ export function createSessionPool(input = {}) {
    * @param {string} error
    * @returns {Promise<{terminal: boolean}>}
    */
-  async function settleTransientHandoff(row, review, error) {
+  async function settleTransientHandoff(row, review, error, outcome = null) {
     // TP-0125 — a claim-cycle exit outranks the transient failure: it spends
     // neither an attempt nor a recovery.
     if (isRowInterrupted(row)) {
@@ -2898,7 +2948,10 @@ export function createSessionPool(input = {}) {
       return { terminal: true };
     }
     const label = review ? "review " : "worker ";
-    const result = resumeCards(stateDir, [row.id], { error });
+    const result = resumeCards(stateDir, [row.id], {
+      error,
+      failureReason: classifyTurnError(outcome ?? error),
+    });
     if (result.ok !== true) {
       log(
         `session: ${label}${row.card} could not record the clean exit: ${result.error ?? "unknown error"}`,

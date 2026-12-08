@@ -987,6 +987,78 @@ describe("dead-row recovery — the process is gone, the row is work again", () 
   });
 });
 
+describe("card queue — the row records why a turn failed (BM-03)", () => {
+  const card = (ref, role = "worker") => ({
+    card: ref,
+    role,
+    agent: "alice",
+    project: "TaskPanel",
+    target_dir: "/work/app",
+    handoff: `handoff ${ref}`,
+  });
+
+  it("defaults failure_reason to null on a fresh row", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, card("T-1"));
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.failure_reason, null);
+  });
+
+  it("requeueCards records the reason of the failure it requeues", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, card("T-1"));
+    const claimed = claimCards(dir, { claimedBy: "pool", limit: 1 });
+    const result = requeueCards(dir, claimed.cards.map((entry) => entry.id), {
+      error: "turn timed out after 1800000ms",
+      failureReason: "turn_timeout",
+    });
+    assert.equal(result.requeued, 1);
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.failure_reason, "turn_timeout");
+  });
+
+  it("completeCards records the reason of the failure it closes", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, card("T-1"));
+    const claimed = claimCards(dir, { claimedBy: "pool", limit: 1 });
+    completeCards(dir, claimed.cards.map((entry) => entry.id), {
+      status: "failed",
+      error: "error_max_turns",
+      failureReason: "agent_turn_error",
+    });
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.status, "failed");
+    assert.equal(row.failure_reason, "agent_turn_error");
+  });
+
+  it("resumeCards records the crash reason the clean exit left behind", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, card("T-1"));
+    const claimed = claimCards(dir, { claimedBy: "pool", limit: 1 });
+    const result = resumeCards(dir, claimed.cards.map((entry) => entry.id), {
+      error: "claude exited (code=0, signal=null)",
+      failureReason: "clean_exit",
+    });
+    assert.equal(result.resumed, 1);
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.failure_reason, "clean_exit");
+  });
+
+  it("a mutator write without a reason overwrites a stale one, like lastError", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, card("T-1"));
+    const claimed = claimCards(dir, { claimedBy: "pool", limit: 1 });
+    requeueCards(dir, claimed.cards.map((entry) => entry.id), {
+      error: "turn timed out after 1800000ms",
+      failureReason: "turn_timeout",
+    });
+    const second = claimCards(dir, { claimedBy: "pool", limit: 1 });
+    requeueCards(dir, second.cards.map((entry) => entry.id), { error: "stale claim recovered" });
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.failure_reason, null, "latest write wins, same as lastError");
+  });
+});
+
 describe("pending delivery records — the walk writes the witness first", () => {
   it("writes the record before a completed walk", (t) => {
     const dir = dirFor(t);

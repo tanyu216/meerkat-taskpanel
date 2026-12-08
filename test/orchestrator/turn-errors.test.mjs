@@ -1,7 +1,8 @@
 /**
- * Transient-turn classification: a clean exit after an interrupt is not a card
- * failure. The predicate is the only thing that decides; the queue, the pool and
- * the hold path all read it.
+ * Failure-reason classification (BM-03): every turn failure names one stable
+ * `failure_reason`, and only infrastructure-class reasons are auto-retried.
+ * The phrase table is the classifier — each entry is one of the adapters' own
+ * emitted strings, never a parse of arbitrary text.
  *
  * Run with: node --test
  */
@@ -9,9 +10,152 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isTransientTurnError } from "../../src/orchestrator/turn-errors.mjs";
+import {
+  FAILURE_REASON,
+  RETRYABLE_FAILURE_REASONS,
+  classifyTurnError,
+  isRetryableFailureReason,
+  isTransientTurnError,
+} from "../../src/orchestrator/turn-errors.mjs";
 
-describe("turn errors — transient or real", () => {
+describe("turn errors — every reason classifies from a real sample", () => {
+  const samples = [
+    ["claude exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
+    ["codex app-server exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
+    ["pi exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
+    ["antigravity acp exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
+    ["session: card T-1 failed: claude exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
+    ["worker session resume/replay failed: claude exited (code=0, signal=null)", FAILURE_REASON.CLEAN_EXIT],
+    ["turn timed out after 1800000ms", FAILURE_REASON.TURN_TIMEOUT],
+    ["session stdin closed: EPIPE", FAILURE_REASON.STREAM_BROKEN],
+    ["session is closed", FAILURE_REASON.SESSION_DIED],
+    ["claude exited (code=1, signal=null)", FAILURE_REASON.SESSION_DIED],
+    ["pi exited (code=0, signal=SIGKILL)", FAILURE_REASON.SESSION_DIED],
+    ["antigravity acp exited (code=1, signal=null)", FAILURE_REASON.SESSION_DIED],
+    ["thread could not be opened", FAILURE_REASON.SESSION_DIED],
+    ["initialize failed: connect ECONNREFUSED", FAILURE_REASON.SESSION_DIED],
+    ["a turn is already in flight", FAILURE_REASON.TURN_IN_FLIGHT],
+    ["spawn error: spawn claude ENOENT", FAILURE_REASON.SPAWN_FAILED],
+    ["error_max_turns", FAILURE_REASON.AGENT_TURN_ERROR],
+    ["error_during_execution", FAILURE_REASON.AGENT_TURN_ERROR],
+    ["is_error with subtype success", FAILURE_REASON.AGENT_TURN_ERROR],
+    ["worker turn ended without delivering or asking", FAILURE_REASON.AGENT_NO_DELIVERY],
+    ["review turn ended without delivering a verdict", FAILURE_REASON.AGENT_NO_DELIVERY],
+    // Raw adapter/pool texts name no enumerated phrase: the default is deny.
+    ["boom", FAILURE_REASON.UNKNOWN],
+    ["error", FAILURE_REASON.UNKNOWN],
+    ["card turn failed", FAILURE_REASON.UNKNOWN],
+    ["review turn failed", FAILURE_REASON.UNKNOWN],
+    ["turn failed", FAILURE_REASON.UNKNOWN],
+    ["codex error", FAILURE_REASON.UNKNOWN],
+    ["resumed thread id mismatch (s-1 != s-2)", FAILURE_REASON.UNKNOWN],
+    ["code=1", FAILURE_REASON.UNKNOWN],
+    ["", FAILURE_REASON.UNKNOWN],
+  ];
+  for (const [sample, expected] of samples) {
+    it(`${JSON.stringify(sample)} → ${expected}`, () => {
+      assert.equal(classifyTurnError(sample), expected);
+    });
+  }
+
+  it("classifies Error objects, TurnOutcome objects, and non-strings without throwing", () => {
+    assert.equal(
+      classifyTurnError(new Error("session: card T-1 failed: pi exited (code=0, signal=null)")),
+      FAILURE_REASON.CLEAN_EXIT,
+    );
+    assert.equal(
+      classifyTurnError({ ok: false, cleanExit: true, error: "future-kind exited cleanly" }),
+      FAILURE_REASON.CLEAN_EXIT,
+    );
+    assert.equal(
+      classifyTurnError({ ok: false, cleanExit: false, error: "claude exited (code=0, signal=null)" }),
+      FAILURE_REASON.SESSION_DIED,
+    );
+    assert.equal(
+      classifyTurnError({ ok: false, cleanExit: false, error: "error_max_turns" }),
+      FAILURE_REASON.AGENT_TURN_ERROR,
+    );
+    assert.equal(
+      classifyTurnError({ ok: false, error: "antigravity acp exited (code=0, signal=null)" }),
+      FAILURE_REASON.CLEAN_EXIT,
+    );
+    assert.equal(classifyTurnError({ ok: false, error: "boom" }), FAILURE_REASON.UNKNOWN);
+    assert.equal(classifyTurnError(null), FAILURE_REASON.UNKNOWN);
+    assert.equal(classifyTurnError(undefined), FAILURE_REASON.UNKNOWN);
+    assert.equal(classifyTurnError(42), FAILURE_REASON.UNKNOWN);
+  });
+
+  it("the reason map is frozen and complete", () => {
+    assert.equal(Object.isFrozen(FAILURE_REASON), true);
+    const classified = new Set(samples.map(([, reason]) => reason));
+    for (const value of Object.values(FAILURE_REASON)) {
+      assert.ok(
+        classified.has(value) || value === FAILURE_REASON.UNKNOWN,
+        `${value} has no sample`,
+      );
+    }
+  });
+});
+
+describe("turn errors — the retry whitelist is infrastructure only", () => {
+  it("whitelists exactly the five infrastructure reasons", () => {
+    assert.deepEqual(
+      [...RETRYABLE_FAILURE_REASONS].sort(),
+      [
+        FAILURE_REASON.CLEAN_EXIT,
+        FAILURE_REASON.SESSION_DIED,
+        FAILURE_REASON.STREAM_BROKEN,
+        FAILURE_REASON.TURN_IN_FLIGHT,
+        FAILURE_REASON.TURN_TIMEOUT,
+      ].sort(),
+    );
+  });
+
+  it("never retries agent-class failures", () => {
+    for (const sample of [
+      "error_max_turns",
+      "error_during_execution",
+      "is_error with subtype success",
+      "worker turn ended without delivering or asking",
+      "review turn ended without delivering a verdict",
+    ]) {
+      const reason = classifyTurnError(sample);
+      assert.equal(
+        isRetryableFailureReason(reason),
+        false,
+        `${sample} (${reason}) must not enter the auto-retry whitelist`,
+      );
+    }
+  });
+
+  it("never retries config failures, and denies the unknown by default", () => {
+    for (const sample of ["spawn error: spawn claude ENOENT", "boom", "", null, undefined]) {
+      assert.equal(
+        isRetryableFailureReason(classifyTurnError(sample)),
+        false,
+        `${JSON.stringify(sample)} must not be auto-retried`,
+      );
+    }
+  });
+
+  it("retries the infrastructure reasons", () => {
+    for (const sample of [
+      "turn timed out after 1800000ms",
+      "session stdin closed: EPIPE",
+      "session is closed",
+      "claude exited (code=1, signal=null)",
+      "a turn is already in flight",
+    ]) {
+      assert.equal(
+        isRetryableFailureReason(classifyTurnError(sample)),
+        true,
+        `${sample} is an infrastructure failure`,
+      );
+    }
+  });
+});
+
+describe("turn errors — transient or real (existing contract)", () => {
   it("recognises the clean exit an interrupted turn leaves behind", () => {
     assert.equal(isTransientTurnError("claude exited (code=0, signal=null)"), true);
     assert.equal(isTransientTurnError("codex app-server exited (code=0, signal=null)"), true);
