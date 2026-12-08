@@ -165,6 +165,41 @@ describe("planWorkerOpen", () => {
     assert.equal(plan.mode, "blocked");
     assert.match(plan.reason, /replay failed/);
   });
+
+  it("refuses to resume a poisoned session id (forces replay instead of second resume)", () => {
+    const poisoned = {
+      ...base,
+      poisonedSessions: [
+        { sessionId: "sid-1", reason: "resume_rejected", retiredAt: "2026-12-08T00:00:00.000Z" },
+      ],
+    };
+    const plan = planWorkerOpen(poisoned, {
+      targetDir: "/work/tp-1-r2",
+      now: Date.now(),
+      maxAgeMs: 86_400_000,
+    });
+    assert.equal(plan.mode, "replay");
+    assert.equal(plan.poisoned, true);
+    assert.equal(plan.sessionId, undefined);
+
+    // Also blocks when the poisoned list comes from options (queue row).
+    const planFromOpts = planWorkerOpen(base, {
+      targetDir: "/work/tp-1-r2",
+      now: Date.now(),
+      maxAgeMs: 86_400_000,
+      poisonedSessions: [{ sessionId: "sid-1", reason: "turn_timeout", retiredAt: "2026-12-08T00:00:00.000Z" }],
+    });
+    assert.equal(planFromOpts.mode, "replay");
+    assert.equal(planFromOpts.poisoned, true);
+
+    // A non-poisoned session id still resumes normally even if an older id was retired.
+    const cleanNext = planWorkerOpen(
+      { ...poisoned, sessionId: "sid-2" },
+      { targetDir: "/work/tp-1-r2", now: Date.now(), maxAgeMs: 86_400_000 },
+    );
+    assert.equal(cleanNext.mode, "resume");
+    assert.equal(cleanNext.sessionId, "sid-2");
+  });
 });
 
 describe("worker prompts", () => {
@@ -445,6 +480,18 @@ describe("rework continuity", () => {
     );
     assert.equal(planWorkerCarry({ ...previous, blocked: true }, good).ok, false);
     assert.equal(planWorkerCarry({ ...previous, worktree_gone: true }, good).ok, false);
+    assert.equal(
+      planWorkerCarry(
+        {
+          ...previous,
+          sessionId: "sid-bad",
+          poisonedSessions: [{ sessionId: "sid-bad", reason: "agent_turn_error", retiredAt: "2026-12-08T00:00:00.000Z" }],
+        },
+        good,
+      ).ok,
+      false,
+      "a poisoned session must not be carried into rework",
+    );
     assert.equal(planWorkerCarry(null, good).ok, false);
   });
 

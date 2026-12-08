@@ -154,6 +154,7 @@ function noteToolUses(event, ctx) {
   const via = subagentIdOf(event) === null ? "main" : "subagent";
   for (const block of content) {
     if (block?.type !== "tool_use" || typeof block.id !== "string") continue;
+    ctx.recordToolCall?.(block.id);
     if (block.name === "Skill") {
       const name = typeof block.input?.skill === "string" ? block.input.skill.trim() : "";
       if (name !== "") ctx.skills.beginTool(block.id, { kind: "skill-tool", name, via });

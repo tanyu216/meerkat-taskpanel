@@ -206,6 +206,7 @@ const piPool = createPerSessionAdapter({
     }
 
     if (event.type === "tool_execution_start") {
+      ctx.recordToolCall?.(typeof event.toolCallId === "string" ? event.toolCallId : null);
       if (typeof event.toolCallId === "string" && event.toolCallId !== "") {
         ctx.skills.beginTool(event.toolCallId, {
           toolName: String(event.toolName ?? ""),

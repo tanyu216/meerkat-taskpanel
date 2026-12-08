@@ -174,6 +174,15 @@ const codexPool = createJsonRpcAdapter({
   onNotification(method, params, ctx) {
     if (method === "item/started" || method === "item/completed") {
       const item = params?.item ?? {};
+      const itemType = typeof item.type === "string" ? item.type : "";
+      if (
+        itemType !== "" &&
+        itemType !== "agentMessage" &&
+        itemType !== "userMessage" &&
+        itemType !== "reasoning"
+      ) {
+        ctx.recordToolCall?.(typeof item.id === "string" ? item.id : null);
+      }
       const text = typeof item.text === "string" ? item.text : "";
       if (text !== "") ctx.state.text = text;
       if (method === "item/completed") noteCommandItem(item, ctx);

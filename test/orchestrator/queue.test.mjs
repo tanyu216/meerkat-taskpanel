@@ -11,9 +11,12 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  buildRetryCardRow,
   claimCards,
   completeCards,
   enqueueCard,
+  enqueueRetryCard,
+  pinCardSession,
   readCards,
   recoverDeadRows,
   recoverStaleCards,
@@ -26,6 +29,8 @@ import {
   retireLegacyDispatched,
   resumeCards,
 } from "../../src/orchestrator/queue.mjs";
+import { RESUME_REJECTED } from "../../src/orchestrator/resume-lifecycle.mjs";
+import { FAILURE_REASON } from "../../src/orchestrator/turn-errors.mjs";
 import {
   readDeliveryRecords,
 } from "../../src/orchestrator/deliveries.mjs";
@@ -1169,4 +1174,142 @@ describe("pending delivery records — the walk writes the witness first", () =>
       "utf8",
     );
   }
+});
+
+describe("BM-09 queue session pin (fill-empty-slot) and toxicity-based retry inheritance", () => {
+  it("pins into an empty slot only and refuses to overwrite an existing session_id", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-1", role: "worker" });
+    const [claimed] = claimCards(dir, { claimedBy: "pool", limit: 1 }).cards;
+
+    const first = pinCardSession(dir, claimed.id, "sid-first", {
+      expectedGeneration: claimed.dispatch_gen,
+    });
+    assert.equal(first.ok, true);
+    assert.equal(first.pinned, true);
+    assert.equal(first.alreadyPinned, false);
+    assert.equal(first.row.session_id, "sid-first");
+
+    const second = pinCardSession(dir, claimed.id, "sid-overwrite", {
+      expectedGeneration: claimed.dispatch_gen,
+    });
+    assert.equal(second.ok, true);
+    assert.equal(second.pinned, false);
+    assert.equal(second.alreadyPinned, true);
+    assert.equal(second.existingSessionId, "sid-first");
+    assert.equal(readCards(dir).value.cards[0].session_id, "sid-first");
+
+    // Stale generation fence is refused without mutating the newer generation's row.
+    requeueCards(dir, [claimed.id], {
+      expectedGeneration: claimed.dispatch_gen,
+      failureReason: FAILURE_REASON.TURN_TIMEOUT,
+    });
+    const [gen2] = claimCards(dir, { claimedBy: "pool", limit: 1 }).cards;
+    assert.equal(gen2.dispatch_gen, 2);
+    assert.equal(gen2.session_id, null);
+    const stale = pinCardSession(dir, gen2.id, "sid-stale-gen1", { expectedGeneration: 1 });
+    assert.equal(stale.ok, true);
+    assert.equal(stale.pinned, false);
+    assert.equal(stale.stale, true);
+    assert.equal(readCards(dir).value.cards[0].session_id, null);
+  });
+
+  it("fills an empty session_id slot even after the row became interrupted (cancelled)", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-2", role: "worker" });
+    const [claimed] = claimCards(dir, { claimedBy: "pool", limit: 1 }).cards;
+    completeCards(dir, [claimed.id], {
+      expectedGeneration: claimed.dispatch_gen,
+      status: "interrupted",
+      error: "card left its claim cycle",
+    });
+
+    const pinned = pinCardSession(dir, claimed.id, "sid-late-after-cancel", {
+      expectedGeneration: claimed.dispatch_gen,
+    });
+    assert.equal(pinned.ok, true);
+    assert.equal(pinned.pinned, true);
+    const [row] = readCards(dir).value.cards;
+    assert.equal(row.status, "interrupted", "pin never resurrects a cancelled/interrupted row");
+    assert.equal(row.session_id, "sid-late-after-cancel");
+  });
+
+  it("requeueCards / resumeCards inherit session_id on clean failures and retire/drop it on toxic failures", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-clean", role: "worker" });
+    const [cleanClaim] = claimCards(dir, { claimedBy: "pool", limit: 1, ids: ["T-clean-worker"] }).cards;
+    pinCardSession(dir, cleanClaim.id, "sid-clean-1", { expectedGeneration: cleanClaim.dispatch_gen });
+    resumeCards(dir, [cleanClaim.id], {
+      expectedGeneration: cleanClaim.dispatch_gen,
+      failureReason: FAILURE_REASON.CLEAN_EXIT,
+      resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+    });
+    const cleanRow = readCards(dir).value.cards.find((r) => r.id === cleanClaim.id);
+    assert.equal(cleanRow.status, "pending");
+    assert.equal(cleanRow.session_id, "sid-clean-1", "clean_exit retry inherits session_id");
+    assert.equal(cleanRow.session_inherited, true);
+    assert.deepEqual(cleanRow.poisoned_sessions, []);
+
+    enqueueCard(dir, { card: "T-toxic", role: "worker" });
+    const [toxicClaim] = claimCards(dir, { claimedBy: "pool", limit: 1, ids: ["T-toxic-worker"] }).cards;
+    pinCardSession(dir, toxicClaim.id, "sid-toxic-1", { expectedGeneration: toxicClaim.dispatch_gen });
+    requeueCards(dir, [toxicClaim.id], {
+      expectedGeneration: toxicClaim.dispatch_gen,
+      failureReason: FAILURE_REASON.TURN_TIMEOUT,
+      resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+    });
+    const toxicRow = readCards(dir).value.cards.find((r) => r.id === toxicClaim.id);
+    assert.equal(toxicRow.status, "pending");
+    assert.equal(toxicRow.session_id, null, "toxic failure drops session_id so retry starts fresh");
+    assert.equal(toxicRow.session_inherited, false);
+    assert.equal(toxicRow.poisoned_sessions.length, 1);
+    assert.equal(toxicRow.poisoned_sessions[0].sessionId, "sid-toxic-1");
+    assert.equal(toxicRow.poisoned_sessions[0].reason, FAILURE_REASON.TURN_TIMEOUT);
+  });
+
+  it("enqueueRetryCard / buildRetryCardRow create retry child rows honoring session toxicity", (t) => {
+    const dir = dirFor(t);
+    enqueueCard(dir, { card: "T-parent-clean", role: "worker" });
+    const [c1] = claimCards(dir, { claimedBy: "pool", limit: 1, ids: ["T-parent-clean-worker"] }).cards;
+    pinCardSession(dir, c1.id, "sid-p-clean");
+    completeCards(dir, [c1.id], { status: "failed", failureReason: FAILURE_REASON.TURN_IN_FLIGHT });
+
+    const cleanChild = enqueueRetryCard(dir, c1.id, {
+      failureReason: FAILURE_REASON.TURN_IN_FLIGHT,
+      resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+    });
+    assert.equal(cleanChild.ok, true);
+    assert.equal(cleanChild.inherited, true);
+    assert.equal(cleanChild.poisoned, false);
+    assert.equal(cleanChild.row.retry_of_id, c1.id);
+    assert.equal(cleanChild.row.session_id, "sid-p-clean");
+    assert.equal(cleanChild.row.session_inherited, true);
+
+    enqueueCard(dir, { card: "T-parent-toxic", role: "worker" });
+    const [c2] = claimCards(dir, { claimedBy: "pool", limit: 1, ids: ["T-parent-toxic-worker"] }).cards;
+    pinCardSession(dir, c2.id, "sid-p-toxic");
+    completeCards(dir, [c2.id], { status: "failed", failureReason: FAILURE_REASON.STREAM_BROKEN });
+
+    const toxicChild = enqueueRetryCard(dir, c2.id, {
+      failureReason: FAILURE_REASON.STREAM_BROKEN,
+      resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+    });
+    assert.equal(toxicChild.ok, true);
+    assert.equal(toxicChild.inherited, false);
+    assert.equal(toxicChild.poisoned, true);
+    assert.equal(toxicChild.row.retry_of_id, c2.id);
+    assert.equal(toxicChild.row.session_id, null);
+    assert.equal(toxicChild.row.session_inherited, false);
+    assert.equal(toxicChild.row.poisoned_sessions[0].sessionId, "sid-p-toxic");
+
+    // ResumeRejected.REJECTED also poisons and prevents inheritance on retry child row.
+    const rejectedChild = buildRetryCardRow(
+      { id: "X-1", card: "X", session_id: "sid-rej", failure_reason: FAILURE_REASON.UNKNOWN },
+      { failureReason: FAILURE_REASON.UNKNOWN, resumeRejected: RESUME_REJECTED.REJECTED },
+    );
+    assert.equal(rejectedChild.inherited, false);
+    assert.equal(rejectedChild.poisoned, true);
+    assert.equal(rejectedChild.row.session_id, null);
+    assert.equal(rejectedChild.row.poisoned_sessions[0].reason, "resume_rejected");
+  });
 });

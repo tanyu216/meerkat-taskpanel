@@ -21,6 +21,7 @@ import {
   createPerSessionAdapter,
 } from "../../src/orchestrator/kind-session.mjs";
 import { isTransientTurnError } from "../../src/orchestrator/turn-errors.mjs";
+import { RESUME_REJECTED } from "../../src/orchestrator/resume-lifecycle.mjs";
 
 const temps = [];
 function makeTempDir() {
@@ -183,8 +184,76 @@ describe("createPerSessionAdapter — lifecycle, EPIPE, cleanExit, and TP-0419 s
     const session = pool.openSession({ cwd: dir, sessionId: "expected-id" });
     const res = await session.send("go");
     assert.equal(res.resumeFailed, true);
+    assert.equal(res.resumeMismatch, true);
+    assert.equal(res.resumeRejected, RESUME_REJECTED.REJECTED);
     assert.equal(res.sessionId, "other-id");
     await pool.close();
+  });
+
+  it("emits early session_id event, counts toolsObserved per turn, and reports tri-state resumeRejected", async () => {
+    const dir = makeTempDir();
+    const events = [];
+    const bin = makeFakeCli(
+      dir,
+      "bm09-harness.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "with-tools") {
+          console.log(JSON.stringify({ type: "tool_start", sessionId: "early-sid-1", id: "t-1", obs: { kind: "file-read", path: "/skills/a/SKILL.md" } }));
+          console.log(JSON.stringify({ type: "tool_end", id: "t-1", ok: true }));
+          console.log(JSON.stringify({ type: "done", result: "ran-tool" }));
+          return;
+        }
+        if (prompt === "no-tools") {
+          console.log(JSON.stringify({ type: "done", result: "clean" }));
+          return;
+        }
+        if (prompt === "crash-1") {
+          process.exit(1);
+        }
+        if (prompt === "crash-0") {
+          process.exit(0);
+        }
+      });
+      `,
+    );
+
+    const pool = createEchoPool({ opts: {}, log: () => {}, bin, onEvent: (e) => events.push(e) });
+    const s = pool.openSession({ cwd: dir });
+    const r1 = await s.send("with-tools");
+    assert.equal(r1.ok, true);
+    assert.equal(r1.toolsObserved, 1);
+    assert.equal(r1.resumeRejected, RESUME_REJECTED.NOT_REJECTED);
+    const sidEvents = events.filter((e) => e.type === "session_id");
+    assert.equal(sidEvents.length, 1, "learnSessionId emits session_id immediately on first id");
+    assert.equal(sidEvents[0].sessionId, "early-sid-1");
+
+    const r2 = await s.send("no-tools");
+    assert.equal(r2.ok, true);
+    assert.equal(r2.toolsObserved, 0, "toolsObserved resets to 0 on next turn");
+    await pool.close();
+
+    // Opaque non-zero exit on resume -> fail-closed unknown (not rejected, not not_rejected).
+    const pUnknown = createEchoPool({ opts: {}, log: () => {}, bin });
+    const sUnknown = pUnknown.openSession({ cwd: dir, sessionId: "sid-resumed" });
+    const rUnknown = await sUnknown.send("crash-1");
+    assert.equal(rUnknown.ok, false);
+    assert.equal(rUnknown.resumeFailed, true);
+    assert.equal(rUnknown.resumeRejected, RESUME_REJECTED.UNKNOWN);
+    assert.equal(rUnknown.toolsObserved, 0);
+    await pUnknown.close();
+
+    // Clean exit on resume -> checked not_rejected.
+    const pClean = createEchoPool({ opts: {}, log: () => {}, bin });
+    const sClean = pClean.openSession({ cwd: dir, sessionId: "sid-resumed" });
+    const rClean = await sClean.send("crash-0");
+    assert.equal(rClean.ok, false);
+    assert.equal(rClean.cleanExit, true);
+    assert.equal(rClean.resumeRejected, RESUME_REJECTED.NOT_REJECTED);
+    await pClean.close();
   });
 });
 
