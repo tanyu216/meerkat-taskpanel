@@ -91,6 +91,18 @@ describe("verify_skill_copy — the copy landed (BM-18)", () => {
     assert.notEqual(run.status, 0);
     assert.match(run.stderr, /reconcile failed/);
   });
+
+  it("refuses a SKILL.md that is a directory rather than a regular file and preserves caller globals", () => {
+    const { dest } = copiedSkill();
+    mkdirSync(join(dest, "SKILL.md"), { recursive: true });
+    const run = runCommon(
+      'dest="caller-dest"; label="caller-label"; rc=0; verify_skill_copy "$2" "$3" || rc=$?; printf "dest=%s label=%s rc=%s\\n" "$dest" "$label" "$rc"',
+      { args: [dest, "claude"] },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stderr, /reconcile failed/);
+    assert.match(run.stdout, /dest=caller-dest label=caller-label rc=1/);
+  });
 });
 
 /** `cp -R` semantics for the fixture, via shell (the tests' PATH carries no coreutils guarantee). */

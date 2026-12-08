@@ -1101,13 +1101,14 @@ fi
 # design — the failure paths run on shell builtins alone.
 # ---------------------------------------------------------------------------
 preflight_dir_ok() {
-  # <path> <what> — refuse a regular file, dangling symlink, or anything that is
-  # not a directory sitting at the destination or along its ancestor chain where
-  # mkdir -p must walk.
+  # <path> <what> [remedy] — refuse a regular file, dangling symlink, or anything
+  # that is not a directory sitting at the destination or along its ancestor chain
+  # where mkdir -p must walk.
   preflight_check="$1"
+  preflight_remedy="${3:-choose another --prefix}"
   while [ ! -d "$preflight_check" ]; do
     if [ -e "$preflight_check" ] || [ -L "$preflight_check" ]; then
-      echo "install.sh: preflight: $2 exists and is not a directory: $preflight_check — remove or rename it, or choose another --prefix" >&2
+      echo "install.sh: preflight: $2 exists and is not a directory: $preflight_check — remove or rename it, or $preflight_remedy" >&2
       return 1
     fi
     case "$preflight_check" in
@@ -1122,10 +1123,11 @@ preflight_dir_ok() {
 }
 
 preflight_writable() {
-  # <path> <what> — the deepest existing ancestor must be writable, or the
-  # install's mkdir -p fails midway. A path that does not exist yet walks up to
-  # the first directory that does.
+  # <path> <what> [remedy] — the deepest existing ancestor must be writable, or
+  # the install's mkdir -p fails midway. A path that does not exist yet walks up
+  # to the first directory that does.
   preflight_check="$1"
+  preflight_remedy="${3:-choose another --prefix}"
   while [ ! -d "$preflight_check" ]; do
     case "$preflight_check" in
       /*) preflight_parent="${preflight_check%/*}"; [ -z "$preflight_parent" ] && preflight_parent="/" ;;
@@ -1136,7 +1138,7 @@ preflight_writable() {
     preflight_check="$preflight_parent"
   done
   if [ ! -w "$preflight_check" ]; then
-    echo "install.sh: preflight: $2 is not writable (checked $preflight_check) — fix the permissions, or choose another --prefix" >&2
+    echo "install.sh: preflight: $2 is not writable (checked $preflight_check) — fix the permissions, or $preflight_remedy" >&2
     return 1
   fi
   return 0
@@ -1164,8 +1166,12 @@ if [ -z "$DRY_RUN" ]; then
     preflight_writable "$preflight_dir" "$preflight_what" || preflight_status=1
   done
   if [ "$HAS_KIND_TARGET" = "1" ]; then
-    preflight_dir_ok "$(config_root)" "the per-kind config root ($(config_root))" || preflight_status=1
-    preflight_writable "$(config_root)" "the per-kind config root ($(config_root))" || preflight_status=1
+    preflight_config_root="$(config_root)"
+    if preflight_dir_ok "$preflight_config_root" "the per-kind config root ($preflight_config_root)" "set MEERKAT_TASKPANEL_CONFIG_DIR to a writable directory"; then
+      preflight_writable "$preflight_config_root" "the per-kind config root ($preflight_config_root)" "set MEERKAT_TASKPANEL_CONFIG_DIR to a writable directory" || preflight_status=1
+    else
+      preflight_status=1
+    fi
   fi
 
   # The port, only when the taskd guard step will actually load the unit — the

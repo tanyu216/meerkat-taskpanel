@@ -21,7 +21,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { dirname, join, resolve } from "node:path";
@@ -157,13 +157,15 @@ describe("portPreflight — the decision", () => {
       assert.equal(answer.status, "refuse");
       assert.match(answer.reason, new RegExp(String(freePort)));
     } finally {
+      dead.closeAllConnections?.();
       dead.close();
+      await once(dead, "close");
     }
-    // A port nothing holds, right next to the one that was occupied.
+    // The same port, now closed, is free.
     const answer = await portPreflight({
       planFn: () => ({ manager: "fake" }),
       envFile: join(tempDir("tp-preflight-env-"), ".env"),
-      port: freePort + 1,
+      port: freePort,
     });
     proceed(answer);
   });
@@ -284,5 +286,105 @@ describe("install.sh preflight — fails before any write (BM-18)", () => {
     assert.notEqual(run.status, 0);
     assert.match(run.stderr, /preflight/);
     assert.match(run.stderr, /\.meerkat-taskpanel/);
+  });
+
+  /**
+   * Build a minimal standalone checkout copy under `destRepo` so tests can
+   * control permissions on the repo root and its grandparent independently of
+   * the live workspace (works offline and inside Docker where `.git` is absent).
+   */
+  function makeCheckoutCopy(destRepo) {
+    mkdirSync(join(destRepo, "scripts"), { recursive: true });
+    cpSync(join(ROOT, "install.sh"), join(destRepo, "install.sh"));
+    cpSync(join(ROOT, "scripts", "install"), join(destRepo, "scripts", "install"), { recursive: true });
+    symlinkSync(join(ROOT, "skills"), join(destRepo, "skills"));
+    symlinkSync(join(ROOT, "src"), join(destRepo, "src"));
+    symlinkSync(join(ROOT, "package.json"), join(destRepo, "package.json"));
+    return destRepo;
+  }
+
+  function cleanConfigEnv(overrides = {}) {
+    const env = {
+      ...process.env,
+      MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
+      MEERKAT_TASKPANEL_SKIP_HUB_STOP: "1",
+      MEERKAT_TASKPANEL_SUPERVISOR: "none",
+      ...overrides,
+    };
+    delete env.MEERKAT_TASKPANEL_CONFIG_DIR;
+    delete env.MEERKAT_TASKPANEL_REPO;
+    if ("MEERKAT_TASKPANEL_CONFIG_DIR" in overrides) {
+      env.MEERKAT_TASKPANEL_CONFIG_DIR = overrides.MEERKAT_TASKPANEL_CONFIG_DIR;
+    }
+    return env;
+  }
+
+  it("does not false-refuse when the checkout's grandparent is read-only (shallow /app or ~/repo)", (t) => {
+    if (process.getuid?.() === 0) {
+      t.skip("root bypasses POSIX mode 0555");
+      return;
+    }
+    const outer = makeTempDir();
+    const grandparent = join(outer, "grandparent");
+    const repo = makeCheckoutCopy(join(grandparent, "parent", "repo"));
+    const home = makeTempDir();
+    const envFile = join(makeTempDir(), ".env");
+    chmodSync(grandparent, 0o555);
+    try {
+      const run = spawnSync("bash", [join(repo, "install.sh"), "--target", "claude", "--prefix", home, "--yes"], {
+        cwd: repo,
+        encoding: "utf8",
+        env: cleanConfigEnv({ MEERKAT_TASKPANEL_ENV_FILE: envFile }),
+      });
+      assert.equal(run.status, 0, `stdout:\n${run.stdout}\nstderr:\n${run.stderr}`);
+      assert.equal(existsSync(join(home, ".claude", "skills", "meerkat-cli", "SKILL.md")), true);
+      assert.equal(existsSync(join(repo, ".env.claude")), true, "per-kind config lands in the repo root");
+    } finally {
+      chmodSync(grandparent, 0o755);
+    }
+  });
+
+  it("refuses a read-only config root before any write even when its grandparent is writable", (t) => {
+    if (process.getuid?.() === 0) {
+      t.skip("root bypasses POSIX mode 0555");
+      return;
+    }
+    const outer = makeTempDir();
+    const repo = makeCheckoutCopy(join(outer, "writable-grandparent", "parent", "repo"));
+    const home = makeTempDir();
+    const envFile = join(makeTempDir(), ".env");
+    chmodSync(repo, 0o555);
+    try {
+      const run = spawnSync("bash", [join(repo, "install.sh"), "--target", "claude", "--prefix", home, "--yes"], {
+        cwd: outer,
+        encoding: "utf8",
+        env: cleanConfigEnv({ MEERKAT_TASKPANEL_ENV_FILE: envFile }),
+      });
+      assert.equal(run.status, 2, `expected exit 2, got ${run.status}\nstdout:\n${run.stdout}\nstderr:\n${run.stderr}`);
+      assert.match(run.stderr, /preflight/);
+      assert.match(run.stderr, /not writable/);
+      assert.match(run.stderr, /MEERKAT_TASKPANEL_CONFIG_DIR/);
+      assert.equal(existsSync(join(home, ".claude")), false, "no skills were installed");
+      assert.equal(existsSync(envFile), false, "the .env seed never ran");
+    } finally {
+      chmodSync(repo, 0o755);
+    }
+  });
+
+  it("refuses a regular file occupying MEERKAT_TASKPANEL_CONFIG_DIR before any write", () => {
+    const home = makeTempDir();
+    const envFile = join(makeTempDir(), ".env");
+    const blockedConfig = join(makeTempDir(), "not-a-dir");
+    writeFileSync(blockedConfig, "occupied\n", "utf8");
+    const run = runInstall(["--target", "claude", "--prefix", home, "--yes"], {
+      MEERKAT_TASKPANEL_ENV_FILE: envFile,
+      MEERKAT_TASKPANEL_CONFIG_DIR: blockedConfig,
+      MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE: "1",
+    });
+    assert.equal(run.status, 2);
+    assert.match(run.stderr, /preflight/);
+    assert.match(run.stderr, /not a directory/);
+    assert.equal(existsSync(join(home, ".claude")), false, "no skills were installed");
+    assert.equal(existsSync(envFile), false, "the .env seed never ran");
   });
 });

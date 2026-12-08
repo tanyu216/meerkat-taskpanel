@@ -67,4 +67,10 @@ describe("scripts/install/test.sh — the installer's own test (BM-18)", () => {
       chmodSync(locked, 0o755);
     }
   }, 5 * 60 * 1000);
+
+  it("refuses --prefix / instead of cleaning root directories", () => {
+    const run = runSelfTest(["--prefix", "/"]);
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /must not be \//);
+  });
 });

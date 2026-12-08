@@ -66,6 +66,7 @@ command -v bash >/dev/null 2>&1 || fail "bash is not on PATH"
 LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/meerkat-taskpanel-selftest-logs-XXXXXX")"
 if [ -n "$PREFIX_ARG" ]; then
   SANDBOX="$(cd "$PREFIX_ARG" && pwd)" || fail "--prefix directory does not exist: $PREFIX_ARG"
+  [ "$SANDBOX" != "/" ] || fail "--prefix must not be /"
   rm -rf "$SANDBOX/home" "$SANDBOX/env" "$SANDBOX/config" 2>/dev/null || true
   trap 'rm -rf "$LOG_DIR"' EXIT
 else

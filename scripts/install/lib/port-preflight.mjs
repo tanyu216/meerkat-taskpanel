@@ -10,8 +10,11 @@
  * readiness probe turns into "loaded … /health did not answer". This preflight
  * closes that gap with the same signal the CLI trusts:
  *
- *   1. Where no user service manager exists the guard cannot load, and the port
- *      check is skipped (`enablePlan`, the guard's own definition — one answer).
+ *   1. On platforms where `enablePlan` returns `null` (neither darwin nor
+ *      linux), the guard cannot load and the port check is skipped (one
+ *      definition shared with the guard). On darwin/linux containers without a
+ *      live service manager, callers bypass the guard with
+ *      `MEERKAT_TASKPANEL_SKIP_TASKD_SERVICE=1` or `--no-automation`.
  *   2. The port is read the way the board will read it: `TASKD_PORT` from the
  *      env file this install seeds/keeps, else the engine default.
  *   3. Port free → proceed. Port held **and** `/health` there answers as a
@@ -118,7 +121,6 @@ export async function portPreflight(options = {}) {
       home: planOptions.home ?? homedir(),
       env: planOptions.env ?? process.env,
       launchdUnit: paths.launchdUnit,
-      launchdAgentUnit: paths.launchAgentUnit,
       launchAgentUnit: paths.launchAgentUnit,
       systemdUnit: paths.systemdUnit,
     });
