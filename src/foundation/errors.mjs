@@ -255,6 +255,11 @@ export const ERROR_CODES = Object.freeze({
   CLAIM_ON_BACKLOG: spec(409, "A backlog task cannot hold a claim."),
   IDENTIFIER_CONFLICT: spec(409, "Identifier already exists in this project."),
   SESSION_DUPLICATE: spec(409, "Agent session already registered for (task, seg, owner)."),
+  // 0014 — the partial unique index `ux_sessions_one_inflight` refusing a second
+  // `running` row for one card: a duplicate dispatch, not a key collision. A
+  // caller must be able to branch this off `SESSION_DUPLICATE` (same natural
+  // key, an upsert that lost a race) — the two name different facts.
+  SESSION_IN_FLIGHT: spec(409, "This card already has an in-flight run; close it before starting another."),
   NOT_FOUND: spec(404, "Not found."),
   // 0007 — an intake request id that is not on the board. Writes on a request
   // that is already terminal converge on the row instead of naming this code;
@@ -378,6 +383,8 @@ export const SQL_CONSTRAINT_CODES = Object.freeze([
   "ID_CONFLICT",
   "CLAIM_ON_BACKLOG",
   "SESSION_DUPLICATE",
+  // 0014 — `ux_sessions_one_inflight` (the per-card in-flight run index).
+  "SESSION_IN_FLIGHT",
   "DICTIONARY_CONFLICT",
   "LABEL_CONFLICT",
   // Not a constraint failure, but the same seam: `mapSqliteError` turns

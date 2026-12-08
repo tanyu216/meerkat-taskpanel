@@ -317,6 +317,10 @@
       "http": 409
     },
     {
+      "code": "SESSION_IN_FLIGHT",
+      "http": 409
+    },
+    {
       "code": "SINGLE_PARENT_VIOLATION",
       "http": 409
     },
