@@ -38,6 +38,7 @@ import {
   STATUS_IN_REVIEW,
   STATUS_TODO,
   AGENT_ENV,
+  LANE_ENV,
   BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
@@ -1131,12 +1132,19 @@ export function createSessionPool(input = {}) {
         : storedAge < sessionMaxAgeMs
           ? stored?.sessionId ?? null
           : null;
+    // TP-0594 — a restricted lane's board surface rides the session environment:
+    // the CLI gate reads TASKCTL_LANE, so the pin is an environment fact like
+    // TASKCTL_AGENT (TP-0567), present on every turn of the lane including the
+    // resumed ones.
+    const laneEnv =
+      options.role === "director" ? { [LANE_ENV]: "director" } : null;
     const handle = getKindPool(actorKind).openSession({
       cwd: options.cwd,
       sessionId: resumeId,
       role: options.role,
       skillPath: options.skillPath ?? null,
       systemPrompt: options.systemPrompt ?? null,
+      ...(laneEnv === null ? {} : { agentEnv: laneEnv }),
     });
     const entry = {
       key,
@@ -2829,7 +2837,7 @@ export function createSessionPool(input = {}) {
     // BM-03 — the failure_reason decides the retry. A whitelisted
     // infrastructure failure rides the attempt bound below; an agent, config
     // or unknown failure parks the card at once, because a retry re-spends a
-    // paid turn on a failure that will repeat (docs/adr/0049).
+    // paid turn on a failure that will repeat (docs/adr/0050).
     const reason = classifyTurnError(outcome ?? error);
     if (!isRetryableFailureReason(reason)) {
       // The park re-reads the card first: a card the human moved while the

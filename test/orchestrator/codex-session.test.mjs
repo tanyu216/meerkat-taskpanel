@@ -30,7 +30,7 @@ import { createInterface } from "node:readline";
 const base = dirname(process.argv[1]);
 appendFileSync(join(base, "pids"), process.pid + "\\n");
 appendFileSync(join(base, "argv.jsonl"), JSON.stringify(process.argv.slice(2)) + "\\n");
-appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT }) + "\\n");
+appendFileSync(join(base, "env.jsonl"), JSON.stringify({ pid: process.pid, kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT, lane: process.env.TASKCTL_LANE }) + "\\n");
 
 let nextThread = 1;
 let threadCwd = process.cwd();
@@ -176,6 +176,7 @@ function readLines(path) {
 function withoutAmbientAgent(env) {
   const copy = { ...env };
   delete copy.TASKCTL_AGENT;
+  delete copy.TASKCTL_LANE;
   return copy;
 }
 
@@ -351,6 +352,81 @@ describe("codex resident session", () => {
     const [env] = readLines(f.envFile);
     assert.equal(env.agent, undefined, "no agentEnv, no TASKCTL_AGENT on the server");
     await session.close();
+  });
+
+  it("isolates a director lane from an unpinned session opened first (no fail-open bypass)", async (t) => {
+    // TP-0594 R3 — Case 1: unpinned worker opens first (key ""), then director
+    // opens with agentEnv: { TASKCTL_LANE: "director" }. They must NOT share one
+    // app-server, or the director runs without TASKCTL_LANE and bypasses the gate.
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+
+    const unpinned = pool.openSession({ cwd: f.app, role: "worker" });
+    const director1 = pool.openSession({
+      cwd: f.api,
+      role: "director",
+      agentEnv: { TASKCTL_LANE: "director" },
+    });
+    const director2 = pool.openSession({
+      cwd: f.app,
+      role: "director",
+      agentEnv: { TASKCTL_LANE: "director" },
+    });
+    for (const session of [unpinned, director1, director2]) {
+      assert.equal((await session.send("hello", { timeoutMs: 5000 })).ok, true);
+    }
+
+    const envs = readLines(f.envFile);
+    assert.equal(envs.length, 2, "two distinct app-servers: unpinned and director");
+    assert.equal(new Set(readFileSync(f.pids, "utf8").trim().split("\n")).size, 2, "two processes");
+    const unpinnedEnv = envs.find((row) => row.lane === undefined);
+    const directorEnv = envs.find((row) => row.lane === "director");
+    assert.ok(unpinnedEnv, "unpinned server keeps TASKCTL_LANE unset");
+    assert.ok(directorEnv, "director server carries TASKCTL_LANE=director");
+    assert.notEqual(unpinnedEnv.pid, directorEnv.pid, "distinct server PIDs");
+    assert.equal(pool.pid, unpinnedEnv.pid, "pool.pid stays bound to the unpinned slot");
+    assert.equal(pool.size, 3, "second director session reuses the director server");
+    for (const session of [unpinned, director1, director2]) await session.close();
+  });
+
+  it("isolates an unpinned session from a director lane opened first (no cross-lane contamination)", async (t) => {
+    // TP-0594 R3 — Case 2: director opens first with TASKCTL_LANE=director, then
+    // an unpinned worker/reviewer opens without agentEnv. The worker must NOT
+    // inherit TASKCTL_LANE=director from the director's app-server.
+    const f = fixture(t);
+    const pool = createCodexPool({
+      opts: {},
+      bin: f.bin,
+      log: f.log,
+      env: withoutAmbientAgent({ ...process.env, TASKCTL_ACTOR_KIND: "codex" }),
+    });
+    t.after(() => pool.close());
+
+    const director = pool.openSession({
+      cwd: f.api,
+      role: "director",
+      agentEnv: { TASKCTL_LANE: "director" },
+    });
+    assert.equal((await director.send("hello", { timeoutMs: 5000 })).ok, true);
+    assert.equal(pool.pid, null, "pool.pid is null before any unpinned session opens");
+
+    const unpinned = pool.openSession({ cwd: f.app, role: "reviewer" });
+    assert.equal((await unpinned.send("hello", { timeoutMs: 5000 })).ok, true);
+
+    const envs = readLines(f.envFile);
+    assert.equal(envs.length, 2, "two distinct app-servers: director then unpinned");
+    assert.equal(new Set(readFileSync(f.pids, "utf8").trim().split("\n")).size, 2, "two processes");
+    assert.equal(envs[0].lane, "director", "first server is the director lane");
+    assert.equal(envs[1].lane, undefined, "second server is unpinned without TASKCTL_LANE");
+    assert.equal(pool.pid, envs[1].pid, "pool.pid resolves to the unpinned server");
+    await director.close();
+    await unpinned.close();
   });
 
   it("keeps one thread across turns", async (t) => {

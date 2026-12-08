@@ -195,7 +195,7 @@ changing with it; it does not parse prose.
   an agent-class failure (the turn ran and produced a bad outcome), a spawn failure, or
   anything unclassifiable parks the card on the first failure with a hold that names the
   reason. A retry is a paid turn, so the whitelist is deny-by-default
-  (ADR [0049](adr/0049-failure-reasons-drive-the-retry-whitelist.md)).
+  (ADR [0050](adr/0050-failure-reasons-drive-the-retry-whitelist.md)).
 - A `processing` row whose process is gone is recovered by the resident pool's **dead-row
   scan** (`DEAD_ROW_SCAN_MS`, 1 s), armed after the startup reattach and its post-drain pass.
   It skips in-flight rows and busy session keys, never preempts a live pool's claim, and never
@@ -764,6 +764,16 @@ board write, and a kind without subagents runs each lens in-turn (ADR 0036). It 
 kind that carries the director skill, keyed per project directory, and signs every write as
 `Director`. The ladder and the question/intake protocols are in the `meerkat-director` skill;
 the queue rows are `orchestrator/questions.mjs`.
+
+The lane's board surface is an allowlist (TP-0594, ADR 0049): the pool pins `TASKCTL_LANE=director`
+on the session environment at spawn — the same environment fact as `TASKCTL_AGENT` (TP-0567) —
+and the CLI front door refuses every command outside `LANE_BOARD_VERBS.director`
+(`src/foundation/role-tools.mjs`) with `LANE_VERB_FORBIDDEN` before any board contact. The
+whitelist is the decisions' reads and writes — issue get/list/create/update/meta/move/assign,
+comment add/list, relation add/list, intake get/list/complete/fail, `project dir`,
+`role list` — and none of the work verbs; a claim, a delivery or a heartbeat from the
+decision lane is a refusal, and the row's settled/unsettled check treats a turn that could
+not write as unsettled. A human terminal carries no lane pin and keeps the whole board.
 
 ## Continuity: the same worker, resumed by id
 
