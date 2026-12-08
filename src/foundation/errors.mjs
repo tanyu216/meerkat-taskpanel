@@ -115,6 +115,13 @@ export const ERROR_CODES = Object.freeze({
     409,
     "A review card can never be marked as requiring its own review.",
   ),
+  // TP-0568 — write-side defense-in-depth: a review card's verdict report must
+  // be written by the assigned reviewer (or a human), never silently by another
+  // agent identity.
+  REVIEW_AUTHOR_MISMATCH: spec(
+    409,
+    "A review card's report must be written by its assigned reviewer (or a human).",
+  ),
   // A card may not enter `in_review`/`done` while one of its children is still
   // in flight. Manual and automatic paths apply the same rule.
   CHILDREN_OPEN: spec(409, "This card still has non-terminal child cards."),
@@ -397,6 +404,9 @@ export const JS_ONLY_CODES = Object.freeze([
   // policy and the review cards' current state), and the loop's own protocol is
   // exempt from it by design.
   "REVIEW_PENDING",
+  // TP-0568 — comparing the report author's actor id against the review card's
+  // assignee id is a write-side service gate.
+  "REVIEW_AUTHOR_MISMATCH",
   // 0032 — the coverage gate combines the task's baseline with a report body;
   // the revision CAS and the human-only prune rule are service-layer facts.
   "ACCEPTANCE_INCOMPLETE",

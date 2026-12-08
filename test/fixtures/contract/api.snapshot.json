@@ -269,6 +269,10 @@
       "http": 413
     },
     {
+      "code": "REVIEW_AUTHOR_MISMATCH",
+      "http": 409
+    },
+    {
       "code": "REVIEW_CARD_MARKER_INVALID",
       "http": 409
     },
