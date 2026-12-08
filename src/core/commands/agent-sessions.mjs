@@ -3,7 +3,11 @@
  * trail, and the resume key (§4.1).
  */
 
-import { normalizeSessionTelemetry } from "../domain/session-telemetry.mjs";
+import {
+  SESSION_SUMMARY_WINDOW_MS,
+  normalizeSessionSummaryWindow,
+  normalizeSessionTelemetry,
+} from "../domain/session-telemetry.mjs";
 import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
 import { ACTIVITY_EVENT, SESSION_STATUS } from "../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
@@ -278,4 +282,22 @@ export function listSessions(ctx, input = {}) {
     });
   }
   return ctx.repos.sessions.list(input);
+}
+
+/**
+ * TP-0612 — read-only 7d session observability summary grouped by `(role, owner_kind)`.
+ *
+ * Computes the `[since, until]` bounds from the context clock (`ctx.now()`),
+ * validates the fixed `window` vocabulary (`7d`), and delegates the aggregation
+ * formula to the repository's single SQL/JSON1 query.
+ *
+ * @param {object} ctx
+ * @param {{window?: string}} [input]
+ */
+export function summarizeSessions(ctx, input = {}) {
+  const window = normalizeSessionSummaryWindow(input.window);
+  const until = ctx.now();
+  const since = new Date(Date.parse(until) - SESSION_SUMMARY_WINDOW_MS[window]).toISOString();
+  const entries = ctx.repos.sessions.summarize({ since, until });
+  return { window, since, until, entries };
 }

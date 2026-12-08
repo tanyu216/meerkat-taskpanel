@@ -2190,6 +2190,26 @@
       }
     },
     {
+      "method": "GET",
+      "path": "/api/v1/tasks/sessions/summary",
+      "request": {
+        "body": null,
+        "query": {
+          "additionalProperties": true,
+          "properties": {
+            "window": {
+              "enum": [
+                "7d"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      }
+    },
+    {
       "method": "POST",
       "path": "/api/v1/token",
       "request": {

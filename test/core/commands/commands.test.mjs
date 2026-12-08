@@ -1173,3 +1173,252 @@ describe("commands/agent-sessions — telemetry (0013)", () => {
     }, { clock: () => now });
   });
 });
+
+describe("commands/agent-sessions — 7d summary aggregation (TP-0612)", () => {
+  const NOW = "2026-12-08T12:00:00.000Z";
+  const EXACT_7D_AGO = "2026-12-01T12:00:00.000Z";
+  const ONE_MS_BEFORE_7D = "2026-12-01T11:59:59.999Z";
+  const ONE_MS_AFTER_NOW = "2026-12-08T12:00:00.001Z";
+
+  it("aggregates turns, outcomes, duration p50/p90, cost, last_active_at and running cards by role x owner_kind", async () => {
+    let now = NOW;
+    await board(({ commands }) => {
+      // Create 10 cards for Linus@claude to pin exact nearest-rank p50 (rank 5) and p90 (rank 9).
+      const durations = [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000];
+      const outcomes = [
+        "completed", "completed", "completed", "completed", "completed",
+        "completed", "completed", "failed", "failed", "interrupted",
+      ];
+      for (let i = 0; i < 10; i += 1) {
+        now = new Date(Date.parse("2026-12-02T00:00:00.000Z") + i * 3600_000).toISOString();
+        const task = commands.createTask({ projectId: "proj", title: `linus-c-${i}`, actor: AGENT });
+        const session = commands.registerSession({
+          taskId: task.id,
+          seg: "worker",
+          owner: i === 0 ? "linus-worker" : "Linus",
+          ownerKind: "claude",
+          sessionId: `s-linus-c-${i}`,
+          actor: AGENT,
+        });
+        commands.closeSession({
+          sessionId: session.id,
+          status: outcomes[i] === "failed" ? "failed" : "closed",
+          meta: {
+            role: "Linus",
+            duration_ms: String(durations[i]),
+            cost_usd: i % 2 === 0 ? "0.10" : "0.20",
+            outcome: outcomes[i],
+          },
+          actor: AGENT,
+        });
+      }
+
+      // Same role on a different owner_kind (codex): no cost_usd in meta, even if telemetry column carries cost_usd.
+      now = "2026-12-05T10:00:00.000Z";
+      const codexTask = commands.createTask({ projectId: "proj", title: "linus-codex", actor: AGENT });
+      const codexSess = commands.registerSession({
+        taskId: codexTask.id,
+        seg: "worker",
+        owner: "Linus",
+        ownerKind: "codex",
+        sessionId: "s-linus-codex",
+        telemetry: { cost_usd: 9.99 },
+        actor: AGENT,
+      });
+      commands.closeSession({
+        sessionId: codexSess.id,
+        meta: { role: "Linus", duration_ms: "4200", outcome: "completed" },
+        actor: AGENT,
+      });
+
+      // Currently running card for Linus@claude (lowercase owner merges with Linus via case-insensitive role key).
+      now = "2026-12-08T11:30:00.000Z";
+      const runA = commands.createTask({ projectId: "proj", title: "Running A", actor: AGENT });
+      commands.registerSession({
+        taskId: runA.id,
+        seg: "worker",
+        owner: "linus",
+        ownerKind: "claude",
+        sessionId: "s-run-a",
+        actor: AGENT,
+      });
+      now = "2026-12-08T11:45:00.000Z";
+      const runB = commands.createTask({ projectId: "proj", title: "Running B", actor: AGENT });
+      commands.registerSession({
+        taskId: runB.id,
+        seg: "worker",
+        owner: "Linus",
+        ownerKind: "claude",
+        sessionId: "s-run-b",
+        actor: AGENT,
+      });
+
+      // Another role with only a running session (0 settled turns -> null duration & null cost).
+      now = "2026-12-08T11:50:00.000Z";
+      const jobsRun = commands.createTask({ projectId: "proj", title: "Jobs live", actor: AGENT });
+      commands.registerSession({
+        taskId: jobsRun.id,
+        seg: "worker",
+        owner: "Jobs",
+        ownerKind: "claude",
+        sessionId: "s-jobs-run",
+        actor: AGENT,
+      });
+
+      now = NOW;
+      const summary = commands.summarizeSessions({ window: "7d" });
+      assert.equal(summary.window, "7d");
+      assert.equal(summary.since, EXACT_7D_AGO);
+      assert.equal(summary.until, NOW);
+      assert.equal(summary.entries.length, 3);
+
+      // Sorted deterministically by LOWER(role) ASC, owner_kind ASC.
+      assert.deepEqual(
+        summary.entries.map((e) => `${e.role}@${e.ownerKind}`),
+        ["Jobs@claude", "Linus@claude", "Linus@codex"],
+      );
+
+      const [jobsClaude, linusClaude, linusCodex] = summary.entries;
+      assert.deepEqual(jobsClaude, {
+        role: "Jobs",
+        ownerKind: "claude",
+        turns: 0,
+        outcomes: { completed: 0, failed: 0, interrupted: 0 },
+        durationMs: { p50: null, p90: null },
+        costUsd: null,
+        lastActiveAt: "2026-12-08T11:50:00.000Z",
+        runningTasks: [
+          {
+            taskId: jobsRun.id,
+            identifier: jobsRun.identifier,
+            title: "Jobs live",
+            sessionId: "s-jobs-run",
+            seg: "worker",
+            ts: "2026-12-08T11:50:00.000Z",
+          },
+        ],
+      });
+
+      assert.equal(linusClaude.turns, 10);
+      assert.deepEqual(linusClaude.outcomes, { completed: 7, failed: 2, interrupted: 1 });
+      assert.deepEqual(linusClaude.durationMs, { p50: 5000, p90: 9000 });
+      assert.equal(linusClaude.costUsd, 1.5);
+      assert.equal(linusClaude.lastActiveAt, "2026-12-08T11:45:00.000Z");
+      assert.deepEqual(
+        linusClaude.runningTasks.map((t) => t.identifier),
+        [runB.identifier, runA.identifier],
+        "running tasks are ordered newest first",
+      );
+
+      assert.equal(linusCodex.turns, 1);
+      assert.deepEqual(linusCodex.outcomes, { completed: 1, failed: 0, interrupted: 0 });
+      assert.deepEqual(linusCodex.durationMs, { p50: 4200, p90: 4200 });
+      assert.equal(linusCodex.costUsd, null, "missing meta cost_usd must return null, never 0 or telemetry cost");
+      assert.equal(linusCodex.lastActiveAt, "2026-12-05T10:00:00.000Z");
+      assert.deepEqual(linusCodex.runningTasks, []);
+    }, { clock: () => now });
+  });
+
+  it("enforces exact 7d window boundaries and tolerates legacy / malformed / re-registered rows", async () => {
+    let now = ONE_MS_BEFORE_7D;
+    await board(({ commands }) => {
+      // 1ms before window start -> excluded
+      const oldTask = commands.createTask({ projectId: "proj", title: "too old", actor: AGENT });
+      const oldSess = commands.registerSession({
+        taskId: oldTask.id, seg: "worker", owner: "Turing", ownerKind: "claude", sessionId: "s-old", actor: AGENT,
+      });
+      commands.closeSession({
+        sessionId: oldSess.id,
+        meta: { role: "Turing", duration_ms: "99999", cost_usd: "5.00", outcome: "completed" },
+        actor: AGENT,
+      });
+
+      // Exactly at window start (7d ago to the ms) -> included
+      now = EXACT_7D_AGO;
+      const edgeTask = commands.createTask({ projectId: "proj", title: "at start edge", actor: AGENT });
+      const edgeSess = commands.registerSession({
+        taskId: edgeTask.id, seg: "worker", owner: "Turing", ownerKind: "claude", sessionId: "s-edge", actor: AGENT,
+      });
+      commands.closeSession({
+        sessionId: edgeSess.id,
+        meta: { role: "Turing", duration_ms: "1500", cost_usd: "0", outcome: "completed" },
+        actor: AGENT,
+      });
+
+      // Legacy row inside 7d (no analytics keys) + malformed non-numeric cost/duration -> null, never 0
+      now = "2026-12-06T00:00:00.000Z";
+      const legacyTask = commands.createTask({ projectId: "proj", title: "legacy", actor: AGENT });
+      const legacySess = commands.registerSession({
+        taskId: legacyTask.id, seg: "worker", owner: "Worker", ownerKind: "pi", sessionId: "s-legacy", actor: AGENT,
+      });
+      commands.closeSession({
+        sessionId: legacySess.id,
+        meta: { cost_usd: "not-a-number", duration_ms: "bad" },
+        actor: AGENT,
+      });
+
+      // Re-registered running row that previously closed with stale analytics -> running row must not count as settled
+      now = "2026-12-07T00:00:00.000Z";
+      const reregTask = commands.createTask({ projectId: "proj", title: "rereg", actor: AGENT });
+      const reregSess = commands.registerSession({
+        taskId: reregTask.id, seg: "worker", owner: "Reviewer", ownerKind: "claude", sessionId: "s-rereg", actor: AGENT,
+      });
+      commands.closeSession({
+        sessionId: reregSess.id,
+        meta: { role: "Reviewer", duration_ms: "8000", cost_usd: "0.75", outcome: "completed" },
+        actor: AGENT,
+      });
+      now = "2026-12-08T10:00:00.000Z";
+      commands.registerSession({
+        taskId: reregTask.id, seg: "worker", owner: "Reviewer", ownerKind: "claude", sessionId: "s-rereg", actor: AGENT,
+      });
+
+      // 1ms after `until` -> excluded
+      now = ONE_MS_AFTER_NOW;
+      const futureTask = commands.createTask({ projectId: "proj", title: "future", actor: AGENT });
+      const futureSess = commands.registerSession({
+        taskId: futureTask.id, seg: "worker", owner: "Turing", ownerKind: "claude", sessionId: "s-future", actor: AGENT,
+      });
+      commands.closeSession({
+        sessionId: futureSess.id,
+        meta: { role: "Turing", duration_ms: "7777", cost_usd: "9.00", outcome: "failed" },
+        actor: AGENT,
+      });
+
+      now = NOW;
+      const summary = commands.summarizeSessions();
+      const byKey = new Map(summary.entries.map((e) => [`${e.role}@${e.ownerKind}`, e]));
+
+      // Turing: only the exact-7d-ago row counted; explicit cost "0" stays 0 (distinguishable from missing null).
+      const turing = byKey.get("Turing@claude");
+      assert.equal(turing.turns, 1);
+      assert.deepEqual(turing.outcomes, { completed: 1, failed: 0, interrupted: 0 });
+      assert.deepEqual(turing.durationMs, { p50: 1500, p90: 1500 });
+      assert.equal(turing.costUsd, 0, "explicit numeric 0 cost is preserved as 0");
+      assert.equal(turing.lastActiveAt, EXACT_7D_AGO);
+
+      // Worker@pi: malformed strings yield null (not 0) for both cost and duration.
+      const worker = byKey.get("Worker@pi");
+      assert.equal(worker.turns, 0);
+      assert.deepEqual(worker.durationMs, { p50: null, p90: null });
+      assert.equal(worker.costUsd, null);
+
+      // Reviewer@claude: currently running, stale round-1 meta does not inflate settled turns/cost.
+      const reviewer = byKey.get("Reviewer@claude");
+      assert.equal(reviewer.turns, 0);
+      assert.deepEqual(reviewer.durationMs, { p50: null, p90: null });
+      assert.equal(reviewer.costUsd, null);
+      assert.equal(reviewer.runningTasks.length, 1);
+      assert.equal(reviewer.runningTasks[0].identifier, reregTask.identifier);
+    }, { clock: () => now });
+  });
+
+  it("refuses any window other than 7d", async () => {
+    await board(({ commands }) => {
+      assert.throws(
+        () => commands.summarizeSessions({ window: "30d" }),
+        (err) => err.code === "VALIDATION_FAILED" && err.details.field === "window",
+      );
+    });
+  });
+});
