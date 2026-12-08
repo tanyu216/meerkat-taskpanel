@@ -1241,7 +1241,7 @@ describe("repositories/sessions and attachments and activities", () => {
     });
   });
 
-  it("isolates cross-platform sessions and telemetry for the same (task, seg, owner) (ADR 0051)", async () => {
+  it("isolates cross-platform sessions and telemetry for the same (task, seg, owner) (ADR 0052)", async () => {
     await board(({ repos }) => {
       const task = makeTask(repos);
       const claude = repos.sessions.upsertByNaturalKey({

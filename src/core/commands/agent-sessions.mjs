@@ -69,7 +69,7 @@ export function liveSessionTaskIds(repos, taskIds) {
  * enforcement for every writer, including a registration this read can race
  * with; the predicate only repeats it in JS so the common refusal is a
  * `SESSION_IN_FLIGHT` sentence instead of a raw constraint failure. A row under
- * the caller's own natural key `(seg, ownerKind, owner)` (0015 / ADR 0051) is
+ * the caller's own natural key `(seg, ownerKind, owner)` (0015 / ADR 0052) is
  * never a twin: re-registering the same platform lane is the
  * `ux_sessions_natural` upsert path, which flips that row in place; a running
  * row under a different `ownerKind` IS a twin run and is refused.
@@ -182,7 +182,11 @@ export function registerSession(ctx, input) {
  * a resumed conversation can close itself without a read first.
  *
  * @param {object} ctx
- * @param {{sessionId?: string, taskId?: string, seg?: string, owner?: string, ownerKind?: string, actor?: object, status?: "closed"|"failed", telemetry?: object}} input
+ * @param {{sessionId?: string, taskId?: string, seg?: string, owner?: string, ownerKind?: string, actor?: object, status?: "closed"|"failed", meta?: object, telemetry?: object}} input
+ *   `meta` is the close's opaque metadata merge — the settle analytics
+ *   (`role`/`duration_ms`/`tokens_*`/`cost_usd`/`outcome`) ride here. Like
+ *   telemetry, an omitted object keeps the recorded keys; a supplied one
+ *   merges shallowly over them.
  */
 export function closeSession(ctx, input) {
   const actor = actorOf(input.actor ?? BOARD_ACTOR);
@@ -190,16 +194,18 @@ export function closeSession(ctx, input) {
   // Close is a merge: a reaper or a caller with no snapshot passes nothing and
   // the recorded telemetry survives (0013, plan §10).
   const telemetry = normalizeSessionTelemetry(input.telemetry);
+  requireSessionMeta(input.meta);
 
   return transaction(
     ctx.db,
     () => {
       const session = input.sessionId !== undefined
-        ? ctx.repos.sessions.close(input.sessionId, { ts: now, status: input.status ?? SESSION_STATUS.CLOSED, telemetry })
+        ? ctx.repos.sessions.close(input.sessionId, { ts: now, status: input.status ?? SESSION_STATUS.CLOSED, meta: input.meta, telemetry })
         : ctx.repos.sessions.closeByNaturalKey(input.taskId, input.seg, input.owner, {
             ownerKind: input.ownerKind,
             ts: now,
             status: input.status ?? SESSION_STATUS.CLOSED,
+            meta: input.meta,
             telemetry,
           });
       ctx.repos.activities.append({

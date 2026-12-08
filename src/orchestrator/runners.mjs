@@ -332,7 +332,7 @@ export async function runPollTick(deps) {
 
     // Atomic claim first: the board (not the supervisor) decides the winner.
     // Carry the dispatch-resolved target actorKind so `tasks.claimed_kind` and
-    // the board's platform-lock gate match the actual executing platform (ADR 0051).
+    // the board's platform-lock gate match the actual executing platform (ADR 0052).
     const claimOptions = {
       ifVersion: claimVersion,
       ...(claimActorKind === undefined ? {} : { actorKind: claimActorKind }),

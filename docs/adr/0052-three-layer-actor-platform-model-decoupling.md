@@ -1,4 +1,4 @@
-# 0051 — Three-layer decoupling: Actor as role identity, platform and model as runtime attributes
+# 0052 — Three-layer decoupling: Actor as role identity, platform and model as runtime attributes
 
 ## Status
 

@@ -478,6 +478,11 @@
     },
     {
       "value": "unknown",
+      "file": "src/orchestrator/turn-errors.mjs",
+      "count": 1
+    },
+    {
+      "value": "unknown",
       "file": "src/orchestrator/workspace.mjs",
       "count": 8
     }

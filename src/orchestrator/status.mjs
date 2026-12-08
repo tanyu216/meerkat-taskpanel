@@ -30,7 +30,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
-import { UNKNOWN_VALUE } from "../foundation/constants.mjs";
+import { CLI_EXIT, UNKNOWN_VALUE } from "../foundation/constants.mjs";
 import { installEntryCrashGuard } from "../foundation/crash-guard.mjs";
 import { pidMatches } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
@@ -486,16 +486,14 @@ export async function main(argv, env = process.env, deps = {}, io = {}) {
   const rest = argv.filter((arg) => !own.has(arg));
   if (flags.includes("--take-over") && flags.includes("--stop")) {
     writeErr("status: choose one of --take-over or --stop\n");
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
 
   let opts;
   try {
     opts = parseArgs(rest, env);
   } catch (error) {
     writeErr(`status: ${error.message}\n`);
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   if (opts.help) {
     writeOut(`${USAGE}\n`);
     return 0;

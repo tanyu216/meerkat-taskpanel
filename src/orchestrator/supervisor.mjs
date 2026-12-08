@@ -25,7 +25,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { installEntryCrashGuard, registerLongLivedEntry } from "../foundation/crash-guard.mjs";
-import { DIRECTOR_SKILL_NAME, VERSION } from "../foundation/constants.mjs";
+import { CLI_EXIT, DIRECTOR_SKILL_NAME, VERSION } from "../foundation/constants.mjs";
 import { readJsonFile, writeJsonFile } from "../foundation/daemon-state.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 import { statePathsForDir, STOP_DRAIN_MS } from "../foundation/loop-state.mjs";
@@ -215,8 +215,7 @@ export async function main(argv, env = process.env, io = {}) {
     opts = parseArgs(argv, env);
   } catch (error) {
     writeErr(`supervisor: ${error.message}\n`);
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   if (opts.help) {
     writeOut(USAGE);
     return 0;
@@ -232,8 +231,7 @@ export async function main(argv, env = process.env, io = {}) {
     mode = selectMode(opts);
   } catch (error) {
     writeErr(`supervisor: ${error.message}\n`);
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
 
   const log = createLogger(opts);
 

@@ -132,7 +132,7 @@ describe("cli/issue wait — the worker's bounded hold", () => {
     });
     const result = await waitCommand.run(ctxFor(client, { timeout: 20 }));
     assert.equal(result.data.outcome, "timeout");
-    assert.equal(exitOf(result), 3);
+    assert.equal(exitOf(result), 6);
   });
 
   it("escalates immediately when the director parks the card for a human", async () => {
@@ -143,7 +143,7 @@ describe("cli/issue wait — the worker's bounded hold", () => {
     const result = await waitCommand.run(ctxFor(client));
     assert.equal(result.data.outcome, "escalated");
     assert.equal(result.data.status, "awaiting");
-    assert.equal(exitOf(result), 3);
+    assert.equal(exitOf(result), 6);
   });
 
   it("stops when the card leaves the work states", async () => {
@@ -151,7 +151,7 @@ describe("cli/issue wait — the worker's bounded hold", () => {
       const client = scripted({ tasks: { status }, comments: [question()] });
       const result = await waitCommand.run(ctxFor(client));
       assert.equal(result.data.outcome, "moved", status);
-      assert.equal(exitOf(result), 3);
+      assert.equal(exitOf(result), 6);
     }
   });
 
@@ -183,7 +183,7 @@ describe("cli/issue wait — the worker's bounded hold", () => {
     const result = await waitCommand.run(ctxFor(client, { timeout: 20 }));
     assert.equal(result.data.outcome, "timeout");
     assert.equal(result.data.status, "in_progress");
-    assert.equal(exitOf(result), 3);
+    assert.equal(exitOf(result), 6);
   });
 
   it("pulses the caller's heartbeat while it waits", async () => {

@@ -30,6 +30,7 @@ import {
   SYSTEM_KIND,
   UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
+import { CLI_EXIT } from "../foundation/constants.mjs";
 import { BLOCKED_REASON, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
 import {
   DISPATCH_REJECT_REASON,
@@ -155,8 +156,7 @@ async function runEntry(name, argv, env, run, validate = null) {
     opts = parseArgs(argv, env);
   } catch (err) {
     process.stderr.write(`${name}: ${err.message}\n`);
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   if (opts.help) {
     process.stdout.write(USAGE);
     return 0;
@@ -165,8 +165,7 @@ async function runEntry(name, argv, env, run, validate = null) {
     const problem = validate(opts);
     if (problem !== null) {
       process.stderr.write(`${name}: ${problem}\n`);
-      return 2;
-    }
+      return CLI_EXIT.VALIDATION;    }
   }
   return run(opts, env);
 }
@@ -1237,7 +1236,7 @@ export async function runPollOnce(opts, env = process.env) {
       // `issue claim` is the one claim path: it handles a ready `todo` card and
       // the stale re-claim/takeover that the transition table cannot express.
       // The claim uses the dispatch-resolved target `actorKind` so `claimed_kind`
-      // matches the executing worker session (ADR 0051). A planned Worker
+      // matches the executing worker session (ADR 0052). A planned Worker
       // fallback hands the version its reassignment returned, so the claim
       // cannot land on a row a human edited in between.
       const args = ["issue", "claim", identifier];
@@ -1731,7 +1730,7 @@ export async function runPatrolOnce(opts, env = process.env) {
       }
 
       // Resolve the executing platform before claiming so `tasks.claimed_kind`
-      // matches the worker session platform that will run the card (ADR 0051).
+      // matches the worker session platform that will run the card (ADR 0052).
       const patrolOpts = { ...opts, roles: patrolRoleSet, kindAvailable: patrolKindAvailable };
       const patrolCard =
         claimPlan.reassign === undefined

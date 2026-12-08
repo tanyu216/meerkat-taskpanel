@@ -86,12 +86,12 @@ describe("cli/comment", () => {
       assert.equal(fromStdin.comment.body, "from stdin");
 
       const neither = run(["comment", "add", "DEMO-0001", "--json"]);
-      assert.equal(neither.status, 2, "a comment with no --file is a usage error");
+      assert.equal(neither.status, 5, "a comment with no --file is a usage error");
       assert.equal(errorOf(neither).code, "CLI_USAGE");
 
       // The inline channel is gone, not optional: `--body` is an unknown flag.
       const inline = run(["comment", "add", "DEMO-0001", "--body", "x", "--json"]);
-      assert.equal(inline.status, 2, "--body is no longer a flag");
+      assert.equal(inline.status, 5, "--body is no longer a flag");
       assert.equal(errorOf(inline).code, "CLI_USAGE");
     });
   });
@@ -164,11 +164,11 @@ describe("cli/comment", () => {
       const body = join(dataDir, "body.md");
       writeFileSync(body, "x", "utf8");
       const bad = run(["comment", "add", "DEMO-0001", "--file", body, "--kind", "nonsense", "--json"]);
-      assert.equal(bad.status, 1);
+      assert.equal(bad.status, 5);
       assert.equal(errorOf(bad).code, "VALIDATION_FAILED");
 
       for (const verb of ["edit", "update", "delete", "rm"]) {
-        assert.equal(run(["comment", verb, "DEMO-0001"]).status, 2, `comment ${verb} must not exist`);
+        assert.equal(run(["comment", verb, "DEMO-0001"]).status, 5, `comment ${verb} must not exist`);
       }
     });
   });
@@ -189,7 +189,7 @@ describe("cli/comment — reading the body from a file", () => {
       // A `--file` that is not there is a named IO failure, not a silent empty
       // body — the path is in the message (the parseReport precedent).
       const missing = run(["comment", "add", "DEMO-0001", "--file", `${dataDir}/nope.md`, "--json"]);
-      assert.equal(missing.status, 1);
+      assert.equal(missing.status, 2);
       assert.equal(errorOf(missing).code, "CLI_IO");
       assert.match(errorOf(missing).message, /nope\.md/);
       assert.match(errorOf(missing).message, /comment body/);

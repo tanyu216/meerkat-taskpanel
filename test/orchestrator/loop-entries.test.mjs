@@ -1514,7 +1514,7 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     assert.equal(claim.includes("--if-version"), false, "no reassignment, so no version guard");
   });
 
-  it("claims a stale patrol card with the resolved target actorKind instead of opts.actorKind (ADR 0051)", () => {
+  it("claims a stale patrol card with the resolved target actorKind instead of opts.actorKind (ADR 0052)", () => {
     const dir = tempDir("tp-patrol-claim-kind-");
     const record = join(dir, "calls.jsonl");
     const script = join(dir, "claim-cli.mjs");
@@ -1541,7 +1541,7 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     assert.equal(claim[claim.indexOf("--actor-kind") + 1], "codex", "uses target actorKind, not supervisor primary");
   });
 
-  it("poll claims with the role's target actorKind when the role runs on a non-primary or fallback platform (ADR 0051)", async () => {
+  it("poll claims with the role's target actorKind when the role runs on a non-primary or fallback platform (ADR 0052)", async () => {
     const dir = tempDir("tp-poll-target-kind-");
     const app = join(dir, "app");
     mkdirSync(app, { recursive: true });
@@ -1599,7 +1599,7 @@ describe("deterministic entries (dry-run, sentinel CLI)", () => {
     assert.equal(queue.cards[0].actor_kind, "codex", "queued handoff matches the claimed platform");
   });
 
-  it("patrol claims with the role's target actorKind when recovering a stale card on a non-primary platform (ADR 0051)", async () => {
+  it("patrol claims with the role's target actorKind when recovering a stale card on a non-primary platform (ADR 0052)", async () => {
     const dir = tempDir("tp-patrol-target-kind-");
     const app = join(dir, "app");
     mkdirSync(app, { recursive: true });

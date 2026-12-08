@@ -25,6 +25,7 @@ import {
   COMMENT_KIND,
   ROLE_LANE,
   SESSION_STATUS,
+  TURN_OUTCOME,
 } from "../foundation/board-vocabulary.mjs";
 import { MEERKAT_PROCESS_DIR, cardDirRel, cardFileRel, taskDirName } from "../foundation/card-brief.mjs";
 import { acquireDirLock } from "../foundation/dir-lock.mjs";
@@ -41,6 +42,7 @@ import {
   LANE_ENV,
   BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
+import { CLI_EXIT } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 import { createCpuSampler } from "../foundation/host-cpu.mjs";
@@ -1371,9 +1373,9 @@ export function createSessionPool(input = {}) {
     return { ok: true, key: newKey };
   }
 
-  async function closeEntry(entry, { dropSession = false, boardStatus = SESSION_STATUS.CLOSED } = {}) {
+  async function closeEntry(entry, { dropSession = false, boardStatus = SESSION_STATUS.CLOSED, analytics } = {}) {
     await drainBoardSessionSync(entry);
-    closeBoardSession(entry, boardStatus);
+    closeBoardSession(entry, boardStatus, analytics);
     try {
       await entry.handle.close();
     } catch (err) {
@@ -1420,6 +1422,7 @@ export function createSessionPool(input = {}) {
     applyUsageEvent,
     registerBoardSession,
     annotateBoardSession,
+    settleAnalytics,
     closeBoardSession,
     reconcileBoardSessions,
   } = createSessionTelemetry({
@@ -1487,6 +1490,7 @@ export function createSessionPool(input = {}) {
     clearRowInterrupted,
     forgetSession,
     closeEntry,
+    settleAnalytics,
   });
 
   /**
@@ -1874,7 +1878,7 @@ export function createSessionPool(input = {}) {
             };
       // The card context rides the system prompt, so it reaches the agent at
       // `openSession` time — before, and independent of, the opener's turn.
-      // Read the selected platform's variant prompt first (ADR 0051) so a
+      // Read the selected platform's variant prompt first (ADR 0052) so a
       // secondary or fallback kind never inherits the primary kind's prompt.
       const systemPrompt = buildSessionSystemPrompt({
         staticPrompt: files?.systemPrompt ?? role?.systemPrompt ?? null,
@@ -2438,7 +2442,7 @@ export function createSessionPool(input = {}) {
       }
       entry.worker.status = "idle";
       entry.worker.lastError = error;
-      closeBoardSession(entry, SESSION_STATUS.FAILED);
+      closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
       persistState();
       if (/closed|exited|spawn error|timed out/.test(error)) {
         await closeEntry(entry, { dropSession: false, boardStatus: SESSION_STATUS.FAILED });
@@ -2457,7 +2461,7 @@ export function createSessionPool(input = {}) {
           await settleFailedHandoff(row, true, error);
           entry.worker.status = "idle";
           entry.worker.lastError = error;
-          closeBoardSession(entry, SESSION_STATUS.FAILED);
+          closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
           persistState();
           return dispatched;
         }
@@ -2487,7 +2491,7 @@ export function createSessionPool(input = {}) {
             await settleFailedHandoff(row, false, error);
             entry.worker.status = "idle";
             entry.worker.lastError = error;
-            closeBoardSession(entry, SESSION_STATUS.FAILED);
+            closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
             persistState();
             return dispatched;
           }
@@ -2536,7 +2540,7 @@ export function createSessionPool(input = {}) {
       entry.worker.resumeState =
         plan === "resume" ? "resumed" : plan === "replay" ? "resumed_by_replay" : "fresh";
       entry.worker.lastResumeAt = nowIso(now);
-      closeBoardSession(entry, SESSION_STATUS.CLOSED);
+      closeBoardSession(entry, SESSION_STATUS.CLOSED, settleAnalytics(entry, TURN_OUTCOME.COMPLETED));
       dispatched += 1;
       persistState();
       writeLedgerState();
@@ -2562,6 +2566,7 @@ export function createSessionPool(input = {}) {
         await closeEntry(entry, {
           dropSession: transientSettle.terminal === true,
           boardStatus: SESSION_STATUS.FAILED,
+          analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
         });
         persistState();
         return dispatched;
@@ -2572,7 +2577,11 @@ export function createSessionPool(input = {}) {
         // the bound the card gets the same execution hold as a worker's.
         await settleFailedHandoff(row, true, `review session resume/replay failed: ${error}`);
         entry.worker.status = "idle";
-        await closeEntry(entry, { dropSession: true, boardStatus: SESSION_STATUS.FAILED });
+        await closeEntry(entry, {
+          dropSession: true,
+          boardStatus: SESSION_STATUS.FAILED,
+          analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
+        });
         persistState();
         return dispatched;
       }
@@ -2600,7 +2609,7 @@ export function createSessionPool(input = {}) {
       // Stop the 30-minute re-dispatch loop: the card is parked for a human
       // instead of leaving the claim `in_progress` for the stale recovery.
       parkCard(row.card, error);
-      closeBoardSession(entry, SESSION_STATUS.FAILED);
+      closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
       persistState();
       return dispatched;
     }
@@ -2628,7 +2637,7 @@ export function createSessionPool(input = {}) {
     if (stillWorkable) {
       settleResult = await settleFailedHandoff(row, review, error, outcome);
     }
-    closeBoardSession(entry, SESSION_STATUS.FAILED);
+    closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
     if (/closed|exited|spawn error/.test(error) || outcome?.cleanExit === true) {
       // TP-0125 — a transient exit that reached its bound parks the card; the
       // next claim is fresh. Every other close keeps the record for the
@@ -3563,7 +3572,7 @@ export async function runSession(opts, deps = {}) {
     started = await pool.start();
   } catch (err) {
     // A throw used to escape as an unhandled rejection and kill the pool with
-    // no record. 2 is the "cannot run as invoked" code the missing-skill path
+    // no record. 5 is the "cannot run as invoked" code the missing-skill path
     // above already returns; the record names the failed phase.
     log(`session: pool start failed: ${err?.message ?? String(err)}`, {
       level: "error",
@@ -3576,8 +3585,7 @@ export async function runSession(opts, deps = {}) {
     } catch {
       /* the start failure is the one to report */
     }
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   if (!started.ok) {
     log(`session: ${started.error}`, { level: "error" });
     return 1;

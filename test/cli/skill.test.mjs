@@ -128,7 +128,7 @@ describe("cli/skill — record", () => {
     assert.match(badType.stderr, /type/);
 
     const noUrl = run(config, ["skill", "record", installSkill("c").skillDir]);
-    assert.equal(noUrl.status, 2, "a missing --origin is a usage error");
+    assert.equal(noUrl.status, 5, "a missing --origin is a usage error");
     assert.match(noUrl.stderr, /--origin/);
   });
 });

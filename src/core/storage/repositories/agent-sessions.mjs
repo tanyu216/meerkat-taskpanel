@@ -1,5 +1,5 @@
 /**
- * Agent sessions — the resume trail (§4.1, ADR 0051).
+ * Agent sessions — the resume trail (§4.1, ADR 0052).
  *
  * The natural key is `(task_id, seg, owner_kind, owner)`; the primary key is
  * the UUIDv5 of those four (preserving an existing pre-0015 row's id on
@@ -202,7 +202,7 @@ export function createAgentSessionsRepository(db) {
       }
       // A re-registration may carry only what changed: fields the caller left
       // out keep their current value instead of being blanked. Matching on
-      // `(task_id, seg, owner_kind, owner)` isolates platforms (ADR 0051) and
+      // `(task_id, seg, owner_kind, owner)` isolates platforms (ADR 0052) and
       // reuses an existing row's id (including rows upgraded from before 0014).
       const current = db
         .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner_kind = ? AND owner = ?")
@@ -289,23 +289,40 @@ export function createAgentSessionsRepository(db) {
     },
 
     /**
-     * Close a row, optionally merging one last telemetry snapshot.
+     * Close a row, optionally merging one last telemetry snapshot and one
+     * metadata merge.
      *
      * **Close is a merge, never a blank**: a reaper closing a dead row carries no
      * telemetry and the recorded values stay exactly as they were (plan §10). A
-     * supplied field replaces; an omitted one keeps.
+     * supplied field replaces; an omitted one keeps. The same rule covers `meta`
+     * (TP-0611 — the settle analytics ride the close's meta): a supplied object
+     * merges shallowly over the recorded keys, an omitted one leaves them alone.
      *
      * @param {string} id
-     * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>}} [options]
+     * @param {{ts: string, status?: string, meta?: object, telemetry?: Record<string, unknown>}} [options]
      */
-    close(id, { ts, status = SESSION_STATUS.CLOSED, telemetry } = {}) {
+    close(id, { ts, status = SESSION_STATUS.CLOSED, meta, telemetry } = {}) {
       const current = db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id);
       if (current === undefined) {
         throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no agent session ${id}`, details: { id } });
       }
+      requireSessionMeta(meta);
+      const withMeta = meta !== undefined;
+      const mergedMeta = withMeta ? { ...decodeMeta(current.meta_json), ...meta } : null;
       const withTelemetry = telemetry !== undefined;
-      const assignments = ["status = ?", "ts = ?", ...(withTelemetry ? TELEMETRY_COLUMN_NAMES.map((column) => `${column} = ?`) : [])];
-      const values = [status, ts, ...(withTelemetry ? telemetryBindings(mergeTelemetry(current, telemetry)) : []), id];
+      const assignments = [
+        "status = ?",
+        "ts = ?",
+        ...(withMeta ? ["meta_json = ?"] : []),
+        ...(withTelemetry ? TELEMETRY_COLUMN_NAMES.map((column) => `${column} = ?`) : []),
+      ];
+      const values = [
+        status,
+        ts,
+        ...(withMeta ? [JSON.stringify(mergedMeta)] : []),
+        ...(withTelemetry ? telemetryBindings(mergeTelemetry(current, telemetry)) : []),
+        id,
+      ];
       db.prepare(`UPDATE agent_sessions SET ${assignments.join(", ")} WHERE id = ?`).run(...values);
       return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
     },
@@ -314,13 +331,13 @@ export function createAgentSessionsRepository(db) {
      * Close the session named by its natural key, or raise `NOT_FOUND`.
      *
      * When `ownerKind` is supplied, matches the exact `(task_id, seg, owner_kind,
-     * owner)` row (ADR 0051). When omitted (legacy callers), prefers a `running`
+     * owner)` row (ADR 0052). When omitted (legacy callers), prefers a `running`
      * row for `(task_id, seg, owner)` and then the most recent row.
      *
      * @param {string} taskId @param {string} seg @param {string} owner
-     * @param {{ownerKind?: string|null, ts: string, status?: string, telemetry?: Record<string, unknown>}} options
+     * @param {{ownerKind?: string|null, ts: string, status?: string, meta?: object, telemetry?: Record<string, unknown>}} options
      */
-    closeByNaturalKey(taskId, seg, owner, { ownerKind, ts, status = SESSION_STATUS.CLOSED, telemetry } = {}) {
+    closeByNaturalKey(taskId, seg, owner, { ownerKind, ts, status = SESSION_STATUS.CLOSED, meta, telemetry } = {}) {
       const hasKind = typeof ownerKind === "string" && ownerKind.trim() !== "";
       const row = hasKind
         ? db
@@ -342,7 +359,7 @@ export function createAgentSessionsRepository(db) {
           details: { taskId, seg, owner, ...(hasKind ? { ownerKind: ownerKind.trim() } : {}) },
         });
       }
-      return this.close(row.id, { ts, status, telemetry });
+      return this.close(row.id, { ts, status, meta, telemetry });
     },
 
     /** @param {string} taskId */

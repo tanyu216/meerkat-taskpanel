@@ -49,13 +49,13 @@ describe("cli/relation", () => {
     await board(async ({ run }) => {
       // A `task` may not be a parent — only a container (I: parent kind).
       const bad = run(["relation", "add", "DEMO-0002", "--type", "parent", "--target", "DEMO-0001", "--json"]);
-      assert.equal(bad.status, 1);
+      assert.equal(bad.status, 5);
       assert.equal(errorOf(bad).code, "VALIDATION_FAILED");
       assert.match(errorOf(bad).message, /only a container \(epic or evolution\) can be a parent/);
 
       // A self-reference is its own reason code, straight from the database.
       const self = run(["relation", "add", "DEMO-0001", "--type", "related", "--target", "DEMO-0001", "--json"]);
-      assert.equal(self.status, 1);
+      assert.equal(self.status, 5);
       assert.equal(errorOf(self).code, "SELF_REFERENCE");
     });
   });
@@ -71,7 +71,7 @@ describe("cli/relation", () => {
       // create → relation add --type parent → issue update --kind task. Step 5
       // must now be refused, not exit 0.
       const downgrade = run(["issue", "update", "DEMO-0001", "--kind", "task", "--json"]);
-      assert.equal(downgrade.status, 1, "step 5 must be refused (not exit 0)");
+      assert.equal(downgrade.status, 5, "step 5 must be refused (not exit 0)");
       assert.equal(errorOf(downgrade).code, "VALIDATION_FAILED");
       assert.match(errorOf(downgrade).message, /children/);
 
@@ -88,7 +88,7 @@ describe("cli/relation", () => {
       assert.equal(blocks.relation.type, "blocks");
 
       const duplicate = run(["relation", "add", "DEMO-0001", "--type", "blocks", "--target", "DEMO-0002", "--json"]);
-      assert.equal(duplicate.status, 1);
+      assert.equal(duplicate.status, 5);
       assert.equal(errorOf(duplicate).code, "RELATION_DUPLICATE");
 
       const related = dataOf(run(["relation", "add", "DEMO-0001", "--type", "related", "--target", "DEMO-0002", "--json"]));

@@ -66,11 +66,11 @@ describe("cli/labels — the read-only surface", () => {
     });
   });
 
-  it("has no add/rm/rename: they are not commands, so they exit 2", async () => {
+  it("has no add/rm/rename: they are not commands, so they exit 5", async () => {
     await board(async ({ run }) => {
       for (const verb of ["add", "rm", "remove", "rename", "create"]) {
         const result = run(["labels", verb, "bug", "--json"]);
-        assert.equal(result.status, 2, `labels ${verb} should not exist`);
+        assert.equal(result.status, 5, `labels ${verb} should not exist`);
         assert.equal(errorOf(result).code, "CLI_USAGE");
         assert.match(errorOf(result).message, new RegExp(`unknown command "labels ${verb}"`));
       }

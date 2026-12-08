@@ -102,16 +102,16 @@ describe("cli/index — the program, with injected streams", () => {
 
   it("reports a usage failure on the chosen stream, with the right exit code", async () => {
     const human = capture();
-    assert.equal(await run(["nope"], human.io), 2);
+    assert.equal(await run(["nope"], human.io), 5);
     assert.match(human.err.join(""), /^CLI_USAGE: /);
 
     const json = capture();
-    assert.equal(await run(["nope", "--json"], json.io), 2);
+    assert.equal(await run(["nope", "--json"], json.io), 5);
     assert.equal(json.err.join(""), "");
     assert.equal(JSON.parse(json.out.join("")).error.code, "CLI_USAGE");
   });
 
-  it("reports a runtime failure on the chosen stream, exit 1", async () => {
+  it("reports a runtime failure on the chosen stream, exit 2", async () => {
     const dir = mkdtempSync(join(tmpdir(), "meerkat-taskpanel-unit-"));
     tempDirs.push(dir);
     const emptyEnvFile = join(dir, "empty.env");
@@ -125,11 +125,11 @@ describe("cli/index — the program, with injected streams", () => {
     };
 
     const human = capture();
-    assert.equal(await run(["project", "list"], { ...human.io, env }), 1);
+    assert.equal(await run(["project", "list"], { ...human.io, env }), 2);
     assert.match(human.err.join(""), /^CLI_IO: /);
 
     const json = capture();
-    assert.equal(await run(["project", "list", "--json"], { ...json.io, env }), 1);
+    assert.equal(await run(["project", "list", "--json"], { ...json.io, env }), 2);
     const envelope = JSON.parse(json.out.join(""));
     assert.equal(envelope.error.code, "CLI_IO");
     assert.equal(envelope.error.details.token_source, "none");
@@ -148,19 +148,19 @@ describe("cli/index — the program, with injected streams", () => {
     };
 
     const missing = capture();
-    assert.equal(await run(["project", "list", "--json"], { ...missing.io, env: base }), 2);
+    assert.equal(await run(["project", "list", "--json"], { ...missing.io, env: base }), 5);
     const error = JSON.parse(missing.out.join("")).error;
     assert.equal(error.code, "CLI_USAGE");
     assert.match(error.message, /--actor-kind is required/);
 
     // `--as-human` is the explicit human spelling and satisfies the requirement.
     const asHuman = capture();
-    assert.equal(await run(["project", "list", "--json", "--as-human=true"], { ...asHuman.io, env: base }), 1);
+    assert.equal(await run(["project", "list", "--json", "--as-human=true"], { ...asHuman.io, env: base }), 2);
     assert.equal(JSON.parse(asHuman.out.join("")).error.code, "CLI_IO");
 
     // Declaring the reserved kind is still refused.
     const reserved = capture();
-    assert.equal(await run(["project", "list", "--json", "--actor-kind", "human"], { ...reserved.io, env: base }), 1);
+    assert.equal(await run(["project", "list", "--json", "--actor-kind", "human"], { ...reserved.io, env: base }), 5);
     assert.equal(JSON.parse(reserved.out.join("")).error.code, "VALIDATION_FAILED");
   });
 
@@ -179,7 +179,7 @@ describe("cli/index — the program, with injected streams", () => {
         ...cap.io,
         env: {},
       }),
-      1,
+       2,
     );
     const error = JSON.parse(cap.out.join("")).error;
     assert.equal(error.code, "CLI_IO");

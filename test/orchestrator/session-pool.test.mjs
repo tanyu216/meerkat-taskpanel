@@ -123,6 +123,12 @@ function fakePool({ behavior, idPrefix = "sid" } = {}) {
         async interrupt() {
           this.interruptCalls += 1;
           this.release?.();
+          // The adapter contract: interrupt() returns only once the turn has
+          // settled (the real adapter polls for `current === null`), so the
+          // send's continuation chain — the telemetry write included — drains
+          // its microtasks before the pool's close reads them. One timer tick
+          // reproduces that ordering here.
+          await new Promise((resolve) => setTimeout(resolve, 0));
         },
         async send(prompt) {
           this.prompts.push(prompt);
@@ -691,7 +697,7 @@ describe("session pool", () => {
     await pool.stop();
   });
 
-  it("injects the dispatched platform variant's system_prompt rather than the primary kind's (ADR 0051)", async (t) => {
+  it("injects the dispatched platform variant's system_prompt rather than the primary kind's (ADR 0052)", async (t) => {
     const f = fixture(t);
     installRole(f.dir, {
       id: "linus",
@@ -2955,7 +2961,7 @@ describe("session pool", () => {
     assert.match(lines.join("\n"), /meerkat/);
   });
 
-  it("returns 2 with a pool_start_failed record when start() throws", async (t) => {
+  it("returns 5 with a pool_start_failed record when start() throws", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
     for (const name of ["meerkat-cli", "director"]) {
@@ -2986,7 +2992,7 @@ describe("session pool", () => {
       },
     );
 
-    assert.equal(code, 2, "a thrown start is the cannot-run code, not an escaped rejection");
+    assert.equal(code, 5, "a thrown start is the cannot-run code, not an escaped rejection");
     const record = lines.find((entry) => entry.meta?.event === "pool_start_failed");
     assert.ok(record, `no pool_start_failed record:\n${JSON.stringify(lines, null, 2)}`);
     assert.equal(record.meta.level, "error");
@@ -3920,7 +3926,20 @@ describe("worker session resume", () => {
   it("registers and closes one stable board row per worker turn", async (t) => {
     const f = fixture(t);
     const calls = recordCli(f);
-    const fake = fakePool();
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        // The runtime's cumulative reading lands before the turn resolves, so
+        // the settlement's close is the one write that carries it (TP-0611).
+        fake.onEvent?.({
+          type: "usage",
+          sessionId: handle.sessionId,
+          tokens: { input: 20_605, output: 118, cacheRead: 1_024, cacheWrite: 4_096 },
+          costUsd: 0.1059,
+          cumulative: true,
+          tokenSource: "runtime-report",
+        });
+      },
+    });
     const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
     t.after(() => pool.stop());
     await pool.start();
@@ -3955,6 +3974,20 @@ describe("worker session resume", () => {
       1,
       "one row per card per lane",
     );
+    // TP-0611 — the settle close folds the analytics into meta; the register
+    // stays free of them (close-only).
+    const close = recorded.find((argv) => argv.includes("session") && argv.includes("close"));
+    const metaOf = (key) => close.find((arg) => arg.startsWith(`${key}=`))?.split("=")[1];
+    assert.equal(metaOf("outcome"), "completed", "a delivered turn names itself");
+    assert.equal(metaOf("role"), "alice");
+    assert.equal(metaOf("tokens_in"), "20605");
+    assert.equal(metaOf("tokens_out"), "118");
+    assert.equal(metaOf("tokens_cached"), "5120", "cache-read + cache-write");
+    assert.equal(metaOf("cost_usd"), "0.1059");
+    assert.match(metaOf("duration_ms"), /^\d+$/);
+    for (const key of ["outcome", "role", "duration_ms", "tokens_in", "tokens_out", "tokens_cached", "cost_usd"]) {
+      assert.equal(set.some((arg) => arg.startsWith(`${key}=`)), false, `close-only: the register carries no ${key}`);
+    }
   });
 
   it("annotates the row once with the runtime id the turn learned", async (t) => {
@@ -5115,6 +5148,14 @@ describe("a clean exit is a transient crash", () => {
       ),
       `a timed-out turn closes its board row as failed; calls: ${JSON.stringify(recorded)}`,
     );
+    // TP-0611 — a failed turn names itself in the close's meta, so the
+    // aggregation counts the outcome without reading the row's status.
+    const failedClose = recorded.find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("--failed"),
+    );
+    const metaOf = (key) => failedClose.find((arg) => arg.startsWith(`${key}=`))?.split("=")[1];
+    assert.equal(metaOf("outcome"), "failed");
+    assert.equal(metaOf("role"), "alice");
   });
 
   it("parks the card after the third clean exit, with the note before the move", async (t) => {
@@ -5596,6 +5637,17 @@ describe("a claim-cycle exit stops the turn (TP-0125)", () => {
     assert.equal(value("--cost-usd"), "0.1059");
     assert.equal(value("--token-source"), "runtime-report");
     assert.equal(value("--runtime-version"), "2.1.292");
+
+    // TP-0611 — the analytics ride the same close's meta, and the interrupt is
+    // the one branch that names `interrupted` (the row's status stays `closed`).
+    const metaOf = (key) => close.find((arg) => arg.startsWith(`${key}=`))?.split("=")[1];
+    assert.equal(metaOf("outcome"), "interrupted", "the exit's story is the close's outcome");
+    assert.equal(metaOf("role"), "alice", "the roster role that ran the turn");
+    assert.equal(metaOf("tokens_in"), "20605");
+    assert.equal(metaOf("tokens_out"), "118");
+    assert.equal(metaOf("tokens_cached"), "0", "cache-read + cache-write, both zero here");
+    assert.equal(metaOf("cost_usd"), "0.1059", "claude's own figure rides");
+    assert.match(metaOf("duration_ms"), /^\d+$/, "the turn's own wall clock lands before the close");
 
     const turn = logs.find((entry) => entry.meta?.event === "card_turn");
     assert.ok(turn, `one card_turn line per turn: ${JSON.stringify(logs)}`);

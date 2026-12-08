@@ -15,7 +15,7 @@ it reports the loop's own runtime verdict.
 
 Every command is **local** (`local: true`): it resolves its own board context from `--url` /
 `--env-file` / the runtime pointer, and its runtime state lives in the loop state directory.
-`--as-human`, `--session-id` and `--if-version` are refused with `CLI_USAGE` (exit 2) — the
+`--as-human`, `--session-id` and `--if-version` are refused with `CLI_USAGE` (exit 5) — the
 loop is never a human, never inherits a caller's session and never uses the CLI's
 optimistic-concurrency guard. `--actor-kind` is required on every command that writes to the
 board (`patrol`, `workflow`, `poll`, `tick`, `run`, `subscribe`, `pool`); the reads

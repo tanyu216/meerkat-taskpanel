@@ -74,21 +74,21 @@ describe("cli/session", () => {
 
       // Exactly one identity: a row id and --seg together is ambiguous.
       const both = run(["session", "close", "DEMO-0001", registered.session.id, "--seg", "s1"]);
-      assert.equal(both.status, 2);
+      assert.equal(both.status, 5);
       assert.match(both.stderr, /exactly one/);
 
       // Neither is the same mistake, one argument apart.
       const neither = run(["session", "close", "DEMO-0001"]);
-      assert.equal(neither.status, 2);
+      assert.equal(neither.status, 5);
       assert.match(neither.stderr, /exactly one/);
 
       const missing = run(["session", "close", "DEMO-0001", "--seg", "nope", "--owner", "linus", "--json"]);
-      assert.equal(missing.status, 1);
+      assert.equal(missing.status, 4);
       assert.equal(JSON.parse(missing.stdout).error.code, "NOT_FOUND");
     });
   });
 
-  it("isolates cross-platform sessions on the same (task, seg, owner) and closes by --owner-kind (ADR 0051)", async () => {
+  it("isolates cross-platform sessions on the same (task, seg, owner) and closes by --owner-kind (ADR 0052)", async () => {
     await withCli(async ({ run }) => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
@@ -105,7 +105,7 @@ describe("cli/session", () => {
         "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "codex", "--owner", "Linus",
         "--model", "gpt-5.4", "--turns", "3", "--json",
       ]);
-      assert.equal(concurrent.status, 1);
+      assert.equal(concurrent.status, 5);
       assert.equal(JSON.parse(concurrent.stdout).error.code, "SESSION_IN_FLIGHT");
 
       // Closing claude by --owner-kind frees the in-flight slot while keeping claude's telemetry row.
@@ -146,7 +146,7 @@ describe("cli/session", () => {
       assert.equal(codexRow.telemetry.model, "gpt-5.4");
 
       const badFlag = run(["session", "close", "DEMO-0001", claude.id, "--owner-kind", "claude"]);
-      assert.equal(badFlag.status, 2);
+      assert.equal(badFlag.status, 5);
       assert.match(badFlag.stderr, /--owner-kind is only meaningful with --seg/);
     });
   });
@@ -167,7 +167,7 @@ describe("cli/session", () => {
       assert.equal(running.sessions.length, 2);
 
       const unbounded = run(["session", "list"]);
-      assert.equal(unbounded.status, 2);
+      assert.equal(unbounded.status, 5);
       assert.match(unbounded.stderr, /--owner/);
     });
   });
@@ -194,7 +194,7 @@ describe("cli/session", () => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
       const missing = run(["session", "set", "DEMO-0001", "--seg", "s1"]);
-      assert.equal(missing.status, 2);
+      assert.equal(missing.status, 5);
       assert.match(missing.stderr, /--owner-kind is required/);
     });
   });
@@ -286,14 +286,14 @@ describe("cli/session", () => {
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);
 
       const missingSeg = run(["session", "id", "DEMO-0001", "--owner", "linus"]);
-      assert.equal(missingSeg.status, 2);
+      assert.equal(missingSeg.status, 5);
       assert.match(missingSeg.stderr, /--seg is required/);
 
-      assert.equal(run(["session", "id", "DEMO-0001", "--seg", "", "--owner", "linus"]).status, 2);
-      assert.equal(run(["session", "id", "DEMO-0001", "--seg", "s1", "--owner", ""]).status, 2);
+      assert.equal(run(["session", "id", "DEMO-0001", "--seg", "", "--owner", "linus"]).status, 5);
+      assert.equal(run(["session", "id", "DEMO-0001", "--seg", "s1", "--owner", ""]).status, 5);
 
       const unknown = run(["session", "id", "NOPE-9999", "--seg", "s1", "--json"]);
-      assert.equal(unknown.status, 1);
+      assert.equal(unknown.status, 4);
       assert.equal(errorOf(unknown).code, "NOT_FOUND");
     });
   });
@@ -350,6 +350,7 @@ describe("cli/session — telemetry flags (TP-0416)", () => {
         run([
           "session", "close", "DEMO-0001", "--seg", "worker", "--owner", "linus",
           "--last-turn-ms", "60000", "--turns", "3",
+          "--meta", "role=linus", "--meta", "outcome=completed",
           "--json",
         ]),
       );
@@ -357,6 +358,9 @@ describe("cli/session — telemetry flags (TP-0416)", () => {
       assert.equal(closed.session.telemetry.duration.turns, 3);
       assert.equal(closed.session.telemetry.duration.last_turn_ms, 60_000);
       assert.equal(closed.session.telemetry.duration.active_ms, 120_000, "close merges the recorded total");
+      // TP-0611 — the settle analytics ride the close's --meta and merge over
+      // the registration keys.
+      assert.deepEqual(closed.session.meta, { role: "linus", outcome: "completed" });
     });
   });
 
@@ -381,7 +385,7 @@ describe("cli/session — telemetry flags (TP-0416)", () => {
           "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "claude", "--owner", "linus",
           "--skills", bad, "--json",
         ]);
-        assert.equal(refused.status, 2, `${bad} is a usage error`);
+        assert.equal(refused.status, 5, `${bad} is a usage error`);
         assert.equal(errorOf(refused).code, "CLI_USAGE");
         assert.match(errorOf(refused).message, /--skills must be a JSON array/);
       }
@@ -396,7 +400,7 @@ describe("cli/session — telemetry flags (TP-0416)", () => {
         "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "claude", "--owner", "linus",
         "--role-skill-source", "pasted", "--json",
       ]);
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       assert.equal(errorOf(refused).code, "VALIDATION_FAILED");
       assert.equal(errorOf(refused).details.field, "telemetry.role_skill_source");
     });
