@@ -189,6 +189,13 @@ changing with it; it does not parse prose.
 - A card turn has no wall-clock bound: its child runs until it exits. A clean exit after an
   interrupt is transient and spends the crash-recovery counter (`recoveries`), not an attempt;
   three in a row park the card. The only timer the pool arms is the skill opener's 10 minutes.
+- A failed turn classifies into one stable `failure_reason` on the queue row
+  (`src/orchestrator/turn-errors.mjs`). Only infrastructure reasons — a timeout, a broken
+  stream, a dead session, a send refused while a turn is in flight — ride the attempt bound;
+  an agent-class failure (the turn ran and produced a bad outcome), a spawn failure, or
+  anything unclassifiable parks the card on the first failure with a hold that names the
+  reason. A retry is a paid turn, so the whitelist is deny-by-default
+  (ADR [0050](adr/0050-failure-reasons-drive-the-retry-whitelist.md)).
 - A `processing` row whose process is gone is recovered by the resident pool's **dead-row
   scan** (`DEAD_ROW_SCAN_MS`, 1 s), armed after the startup reattach and its post-drain pass.
   It skips in-flight rows and busy session keys, never preempts a live pool's claim, and never

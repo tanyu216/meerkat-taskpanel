@@ -198,6 +198,19 @@ describe("business-strings — the candidate values are derived", () => {
     assert.equal(rows.has(`human\0src/foundation/constants.mjs`), false, "the owner's own declaration is exempt");
   });
 
+  it("binds the label-GC switch word to its declaring constant (TP-0605)", () => {
+    // `LABEL_GC_OFF` is the one spelling of the `TASKD_LABEL_GC=off` switch word. The word
+    // is also the acceptance mode's `off` — a different meaning — so the switch carries its
+    // own constant beside `LABEL_GC_ENV` and is registered as a co-owner, exactly like
+    // `HUMAN_KIND` above. Before the registration the gate counted constants.mjs's own
+    // declaration as a copy and the call sites spelled the word again.
+    const values = candidateValues();
+    assert.ok(values.get("off")?.has("src/foundation/constants.mjs"), "LABEL_GC_OFF owns the GC switch's `off`");
+    const { rows } = scan(ROOT);
+    assert.equal(rows.has(`off\0src/foundation/constants.mjs`), false, "the owner's own declaration is exempt");
+    assert.equal(rows.has(`off\0src/server/index.mjs`), false, "the GC call sites reference the constant, not the word");
+  });
+
   it("derives the core enumerations from the foundation literals (TS-12)", () => {
     // The definition stays in core (membership, order, unknown-value policy); the literal
     // is the foundation object, so a re-export must be the *same* frozen array.

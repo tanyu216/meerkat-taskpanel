@@ -42,6 +42,7 @@ import {
   LABEL_GC_ENV,
   HUMAN_KIND,
   LABEL_GC_INTERVAL_MS,
+  LABEL_GC_OFF,
   LABEL_TTL_DAYS_DEFAULT,
   LABEL_TTL_DAYS_ENV,
   LOG_KEEP_DEFAULT,
@@ -1059,9 +1060,6 @@ function malformedPercentEncoding(url) {
     return true;
   }
 }
-
-/** The `LABEL_GC_ENV` switch value that turns label GC off (one spelling, three readers). */
-const LABEL_GC_OFF = "off";
 
 /** The GC period in ms: `0` disables it. `TASKD_LABEL_GC=off` is the env switch. */
 export function labelGcIntervalMs(env, override) {

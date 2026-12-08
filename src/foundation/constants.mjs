@@ -203,6 +203,12 @@ export const ALLOW_LIST_ENABLED_ENV = "TASKD_ALLOW_LIST_ENABLED";
 
 /** Set to `off` to stop `taskd` from running the label GC at all. */
 export const LABEL_GC_ENV = "TASKD_LABEL_GC";
+/**
+ * The switch word `LABEL_GC_ENV` compares against (TS-11). It spells the same word as the
+ * acceptance mode's `off` and is a different meaning — the GC switch carries its own
+ * constant, and readers reference this one, never the word.
+ */
+export const LABEL_GC_OFF = "off";
 /** Env override for the label TTL, in days. */
 export const LABEL_TTL_DAYS_ENV = "TASKD_LABEL_TTL_DAYS";
 
