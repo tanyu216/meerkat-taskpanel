@@ -143,7 +143,7 @@ the loop meaning to its constant, keep the local meaning spelled.
 | Spelling | Loop meaning — bind to | Local meaning kept — meaning at this site |
 |---|---|---|
 | `interrupted` | queue row `QUEUE_STATUS.INTERRUPTED` / ledger row `LEDGER_STATUS.INTERRUPTED` | `TURN_OUTCOME.INTERRUPTED` (`board-vocabulary.mjs`); the card-turn outcome `ok`/`failed`/`interrupted` (the `card_turn` log) |
-| `stale` | ledger row `LEDGER_STATUS.STALE` | worker-record phase after a failed resume; patrol alert type; dropped-ref reason; TaskPanel guard state |
+| `stale` | ledger row `LEDGER_STATUS.STALE` | worker-record phase after a failed resume; patrol alert type; dropped-ref reason; TaskPanel guard state; waiting-queue wait-age band (`web/src/lib/waiting-queue.js`) |
 | `running` | ledger row `LEDGER_STATUS.RUNNING`; pool `POOL_VERDICT.RUNNING`; supervisor `SUPERVISOR_VERDICT.RUNNING` | worker/session record phase; board `running` / `presence.running`; continue-lock acquisition reason |
 | `done` | queue row `QUEUE_STATUS.DONE` | card status `STATUS_DONE`; CLI flag / message word; watch outcome; browser mirror |
 | `starting` | pool `POOL_VERDICT.STARTING` | subscriber connection state; TaskPanel guard state; continue-lock reason |

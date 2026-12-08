@@ -400,6 +400,11 @@ const LOCAL_LITERALS = Object.freeze([
     meaning: "the waiting-reason kind (`question|blocked|acceptance`), not QUEUE_KIND.QUESTION",
   },
   {
+    file: "web/src/lib/waiting-queue.js",
+    value: "stale",
+    meaning: "the waiting-queue wait-age band (`fresh|warn|stale`, >72h), not LEDGER_STATUS.STALE",
+  },
+  {
     file: "web/src/lib/acceptance.js",
     value: "pending",
     meaning: "an acceptance report row's status (`pending|met|…`), not QUEUE_STATUS.PENDING",

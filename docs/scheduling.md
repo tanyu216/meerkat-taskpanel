@@ -758,6 +758,16 @@ kind that carries the director skill, keyed per project directory, and signs eve
 `Director`. The ladder and the question/intake protocols are in the `meerkat-director` skill;
 the queue rows are `orchestrator/questions.mjs`.
 
+The lane's board surface is an allowlist (TP-0594, ADR 0049): the pool pins `TASKCTL_LANE=director`
+on the session environment at spawn — the same environment fact as `TASKCTL_AGENT` (TP-0567) —
+and the CLI front door refuses every command outside `LANE_BOARD_VERBS.director`
+(`src/foundation/role-tools.mjs`) with `LANE_VERB_FORBIDDEN` before any board contact. The
+whitelist is the decisions' reads and writes — issue get/list/create/update/meta/move/assign,
+comment add/list, relation add/list, intake get/list/complete/fail, `project dir`,
+`role list` — and none of the work verbs; a claim, a delivery or a heartbeat from the
+decision lane is a refusal, and the row's settled/unsettled check treats a turn that could
+not write as unsettled. A human terminal carries no lane pin and keeps the whole board.
+
 ## Continuity: the same worker, resumed by id
 
 A card keeps its worker across rework and crash recovery **inside one claim**; it loses it
