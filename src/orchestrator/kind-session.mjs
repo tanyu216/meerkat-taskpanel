@@ -29,12 +29,39 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import {
+  CAPABILITY_REASON,
+  RESUME_REJECTION_UNDETECTABLE_KINDS,
+  RESUME_VERDICT,
+  SESSION_CAPABILITIES,
+  createSessionCapabilities,
+  describeSessionCapabilities,
+  invokeInterrupt,
+  invokeResumeRejected,
+  invokeSupplement,
+  invokeTerminalObserved,
+  isResumeRejectionUndetectable,
+} from "./adapter-capabilities.mjs";
 import { isSkillDocumentPath, skillDocumentPathsInCommand } from "./skill-catalog.mjs";
 
 import { createAntigravityPool } from "./actor-kinds/antigravity.mjs";
 import { createClaudePool } from "./actor-kinds/claude.mjs";
 import { createCodexPool } from "./actor-kinds/codex.mjs";
 import { createPiPool } from "./actor-kinds/pi.mjs";
+
+export {
+  CAPABILITY_REASON,
+  RESUME_REJECTION_UNDETECTABLE_KINDS,
+  RESUME_VERDICT,
+  SESSION_CAPABILITIES,
+  createSessionCapabilities,
+  describeSessionCapabilities,
+  invokeInterrupt,
+  invokeResumeRejected,
+  invokeSupplement,
+  invokeTerminalObserved,
+  isResumeRejectionUndetectable,
+};
 
 /** Split a stream into LF-delimited lines, preserving no partial line. */
 export function lineSplitter(onLine) {
@@ -211,21 +238,57 @@ function createSkillEvidenceTracker({ cwd, emit }) {
 }
 
 /**
+ * Default POSIX signal interrupt helper for per-session adapters that explicitly
+ * declare signal-based interruption (`SIGINT` with `SIGTERM` fallback).
+ *
+ * Adapters must opt in by wiring `interrupt: interruptWithSignal`; omitting
+ * `interrupt` leaves the capability `null` (fail-closed, BM-11).
+ *
+ * @param {{closed: boolean, exited: boolean, inFlight: boolean, kill: (sig: string) => void}} ctx
+ */
+export async function interruptWithSignal(ctx) {
+  if (ctx.closed || ctx.exited) return;
+  ctx.kill("SIGINT");
+  const finished = await waitFor(() => !ctx.inFlight || ctx.closed, 10_000);
+  if (!finished && !ctx.closed) ctx.kill("SIGTERM");
+}
+
+function declaredCapabilitiesOf(spec) {
+  const caps = spec?.capabilities !== null && typeof spec?.capabilities === "object" ? spec.capabilities : {};
+  const undetectable = isResumeRejectionUndetectable(spec?.actorKind);
+  return Object.freeze({
+    supplement: typeof caps.supplement === "function",
+    terminalObserved: caps.terminalObserved === true || typeof caps.terminalObserved === "function",
+    resumeRejected:
+      !undetectable && (caps.resumeRejected === true || typeof caps.resumeRejected === "function"),
+    interrupt: typeof spec?.interrupt === "function" || typeof caps.interrupt === "function",
+    resumeRejectionUndetectable: undetectable,
+  });
+}
+
+/**
  * Transport-agnostic single-flight turn lifecycle harness.
  */
 function createSessionHarness({
+  actorKind = null,
   cwd,
   resumeId = null,
   onEvent = null,
   getPid = () => null,
   open = null,
   dispatchTurn,
-  interrupt,
+  interrupt = null,
+  capabilitySpec = {},
+  getCtx = null,
   close,
 }) {
   let sessionId = resumeId;
   let resumeMismatch = false;
   let everSettledTerminal = false;
+  let turnTerminalObserved = false;
+  let resumeVerdict = RESUME_VERDICT.UNKNOWN;
+  let resumeVerdictReason =
+    resumeId === null ? CAPABILITY_REASON.NOT_A_RESUME : CAPABILITY_REASON.RESUME_NOT_VERIFIED;
   let isClosed = false;
   let current = null;
   let awaitingReady = false;
@@ -236,8 +299,71 @@ function createSessionHarness({
 
   const skills = createSkillEvidenceTracker({ cwd, emit });
 
+  const recordResumeVerdict = (verdict, reason = null) => {
+    if (resumeId === null) return;
+    if (resumeVerdict === RESUME_VERDICT.REJECTED) return;
+    if (verdict === RESUME_VERDICT.REJECTED) {
+      resumeVerdict = RESUME_VERDICT.REJECTED;
+      resumeVerdictReason = reason ?? CAPABILITY_REASON.RESUME_RPC_REJECTED;
+      return;
+    }
+    if (verdict === RESUME_VERDICT.NOT_REJECTED) {
+      resumeVerdict = RESUME_VERDICT.NOT_REJECTED;
+      resumeVerdictReason = reason ?? CAPABILITY_REASON.RESUME_CONFIRMED;
+      return;
+    }
+    if (verdict === RESUME_VERDICT.UNKNOWN && resumeVerdict === RESUME_VERDICT.UNKNOWN && reason !== null) {
+      resumeVerdictReason = reason;
+    }
+  };
+
+  const markTerminalObserved = () => {
+    turnTerminalObserved = true;
+  };
+
+  const rawCaps =
+    capabilitySpec !== null && typeof capabilitySpec === "object" ? capabilitySpec : {};
+  const interruptFn =
+    typeof interrupt === "function"
+      ? interrupt
+      : typeof rawCaps.interrupt === "function"
+        ? () => rawCaps.interrupt(getCtx?.())
+        : null;
+
+  const capabilities = createSessionCapabilities(
+    {
+      supplement:
+        typeof rawCaps.supplement === "function"
+          ? (input) => rawCaps.supplement(input, getCtx?.())
+          : null,
+      terminalObserved:
+        typeof rawCaps.terminalObserved === "function"
+          ? () => rawCaps.terminalObserved(getCtx?.())
+          : rawCaps.terminalObserved === true
+            ? () => turnTerminalObserved
+            : null,
+      resumeRejected:
+        typeof rawCaps.resumeRejected === "function"
+          ? () => rawCaps.resumeRejected(getCtx?.())
+          : rawCaps.resumeRejected === true
+            ? () => ({ verdict: resumeVerdict, reason: resumeVerdictReason })
+            : null,
+      interrupt:
+        interruptFn !== null
+          ? async () => {
+              if (isClosed) return { ok: false, reason: CAPABILITY_REASON.SESSION_CLOSED };
+              await interruptFn();
+            }
+          : null,
+    },
+    { actorKind },
+  );
+
   const finish = (outcome) => {
-    if (outcome?.terminal === true) everSettledTerminal = true;
+    if (outcome?.terminal === true) {
+      everSettledTerminal = true;
+      turnTerminalObserved = true;
+    }
     if (current === null) return;
     const active = current;
     current = null;
@@ -246,6 +372,8 @@ function createSessionHarness({
     active.resolve({
       ...rest,
       resumeFailed: rest.resumeFailed === true || resumeMismatch === true,
+      terminalObserved: invokeTerminalObserved(handle).observed,
+      resumeVerdict: invokeResumeRejected(handle).verdict,
       sessionId,
       cwd,
     });
@@ -257,6 +385,7 @@ function createSessionHarness({
     const expected = options.verify ?? id;
     if (resumeId !== null && expected !== resumeId) {
       resumeMismatch = true;
+      recordResumeVerdict(RESUME_VERDICT.REJECTED, CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH);
       if (options.strict === true) {
         isClosed = true;
         return false;
@@ -278,6 +407,12 @@ function createSessionHarness({
   const ready = open ? Promise.resolve().then(() => open(resumeId)) : null;
 
   const handle = {
+    get actorKind() {
+      return actorKind;
+    },
+    get capabilities() {
+      return capabilities;
+    },
     get pid() {
       return getPid();
     },
@@ -295,10 +430,24 @@ function createSessionHarness({
     },
     async send(prompt, options = {}) {
       if (isClosed) {
-        return { ok: false, error: "session is closed", sessionId, cwd };
+        return {
+          ok: false,
+          error: "session is closed",
+          terminalObserved: invokeTerminalObserved(handle).observed,
+          resumeVerdict: invokeResumeRejected(handle).verdict,
+          sessionId,
+          cwd,
+        };
       }
       if (current !== null || awaitingReady) {
-        return { ok: false, error: "a turn is already in flight", sessionId, cwd };
+        return {
+          ok: false,
+          error: "a turn is already in flight",
+          terminalObserved: invokeTerminalObserved(handle).observed,
+          resumeVerdict: invokeResumeRejected(handle).verdict,
+          sessionId,
+          cwd,
+        };
       }
       if (ready !== null) {
         awaitingReady = true;
@@ -313,6 +462,8 @@ function createSessionHarness({
           return {
             ok: false,
             resumeFailed: resumeId !== null,
+            terminalObserved: invokeTerminalObserved(handle).observed,
+            resumeVerdict: invokeResumeRejected(handle).verdict,
             error: opened?.error ?? "session could not be opened",
             ...(typeof opened?.cleanExit === "boolean" ? { cleanExit: opened.cleanExit } : {}),
             sessionId,
@@ -320,17 +471,27 @@ function createSessionHarness({
           };
         }
         if (isClosed) {
-          return { ok: false, error: "session is closed", sessionId, cwd };
+          return {
+            ok: false,
+            error: "session is closed",
+            terminalObserved: invokeTerminalObserved(handle).observed,
+            resumeVerdict: invokeResumeRejected(handle).verdict,
+            sessionId,
+            cwd,
+          };
         }
       }
       const timeoutMs = Number(options.timeoutMs);
       const bounded = Number.isFinite(timeoutMs) && timeoutMs > 0;
+      turnTerminalObserved = false;
       skills.resetTurn();
       return new Promise((resolveTurn) => {
         const timer = bounded
           ? setTimeout(() => {
               finish({ ok: false, timedOut: true, error: `turn timed out after ${timeoutMs}ms` });
-              Promise.resolve(interrupt?.()).catch(() => {});
+              if (typeof capabilities.interrupt === "function") {
+                Promise.resolve(invokeInterrupt(handle)).catch(() => {});
+              }
             }, timeoutMs)
           : null;
         current = { resolve: resolveTurn, timer };
@@ -351,8 +512,7 @@ function createSessionHarness({
       });
     },
     async interrupt() {
-      if (isClosed) return;
-      await interrupt?.();
+      return invokeInterrupt(handle);
     },
     async close() {
       await close?.();
@@ -369,10 +529,18 @@ function createSessionHarness({
     get inFlight() {
       return current !== null;
     },
+    get terminalObserved() {
+      return turnTerminalObserved;
+    },
+    get resumeVerdict() {
+      return { verdict: resumeVerdict, reason: resumeVerdictReason };
+    },
     setSessionIdDirect(id) {
       sessionId = id;
     },
     learnSessionId,
+    markTerminalObserved,
+    recordResumeVerdict,
     emit,
     finish,
     markClosed,
@@ -472,12 +640,14 @@ function createStdioProcess({
  * @param {object} spec
  */
 export function createPerSessionAdapter(spec) {
+  const declaredCapabilities = declaredCapabilitiesOf(spec);
   return function createPool(poolInput = {}) {
     const sessions = new Set();
     const log = poolInput.log ?? (() => {});
 
     return {
       actorKind: spec.actorKind,
+      declaredCapabilities,
       openSession(options) {
         const cwd = options.cwd;
         const role = options.role ?? ROLE_LANE.WORKER;
@@ -493,21 +663,15 @@ export function createPerSessionAdapter(spec) {
         const exitLabel = spec.exitLabel ?? spec.actorKind;
 
         const { handle, driver } = createSessionHarness({
+          actorKind: spec.actorKind,
           cwd,
           resumeId,
           onEvent: poolInput.onEvent ?? null,
           getPid: () => proc?.pid ?? null,
           dispatchTurn: (prompt) => spec.send(prompt, ctx),
-          interrupt: async () => {
-            if (spec.interrupt) {
-              await spec.interrupt(ctx);
-              return;
-            }
-            if (proc === null || proc.exited) return;
-            proc.kill("SIGINT");
-            const finished = await waitFor(() => !driver.inFlight || driver.closed, 10_000);
-            if (!finished && !driver.closed) proc.kill("SIGTERM");
-          },
+          capabilitySpec: spec.capabilities ?? {},
+          getCtx: () => ctx,
+          interrupt: typeof spec.interrupt === "function" ? () => spec.interrupt(ctx) : null,
           close: async () => {
             if (spec.closeSession) {
               await spec.closeSession(ctx);
@@ -536,6 +700,9 @@ export function createPerSessionAdapter(spec) {
           get closed() {
             return driver.closed;
           },
+          get exited() {
+            return proc === null || proc.exited;
+          },
           get inFlight() {
             return driver.inFlight;
           },
@@ -543,6 +710,8 @@ export function createPerSessionAdapter(spec) {
           emit: driver.emit,
           finish: driver.finish,
           learnSessionId: driver.learnSessionId,
+          markTerminalObserved: driver.markTerminalObserved,
+          recordResumeVerdict: driver.recordResumeVerdict,
           writeJson(value) {
             proc.writeJson(value);
           },
@@ -658,6 +827,7 @@ export function agentEnvKey(agentEnv) {
  * @param {object} spec
  */
 export function createJsonRpcAdapter(spec) {
+  const declaredCapabilities = declaredCapabilitiesOf(spec);
   function createServer(serverInput) {
     const log = serverInput.log;
     const opts = serverInput.opts;
@@ -673,6 +843,8 @@ export function createJsonRpcAdapter(spec) {
       const err = new Error(message);
       if (typeof extra.code === "number") err.code = extra.code;
       if (typeof extra.cleanExit === "boolean") err.cleanExit = extra.cleanExit;
+      if (extra.fromServer === true) err.fromServer = true;
+      if (typeof extra.rpcMethod === "string") err.rpcMethod = extra.rpcMethod;
       return err;
     };
 
@@ -723,6 +895,8 @@ export function createJsonRpcAdapter(spec) {
             entry.reject(
               makeError(String(message.error.message ?? `${exitLabel} error`), {
                 code: message.error.code,
+                fromServer: true,
+                rpcMethod: entry.method,
               }),
             );
           } else {
@@ -762,7 +936,7 @@ export function createJsonRpcAdapter(spec) {
       if (initError !== null) return Promise.reject(makeError(initError, { cleanExit: initCleanExit }));
       const id = nextId++;
       return new Promise((resolveReq, rejectReq) => {
-        pending.set(id, { resolve: resolveReq, reject: rejectReq });
+        pending.set(id, { method, resolve: resolveReq, reject: rejectReq });
         write({ jsonrpc: "2.0", id, method, params });
       });
     };
@@ -817,6 +991,7 @@ export function createJsonRpcAdapter(spec) {
         const item = { routeId: null, driver: null, ctx: null };
 
         const { handle, driver } = createSessionHarness({
+          actorKind: spec.actorKind,
           cwd,
           resumeId,
           onEvent: serverInput.onEvent ?? null,
@@ -846,9 +1021,9 @@ export function createJsonRpcAdapter(spec) {
             }
           },
           dispatchTurn: (prompt) => spec.send(prompt, ctx),
-          interrupt: async () => {
-            if (spec.interrupt) await spec.interrupt(ctx);
-          },
+          capabilitySpec: spec.capabilities ?? {},
+          getCtx: () => ctx,
+          interrupt: typeof spec.interrupt === "function" ? () => spec.interrupt(ctx) : null,
           close: async () => {
             const sid = driver.sessionId;
             driver.markClosed({ error: "session is closed", resumeFailed: false });
@@ -881,6 +1056,8 @@ export function createJsonRpcAdapter(spec) {
           emit: driver.emit,
           finish: driver.finish,
           learnSessionId: driver.learnSessionId,
+          markTerminalObserved: driver.markTerminalObserved,
+          recordResumeVerdict: driver.recordResumeVerdict,
         };
 
         item.driver = driver;
@@ -928,6 +1105,7 @@ export function createJsonRpcAdapter(spec) {
 
     return {
       actorKind: spec.actorKind,
+      declaredCapabilities,
       get pid() {
         return servers.get("")?.pid ?? null;
       },

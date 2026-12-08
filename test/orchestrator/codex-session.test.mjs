@@ -15,6 +15,13 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  CAPABILITY_REASON,
+  RESUME_VERDICT,
+  invokeResumeRejected,
+  invokeSupplement,
+  invokeTerminalObserved,
+} from "../../src/orchestrator/adapter-capabilities.mjs";
+import {
   createCodexPool,
   skillDeveloperInstructions,
   threadResumeParams,
@@ -592,5 +599,111 @@ describe("codex session telemetry — the skill evidence (TP-0419)", () => {
     assert.equal(evidence[0].source, "file-read");
     assert.equal(evidence[0].catalog, false, "Codex has no skill discovery root");
     assert.equal(evidence[0].path, join(f.app, ".codex", "skills", "linus", "SKILL.md"));
+  });
+});
+
+describe("codex session capabilities — BM-11 fail-closed contract and tri-state resumeRejected", () => {
+  it("distinguishes not_rejected, unknown (spawn/init/crash), and rejected (RPC error) and tracks terminalObserved", async (t) => {
+    const f = fixture(t);
+
+    // 1. Checked & not rejected (even if turn/start later fails or succeeds) + terminalObserved
+    const poolOk = createCodexPool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => poolOk.close());
+    const resumedOk = poolOk.openSession({ cwd: f.app, sessionId: "th-existing", role: "worker" });
+    assert.equal(resumedOk.capabilities.supplement, null);
+    assert.equal((await invokeSupplement(resumedOk, { text: "steer" })).supported, false);
+
+    const okOutcome = await resumedOk.send("hello", { timeoutMs: 5000 });
+    assert.equal(okOutcome.ok, true, okOutcome.error);
+    assert.equal(okOutcome.terminalObserved, true);
+    assert.equal(invokeTerminalObserved(resumedOk).observed, true);
+    assert.equal(okOutcome.resumeVerdict, RESUME_VERDICT.NOT_REJECTED);
+    const vOk = invokeResumeRejected(resumedOk);
+    assert.equal(vOk.verdict, RESUME_VERDICT.NOT_REJECTED);
+    assert.equal(vOk.checked, true);
+    assert.equal(vOk.rejected, false);
+    assert.equal(vOk.optInUndetectable, false);
+
+    // Timed-out turn on the same resumed handle resets terminalObserved to false
+    // while preserving resumeVerdict as not_rejected (resume already succeeded).
+    const hung = await resumedOk.send("HANG", { timeoutMs: 120 });
+    assert.equal(hung.ok, false);
+    assert.equal(hung.timedOut, true);
+    assert.equal(hung.terminalObserved, false);
+    assert.equal(invokeTerminalObserved(resumedOk).observed, false);
+    assert.equal(invokeResumeRejected(resumedOk).verdict, RESUME_VERDICT.NOT_REJECTED);
+
+    // 2. Unable to determine (unknown): spawn failure before thread/resume
+    const poolMissing = createCodexPool({ opts: {}, bin: "/nonexistent/codex-bin", log: f.log });
+    t.after(() => poolMissing.close());
+    const resumedMissing = poolMissing.openSession({ cwd: f.app, sessionId: "th-existing", role: "worker" });
+    const missingOutcome = await resumedMissing.send("hello", { timeoutMs: 5000 });
+    assert.equal(missingOutcome.ok, false);
+    assert.equal(missingOutcome.terminalObserved, false);
+    const vUnknown = invokeResumeRejected(resumedMissing);
+    assert.equal(vUnknown.verdict, RESUME_VERDICT.UNKNOWN);
+    assert.equal(vUnknown.checked, false);
+    assert.equal(vUnknown.rejected, false);
+    assert.equal(vUnknown.supported, true);
+    assert.equal(vUnknown.optInUndetectable, false);
+    assert.notEqual(vUnknown.verdict, vOk.verdict);
+    assert.notEqual(vUnknown.checked, vOk.checked);
+
+    // 3. Unable to determine (unknown): initialize RPC error (not thread/resume!)
+    const initFailBin = join(f.dir, "init-fail-codex.mjs");
+    writeFileSync(
+      initFailBin,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "init refused" } }) + "\\n");
+  }
+});
+`,
+      "utf8",
+    );
+    chmodSync(initFailBin, 0o755);
+    const poolInitFail = createCodexPool({ opts: {}, bin: initFailBin, log: f.log });
+    t.after(() => poolInitFail.close());
+    const resumedInitFail = poolInitFail.openSession({ cwd: f.app, sessionId: "th-existing", role: "worker" });
+    const initFailOutcome = await resumedInitFail.send("hello", { timeoutMs: 5000 });
+    assert.equal(initFailOutcome.ok, false);
+    const vInitFail = invokeResumeRejected(resumedInitFail);
+    assert.equal(vInitFail.verdict, RESUME_VERDICT.UNKNOWN);
+    assert.equal(vInitFail.checked, false);
+
+    // 4. Positively rejected: thread/resume returns server JSON-RPC error
+    const rejectBin = join(f.dir, "reject-codex.mjs");
+    writeFileSync(
+      rejectBin,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { userAgent: "fake" } }) + "\\n");
+  } else if (msg.method === "thread/resume") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "thread not found" } }) + "\\n");
+  }
+});
+`,
+      "utf8",
+    );
+    chmodSync(rejectBin, 0o755);
+    const poolReject = createCodexPool({ opts: {}, bin: rejectBin, log: f.log });
+    t.after(() => poolReject.close());
+    const resumedReject = poolReject.openSession({ cwd: f.app, sessionId: "th-gone", role: "worker" });
+    const rejectOutcome = await resumedReject.send("hello", { timeoutMs: 5000 });
+    assert.equal(rejectOutcome.ok, false);
+    assert.equal(rejectOutcome.resumeVerdict, RESUME_VERDICT.REJECTED);
+    const vRej = invokeResumeRejected(resumedReject);
+    assert.equal(vRej.verdict, RESUME_VERDICT.REJECTED);
+    assert.equal(vRej.checked, true);
+    assert.equal(vRej.rejected, true);
+    assert.equal(vRej.reason, CAPABILITY_REASON.RESUME_RPC_REJECTED);
   });
 });

@@ -13,6 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import {
+  CAPABILITY_REASON,
+  RESUME_VERDICT,
+  invokeResumeRejected,
+  invokeSupplement,
+  invokeTerminalObserved,
+} from "../../src/orchestrator/adapter-capabilities.mjs";
 import { createClaudePool, sessionArgs, usageFromResult } from "../../src/orchestrator/actor-kinds/claude.mjs";
 
 const FAKE = `#!/usr/bin/env node
@@ -692,5 +699,87 @@ describe("claude session telemetry — the skill evidence (TP-0419)", () => {
       "slash:help",
       "slash:meerkat-cli",
     ]);
+  });
+});
+
+describe("claude session capabilities — BM-11 fail-closed contract and tri-state resumeRejected", () => {
+  it("distinguishes not_rejected (matching session_id), unknown (pre-init exit), and rejected (mismatched session_id)", async (t) => {
+    const f = fixture(t);
+
+    // 1. Checked & not rejected + terminalObserved
+    const poolOk = createClaudePool({ opts: {}, bin: f.bin, log: f.log });
+    t.after(() => poolOk.close());
+    const resumedOk = poolOk.openSession({ cwd: f.project, sessionId: "sid-same", role: "worker" });
+    assert.equal(resumedOk.capabilities.supplement, null);
+    assert.equal((await invokeSupplement(resumedOk, { text: "steer" })).supported, false);
+
+    const okOutcome = await resumedOk.send("hello", { timeoutMs: 5000 });
+    assert.equal(okOutcome.ok, true, okOutcome.error);
+    assert.equal(okOutcome.terminalObserved, true);
+    assert.equal(invokeTerminalObserved(resumedOk).observed, true);
+    const vOk = invokeResumeRejected(resumedOk);
+    assert.equal(vOk.verdict, RESUME_VERDICT.NOT_REJECTED);
+    assert.equal(vOk.checked, true);
+    assert.equal(vOk.rejected, false);
+    assert.equal(vOk.optInUndetectable, false);
+
+    // Timeout before result => terminalObserved resets to false while resume stays not_rejected
+    const hung = await resumedOk.send("HANG", { timeoutMs: 120 });
+    assert.equal(hung.timedOut, true);
+    assert.equal(hung.terminalObserved, false);
+    assert.equal(invokeResumeRejected(resumedOk).verdict, RESUME_VERDICT.NOT_REJECTED);
+
+    // 2. Unable to determine (unknown): exits 1 before emitting any session_id (no prose guessing)
+    const exitBin = join(f.dir, "exit-no-init-claude.mjs");
+    writeFileSync(
+      exitBin,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => process.exit(1));
+`,
+      "utf8",
+    );
+    chmodSync(exitBin, 0o755);
+    const poolExit = createClaudePool({ opts: {}, bin: exitBin, log: () => {} });
+    t.after(() => poolExit.close());
+    const resumedUnknown = poolExit.openSession({ cwd: f.project, sessionId: "sid-same", role: "worker" });
+    const exitOutcome = await resumedUnknown.send("hello", { timeoutMs: 5000 });
+    assert.equal(exitOutcome.ok, false);
+    assert.equal(exitOutcome.terminalObserved, false);
+    const vUnknown = invokeResumeRejected(resumedUnknown);
+    assert.equal(vUnknown.verdict, RESUME_VERDICT.UNKNOWN);
+    assert.equal(vUnknown.checked, false);
+    assert.equal(vUnknown.rejected, false);
+    assert.equal(vUnknown.supported, true);
+    assert.notEqual(vUnknown.verdict, vOk.verdict);
+    assert.notEqual(vUnknown.checked, vOk.checked);
+
+    // 3. Positively rejected: runtime emits a different session_id
+    const mismatchBin = join(f.dir, "mismatch-claude.mjs");
+    writeFileSync(
+      mismatchBin,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => {
+  process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-other" }) + "\\n");
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "sid-other", result: "ok" }) + "\\n");
+});
+`,
+      "utf8",
+    );
+    chmodSync(mismatchBin, 0o755);
+    const poolMis = createClaudePool({ opts: {}, bin: mismatchBin, log: () => {} });
+    t.after(() => poolMis.close());
+    const resumedMis = poolMis.openSession({ cwd: f.project, sessionId: "sid-expected", role: "worker" });
+    const misOutcome = await resumedMis.send("hello", { timeoutMs: 5000 });
+    assert.equal(misOutcome.resumeFailed, true);
+    assert.equal(misOutcome.resumeVerdict, RESUME_VERDICT.REJECTED);
+    const vRej = invokeResumeRejected(resumedMis);
+    assert.equal(vRej.verdict, RESUME_VERDICT.REJECTED);
+    assert.equal(vRej.checked, true);
+    assert.equal(vRej.rejected, true);
+    assert.equal(vRej.reason, CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH);
   });
 });
