@@ -1648,6 +1648,44 @@ describe("runPollTick (injected deps)", () => {
     assert.equal(registry.running["T-1"].agent, "Linus", "and the session runs as the assignee");
   });
 
+  it("forwards authorize's target actorKind to claim and moveBack (ADR 0052)", async () => {
+    const claimCalls = [];
+    const moveBackCalls = [];
+    await runPollTick({
+      agents: ["Linus"],
+      registry: EMPTY_REGISTRY(),
+      config: BASE_CONFIG,
+      roleSet: {
+        roles: [{ id: "linus", agent: "Linus", lanes: ["worker"], installedOn: ["codex"] }],
+      },
+      readCandidates: async () => [
+        {
+          identifier: "T-2",
+          reason: "ready",
+          project: "P1",
+          assignee: "Linus",
+          assignee_id: "a-linus",
+          assignee_kind: "agent",
+          version: 1,
+        },
+      ],
+      authorize: () => ({ ok: true, actorKind: "codex" }),
+      claim: async (identifier, agent, options) => {
+        claimCalls.push({ identifier, agent, options });
+        return { ok: true };
+      },
+      dispatch: async () => ({ ok: false, error: "queue full" }),
+      moveBack: async (identifier, agent, options) => {
+        moveBackCalls.push({ identifier, agent, options });
+        return { ok: true };
+      },
+      now: () => "2026-10-10T00:00:00.000Z",
+      log: () => {},
+    });
+    assert.deepEqual(claimCalls, [{ identifier: "T-2", agent: "Linus", options: { ifVersion: undefined, actorKind: "codex" } }]);
+    assert.deepEqual(moveBackCalls, [{ identifier: "T-2", agent: "Linus", options: { actorKind: "codex" } }]);
+  });
+
   it("defers a stale_same claim whose route moved, instead of claiming the assignee", async () => {
     // The holder (Jobs) still holds the live claim, but the card is routed to
     // Linus. The board allows only the holder to re-claim inside the six-hour

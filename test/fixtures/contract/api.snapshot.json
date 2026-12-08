@@ -1986,6 +1986,9 @@
             "owner": {
               "type": "string"
             },
+            "owner_kind": {
+              "type": "string"
+            },
             "seg": {
               "type": "string"
             },

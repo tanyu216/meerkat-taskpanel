@@ -413,7 +413,12 @@ export function createSessionTelemetry(deps) {
     const owner = String(entry.worker?.agent ?? "").trim();
     const card = entry.worker?.card ?? null;
     if (owner === "" || card === null) return null;
-    const row = boardSession.read({ card, seg: boardSegmentOf(entry), owner });
+    const row = boardSession.read({
+      card,
+      seg: boardSegmentOf(entry),
+      owner,
+      ownerKind: entry.actorKind ?? null,
+    });
     const snapshot = row?.telemetry;
     if (snapshot === null || typeof snapshot !== "object") return null;
     const duration = snapshot.duration ?? {};
@@ -746,6 +751,7 @@ export function createSessionTelemetry(deps) {
       card: entry.worker?.card ?? null,
       seg: entry.boardSession.seg,
       owner: entry.worker?.agent ?? null,
+      ownerKind: entry.actorKind ?? null,
       failed: status === SESSION_STATUS.FAILED,
       meta: analytics,
       telemetry: telemetryForBoard(telemetry),
@@ -761,7 +767,12 @@ export function createSessionTelemetry(deps) {
       const taskId = entry.worker?.taskId;
       const owner = entry.worker?.agent;
       if (typeof taskId !== "string" || taskId === "" || typeof owner !== "string" || owner === "") continue;
-      liveKeys.add(`${taskId}|${boardSegmentOf(entry)}|${owner}`);
+      const ownerKind = typeof entry.actorKind === "string" ? entry.actorKind.trim() : "";
+      liveKeys.add(
+        ownerKind === ""
+          ? `${taskId}|${boardSegmentOf(entry)}|${owner}`
+          : `${taskId}|${boardSegmentOf(entry)}|${ownerKind}|${owner}`,
+      );
     }
     const current = await boardSession.reconcile({ loopId: boardSession.loopId, liveKeys, deadline });
 

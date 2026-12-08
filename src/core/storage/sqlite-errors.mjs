@@ -104,7 +104,7 @@ export const UNIQUE_KEY_CODES = Object.freeze([
   { columns: ["intake_requests.project_id", "intake_requests.idem"], code: ERROR_CODE.IDEM_EXISTS },
   { columns: ["comments.task_id", "comments.source_seq"], code: ERROR_CODE.COMMENT_DUPLICATE },
   {
-    columns: ["agent_sessions.task_id", "agent_sessions.seg", "agent_sessions.owner"],
+    columns: ["agent_sessions.task_id", "agent_sessions.seg", "agent_sessions.owner_kind", "agent_sessions.owner"],
     code: ERROR_CODE.SESSION_DUPLICATE,
   },
   // 0014's partial index `ux_sessions_one_inflight` prints only its keyed column,

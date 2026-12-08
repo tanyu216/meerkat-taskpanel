@@ -1,9 +1,11 @@
 /**
- * Agent sessions — the resume trail (§4.1).
+ * Agent sessions — the resume trail (§4.1, ADR 0052).
  *
- * The natural key is `(task, seg, owner)`; the primary key is the UUIDv5 of
- * those three, so a segmented agent that restarts lands on the same row instead
- * of inventing a second one.
+ * The natural key is `(task_id, seg, owner_kind, owner)`; the primary key is
+ * the UUIDv5 of those four (preserving an existing pre-0015 row's id on
+ * same-platform re-registration), so a segmented agent that restarts on the
+ * same platform lands on the same row while cross-platform runs of the same
+ * role stay isolated with independent telemetry.
  */
 
 import {
@@ -198,12 +200,17 @@ export function createAgentSessionsRepository(db) {
           });
         }
       }
-      const id = deriveSessionId(input.taskId, input.owner, input.seg);
       // A re-registration may carry only what changed: fields the caller left
-      // out keep their current value instead of being blanked.
+      // out keep their current value instead of being blanked. Matching on
+      // `(task_id, seg, owner_kind, owner)` isolates platforms (ADR 0052) and
+      // reuses an existing row's id (including rows upgraded from before 0014).
       const current = db
-        .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
-        .get(input.taskId, input.seg, input.owner);
+        .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner_kind = ? AND owner = ?")
+        .get(input.taskId, input.seg, input.ownerKind, input.owner);
+      const id =
+        current !== undefined
+          ? current.id
+          : deriveSessionId(input.taskId, input.owner, input.seg, input.ownerKind);
       const merged = { ...input };
       if (current !== undefined) {
         for (const field of ["ownerKind", "sessionId", "phase", "pid", "status", "goal"]) {
@@ -263,13 +270,17 @@ export function createAgentSessionsRepository(db) {
         db.prepare(
           `INSERT INTO agent_sessions(${columns.join(", ")})
            VALUES (${columns.map(() => "?").join(", ")})
-           ON CONFLICT(task_id, seg, owner) DO UPDATE SET
+           ON CONFLICT(task_id, seg, owner_kind, owner) DO UPDATE SET
              ${columns.filter((column) => column !== "id").map((column) => `${column} = excluded.${column}`).join(",\n             ")}`,
         ).run(...values);
       } catch (err) {
         throw mapSqliteError(err, { op: "agentSessions.upsert", table: "agent_sessions" });
       }
-      return agentSessionFromRow(db.prepare("SELECT * FROM agent_sessions WHERE id = ?").get(id));
+      return agentSessionFromRow(
+        db
+          .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner_kind = ? AND owner = ?")
+          .get(input.taskId, input.seg, input.ownerKind, input.owner),
+      );
     },
 
     /** @param {string} id */
@@ -318,17 +329,34 @@ export function createAgentSessionsRepository(db) {
 
     /**
      * Close the session named by its natural key, or raise `NOT_FOUND`.
+     *
+     * When `ownerKind` is supplied, matches the exact `(task_id, seg, owner_kind,
+     * owner)` row (ADR 0052). When omitted (legacy callers), prefers a `running`
+     * row for `(task_id, seg, owner)` and then the most recent row.
+     *
      * @param {string} taskId @param {string} seg @param {string} owner
-     * @param {{ts: string, status?: string, meta?: object, telemetry?: Record<string, unknown>}} options
+     * @param {{ownerKind?: string|null, ts: string, status?: string, meta?: object, telemetry?: Record<string, unknown>}} options
      */
-    closeByNaturalKey(taskId, seg, owner, { ts, status = SESSION_STATUS.CLOSED, meta, telemetry } = {}) {
-      const row = db
-        .prepare("SELECT id FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
-        .get(taskId, seg, owner);
+    closeByNaturalKey(taskId, seg, owner, { ownerKind, ts, status = SESSION_STATUS.CLOSED, meta, telemetry } = {}) {
+      const hasKind = typeof ownerKind === "string" && ownerKind.trim() !== "";
+      const row = hasKind
+        ? db
+            .prepare("SELECT id FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner_kind = ? AND owner = ?")
+            .get(taskId, seg, ownerKind.trim(), owner)
+        : db
+            .prepare(
+              `SELECT id FROM agent_sessions
+               WHERE task_id = ? AND seg = ? AND owner = ?
+               ORDER BY (status = '${SESSION_STATUS.RUNNING}') DESC, ts DESC
+               LIMIT 1`,
+            )
+            .get(taskId, seg, owner);
       if (row === undefined) {
         throw new DomainError(ERROR_CODE.NOT_FOUND, {
-          message: `no agent session for ${taskId}/${seg}/${owner}`,
-          details: { taskId, seg, owner },
+          message: hasKind
+            ? `no agent session for ${taskId}/${seg}/${ownerKind.trim()}/${owner}`
+            : `no agent session for ${taskId}/${seg}/${owner}`,
+          details: { taskId, seg, owner, ...(hasKind ? { ownerKind: ownerKind.trim() } : {}) },
         });
       }
       return this.close(row.id, { ts, status, meta, telemetry });
@@ -409,14 +437,20 @@ export function createAgentSessionsRepository(db) {
     },
 
     /**
-     * The running session for a (task, seg, owner) triple, if any.
+     * The session for a `(task, seg, owner[, ownerKind])` natural key, if any.
      * @param {string} taskId @param {string} seg @param {string} owner
+     * @param {string|null|undefined} [ownerKind]
      */
-    find(taskId, seg, owner) {
+    find(taskId, seg, owner, ownerKind) {
+      const hasKind = typeof ownerKind === "string" && ownerKind.trim() !== "";
       return agentSessionFromRow(
-        db
-          .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
-          .get(taskId, seg, owner),
+        hasKind
+          ? db
+              .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner_kind = ? AND owner = ?")
+              .get(taskId, seg, ownerKind.trim(), owner)
+          : db
+              .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ? ORDER BY ts DESC LIMIT 1")
+              .get(taskId, seg, owner),
       );
     },
   };

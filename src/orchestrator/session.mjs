@@ -1878,8 +1878,10 @@ export function createSessionPool(input = {}) {
             };
       // The card context rides the system prompt, so it reaches the agent at
       // `openSession` time — before, and independent of, the opener's turn.
+      // Read the selected platform's variant prompt first (ADR 0052) so a
+      // secondary or fallback kind never inherits the primary kind's prompt.
       const systemPrompt = buildSessionSystemPrompt({
-        staticPrompt: role?.systemPrompt ?? null,
+        staticPrompt: files?.systemPrompt ?? role?.systemPrompt ?? null,
         fallbackPrompt:
           lane === "reviewer" ? REVIEWER_SYSTEM_PROMPT_FALLBACK : WORKER_SYSTEM_PROMPT_FALLBACK,
         lane: lane === "reviewer" ? "reviewer" : ROLE_LANE.WORKER,

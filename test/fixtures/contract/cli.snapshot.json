@@ -6636,6 +6636,14 @@
               "short": null
             },
             {
+              "flag": "owner-kind",
+              "as": "string",
+              "value": "<kind>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "role-skill",
               "as": "string",
               "value": "<name>",
