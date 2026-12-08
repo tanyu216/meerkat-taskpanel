@@ -117,6 +117,7 @@ function quoteItems(items) {
  * @param {{missing?: string[], blocking?: string[], unsupported?: string[],
  *   missingChildren?: string[], unexpectedChildren?: string[], duplicates?: string[],
  *   statusMismatches?: object[], uncitedChildren?: {ref: string, reason: string}[],
+ *   expected?: string|null, author?: string|null,
  *   reason?: string}} [detail]
  * @returns {string[]}
  */
@@ -133,6 +134,8 @@ function gapLines({
   criterionStatusMismatches = [],
   uncitedCriteria = [],
   reffedCriteria = [],
+  expected = null,
+  author = null,
   reason = "",
 } = {}) {
   const lines = [];
@@ -201,6 +204,13 @@ function gapLines({
   }
   if (reason === "no_command_evidence") {
     lines.push("The report's evidence cites no command; run at least one command and cite it.");
+  }
+  if (expected !== null) {
+    lines.push(
+      author
+        ? `The report author (${author}) does not match the assigned reviewer (${expected}).`
+        : `The report has no identifiable author and does not match the assigned reviewer (${expected}).`,
+    );
   }
   return lines;
 }
@@ -1716,14 +1726,25 @@ export function planReviewOutcomes(input = {}) {
       nonEmpty(review.assignee?.display_name)
       ?? nonEmpty(review.assignee_id);
     if (expectedReviewer !== null && !reportAuthorMatches(verdict.report, expectedReviewer)) {
+      const actualAuthor = reportAuthor(verdict.report);
       alerts.push({
         type: "review_report_not_by_reviewer",
         review: reviewRef,
         original: originalRef,
         expected: expectedReviewer,
-        author: reportAuthor(verdict.report),
-        dedupKey: alertKey("not_reviewer", reviewRef, reportAuthor(verdict.report) ?? "unknown"),
+        author: actualAuthor,
+        dedupKey: alertKey("not_reviewer", reviewRef, actualAuthor ?? "unknown"),
       });
+      if (original.status !== STATUS.DONE) {
+        reopenOrExhausted({
+          review,
+          reviewRef,
+          originalRef,
+          round,
+          reason: "report_author_mismatch",
+          detail: { expected: expectedReviewer, author: actualAuthor },
+        });
+      }
       continue;
     }
 

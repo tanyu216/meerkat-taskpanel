@@ -24,6 +24,7 @@ import {
   assertDeliveryEvidenceAnchors,
   assertOriginalDeliverable,
   assertReviewReady,
+  assertVerdictAuthor,
 } from "./acceptance.mjs";
 import { actorOf } from "./context.mjs";
 import { insertDeliveryReport } from "./delivery-report.mjs";
@@ -81,6 +82,7 @@ export function writeReport(ctx, input) {
           now,
         },
       );
+      assertVerdictAuthor(ctx, task, prepared);
 
       // 0033 / ADR 0027 — a report on a container *is* its rollup: it must
       // describe every live child (and, for an evolution, every frozen
@@ -258,6 +260,10 @@ export function deliver(ctx, input) {
       // can never be accepted, and the round binds the report — refusing it now
       // costs the worker one edit instead of the review a wasted round.
       assertDeliveryEvidenceAnchors(task, prepared);
+      // A review card's verdict must come from its assigned reviewer (or a
+      // human). Checked before `assertOriginalDeliverable` so an author mismatch
+      // is never masked by an original-card acceptance failure.
+      assertVerdictAuthor(ctx, task, prepared);
       // A verdict is judged where it is written, not only where it is applied:
       // an APPROVE over a delivery the close gate refuses has no exit.
       assertOriginalDeliverable(ctx, task, prepared);

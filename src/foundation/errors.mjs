@@ -115,6 +115,13 @@ export const ERROR_CODES = Object.freeze({
     409,
     "A review card can never be marked as requiring its own review.",
   ),
+  // TP-0568 — write-side defense-in-depth: a review card's verdict report must
+  // be written by the assigned reviewer (or a human), never silently by another
+  // agent identity.
+  REVIEW_AUTHOR_MISMATCH: spec(
+    409,
+    "A review card's report must be written by its assigned reviewer (or a human).",
+  ),
   // A card may not enter `in_review`/`done` while one of its children is still
   // in flight. Manual and automatic paths apply the same rule.
   CHILDREN_OPEN: spec(409, "This card still has non-terminal child cards."),
@@ -248,6 +255,11 @@ export const ERROR_CODES = Object.freeze({
   CLAIM_ON_BACKLOG: spec(409, "A backlog task cannot hold a claim."),
   IDENTIFIER_CONFLICT: spec(409, "Identifier already exists in this project."),
   SESSION_DUPLICATE: spec(409, "Agent session already registered for (task, seg, owner)."),
+  // 0014 — the partial unique index `ux_sessions_one_inflight` refusing a second
+  // `running` row for one card: a duplicate dispatch, not a key collision. A
+  // caller must be able to branch this off `SESSION_DUPLICATE` (same natural
+  // key, an upsert that lost a race) — the two name different facts.
+  SESSION_IN_FLIGHT: spec(409, "This card already has an in-flight run; close it before starting another."),
   NOT_FOUND: spec(404, "Not found."),
   // 0007 — an intake request id that is not on the board. Writes on a request
   // that is already terminal converge on the row instead of naming this code;
@@ -371,6 +383,8 @@ export const SQL_CONSTRAINT_CODES = Object.freeze([
   "ID_CONFLICT",
   "CLAIM_ON_BACKLOG",
   "SESSION_DUPLICATE",
+  // 0014 — `ux_sessions_one_inflight` (the per-card in-flight run index).
+  "SESSION_IN_FLIGHT",
   "DICTIONARY_CONFLICT",
   "LABEL_CONFLICT",
   // Not a constraint failure, but the same seam: `mapSqliteError` turns
@@ -397,6 +411,9 @@ export const JS_ONLY_CODES = Object.freeze([
   // policy and the review cards' current state), and the loop's own protocol is
   // exempt from it by design.
   "REVIEW_PENDING",
+  // TP-0568 — comparing the report author's actor id against the review card's
+  // assignee id is a write-side service gate.
+  "REVIEW_AUTHOR_MISMATCH",
   // 0032 — the coverage gate combines the task's baseline with a report body;
   // the revision CAS and the human-only prune rule are service-layer facts.
   "ACCEPTANCE_INCOMPLETE",
