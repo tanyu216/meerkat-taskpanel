@@ -286,11 +286,11 @@ export async function run(argv, io) {
     if (declaredKind === null || String(declaredKind).trim() === "") {
       throw new DomainError(ERROR_CODE.CLI_USAGE, {
         message:
-          "--actor-kind is required (claude|codex|openclaw|pi); " +
+          "--actor-kind is required (claude|codex|openclaw|pi|antigravity); " +
           "pass it, export TASKCTL_ACTOR_KIND, or use --as-human",
         details: {
           field: "actorKind",
-          examples: ["claude", "codex", "openclaw", "pi"],
+          examples: ["claude", "codex", "openclaw", "pi", "antigravity"],
           alternative: "--as-human",
         },
         hint: {

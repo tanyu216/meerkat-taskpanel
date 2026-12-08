@@ -34,6 +34,7 @@ import { describe, it } from "node:test";
 import { literalsIn } from "../../scripts/verify/business-strings.mjs";
 import {
   CONTROL_MODE,
+  DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   POOL_VERDICT,
   QUEUE_KIND,
@@ -63,6 +64,7 @@ const VOCABULARIES = Object.freeze({
   CONTROL_MODE,
   POOL_VERDICT,
   SUPERVISOR_VERDICT,
+  DISPATCH_REJECT_REASON,
 });
 
 /**
@@ -168,6 +170,22 @@ const LOCAL_LITERALS = Object.freeze([
     value: "interrupted",
     meaning: "the card-turn outcome (`card_turn` log), not QUEUE/LEDGER interrupted",
   },
+  // ---- the pending-delivery store's outcome (ADR 0045; deliveries.mjs owns the vocabulary) --
+  {
+    file: "src/orchestrator/deliveries.mjs",
+    value: "completed",
+    meaning: "the pending-delivery record's outcome (`DELIVERY_OUTCOMES`), not LEDGER_STATUS.COMPLETED",
+  },
+  {
+    file: "src/orchestrator/deliveries.mjs",
+    value: "failed",
+    meaning: "the pending-delivery record's outcome (`DELIVERY_OUTCOMES`), not QUEUE/LEDGER failed",
+  },
+  {
+    file: "src/orchestrator/session.mjs",
+    value: "completed",
+    meaning: "the pending-delivery outcome — the redelivery drain's read/log and the `completeCards` witness, not LEDGER_STATUS.COMPLETED",
+  },
   {
     file: "src/orchestrator/worker-session.mjs",
     value: "running",
@@ -217,6 +235,11 @@ const LOCAL_LITERALS = Object.freeze([
     file: "src/orchestrator/queue.mjs",
     value: "busy",
     meaning: "the cards-queue file lock's busy reason, not SUPERVISOR_VERDICT.BUSY",
+  },
+  {
+    file: "src/server/config-watch.mjs",
+    value: "absent",
+    meaning: "the config file's presence state, not SUPERVISOR_VERDICT.ABSENT",
   },
   // ---- alert / dropped-reason vocabularies -------------------------------------------------
   {
@@ -268,6 +291,11 @@ const LOCAL_LITERALS = Object.freeze([
     file: "src/foundation/sla-patrol.mjs",
     value: "absent",
     meaning: "the peer-liveness evidence state, not SUPERVISOR_VERDICT.ABSENT",
+  },
+  {
+    file: "src/server/config-watch.mjs",
+    value: "absent",
+    meaning: "the config file's presence state, not SUPERVISOR_VERDICT.ABSENT",
   },
   {
     file: "src/orchestrator/status.mjs",

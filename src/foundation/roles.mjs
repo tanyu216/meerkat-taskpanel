@@ -37,14 +37,20 @@ import {
 } from "node:fs";
 import { extname, isAbsolute, join, sep } from "node:path";
 
+import {
+  LOOP_ACTOR_KINDS,
+  inlineSkillKinds,
+  skillOpenerKinds,
+} from "./actor-kinds.mjs";
 import { AGENT_DIRS } from "./agent-paths.mjs";
 import { ROLE_LANE } from "./board-vocabulary.mjs";
+import { DIRECTOR_SKILL_NAME } from "./constants.mjs";
 
 /** The marker every role skill carries; anything else is not a role. */
 const ROLE_SCHEMA = "meerkat-role";
 
 /** The kinds the supervisor scans and may dispatch on, in fixed preference order. */
-export const ROLE_KINDS = Object.freeze(["claude", "codex", "pi"]);
+export const ROLE_KINDS = LOOP_ACTOR_KINDS;
 
 /**
  * A full preference permutation from a configured order. Unknown entries are
@@ -92,14 +98,14 @@ export function effectiveKindOrder(primaryKind, kindOrder) {
  * message opener. The send path stays for a future host with no injection
  * point; adding one here is the only way to reach it.
  */
-export const SKILL_OPENER_KINDS = Object.freeze([]);
+export const SKILL_OPENER_KINDS = skillOpenerKinds();
 
 /**
  * The kinds whose adapter loads the role skill into the session when it opens
  * (Claude and Pi `--append-system-prompt`, Codex `developerInstructions`), so
  * no message command is sent.
  */
-export const INLINE_SKILL_KINDS = Object.freeze(["claude", "codex", "pi"]);
+export const INLINE_SKILL_KINDS = inlineSkillKinds();
 
 /** @param {unknown} kind */
 export function supportsSkillOpener(kind) {
@@ -539,7 +545,7 @@ export function renderRoutingTable(roles) {
 }
 
 /**
- * Where the `meerkat-director` skill actually lives.
+ * Where the `director` skill actually lives.
  *
  * Installation location is the routing for the director too: `install.sh` places it on
  * the primary kind, but the runtime finds it wherever it is installed (primary first,
@@ -547,7 +553,7 @@ export function renderRoutingTable(roles) {
  *
  * The director is not a role, so the role scan (a `role.json` marker) does not see
  * it; this scan is the director's own discovery. It names only the skill entry
- * point: the files under `references/` belong to the skill, not to the runner.
+ * point: any internal files belong to the skill, not to the runner.
  *
  * @param {string|null} home
  * @param {string} primaryKind
@@ -560,13 +566,13 @@ export function resolveDirectorSkill(home, primaryKind, kindOrder) {
     return { kind: primary, skillDir: null, exists: false };
   }
   for (const kind of kindsToScan(primary, kindOrder)) {
-    const skillDir = join(home, AGENT_DIRS[kind] ?? `.${kind}`, "skills", "meerkat-director");
+    const skillDir = join(home, AGENT_DIRS[kind] ?? `.${kind}`, "skills", DIRECTOR_SKILL_NAME);
     if (!existsSync(join(skillDir, "SKILL.md"))) continue;
     return { kind, skillDir, exists: true };
   }
   // Keep the old fallback shape: a caller that reports the expected location
   // still names the primary kind's path, even when nothing is installed.
-  const fallback = join(home, AGENT_DIRS[primary] ?? `.${primary}`, "skills", "meerkat-director");
+  const fallback = join(home, AGENT_DIRS[primary] ?? `.${primary}`, "skills", DIRECTOR_SKILL_NAME);
   return { kind: primary, skillDir: fallback, exists: false };
 }
 

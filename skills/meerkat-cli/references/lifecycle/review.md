@@ -2,7 +2,7 @@
 
 > The review card is the object of flow B. The delivery gate is `delivery.md`; the acceptance
 > modes are `acceptance.md`; the reviewer's own procedure is the `reviewer` role skill's
-> `references/review-protocol.md`.
+> the `reviewer` role skill (`skills/reviewer/SKILL.md`).
 
 ## Two flows
 
@@ -68,7 +68,7 @@ key is `loop-review|<original-ref>|r<round>`.
 
 The board parses the verdict and the loop performs the writes. This section is what the board
 requires and does; the reviewer's own steps — the ledger, the delivered sha, the anchors and
-the security audit — are the `reviewer` role skill's `references/review-protocol.md`.
+the security audit — are the `reviewer` role skill's (`SKILL.md`).
 
 ### Writing it
 

@@ -1060,10 +1060,13 @@ function malformedPercentEncoding(url) {
   }
 }
 
+/** The `LABEL_GC_ENV` switch value that turns label GC off (one spelling, three readers). */
+const LABEL_GC_OFF = "off";
+
 /** The GC period in ms: `0` disables it. `TASKD_LABEL_GC=off` is the env switch. */
 export function labelGcIntervalMs(env, override) {
   if (Number.isFinite(override)) return Math.max(0, override);
-  if (env[LABEL_GC_ENV] === "off") return 0;
+  if (env[LABEL_GC_ENV] === LABEL_GC_OFF) return 0;
   return LABEL_GC_INTERVAL_MS;
 }
 
@@ -1131,7 +1134,7 @@ export function startLabelGc(input) {
   // On by default (F1-C). `TASKD_LABEL_GC=off` — or an explicit `gc: false` —
   // turns off *both* the startup sweep and the timer; `gcIntervalMs: 0` only
   // silences the timer while keeping the startup sweep.
-  const enabled = options.gc === undefined ? env[LABEL_GC_ENV] !== "off" : options.gc !== false;
+  const enabled = options.gc === undefined ? env[LABEL_GC_ENV] !== LABEL_GC_OFF : options.gc !== false;
   const state = {
     enabled,
     intervalMs: enabled ? labelGcIntervalMs(env, options.gcIntervalMs) : 0,
@@ -1216,7 +1219,7 @@ export function startLabelGc(input) {
      * @returns {boolean} whether anything changed
      */
     reconfigure(nextEnv) {
-      const nextEnabled = nextEnv[LABEL_GC_ENV] !== "off";
+      const nextEnabled = nextEnv[LABEL_GC_ENV] !== LABEL_GC_OFF;
       const nextIntervalMs = nextEnabled ? labelGcIntervalMs(nextEnv) : 0;
       const nextTtlDays = labelGcTtlDays(nextEnv);
       if (

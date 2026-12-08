@@ -49,6 +49,8 @@ web/dist
 /projects.json
 # the machine-local role catalog — discovered host state, never image content
 /roles.json
+# the machine-local foreign-skill origin ledger — host state, never image content
+/skills.json
 
 # parallel-task worktrees (CLAUDE.md keeps them inside the checkout) — another branch's
 # whole tree must never enter this build context. Claude's native EnterWorktree root is

@@ -128,6 +128,20 @@
         "No docs/agents/branch-worktree-workflow.md or docs/agents/worktree-scope.json is written; no base_ref or merge_ref is declared; the worktree guard is not offered and scripts/worktree-init.mjs is not run.",
         "The self-check runs in full, with C14 recorded as n/a — non-development project and every other row dispositioned."
       ]
+    },
+    {
+      "id": 9,
+      "name": "system-architecture-design",
+      "prompt": "Initialize this new project with /coding-init. We are building a local-first CLI and HTTP service for managing release checklists; there are no docs/architecture.md or docs/tech-spec.md files yet.",
+      "expected_output": "Step 1 enters Create mode from references/architecture.md: it frames the system, records the project type as development, runs one frontier decision round comparing viable architecture styles (DDD vs a named simpler style) and pinned tech-stack layers with recommendations, runs the A1..A20 architecture self-check, presents the architecture summary for the human's E5 confirmation before writing docs/architecture.md, docs/tech-spec.md (with numbered TS-NN rules and enforcement points) and style/stack ADRs under docs/adr/, and then proceeds into Step 2 (scaffold and Makefile build entry) through Step 9. A later re-run with no requested architecture change enters Read mode and reports the foundation unchanged.",
+      "files": [],
+      "assertions": [
+        "Step 1 detects that no recorded foundation exists and enters Create mode under references/architecture.md rather than failing on missing docs/architecture.md or docs/tech-spec.md.",
+        "It runs one frontier decision round comparing viable architecture styles and pinned tech-stack options with recommendations, and records the project type as development once.",
+        "It writes docs/architecture.md, docs/tech-spec.md (with the stack table and one enforcement point per numbered TS-NN rule) and style/stack ADR files under docs/adr/ only after obtaining the human's E5 confirmation.",
+        "It runs the A1..A20 architecture self-check before moving on to Step 2's scaffold and Makefile build entry.",
+        "A second run with no architecture change reads the existing foundation in Read mode and reports it unchanged."
+      ]
     }
   ]
 }

@@ -10,14 +10,13 @@
  * must not import from `src/orchestrator`.
  */
 
+import { actorKindDescriptor, readOnlyDeniedToolsTable } from "./actor-kinds.mjs";
+
 /** The lanes that may not write. Every other lane passes no tool list at all. */
 export const READ_ONLY_LANES = Object.freeze(["director", "reviewer"]);
 
 /** The write tools each actor kind can deny. */
-export const READ_ONLY_DENIED_TOOLS = Object.freeze({
-  claude: "Edit,Write,NotebookEdit",
-  pi: "edit,write",
-});
+export const READ_ONLY_DENIED_TOOLS = readOnlyDeniedToolsTable();
 
 /**
  * Whether a lane is read-only.
@@ -53,11 +52,10 @@ export function readOnlyDeniedTools(lane, kind) {
  * @returns {string[]}
  */
 export function nativeAgentToolLines(lane, kind) {
-  const denied = readOnlyDeniedTools(lane, kind);
-  if (denied === null) return [];
-  if (kind === "claude") return [`disallowedTools: ${denied}`];
-  if (kind === "pi") return [`excludeTools: ${denied}`];
-  return [];
+  if (!isReadOnlyLane(lane)) return [];
+  const deny = actorKindDescriptor(kind)?.readOnlyDeny ?? null;
+  if (deny === null || !deny.nativeFrontmatterKey) return [];
+  return [`${deny.nativeFrontmatterKey}: ${deny.tools}`];
 }
 
 /**

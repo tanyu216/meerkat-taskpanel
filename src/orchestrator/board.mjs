@@ -1153,6 +1153,29 @@ export async function runWorkflowPass(opts, config, log) {
       const read = invoke(["issue", "assign", ref, "--assignee", String(assignee)]);
       return read.ok ? { ok: true } : boardRefusal(read);
     },
+    settle: (ref, payload) => {
+      const args = ["issue", "settle", ref, "--outcome", String(payload.outcome)];
+      if (typeof payload.reviewRef === "string" && payload.reviewRef !== "") {
+        args.push("--review-ref", payload.reviewRef);
+      }
+      if (payload.meta && typeof payload.meta === "object") {
+        for (const [k, v] of Object.entries(payload.meta)) {
+          args.push("--meta", `${k}=${v}`);
+        }
+      }
+      if (typeof payload.reviewNote === "string" && payload.reviewNote !== "") {
+        args.push("--review-note", payload.reviewNote);
+      }
+      if (Array.isArray(payload.mustFix)) {
+        for (const item of payload.mustFix) {
+          args.push("--must-fix", String(item));
+        }
+      }
+      const hasBody = typeof payload.body === "string" && payload.body !== "";
+      if (hasBody) args.push("--file", "-");
+      const read = invoke(args, hasBody ? { input: payload.body } : undefined);
+      return read.ok ? { ok: true } : boardRefusal(read);
+    },
     createFixChild: (action) => {
       const description =
         `Rejected by review ${action.review_ref} (round ${action.round}).\n\n${

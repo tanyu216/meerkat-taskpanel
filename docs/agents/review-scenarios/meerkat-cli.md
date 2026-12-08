@@ -21,7 +21,7 @@ skill's project-rules step, never by a role or a card by hand.
   `design/DESIGN.md` owns states, tokens, accessibility and themes; `data-theme-mode`, i18n
   parity and the `design/contracts/*` legs apply. The container build context drops `design/`,
   so those tests self-skip there; a skip is not a pass — find the host or CI run at the sha.
-- **Security.** Walk the reviewer's `security-checklist.md`; the change supplies the evidence
+- **Security.** Perform the security review for code, configuration and credential changes; the change supplies the evidence
   and the reviewer classifies each row. The thresholds live in `docs/tech-spec.md`
   § Security toolchain. The documented scanners are the remote push's final gate.
 - **Evidence.** `git -C <targetDir> show <sha>:<path>`, `git diff <sha>^ <sha>` and

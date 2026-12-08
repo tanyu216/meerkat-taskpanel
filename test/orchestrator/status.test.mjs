@@ -202,7 +202,7 @@ describe("supervisor status", () => {
       now: () => NOW,
       run: noUnits(),
     });
-    assert.deepEqual(report.kindOrder, ["codex", "claude", "pi"]);
+    assert.deepEqual(report.kindOrder, ["codex", "claude", "pi", "antigravity"]);
   });
 
   it("names the agent platform it answered for", () => {

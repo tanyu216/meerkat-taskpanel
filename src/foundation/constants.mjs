@@ -1043,12 +1043,15 @@ export const BOARD_ACTOR_ID = "Board";
 /**
  * The Director lane's board identity — an **actor id, never a kind**.
  *
- * The lane runs on the kind that carries `meerkat-director`, but every board
+ * The lane runs on the kind that carries `director`, but every board
  * command it issues signs as `Director` — the same capitalized-role convention
- * as Jobs, Linus, Turing, Reviewer and Worker. Identity is not authority: the
+ * as Developer, Tester, Reviewer and Worker. Identity is not authority: the
  * question settle is the release, never the author.
  */
 export const DIRECTOR_ACTOR_ID = "Director";
+
+/** The directory and skill name of the Director decision hub skill. */
+export const DIRECTOR_SKILL_NAME = "director";
 
 /**
  * The SLA mechanism label.
