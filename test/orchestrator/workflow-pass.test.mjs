@@ -643,16 +643,20 @@ gitDescribe("runWorkflowPass — QS-0014: the board's own .meerkat/ export", () 
       false,
       "the board's own file is not a hold",
     );
-    // The original is done and the review card is closed.
+    // The original is settled as approved and the review card closes in the same atomic call.
     const calls = callsOf(dir);
-    assert.ok(
-      calls.some(({ argv }) => argv.includes("move") && argv.includes("PROJ-0001") && argv.includes("done")),
-      "the original reaches done",
+    const settle = calls.find(({ argv }) =>
+      argv.some((_, i) => argv[i] === "issue" && argv[i + 1] === "settle" && argv[i + 2] === "PROJ-0001"),
     );
-    assert.ok(
-      calls.some(({ argv }) => argv.includes("move") && argv.includes("PROJ-0002") && argv.includes("done")),
-      "the review card closes",
-    );
+    assert.ok(settle, `the original settles atomically: ${JSON.stringify(calls)}`);
+    for (const [flag, value] of [
+      ["--outcome", "approve"],
+      ["--review-ref", "PROJ-0002"],
+    ]) {
+      const at = settle.argv.indexOf(flag);
+      assert.notEqual(at, -1, `${flag} is missing from ${JSON.stringify(settle)}`);
+      assert.equal(settle.argv[at + 1], value, `${flag} carries the expected value`);
+    }
     // The export is untouched and still modified: the board never committed it.
     assert.equal(
       readFileSync(join(projectDir, ".meerkat", "PROJ-0001", "card.md"), "utf8"),
