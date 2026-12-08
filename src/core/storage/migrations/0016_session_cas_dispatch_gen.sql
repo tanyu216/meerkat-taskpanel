@@ -1,4 +1,4 @@
--- 0015 — CAS state machine and dispatch generation fence on `agent_sessions` (BM-08, TP-0581).
+-- 0016 — CAS state machine and dispatch generation fence on `agent_sessions` (BM-08, TP-0581).
 --
 -- Two invariants, enforced in SQLite for every writer (including direct SQL):
 --

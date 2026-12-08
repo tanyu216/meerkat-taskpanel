@@ -697,6 +697,41 @@ describe("session pool", () => {
     await pool.stop();
   });
 
+  it("injects the dispatched platform variant's system_prompt rather than the primary kind's (ADR 0052)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, {
+      id: "linus",
+      agent: "Linus",
+      lanes: ["worker"],
+      kind: "claude",
+      systemPrompt: "CLAUDE ONLY PROMPT",
+    });
+    installRole(f.dir, {
+      id: "linus",
+      agent: "Linus",
+      lanes: ["worker"],
+      kind: "codex",
+      systemPrompt: "CODEX ONLY PROMPT",
+    });
+    const fake = fakePool();
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), {
+      ...card(f, "T-2", f.app, "worker"),
+      agent: "Linus",
+      actor_kind: "codex",
+    });
+    await pool.tick();
+
+    const worker = fake.opened.find((handle) => handle.role === "worker" && handle.cwd === f.app);
+    assert.ok(worker, "the codex worker session opens");
+    assert.equal(worker.skillPath, join(f.dir, ".codex", "skills", "linus", "SKILL.md"));
+    assert.match(worker.systemPrompt, /CODEX ONLY PROMPT/);
+    assert.doesNotMatch(worker.systemPrompt, /CLAUDE ONLY PROMPT/);
+    await pool.stop();
+  });
+
   it("sends no opener turn and emits no skill_opener for a claude lane", async (t) => {
     const f = fixture(t);
     installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"] });

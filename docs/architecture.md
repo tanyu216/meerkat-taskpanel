@@ -81,8 +81,8 @@ One owner per module, one reason to change:
   stable row per card per lane, because the board — not the loop — owns that record. One of
   those rows may be `running` per card: the partial unique index
   `ux_sessions_one_inflight` (0014) is the database's duplicate-dispatch guard (ADR 0048), and
-  migration 0015 adds monotonic `dispatch_gen` / `dispatched_at` fencing plus guarded CAS state
-  transitions (`tr_sessions_transition`, `tr_sessions_dispatch_gen`, ADR 0052). Its one
+  migration 0016 adds monotonic `dispatch_gen` / `dispatched_at` fencing plus guarded CAS state
+  transitions (`tr_sessions_transition`, `tr_sessions_dispatch_gen`, ADR 0053). Its one
   outbound HTTP call is the ping's read-only `GET /health` liveness probe, with the runtime
   pointer as the fallback URL (`src/orchestrator/runtime.mjs#probeBoardHealth`); no board
   mutation goes through it ([`scheduling.md`](scheduling.md#the-boards-own-health)).

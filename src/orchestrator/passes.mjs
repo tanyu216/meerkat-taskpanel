@@ -856,7 +856,13 @@ export function claimPatrolCard(opts, log, identifier, plan, options = {}) {
   }
   const args = ["issue", "claim", identifier];
   if (claimVersion !== undefined) args.push("--if-version", String(claimVersion));
-  const claimed = runCli(opts, plan.agent, args, { actorKind: opts.actorKind });
+  const claimKind =
+    typeof options.actorKind === "string" && options.actorKind !== ""
+      ? options.actorKind
+      : typeof plan?.actorKind === "string" && plan.actorKind !== ""
+        ? plan.actorKind
+        : opts.actorKind;
+  const claimed = runCli(opts, plan.agent, args, { actorKind: claimKind });
   return claimed.ok ? { ok: true } : { ok: false, phase: "claim", error: claimed.error };
 }
 
@@ -1111,28 +1117,35 @@ export async function runPollOnce(opts, env = process.env) {
   // broken spawn once per candidate.
   let hubPromise = null;
   const owner = `${opts.actorKind}:${agents[0] ?? "-"}`;
-  const watchCards = async (cards) => {
-    try {
-      hubPromise ??= openCardWatch(opts, { env, log });
-      const hub = await hubPromise;
-      return await registerCardWatch(opts, cards, { hub, owner });
-    } catch (err) {
-      return { ok: false, error: err?.message ?? String(err) };
-    }
-  };
-  const stopWatch = async (target) => {
-    try {
-      if (hubPromise === null) return { ok: true, stopped: false };
-      const hub = await hubPromise;
-      return await stopCardWatch(opts, target, { hub });
-    } catch (err) {
-      log(`watch-stop failed: ${err?.message ?? String(err)}`);
-      return { ok: false, error: err?.message ?? String(err) };
-    }
-  };
+  const watchCards =
+    typeof opts.watchCards === "function"
+      ? opts.watchCards
+      : async (cards) => {
+          try {
+            hubPromise ??= openCardWatch(opts, { env, log });
+            const hub = await hubPromise;
+            return await registerCardWatch(opts, cards, { hub, owner });
+          } catch (err) {
+            return { ok: false, error: err?.message ?? String(err) };
+          }
+        };
+  const stopWatch =
+    typeof opts.stopWatch === "function"
+      ? opts.stopWatch
+      : async (target) => {
+          try {
+            if (hubPromise === null) return { ok: true, stopped: false };
+            const hub = await hubPromise;
+            return await stopCardWatch(opts, target, { hub });
+          } catch (err) {
+            log(`watch-stop failed: ${err?.message ?? String(err)}`);
+            return { ok: false, error: err?.message ?? String(err) };
+          }
+        };
 
+  const pollOpts = { ...opts, roles: roleSet, kindAvailable };
   const admission = createProjectAdmission({
-    opts,
+    opts: pollOpts,
     projectConcurrency,
     stateDir,
     workspaceMode: opts.workspace ?? "worktree",
@@ -1142,7 +1155,7 @@ export async function runPollOnce(opts, env = process.env) {
     stopWatch,
     log,
   });
-  const dispatch = createQueueDispatch({ opts, config, stateDir, admission, log });
+  const dispatch = createQueueDispatch({ opts: pollOpts, config, stateDir, admission, log });
 
   // An unassigned card is claimed as the Worker role, explicitly. Taking the
   // scan order's first name would hand the public pool to whichever agent
@@ -1222,12 +1235,17 @@ export async function runPollOnce(opts, env = process.env) {
       if (opts.dryRun) return { ok: true };
       // `issue claim` is the one claim path: it handles a ready `todo` card and
       // the stale re-claim/takeover that the transition table cannot express.
-      // The claim is the agent kind's act, not a person's. A planned Worker
+      // The claim uses the dispatch-resolved target `actorKind` so `claimed_kind`
+      // matches the executing worker session (ADR 0052). A planned Worker
       // fallback hands the version its reassignment returned, so the claim
       // cannot land on a row a human edited in between.
       const args = ["issue", "claim", identifier];
       if (options.ifVersion !== undefined) args.push("--if-version", String(options.ifVersion));
-      const claimed = runCli(opts, agent, args, { actorKind: opts.actorKind });
+      const claimKind =
+        typeof options.actorKind === "string" && options.actorKind !== ""
+          ? options.actorKind
+          : opts.actorKind;
+      const claimed = runCli(opts, agent, args, { actorKind: claimKind });
       return claimed.ok ? { ok: true } : { ok: false, error: claimed.error };
     },
     // The explicit, audited Worker fallback (ADR 0015).
@@ -1238,7 +1256,7 @@ export async function runPollOnce(opts, env = process.env) {
     // stale recovery. This uses the same role resolution dispatch uses.
     authorize: (action, card) => {
       const target = resolveRoleTarget(
-        { ...opts, roles: roleSet, kindAvailable },
+        pollOpts,
         config,
         action,
         card,
@@ -1250,7 +1268,7 @@ export async function runPollOnce(opts, env = process.env) {
           why: target.assignmentMismatch,
         };
       }
-      if (target.actorKind !== null) return { ok: true };
+      if (target.actorKind !== null) return { ok: true, actorKind: target.actorKind };
       return {
         ok: false,
         code: DISPATCH_REJECT_REASON.ROLE_NO_PLATFORM,
@@ -1265,13 +1283,17 @@ export async function runPollOnce(opts, env = process.env) {
     clearDeferral: (identifier) => deferrals.clear(identifier),
     // A claim that cannot be dispatched goes back to the queue instead of
     // sitting `in_progress` until the board's stale recovery finds it.
-    moveBack: (identifier, agent) => {
+    moveBack: (identifier, agent, options = {}) => {
       if (opts.dryRun) return { ok: true, dryRun: true };
+      const moveKind =
+        typeof options?.actorKind === "string" && options.actorKind !== ""
+          ? options.actorKind
+          : opts.actorKind;
       const moved = runCli(
         opts,
         agent,
         ["issue", "move", identifier, STATUS_TODO, "--reason", "dispatch failed; the card returned to the queue"],
-        { actorKind: opts.actorKind },
+        { actorKind: moveKind },
       );
       return moved.ok ? { ok: true } : { ok: false, error: moved.error };
     },
@@ -1626,13 +1648,21 @@ export async function runPatrolOnce(opts, env = process.env) {
       });
       // The patrol is the second admission site. A card-scoped failure counts
       // the same streak the poll counts, and parks at the same bound.
+      const patrolWatchCards =
+        typeof opts.watchCards === "function"
+          ? opts.watchCards
+          : (cardsToWatch, options) => registerCardWatch(opts, cardsToWatch, options);
+      const patrolStopWatch =
+        typeof opts.stopWatch === "function"
+          ? opts.stopWatch
+          : (watchTarget) => stopCardWatch(opts, watchTarget);
       const settlement = {
         stateDir,
         log,
         deferrals,
         hold: (identifier, payload) => holdOnBoard(opts, log, identifier, payload),
         release: (identifier, payload) => releaseOnBoard(opts, log, identifier, payload),
-        stopWatch: (target) => stopCardWatch(opts, target),
+        stopWatch: patrolStopWatch,
         discard: (workspace) => discardWorkspace({ stateDir, workspace }),
       };
       if (prepared.ok !== true) {
@@ -1660,7 +1690,7 @@ export async function runPatrolOnce(opts, env = process.env) {
       // addressed by a card the hub actually registered.
       let owned = null;
       if (opts.dryRun !== true) {
-        const watched = await registerCardWatch(opts, cards, {
+        const watched = await patrolWatchCards(cards, {
           owner: `${opts.actorKind}:${action.agent}`,
         });
         if (watched.ok !== true) {
@@ -1699,10 +1729,22 @@ export async function runPatrolOnce(opts, env = process.env) {
         }
       }
 
+      // Resolve the executing platform before claiming so `tasks.claimed_kind`
+      // matches the worker session platform that will run the card (ADR 0052).
+      const patrolOpts = { ...opts, roles: patrolRoleSet, kindAvailable: patrolKindAvailable };
+      const patrolCard =
+        claimPlan.reassign === undefined
+          ? (task ?? { identifier: alert.identifier })
+          : { ...task, reassign: claimPlan.reassign };
+      const roleTarget = resolveRoleTarget(patrolOpts, config, action, patrolCard);
+
       // A Worker fallback is a **formal reassignment first**, exactly as the
       // poll does it (ADR 0015); a plain claim runs as the planned assignee.
       const claimed = claimPatrolCard(opts, log, alert.identifier, claimPlan, {
         ifVersion: Number.isInteger(task?.version) ? task.version : undefined,
+        ...(typeof roleTarget.actorKind === "string" && roleTarget.actorKind !== ""
+          ? { actorKind: roleTarget.actorKind }
+          : {}),
       });
       if (!claimed.ok) {
         if (prepared.created) discardWorkspace({ stateDir, workspace: prepared.workspace });
@@ -1711,7 +1753,7 @@ export async function runPatrolOnce(opts, env = process.env) {
             `${alert.identifier} (${claimed.error ?? "conflict"}) — not dispatching`,
           claimed.phase === "reassign" ? { level: "warn" } : undefined,
         );
-        if (owned !== null) await stopCardWatch(opts, owned);
+        if (owned !== null) await patrolStopWatch(owned);
         return { ok: false };
       }
       // The claim is taken, but the card is not dispatched yet: the streak is
@@ -1720,16 +1762,13 @@ export async function runPatrolOnce(opts, env = process.env) {
       // below re-record), so the card would retry forever instead of parking.
       const round = task?.delivery_round ?? 1;
       const { role, agentRole, handoff, worker_key, actorKind, executorReady } = buildHandoffRow({
-        opts,
+        opts: patrolOpts,
         config,
         action,
         // The stale read still names the old assignee; the planned Worker
         // fallback is the deliberate re-route the reassignment just landed, so
         // the defence-in-depth check must see it.
-        card:
-          claimPlan.reassign === undefined
-            ? (task ?? { identifier: alert.identifier })
-            : { ...task, reassign: claimPlan.reassign },
+        card: patrolCard,
         projectDir,
         round,
       });

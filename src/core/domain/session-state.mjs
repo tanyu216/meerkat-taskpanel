@@ -1,8 +1,8 @@
 /**
- * Agent-session state machine and dispatch generation rules (BM-08, migration 0015).
+ * Agent-session state machine and dispatch generation rules (BM-08, migration 0016).
  *
  * Pure domain module — imports no Node builtins. Mirrors the two SQLite triggers
- * in `0015_session_cas_dispatch_gen.sql` (`tr_sessions_transition` and
+ * in `0016_session_cas_dispatch_gen.sql` (`tr_sessions_transition` and
  * `tr_sessions_dispatch_gen`):
  *
  *   * `running -> closed | failed` (same `dispatch_gen`)
@@ -37,7 +37,7 @@ export function isTerminalSessionStatus(status) {
 
 /**
  * Whether changing `from -> to` is legal on `agent_sessions.status`.
- * Mirrors `tr_sessions_transition` (0015): `closed <-> failed` is forbidden.
+ * Mirrors `tr_sessions_transition` (0016): `closed <-> failed` is forbidden.
  *
  * @param {string} from
  * @param {string} to
@@ -50,7 +50,7 @@ export function canTransitionSession(from, to) {
 }
 
 /**
- * Assert that a session state + generation move obeys both 0015 triggers.
+ * Assert that a session state + generation move obeys both 0016 triggers.
  *
  * @param {{from: string, to: string, prevGen: number, nextGen: number}} move
  */

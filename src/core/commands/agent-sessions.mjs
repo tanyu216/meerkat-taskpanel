@@ -3,7 +3,11 @@
  * trail, and the resume key (§4.1).
  */
 
-import { normalizeSessionTelemetry } from "../domain/session-telemetry.mjs";
+import {
+  SESSION_SUMMARY_WINDOW_MS,
+  normalizeSessionSummaryWindow,
+  normalizeSessionTelemetry,
+} from "../domain/session-telemetry.mjs";
 import { pidMatches, processStartToken } from "../../foundation/daemon-state.mjs";
 import { ACTIVITY_EVENT, SESSION_STATUS } from "../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
@@ -69,20 +73,26 @@ export function liveSessionTaskIds(repos, taskIds) {
  * enforcement for every writer, including a registration this read can race
  * with; the predicate only repeats it in JS so the common refusal is a
  * `SESSION_IN_FLIGHT` sentence instead of a raw constraint failure. A row under
- * the caller's own natural key `(seg, owner)` is never a twin: re-registering a
- * lane is the `ux_sessions_natural` upsert path, which flips that row in place.
+ * the caller's own natural key `(seg, ownerKind, owner)` (0015 / ADR 0052) is
+ * never a twin: re-registering the same platform lane is the
+ * `ux_sessions_natural` upsert path, which flips that row in place; a running
+ * row under a different `ownerKind` IS a twin run and is refused.
  *
- * @param {object} repos @param {string} taskId @param {{seg: string, owner: string, status: string}} lane
+ * @param {object} repos @param {string} taskId @param {{seg: string, owner: string, ownerKind?: string, status: string}} lane
  *   `status` is the registration's own target status — a write that does not
  *   land `running` starts no run and cannot conflict, exactly as the index only
  *   constrains rows that are `running`.
  * @returns {object|null} the conflicting row (camelCase), or `null`
  */
-export function inflightRun(repos, taskId, { seg, owner, status }) {
+export function inflightRun(repos, taskId, { seg, owner, ownerKind, status }) {
   if (status !== SESSION_STATUS.RUNNING) return null;
   return (
     repos.sessions.listByTask(taskId).find(
-      (row) => row.status === SESSION_STATUS.RUNNING && (row.seg !== seg || row.owner !== owner),
+      (row) =>
+        row.status === SESSION_STATUS.RUNNING &&
+        (row.seg !== seg ||
+          row.owner !== owner ||
+          (ownerKind !== undefined && row.ownerKind !== ownerKind)),
     ) ?? null
   );
 }
@@ -127,6 +137,7 @@ export function registerSession(ctx, input) {
       const twin = inflightRun(ctx.repos, task.id, {
         seg: input.seg,
         owner,
+        ownerKind: input.ownerKind,
         status: input.status ?? SESSION_STATUS.RUNNING,
       });
       if (twin !== null) {
@@ -172,14 +183,14 @@ export function registerSession(ctx, input) {
 }
 
 /**
- * Close a session by its row id, or by its natural key `(task, seg, owner)`.
+ * Close a session by its row id, or by its natural key `(task, seg, owner[, ownerKind])`.
  *
  * The natural key is the one a caller can derive before it has listed anything
  * (`session id` returns the deterministic id; the key is what produced it), so
  * a resumed conversation can close itself without a read first.
  *
  * @param {object} ctx
- * @param {{sessionId?: string, taskId?: string, seg?: string, owner?: string, actor?: object, status?: "closed"|"failed", meta?: object, telemetry?: object}} input
+ * @param {{sessionId?: string, taskId?: string, seg?: string, owner?: string, ownerKind?: string, actor?: object, status?: "closed"|"failed", meta?: object, telemetry?: object}} input
  *   `meta` is the close's opaque metadata merge — the settle analytics
  *   (`role`/`duration_ms`/`tokens_*`/`cost_usd`/`outcome`) ride here. Like
  *   telemetry, an omitted object keeps the recorded keys; a supplied one
@@ -206,6 +217,7 @@ export function closeSession(ctx, input) {
             expectedDispatchedAt: input.expectedDispatchedAt,
           })
         : ctx.repos.sessions.closeByNaturalKey(input.taskId, input.seg, input.owner, {
+            ownerKind: input.ownerKind,
             ts: now,
             status: input.status ?? SESSION_STATUS.CLOSED,
             meta: input.meta,
@@ -308,4 +320,22 @@ export function listSessions(ctx, input = {}) {
     });
   }
   return ctx.repos.sessions.list(input);
+}
+
+/**
+ * TP-0612 — read-only 7d session observability summary grouped by `(role, owner_kind)`.
+ *
+ * Computes the `[since, until]` bounds from the context clock (`ctx.now()`),
+ * validates the fixed `window` vocabulary (`7d`), and delegates the aggregation
+ * formula to the repository's single SQL/JSON1 query.
+ *
+ * @param {object} ctx
+ * @param {{window?: string}} [input]
+ */
+export function summarizeSessions(ctx, input = {}) {
+  const window = normalizeSessionSummaryWindow(input.window);
+  const until = ctx.now();
+  const since = new Date(Date.parse(until) - SESSION_SUMMARY_WINDOW_MS[window]).toISOString();
+  const entries = ctx.repos.sessions.summarize({ since, until });
+  return { window, since, until, entries };
 }

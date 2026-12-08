@@ -2841,6 +2841,94 @@ describe("commands/tasks — claim requires the actor to be the assignee (T-2026
     });
   });
 
+  it("enforces concrete assigneeKind platform lock and allows multi-platform claim for assigneeKind=agent (ADR 0052)", async () => {
+    await board(async ({ db, commands }) => {
+      const claudeActor = { kind: "claude", id: "Linus" };
+      const codexActor = { kind: "codex", id: "Linus" };
+
+      // Concrete platform lock: pinned to claude
+      const pinned = assignedTo(commands, "Linus", { assigneeKind: "claude", title: "Pinned to claude", allowDup: true });
+      const before = revision(db);
+      assert.throws(() => commands.claim({ id: pinned.id, actor: codexActor }), (err) => {
+        assert.equal(err.code, "not_assignee");
+        assert.equal(err.http, 409);
+        return true;
+      });
+      assert.equal(revision(db), before, "cross-platform refusal writes nothing");
+
+      const matched = commands.claim({ id: pinned.id, actor: claudeActor });
+      assert.equal(matched.stole, false);
+      assert.equal(matched.task.claimedKind, "claude");
+
+      // Concrete platform lock can still be overridden explicitly with --allow-steal --reason
+      const pinnedForSteal = assignedTo(commands, "Linus", { assigneeKind: "claude", title: "Pinned steal", allowDup: true });
+      const stolen = commands.claim({
+        id: pinnedForSteal.id,
+        actor: codexActor,
+        allowSteal: true,
+        reason: "claude unavailable; explicit codex fallback takeover",
+      });
+      assert.equal(stolen.stole, true);
+      assert.equal(stolen.task.claimedKind, "codex");
+
+      // Generic 'agent' routing allows any concrete platform with the same role
+      const genericA = assignedTo(commands, "Linus", { assigneeKind: "agent", title: "Generic codex", allowDup: true });
+      const claimedByCodex = commands.claim({ id: genericA.id, actor: codexActor });
+      assert.equal(claimedByCodex.stole, false);
+      assert.equal(claimedByCodex.task.claimedKind, "codex");
+
+      const genericB = assignedTo(commands, "Linus", { assigneeKind: "agent", title: "Generic claude", allowDup: true });
+      const claimedByClaude = commands.claim({ id: genericB.id, actor: claudeActor });
+      assert.equal(claimedByClaude.stole, false);
+      assert.equal(claimedByClaude.task.claimedKind, "claude");
+    });
+  });
+
+  it("blocks cross-platform reuse and <6h reclaim by the same role while in_progress (ADR 0052)", async () => {
+    let now = "2026-10-08T10:00:00.000Z";
+    await board(
+      async ({ db, commands }) => {
+        const claudeActor = { kind: "claude", id: "Linus" };
+        const codexActor = { kind: "codex", id: "Linus" };
+
+        const generic = assignedTo(commands, "Linus", { assigneeKind: "agent", title: "In-flight generic", allowDup: true });
+        const pinned = assignedTo(commands, "Linus", { assigneeKind: "claude", title: "In-flight pinned", allowDup: true });
+        commands.claim({ id: generic.id, actor: claudeActor });
+        commands.claim({ id: pinned.id, actor: claudeActor });
+
+        // 5 minutes later (fresh window): codex/Linus must conflict on both generic and pinned cards.
+        now = "2026-10-08T10:05:00.000Z";
+        const revFresh = revision(db);
+        for (const card of [generic, pinned]) {
+          assert.throws(
+            () => commands.claim({ id: card.id, actor: codexActor }),
+            (err) => err.code === "EXECUTION_ACTIVE" && err.http === 409,
+          );
+        }
+        assert.equal(revision(db), revFresh, "cross-platform fresh refusal writes nothing");
+        // Same platform reuses cleanly.
+        assert.equal(commands.claim({ id: generic.id, actor: claudeActor }).reused, true);
+
+        // 70 minutes later (mid-stale <6h window): codex/Linus must still conflict and cannot hijack claimedKind.
+        now = "2026-10-08T11:10:00.000Z";
+        const revMid = revision(db);
+        for (const card of [generic, pinned]) {
+          assert.throws(
+            () => commands.claim({ id: card.id, actor: codexActor }),
+            (err) => err.code === "EXECUTION_ACTIVE" && err.http === 409,
+          );
+          assert.equal(commands.getTask({ id: card.id }).claimedKind, "claude");
+        }
+        assert.equal(revision(db), revMid, "cross-platform mid-stale refusal writes nothing");
+        // Same platform re-claims cleanly without steal.
+        const reclaimed = commands.claim({ id: pinned.id, actor: claudeActor });
+        assert.equal(reclaimed.stole, false);
+        assert.equal(reclaimed.task.claimedKind, "claude");
+      },
+      { clock: () => now },
+    );
+  });
+
   it("refuses a different actor with not_assignee (409) and writes nothing", async () => {
     await board(async ({ db, commands }) => {
       const task = assignedTo(commands, "Linus");

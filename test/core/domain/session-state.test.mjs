@@ -1,5 +1,5 @@
 /**
- * Pure domain tests for `src/core/domain/session-state.mjs` (BM-08, migration 0015).
+ * Pure domain tests for `src/core/domain/session-state.mjs` (BM-08, migration 0016).
  */
 
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ import {
   isTerminalSessionStatus,
 } from "../../../src/core/domain/session-state.mjs";
 
-describe("domain/session-state — agent_sessions CAS state machine (0015)", () => {
+describe("domain/session-state — agent_sessions CAS state machine (0016)", () => {
   it("classifies terminal statuses and legal transitions", () => {
     assert.deepEqual([...TERMINAL_SESSION_STATUSES], ["closed", "failed"]);
     assert.equal(isTerminalSessionStatus("running"), false);

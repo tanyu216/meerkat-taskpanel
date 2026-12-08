@@ -1,9 +1,11 @@
 /**
- * Agent sessions — the resume trail (§4.1).
+ * Agent sessions — the resume trail (§4.1, ADR 0052).
  *
- * The natural key is `(task, seg, owner)`; the primary key is the UUIDv5 of
- * those three, so a segmented agent that restarts lands on the same row instead
- * of inventing a second one.
+ * The natural key is `(task_id, seg, owner_kind, owner)`; the primary key is
+ * the UUIDv5 of those four (preserving an existing pre-0015 row's id on
+ * same-platform re-registration), so a segmented agent that restarts on the
+ * same platform lands on the same row while cross-platform runs of the same
+ * role stay isolated with independent telemetry.
  */
 
 import {
@@ -16,7 +18,7 @@ import {
   asTelemetryList,
   decodeTelemetryList,
 } from "../../domain/session-telemetry.mjs";
-import { SESSION_STATUS } from "../../../foundation/board-vocabulary.mjs";
+import { SESSION_STATUS, TURN_OUTCOME } from "../../../foundation/board-vocabulary.mjs";
 import { DomainError, ERROR_CODE } from "../../../foundation/errors.mjs";
 import { sessionId as deriveSessionId } from "../../../foundation/ids.mjs";
 import { mapSqliteError } from "../sqlite-errors.mjs";
@@ -283,19 +285,23 @@ export function createAgentSessionsRepository(db) {
           });
         }
       }
-      const id = deriveSessionId(input.taskId, input.owner, input.seg);
       const expectedStatuses = normalizeExpectedStatuses(input.expectedStatus);
       const expectedDispatchGen = input.expectedDispatchGen;
       const expectedDispatchedAt = input.expectedDispatchedAt;
       const hasFence =
         (expectedDispatchGen !== undefined && expectedDispatchGen !== null) ||
         (expectedDispatchedAt !== undefined && expectedDispatchedAt !== null);
-
       // A re-registration may carry only what changed: fields the caller left
-      // out keep their current value instead of being blanked.
+      // out keep their current value instead of being blanked. Matching on
+      // `(task_id, seg, owner_kind, owner)` isolates platforms (ADR 0052) and
+      // reuses an existing row's id (including rows upgraded from before 0014).
       const current = db
-        .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
-        .get(input.taskId, input.seg, input.owner);
+        .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner_kind = ? AND owner = ?")
+        .get(input.taskId, input.seg, input.ownerKind, input.owner);
+      const id =
+        current !== undefined
+          ? current.id
+          : deriveSessionId(input.taskId, input.owner, input.seg, input.ownerKind);
       const merged = { ...input };
       if (current !== undefined) {
         for (const field of ["ownerKind", "sessionId", "phase", "pid", "status", "goal"]) {
@@ -564,22 +570,39 @@ export function createAgentSessionsRepository(db) {
 
     /**
      * Close the session named by its natural key, or raise `NOT_FOUND`.
+     *
+     * When `ownerKind` is supplied, matches the exact `(task_id, seg, owner_kind,
+     * owner)` row (ADR 0052). When omitted (legacy callers), prefers a `running`
+     * row for `(task_id, seg, owner)` and then the most recent row.
+     *
      * @param {string} taskId @param {string} seg @param {string} owner
-     * @param {{ts: string, status?: string, meta?: object, telemetry?: Record<string, unknown>, expectedDispatchGen?: number, expectedDispatchedAt?: string}} options
+     * @param {{ownerKind?: string|null, ts: string, status?: string, meta?: object, telemetry?: Record<string, unknown>, expectedDispatchGen?: number, expectedDispatchedAt?: string}} options
      */
     closeByNaturalKey(
       taskId,
       seg,
       owner,
-      { ts, status = SESSION_STATUS.CLOSED, meta, telemetry, expectedDispatchGen, expectedDispatchedAt } = {},
+      { ownerKind, ts, status = SESSION_STATUS.CLOSED, meta, telemetry, expectedDispatchGen, expectedDispatchedAt } = {},
     ) {
-      const row = db
-        .prepare("SELECT id FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
-        .get(taskId, seg, owner);
+      const hasKind = typeof ownerKind === "string" && ownerKind.trim() !== "";
+      const row = hasKind
+        ? db
+            .prepare("SELECT id FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner_kind = ? AND owner = ?")
+            .get(taskId, seg, ownerKind.trim(), owner)
+        : db
+            .prepare(
+              `SELECT id FROM agent_sessions
+               WHERE task_id = ? AND seg = ? AND owner = ?
+               ORDER BY (status = '${SESSION_STATUS.RUNNING}') DESC, ts DESC
+               LIMIT 1`,
+            )
+            .get(taskId, seg, owner);
       if (row === undefined) {
         throw new DomainError(ERROR_CODE.NOT_FOUND, {
-          message: `no agent session for ${taskId}/${seg}/${owner}`,
-          details: { taskId, seg, owner },
+          message: hasKind
+            ? `no agent session for ${taskId}/${seg}/${ownerKind.trim()}/${owner}`
+            : `no agent session for ${taskId}/${seg}/${owner}`,
+          details: { taskId, seg, owner, ...(hasKind ? { ownerKind: ownerKind.trim() } : {}) },
         });
       }
       return this.close(row.id, { ts, status, meta, telemetry, expectedDispatchGen, expectedDispatchedAt });
@@ -660,15 +683,286 @@ export function createAgentSessionsRepository(db) {
     },
 
     /**
-     * The running session for a (task, seg, owner) triple, if any.
+     * The session for a `(task, seg, owner[, ownerKind])` natural key, if any.
      * @param {string} taskId @param {string} seg @param {string} owner
+     * @param {string|null|undefined} [ownerKind]
      */
-    find(taskId, seg, owner) {
+    find(taskId, seg, owner, ownerKind) {
+      const hasKind = typeof ownerKind === "string" && ownerKind.trim() !== "";
       return agentSessionFromRow(
-        db
-          .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
-          .get(taskId, seg, owner),
+        hasKind
+          ? db
+              .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner_kind = ? AND owner = ?")
+              .get(taskId, seg, ownerKind.trim(), owner)
+          : db
+              .prepare("SELECT * FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ? ORDER BY ts DESC LIMIT 1")
+              .get(taskId, seg, owner),
       );
+    },
+
+    /**
+     * TP-0612 — 7d session observability summary grouped by `(role, owner_kind)`.
+     *
+     * Single source of truth for the aggregation formula across the product:
+     * SQL/JSON1 over `agent_sessions.meta_json` (the settle analytics written by
+     * TP-0611). Every numeric field is parsed with `json_valid` + `json_type`
+     * guards so missing, blank or malformed values stay `NULL` (em-dash
+     * semantics: never coerced to `0`).
+     *
+     * Percentiles (`duration_p50_ms` / `duration_p90_ms`) use the discrete
+     * nearest-rank formula (`PERCENTILE_DISC`: 1-based rank = `ceil(p * N)` =
+     * `(cnt * P + 99) / 100`) over non-null in-window settled durations.
+     *
+     * Running rows (`status = SESSION_STATUS.RUNNING`) attach their live card
+     * references via `runningTasks` and update `lastActiveAt`, but do not count
+     * as settled turns (protecting re-registered round-2 rows whose `meta_json`
+     * still carries round 1's settle keys).
+     *
+     * @param {{since: string, until: string}} range inclusive ISO-8601 UTC window `[since, until]`
+     * @returns {Array<{
+     *   role: string,
+     *   ownerKind: string,
+     *   turns: number,
+     *   outcomes: {completed: number, failed: number, interrupted: number},
+     *   durationMs: {p50: number|null, p90: number|null},
+     *   costUsd: number|null,
+     *   lastActiveAt: string,
+     *   runningTasks: Array<{taskId: string, identifier: string, title: string, sessionId: string, seg: string, ts: string}>
+     * }>}
+     */
+    summarize({ since, until }) {
+      const rows = db
+        .prepare(
+          `WITH bounds AS (
+             SELECT
+               unixepoch(?, 'subsec') AS since_epoch,
+               unixepoch(?, 'subsec') AS until_epoch,
+               ? AS running_status,
+               ? AS outcome_completed,
+               ? AS outcome_failed,
+               ? AS outcome_interrupted
+           ),
+           scoped AS (
+             SELECT
+               s.id,
+               s.owner_kind,
+               s.status,
+               s.ts,
+               unixepoch(s.ts, 'subsec') AS ts_epoch,
+               CASE
+                 WHEN s.status != b.running_status
+                  AND unixepoch(s.ts, 'subsec') IS NOT NULL
+                  AND unixepoch(s.ts, 'subsec') >= b.since_epoch
+                  AND unixepoch(s.ts, 'subsec') <= b.until_epoch
+                 THEN 1 ELSE 0
+               END AS is_settled,
+               CASE
+                 WHEN json_valid(s.meta_json)
+                 THEN NULLIF(TRIM(CAST(json_extract(s.meta_json, '$.role') AS TEXT)), '')
+               END AS meta_role,
+               TRIM(s.owner) AS owner_trimmed,
+               CASE
+                 WHEN json_valid(s.meta_json) AND json_type(s.meta_json, '$.outcome') = 'text'
+                 THEN json_extract(s.meta_json, '$.outcome')
+               END AS outcome_raw,
+               CASE
+                 WHEN json_valid(s.meta_json) THEN json_type(s.meta_json, '$.duration_ms')
+               END AS dur_type,
+               CASE
+                 WHEN json_valid(s.meta_json) THEN json_extract(s.meta_json, '$.duration_ms')
+               END AS dur_raw,
+               CASE
+                 WHEN json_valid(s.meta_json) THEN json_type(s.meta_json, '$.cost_usd')
+               END AS cost_type,
+               CASE
+                 WHEN json_valid(s.meta_json) THEN json_extract(s.meta_json, '$.cost_usd')
+               END AS cost_raw
+             FROM agent_sessions s
+             CROSS JOIN bounds b
+             WHERE (
+               unixepoch(s.ts, 'subsec') IS NOT NULL
+               AND unixepoch(s.ts, 'subsec') >= b.since_epoch
+               AND unixepoch(s.ts, 'subsec') <= b.until_epoch
+             ) OR s.status = b.running_status
+           ),
+           parsed AS (
+             SELECT
+               id,
+               LOWER(COALESCE(meta_role, owner_trimmed)) AS role_key,
+               COALESCE(meta_role, owner_trimmed) AS role_display,
+               CASE WHEN meta_role IS NOT NULL THEN 1 ELSE 0 END AS has_meta_role,
+               owner_kind,
+               ts,
+               ts_epoch,
+               CASE WHEN is_settled = 1 THEN outcome_raw END AS outcome,
+               CASE
+                 WHEN is_settled = 1 AND dur_type IN ('integer', 'real') AND dur_raw >= 0 AND dur_raw < 1e300
+                 THEN CAST(ROUND(dur_raw) AS INTEGER)
+                 WHEN is_settled = 1 AND dur_type = 'text'
+                  AND json_valid(TRIM(dur_raw))
+                  AND json_type(TRIM(dur_raw)) IN ('integer', 'real')
+                  AND CAST(TRIM(dur_raw) AS REAL) >= 0
+                  AND CAST(TRIM(dur_raw) AS REAL) < 1e300
+                 THEN CAST(ROUND(CAST(TRIM(dur_raw) AS REAL)) AS INTEGER)
+                 ELSE NULL
+               END AS duration_ms,
+               CASE
+                 WHEN is_settled = 1 AND cost_type IN ('integer', 'real') AND cost_raw >= 0 AND cost_raw < 1e300
+                 THEN CAST(cost_raw AS REAL)
+                 WHEN is_settled = 1 AND cost_type = 'text'
+                  AND json_valid(TRIM(cost_raw))
+                  AND json_type(TRIM(cost_raw)) IN ('integer', 'real')
+                  AND CAST(TRIM(cost_raw) AS REAL) >= 0
+                  AND CAST(TRIM(cost_raw) AS REAL) < 1e300
+                 THEN CAST(TRIM(cost_raw) AS REAL)
+                 ELSE NULL
+               END AS cost_usd
+             FROM scoped
+             WHERE COALESCE(meta_role, owner_trimmed) != ''
+           ),
+           role_names AS (
+             SELECT
+               role_key,
+               owner_kind,
+               role_display,
+               ROW_NUMBER() OVER (
+                 PARTITION BY role_key, owner_kind
+                 ORDER BY has_meta_role DESC, COALESCE(ts_epoch, -1e18) DESC, id DESC
+               ) AS rn
+             FROM parsed
+           ),
+           latest_active AS (
+             SELECT
+               role_key,
+               owner_kind,
+               ts AS last_active_at,
+               ROW_NUMBER() OVER (
+                 PARTITION BY role_key, owner_kind
+                 ORDER BY COALESCE(ts_epoch, -1e18) DESC, ts DESC, id DESC
+               ) AS rn
+             FROM parsed
+           ),
+           durations AS (
+             SELECT
+               role_key,
+               owner_kind,
+               duration_ms,
+               ROW_NUMBER() OVER (
+                 PARTITION BY role_key, owner_kind
+                 ORDER BY duration_ms ASC
+               ) AS rn,
+               COUNT(*) OVER (
+                 PARTITION BY role_key, owner_kind
+               ) AS cnt
+             FROM parsed
+             WHERE duration_ms IS NOT NULL
+           ),
+           percentiles AS (
+             SELECT
+               role_key,
+               owner_kind,
+               MAX(CASE WHEN rn = (cnt * 50 + 99) / 100 THEN duration_ms END) AS duration_p50_ms,
+               MAX(CASE WHEN rn = (cnt * 90 + 99) / 100 THEN duration_ms END) AS duration_p90_ms
+             FROM durations
+             GROUP BY role_key, owner_kind
+           ),
+           agg AS (
+             SELECT
+               p.role_key,
+               p.owner_kind,
+               SUM(CASE WHEN p.outcome IN (b.outcome_completed, b.outcome_failed, b.outcome_interrupted) THEN 1 ELSE 0 END) AS turns,
+               SUM(CASE WHEN p.outcome = b.outcome_completed THEN 1 ELSE 0 END) AS completed,
+               SUM(CASE WHEN p.outcome = b.outcome_failed THEN 1 ELSE 0 END) AS failed,
+               SUM(CASE WHEN p.outcome = b.outcome_interrupted THEN 1 ELSE 0 END) AS interrupted,
+               ROUND(SUM(p.cost_usd), 10) AS cost_usd
+             FROM parsed p
+             CROSS JOIN bounds b
+             GROUP BY p.role_key, p.owner_kind
+           )
+           SELECT
+             a.role_key,
+             rn.role_display AS role,
+             a.owner_kind,
+             a.turns,
+             a.completed,
+             a.failed,
+             a.interrupted,
+             p.duration_p50_ms,
+             p.duration_p90_ms,
+             a.cost_usd,
+             la.last_active_at
+           FROM agg a
+           JOIN role_names rn ON rn.role_key = a.role_key AND rn.owner_kind = a.owner_kind AND rn.rn = 1
+           JOIN latest_active la ON la.role_key = a.role_key AND la.owner_kind = a.owner_kind AND la.rn = 1
+           LEFT JOIN percentiles p ON p.role_key = a.role_key AND p.owner_kind = a.owner_kind
+           ORDER BY a.role_key ASC, a.owner_kind ASC`,
+        )
+        .all(
+          since,
+          until,
+          SESSION_STATUS.RUNNING,
+          TURN_OUTCOME.COMPLETED,
+          TURN_OUTCOME.FAILED,
+          TURN_OUTCOME.INTERRUPTED,
+        );
+
+      const runningRows = db
+        .prepare(
+          `SELECT
+             LOWER(COALESCE(
+               CASE
+                 WHEN json_valid(s.meta_json)
+                 THEN NULLIF(TRIM(CAST(json_extract(s.meta_json, '$.role') AS TEXT)), '')
+               END,
+               TRIM(s.owner)
+             )) AS role_key,
+             s.owner_kind,
+             s.task_id,
+             t.identifier,
+             t.title,
+             s.session_id,
+             s.seg,
+             s.ts
+           FROM agent_sessions s
+           JOIN tasks t ON t.id = s.task_id
+           WHERE s.status = ?
+           ORDER BY COALESCE(unixepoch(s.ts, 'subsec'), -1e18) DESC, t.identifier ASC, s.id ASC`,
+        )
+        .all(SESSION_STATUS.RUNNING);
+
+      /** @type {Map<string, object[]>} */
+      const runningByKey = new Map();
+      for (const row of runningRows) {
+        const key = `${row.role_key}\0${row.owner_kind}`;
+        const list = runningByKey.get(key) ?? [];
+        list.push({
+          taskId: row.task_id,
+          identifier: row.identifier,
+          title: row.title,
+          sessionId: row.session_id,
+          seg: row.seg,
+          ts: row.ts,
+        });
+        runningByKey.set(key, list);
+      }
+
+      return rows.map((row) => ({
+        role: row.role,
+        ownerKind: row.owner_kind,
+        turns: Number(row.turns ?? 0),
+        outcomes: {
+          completed: Number(row.completed ?? 0),
+          failed: Number(row.failed ?? 0),
+          interrupted: Number(row.interrupted ?? 0),
+        },
+        durationMs: {
+          p50: row.duration_p50_ms === null || row.duration_p50_ms === undefined ? null : Number(row.duration_p50_ms),
+          p90: row.duration_p90_ms === null || row.duration_p90_ms === undefined ? null : Number(row.duration_p90_ms),
+        },
+        costUsd: row.cost_usd === null || row.cost_usd === undefined ? null : Number(row.cost_usd),
+        lastActiveAt: row.last_active_at ?? null,
+        runningTasks: runningByKey.get(`${row.role_key}\0${row.owner_kind}`) ?? [],
+      }));
     },
   };
 }

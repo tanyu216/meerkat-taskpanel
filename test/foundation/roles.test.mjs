@@ -207,6 +207,45 @@ describe("loadRoles — discovery", () => {
     }
   });
 
+  it("preserves per-platform nativeAgent and systemPrompt inside variants[kind] across kinds (ADR 0052)", () => {
+    const f = fixture();
+    try {
+      writeRole(f, "claude", "linus", {
+        native_agent: "claude-linus",
+        system_prompt: "Claude prompt for Linus.",
+      });
+      writeRole(f, "codex", "linus", {
+        native_agent: "codex-linus",
+        system_prompt: "Codex prompt for Linus.",
+      });
+      writeRole(f, "pi", "linus", {
+        native_agent: "pi-linus",
+      });
+      const result = loadRoles({ home: f.home, primaryKind: "claude" });
+      assert.equal(result.roles.length, 1);
+      assert.deepEqual(result.warnings, []);
+      const role = result.roles[0];
+      assert.deepEqual(role.installedOn, ["claude", "codex", "pi"]);
+
+      const claude = roleVariant(role, "claude");
+      const codex = roleVariant(role, "codex");
+      const pi = roleVariant(role, "pi");
+      assert.equal(claude.nativeAgent, "claude-linus");
+      assert.equal(claude.systemPrompt, "Claude prompt for Linus.");
+      assert.equal(codex.nativeAgent, "codex-linus");
+      assert.equal(codex.systemPrompt, "Codex prompt for Linus.");
+      assert.equal(pi.nativeAgent, "pi-linus");
+      assert.equal(pi.systemPrompt, "", "a platform without system_prompt must not inherit the first platform's");
+
+      // Unknown/uninstalled kind falls back to the role's primary defaults.
+      const fallback = roleVariant(role, "antigravity");
+      assert.equal(fallback.nativeAgent, "claude-linus");
+      assert.equal(fallback.systemPrompt, "Claude prompt for Linus.");
+    } finally {
+      f.cleanup();
+    }
+  });
+
   it("an explicit roles directory replaces the scanned set", () => {
     const f = fixture();
     try {
@@ -282,6 +321,31 @@ describe("loadRoles — fail-soft validation", () => {
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
       assert.deepEqual(result.roles.map((role) => role.id), ["jobs"]);
       assert.ok(result.warnings.some((warning) => /duplicate agent/.test(warning)));
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("warns and keeps the first copy when two directories in the same kind share role.id", () => {
+    const f = fixture();
+    try {
+      writeRole(f, "claude", "a-linus", {
+        id: "linus",
+        agent: "Linus",
+        native_agent: "first-linus",
+        system_prompt: "First copy.",
+      });
+      writeRole(f, "claude", "b-linus", {
+        id: "linus",
+        agent: "Linus",
+        native_agent: "second-linus",
+        system_prompt: "Second copy.",
+      });
+      const result = loadRoles({ home: f.home, primaryKind: "claude" });
+      assert.equal(result.roles.length, 1);
+      assert.equal(roleVariant(result.roles[0], "claude").nativeAgent, "first-linus");
+      assert.equal(roleVariant(result.roles[0], "claude").systemPrompt, "First copy.");
+      assert.ok(result.warnings.some((warning) => /duplicate/i.test(warning)));
     } finally {
       f.cleanup();
     }

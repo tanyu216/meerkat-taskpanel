@@ -1,4 +1,4 @@
-# 0052 — Guarded SQL CAS and dispatch generation fence on runs and queue rows
+# 0053 — Guarded SQL CAS and dispatch generation fence on runs and queue rows
 
 - **Status:** Proposed (2026-12-07) — recorded by TP-0581 (BM-08).
 - **Context:** BM-02 (ADR 0048) guaranteed at most one `running` `agent_sessions` row per card,
@@ -14,7 +14,7 @@
      after async awaits (`revalidateBatch`, `ensureSession`, `ensureOpener`).
 - **Decision:** Enforce CAS state transitions and a monotonic dispatch generation fence across
   both stores:
-  - **Board SQLite (`agent_sessions`, migration 0015):**
+  - **Board SQLite (`agent_sessions`, migration 0016):**
     - Add `dispatch_gen INTEGER NOT NULL DEFAULT 1 CHECK (dispatch_gen >= 1)` and
       `dispatched_at TEXT` (backfilled from `ts`).
     - Enforce two DB-first triggers for every writer (even raw SQL):

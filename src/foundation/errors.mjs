@@ -273,7 +273,7 @@ export const ERROR_CODES = Object.freeze({
   // caller must be able to branch this off `SESSION_DUPLICATE` (same natural
   // key, an upsert that lost a race) — the two name different facts.
   SESSION_IN_FLIGHT: spec(409, "This card already has an in-flight run; close it before starting another."),
-  // 0015 — BM-08 dispatch generation fence: a stale writer carrying an older
+  // 0016 — BM-08 dispatch generation fence: a stale writer carrying an older
   // `dispatch_gen` or `dispatched_at` tried to start, annotate, or close a row
   // that a newer generation has superseded (or a raw write violated monotonic
   // generation progression).
@@ -388,7 +388,7 @@ export const DB_RAISE_CODES = Object.freeze([
   // 0033 — the rollup marker and the epic done guard.
   "ROLLUP_REQUIRED",
   "ROLLUP_INVALID",
-  // 0015 — BM-08 session dispatch generation monotonicity trigger.
+  // 0016 — BM-08 session dispatch generation monotonicity trigger.
   "SESSION_STALE_DISPATCH",
 ]);
 

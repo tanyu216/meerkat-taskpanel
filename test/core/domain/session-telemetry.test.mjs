@@ -11,12 +11,16 @@ import { describe, it } from "node:test";
 
 import {
   ROLE_SKILL_SOURCES,
+  SESSION_SUMMARY_WINDOW_7D,
+  SESSION_SUMMARY_WINDOW_MS,
+  SESSION_SUMMARY_WINDOWS,
   TELEMETRY_FIELDS,
   TELEMETRY_LANE_FIELDS,
   TELEMETRY_RESET_FIELDS,
   TOKEN_SOURCES,
   asTelemetryList,
   decodeTelemetryList,
+  normalizeSessionSummaryWindow,
   normalizeSessionTelemetry,
 } from "../../../src/core/domain/session-telemetry.mjs";
 
@@ -180,5 +184,37 @@ describe("domain/session-telemetry — stored lists", () => {
   it("coerces a non-array DTO value to an empty list", () => {
     assert.deepEqual(asTelemetryList(["a"]), ["a"]);
     assert.deepEqual(asTelemetryList(null), []);
+  });
+});
+
+describe("domain/session-telemetry — summary window (TP-0612)", () => {
+  it("pins the fixed 7d window vocabulary and duration", () => {
+    assert.equal(SESSION_SUMMARY_WINDOW_7D, "7d");
+    assert.deepEqual([...SESSION_SUMMARY_WINDOWS], ["7d"]);
+    assert.equal(SESSION_SUMMARY_WINDOW_MS["7d"], 7 * 24 * 60 * 60 * 1000);
+  });
+
+  it("defaults absent or blank window to 7d and accepts 7d", () => {
+    assert.equal(normalizeSessionSummaryWindow(undefined), "7d");
+    assert.equal(normalizeSessionSummaryWindow(null), "7d");
+    assert.equal(normalizeSessionSummaryWindow(""), "7d");
+    assert.equal(normalizeSessionSummaryWindow("   "), "7d");
+    assert.equal(normalizeSessionSummaryWindow("7d"), "7d");
+    assert.equal(normalizeSessionSummaryWindow(" 7d "), "7d");
+  });
+
+  it("refuses any window other than 7d with VALIDATION_FAILED naming field=window", () => {
+    for (const bad of ["1d", "30d", "7D", "all", 7, {}]) {
+      assert.throws(
+        () => normalizeSessionSummaryWindow(bad),
+        (err) => {
+          assert.equal(err.code, "VALIDATION_FAILED");
+          assert.equal(err.details?.field, "window");
+          assert.deepEqual(err.details?.allowed, ["7d"]);
+          return true;
+        },
+        `expected refusal for ${JSON.stringify(bad)}`,
+      );
+    }
   });
 });

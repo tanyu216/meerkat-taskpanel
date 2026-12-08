@@ -68,15 +68,19 @@ one word are one label. Unused labels are collected after a TTL.
 _Avoid_: tag, category, keyword
 
 **Actor**:
-Anyone or anything that can be recorded as having done something — a human, an agent or
-the board. Actors are created by use and are never renamed or deleted.
+Anyone or anything that can be recorded as having done something — a human, an agent role or
+the board. Actors hold accountable identity (`UNIQUE(normalized_name)`, never split per platform,
+ADR 0052), are created by use, and are never renamed or deleted.
 _Avoid_: user, owner, person
 
 **Actor kind**:
 Which application wrote: a platform slug (`claude`, `codex`, `pi`, `antigravity`, `openclaw`), the board's
 own `system`, or `human` — the one reserved value a caller may not
-declare. It is recorded on every write and read back as `author_kind` / `owner_kind`;
-the CLI flag is `--actor-kind`. It is **not** the identity: that is the actor id
+declare. Under three-layer decoupling (ADR 0052), `actor_kind` is a per-execution runtime
+attribute (orthogonal to `Actor` identity and runtime `model`), recorded on every write and read
+back as `claimed_kind` / `author_kind` / `owner_kind`; on `tasks.assignee_kind` a concrete platform
+locks claims to that platform, whereas `'agent'` allows any concrete agent platform carrying the
+same role to claim. The CLI flag is `--actor-kind`. It is **not** the identity: that is the actor id
 (`--agent jobs|linus|…`). Every automated write carries the kind `system` under the one
 automation identity `Board`; `system` itself is never an actor id (ADR 0018).
 _中文_: actor kind（平台）
@@ -182,17 +186,20 @@ _Avoid_: ping, keepalive, poll
 
 **Session**:
 The record of which conversation is doing the work on a card. It is the trail that answers
-"which agent, in which run, touched this", and it is distinct from the actor. Its row pairs
-`owner` with `owner_kind` — the owner's platform kind, the same `kind` an actor reference
-carries elsewhere. The loop writes one stable row per card per segment; a rework round keeps
+"which agent, on which platform, in which run, touched this", and it is distinct from the actor.
+Its row pairs `owner` with `owner_kind` — the owner's platform kind, the same `kind` an actor
+reference carries elsewhere — and its natural key is `(task_id, seg, owner_kind, owner)` (ADR 0052),
+so the same role running on two platforms keeps independent session rows and telemetry snapshots.
+The loop writes one stable row per card per segment per platform; a same-platform rework round keeps
 that identity (`meta.round` moves, the conversation continues), so the trail reads as one
-conversation per card, not one per delivery round.
+conversation per card per platform, not one per delivery round.
 _中文_: 会话
 _Avoid_: connection, run, thread
 
 **Segment** (`seg`):
 The discriminator that lets one card have several concurrent working conversations. A
-session is identified by the card, the owner and the segment together. The loop's segments
+session is identified by the card, the segment, the owner kind and the owner together
+`(task_id, seg, owner_kind, owner)`. The loop's segments
 are stable lane names — `worker` and `reviewer` — never a round number.
 _Avoid_: part, shard, chunk
 
