@@ -287,6 +287,7 @@ describe("cli/session — telemetry flags (TP-0416)", () => {
         run([
           "session", "close", "DEMO-0001", "--seg", "worker", "--owner", "linus",
           "--last-turn-ms", "60000", "--turns", "3",
+          "--meta", "role=linus", "--meta", "outcome=completed",
           "--json",
         ]),
       );
@@ -294,6 +295,9 @@ describe("cli/session — telemetry flags (TP-0416)", () => {
       assert.equal(closed.session.telemetry.duration.turns, 3);
       assert.equal(closed.session.telemetry.duration.last_turn_ms, 60_000);
       assert.equal(closed.session.telemetry.duration.active_ms, 120_000, "close merges the recorded total");
+      // TP-0611 — the settle analytics ride the close's --meta and merge over
+      // the registration keys.
+      assert.deepEqual(closed.session.meta, { role: "linus", outcome: "completed" });
     });
   });
 

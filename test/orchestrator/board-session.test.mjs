@@ -16,6 +16,7 @@ import { describe, it } from "node:test";
 
 import {
   BOARD_SESSION_META_KIND,
+  closeAnalyticsMeta,
   createBoardSession,
 } from "../../src/orchestrator/board-session.mjs";
 import { enqueueCard } from "../../src/orchestrator/queue.mjs";
@@ -375,6 +376,100 @@ describe("board session writer — telemetry (TP-0416)", () => {
     const skipped = await board.annotateAsync({ card: "TP-1", seg: "worker", owner: "" });
     assert.equal(skipped.skipped, true);
     assert.equal(calls.length, 1);
+  });
+});
+
+/**
+ * TP-0611 — the settle analytics ride the close's `--meta` keys, and nowhere
+ * else: the contract is the seven keys, the per-platform cost policy (已拍板:
+ * claude only), the omit-unknowns rule, and the close-only discipline.
+ */
+describe("board session writer — settle analytics (TP-0611)", () => {
+  const fullSnapshot = {
+    usageSession: "native-1",
+    startedAt: "2026-12-04T20:00:00.000Z",
+    activeMs: 90_000,
+    lastTurnMs: 83_412,
+    turns: 2,
+    tokensInput: 20_605,
+    tokensOutput: 118,
+    tokensCacheRead: 0,
+    tokensCacheWrite: 4_096,
+    costUsd: 0.1059,
+    models: ["deepseek-flash[1m]"],
+  };
+
+  it("the close carries every analytics key, exactly once, after --failed and before telemetry", () => {
+    const { run, calls } = recorder();
+    const board = createBoardSession({ opts: { state }, run });
+    board.close({
+      card: "TP-1",
+      seg: "worker",
+      owner: "Linus",
+      failed: true,
+      meta: closeAnalyticsMeta({ actorKind: "claude", role: "Linus", telemetry: fullSnapshot, outcome: "failed" }),
+      telemetry: fullSnapshot,
+    });
+    const args = calls[0].args;
+    assert.match(args.join(" "), /^session close TP-1 --seg worker --owner Linus --failed/);
+    // The contract: role, duration_ms, tokens{in,out,cached}, cost_usd, outcome.
+    const meta = args.filter((a, i) => args[i - 1] === "--meta").map((pair) => pair.split("=")[0]);
+    assert.deepEqual(meta, [
+      "role", "duration_ms", "tokens_in", "tokens_out", "tokens_cached", "cost_usd", "outcome",
+    ], "every analytics key rides the close exactly once");
+    const value = (key) => args.find((a) => a.startsWith(`${key}=`)).split("=")[1];
+    assert.equal(value("role"), "Linus");
+    assert.equal(value("duration_ms"), "83412");
+    assert.equal(value("tokens_in"), "20605");
+    assert.equal(value("tokens_out"), "118");
+    assert.equal(value("tokens_cached"), "4096", "cached is cache-read + cache-write");
+    assert.equal(value("cost_usd"), "0.1059");
+    assert.equal(value("outcome"), "failed");
+    // The telemetry group still rides the same close (the accumulator merge).
+    assert.match(args.join(" "), /--tokens-input 20605/);
+    assert.match(args.join(" "), /--cost-usd 0.1059/);
+  });
+
+  it("cost is claude's alone; codex and pi contribute tokens only (已拍板)", () => {
+    for (const actorKind of ["codex", "pi"]) {
+      const meta = closeAnalyticsMeta({ actorKind, role: "Worker", telemetry: fullSnapshot, outcome: "completed" });
+      assert.equal(meta.cost_usd, undefined, `${actorKind}'s figure never enters the analytics layer`);
+      assert.equal(meta.tokens_in, 20_605, `${actorKind}'s tokens still ride`);
+      assert.equal(meta.outcome, "completed");
+    }
+    const claude = closeAnalyticsMeta({ actorKind: "claude", telemetry: fullSnapshot, outcome: "completed" });
+    assert.equal(claude.cost_usd, 0.1059);
+  });
+
+  it("omits what the pool never observed — never a fake 0, never an unknown outcome", () => {
+    assert.deepEqual(
+      closeAnalyticsMeta({ actorKind: "codex", role: "Worker", telemetry: {}, outcome: "completed" }),
+      { role: "Worker", outcome: "completed" },
+      "no counters, no duration, no cost — the keys are absent",
+    );
+    assert.deepEqual(
+      closeAnalyticsMeta({ actorKind: "claude", telemetry: { tokensCacheWrite: 4_096 }, outcome: "interrupted" }),
+      { tokens_cached: 4096, outcome: "interrupted" },
+      "one known cache member is a value; the unknown one counts as absent",
+    );
+    const unknownOutcome = closeAnalyticsMeta({ actorKind: "claude", telemetry: fullSnapshot, outcome: "exploded" });
+    assert.equal(unknownOutcome.outcome, undefined, "an outcome outside the vocabulary is dropped");
+    assert.deepEqual(closeAnalyticsMeta({}), undefined, "nothing observed, nothing written");
+  });
+
+  it("close-only: the reaper's close carries no analytics and no telemetry", () => {
+    const capturing = recorder((args) =>
+      args.includes("list")
+        ? { ok: true, data: { sessions: [{ task_id: "t-dead", seg: "worker", owner: "Linus", pid: 1, meta: { loop: loopId, kind: BOARD_SESSION_META_KIND } }] } }
+        : { ok: true, data: {} },
+    );
+    const reapBoard = createBoardSession({ opts: { state }, run: capturing.run, isAlive: () => false });
+    reapBoard.reconcile({ liveKeys: new Set(), deadline: Date.now() + 60_000 });
+    const closes = capturing.calls.filter((call) => call.args.includes("close"));
+    assert.equal(closes.length, 1);
+    assert.deepEqual(closes[0].args, [
+      "session", "close", "t-dead", "--seg", "worker", "--owner", "Linus", "--failed",
+    ], "a dead pool's row is closed as before — the analytics are the settlement's alone");
   });
 });
 

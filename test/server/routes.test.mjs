@@ -1029,15 +1029,26 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
 
     const closed = dataOf(
       await call("POST", `/api/v1/tasks/${REF}/sessions/${registered.session.id}/close`, {
+        // TP-0611 — the settle analytics ride the close's `meta`; they join the
+        // recorded keys instead of replacing them.
+        meta: { role: "Linus", duration_ms: "30000", outcome: "completed" },
         telemetry: { active_ms: 90_000, last_turn_ms: 30_000, turns: 2 },
       }),
     );
     assert.equal(closed.session.status, "closed");
     assert.equal(closed.session.telemetry.duration.active_ms, 90_000, "close carries the final snapshot");
     assert.equal(closed.session.telemetry.usage_session, "native-abc", "an omitted field keeps its value");
+    assert.deepEqual(closed.session.meta, {
+      harness: "claude",
+      thread_id: "t1",
+      role: "Linus",
+      duration_ms: "30000",
+      outcome: "completed",
+    }, "the close's meta merges over the registration keys");
 
     // The natural-key close, and the board-wide read. A second session makes
-    // the owner filter non-vacuous.
+    // the owner filter non-vacuous. A row written before the analytics keys
+    // existed (no meta at all) closes untouched by a meta-less close.
     const second = dataOf(
       await call("POST", `/api/v1/tasks/${REF}/sessions`, {
         seg: "seg3",
@@ -1053,6 +1064,7 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
     assert.equal(closedByKey.session.id, second.session.id);
     assert.equal(closedByKey.session.status, "closed");
     assert.equal(closedByKey.session.telemetry, null, "a close with no snapshot leaves the row's null");
+    assert.deepEqual(closedByKey.session.meta, {}, "a legacy row's meta is left alone");
 
     const boardWide = dataOf(await call("GET", "/api/v1/sessions?owner=linus"));
     assert.deepEqual(boardWide.sessions.map((s) => s.id).sort(), [registered.session.id, second.session.id].sort());

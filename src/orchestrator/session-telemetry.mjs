@@ -16,6 +16,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { ROLE_LANE, SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
 import { STATE_FILES } from "../foundation/loop-state.mjs";
 import {
+  closeAnalyticsMeta,
   createBoardSession,
   NATIVE_SESSION_META_BRANCH,
   NATIVE_SESSION_META_CWD,
@@ -711,8 +712,32 @@ export function createSessionTelemetry(deps) {
     }
   }
 
-  /** Close the board-session row once per turn. */
-  function closeBoardSession(entry, status = SESSION_STATUS.CLOSED) {
+  /**
+   * The settle analytics a turn's close carries (TP-0611) — the roster role
+   * that ran the turn, its duration, the cumulative tokens, claude's cost and
+   * the outcome, folded into the close's `--meta` keys. Only a settlement
+   * passes this: a lifecycle close (shutdown, eviction, generation retirement)
+   * and the reaper leave the keys absent, and the aggregation reads that as
+   * missing data.
+   *
+   * @param {object} entry
+   * @param {string} outcome the settling branch's own word — a `TURN_OUTCOME` member
+   */
+  function settleAnalytics(entry, outcome) {
+    return closeAnalyticsMeta({
+      actorKind: entry?.actorKind ?? null,
+      role: entry?.worker?.agentRole ?? entry?.worker?.agent ?? null,
+      telemetry: sessionTelemetryOf(entry),
+      outcome,
+    });
+  }
+
+  /**
+   * Close the board-session row once per turn.
+   * `analytics` is the settlement's meta contribution (`settleAnalytics`) —
+   * the one write point of the observation layer's keys.
+   */
+  function closeBoardSession(entry, status = SESSION_STATUS.CLOSED, analytics) {
     if (boardSession === null || entry?.boardSession?.status !== SESSION_STATUS.RUNNING) return;
     entry.boardSession.status = "closing";
     sampleActiveTurnDuration(entry);
@@ -722,6 +747,7 @@ export function createSessionTelemetry(deps) {
       seg: entry.boardSession.seg,
       owner: entry.worker?.agent ?? null,
       failed: status === SESSION_STATUS.FAILED,
+      meta: analytics,
       telemetry: telemetryForBoard(telemetry),
     });
     entry.boardSession.status = SESSION_STATUS.CLOSED;
@@ -778,6 +804,7 @@ export function createSessionTelemetry(deps) {
     prepareBoardTelemetry,
     registerBoardSession,
     annotateBoardSession,
+    settleAnalytics,
     closeBoardSession,
     reconcileBoardSessions,
   };

@@ -56,14 +56,19 @@ const REGISTER_BODY = shape({
   telemetry: TELEMETRY_BODY,
 });
 
-/** `POST /api/v1/tasks/:ref/sessions/:sessionId/close` — `status` defaults to `closed`. */
-const CLOSE_BODY = shape({ status: REQUEST.sessionStatus, telemetry: TELEMETRY_BODY });
+/**
+ * `POST /api/v1/tasks/:ref/sessions/:sessionId/close` — `status` defaults to
+ * `closed`. `meta` is the close's metadata merge (TP-0611 — the settle
+ * analytics ride here); an omitted object keeps the recorded keys.
+ */
+const CLOSE_BODY = shape({ status: REQUEST.sessionStatus, meta: obj(), telemetry: TELEMETRY_BODY });
 
 /** `POST /api/v1/tasks/:ref/sessions/close` — close by the natural key. */
 const CLOSE_BY_KEY_BODY = shape({
   seg: str(),
   owner: str(),
   status: REQUEST.sessionStatus,
+  meta: obj(),
   telemetry: TELEMETRY_BODY,
 });
 
@@ -120,6 +125,7 @@ export function registerSessionRoutes(router, surface) {
       seg: body.seg,
       owner: body.owner ?? actor?.id,
       status: body.status,
+      meta: body.meta,
       telemetry: body.telemetry,
       actor,
     });
@@ -131,6 +137,7 @@ export function registerSessionRoutes(router, surface) {
     const closed = commands.closeSession({
       sessionId: params.sessionId,
       status: body.status,
+      meta: body.meta,
       telemetry: body.telemetry,
       actor,
     });
