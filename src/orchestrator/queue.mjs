@@ -115,15 +115,15 @@ function matchesDispatchFence(entry, fence = {}) {
  * @returns {{ok: boolean, reason: null|"invalid_transition"|"stale_dispatch"}}
  */
 function checkQueueCas(entry, targetStatus, guard = {}) {
+  if (!matchesDispatchFence(entry, guard)) {
+    return { ok: false, reason: "stale_dispatch" };
+  }
   const from = String(entry?.status ?? "");
   if (!canTransitionQueueStatus(from, targetStatus)) {
     return { ok: false, reason: "invalid_transition" };
   }
   if (Array.isArray(guard.allowedFrom) && !guard.allowedFrom.includes(from)) {
     return { ok: false, reason: "invalid_transition" };
-  }
-  if (!matchesDispatchFence(entry, guard)) {
-    return { ok: false, reason: "stale_dispatch" };
   }
   return { ok: true, reason: null };
 }

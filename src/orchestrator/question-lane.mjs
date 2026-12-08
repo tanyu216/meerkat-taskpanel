@@ -287,8 +287,12 @@ export function createQuestionLane(deps) {
           if (live?.ok === true && live.settled !== true) unsettled.push(row);
           else settled.push(row);
         }
+        let completedSettled = 0;
         for (const card of settled) {
-          completeCards(stateDir, [card.id], dispatchFenceOf(card));
+          const walked = completeCards(stateDir, [card.id], dispatchFenceOf(card));
+          if (walked.ok === true && walked.updated > 0 && (walked.staleIds?.length ?? 0) === 0) {
+            completedSettled += 1;
+          }
         }
         if (unsettled.length > 0) {
           const failedIds = [];
@@ -331,7 +335,7 @@ export function createQuestionLane(deps) {
               (failedIds.length > 0 ? "row failed after 2 attempts" : "retry scheduled"),
           );
         }
-        answered += settled.length;
+        answered += completedSettled;
         continue;
       }
       const failedIds = [];
