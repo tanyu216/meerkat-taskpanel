@@ -923,5 +923,38 @@ rl.on("line", () => {
     assert.equal(vRej.checked, true);
     assert.equal(vRej.rejected, true);
     assert.equal(vRej.reason, CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH);
+    assert.equal(misOutcome.resumeRejected, RESUME_VERDICT.REJECTED);
+
+    // 4. Confirmed resume (matching session_id) followed by non-zero crash ->
+    //    resumeRejected must stay consistent with resumeVerdict ("not_rejected"), not "unknown".
+    const crashAfterConfirmBin = join(f.dir, "crash-after-confirm-claude.mjs");
+    writeFileSync(
+      crashAfterConfirmBin,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => {
+  process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-confirmed" }) + "\\n");
+  setTimeout(() => process.exit(1), 20);
+});
+`,
+      "utf8",
+    );
+    chmodSync(crashAfterConfirmBin, 0o755);
+    const poolCrashConfirmed = createClaudePool({ opts: {}, bin: crashAfterConfirmBin, log: () => {} });
+    t.after(() => poolCrashConfirmed.close());
+    const resumedConfirmed = poolCrashConfirmed.openSession({
+      cwd: f.project,
+      sessionId: "sid-confirmed",
+      role: "worker",
+    });
+    const crashConfirmedOut = await resumedConfirmed.send("hello", { timeoutMs: 5000 });
+    assert.equal(crashConfirmedOut.ok, false);
+    assert.equal(crashConfirmedOut.resumeVerdict, RESUME_VERDICT.NOT_REJECTED);
+    assert.equal(
+      crashConfirmedOut.resumeRejected,
+      RESUME_VERDICT.NOT_REJECTED,
+      "confirmed resume crash must report resumeRejected === not_rejected consistently with resumeVerdict",
+    );
   });
 });

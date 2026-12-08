@@ -417,6 +417,39 @@ function createSessionHarness({
     { actorKind },
   );
 
+  const resolveHarnessResumeRejected = (
+    explicit,
+    {
+      capVerdict = RESUME_VERDICT.UNKNOWN,
+      terminal = false,
+      ok = false,
+      timedOut = false,
+      cleanExit = false,
+      resumeFailed = undefined,
+      includeEverSettled = false,
+    } = {},
+  ) => {
+    if (isResumeRejectedState(explicit)) return explicit;
+    if (resumeMismatch === true || capVerdict === RESUME_VERDICT.REJECTED) {
+      return RESUME_REJECTED.REJECTED;
+    }
+    if (resumeId === null) return RESUME_REJECTED.NOT_REJECTED;
+    if (capVerdict === RESUME_VERDICT.NOT_REJECTED) {
+      return RESUME_REJECTED.NOT_REJECTED;
+    }
+    if (
+      terminal === true ||
+      ok === true ||
+      timedOut === true ||
+      cleanExit === true ||
+      resumeFailed === false ||
+      (includeEverSettled === true && everSettledTerminal === true)
+    ) {
+      return RESUME_REJECTED.NOT_REJECTED;
+    }
+    return RESUME_REJECTED.UNKNOWN;
+  };
+
   const finish = (outcome) => {
     if (outcome?.terminal === true) {
       everSettledTerminal = true;
@@ -428,19 +461,15 @@ function createSessionHarness({
     if (active.timer !== null) clearTimeout(active.timer);
     active.watchdog?.stop();
     const { terminal, ...rest } = outcome;
-    const resolvedResumeRejected = isResumeRejectedState(rest.resumeRejected)
-      ? rest.resumeRejected
-      : resumeMismatch === true
-        ? RESUME_REJECTED.REJECTED
-        : resumeId === null
-          ? RESUME_REJECTED.NOT_REJECTED
-          : terminal === true ||
-              rest.ok === true ||
-              rest.timedOut === true ||
-              rest.cleanExit === true ||
-              rest.resumeFailed === false
-            ? RESUME_REJECTED.NOT_REJECTED
-            : RESUME_REJECTED.UNKNOWN;
+    const capResume = invokeResumeRejected(handle);
+    const resolvedResumeRejected = resolveHarnessResumeRejected(rest.resumeRejected, {
+      capVerdict: capResume.verdict,
+      terminal: terminal === true,
+      ok: rest.ok === true,
+      timedOut: rest.timedOut === true,
+      cleanExit: rest.cleanExit === true,
+      resumeFailed: rest.resumeFailed,
+    });
     active.resolve({
       ...rest,
       resumeFailed: rest.resumeFailed === true || resumeMismatch === true,
@@ -449,7 +478,7 @@ function createSessionHarness({
       toolsObserved:
         typeof rest.toolsObserved === "number" ? rest.toolsObserved : toolsObservedInTurn,
       terminalObserved: invokeTerminalObserved(handle).observed,
-      resumeVerdict: invokeResumeRejected(handle).verdict,
+      resumeVerdict: capResume.verdict,
       sessionId,
       cwd,
     });
@@ -476,16 +505,13 @@ function createSessionHarness({
 
   const markClosed = (exitInfo = {}) => {
     isClosed = true;
-    const resolvedResumeRejected = isResumeRejectedState(exitInfo.resumeRejected)
-      ? exitInfo.resumeRejected
-      : resumeMismatch === true
-        ? RESUME_REJECTED.REJECTED
-        : resumeId === null ||
-            exitInfo.cleanExit === true ||
-            exitInfo.resumeFailed === false ||
-            everSettledTerminal === true
-          ? RESUME_REJECTED.NOT_REJECTED
-          : RESUME_REJECTED.UNKNOWN;
+    const capResume = invokeResumeRejected(handle);
+    const resolvedResumeRejected = resolveHarnessResumeRejected(exitInfo.resumeRejected, {
+      capVerdict: capResume.verdict,
+      cleanExit: exitInfo.cleanExit === true,
+      resumeFailed: exitInfo.resumeFailed,
+      includeEverSettled: true,
+    });
     finish({
       ok: false,
       resumeFailed: exitInfo.resumeFailed ?? (resumeId !== null && !everSettledTerminal),
@@ -527,11 +553,16 @@ function createSessionHarness({
     },
     async send(prompt, options = {}) {
       if (isClosed) {
+        const capResume = invokeResumeRejected(handle);
         return {
           ok: false,
           error: "session is closed",
+          resumeRejected: resolveHarnessResumeRejected(undefined, {
+            capVerdict: capResume.verdict,
+            includeEverSettled: true,
+          }),
           terminalObserved: invokeTerminalObserved(handle).observed,
-          resumeVerdict: invokeResumeRejected(handle).verdict,
+          resumeVerdict: capResume.verdict,
           sessionId,
           cwd,
         };
@@ -556,13 +587,11 @@ function createSessionHarness({
         }
         if (opened?.ok !== true) {
           isClosed = true;
-          const resolvedResumeRejected = isResumeRejectedState(opened?.resumeRejected)
-            ? opened.resumeRejected
-            : resumeMismatch === true
-              ? RESUME_REJECTED.REJECTED
-              : resumeId === null || opened?.cleanExit === true
-                ? RESUME_REJECTED.NOT_REJECTED
-                : RESUME_REJECTED.UNKNOWN;
+          const capResume = invokeResumeRejected(handle);
+          const resolvedResumeRejected = resolveHarnessResumeRejected(opened?.resumeRejected, {
+            capVerdict: capResume.verdict,
+            cleanExit: opened?.cleanExit === true,
+          });
           return {
             ok: false,
             resumeFailed: resumeId !== null,
@@ -570,7 +599,7 @@ function createSessionHarness({
             resumeRejected: resolvedResumeRejected,
             toolsObserved: 0,
             terminalObserved: invokeTerminalObserved(handle).observed,
-            resumeVerdict: invokeResumeRejected(handle).verdict,
+            resumeVerdict: capResume.verdict,
             error: opened?.error ?? "session could not be opened",
             ...(typeof opened?.cleanExit === "boolean" ? { cleanExit: opened.cleanExit } : {}),
             sessionId,
@@ -578,13 +607,17 @@ function createSessionHarness({
           };
         }
         if (isClosed) {
+          const capResume = invokeResumeRejected(handle);
           return {
             ok: false,
             error: "session is closed",
-            resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+            resumeRejected: resolveHarnessResumeRejected(undefined, {
+              capVerdict: capResume.verdict,
+              includeEverSettled: true,
+            }),
             toolsObserved: 0,
             terminalObserved: invokeTerminalObserved(handle).observed,
-            resumeVerdict: invokeResumeRejected(handle).verdict,
+            resumeVerdict: capResume.verdict,
             sessionId,
             cwd,
           };

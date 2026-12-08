@@ -154,6 +154,63 @@ describe("RESUME_REJECTED tri-state contract", () => {
       RESUME_REJECTED.UNKNOWN,
     );
   });
+
+  it("reconciles BM-11 outcome.resumeVerdict (rejected / not_rejected / unknown)", () => {
+    // Verified BM-11 rejection wins even when resumeRejected is absent or unknown.
+    assert.equal(
+      resolveResumeRejected(
+        { ok: false, resumeVerdict: RESUME_REJECTED.REJECTED, error: "thread not found" },
+        { wasResume: true },
+      ),
+      RESUME_REJECTED.REJECTED,
+    );
+    assert.equal(
+      resolveResumeRejected(
+        {
+          ok: false,
+          resumeRejected: RESUME_REJECTED.UNKNOWN,
+          resumeVerdict: RESUME_REJECTED.REJECTED,
+          error: "thread not found",
+        },
+        { wasResume: true },
+      ),
+      RESUME_REJECTED.REJECTED,
+    );
+    // Verified BM-11 not_rejected reconciles when there is no mismatch.
+    assert.equal(
+      resolveResumeRejected(
+        {
+          ok: false,
+          resumeRejected: RESUME_REJECTED.UNKNOWN,
+          resumeVerdict: RESUME_REJECTED.NOT_REJECTED,
+          error: "claude exited (code=1, signal=null)",
+        },
+        { wasResume: true },
+      ),
+      RESUME_REJECTED.NOT_REJECTED,
+    );
+    // resumeMismatch still beats not_rejected.
+    assert.equal(
+      resolveResumeRejected(
+        {
+          ok: false,
+          resumeMismatch: true,
+          resumeVerdict: RESUME_REJECTED.NOT_REJECTED,
+          error: "mismatch",
+        },
+        { wasResume: true },
+      ),
+      RESUME_REJECTED.REJECTED,
+    );
+    // Unverified BM-11 unknown stays fail-closed unknown.
+    assert.equal(
+      resolveResumeRejected(
+        { ok: false, resumeVerdict: RESUME_REJECTED.UNKNOWN, error: "opaque crash" },
+        { wasResume: true },
+      ),
+      RESUME_REJECTED.UNKNOWN,
+    );
+  });
 });
 
 describe("positive-evidence poison classification and retirement", () => {

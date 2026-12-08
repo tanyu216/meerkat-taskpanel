@@ -1034,7 +1034,15 @@ describe("antigravity integration — platforms & kind-session registry", () => 
 
       // 3. Positively rejected: RPC error & mismatched sessionId
       const sFail = poolFail.openSession({ cwd: fake.dir, sessionId: "agy-gone" });
-      await sFail.send("ok");
+      const resFail = await sFail.send("ok");
+      assert.equal(resFail.ok, false);
+      assert.equal(resFail.resumeVerdict, RESUME_VERDICT.REJECTED);
+      assert.equal(
+        resFail.resumeRejected,
+        RESUME_VERDICT.REJECTED,
+        "ACP RPC resume rejection must surface resumeRejected === rejected on TurnOutcome",
+      );
+      assert.equal(resFail.toolsObserved, 0);
       const vFail = invokeResumeRejected(sFail);
       assert.equal(vFail.verdict, RESUME_VERDICT.REJECTED);
       assert.equal(vFail.checked, true);
@@ -1042,7 +1050,10 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(vFail.reason, CAPABILITY_REASON.RESUME_RPC_REJECTED);
 
       const sMis = poolMismatch.openSession({ cwd: fake.dir, sessionId: "agy-expected" });
-      await sMis.send("ok");
+      const resMis = await sMis.send("ok");
+      assert.equal(resMis.ok, false);
+      assert.equal(resMis.resumeVerdict, RESUME_VERDICT.REJECTED);
+      assert.equal(resMis.resumeRejected, RESUME_VERDICT.REJECTED);
       const vMis = invokeResumeRejected(sMis);
       assert.equal(vMis.verdict, RESUME_VERDICT.REJECTED);
       assert.equal(vMis.checked, true);

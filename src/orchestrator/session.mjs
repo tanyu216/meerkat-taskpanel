@@ -68,7 +68,7 @@ import {
   readInterruptRequestIndex,
   removeInterruptRequest,
 } from "./interrupts.mjs";
-import { createKindPool } from "./kind-session.mjs";
+import { createKindPool, invokeResumeRejected } from "./kind-session.mjs";
 import { agentPaths } from "./options.mjs";
 import { createQuestionLane } from "./question-lane.mjs";
 import { createSessionDrains } from "./session-drains.mjs";
@@ -2577,10 +2577,16 @@ export function createSessionPool(input = {}) {
       let outcome = turn.result;
       const wasResume = usedPlan === "resume";
       const kindPoolForProbe = getKindPool(entry.actorKind);
+      const capResume = invokeResumeRejected(entry.handle);
       const probeResumeRejected =
         typeof kindPoolForProbe?.probeResumeRejected === "function"
           ? (res) => kindPoolForProbe.probeResumeRejected(res)
-          : null;
+          : capResume.checked === true
+            ? (res) =>
+                res?.resumeMismatch === true || res?.resumeRejected === RESUME_REJECTED.REJECTED
+                  ? RESUME_REJECTED.REJECTED
+                  : capResume.verdict
+            : null;
       const resumeRejected = resolveResumeRejected(outcome, {
         wasResume,
         probe: probeResumeRejected,

@@ -112,7 +112,8 @@ export function resolveResumeRejected(outcome, options = {}) {
   if (
     outcome?.ok === true &&
     outcome?.resumeMismatch !== true &&
-    outcome?.resumeRejected !== RESUME_REJECTED.REJECTED
+    outcome?.resumeRejected !== RESUME_REJECTED.REJECTED &&
+    outcome?.resumeVerdict !== RESUME_REJECTED.REJECTED
   ) {
     return RESUME_REJECTED.NOT_REJECTED;
   }
@@ -124,11 +125,21 @@ export function resolveResumeRejected(outcome, options = {}) {
       return RESUME_REJECTED.UNKNOWN;
     }
   }
-  if (isResumeRejectedState(outcome?.resumeRejected)) {
-    return outcome.resumeRejected;
-  }
-  if (outcome?.resumeMismatch === true) {
+  if (
+    outcome?.resumeRejected === RESUME_REJECTED.REJECTED ||
+    outcome?.resumeVerdict === RESUME_REJECTED.REJECTED ||
+    outcome?.resumeMismatch === true
+  ) {
     return RESUME_REJECTED.REJECTED;
+  }
+  if (
+    outcome?.resumeRejected === RESUME_REJECTED.NOT_REJECTED ||
+    outcome?.resumeVerdict === RESUME_REJECTED.NOT_REJECTED
+  ) {
+    return RESUME_REJECTED.NOT_REJECTED;
+  }
+  if (outcome?.resumeRejected === RESUME_REJECTED.UNKNOWN) {
+    return RESUME_REJECTED.UNKNOWN;
   }
   const failureReason = classifyTurnError(outcome);
   if (NON_REJECTION_FAILURE_REASONS.has(failureReason)) {

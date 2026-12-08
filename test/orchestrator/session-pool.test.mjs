@@ -28,7 +28,9 @@ import { baseEnv } from "../helpers/base-env.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
 import { probeDirLock } from "../../src/foundation/dir-lock.mjs";
 import { skillFingerprint } from "../../src/foundation/roles.mjs";
+import { createAntigravityPool } from "../../src/orchestrator/actor-kinds/antigravity.mjs";
 import { createClaudePool } from "../../src/orchestrator/actor-kinds/claude.mjs";
+import { createCodexPool } from "../../src/orchestrator/actor-kinds/codex.mjs";
 import {
   QUEUE_FILES,
   claimCards,
@@ -8915,6 +8917,253 @@ rl.on("line", () => {
         "poisoned old-poisoned-sid-tools must NEVER be resumed a second time",
       );
       await pool2.stop();
+    }
+  });
+
+  it("retires RPC-rejected session id, triggers one tools==0 fresh rerun, and never resumes twice on real codex & antigravity JSON-RPC adapters", async (t) => {
+    // Leg A: real createCodexPool (createJsonRpcAdapter)
+    {
+      const f = fixture(t);
+      const rpcLog = join(f.dir, "codex-rpc.jsonl");
+      const seqFile = join(f.dir, "codex-seq.txt");
+      const bin = join(f.dir, "fake-codex-bm09.mjs");
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env node
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const seqFile = ${JSON.stringify(seqFile)};
+const nextId = () => {
+  const n = existsSync(seqFile) ? Number(readFileSync(seqFile, "utf8")) + 1 : 1;
+  writeFileSync(seqFile, String(n), "utf8");
+  return "real-thread-" + n;
+};
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method) appendFileSync(${JSON.stringify(rpcLog)}, JSON.stringify({ method: msg.method, params: msg.params ?? null }) + "\\n");
+  if (msg.method === "initialize") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { userAgent: "fake-codex" } });
+  }
+  if (msg.method === "thread/start") {
+    const id = nextId();
+    return send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id, model: "gpt-5" } } });
+  }
+  if (msg.method === "thread/resume") {
+    if (msg.params?.threadId === "real-thread-1") {
+      return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "thread not found" } });
+    }
+    return send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId, model: "gpt-5" } } });
+  }
+  if (msg.method === "turn/start") {
+    const threadId = msg.params?.threadId;
+    send({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: "turn-1" } } });
+    send({ jsonrpc: "2.0", method: "turn/completed", params: { threadId, turn: { id: "turn-1", status: "completed" } } });
+    return;
+  }
+  if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+});
+`,
+        "utf8",
+      );
+      chmodSync(bin, 0o755);
+
+      const wrapRealCodexPool = (opts) => {
+        let forwardEvent = null;
+        const real = createCodexPool({
+          opts,
+          log: () => {},
+          bin,
+          onEvent: (event) => forwardEvent?.(event),
+        });
+        return {
+          openSession: (openOpts) => real.openSession(openOpts),
+          close: () => real.close(),
+          get size() {
+            return real.size;
+          },
+          set onEvent(fn) {
+            forwardEvent = fn;
+          },
+        };
+      };
+
+      const key = workerKey("T-real-codex", 1);
+      const opts = { ...optsFor(f), actorKind: "codex" };
+
+      // Turn 1: fresh thread/start creates real-thread-1.
+      const realPool1 = wrapRealCodexPool(opts);
+      t.after(() => realPool1.close());
+      const pool1 = createSessionPool({ opts, kindPool: realPool1 });
+      t.after(() => pool1.stop());
+      await pool1.start();
+      enqueueCard(f.dir, { id: "T-real-codex-1", ...card(f, "T-real-codex", f.app), round: 1, worker_key: key });
+      await pool1.tick();
+      await pool1.stop();
+
+      const stateAfter1 = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      assert.equal(stateAfter1.projects[key].sessionId, "real-thread-1");
+
+      // Restart -> Turn 2: thread/resume("real-thread-1") fails with JSON-RPC -32000 "thread not found".
+      // Must retire real-thread-1 into poisonedSessions and trigger ONE tools==0 fresh rerun (thread/start).
+      const realPool2 = wrapRealCodexPool(opts);
+      t.after(() => realPool2.close());
+      const pool2 = createSessionPool({ opts, kindPool: realPool2 });
+      t.after(() => pool2.stop());
+      await pool2.start();
+      enqueueCard(f.dir, { id: "T-real-codex-2", ...card(f, "T-real-codex", f.app), round: 1, worker_key: key });
+      await pool2.tick();
+      await pool2.stop();
+
+      const stateAfter2 = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec2 = stateAfter2.projects[key];
+      assert.deepEqual(
+        rec2.poisonedSessions.map((p) => p.sessionId),
+        ["real-thread-1"],
+        "RPC-rejected codex thread must be retired into poisonedSessions",
+      );
+      assert.equal(rec2.poisonedSessions[0].reason, "resume_rejected");
+      assert.notEqual(rec2.sessionId, "real-thread-1");
+      assert.ok(typeof rec2.sessionId === "string" && rec2.sessionId.startsWith("real-thread-"));
+
+      const rowsAfter2 = readCards(f.dir).value.cards;
+      const row2 = rowsAfter2.find((c) => c.id === "T-real-codex-2");
+      assert.equal(row2.status, "done", "tools==0 RPC rejection must succeed via one in-place fresh rerun");
+
+      // Turn 3: even if disk state still pointed at real-thread-1, poisonedSessions blocks a second thread/resume.
+      rec2.sessionId = "real-thread-1";
+      writeFileSync(join(f.dir, "sessions.state.json"), JSON.stringify(stateAfter2, null, 2), "utf8");
+      const realPool3 = wrapRealCodexPool(opts);
+      t.after(() => realPool3.close());
+      const pool3 = createSessionPool({ opts, kindPool: realPool3 });
+      t.after(() => pool3.stop());
+      await pool3.start();
+      enqueueCard(f.dir, { id: "T-real-codex-3", ...card(f, "T-real-codex", f.app), round: 1, worker_key: key });
+      await pool3.tick();
+      await pool3.stop();
+
+      const rpcCalls = readFileSync(rpcLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const resumesOfDead = rpcCalls.filter(
+        (c) => c.method === "thread/resume" && c.params?.threadId === "real-thread-1",
+      );
+      assert.equal(
+        resumesOfDead.length,
+        1,
+        "poisoned real-thread-1 must NEVER be sent to thread/resume a second time",
+      );
+    }
+
+    // Leg B: real createAntigravityPool (createJsonRpcAdapter)
+    {
+      const f = fixture(t);
+      const rpcLog = join(f.dir, "agy-rpc.jsonl");
+      const seqFile = join(f.dir, "agy-seq.txt");
+      const bin = join(f.dir, "fake-agy-bm09.mjs");
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env node
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const seqFile = ${JSON.stringify(seqFile)};
+const nextId = () => {
+  const n = existsSync(seqFile) ? Number(readFileSync(seqFile, "utf8")) + 1 : 1;
+  writeFileSync(seqFile, String(n), "utf8");
+  return "acp-sess-" + n;
+};
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method) appendFileSync(${JSON.stringify(rpcLog)}, JSON.stringify({ method: msg.method, params: msg.params ?? null }) + "\\n");
+  if (msg.method === "initialize") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { agentInfo: { version: "1.5.23" } } });
+  }
+  if (msg.method === "session/new") {
+    const sessionId = nextId();
+    return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+  }
+  if (msg.method === "session/resume") {
+    if (msg.params?.sessionId === "acp-sess-1") {
+      return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "session not found" } });
+    }
+    return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: msg.params?.sessionId } });
+  }
+  if (msg.method === "session/prompt") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+  if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+});
+`,
+        "utf8",
+      );
+      chmodSync(bin, 0o755);
+
+      const wrapRealAgyPool = (opts) => {
+        let forwardEvent = null;
+        const real = createAntigravityPool({
+          opts,
+          log: () => {},
+          bin,
+          onEvent: (event) => forwardEvent?.(event),
+        });
+        return {
+          openSession: (openOpts) => real.openSession(openOpts),
+          close: () => real.close(),
+          get size() {
+            return real.size;
+          },
+          set onEvent(fn) {
+            forwardEvent = fn;
+          },
+        };
+      };
+
+      const key = workerKey("T-real-agy", 1);
+      const opts = { ...optsFor(f), actorKind: "antigravity" };
+
+      const realPool1 = wrapRealAgyPool(opts);
+      t.after(() => realPool1.close());
+      const pool1 = createSessionPool({ opts, kindPool: realPool1 });
+      t.after(() => pool1.stop());
+      await pool1.start();
+      enqueueCard(f.dir, { id: "T-real-agy-1", ...card(f, "T-real-agy", f.app), round: 1, worker_key: key });
+      await pool1.tick();
+      await pool1.stop();
+
+      const realPool2 = wrapRealAgyPool(opts);
+      t.after(() => realPool2.close());
+      const pool2 = createSessionPool({ opts, kindPool: realPool2 });
+      t.after(() => pool2.stop());
+      await pool2.start();
+      enqueueCard(f.dir, { id: "T-real-agy-2", ...card(f, "T-real-agy", f.app), round: 1, worker_key: key });
+      await pool2.tick();
+      await pool2.stop();
+
+      const stateAfter2 = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec2 = stateAfter2.projects[key];
+      assert.deepEqual(
+        rec2.poisonedSessions.map((p) => p.sessionId),
+        ["acp-sess-1"],
+        "RPC-rejected antigravity session must be retired into poisonedSessions",
+      );
+      assert.equal(rec2.poisonedSessions[0].reason, "resume_rejected");
+      assert.notEqual(rec2.sessionId, "acp-sess-1");
+
+      const row2 = readCards(f.dir).value.cards.find((c) => c.id === "T-real-agy-2");
+      assert.equal(row2.status, "done");
+
+      const rpcCalls = readFileSync(rpcLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const resumesOfDead = rpcCalls.filter(
+        (c) => c.method === "session/resume" && c.params?.sessionId === "acp-sess-1",
+      );
+      assert.equal(resumesOfDead.length, 1, "poisoned acp-sess-1 must never be resumed twice");
     }
   });
 });
