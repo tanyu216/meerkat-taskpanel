@@ -3015,6 +3015,66 @@ describe("parseArgs — the host CPU pause threshold", () => {
   });
 });
 
+describe("parseArgs — BM-10 semantic turn watchdog budgets", () => {
+  const ENV = { HOME: "/home/alice" };
+
+  it("defaults to 2 h idle and 4 h tool-in-flight, with no wall-clock bound", () => {
+    const opts = parseArgs(["--actor-kind", "claude", "--session"], ENV);
+    assert.equal(opts.turnIdleMs, 2 * 60 * 60 * 1000);
+    assert.equal(opts.turnToolMs, 4 * 60 * 60 * 1000);
+    assert.equal("sessionTurnTimeoutMs" in opts, false);
+  });
+
+  it("reads env > per-kind config > default, allows 0 to disable, and ignores invalid values", () => {
+    const fromEnv = parseArgs(["--actor-kind", "claude", "--session"], {
+      ...ENV,
+      MEERKAT_TASKPANEL_TURN_IDLE_MS: "60000",
+      MEERKAT_TASKPANEL_TURN_TOOL_MS: "180000",
+    });
+    assert.equal(fromEnv.turnIdleMs, 60_000);
+    assert.equal(fromEnv.turnToolMs, 180_000);
+
+    const disabled = parseArgs(["--actor-kind", "claude", "--session"], {
+      ...ENV,
+      MEERKAT_TASKPANEL_TURN_IDLE_MS: "0",
+      MEERKAT_TASKPANEL_TURN_TOOL_MS: "0",
+    });
+    assert.equal(disabled.turnIdleMs, 0);
+    assert.equal(disabled.turnToolMs, 0);
+
+    const dir = mkdtempSync(join(tmpdir(), "tp-watchdog-config-"));
+    try {
+      const config = join(dir, "config.env");
+      writeFileSync(
+        config,
+        "MEERKAT_TASKPANEL_TURN_IDLE_MS=120000\nMEERKAT_TASKPANEL_TURN_TOOL_MS=300000\n",
+      );
+      const fromFile = parseArgs(["--actor-kind", "claude", "--session", "--config", config], ENV);
+      assert.equal(fromFile.turnIdleMs, 120_000);
+      assert.equal(fromFile.turnToolMs, 300_000);
+
+      const envWins = parseArgs(["--actor-kind", "claude", "--session", "--config", config], {
+        ...ENV,
+        MEERKAT_TASKPANEL_TURN_IDLE_MS: "90000",
+      });
+      assert.equal(envWins.turnIdleMs, 90_000);
+      assert.equal(envWins.turnToolMs, 300_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    for (const bad of ["-1", "NaN", "12.5", "100ms", "abc", ""]) {
+      const fallback = parseArgs(["--actor-kind", "claude", "--session"], {
+        ...ENV,
+        MEERKAT_TASKPANEL_TURN_IDLE_MS: bad,
+        MEERKAT_TASKPANEL_TURN_TOOL_MS: bad,
+      });
+      assert.equal(fallback.turnIdleMs, 2 * 60 * 60 * 1000, `'${bad}' falls back for idle`);
+      assert.equal(fallback.turnToolMs, 4 * 60 * 60 * 1000, `'${bad}' falls back for tool`);
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The SLA ledger on disk (fail-soft by construction)
 // ---------------------------------------------------------------------------

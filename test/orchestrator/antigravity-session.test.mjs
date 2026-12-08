@@ -851,6 +851,139 @@ describe("antigravity integration — platforms & kind-session registry", () => 
     }
   });
 
+  it("suppresses idle budget while an ACP tool_call is in flight and converges true idle hangs (BM-10)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-agy-wd-"));
+    const bin = join(dir, "fake-agy-wd");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      const send = (obj) => console.log(JSON.stringify(obj));
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { agentInfo: { version: "1.5.23" } } });
+        if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "agy-wd" } });
+        if (msg.method === "session/prompt") {
+          const text = String(msg.params?.prompt?.[0]?.text ?? "");
+          if (text === "LONG_TOOL") {
+            send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "agy-wd", update: { sessionUpdate: "tool_call", toolCallId: "tc-1", toolName: "run_command", kind: "execute", status: "in_progress" } } });
+            setTimeout(() => {
+              send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "agy-wd", update: { sessionUpdate: "tool_call_update", toolCallId: "tc-1", status: "completed" } } });
+              send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "agy-wd", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "agy-tool-ok" } } } });
+              send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+            }, 260);
+          }
+          return;
+        }
+        if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+      });
+      `,
+      "utf8",
+    );
+    chmodSync(bin, 0o755);
+
+    const pool = createAntigravityPool({ bin, log: () => {} });
+    try {
+      const session = pool.openSession({ cwd: dir, role: "worker" });
+      const toolRes = await session.send("LONG_TOOL", {
+        idleTimeoutMs: 120,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(toolRes.ok, true, toolRes.error);
+      assert.equal(toolRes.result, "agy-tool-ok");
+
+      const hangRes = await session.send("HANG", {
+        idleTimeoutMs: 120,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(hangRes.ok, false);
+      assert.equal(hangRes.timedOut, true);
+      assert.equal(hangRes.timeoutKind, "idle");
+    } finally {
+      await pool.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores delayed cancelled session/prompt RPC response from a timed-out turn so the next turn is not hijacked (BM-10)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tp-agy-late-"));
+    const bin = join(dir, "fake-agy-late");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      const send = (obj) => console.log(JSON.stringify(obj));
+      let pendingHangId = null;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { agentInfo: { version: "1.5.23" } } });
+        if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "agy-late" } });
+        if (msg.method === "session/cancel") {
+          const hangId = pendingHangId;
+          pendingHangId = null;
+          if (hangId !== null) {
+            // Delayed cancelled response arrives while turn 2 is already in flight.
+            setTimeout(() => {
+              send({ jsonrpc: "2.0", id: hangId, result: { stopReason: "cancelled", usage: { inputTokens: 999, outputTokens: 1 } } });
+            }, 140);
+          }
+          return;
+        }
+        if (msg.method === "session/prompt") {
+          const text = String(msg.params?.prompt?.[0]?.text ?? "");
+          if (text === "TURN1_HANG") {
+            pendingHangId = msg.id;
+            return;
+          }
+          if (text === "TURN2_OK") {
+            setTimeout(() => {
+              send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "agy-late", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "turn-2-ok" } } } });
+              send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+            }, 280);
+            return;
+          }
+        }
+        if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+      });
+      `,
+      "utf8",
+    );
+    chmodSync(bin, 0o755);
+
+    const events = [];
+    const pool = createAntigravityPool({ bin, log: () => {}, onEvent: (e) => events.push(e) });
+    try {
+      const session = pool.openSession({ cwd: dir, role: "worker" });
+      const t1 = await session.send("TURN1_HANG", {
+        idleTimeoutMs: 100,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(t1.ok, false);
+      assert.equal(t1.timedOut, true);
+      assert.equal(t1.timeoutKind, "idle");
+
+      // Immediately start turn 2 on the same handle; turn 1's cancelled RPC response arrives mid-turn-2.
+      const t2 = await session.send("TURN2_OK", {
+        idleTimeoutMs: 1000,
+        toolTimeoutMs: 2000,
+        watchdogTickMs: 20,
+      });
+      assert.equal(t2.ok, true, `turn 2 must not be hijacked by turn 1 cancelled response: ${t2.error}`);
+      assert.equal(t2.result, "turn-2-ok");
+      assert.equal(t2.terminalObserved, true);
+      const staleUsage = events.filter((e) => e.type === "usage" && e.tokens?.input === 999);
+      assert.equal(staleUsage.length, 0, "stale turn 1 usage must not be emitted into turn 2");
+    } finally {
+      await pool.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("enforces BM-11 tri-state resumeRejected, terminalObserved, and fail-closed supplement", async () => {
     const fake = makeFake();
     const poolOk = createAntigravityPool({ bin: fake.bin, log: () => {} });

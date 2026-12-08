@@ -14,6 +14,8 @@ import {
 import {
   CPU_SAMPLE_WINDOW_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  DEFAULT_TURN_IDLE_MS,
+  DEFAULT_TURN_TOOL_MS,
   DISPATCH_REJECT_REASON,
   DISPATCH_REJECT_REASONS,
   LIVE_STATUSES,
@@ -30,6 +32,8 @@ import {
   SESSION_LOCK_FILE,
   STALE_CLAIM_FALLBACK_MS,
   STATE_FILES,
+  WATCHDOG_SUSPEND_THRESHOLD_MS,
+  WATCHDOG_TICK_MS,
   poolVerdict,
   startKillDeadlineMs,
   statePathsForDir,
@@ -99,6 +103,11 @@ describe("loop-state — the loop's state vocabulary", () => {
     // there is deliberately no hysteresis band.
     assert.equal(CPU_SAMPLE_WINDOW_MS, 5_000);
     assert.equal(DEFAULT_CPU_PAUSE_PCT, 90);
+    // BM-10 semantic turn watchdog: default no wall clock; 2 h idle, 4 h tool-in-flight.
+    assert.equal(DEFAULT_TURN_IDLE_MS, 2 * 60 * 60 * 1000);
+    assert.equal(DEFAULT_TURN_TOOL_MS, 4 * 60 * 60 * 1000);
+    assert.equal(WATCHDOG_TICK_MS, 5_000);
+    assert.equal(WATCHDOG_SUSPEND_THRESHOLD_MS, 30_000);
     assert.deepEqual(SESSION_DEFAULTS, {
       maxConcurrency: 8,
       projectConcurrency: 8,
@@ -107,6 +116,8 @@ describe("loop-state — the loop's state vocabulary", () => {
       sessionMaxAgeMs: 24 * 60 * 60 * 1000,
       pollMs: 1000,
       cpuPausePct: 90,
+      turnIdleMs: DEFAULT_TURN_IDLE_MS,
+      turnToolMs: DEFAULT_TURN_TOOL_MS,
     });
   });
 });

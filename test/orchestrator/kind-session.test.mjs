@@ -19,8 +19,13 @@ import {
   composeRoleSystemPrompt,
   createJsonRpcAdapter,
   createPerSessionAdapter,
+  interruptWithSignal,
 } from "../../src/orchestrator/kind-session.mjs";
-import { isTransientTurnError } from "../../src/orchestrator/turn-errors.mjs";
+import {
+  classifyTurnError,
+  FAILURE_REASON,
+  isTransientTurnError,
+} from "../../src/orchestrator/turn-errors.mjs";
 
 const temps = [];
 function makeTempDir() {
@@ -328,5 +333,381 @@ describe("createJsonRpcAdapter — per-agent server pooling, handshake, error.co
     assert.equal(rW2.lane, null);
     assert.notEqual(rD2.pid, rW2.pid);
     await pool2.close();
+  });
+});
+
+describe("semantic turn watchdog integration (BM-10) — per-session & JSON-RPC", () => {
+  const createWatchdogPerSessionPool = createPerSessionAdapter({
+    actorKind: "wd-echo",
+    defaultBin: "wd-echo",
+    args: () => [],
+    send(prompt, ctx) {
+      ctx.writeJson({ prompt });
+    },
+    onLine(msg, ctx) {
+      if (msg.sessionId) ctx.learnSessionId(msg.sessionId);
+      if (msg.type === "progress") {
+        ctx.activity("chunk");
+        return;
+      }
+      if (msg.type === "tool_start") {
+        ctx.toolStart(msg.id, msg.name);
+        return;
+      }
+      if (msg.type === "tool_end") {
+        ctx.toolEnd(msg.id);
+        return;
+      }
+      if (msg.type === "terminal_seen") {
+        ctx.observeTerminal();
+        return;
+      }
+      if (msg.type === "done") {
+        ctx.finish({ ok: true, terminal: true, result: msg.result });
+      }
+    },
+  });
+
+  const createWatchdogRpcPool = createJsonRpcAdapter({
+    actorKind: "wd-rpc",
+    defaultBin: "wd-rpc",
+    exitLabel: "wd-rpc server",
+    serverArgs: () => [],
+    async handshake(rpc) {
+      await rpc.requestRaw("initialize", {});
+      return {};
+    },
+    onServerRequest: () => ({}),
+    routeKey: (_method, params) => params?.sid,
+    async open({ cwd }, ctx) {
+      const res = await ctx.rpc.request("open", { cwd });
+      ctx.setRouteId(res.sid);
+      ctx.learnSessionId(res.sid, { strict: true });
+    },
+    send(prompt, ctx) {
+      return ctx.rpc.request("prompt", { sid: ctx.sessionId, prompt }).then((res) => {
+        if (res?.deferred === true) return;
+        ctx.observeTerminal();
+        ctx.finish({ ok: true, terminal: true, result: res?.text ?? "" });
+      });
+    },
+    onNotification(method, params, ctx) {
+      if (method === "tool/start") ctx.toolStart(params.id, params.name);
+      else if (method === "tool/end") ctx.toolEnd(params.id);
+      else if (method === "turn/terminal_observed") ctx.observeTerminal();
+      else if (method === "turn/done") ctx.finish({ ok: true, terminal: true, result: params.text });
+      else ctx.activity(method);
+    },
+  });
+
+  it("suppresses idle budget while a tool call is in flight, converges hung tools and true idle hangs, and exempts TerminalObserved", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-wd-per-session.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let interrupted = false;
+      process.on("SIGINT", () => { interrupted = true; });
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "warmup") {
+          console.log(JSON.stringify({ type: "done", sessionId: "s-wd", result: "ready" }));
+          return;
+        }
+        if (prompt === "long-tool") {
+          console.log(JSON.stringify({ type: "tool_start", id: "t-1", name: "Bash" }));
+          setTimeout(() => {
+            console.log(JSON.stringify({ type: "tool_end", id: "t-1" }));
+            console.log(JSON.stringify({ type: "done", sessionId: "s-wd", result: "tool-ok" }));
+          }, 260);
+          return;
+        }
+        if (prompt === "hung-tool") {
+          console.log(JSON.stringify({ type: "tool_start", id: "t-hang", name: "Bash" }));
+          return;
+        }
+        if (prompt === "steady-progress") {
+          let n = 0;
+          const iv = setInterval(() => {
+            n += 1;
+            console.log(JSON.stringify({ type: "progress", n }));
+            if (n >= 6) {
+              clearInterval(iv);
+              console.log(JSON.stringify({ type: "done", sessionId: "s-wd", result: "no-wall-clock" }));
+            }
+          }, 50);
+          return;
+        }
+        if (prompt === "terminal-then-slow-settle") {
+          interrupted = false;
+          console.log(JSON.stringify({ type: "terminal_seen" }));
+          setTimeout(() => {
+            console.log(JSON.stringify({ type: "done", sessionId: "s-wd", result: interrupted ? "was-interrupted" : "terminal-exempt" }));
+          }, 260);
+          return;
+        }
+        if (prompt === "true-hang") {
+          return;
+        }
+      });
+      `,
+    );
+
+    const pool = createWatchdogPerSessionPool({ opts: {}, log: () => {}, bin });
+    try {
+      const session = pool.openSession({ cwd: dir });
+      // Wait for child Node startup before testing tight sub-second watchdog windows.
+      assert.equal((await session.send("warmup")).ok, true);
+
+      // 1. Tool in flight outlives idleTimeoutMs (120ms) without timing out; finishes cleanly within toolTimeoutMs (800ms).
+      const toolOk = await session.send("long-tool", {
+        idleTimeoutMs: 120,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(toolOk.ok, true, toolOk.error);
+      assert.equal(toolOk.result, "tool-ok");
+
+      // 2. Continuous semantic progress outlives idleTimeoutMs (no default wall clock).
+      const steady = await session.send("steady-progress", {
+        idleTimeoutMs: 140,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(steady.ok, true, steady.error);
+      assert.equal(steady.result, "no-wall-clock");
+
+      // 3. TerminalObserved exempts the turn from idle hang even when final settle arrives >2x idleTimeoutMs later.
+      const exempt = await session.send("terminal-then-slow-settle", {
+        idleTimeoutMs: 120,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(exempt.ok, true, exempt.error);
+      assert.equal(exempt.result, "terminal-exempt");
+
+      // 4. True idle hang converges after idleTimeoutMs as retryable TURN_TIMEOUT.
+      const idleHang = await session.send("true-hang", {
+        idleTimeoutMs: 120,
+        toolTimeoutMs: 800,
+        watchdogTickMs: 20,
+      });
+      assert.equal(idleHang.ok, false);
+      assert.equal(idleHang.timedOut, true);
+      assert.equal(idleHang.timeoutKind, "idle");
+      assert.equal(classifyTurnError(idleHang), FAILURE_REASON.TURN_TIMEOUT);
+
+      // 5. Hung tool converges after toolTimeoutMs (not idleTimeoutMs).
+      const started = Date.now();
+      const toolHang = await session.send("hung-tool", {
+        idleTimeoutMs: 80,
+        toolTimeoutMs: 260,
+        watchdogTickMs: 20,
+      });
+      const elapsed = Date.now() - started;
+      assert.equal(toolHang.ok, false);
+      assert.equal(toolHang.timedOut, true);
+      assert.equal(toolHang.timeoutKind, "tool");
+      assert.ok(elapsed >= 200, `hung tool waited for tool budget (~260ms), not idle (80ms); got ${elapsed}ms`);
+      assert.equal(classifyTurnError(toolHang), FAILURE_REASON.TURN_TIMEOUT);
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("applies the same tool-aware and TerminalObserved semantics on JSON-RPC adapters", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-wd-rpc.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let seq = 1;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "rpc-" + (seq++) } }));
+        } else if (msg.method === "prompt") {
+          const { sid, prompt } = msg.params;
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { deferred: true } }));
+          if (prompt === "long-tool") {
+            console.log(JSON.stringify({ jsonrpc: "2.0", method: "tool/start", params: { sid, id: "rpc-t1", name: "exec" } }));
+            setTimeout(() => {
+              console.log(JSON.stringify({ jsonrpc: "2.0", method: "tool/end", params: { sid, id: "rpc-t1" } }));
+              console.log(JSON.stringify({ jsonrpc: "2.0", method: "turn/done", params: { sid, text: "rpc-tool-ok" } }));
+            }, 220);
+          } else if (prompt === "terminal-exempt") {
+            console.log(JSON.stringify({ jsonrpc: "2.0", method: "turn/terminal_observed", params: { sid } }));
+            setTimeout(() => {
+              console.log(JSON.stringify({ jsonrpc: "2.0", method: "turn/done", params: { sid, text: "rpc-exempt-ok" } }));
+            }, 220);
+          }
+          // "true-hang" sends nothing further.
+        }
+      });
+      `,
+    );
+
+    const pool = createWatchdogRpcPool({ opts: {}, log: () => {}, bin });
+    try {
+      const session = pool.openSession({ cwd: dir });
+
+      const toolOk = await session.send("long-tool", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(toolOk.ok, true, toolOk.error);
+      assert.equal(toolOk.result, "rpc-tool-ok");
+
+      const exempt = await session.send("terminal-exempt", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(exempt.ok, true, exempt.error);
+      assert.equal(exempt.result, "rpc-exempt-ok");
+
+      const hang = await session.send("true-hang", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(hang.ok, false);
+      assert.equal(hang.timedOut, true);
+      assert.equal(hang.timeoutKind, "idle");
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("escalates to SIGTERM after watchdog timeout when a per-session child ignores SIGINT (BM-10)", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-sigint-ignore.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      process.on("SIGINT", () => {});
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "warmup") {
+          console.log(JSON.stringify({ type: "done", sessionId: "s-sig", result: "ready" }));
+        }
+        // "hang" intentionally emits nothing and ignores SIGINT.
+      });
+      `,
+    );
+
+    const createSigPool = createPerSessionAdapter({
+      actorKind: "test-wd-sig",
+      defaultBin: "node",
+      args: () => [],
+      interrupt: interruptWithSignal,
+      send(prompt, ctx) {
+        ctx.writeJson({ prompt });
+      },
+      onLine(event, ctx) {
+        if (event.type === "done") {
+          ctx.observeTerminal();
+          ctx.finish({ ok: true, terminal: true, result: event.result });
+        }
+      },
+    });
+
+    const pool = createSigPool({ opts: { interruptGraceMs: 120 }, log: () => {}, bin });
+    try {
+      const session = pool.openSession({ cwd: dir });
+      assert.equal((await session.send("warmup")).ok, true);
+      const pid = session.pid;
+      assert.equal(typeof pid, "number");
+
+      const hang = await session.send("hang", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(hang.ok, false);
+      assert.equal(hang.timedOut, true);
+      assert.equal(hang.timeoutKind, "idle");
+
+      // Wait for SIGINT -> grace -> SIGTERM escalation to terminate the hung child.
+      const deadline = Date.now() + 2000;
+      while (!session.closed && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal(session.closed, true, "hung child ignoring SIGINT must be terminated via SIGTERM");
+      let alive = true;
+      try {
+        process.kill(pid, 0);
+      } catch {
+        alive = false;
+      }
+      assert.equal(alive, false, "child process pid must no longer be alive");
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("ignores late send() promise rejections from a timed-out turn so the next turn is not hijacked (BM-10)", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-late-reject-rpc.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      let seq = 1;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        } else if (msg.method === "open") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: "rpc-late-" + (seq++) } }));
+        } else if (msg.method === "prompt") {
+          const { prompt } = msg.params;
+          if (prompt === "turn1-late-error") {
+            setTimeout(() => {
+              console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "late turn1 cancelled" } }));
+            }, 220);
+          } else if (prompt === "turn2-ok") {
+            setTimeout(() => {
+              console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "turn2-clean" } }));
+            }, 260);
+          }
+        }
+      });
+      `,
+    );
+
+    const pool = createWatchdogRpcPool({ opts: {}, log: () => {}, bin });
+    try {
+      const session = pool.openSession({ cwd: dir });
+      const t1 = await session.send("turn1-late-error", {
+        idleTimeoutMs: 90,
+        toolTimeoutMs: 600,
+        watchdogTickMs: 20,
+      });
+      assert.equal(t1.ok, false);
+      assert.equal(t1.timedOut, true);
+      assert.equal(t1.timeoutKind, "idle");
+
+      // Turn 2 runs while Turn 1's delayed RPC error arrives mid-flight.
+      const t2 = await session.send("turn2-ok", {
+        idleTimeoutMs: 800,
+        toolTimeoutMs: 1200,
+        watchdogTickMs: 20,
+      });
+      assert.equal(t2.ok, true, `turn 2 must not be killed by late turn 1 error: ${t2.error}`);
+      assert.equal(t2.result, "turn2-clean");
+    } finally {
+      await pool.close();
+    }
   });
 });

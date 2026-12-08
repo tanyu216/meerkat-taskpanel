@@ -146,13 +146,20 @@ starts and writes nothing.
 ## The time contract
 
 The clocks are not independent knobs: each one is a bound on another, and the inequalities
-are asserted in `test/orchestrator/time-contract.test.mjs`. There is deliberately no agent
-turn bound: a card turn runs until its child exits (ADR 0039). Every clock below is a
-process-level fact.
+are asserted in `test/orchestrator/time-contract.test.mjs`. There is deliberately no default
+wall-clock turn bound: a productive long turn is never cut for running long (ADR 0039).
+Instead, the semantic turn watchdog (`turn-watchdog.mjs`, BM-10 / TP-0583) bounds *awake*
+semantic silence with two configurable budgets — idle (`MEERKAT_TASKPANEL_TURN_IDLE_MS`)
+and tool-in-flight (`MEERKAT_TASKPANEL_TURN_TOOL_MS`) — excludes host suspend gaps via an
+awake-clock, and exempts any turn once `TerminalObserved` is latched. Every clock below is a
+process-level or semantic-liveness fact.
 
 | Clock | Default | Home |
 |---|---:|---|
 | skill opener timeout | 10 min (`OPENER_TIMEOUT_MS`) | `loop-state.mjs`, `session.mjs` |
+| semantic watchdog idle budget | 2 h (`DEFAULT_TURN_IDLE_MS`, `MEERKAT_TASKPANEL_TURN_IDLE_MS`; `0` = off) | `loop-state.mjs`, `turn-watchdog.mjs` |
+| semantic watchdog tool-in-flight budget | 4 h (`DEFAULT_TURN_TOOL_MS`, `MEERKAT_TASKPANEL_TURN_TOOL_MS`; `0` = off) | `loop-state.mjs`, `turn-watchdog.mjs` |
+| semantic watchdog tick / host-suspend threshold | 5 s (`WATCHDOG_TICK_MS`) / 30 s (`WATCHDOG_SUSPEND_THRESHOLD_MS`) | `loop-state.mjs`, `turn-watchdog.mjs` |
 | worker heartbeat | ≤ 10 min | worker handoff |
 | loop card heartbeat during a turn | 5 min (`CARD_HEARTBEAT_MS`) | `session.mjs` |
 | `HEARTBEAT_FRESH_MS` / `CLAIM_STALE_SAME_MS` / `CLAIM_STALE_ANY_MS` | 10 min / 30 min / 6 h | `foundation/constants.mjs` |
@@ -186,9 +193,17 @@ Every cycle is bounded, and every bound has one exported constant. The recovery 
 (`test/contract/recovery-inventory.test.mjs`) fails when a bound changes without its table
 changing with it; it does not parse prose.
 
-- A card turn has no wall-clock bound: its child runs until it exits. A clean exit after an
-  interrupt is transient and spends the crash-recovery counter (`recoveries`), not an attempt;
-  three in a row park the card. The only timer the pool arms is the skill opener's 10 minutes.
+- A card turn has no default wall-clock bound (ADR 0039): continuous semantic progress runs
+  without an upper wall-clock cap. A genuinely hung turn converges under the semantic watchdog
+  (`src/orchestrator/turn-watchdog.mjs`, BM-10): awake silence past `DEFAULT_TURN_IDLE_MS`
+  (2 h, `MEERKAT_TASKPANEL_TURN_IDLE_MS`) interrupts the turn and classifies as retryable
+  `turn_timeout`; while any tool call is in flight, the idle budget does not apply and the
+  independent `DEFAULT_TURN_TOOL_MS` (4 h, `MEERKAT_TASKPANEL_TURN_TOOL_MS`) governs instead;
+  host sleep/suspend gaps above `WATCHDOG_SUSPEND_THRESHOLD_MS` (30 s) are excluded from awake
+  silence; and once `TerminalObserved` is latched, the turn is exempt from hang
+  reclassification. A clean exit after an interrupt is transient and spends the crash-recovery
+  counter (`recoveries`), not an attempt; three in a row park the card. The skill opener keeps
+  its own 10-minute wall-clock bound (`OPENER_TIMEOUT_MS`).
 - A failed turn classifies into one stable `failure_reason` on the queue row
   (`src/orchestrator/turn-errors.mjs`). Only infrastructure reasons — a timeout, a broken
   stream, a dead session, a send refused while a turn is in flight — ride the attempt bound;

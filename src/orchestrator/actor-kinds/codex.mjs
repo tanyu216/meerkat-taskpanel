@@ -100,6 +100,22 @@ function serverReply(method, params) {
   return { decision: "accept" };
 }
 
+const NON_TOOL_ITEM_TYPES = new Set(["agentMessage", "userMessage", "reasoning", "plan", ""]);
+
+/** Whether a Codex `item/started`/`item/completed` item represents a tool/action in flight. */
+function isToolItemType(type) {
+  const kind = String(type ?? "");
+  if (NON_TOOL_ITEM_TYPES.has(kind)) return false;
+  return (
+    kind === "commandExecution" ||
+    kind === "mcpToolCall" ||
+    kind === "fileChange" ||
+    kind === "webSearch" ||
+    kind === "collabAgentToolCall" ||
+    /tool|command|exec|mcp/i.test(kind)
+  );
+}
+
 function noteCommandItem(item, ctx) {
   if (item?.type !== "commandExecution") return;
   const status = String(item.status ?? "");
@@ -194,18 +210,41 @@ const codexPool = createJsonRpcAdapter({
     return ctx.rpc
       .request("turn/start", turnStartParams({ threadId: ctx.state.threadId, prompt }))
       .then((result) => {
+        if (!ctx.isCurrentTurn()) return;
         if (typeof result?.turn?.id === "string") ctx.state.turnId = result.turn.id;
       });
   },
 
   onNotification(method, params, ctx) {
+    if (method === "turn/completed" && params?.threadId === ctx.state.threadId) {
+      ctx.markTerminalObserved();
+      const turn = params.turn ?? {};
+      const failed = turn.status === "failed";
+      const runtimeDurationMs = countOrNull(turn.durationMs);
+      ctx.finish({
+        ok: !failed,
+        terminal: true,
+        result: ctx.state.text,
+        error: failed ? String(turn.error?.message ?? turn.error ?? "turn failed") : null,
+        ...(runtimeDurationMs === null ? {} : { runtimeDurationMs }),
+      });
+      return;
+    }
     if (method === "item/started" || method === "item/completed") {
       const item = params?.item ?? {};
       const text = typeof item.text === "string" ? item.text : "";
       if (text !== "") ctx.state.text = text;
+      const toolId = typeof item.id === "string" && item.id !== "" ? item.id : null;
+      if (isToolItemType(item.type)) {
+        if (method === "item/started") ctx.toolStart(toolId, item.type);
+        else ctx.toolEnd(toolId);
+      } else {
+        ctx.activity(method);
+      }
       if (method === "item/completed") noteCommandItem(item, ctx);
       return;
     }
+    ctx.activity(method);
     if (method === "item/agentMessage/delta") {
       if (typeof params?.delta === "string") ctx.state.text += params.delta;
       return;
@@ -230,20 +269,6 @@ const codexPool = createJsonRpcAdapter({
     }
     if (method === "turn/started" && params?.threadId === ctx.state.threadId && typeof params.turn?.id === "string") {
       ctx.state.turnId = params.turn.id;
-      return;
-    }
-    if (method === "turn/completed" && params?.threadId === ctx.state.threadId) {
-      ctx.markTerminalObserved();
-      const turn = params.turn ?? {};
-      const failed = turn.status === "failed";
-      const runtimeDurationMs = countOrNull(turn.durationMs);
-      ctx.finish({
-        ok: !failed,
-        terminal: true,
-        result: ctx.state.text,
-        error: failed ? String(turn.error?.message ?? turn.error ?? "turn failed") : null,
-        ...(runtimeDurationMs === null ? {} : { runtimeDurationMs }),
-      });
     }
   },
 
