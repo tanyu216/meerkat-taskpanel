@@ -24,9 +24,11 @@ import { beforeEach, describe, it } from "node:test";
 import {
   ACTIVITY_SLOTS,
   activityQuery,
+  agentsQuery,
   legacyActivityQuery,
   pathFor,
   readActivityQuery,
+  readAgentsRole,
   routeFor,
 } from "../../web/src/lib/route.js";
 
@@ -46,6 +48,7 @@ function address(pathname = "/", search = "", hash = "") {
 const view = async () => (await import("../../web/src/stores/ui.js")).view.value;
 const router = () => import("../../web/src/stores/route.js");
 const activity = () => import("../../web/src/stores/activity.js");
+const agentsStore = () => import("../../web/src/stores/agents.js");
 
 describe("R16 · the route table (B1/B2)", () => {
   it("gives every view its own canonical path", () => {
@@ -53,6 +56,7 @@ describe("R16 · the route table (B1/B2)", () => {
     assert.equal(pathFor("list"), "/list");
     assert.equal(pathFor("activity"), "/activity");
     assert.equal(pathFor("waiting"), "/waiting");
+    assert.equal(pathFor("agents"), "/agents");
   });
 
   it("resolves the five addresses, and normalises everything else to the board", () => {
@@ -283,5 +287,47 @@ describe("R16 · writer A (navigate)", () => {
     assert.deepEqual(writes.push, []);
     assert.deepEqual(writes.replace, []);
     assert.equal(await view(), before, "an unknown name leaves both the view and the address alone");
+  });
+
+  it("routes to /agents with or without a role parameter (TP-0614)", async () => {
+    const { navigate, applyLocation } = await router();
+    const store = await agentsStore();
+
+    assert.equal(agentsQuery(null), "");
+    assert.equal(agentsQuery("  "), "");
+    assert.equal(agentsQuery("jobs"), "?role=jobs");
+    assert.equal(readAgentsRole("?role=jobs"), "jobs");
+    assert.equal(readAgentsRole("?other=1&role=linus"), "linus");
+    assert.equal(readAgentsRole("?role="), null);
+    assert.equal(readAgentsRole("?role=%"), "%");
+    assert.equal(routeFor("/agents").view, "agents");
+    assert.equal(routeFor("/agents").canonical, null);
+    assert.equal(routeFor("/agents/").canonical, "/agents");
+
+    const fromBoard = address("/board");
+    navigate("agents", { role: "jobs" }, fromBoard.location, fromBoard.history);
+    assert.equal(await view(), "agents");
+    assert.equal(store.agents.selectedRole, "jobs");
+    assert.deepEqual(fromBoard.writes.push, [[null, "", "/agents?role=jobs"]]);
+
+    const repeat = address("/agents", "?role=jobs");
+    navigate("agents", { role: "jobs" }, repeat.location, repeat.history);
+    assert.deepEqual(repeat.writes.push, [], "re-navigating to the same role leaves no duplicate history entry");
+
+    const clearToOverview = address("/agents", "?role=jobs");
+    navigate("agents", clearToOverview.location, clearToOverview.history);
+    assert.equal(await view(), "agents");
+    assert.equal(store.agents.selectedRole, null, "nav press without role clears selection to overview");
+    assert.deepEqual(clearToOverview.writes.push, [[null, "", "/agents"]]);
+
+    const deep = address("/agents/", "?role=turing", "#frag");
+    applyLocation(deep.location, deep.history);
+    assert.equal(await view(), "agents");
+    assert.equal(store.agents.selectedRole, "turing");
+    assert.deepEqual(deep.writes.replace, [[null, "", "/agents?role=turing#frag"]]);
+
+    const overview = address("/agents", "");
+    applyLocation(overview.location, overview.history);
+    assert.equal(store.agents.selectedRole, null);
   });
 });

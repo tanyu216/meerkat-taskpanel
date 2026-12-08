@@ -180,6 +180,9 @@ export const api = {
   // scopes them to the board's own task set.
   boardActivities: (query) => get("/activities", query),
   taskSessions: (ref) => get(`/tasks/${encodeURIComponent(ref)}/sessions`),
+  // TP-0612 / TP-0614 — 7d role observability summary & board-wide session list.
+  sessionsSummary: (query) => get("/tasks/sessions/summary", query),
+  sessions: (query) => get("/sessions", query),
   taskReports: (ref) => get(`/tasks/${encodeURIComponent(ref)}/reports`),
 
   // Relations are add/remove only (the board keeps history readable): a

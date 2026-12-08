@@ -165,27 +165,6 @@ const PROTOTYPE_ONLY_KEYS = Object.freeze([
   "toast.sample.danger",
   "drawer.resume",
   "toast.resume",
-  // TP-0613's design round (the Active-agents design round) authored B28's
-  // vocabulary in the prototype; its consumer is P4 (TP-0614), which has not
-  // shipped the view yet. The prototype is the source of truth, so the keys
-  // stay in `design/prototype/app.js` and ride this exclusion until P4 lands —
-  // removing them from this list (and copying them into both catalogue copies)
-  // is part of that card's landing, the same move M1's `waiting.*` made.
-  "nav.agents",
-  "agents.title",
-  "agents.subtitle",
-  "agents.metric.turns",
-  "agents.metric.outcome",
-  "agents.metric.duration",
-  "agents.metric.cost",
-  "agents.metric.lastActive",
-  "agents.runs.title",
-  "agents.runs.unselected",
-  "agents.runs.empty",
-  "agents.run.outcome.running",
-  "agents.run.outcome.completed",
-  "agents.run.outcome.failed",
-  "agents.runs.col.started",
 ]);
 
 /** Is this one of the prototype-only keys? */

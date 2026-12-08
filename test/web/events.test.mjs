@@ -17,6 +17,7 @@ import {
   advanceCursor,
   backoffDelay,
   detailRefetch,
+  invalidatesAgentsSummary,
   invalidatesWaitingPayload,
   isKnownEvent,
   resyncQuery,
@@ -83,6 +84,15 @@ describe("web/events — the refresh map", () => {
     }
     for (const event of ["relation_added", "session_closed", "attachment_added", "project_updated"]) {
       assert.equal(invalidatesWaitingPayload(event), false, event);
+    }
+  });
+
+  it("invalidates the agents observability summary only on session/import events (TP-0614)", () => {
+    for (const event of ["session_registered", "session_closed", "import_completed"]) {
+      assert.equal(invalidatesAgentsSummary(event), true, event);
+    }
+    for (const event of ["comment_added", "task_heartbeat", "attachment_added", "project_updated", "progress"]) {
+      assert.equal(invalidatesAgentsSummary(event), false, event);
     }
   });
 

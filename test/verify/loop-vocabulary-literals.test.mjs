@@ -391,9 +391,19 @@ const LOCAL_LITERALS = Object.freeze([
     meaning: "an acceptance report row's status (`pending|met|…`), not QUEUE_STATUS.PENDING",
   },
   {
-    file: "web/src/components/shell/Sidebar.vue",
+    file: "web/src/lib/agents-view.js",
     value: "running",
-    meaning: "the presence value derived from the board's busy set, not a loop verdict",
+    meaning: "presence (`running|idle`) and B28 `data-run-outcome` (`running|completed|failed`), not a loop verdict",
+  },
+  {
+    file: "web/src/lib/agents-view.js",
+    value: "completed",
+    meaning: "B28 `data-run-outcome` (`running|completed|failed`), not LEDGER_STATUS.COMPLETED",
+  },
+  {
+    file: "web/src/lib/agents-view.js",
+    value: "failed",
+    meaning: "B28 `data-run-outcome` (`running|completed|failed`) and settle `meta.outcome`, not QUEUE/LEDGER failed",
   },
 ]);
 
