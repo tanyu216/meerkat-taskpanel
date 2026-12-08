@@ -158,6 +158,12 @@ const piPool = createPerSessionAdapter({
   actorKind: "pi",
   defaultBin: "pi",
   args: sessionArgs,
+  // BM-11: `pi` is explicitly opted into `RESUME_REJECTION_UNDETECTABLE_KINDS`
+  // (`--session-id` has no resume-handshake rejection signal), so `resumeRejected`
+  // stays undeclared (`null`, fail-closed to `unknown`).
+  capabilities: {
+    terminalObserved: true,
+  },
   initState: () => ({
     text: "",
     reportedModel: null,
@@ -247,6 +253,7 @@ const piPool = createPerSessionAdapter({
     }
 
     if (event.type === "agent_settled") {
+      ctx.markTerminalObserved();
       ctx.finish({ ok: true, terminal: true, result: ctx.state.text });
       return;
     }

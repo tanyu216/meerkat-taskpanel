@@ -16,6 +16,13 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  CAPABILITY_REASON,
+  RESUME_VERDICT,
+  invokeResumeRejected,
+  invokeSupplement,
+  invokeTerminalObserved,
+} from "../../src/orchestrator/adapter-capabilities.mjs";
+import {
   acpServerArgs,
   createAntigravityPool,
   permissionReply,
@@ -840,6 +847,76 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.notEqual(directorEnv.pid, workerEnv.pid);
     } finally {
       await pool.close();
+      rmSync(fake.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces BM-11 tri-state resumeRejected, terminalObserved, and fail-closed supplement", async () => {
+    const fake = makeFake();
+    const poolOk = createAntigravityPool({ bin: fake.bin, log: () => {} });
+    const poolMissing = createAntigravityPool({ bin: "/nonexistent/agy-bin", log: () => {} });
+    const poolFail = createAntigravityPool({
+      bin: fake.bin,
+      env: { ...process.env, FAKE_FAIL_RESUME: "1" },
+      log: () => {},
+    });
+    const poolMismatch = createAntigravityPool({
+      bin: fake.bin,
+      env: { ...process.env, FAKE_MISMATCH_RESUME: "1" },
+      log: () => {},
+    });
+    try {
+      // 1. Checked & not rejected + terminalObserved
+      const sOk = poolOk.openSession({ cwd: fake.dir, sessionId: "agy-ok-1" });
+      assert.equal(sOk.capabilities.supplement, null);
+      assert.equal((await invokeSupplement(sOk, { text: "steer" })).supported, false);
+
+      const resOk = await sOk.send("ok");
+      assert.equal(resOk.ok, true);
+      assert.equal(resOk.terminalObserved, true);
+      assert.equal(invokeTerminalObserved(sOk).observed, true);
+      const vOk = invokeResumeRejected(sOk);
+      assert.equal(vOk.verdict, RESUME_VERDICT.NOT_REJECTED);
+      assert.equal(vOk.checked, true);
+      assert.equal(vOk.rejected, false);
+      assert.equal(vOk.optInUndetectable, false);
+
+      // Timeout before response => terminalObserved resets to false, resumeVerdict stays not_rejected
+      const resHang = await sOk.send("HANG", { timeoutMs: 80 });
+      assert.equal(resHang.timedOut, true);
+      assert.equal(resHang.terminalObserved, false);
+      assert.equal(invokeResumeRejected(sOk).verdict, RESUME_VERDICT.NOT_REJECTED);
+
+      // 2. Unable to determine (unknown): spawn failure before session/resume
+      const sMissing = poolMissing.openSession({ cwd: fake.dir, sessionId: "agy-ok-1" });
+      const resMissing = await sMissing.send("ok");
+      assert.equal(resMissing.ok, false);
+      const vUnknown = invokeResumeRejected(sMissing);
+      assert.equal(vUnknown.verdict, RESUME_VERDICT.UNKNOWN);
+      assert.equal(vUnknown.checked, false);
+      assert.equal(vUnknown.rejected, false);
+      assert.equal(vUnknown.supported, true);
+      assert.notEqual(vUnknown.verdict, vOk.verdict);
+      assert.notEqual(vUnknown.checked, vOk.checked);
+
+      // 3. Positively rejected: RPC error & mismatched sessionId
+      const sFail = poolFail.openSession({ cwd: fake.dir, sessionId: "agy-gone" });
+      await sFail.send("ok");
+      const vFail = invokeResumeRejected(sFail);
+      assert.equal(vFail.verdict, RESUME_VERDICT.REJECTED);
+      assert.equal(vFail.checked, true);
+      assert.equal(vFail.rejected, true);
+      assert.equal(vFail.reason, CAPABILITY_REASON.RESUME_RPC_REJECTED);
+
+      const sMis = poolMismatch.openSession({ cwd: fake.dir, sessionId: "agy-expected" });
+      await sMis.send("ok");
+      const vMis = invokeResumeRejected(sMis);
+      assert.equal(vMis.verdict, RESUME_VERDICT.REJECTED);
+      assert.equal(vMis.checked, true);
+      assert.equal(vMis.rejected, true);
+      assert.equal(vMis.reason, CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH);
+    } finally {
+      await Promise.all([poolOk.close(), poolMissing.close(), poolFail.close(), poolMismatch.close()]);
       rmSync(fake.dir, { recursive: true, force: true });
     }
   });
