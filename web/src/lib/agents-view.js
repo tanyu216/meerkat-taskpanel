@@ -92,7 +92,7 @@ export function deriveAgentRoster(state = {}) {
     rows.push({
       name,
       platform,
-      presence: activeTask !== null ? "running" : "idle",
+      presence: activeTask !== null ? SESSION_STATUS.RUNNING : "idle",
       activeTask,
     });
   }
@@ -233,9 +233,9 @@ export function buildRosterRows(roster, summaryEntries, options = {}) {
  * @returns {"running"|"completed"|"failed"}
  */
 function runOutcomeOf(session) {
-  if (session?.status === SESSION_STATUS.RUNNING) return "running";
-  if (session?.status === SESSION_STATUS.FAILED) return "failed";
-  if (session?.meta?.outcome === "failed") return "failed";
+  if (session?.status === SESSION_STATUS.RUNNING) return SESSION_STATUS.RUNNING;
+  if (session?.status === SESSION_STATUS.FAILED) return SESSION_STATUS.FAILED;
+  if (session?.meta?.outcome === SESSION_STATUS.FAILED) return SESSION_STATUS.FAILED;
   return "completed";
 }
 
@@ -282,7 +282,7 @@ export function buildRunRows(sessions, options = {}) {
     const durationText =
       formattedDuration === null
         ? null
-        : outcome === "running"
+        : outcome === SESSION_STATUS.RUNNING
           ? `active ${formattedDuration}`
           : formattedDuration;
 

@@ -392,18 +392,8 @@ const LOCAL_LITERALS = Object.freeze([
   },
   {
     file: "web/src/lib/agents-view.js",
-    value: "running",
-    meaning: "presence (`running|idle`) and B28 `data-run-outcome` (`running|completed|failed`), not a loop verdict",
-  },
-  {
-    file: "web/src/lib/agents-view.js",
     value: "completed",
     meaning: "B28 `data-run-outcome` (`running|completed|failed`), not LEDGER_STATUS.COMPLETED",
-  },
-  {
-    file: "web/src/lib/agents-view.js",
-    value: "failed",
-    meaning: "B28 `data-run-outcome` (`running|completed|failed`) and settle `meta.outcome`, not QUEUE/LEDGER failed",
   },
 ]);
 
