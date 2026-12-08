@@ -2596,9 +2596,10 @@ describe("session pool", () => {
           argv.includes("issue") &&
           argv.includes("hold") &&
           argv.includes("T-1") &&
-          argv.includes("--file"),
+          argv.includes("--file") &&
+          argv.includes("-"),
       ),
-      "the card gets a hold explaining the stop",
+      "the card gets an atomic hold explaining the stop",
     );
     assert.ok(
       calls.inputs().some((input) => input.includes("agent_turn_error")),
@@ -2649,9 +2650,7 @@ describe("session pool", () => {
     assert.equal(row.status, "failed", "an unclassifiable failure is denied by default");
     assert.equal(row.failure_reason, "unknown");
     assert.ok(
-      calls().some(
-        (argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1"),
-      ),
+      calls().some((argv) => argv.includes("issue") && argv.includes("hold") && argv.includes("T-1")),
       "the card parks for a human on the first unknown failure",
     );
     await pool.stop();
@@ -2678,8 +2677,7 @@ describe("session pool", () => {
     assert.equal(row.failure_reason, "agent_turn_error");
     assert.equal(
       calls().some(
-        (argv) =>
-          (argv.includes("hold") || argv.includes("move")) && argv.includes("T-1"),
+        (argv) => (argv.includes("move") || argv.includes("hold")) && argv.includes("T-1"),
       ),
       false,
       "the park never clobbers a card the board already moved",

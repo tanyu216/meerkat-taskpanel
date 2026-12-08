@@ -10,9 +10,11 @@
  * narrow.
  *
  * The classifier is deliberately one table in one file: the queue, the hold
- * path and the session pool must agree on what a failure means. It prefers the
- * structured `cleanExit` boolean carried on a settled `TurnOutcome` from
- * `kind-session.mjs`, and otherwise matches the adapters' own emitted strings
+ * path and the session pool must agree on what a failure means. For a settled
+ * `TurnOutcome` from `kind-session.mjs`, the classifier prefers the structured
+ * `cleanExit` boolean over prose regex matching, and otherwise classifies
+ * `outcome.error` (or a raw string / `Error`, e.g. persisted queue text) using
+ * the adapters' own emitted strings matched like the original clean-exit regex
  * (embedded, so a wrapped `… resume/replay failed: <inner>` classifies by the
  * inner phrase); arbitrary text is never reverse-parsed — it is `unknown`,
  * and `unknown` is not retried.
@@ -93,21 +95,18 @@ const PHRASES = [
  */
 export function classifyTurnError(outcomeOrError) {
   if (outcomeOrError === null || outcomeOrError === undefined) return FAILURE_REASON.UNKNOWN;
-  let excludeCleanExit = false;
-  let target = outcomeOrError;
-  if (typeof outcomeOrError === "object") {
+  let cleanExitOverride = null;
+  let source = outcomeOrError;
+  if (typeof outcomeOrError === "object" && !(outcomeOrError instanceof Error)) {
     if (outcomeOrError.cleanExit === true) return FAILURE_REASON.CLEAN_EXIT;
-    if (outcomeOrError.cleanExit === false) excludeCleanExit = true;
-    if (!(outcomeOrError instanceof Error)) {
-      if (!excludeCleanExit) return classifyTurnError(outcomeOrError.error);
-      target = outcomeOrError.error;
-      if (target === null || target === undefined) return FAILURE_REASON.UNKNOWN;
-    }
+    if (outcomeOrError.cleanExit === false) cleanExitOverride = false;
+    source = outcomeOrError.error;
+    if (source === null || source === undefined) return FAILURE_REASON.UNKNOWN;
   }
-  const text = String(target).trim();
+  const text = String(source).trim();
   if (text === "") return FAILURE_REASON.UNKNOWN;
   for (const phrase of PHRASES) {
-    if (excludeCleanExit && phrase.reason === FAILURE_REASON.CLEAN_EXIT) continue;
+    if (cleanExitOverride === false && phrase.reason === FAILURE_REASON.CLEAN_EXIT) continue;
     if (phrase.re.test(text)) return phrase.reason;
   }
   return FAILURE_REASON.UNKNOWN;
