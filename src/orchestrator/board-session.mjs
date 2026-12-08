@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { ROLE_LANE, SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, SESSION_STATUS, TURN_OUTCOME, TURN_OUTCOMES } from "../foundation/board-vocabulary.mjs";
 import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 
@@ -73,24 +73,10 @@ function analyticsAmount(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-/**
- * TP-0611 — the settle analytics' outcome vocabulary. One close per turn
- * settlement names exactly one: a delivered turn, a failed one, or the
- * claim-cycle exit (the close's status stays `closed` for an interrupt —
- * TP-0480 — the outcome is the turn's story, the status the row's).
- *
- * Its own vocabulary, deliberately not a loop status: the words happen to share
- * spellings with `LEDGER_STATUS`/`QUEUE_STATUS` members, but they name the
- * analytics' turn outcome — binding them to a loop constant would be the
- * mismatch `loop-vocabulary-literals` records in its do-not-bind register.
- */
-export const TURN_OUTCOME = Object.freeze({
-  COMPLETED: "completed",
-  FAILED: "failed",
-  INTERRUPTED: "interrupted",
-});
-
-export const TURN_OUTCOMES = Object.freeze(Object.values(TURN_OUTCOME));
+// TP-0611 — re-exported from `foundation/board-vocabulary.mjs` so existing
+// orchestrator callers and tests keep one source of truth without re-spelling
+// the outcome literals here.
+export { TURN_OUTCOME, TURN_OUTCOMES };
 
 /**
  * The close's analytics meta — the observation layer's one write payload.

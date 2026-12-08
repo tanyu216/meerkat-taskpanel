@@ -25,6 +25,7 @@ import {
   COMMENT_KIND,
   ROLE_LANE,
   SESSION_STATUS,
+  TURN_OUTCOME,
 } from "../foundation/board-vocabulary.mjs";
 import { cardDirRel, cardFileRel } from "../foundation/card-brief.mjs";
 import {
@@ -81,7 +82,7 @@ import {
   readTriageOutcome,
 } from "./board-port.mjs";
 import { drainInFlight, runCli, runCliAsync } from "./runtime.mjs";
-import { TURN_OUTCOME, createBoardSession } from "./board-session.mjs";
+import { createBoardSession } from "./board-session.mjs";
 import { isTransientTurnError } from "./turn-errors.mjs";
 import {
   appendWorkerTurn,

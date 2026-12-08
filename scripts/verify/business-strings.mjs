@@ -198,6 +198,11 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
       // a different meaning; each has its own constant here.
       boardVocabulary.ROLE_LANE,
       boardVocabulary.ROLE_LANES,
+      // TP-0611 — the settle analytics' turn outcome vocabulary: `failed` shares a
+      // spelling with `SESSION_STATUS.FAILED` (claimed here); `completed` and
+      // `interrupted` are foundation-only and stay outside the business-strings sweep.
+      boardVocabulary.TURN_OUTCOME,
+      boardVocabulary.TURN_OUTCOMES,
     ]),
   }),
   Object.freeze({

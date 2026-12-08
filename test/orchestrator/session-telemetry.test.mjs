@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { SESSION_STATUS, TURN_OUTCOME } from "../../src/foundation/board-vocabulary.mjs";
 import {
   advanceUsageSession,
   blankTelemetry,
@@ -137,5 +138,50 @@ describe("orchestrator/session-telemetry — pure usage & board projection", () 
     assert.equal(projected.skills.length, 1);
     assert.equal(projected.skills[0].name, "tdd");
     assert.equal(projected.skills[0].invocations, 2);
+  });
+
+  it("folds settle analytics into closeBoardSession meta while leaving lifecycle closes meta-free (TP-0611)", () => {
+    const closes = [];
+    const tracker = createSessionTelemetry({
+      opts: { actorKind: "claude", home: "/tmp/home" },
+      stateDir: "/tmp/state",
+      sessions: new Map(),
+      boardSession: {
+        close: (payload) => {
+          closes.push(payload);
+          return { ok: true };
+        },
+      },
+      now: () => 1_700_000_000_000,
+      log: () => {},
+      persistState: () => {},
+    });
+    const entry = {
+      actorKind: "claude",
+      role: "worker",
+      boardSession: { seg: "worker", status: SESSION_STATUS.RUNNING },
+      worker: {
+        card: "TP-3",
+        agent: "Linus",
+        agentRole: "Linus",
+        telemetry: { ...blankTelemetry(), lastTurnMs: 1200, tokensInput: 400, tokensOutput: 50, costUsd: 0.02 },
+      },
+    };
+    const analytics = tracker.settleAnalytics(entry, TURN_OUTCOME.COMPLETED);
+    tracker.closeBoardSession(entry, SESSION_STATUS.CLOSED, analytics);
+    assert.equal(closes.length, 1);
+    assert.deepEqual(closes[0].meta, {
+      role: "Linus",
+      duration_ms: 1200,
+      tokens_in: 400,
+      tokens_out: 50,
+      cost_usd: 0.02,
+      outcome: "completed",
+    });
+
+    entry.boardSession.status = SESSION_STATUS.RUNNING;
+    tracker.closeBoardSession(entry, SESSION_STATUS.CLOSED);
+    assert.equal(closes.length, 2);
+    assert.equal(closes[1].meta, undefined, "a lifecycle close carries no settle analytics");
   });
 });

@@ -96,7 +96,17 @@ const LOCAL_LITERALS = Object.freeze([
   {
     file: "src/foundation/board-vocabulary.mjs",
     value: "failed",
-    meaning: "SESSION_STATUS.FAILED / INTAKE_STATUS.FAILED — board vocabularies; not QUEUE/LEDGER failed",
+    meaning: "SESSION_STATUS.FAILED / INTAKE_STATUS.FAILED / TURN_OUTCOME.FAILED — board vocabularies; not QUEUE/LEDGER failed",
+  },
+  {
+    file: "src/foundation/board-vocabulary.mjs",
+    value: "completed",
+    meaning: "TURN_OUTCOME.COMPLETED — settle analytics' turn outcome (TP-0611); not LEDGER_STATUS.COMPLETED",
+  },
+  {
+    file: "src/foundation/board-vocabulary.mjs",
+    value: "interrupted",
+    meaning: "TURN_OUTCOME.INTERRUPTED — settle analytics' turn outcome (TP-0611); not QUEUE/LEDGER interrupted",
   },
   {
     file: "src/foundation/board-vocabulary.mjs",
@@ -150,21 +160,6 @@ const LOCAL_LITERALS = Object.freeze([
   },
 
   // ---- local state vocabularies (a worker phase, a lock reason, a protocol word) -----------
-  {
-    file: "src/orchestrator/board-session.mjs",
-    value: "completed",
-    meaning: "the settle analytics' turn outcome (`TURN_OUTCOME`, TP-0611), not LEDGER_STATUS.COMPLETED",
-  },
-  {
-    file: "src/orchestrator/board-session.mjs",
-    value: "failed",
-    meaning: "the settle analytics' turn outcome (`TURN_OUTCOME`), not QUEUE/LEDGER failed",
-  },
-  {
-    file: "src/orchestrator/board-session.mjs",
-    value: "interrupted",
-    meaning: "the settle analytics' turn outcome (`TURN_OUTCOME`), not QUEUE/LEDGER interrupted",
-  },
   {
     file: "src/orchestrator/session.mjs",
     value: "running",

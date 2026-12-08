@@ -12,14 +12,13 @@
  * Node builtins only; no network, no dependencies.
  */
 
-import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, TURN_OUTCOME } from "../foundation/board-vocabulary.mjs";
 import { STATUS_IN_PROGRESS } from "../foundation/constants.mjs";
 import {
   DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   QUEUE_STATUS,
 } from "../foundation/loop-state.mjs";
-import { TURN_OUTCOME } from "./board-session.mjs";
 import {
   DELIVERY_OUTCOMES,
   readDeliveryRecords,
