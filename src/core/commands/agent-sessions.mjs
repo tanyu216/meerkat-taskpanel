@@ -69,7 +69,7 @@ export function liveSessionTaskIds(repos, taskIds) {
  * enforcement for every writer, including a registration this read can race
  * with; the predicate only repeats it in JS so the common refusal is a
  * `SESSION_IN_FLIGHT` sentence instead of a raw constraint failure. A row under
- * the caller's own natural key `(seg, ownerKind, owner)` (0015 / ADR 0050) is
+ * the caller's own natural key `(seg, ownerKind, owner)` (0015 / ADR 0051) is
  * never a twin: re-registering the same platform lane is the
  * `ux_sessions_natural` upsert path, which flips that row in place; a running
  * row under a different `ownerKind` IS a twin run and is refused.

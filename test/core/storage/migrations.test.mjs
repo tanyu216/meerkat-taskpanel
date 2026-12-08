@@ -1200,7 +1200,7 @@ describe("storage/migrations — the 0014 one-in-flight-run upgrade", () => {
   });
 });
 
-describe("storage/migrations — the 0015 session natural key owner_kind upgrade (ADR 0050)", () => {
+describe("storage/migrations — the 0015 session natural key owner_kind upgrade (ADR 0051)", () => {
   const shipped = listMigrations();
   const fileName = (m) => `${m.version}_${m.name}.sql`;
 

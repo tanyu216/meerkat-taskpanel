@@ -79,7 +79,7 @@ function normalizedKind(value) {
  * Does a card's `assigneeKind` lock claims to a concrete agent platform?
  *
  * `null`/empty (unset), `"agent"` (generic multi-platform routing, ADR 0041 /
- * ADR 0050) and `HUMAN_KIND` (`"human"`) are not platform locks; any other
+ * ADR 0051) and `HUMAN_KIND` (`"human"`) are not platform locks; any other
  * concrete platform slug (`claude`, `codex`, `pi`, `antigravity`, …) requires
  * the claimant's `actorKind` to match unless explicitly overridden via
  * `--allow-steal --reason`.
@@ -102,7 +102,7 @@ function assigneeKindMatches(assigneeKind, actorKind) {
 /**
  * Is `(actor, actorKind)` the same executing holder as `(task.claimedBy, task.claimedKind)`?
  *
- * Under three-layer decoupling (ADR 0050), two platforms carrying the same role
+ * Under three-layer decoupling (ADR 0051), two platforms carrying the same role
  * share one `actors.id`. Inside the fresh (`<= freshMs`) and holder-only
  * (`<= CLAIM_STALE_ANY_MS`) windows, a different platform is a concurrent
  * execution attempt and must conflict with `EXECUTION_ACTIVE`. When either side
@@ -142,7 +142,7 @@ function matchesAssigneeIdentity(task, actorId, resolveAssignee) {
  * display name resolve the same entry.
  *
  * When `task.assigneeKind` names a concrete agent platform (non-`null`, not
- * `"agent"`, not `"human"`), `actorKind` must also match it (ADR 0050). When
+ * `"agent"`, not `"human"`), `actorKind` must also match it (ADR 0051). When
  * `task.assigneeKind` is `"agent"` (generic routing), any concrete agent
  * platform carrying the matching role qualifies.
  *
@@ -266,7 +266,7 @@ export function decideClaim(task, options) {
     }
     // The comparisons stay on the raw value (an id since 0020); only the message
     // names the holder, so `.reason` reads a person rather than a uuid. Under
-    // ADR 0050 two platforms running the same role share one actor id, so the
+    // ADR 0051 two platforms running the same role share one actor id, so the
     // holder check compares `(claimedBy, claimedKind)` together.
     const holderName = holderLabel(holder, describeHolder);
     const sameHolder = isSameClaimHolder(task, actor, actorKind);
@@ -305,7 +305,7 @@ export function decideClaim(task, options) {
     // Older than six hours — or no heartbeat at all: the claim is not a claim,
     // but the **assignment** still is. The card's own assignee recovers it; any
     // other actor is overriding the route and needs the same audited
-    // `--allow-steal --reason` a first claim does (ADR 0015 / ADR 0050).
+    // `--allow-steal --reason` a first claim does (ADR 0015 / ADR 0051).
     const ownCard = isAssignee(task, actor, resolveAssignee, actorKind);
     if (!ownCard && allowSteal !== true) {
       const platformMismatch =

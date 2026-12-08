@@ -68,7 +68,8 @@ what a change must comply with.
 | [0047](0047-architecture-design-belongs-to-coding-init.md) | System architecture design (`Create`, `Extend`, `Reconstruct`, `Conformance audit`) moves from `linus` into `coding-init` Step 1; `linus` focuses on implementation and refactoring (`ROLE_CAPABILITY_TAGS.linus` = `["implementation"]`) | Accepted |
 | [0048](0048-one-inflight-run-per-card.md) | One in-flight run per card, enforced by the partial unique index `ux_sessions_one_inflight` (0014); a second dispatch is refused `SESSION_IN_FLIGHT`, and liveness stays the reaper's judgment | Proposed |
 | [0049](0049-the-decision-lanes-board-surface-is-an-allowlist.md) | The decision lane's board surface is a fail-closed allowlist: the loop pins `TASKCTL_LANE` at spawn and the CLI refuses off-surface verbs with `LANE_VERB_FORBIDDEN` before any board contact | Accepted |
-| [0050](0050-three-layer-actor-platform-model-decoupling.md) | Three-layer decoupling: `Actor` keeps role/person identity (`UNIQUE(normalized_name)`), while `actor_kind` and `model` stay per-execution runtime attributes; platform-locked claim gate, target-kind supervisor claims, `(task_id, seg, owner_kind, owner)` session isolation, and per-kind role variants | Proposed |
+| [0050](0050-failure-reasons-drive-the-retry-whitelist.md) | Every turn failure classifies into one stable `failure_reason`; only infrastructure reasons auto-retry, and an agent, config or unknown failure parks the card on the first failure with a hold that names the reason | Proposed |
+| [0051](0051-three-layer-actor-platform-model-decoupling.md) | Three-layer decoupling: `Actor` keeps role/person identity (`UNIQUE(normalized_name)`), while `actor_kind` and `model` stay per-execution runtime attributes; platform-locked claim gate, target-kind supervisor claims, `(task_id, seg, owner_kind, owner)` session isolation, and per-kind role variants | Proposed |
 
 ## Writing one
 

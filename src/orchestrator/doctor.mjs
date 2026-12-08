@@ -475,6 +475,7 @@ function queueLoopFindings(rows, boardByRef) {
       last_status: group.at(-1)?.status ?? null,
       max_attempts: Math.max(...group.map(attemptsOf)),
       last_error: failedRows.at(-1)?.lastError ?? null,
+      failure_reason: failedRows.at(-1)?.failure_reason ?? null,
     });
   }
   findings.sort(
@@ -1169,6 +1170,7 @@ export function doctorReport(opts, env = process.env, deps = {}) {
                   recoveries: row?.recoveries ?? null,
                   retry_at: row?.retry_at ?? null,
                   last_error: row?.lastError ?? null,
+                  failure_reason: row?.failure_reason ?? null,
                 },
         };
       });

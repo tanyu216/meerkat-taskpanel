@@ -88,7 +88,7 @@ describe("cli/session", () => {
     });
   });
 
-  it("isolates cross-platform sessions on the same (task, seg, owner) and closes by --owner-kind (ADR 0050)", async () => {
+  it("isolates cross-platform sessions on the same (task, seg, owner) and closes by --owner-kind (ADR 0051)", async () => {
     await withCli(async ({ run }) => {
       run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
       run(["issue", "create", "--project", "demo", "--title", "T", "--json"]);

@@ -1237,7 +1237,7 @@ export async function runPollOnce(opts, env = process.env) {
       // `issue claim` is the one claim path: it handles a ready `todo` card and
       // the stale re-claim/takeover that the transition table cannot express.
       // The claim uses the dispatch-resolved target `actorKind` so `claimed_kind`
-      // matches the executing worker session (ADR 0050). A planned Worker
+      // matches the executing worker session (ADR 0051). A planned Worker
       // fallback hands the version its reassignment returned, so the claim
       // cannot land on a row a human edited in between.
       const args = ["issue", "claim", identifier];
@@ -1731,7 +1731,7 @@ export async function runPatrolOnce(opts, env = process.env) {
       }
 
       // Resolve the executing platform before claiming so `tasks.claimed_kind`
-      // matches the worker session platform that will run the card (ADR 0050).
+      // matches the worker session platform that will run the card (ADR 0051).
       const patrolOpts = { ...opts, roles: patrolRoleSet, kindAvailable: patrolKindAvailable };
       const patrolCard =
         claimPlan.reassign === undefined
