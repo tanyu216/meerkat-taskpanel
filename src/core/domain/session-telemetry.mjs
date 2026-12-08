@@ -28,6 +28,19 @@ export const ROLE_SKILL_SOURCES = Object.freeze(["host-inject", "opener"]);
 export const TOKEN_SOURCES = Object.freeze(["runtime-report", "host-measured", "mixed"]);
 
 /**
+ * TP-0612 — the session-summary aggregation window vocabulary.
+ *
+ * Fixed to `7d` by product decision (TP-0610): no switchable time range.
+ * Declared once here so the HTTP route's request schema (`oneOf`), the command
+ * layer and tests all bind to the same closed set (TS-12 / TS-13).
+ */
+export const SESSION_SUMMARY_WINDOW_7D = "7d";
+export const SESSION_SUMMARY_WINDOWS = Object.freeze([SESSION_SUMMARY_WINDOW_7D]);
+export const SESSION_SUMMARY_WINDOW_MS = Object.freeze({
+  [SESSION_SUMMARY_WINDOW_7D]: 7 * 24 * 60 * 60 * 1000,
+});
+
+/**
  * The telemetry fields, in camelCase — the DTO names the repository and the
  * command layer carry. The HTTP body and the wire are snake_case; the mapping
  * lives in `normalizeSessionTelemetry` (in) and `sessionToWire` (out).
@@ -292,4 +305,27 @@ export function decodeTelemetryList(text) {
 /** @param {unknown} value @returns {unknown[]} */
 export function asTelemetryList(value) {
   return Array.isArray(value) ? value : [];
+}
+
+/**
+ * Validate the `window` parameter for `GET /api/v1/tasks/sessions/summary`.
+ *
+ * Omitted or blank defaults to `7d`; any other value is refused loudly with
+ * `VALIDATION_FAILED` naming `field: "window"` (TS-13).
+ *
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeSessionSummaryWindow(raw) {
+  if (raw === undefined || raw === null) return SESSION_SUMMARY_WINDOW_7D;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed === "") return SESSION_SUMMARY_WINDOW_7D;
+    if (SESSION_SUMMARY_WINDOWS.includes(trimmed)) return trimmed;
+  }
+  throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
+    message: `window must be one of ${SESSION_SUMMARY_WINDOWS.join(", ")}, got ${JSON.stringify(raw)}`,
+    details: { field: "window", received: raw, allowed: [...SESSION_SUMMARY_WINDOWS] },
+    hint: { fix: `pass window=${SESSION_SUMMARY_WINDOW_7D} or omit it` },
+  });
 }

@@ -106,6 +106,7 @@ export function createCommands(ctx) {
     registerSession: (input) => agentSessions.registerSession(ctx, input),
     closeSession: (input) => agentSessions.closeSession(ctx, input),
     listSessions: (input) => agentSessions.listSessions(ctx, input),
+    summarizeSessions: (input) => agentSessions.summarizeSessions(ctx, input),
     // Internal housekeeping, like the label GC: the daemon's reaper calls it.
     reapDeadSessions: (input) => agentSessions.reapDeadSessions(ctx, input),
 
