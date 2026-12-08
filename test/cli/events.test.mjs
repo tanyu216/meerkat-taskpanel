@@ -9,9 +9,16 @@
 
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { createServer as createTcpServer } from "node:net";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
+import { HUB_PROTOCOL } from "../../src/foundation/hub-client.mjs";
+import { normalizeBoardUrl } from "../../src/foundation/transport/board-url.mjs";
 import { matchesEventFilter, parseEventFilters } from "../../src/cli/commands/events.mjs";
+import { hubPaths, writeJsonFile } from "../../src/cli/hub/runtime.mjs";
 import { run } from "../../src/cli/index.mjs";
 
 const servers = [];
@@ -91,13 +98,13 @@ describe("taskctl events tail", () => {
     });
 
     const { exit, stdout } = await invoke(["--url", url, "--json"]);
-    assert.equal(exit, 1);
+    assert.equal(exit, 5);
     const document = JSON.parse(stdout);
     assert.equal(document.ok, false);
     assert.equal(document.error.code, "VALIDATION_FAILED");
   });
 
-  it("ends a broken body with an error line and exit 1", async () => {
+  it("ends a broken body with an error line and exit 2 (a stream fault is network)", async () => {
     const { url } = await serve((req, res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.write(`id: 1\ndata: ${JSON.stringify({ event: "task_created" })}\n\n`);
@@ -105,7 +112,7 @@ describe("taskctl events tail", () => {
     });
 
     const { exit, stdout } = await invoke(["--url", url, "--idle", "5000"]);
-    assert.equal(exit, 1);
+    assert.equal(exit, 2);
     const records = lines(stdout);
     assert.equal(records[0].type, "open");
     assert.equal(records[1].type, "event");
@@ -145,12 +152,92 @@ describe("taskctl events tail", () => {
 
   it("rejects a non-numeric or negative count as a usage error", async () => {
     const bad = await invoke(["--url", "http://127.0.0.1:1", "--after", "soon", "--json"]);
-    assert.equal(bad.exit, 2);
+    assert.equal(bad.exit, 5);
     assert.equal(JSON.parse(bad.stdout).error.code, "CLI_USAGE");
 
     const negative = await invoke(["--url", "http://127.0.0.1:1", "--idle", "-1", "--json"]);
-    assert.equal(negative.exit, 2);
+    assert.equal(negative.exit, 5);
     assert.equal(JSON.parse(negative.stdout).error.code, "CLI_USAGE");
+  });
+});
+
+describe("taskctl events follow (hub stream)", () => {
+  it("maps an in-stream ERROR record through its payload, not the catch-all", async () => {
+    // A stand-in hub that speaks just enough of the socket protocol for
+    // `ensureHub` to adopt it: hello, ping, then one follow session that
+    // opens and only then reports an error record. The current hub never
+    // sends ERROR on a follow session — this branch is the defence against
+    // a hub of another HUB_PROTOCOL generation, which is exactly what may.
+    const hub = createTcpServer((socket) => {
+      socket.setEncoding("utf8");
+      let buffer = "";
+      socket.on("data", (chunk) => {
+        buffer += chunk;
+        let index;
+        while ((index = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, index);
+          buffer = buffer.slice(index + 1);
+          if (line.trim() === "") continue;
+          const record = JSON.parse(line);
+          if (record.op === "hello") {
+            socket.write(`${JSON.stringify({ op: "hello", ok: true })}\n`);
+          } else if (record.op === "ping") {
+            socket.write(`${JSON.stringify({ op: "ping" })}\n`);
+          } else if (record.op === "follow") {
+            socket.write(`${JSON.stringify({ type: "open" })}\n`);
+            socket.write(
+              `${JSON.stringify({
+                type: "error",
+                data: { code: "VALIDATION_FAILED", message: "the board refused the replay", http: 400 },
+              })}\n`,
+            );
+          }
+        }
+      });
+    });
+    servers.push(hub);
+    await new Promise((done) => hub.listen(0, "127.0.0.1", done));
+
+    // The pointer says a healthy hub of this generation already runs, so
+    // `ensureHub` adopts it instead of spawning; the board URL stays
+    // unreachable because the fake hub never dials the board. The pointer
+    // key reads the URL the way the CLI resolves it (normalized origin),
+    // and `pointerPath` pins a board pointer that does not exist so the
+    // session's token is null on any machine — the hub key needs both sides
+    // to agree, and the host's real board pointer must not leak in.
+    const dir = mkdtempSync(join(tmpdir(), "tp-events-follow-"));
+    const boardUrl = normalizeBoardUrl("http://127.0.0.1:1");
+    const env = { MEERKAT_HUB_DIR: dir };
+    writeJsonFile(hubPaths(boardUrl, null, env).pointer, {
+      port: hub.address().port,
+      token: "hub-token",
+      protocol: HUB_PROTOCOL,
+    });
+
+    let stdout = "";
+    let stderr = "";
+    const exit = await run(
+      ["events", "follow", "--url", boardUrl, "--idle", "5000", "--actor-kind", "claude", "--agent", "tester"],
+      {
+        stdout: (text) => {
+          stdout += text;
+        },
+        stderr: (text) => {
+          stderr += text;
+        },
+        env,
+        pointerPath: join(dir, "no-such-board-pointer.json"),
+      },
+    );
+
+    assert.equal(exit, 5);
+    const records = lines(stdout);
+    assert.deepEqual(records[0], { type: "open" });
+    const errors = records.filter((record) => record.type === "error");
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].data.code, "VALIDATION_FAILED");
+    assert.equal(stdout.includes("err is not defined"), false);
+    assert.equal(stderr, "");
   });
 });
 

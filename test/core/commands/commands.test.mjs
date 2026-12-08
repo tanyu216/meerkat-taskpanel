@@ -525,6 +525,56 @@ describe("commands/agent-sessions", () => {
     });
   });
 
+  it("close merges meta into the row and an old row without analytics closes untouched", async () => {
+    await board(({ db, commands }) => {
+      const task = commands.createTask({ projectId: "proj", title: "close meta", actor: AGENT });
+      const session = commands.registerSession({
+        taskId: task.id,
+        seg: "seg2",
+        owner: "linus",
+        ownerKind: "claude",
+        sessionId: "ff309028",
+        meta: { kind: "card-session", round: "1" },
+      });
+      const closed = commands.closeSession({
+        sessionId: session.id,
+        actor: AGENT,
+        meta: { role: "Linus", duration_ms: "83412", outcome: "completed" },
+      });
+      // Shallow merge: the settle analytics join the registration keys, they do
+      // not replace them (close is a merge, like every other session write).
+      assert.deepEqual(closed.meta, {
+        kind: "card-session",
+        round: "1",
+        role: "Linus",
+        duration_ms: "83412",
+        outcome: "completed",
+      });
+
+      // TP-0611 acceptance 3 — a row written before the analytics keys existed
+      // closes the same way; the close that carries no meta touches nothing.
+      const legacy = commands.registerSession({
+        taskId: task.id,
+        seg: "seg3",
+        owner: "codex",
+        ownerKind: "codex",
+        sessionId: "abc",
+      });
+      const legacyClosed = commands.closeSession({ sessionId: legacy.id, actor: AGENT });
+      assert.deepEqual(legacyClosed.meta, {}, "a legacy row closes with its meta intact");
+      assert.deepEqual(
+        db.prepare("SELECT meta_json FROM agent_sessions WHERE id = ?").get(legacy.id).meta_json,
+        "{}",
+      );
+
+      // A non-object meta is refused on close exactly as on register.
+      assert.throws(
+        () => commands.closeSession({ sessionId: legacy.id, meta: "oops", actor: AGENT }),
+        (err) => err.code === "VALIDATION_FAILED",
+      );
+    });
+  });
+
   it("refuses a non-object meta on every registration path, with or without a pid", async () => {
     await board(({ commands }) => {
       const task = commands.createTask({ projectId: "proj", title: "meta guard", actor: AGENT });

@@ -17,7 +17,7 @@ import {
   resolveConfigDir,
   resolveKindConfigPath,
 } from "../../src/foundation/agent-paths.mjs";
-import { CONFIG_DIR_ENV } from "../../src/foundation/constants.mjs";
+import { CONFIG_DIR_ENV, DIRECTOR_SKILL_NAME } from "../../src/foundation/constants.mjs";
 
 describe("agent-paths — the installed agent's directories", () => {
   it("names the four agent directories", () => {
@@ -32,7 +32,7 @@ describe("agent-paths — the installed agent's directories", () => {
   it("derives one agent's skill paths from its home", () => {
     const paths = agentPaths("/home/op", "claude");
     assert.equal(paths.agentDir, ".claude");
-    assert.equal(paths.directorSkill, join("/home/op", ".claude", "skills", "meerkat-director"));
+    assert.equal(paths.directorSkill, join("/home/op", ".claude", "skills", DIRECTOR_SKILL_NAME));
     assert.equal(paths.boardSkill, join("/home/op", ".claude", "skills", "meerkat-cli"));
     // The loop state is not an agent-home path anymore; it lives at the config root.
     assert.equal(Object.hasOwn(paths, "state"), false);
@@ -40,7 +40,7 @@ describe("agent-paths — the installed agent's directories", () => {
 
     const agy = agentPaths("/home/op", "antigravity");
     assert.equal(agy.agentDir, ".gemini/config");
-    assert.equal(agy.directorSkill, join("/home/op", ".gemini/config", "skills", "meerkat-director"));
+    assert.equal(agy.directorSkill, join("/home/op", ".gemini/config", "skills", DIRECTOR_SKILL_NAME));
     assert.equal(agy.boardSkill, join("/home/op", ".gemini/config", "skills", "meerkat-cli"));
   });
 

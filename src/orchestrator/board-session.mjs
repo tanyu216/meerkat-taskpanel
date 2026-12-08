@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { ROLE_LANE, SESSION_STATUS } from "../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, SESSION_STATUS, TURN_OUTCOME, TURN_OUTCOMES } from "../foundation/board-vocabulary.mjs";
 import { BOARD_ACTOR_ID, SYSTEM_KIND } from "../foundation/constants.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
 
@@ -61,6 +61,76 @@ function metaArgs(meta) {
   return Object.entries(meta)
     .filter(([key, value]) => key !== "" && value !== undefined && value !== null && String(value) !== "")
     .flatMap(([key, value]) => ["--meta", `${key}=${String(value)}`]);
+}
+
+/** A stored counter: a non-negative integer, or `null` when unknown. */
+function analyticsCount(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/** A stored amount: a non-negative finite number, or `null` when unknown. */
+function analyticsAmount(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+// TP-0611 — re-exported from `foundation/board-vocabulary.mjs` so existing
+// orchestrator callers and tests keep one source of truth without re-spelling
+// the outcome literals here.
+export { TURN_OUTCOME, TURN_OUTCOMES };
+
+/**
+ * The close's analytics meta — the observation layer's one write payload.
+ *
+ * The turn settlement folds the accumulator's final snapshot into the close's
+ * `--meta` keys, so `agent_sessions.meta_json` becomes the aggregation data
+ * source (TP-0610's red line: the loop still speaks only taskctl, zero schema
+ * migration). The keys, all flat strings on the wire:
+ *
+ *   `role`         the roster role that ran the turn (the lane's selected role,
+ *                  falling back to the acting agent)
+ *   `duration_ms`  the last finished turn's wall clock (`telemetry.lastTurnMs`)
+ *   `tokens_in` / `tokens_out` / `tokens_cached`
+ *                  the usage session's cumulative counters; `tokens_cached` is
+ *                  cache-read + cache-write (the known ones summed, an unknown
+ *                  one counts as absent, not as 0)
+ *   `cost_usd`     claude only (已拍板): the runtime's own cumulative figure
+ *                  from the turn result's `modelUsage`/`total_cost_usd`. Codex
+ *                  reports no cost and Pi's price-table estimate stays in the
+ *                  telemetry columns — neither enters the analytics layer.
+ *   `outcome`      one of `TURN_OUTCOMES`
+ *
+ * Everything is best-effort like every write here: a value the pool never
+ * observed is omitted (缺省), never invented as 0 — the aggregation layer reads
+ * a missing key as missing data. Nothing but the close carries these keys;
+ * `register`/`annotate` keep the identity metadata, and a reaper's close
+ * passes no analytics at all.
+ *
+ * @param {{actorKind?: string|null, role?: string|null, telemetry?: object|null,
+ *   outcome?: string|null}} input
+ * @returns {object|undefined} the meta object, or undefined when nothing was observed
+ */
+export function closeAnalyticsMeta(input = {}) {
+  const telemetry = input.telemetry !== null && typeof input.telemetry === "object" ? input.telemetry : {};
+  const meta = {};
+  const role = typeof input.role === "string" ? input.role.trim() : "";
+  if (role !== "") meta.role = role;
+  const durationMs = analyticsCount(telemetry.lastTurnMs);
+  if (durationMs !== null) meta.duration_ms = durationMs;
+  const tokensIn = analyticsCount(telemetry.tokensInput);
+  if (tokensIn !== null) meta.tokens_in = tokensIn;
+  const tokensOut = analyticsCount(telemetry.tokensOutput);
+  if (tokensOut !== null) meta.tokens_out = tokensOut;
+  const cacheRead = analyticsCount(telemetry.tokensCacheRead);
+  const cacheWrite = analyticsCount(telemetry.tokensCacheWrite);
+  if (cacheRead !== null || cacheWrite !== null) {
+    meta.tokens_cached = (cacheRead ?? 0) + (cacheWrite ?? 0);
+  }
+  if (input.actorKind === "claude") {
+    const cost = analyticsAmount(telemetry.costUsd);
+    if (cost !== null) meta.cost_usd = cost;
+  }
+  if (TURN_OUTCOMES.includes(input.outcome)) meta.outcome = input.outcome;
+  return Object.keys(meta).length === 0 ? undefined : meta;
 }
 
 /**
@@ -317,7 +387,10 @@ export function createBoardSession(input = {}) {
    * board was down at the start of the turn) answers `NOT_FOUND`; that is not a
    * failure worth a line.
    *
-   * @param {{card: string, seg: string, owner: string, failed?: boolean, telemetry?: object}} input
+   * `meta` is the settle analytics' carrier (`closeAnalyticsMeta`) — the only
+   * place the observation keys ride; the reaper's close passes none.
+   *
+   * @param {{card: string, seg: string, owner: string, failed?: boolean, meta?: object, telemetry?: object}} input
    */
   function close(input = {}) {
     const card = String(input.card ?? "");
@@ -328,8 +401,10 @@ export function createBoardSession(input = {}) {
     }
     const args = ["session", "close", card, "--seg", seg, "--owner", owner];
     if (input.failed === true) args.push("--failed");
-    // The final snapshot merges with the close: the board keeps any value the
-    // pool did not observe (0013, plan §6.2).
+    // The analytics keys (TP-0611) join the close's meta merge...
+    args.push(...metaArgs(input.meta));
+    // ...and the final snapshot merges with the close: the board keeps any
+    // value the pool did not observe (0013, plan §6.2).
     args.push(...telemetryArgs(input.telemetry));
     return call(args, { ignore: [ERROR_CODE.NOT_FOUND] });
   }

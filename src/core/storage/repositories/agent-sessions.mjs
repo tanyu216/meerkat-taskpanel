@@ -472,11 +472,13 @@ export function createAgentSessionsRepository(db) {
     /**
      * Close a running row through a single guarded CAS UPDATE (`WHERE id = ? AND status = 'running'`
      * plus optional `dispatch_gen` / `dispatched_at` fence), optionally merging one last telemetry
-     * snapshot.
+     * snapshot and one metadata merge.
      *
      * **Close is a merge, never a blank**: a reaper closing a dead row carries no
      * telemetry and the recorded values stay exactly as they were (plan §10). A
-     * supplied field replaces; an omitted one keeps.
+     * supplied field replaces; an omitted one keeps. The same rule covers `meta`
+     * (TP-0611 — the settle analytics ride the close's meta): a supplied object
+     * merges shallowly over the recorded keys, an omitted one leaves them alone.
      *
      * **Idempotent same-terminal close**: closing a row already in the same terminal
      * status (with matching or unspecified generation fence) returns the row untouched;
@@ -484,9 +486,9 @@ export function createAgentSessionsRepository(db) {
      * generation fence raises `SESSION_STALE_DISPATCH`.
      *
      * @param {string} id
-     * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>, expectedDispatchGen?: number, expectedDispatchedAt?: string}} [options]
+     * @param {{ts: string, status?: string, meta?: object, telemetry?: Record<string, unknown>, expectedDispatchGen?: number, expectedDispatchedAt?: string}} [options]
      */
-    close(id, { ts, status = SESSION_STATUS.CLOSED, telemetry, expectedDispatchGen, expectedDispatchedAt } = {}) {
+    close(id, { ts, status = SESSION_STATUS.CLOSED, meta, telemetry, expectedDispatchGen, expectedDispatchedAt } = {}) {
       if (![SESSION_STATUS.CLOSED, SESSION_STATUS.FAILED].includes(status)) {
         throw new DomainError(ERROR_CODE.VALIDATION_FAILED, {
           message: `session close status must be closed or failed, got ${JSON.stringify(status)}`,
@@ -497,15 +499,20 @@ export function createAgentSessionsRepository(db) {
       if (current === undefined) {
         throw new DomainError(ERROR_CODE.NOT_FOUND, { message: `no agent session ${id}`, details: { id } });
       }
+      requireSessionMeta(meta);
+      const withMeta = meta !== undefined;
+      const mergedMeta = withMeta ? { ...decodeMeta(current.meta_json), ...meta } : null;
       const withTelemetry = telemetry !== undefined;
       const assignments = [
         "status = ?",
         "ts = ?",
+        ...(withMeta ? ["meta_json = ?"] : []),
         ...(withTelemetry ? TELEMETRY_COLUMN_NAMES.map((column) => `${column} = ?`) : []),
       ];
       const setValues = [
         status,
         ts,
+        ...(withMeta ? [JSON.stringify(mergedMeta)] : []),
         ...(withTelemetry ? telemetryBindings(mergeTelemetry(current, telemetry)) : []),
       ];
       const where = buildCasWhere({
@@ -558,13 +565,13 @@ export function createAgentSessionsRepository(db) {
     /**
      * Close the session named by its natural key, or raise `NOT_FOUND`.
      * @param {string} taskId @param {string} seg @param {string} owner
-     * @param {{ts: string, status?: string, telemetry?: Record<string, unknown>, expectedDispatchGen?: number, expectedDispatchedAt?: string}} options
+     * @param {{ts: string, status?: string, meta?: object, telemetry?: Record<string, unknown>, expectedDispatchGen?: number, expectedDispatchedAt?: string}} options
      */
     closeByNaturalKey(
       taskId,
       seg,
       owner,
-      { ts, status = SESSION_STATUS.CLOSED, telemetry, expectedDispatchGen, expectedDispatchedAt } = {},
+      { ts, status = SESSION_STATUS.CLOSED, meta, telemetry, expectedDispatchGen, expectedDispatchedAt } = {},
     ) {
       const row = db
         .prepare("SELECT id FROM agent_sessions WHERE task_id = ? AND seg = ? AND owner = ?")
@@ -575,7 +582,7 @@ export function createAgentSessionsRepository(db) {
           details: { taskId, seg, owner },
         });
       }
-      return this.close(row.id, { ts, status, telemetry, expectedDispatchGen, expectedDispatchedAt });
+      return this.close(row.id, { ts, status, meta, telemetry, expectedDispatchGen, expectedDispatchedAt });
     },
 
     /** @param {string} taskId */

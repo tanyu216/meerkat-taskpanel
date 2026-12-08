@@ -60,6 +60,14 @@
       "short": null
     },
     {
+      "flag": "debug",
+      "as": "boolean",
+      "value": null,
+      "required": false,
+      "repeat": false,
+      "short": null
+    },
+    {
       "flag": "env-file",
       "as": "string",
       "value": "<path>",
@@ -6599,6 +6607,14 @@
               "flag": "last-turn-ms",
               "as": "number",
               "value": "<n>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "meta",
+              "as": "kv",
+              "value": null,
               "required": false,
               "repeat": false,
               "short": null

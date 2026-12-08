@@ -12,7 +12,7 @@
  * Node builtins only; no network, no dependencies.
  */
 
-import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
+import { ROLE_LANE, TURN_OUTCOME } from "../foundation/board-vocabulary.mjs";
 import { STATUS_IN_PROGRESS } from "../foundation/constants.mjs";
 import {
   DELIVERY_OUTCOME,
@@ -103,6 +103,7 @@ export function deliveryHoldBody(record) {
  *   clearRowInterrupted: (row: object) => void,
  *   forgetSession: (key: string|null|undefined) => void,
  *   closeEntry: (entry: object, options?: object) => Promise<unknown>,
+ *   settleAnalytics?: (entry: object, outcome: string) => object|undefined,
  * }} deps
  */
 export function createSessionDrains(deps) {
@@ -122,6 +123,7 @@ export function createSessionDrains(deps) {
     clearRowInterrupted,
     forgetSession,
     closeEntry,
+    settleAnalytics = () => undefined,
   } = deps;
 
   let drainingInterrupts = false;
@@ -166,7 +168,9 @@ export function createSessionDrains(deps) {
       ]);
     }
     await Promise.race([
-      closeEntry(entry, { dropSession: true }).catch(() => {}),
+      // The row's close carries outcome=interrupted (TP-0611): the claim-cycle
+      // exit is the turn's story even though the status stays `closed`.
+      closeEntry(entry, { dropSession: true, analytics: settleAnalytics(entry, TURN_OUTCOME.INTERRUPTED) }).catch(() => {}),
       boundedWait(INTERRUPT_SETTLE_MS),
     ]);
     forgetSession(entry.key);

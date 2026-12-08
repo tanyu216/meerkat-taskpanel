@@ -41,9 +41,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, test } from "node:test";
 
 import { acquireWriterLock, readRuntimePointer } from "../../src/core/index.mjs";
+import { agentPaths } from "../../src/foundation/agent-paths.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
 import { SESSION_LOCK_FILE } from "../../src/foundation/loop-state.mjs";
-import { WRITER_LOCK_FILENAME } from "../../src/foundation/constants.mjs";
+import {
+  DIRECTOR_SKILL_NAME,
+  SKILL_NAME,
+  WRITER_LOCK_FILENAME,
+} from "../../src/foundation/constants.mjs";
 import { logFilePath } from "../../src/foundation/runtime-locator.mjs";
 import { readCards, recoverDeadRows, recoverStaleCards } from "../../src/orchestrator/queue.mjs";
 import { runContinue } from "../../src/orchestrator/passes.mjs";
@@ -826,16 +831,23 @@ test("11. the external restarter brings the supervisor pool back; lock, rows and
   const statePath = join(stateDir, "supervisor.state.json");
   const sessionStatePath = join(stateDir, "sessions.state.json");
   const lockPath = join(stateDir, SESSION_LOCK_FILE);
+  const skillPaths = agentPaths(home, "claude");
   for (const one of [
-    join(home, ".claude", "skills", "meerkat-director"),
-    join(home, ".claude", "skills", "meerkat-cli"),
+    skillPaths.directorSkill,
+    skillPaths.boardSkill,
     stateDir,
     projectDir,
   ]) {
     mkdirSync(one, { recursive: true });
   }
-  writeFileSync(join(home, ".claude", "skills", "meerkat-director", "SKILL.md"), "---\nname: meerkat-director\n---\n");
-  writeFileSync(join(home, ".claude", "skills", "meerkat-cli", "SKILL.md"), "---\nname: meerkat\n---\n");
+  writeFileSync(
+    join(skillPaths.directorSkill, "SKILL.md"),
+    `---\nname: ${DIRECTOR_SKILL_NAME}\n---\n`,
+  );
+  writeFileSync(
+    join(skillPaths.boardSkill, "SKILL.md"),
+    `---\nname: ${SKILL_NAME}\n---\n`,
+  );
 
   // The dead pool that left the queue row behind.
   const deadPool = await startSleeper();

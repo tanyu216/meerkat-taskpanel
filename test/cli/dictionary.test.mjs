@@ -48,7 +48,7 @@ describe("cli/dictionary — free text resolves against what exists", () => {
       create(run, ["--assignee", "linus-2", "--title", "Second"]);
 
       const ambiguous = run(["issue", "create", "--project", "demo", "--title", "Third", "--assignee", "linu", "--json"]);
-      assert.equal(ambiguous.status, 1);
+      assert.equal(ambiguous.status, 5);
       const error = errorOf(ambiguous);
       assert.equal(error.code, "DICTIONARY_AMBIGUOUS");
       assert.equal(error.details.candidates.length, 2);
@@ -113,11 +113,11 @@ describe("cli/dictionary — the read-only surface", () => {
     });
   });
 
-  it("has no add/rm/rename: they are not commands, so they exit 2", async () => {
+  it("has no add/rm/rename: they are not commands, so they exit 5", async () => {
     await board(async ({ run }) => {
       for (const verb of ["add", "rm", "remove", "rename", "create"]) {
         const result = run(["actors", verb, "linus", "--json"]);
-        assert.equal(result.status, 2, `actors ${verb} should not exist`);
+        assert.equal(result.status, 5, `actors ${verb} should not exist`);
         assert.equal(errorOf(result).code, "CLI_USAGE");
         assert.match(errorOf(result).message, new RegExp(`unknown command "actors ${verb}"`));
       }

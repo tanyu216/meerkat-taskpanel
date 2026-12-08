@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 import { CLI_EXIT, EVENT_STREAM_LINE, HUMAN_KIND, SSE_SUBSCRIBE_IDLE_MS } from "../../foundation/constants.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
-import { errorPayload } from "../../foundation/transport/errors.mjs";
+import { errorPayload, exitCodeFor } from "../../foundation/transport/errors.mjs";
 import { activityFrames, streamFailure } from "../activity-stream.mjs";
 import { hubError, hubRecords } from "../hub/client.mjs";
 import { ensureHub, hubPaths, newHubToken, readJsonFile, stopHub } from "../hub/runtime.mjs";
@@ -262,7 +262,7 @@ export const COMMANDS = [
           return { streamed: true, exit: CLI_EXIT.OK };
         }
         ctx.emit({ type: EVENT_STREAM_LINE.ERROR, data: errorPayload(err) });
-        return { streamed: true, exit: CLI_EXIT.ERROR };
+        return { streamed: true, exit: exitCodeFor(err) };
       }
 
       ctx.emit({ type: EVENT_STREAM_LINE.EOF });
@@ -424,7 +424,9 @@ export const COMMANDS = [
           if (record?.type === EVENT_STREAM_LINE.ERROR) {
             if (!opened) throw hubError(record.data);
             ctx.emit({ type: EVENT_STREAM_LINE.ERROR, data: record.data ?? null });
-            return { streamed: true, exit: CLI_EXIT.ERROR };
+            // `err` is the catch's binding, not ours: the record's own payload
+            // classifies the exit, exactly like the export watch terminal.
+            return { streamed: true, exit: exitCodeFor(hubError(record.data)) };
           }
         }
       } catch (err) {
@@ -438,7 +440,7 @@ export const COMMANDS = [
         }
         if (!opened) throw err;
         ctx.emit({ type: EVENT_STREAM_LINE.ERROR, data: errorPayload(err) });
-        return { streamed: true, exit: CLI_EXIT.ERROR };
+        return { streamed: true, exit: exitCodeFor(err) };
       } finally {
         if (holdTimer !== null) clearTimeout(holdTimer);
       }

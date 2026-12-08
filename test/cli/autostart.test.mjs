@@ -41,7 +41,7 @@ describe("cli/autostart — refusals need no process", () => {
       noUrl: true,
       env: { TASKD_NO_AUTOSTART: "1" },
     });
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 2);
     const error = JSON.parse(result.stdout).error;
     assert.equal(error.code, "CLI_IO");
     assert.equal(error.details.noAutostart, true);
@@ -61,7 +61,7 @@ describe("cli/autostart — refusals need no process", () => {
       // Autostart is *allowed* here; an explicit address still wins.
       env: { TASKD_NO_AUTOSTART: "" },
     });
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 2);
     assert.equal(JSON.parse(result.stdout).error.code, "CLI_IO");
     assert.equal(existsSync(join(dataDir, "logs", "taskd.log")), false, "no daemon was spawned");
   });
@@ -89,7 +89,7 @@ describe("cli/autostart — refusals need no process", () => {
       noUrl: true,
       env: { TASKD_URL: "http://192.0.2.1:9", TASKD_NO_AUTOSTART: "" },
     });
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 2);
     const error = JSON.parse(result.stdout).error;
     assert.equal(error.code, "CLI_IO");
     assert.equal(error.details.configured, true);
@@ -105,7 +105,7 @@ describe("cli/autostart — refusals need no process", () => {
       noUrl: true,
       env: { TASKD_URL: dead, TASKD_NO_AUTOSTART: "1" },
     });
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 2);
     const error = JSON.parse(result.stdout).error;
     assert.equal(error.code, "CLI_IO");
     assert.equal(error.details.configured, true);

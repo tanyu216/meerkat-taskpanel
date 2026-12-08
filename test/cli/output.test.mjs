@@ -229,6 +229,43 @@ describe("cli/output — routing", () => {
   });
 });
 
+describe("cli/output — the failure funnel", () => {
+  /** Collect what a render writes to each stream. */
+  function capture() {
+    const out = [];
+    const err = [];
+    return { io: { out: (t) => out.push(t), err: (t) => err.push(t) }, out, err };
+  }
+
+  it("writes a failure as exactly one stderr line; the JSON envelope ignores --debug", () => {
+    const quiet = capture();
+    renderFailure(new DomainError("NOT_FOUND", { message: "no task x" }), { json: false, ...quiet.io });
+    assert.equal(quiet.err.length, 1);
+    assert.equal(quiet.err[0].endsWith("\n"), true, "the write itself is one terminated line");
+    assert.equal(quiet.err[0].trimEnd().includes("\n"), false, "the default line is one line");
+
+    const err = new DomainError("NOT_FOUND", { message: "no task x" });
+    const plain = capture();
+    renderFailure(err, { json: true, ...plain.io });
+    const debugged = capture();
+    renderFailure(err, { json: true, debug: true, ...debugged.io });
+    assert.deepEqual(plain.out, debugged.out, "--json already carries the full payload");
+  });
+
+  it("--debug keeps the single line first and appends the chain after it", () => {
+    const cap = capture();
+    renderFailure(new DomainError("NOT_FOUND", { message: "no task x" }), {
+      json: false,
+      debug: true,
+      ...cap.io,
+    });
+    assert.equal(cap.err.length, 1);
+    const lines = cap.err[0].split("\n");
+    assert.match(lines[0], /^NOT_FOUND: no task x$/);
+    assert.match(lines[1], /^debug: \{/);
+  });
+});
+
 describe("cli/output/human", () => {
   it("labels an actor with its display name and id", () => {
     assert.equal(actorLabel({ id: "a-1", display_name: "linus" }), "linus#a-1");

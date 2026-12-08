@@ -5,7 +5,7 @@
  *
  *   * the cards land on disk with the identifiers as file names, and what the
  *     service rendered is what was written — byte for byte;
- *   * `--check` writes nothing and exits **3** when something is stale. Three is
+ *   * `--check` writes nothing and exits **6** when something is stale. Six is
  *     not an error code: it is how a CI job says "the cards need re-exporting"
  *     without pretending the tool crashed.
  *
@@ -239,7 +239,7 @@ describe("cli/export", () => {
 
       // Nothing exported yet: every card is missing.
       const missing = run(["export", "md", "--out", out, "--check", "--json"]);
-      assert.equal(missing.status, 3, missing.stderr);
+      assert.equal(missing.status, 6, missing.stderr);
       assert.equal(dataOf(missing).up_to_date, false);
       assert.deepEqual(dataOf(missing).missing, ["DEMO-0001", "DEMO-0002"]);
 
@@ -251,7 +251,7 @@ describe("cli/export", () => {
       // Tamper with one card: it is now stale, and `--check` does not fix it.
       writeFileSync(join(out, "DEMO-0002.md"), "stale\n");
       const stale = run(["export", "md", "--out", out, "--check", "--json"]);
-      assert.equal(stale.status, 3);
+      assert.equal(stale.status, 6);
       assert.deepEqual(dataOf(stale).differing, ["DEMO-0002"]);
       assert.match(stale.stderr, /warning: 1 card\(s\) are not up to date/);
       assert.equal(readFileSync(join(out, "DEMO-0002.md"), "utf8"), "stale\n", "--check writes nothing");
@@ -328,7 +328,7 @@ describe("cli/export — one card, one file", () => {
     await boardWithTwo(async ({ run, dataDir }) => {
       const out = join(dataDir, "never");
       const result = run(["export", "md", "DEMO-0001", "--project", "demo", "--out", out, "--json"]);
-      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.status, 5, result.stderr);
       assert.equal(errorOf(result).code, "CLI_USAGE");
       assert.equal(existsSync(out), false);
     });
@@ -338,7 +338,7 @@ describe("cli/export — one card, one file", () => {
     await boardWithTwo(async ({ run, dataDir }) => {
       const out = join(dataDir, "check-one");
       const missing = run(["export", "md", "DEMO-0002", "--out", out, "--check", "--json"]);
-      assert.equal(missing.status, 3);
+      assert.equal(missing.status, 6);
       assert.deepEqual(dataOf(missing).missing, ["DEMO-0002"]);
 
       run(["export", "md", "DEMO-0002", "--out", out, "--json"]);
@@ -346,7 +346,7 @@ describe("cli/export — one card, one file", () => {
 
       writeFileSync(join(out, "DEMO-0002.md"), "stale\n");
       const stale = run(["export", "md", "DEMO-0002", "--out", out, "--check", "--json"]);
-      assert.equal(stale.status, 3);
+      assert.equal(stale.status, 6);
       assert.deepEqual(dataOf(stale).differing, ["DEMO-0002"]);
       assert.equal(readFileSync(join(out, "DEMO-0002.md"), "utf8"), "stale\n");
       assert.equal(existsSync(join(out, "DEMO-0001.md")), false, "the other card is not checked or written");
@@ -356,13 +356,13 @@ describe("cli/export — one card, one file", () => {
   it("checks a single-file target", async () => {
     await boardWithTwo(async ({ run, dataDir }) => {
       const out = join(dataDir, "check-one.md");
-      assert.equal(run(["export", "md", "DEMO-0002", "--out", out, "--check", "--json"]).status, 3);
+      assert.equal(run(["export", "md", "DEMO-0002", "--out", out, "--check", "--json"]).status, 6);
       run(["export", "md", "DEMO-0002", "--out", out, "--json"]);
       assert.equal(run(["export", "md", "DEMO-0002", "--out", out, "--check", "--json"]).status, 0);
 
       writeFileSync(out, "stale\n");
       const stale = run(["export", "md", "DEMO-0002", "--out", out, "--check", "--json"]);
-      assert.equal(stale.status, 3);
+      assert.equal(stale.status, 6);
       assert.deepEqual(dataOf(stale).differing, ["DEMO-0002"]);
       assert.equal(readFileSync(out, "utf8"), "stale\n");
     });
@@ -373,18 +373,18 @@ describe("cli/export — one card, one file", () => {
       const out = join(dataDir, "missing", "one.md");
       for (const extra of [[], ["--check"]]) {
         const result = run(["export", "md", "DEMO-0002", "--out", out, ...extra, "--json"]);
-        assert.equal(result.status, 2, result.stderr);
+        assert.equal(result.status, 5, result.stderr);
         assert.equal(errorOf(result).code, "CLI_USAGE");
       }
       assert.equal(existsSync(join(dataDir, "missing")), false);
     });
   });
 
-  it("keeps the dir-mode --check missing-directory behaviour at exit 3", async () => {
+  it("keeps the dir-mode --check missing-directory behaviour at exit 6", async () => {
     await boardWithTwo(async ({ run, dataDir }) => {
       const out = join(dataDir, "absent");
       const result = run(["export", "md", "DEMO-0002", "--out", out, "--check", "--json"]);
-      assert.equal(result.status, 3);
+      assert.equal(result.status, 6);
       assert.deepEqual(dataOf(result).missing, ["DEMO-0002"]);
       assert.equal(existsSync(out), false);
     });
@@ -395,7 +395,7 @@ describe("cli/export — one card, one file", () => {
       const file = join(dataDir, "guarded.md");
       writeFileSync(file, "x");
       const fileResult = run(["export", "md", "DEMO-0001", "--out", file, "--json"]);
-      assert.equal(fileResult.status, 1, fileResult.stderr);
+      assert.equal(fileResult.status, 5, fileResult.stderr);
       assert.equal(errorOf(fileResult).code, "MD_GROWTH_GUARD");
       assert.equal(readFileSync(file, "utf8"), "x");
 
@@ -403,7 +403,7 @@ describe("cli/export — one card, one file", () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "DEMO-0001.md"), "x");
       const dirResult = run(["export", "md", "DEMO-0001", "--out", dir, "--json"]);
-      assert.equal(dirResult.status, 1);
+      assert.equal(dirResult.status, 5);
       assert.equal(errorOf(dirResult).code, "MD_GROWTH_GUARD");
       assert.equal(readFileSync(join(dir, "DEMO-0001.md"), "utf8"), "x");
     });
@@ -415,7 +415,7 @@ describe("cli/export — one card, one file", () => {
       mkdirSync(out, { recursive: true });
       writeFileSync(join(out, "DEMO-0001.md"), "x");
       const result = run(["export", "md", "--out", out, "--json"]);
-      assert.equal(result.status, 1);
+      assert.equal(result.status, 5);
       assert.equal(errorOf(result).code, "MD_GROWTH_GUARD");
       assert.equal(readFileSync(join(out, "DEMO-0001.md"), "utf8"), "x");
     });
@@ -557,7 +557,7 @@ describe("cli/export watch — one pass", () => {
     const { handler } = fakeBoard({ cards: [] });
     const url = await serve(handler);
     const result = await invokeWatch(["NOPE", "--dir", projectDir, "--url", url, "--json"]);
-    assert.equal(result.exit, 1, result.stderr);
+    assert.equal(result.exit, 4, result.stderr);
     assert.equal(JSON.parse(result.stdout).error.code, "NOT_FOUND");
     assert.equal(result.stdout.includes('"type":"open"'), false);
     assert.equal(existsSync(join(projectDir, ".meerkat")), false);
@@ -574,7 +574,7 @@ describe("cli/export watch — one pass", () => {
     ];
     for (const args of cases) {
       const result = await invokeWatch([...args, "--json"]);
-      assert.equal(result.exit, 2, `${args.join(" ")}\n${result.stdout}\n${result.stderr}`);
+      assert.equal(result.exit, 5, `${args.join(" ")}\n${result.stdout}\n${result.stderr}`);
       assert.equal(JSON.parse(result.stdout).error.code, "CLI_USAGE");
       assert.equal(result.stdout.includes('"type":"open"'), false);
     }

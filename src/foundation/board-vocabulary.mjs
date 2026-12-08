@@ -90,6 +90,28 @@ export const SESSION_STATUS = Object.freeze({
 export const SESSION_STATUSES = Object.freeze(Object.values(SESSION_STATUS));
 
 /**
+ * TP-0611 — the settle analytics' turn outcome vocabulary written into
+ * `agent_sessions.meta_json` at settlement close (`closeAnalyticsMeta`). One
+ * close per turn settlement names exactly one: a delivered turn, a failed one,
+ * or a claim-cycle exit (the row's `status` stays `closed` for an interrupt —
+ * TP-0480 — the outcome is the turn's story, the status the row's).
+ *
+ * Cross-layer foundation vocabulary (shared by the orchestrator writer and the
+ * P2 aggregation reader), deliberately distinct from `SESSION_STATUS` and
+ * `QUEUE_STATUS`/`LEDGER_STATUS`: `failed` shares a spelling with
+ * `SESSION_STATUS.FAILED`, while `completed` and `interrupted` stay
+ * foundation-only so registering this vocabulary never widens the domain
+ * `business-strings` sweep.
+ */
+export const TURN_OUTCOME = Object.freeze({
+  COMPLETED: "completed",
+  FAILED: "failed",
+  INTERRUPTED: "interrupted",
+});
+
+export const TURN_OUTCOMES = Object.freeze(Object.values(TURN_OUTCOME));
+
+/**
  * The two roles a card names an actor for (§4.4 / 0019). Since 0019 there is one actor
  * table: `assignee` and `reporter` are the **columns** a task fills, not separate
  * dictionaries, so this vocabulary names the role, not an actor.

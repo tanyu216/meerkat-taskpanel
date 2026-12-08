@@ -243,6 +243,25 @@ describe("business-strings — the candidate values are derived", () => {
     assert.deepEqual([...ROLE_LANES], ["worker", "reviewer"]);
     assert.equal(ROLE_LANE.WORKER, LANDING_TIER.WORKER, "same spelling");
   });
+
+  it("owns TURN_OUTCOME in board-vocabulary without widening candidates or counting board-session (TP-0611)", () => {
+    const values = candidateValues();
+    assert.deepEqual([...boardVocabulary.TURN_OUTCOMES], ["completed", "failed", "interrupted"]);
+    assert.ok(values.get("failed")?.has("src/foundation/board-vocabulary.mjs"), "board-vocabulary owns failed");
+    assert.equal(values.has("completed"), false, "completed stays foundation-only");
+    assert.equal(values.has("interrupted"), false, "interrupted stays foundation-only");
+    const { rows } = scan(ROOT);
+    assert.equal(
+      rows.has(`failed\0src/orchestrator/board-session.mjs`),
+      false,
+      "board-session imports TURN_OUTCOME instead of re-spelling failed",
+    );
+    assert.equal(
+      rows.has(`failed\0src/foundation/board-vocabulary.mjs`),
+      false,
+      "the declaring foundation module is never self-counted",
+    );
+  });
 });
 
 describe("business-strings — a new vocabulary's source module is not self-counted", () => {

@@ -64,15 +64,15 @@ describe("cli/intake — submit and read", () => {
 
       // The inline channel is gone, not optional.
       const inline = run(["intake", "create", "--project", "demo", "--text", "x", "--json"]);
-      assert.equal(inline.status, 2, "--text is no longer a flag");
+      assert.equal(inline.status, 5, "--text is no longer a flag");
       assert.equal(errorOf(inline).code, "CLI_USAGE");
 
       const noFile = run(["intake", "create", "--project", "demo", "--json"]);
-      assert.equal(noFile.status, 2, "a submit with no --file is a usage error");
+      assert.equal(noFile.status, 5, "a submit with no --file is a usage error");
       assert.equal(errorOf(noFile).code, "CLI_USAGE");
 
       const missing = run(["intake", "create", "--project", "demo", "--file", "nope.md", "--json"]);
-      assert.equal(missing.status, 1);
+      assert.equal(missing.status, 2);
       assert.equal(errorOf(missing).code, "CLI_IO");
       assert.match(errorOf(missing).message, /nope\.md/);
     });
@@ -116,7 +116,7 @@ describe("cli/intake — settlement", () => {
       assert.equal(failed.last_error, "not work");
 
       const conflict = run(["intake", "complete", request.id, "--created", "TP-1", "--json"]);
-      assert.equal(conflict.status, 1);
+      assert.equal(conflict.status, 5);
       assert.equal(errorOf(conflict).code, "INVALID_TRANSITION");
     });
   });

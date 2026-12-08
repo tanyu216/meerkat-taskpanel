@@ -1,4 +1,4 @@
-# 0051 — Guarded SQL CAS and dispatch generation fence on runs and queue rows
+# 0052 — Guarded SQL CAS and dispatch generation fence on runs and queue rows
 
 - **Status:** Proposed (2026-12-07) — recorded by TP-0581 (BM-08).
 - **Context:** BM-02 (ADR 0048) guaranteed at most one `running` `agent_sessions` row per card,

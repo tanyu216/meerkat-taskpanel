@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { DIRECTOR_SKILL_NAME } from "../../src/foundation/constants.mjs";
 import {
   loadRoles,
   renderRoutingTable,
@@ -79,7 +80,7 @@ function writeRole(f, kind, id, overrides = {}) {
 
 /** A director skill. The runner discovers it by its `SKILL.md` entry point. */
 function writeDirector(f, kind) {
-  const dir = join(f.home, f.kinds[kind], "skills", "meerkat-director");
+  const dir = join(f.home, f.kinds[kind], "skills", DIRECTOR_SKILL_NAME);
   mkdirSync(join(dir, "references"), { recursive: true });
   writeFileSync(join(dir, "SKILL.md"), "# director\n", "utf8");
   return dir;
@@ -475,7 +476,7 @@ describe("director discovery", () => {
       const result = loadRoles({ home: f.home, primaryKind: "claude" });
       assert.equal(result.director.exists, false);
       assert.equal(result.director.kind, "claude", "the primary kind is the fallback kind");
-      assert.match(result.director.skillDir, /skills\/meerkat-director$/);
+      assert.equal(result.director.skillDir, join(f.home, ".claude", "skills", DIRECTOR_SKILL_NAME));
     } finally {
       f.cleanup();
     }

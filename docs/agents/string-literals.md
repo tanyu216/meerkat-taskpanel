@@ -84,6 +84,7 @@ TS-12) derived from it. A call site references the named member, never the word.
 | relation types | `src/foundation/board-vocabulary.mjs` (`RELATION_TYPES`) | parent / blocks / related | `src/core/domain/enums.mjs` |
 | landing tier | `src/foundation/board-vocabulary.mjs` (`LANDING_TIERS`) | the landing ladder: assignee → worker → human | `src/core/domain/enums.mjs` |
 | role lane | `src/foundation/board-vocabulary.mjs` (`ROLE_LANE`), re-exported by `roles.mjs` | the line a dispatch runs in: worker / reviewer | `roles.mjs` (`ROLE_LANES`) |
+| turn outcome | `src/foundation/board-vocabulary.mjs` (`TURN_OUTCOME` / `TURN_OUTCOMES`) | a settled turn's analytics outcome in `agent_sessions.meta_json`: completed / failed / interrupted | — (foundation cross-layer vocabulary) |
 | actor kind `human` | `src/foundation/constants.mjs` (`HUMAN_KIND`) | the one reserved actor kind; everything else is an agent/platform | — (open column) |
 | display fallback `unknown` | `src/foundation/constants.mjs` (`UNKNOWN_VALUE`) | text a reader shows for an absent field | — |
 | queue / ledger / delivery-record outcomes, queue kinds, control modes, pool / supervisor verdicts | `src/foundation/loop-state.mjs` | the loop's own row vocabularies (not board card values) | — |
@@ -109,6 +110,7 @@ the substitution, and the do-not-bind names the trap.
 | `failed` | an agent session that the loop gave up on | `SESSION_STATUS.FAILED` (`SESSION_STATUSES` member) | `QUEUE_STATUS.FAILED`, `LEDGER_STATUS.FAILED` |
 | `failed` | a card's own status | **there is none** — the card status vocabulary has no `failed` (the old ACL word was retired); a failed execution is `blocked` or a rejected delivery, not a status | any `*_STATUS.FAILED` |
 | `failed` | an intake request the decision lane could not turn into work | `INTAKE_STATUS.FAILED` (`board-vocabulary.mjs`) | the session/queue/ledger `failed` |
+| `failed` | a settled turn's analytics outcome in `agent_sessions.meta_json` | `TURN_OUTCOME.FAILED` (`board-vocabulary.mjs`) | `SESSION_STATUS.FAILED`, `QUEUE_STATUS.FAILED`, `LEDGER_STATUS.FAILED`, `INTAKE_STATUS.FAILED` |
 | `human` | an actor's kind | `HUMAN_KIND` (`constants.mjs`) | `ACCEPTANCE_MODE.HUMAN`, `LANDING_TIER.HUMAN` |
 | `human` | a card's acceptance mode (a person closes) | `ACCEPTANCE_MODE.HUMAN` (`board-vocabulary.mjs`) | `HUMAN_KIND`, `LANDING_TIER.HUMAN` |
 | `human` | the landing ladder's last resort | `LANDING_TIER.HUMAN` (`board-vocabulary.mjs`) | `HUMAN_KIND`, `ACCEPTANCE_MODE.HUMAN` |
@@ -142,7 +144,7 @@ the loop meaning to its constant, keep the local meaning spelled.
 
 | Spelling | Loop meaning — bind to | Local meaning kept — meaning at this site |
 |---|---|---|
-| `interrupted` | queue row `QUEUE_STATUS.INTERRUPTED` / ledger row `LEDGER_STATUS.INTERRUPTED` | the card-turn outcome `ok`/`failed`/`interrupted` (the `card_turn` log) |
+| `interrupted` | queue row `QUEUE_STATUS.INTERRUPTED` / ledger row `LEDGER_STATUS.INTERRUPTED` | `TURN_OUTCOME.INTERRUPTED` (`board-vocabulary.mjs`); the card-turn outcome `ok`/`failed`/`interrupted` (the `card_turn` log) |
 | `stale` | ledger row `LEDGER_STATUS.STALE` | worker-record phase after a failed resume; patrol alert type; dropped-ref reason; TaskPanel guard state; waiting-queue wait-age band (`web/src/lib/waiting-queue.js`) |
 | `running` | ledger row `LEDGER_STATUS.RUNNING`; pool `POOL_VERDICT.RUNNING`; supervisor `SUPERVISOR_VERDICT.RUNNING` | worker/session record phase; board `running` / `presence.running`; continue-lock acquisition reason |
 | `done` | queue row `QUEUE_STATUS.DONE` | card status `STATUS_DONE`; CLI flag / message word; watch outcome; browser mirror |
@@ -153,8 +155,8 @@ the loop meaning to its constant, keep the local meaning spelled.
 | `busy` | supervisor `SUPERVISOR_VERDICT.BUSY` | the cards-queue (`queue.mjs`) and loop-store (`loop-store.mjs`) file locks' fallback busy reason |
 | `partial` | supervisor `SUPERVISOR_VERDICT.PARTIAL` | `ACCEPTANCE_STATUS.PARTIAL` |
 | `external` | control mode `CONTROL_MODE.EXTERNAL` | the `BLOCKED_REASON.EXTERNAL` declaration |
-| `completed` | ledger row `LEDGER_STATUS.COMPLETED`; delivery record `DELIVERY_OUTCOME.COMPLETED` | ACP `tool_call` / `tool_call_update` wire status (`antigravity.mjs`); delivery sites bind `DELIVERY_OUTCOME.COMPLETED` (TP-0637) |
-| `failed` | queue row `QUEUE_STATUS.FAILED` / ledger row `LEDGER_STATUS.FAILED`; delivery record `DELIVERY_OUTCOME.FAILED` | ACP `tool_call_update` wire status (`antigravity.mjs`) and Codex turn protocol status (`codex.mjs`); the card-turn outcome, the CLI flag and the board/browser mirrors have their own rows (delivery sites bind `DELIVERY_OUTCOME.FAILED`, TP-0637) |
+| `completed` | ledger row `LEDGER_STATUS.COMPLETED`; delivery record `DELIVERY_OUTCOME.COMPLETED` | `TURN_OUTCOME.COMPLETED` (`board-vocabulary.mjs`); ACP `tool_call` / `tool_call_update` wire status (`antigravity.mjs`); delivery sites bind `DELIVERY_OUTCOME.COMPLETED` (TP-0637) |
+| `failed` | queue row `QUEUE_STATUS.FAILED` / ledger row `LEDGER_STATUS.FAILED`; delivery record `DELIVERY_OUTCOME.FAILED` | `TURN_OUTCOME.FAILED` (`board-vocabulary.mjs`); ACP `tool_call_update` wire status (`antigravity.mjs`) and Codex turn protocol status (`codex.mjs`); the card-turn outcome, the CLI flag and the board/browser mirrors have their own rows (delivery sites bind `DELIVERY_OUTCOME.FAILED`, TP-0637) |
 | `handoff`, `processing`, `dispatched`, `spawned`, `gone`, `unresponsive`, `wedged`, `configured-idle`, `internal` | their one loop constant | none in the tree; a new local meaning needs a recorded allow-list row |
 
 `LIVE_STATUSES` keeps `reattaching` as a plain literal: it is a legacy live-status a stale
@@ -603,6 +605,7 @@ of a domain value.
 | `unknown` | `src/orchestrator/session.mjs` | the display fallback for an absent/unreadable field | bind `UNKNOWN_VALUE` |
 | `unknown` | `src/orchestrator/stall-notify.mjs` | the display fallback for an absent/unreadable field | bind `UNKNOWN_VALUE` |
 | `unknown` | `src/orchestrator/status.mjs` | the display fallback for an absent/unreadable field | bind `UNKNOWN_VALUE` |
+| `unknown` | `src/orchestrator/turn-errors.mjs` | the failure classifier's deny-by-default verdict (ADR 0050) | exempt — failure-reason vocabulary — a local word meaning 'nothing matched', `FAILURE_REASON.UNKNOWN`'s own declaration (TP-0578; baseline 1, TP-0633) |
 | `unknown` | `src/orchestrator/workspace.mjs` | the lane landing-state word | exempt — landing-state vocabulary (`landed`/`absent`/`open`/`unknown`) |
 | `unknown` | `src/orchestrator/workspace.mjs` | `CARD_STATE.UNKNOWN`'s declaration | exempt — card-state vocabulary — a second local enumeration in the same module |
 | `worker` | `src/orchestrator/deliveries.mjs` | the record's lane default for a row without a role | bound in this card: `ROLE_LANE.WORKER` imported from `board-vocabulary.mjs` (TP-0637) |

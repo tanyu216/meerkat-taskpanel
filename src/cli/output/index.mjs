@@ -50,12 +50,12 @@ export function renderResult(result, io) {
 
 /**
  * @param {unknown} err
- * @param {{json?: boolean, out: (text: string) => void, err: (text: string) => void}} io
+ * @param {{json?: boolean, debug?: boolean, out: (text: string) => void, err: (text: string) => void}} io
  */
 export function renderFailure(err, io) {
   if (io.json === true) {
     io.out(serialize(errorEnvelope(err)));
     return;
   }
-  io.err(`${renderErrorText(err)}\n`);
+  io.err(`${renderErrorText(err, { debug: io.debug === true })}\n`);
 }
