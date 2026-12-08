@@ -13,7 +13,12 @@
 import { ROLE_LANE } from "../../foundation/board-vocabulary.mjs";
 import { UNKNOWN_VALUE } from "../../foundation/constants.mjs";
 import { readOnlyDeniedTools } from "../../foundation/role-tools.mjs";
-import { composeRoleSystemPrompt, createPerSessionAdapter } from "../kind-session.mjs";
+import { CAPABILITY_REASON, RESUME_VERDICT } from "../adapter-capabilities.mjs";
+import {
+  composeRoleSystemPrompt,
+  createPerSessionAdapter,
+  interruptWithSignal,
+} from "../kind-session.mjs";
 
 /**
  * The argv for one Claude resident session.
@@ -209,6 +214,11 @@ const claudePool = createPerSessionAdapter({
   defaultBin: "claude",
   args: sessionArgs,
   initState: () => ({ runtimeVersion: null }),
+  capabilities: {
+    terminalObserved: true,
+    resumeRejected: true,
+  },
+  interrupt: interruptWithSignal,
 
   send(prompt, ctx) {
     try {
@@ -225,6 +235,16 @@ const claudePool = createPerSessionAdapter({
   onLine(event, ctx) {
     if (typeof event?.session_id === "string" && event.session_id !== "") {
       ctx.learnSessionId(event.session_id);
+      if (ctx.resumeId !== null) {
+        if (event.session_id === ctx.resumeId) {
+          ctx.recordResumeVerdict(RESUME_VERDICT.NOT_REJECTED, CAPABILITY_REASON.RESUME_CONFIRMED);
+        } else {
+          ctx.recordResumeVerdict(
+            RESUME_VERDICT.REJECTED,
+            CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH,
+          );
+        }
+      }
     }
     if (event.type === "system" && event.subtype === "init") {
       if (typeof event.claude_code_version === "string" && event.claude_code_version !== "") {
@@ -248,6 +268,7 @@ const claudePool = createPerSessionAdapter({
       return;
     }
     if (event.type === "result") {
+      ctx.markTerminalObserved();
       const usage = usageFromResult(event);
       if (usage !== null) {
         ctx.emit({

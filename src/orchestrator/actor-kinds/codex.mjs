@@ -10,6 +10,7 @@
  * Verified against codex-cli 0.161.0 (`app-server generate-json-schema`).
  */
 
+import { CAPABILITY_REASON, RESUME_VERDICT } from "../adapter-capabilities.mjs";
 import { composeRoleSystemPrompt, createJsonRpcAdapter } from "../kind-session.mjs";
 
 const CLIENT_INFO = Object.freeze({ name: "meerkat-taskpanel-loop", version: "1.0.0" });
@@ -124,6 +125,10 @@ const codexPool = createJsonRpcAdapter({
   serverArgs: () => ["app-server", "--listen", "stdio://"],
   stderrFilter: /ERROR|WARN/i,
   initState: () => ({ threadId: null, model: null, turnId: null, text: "" }),
+  capabilities: {
+    terminalObserved: true,
+    resumeRejected: true,
+  },
 
   async handshake({ requestRaw, notifyRaw }) {
     await requestRaw("initialize", {
@@ -141,17 +146,39 @@ const codexPool = createJsonRpcAdapter({
       resumeId === null
         ? threadStartParams({ opts, cwd, developerInstructions: composedPrompt })
         : threadResumeParams({ opts, cwd, threadId: resumeId, developerInstructions: composedPrompt });
-    const result = await ctx.rpc.request(resumeId === null ? "thread/start" : "thread/resume", params);
+    const method = resumeId === null ? "thread/start" : "thread/resume";
+    let result;
+    try {
+      result = await ctx.rpc.request(method, params);
+    } catch (err) {
+      if (resumeId !== null && err?.fromServer === true && err?.rpcMethod === "thread/resume") {
+        ctx.recordResumeVerdict(RESUME_VERDICT.REJECTED, CAPABILITY_REASON.RESUME_RPC_REJECTED);
+      }
+      throw err;
+    }
     const thread = result?.thread ?? {};
     const threadId = String(thread.id ?? resumeId ?? "");
     const sid = String(thread.sessionId ?? thread.id ?? resumeId ?? ctx.sessionId ?? "");
     if (threadId === "" || sid === "") {
+      if (resumeId !== null) {
+        ctx.recordResumeVerdict(
+          RESUME_VERDICT.REJECTED,
+          CAPABILITY_REASON.RESUME_MISSING_SESSION_ID,
+        );
+      }
       return { ok: false, error: "codex thread open returned no thread id" };
     }
     ctx.state.threadId = threadId;
     ctx.setRouteId(threadId);
     if (!ctx.learnSessionId(sid, { verify: threadId, strict: true })) {
+      ctx.recordResumeVerdict(
+        RESUME_VERDICT.REJECTED,
+        CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH,
+      );
       return { ok: false, error: `resumed thread id mismatch (${threadId} != ${resumeId})` };
+    }
+    if (resumeId !== null) {
+      ctx.recordResumeVerdict(RESUME_VERDICT.NOT_REJECTED, CAPABILITY_REASON.RESUME_CONFIRMED);
     }
     ctx.state.model = typeof thread.model === "string" && thread.model !== "" ? thread.model : null;
     ctx.emit({
@@ -215,6 +242,7 @@ const codexPool = createJsonRpcAdapter({
       return;
     }
     if (method === "turn/completed" && params?.threadId === ctx.state.threadId) {
+      ctx.markTerminalObserved();
       const turn = params.turn ?? {};
       const failed = turn.status === "failed";
       const runtimeDurationMs = countOrNull(turn.durationMs);

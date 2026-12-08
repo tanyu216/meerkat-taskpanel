@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
+import { createSessionCapabilities } from "../../src/orchestrator/adapter-capabilities.mjs";
 import { readDeliveryRecords, writeDeliveryRecord } from "../../src/orchestrator/deliveries.mjs";
 import { readInterruptRequestIndex, requestInterrupt } from "../../src/orchestrator/interrupts.mjs";
 import { claimCards, enqueueCard, readCards, requeueCards } from "../../src/orchestrator/queue.mjs";
@@ -271,5 +272,64 @@ describe("orchestrator/session-drains — interrupt and pending-delivery drains"
     assert.equal(readInterruptRequestIndex(dir).files.length, 1, "interrupt request file must not be consumed");
     assert.equal(readCards(dir).value.cards[0].dispatch_gen, 2);
     assert.equal(readCards(dir).value.cards[0].status, "processing");
+  });
+
+  it("abortEntry handles an adapter with undeclared interrupt capability fail-closed and still closes the row", async (t) => {
+    const dir = makeTempDir(t);
+    enqueueCard(dir, {
+      id: "TP-4-worker",
+      card: "TP-4",
+      task_id: "uuid-tp-4",
+      role: "worker",
+      round: 1,
+      target_dir: dir,
+      enqueuedAt: "2026-12-07T10:00:00.000Z",
+    });
+    const claimed = claimCards(dir, { claimedBy: dir, pid: 11111, limit: 1, now: "2026-12-07T10:00:01.000Z" });
+    const row = claimed.cards[0];
+    let ledger = { version: 1, subagents: [] };
+    const logs = [];
+    const closed = [];
+    const forgotten = [];
+
+    const drains = createSessionDrains({
+      stateDir: dir,
+      opts: { actorKind: "custom-minimal" },
+      sessions: new Map(),
+      now: () => Date.parse("2026-12-07T10:00:05.000Z"),
+      log: (msg, meta) => logs.push({ msg, meta }),
+      revalidateCard: null,
+      getLedger: () => ledger,
+      setLedger: (next) => {
+        ledger = next;
+      },
+      writeLedgerState: () => {},
+      markRowInterrupted: () => {},
+      clearRowInterrupted: () => {},
+      forgetSession: (key) => forgotten.push(key),
+      closeEntry: async (entry) => closed.push(entry.key),
+    });
+
+    const res = await drains.abortEntry(
+      {
+        key: "worker:TP-4:r1",
+        worker: { queueId: row.id },
+        handle: {
+          actorKind: "custom-minimal",
+          capabilities: createSessionCapabilities({}),
+        },
+      },
+      row,
+      null,
+    );
+    assert.equal(res.ok, true);
+    assert.equal(
+      logs.some((entry) => entry.meta?.event === "interrupt_capability_unsupported"),
+      true,
+      "undeclared interrupt capability must log explicit fail-closed warning",
+    );
+    assert.deepEqual(closed, ["worker:TP-4:r1"]);
+    assert.deepEqual(forgotten, ["worker:TP-4:r1"]);
+    assert.equal(readCards(dir).value.cards[0].status, "interrupted");
   });
 });
