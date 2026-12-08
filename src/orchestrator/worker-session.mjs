@@ -24,6 +24,7 @@ import { QUEUE_KIND } from "../foundation/loop-state.mjs";
 import { withFileLock } from "../foundation/file-lock.mjs";
 
 import { readJsonFile, updateJsonFile, writeJsonFile } from "./loop-store.mjs";
+import { isPoisonedSession } from "./resume-lifecycle.mjs";
 
 export const WORKER_KEY_PREFIX = "worker:";
 export const WORKER_TRANSCRIPT_MAX_TURNS = 12;
@@ -105,6 +106,9 @@ export function planWorkerCarry(previous, input = {}) {
   if (previous.blocked === true) return { ok: false, reason: "the previous session is blocked" };
   if (previous.worktree_gone === true) {
     return { ok: false, reason: "the previous worktree is gone" };
+  }
+  if (isPoisonedSession(previous.poisonedSessions, previous.sessionId)) {
+    return { ok: false, reason: "the previous session is poisoned" };
   }
   const agent = String(input.agent ?? "").trim();
   if (agent === "") return { ok: false, reason: "no agent to carry" };
@@ -190,6 +194,12 @@ export function planWorkerOpen(stored, options = {}) {
   }
   if (typeof stored.sessionId !== "string" || stored.sessionId === "") {
     return { mode: "replay", generation, reason: "no native session id" };
+  }
+  if (
+    isPoisonedSession(stored.poisonedSessions, stored.sessionId) ||
+    isPoisonedSession(options.poisonedSessions, stored.sessionId)
+  ) {
+    return { mode: "replay", generation, reason: "session poisoned (retired)", poisoned: true };
   }
   if (stored.needsReplay === true) {
     return { mode: "replay", generation, reason: "native session unavailable" };

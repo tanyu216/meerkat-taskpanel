@@ -30,6 +30,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 
 import { ROLE_LANE } from "../foundation/board-vocabulary.mjs";
 import { DEFAULT_TURN_IDLE_MS, DEFAULT_TURN_TOOL_MS } from "../foundation/loop-state.mjs";
+import { RESUME_REJECTED, isResumeRejectedState } from "./resume-lifecycle.mjs";
 import {
   CAPABILITY_REASON,
   RESUME_REJECTION_UNDETECTABLE_KINDS,
@@ -158,7 +159,7 @@ export function composeRoleSystemPrompt(input = {}) {
  * Tracks in-flight tool calls per turn, drops failed calls, checks `isSkillDocumentPath`
  * and `skillDocumentPathsInCommand`, and clears stale pending entries at each new `send()`.
  */
-function createSkillEvidenceTracker({ cwd, emit }) {
+function createSkillEvidenceTracker({ cwd, emit, onToolCall = null }) {
   const pendingTools = new Map();
 
   const normalizePath = (rawPath, baseCwd, resolveRelative) => {
@@ -209,6 +210,7 @@ function createSkillEvidenceTracker({ cwd, emit }) {
   return {
     beginTool(id, obs) {
       if (typeof id !== "string" || id === "") return;
+      onToolCall?.(id);
       pendingTools.set(id, obs);
     },
     getTool(id) {
@@ -306,6 +308,16 @@ function createSessionHarness({
   let isClosed = false;
   let current = null;
   let awaitingReady = false;
+  let toolsObservedInTurn = 0;
+  const seenToolIdsInTurn = new Set();
+
+  const recordToolCall = (id = null) => {
+    if (typeof id === "string" && id !== "") {
+      if (seenToolIdsInTurn.has(id)) return;
+      seenToolIdsInTurn.add(id);
+    }
+    toolsObservedInTurn += 1;
+  };
 
   const activity = (kind) => {
     if (current !== null && current.terminalObserved !== true) {
@@ -338,10 +350,14 @@ function createSessionHarness({
 
   const emit = (event) => {
     activity(event?.type);
-    onEvent?.({ ...event, sessionId });
+    onEvent?.({
+      ...event,
+      sessionId,
+      ...(resumeMismatch === true ? { resumeMismatch: true, resumeId } : {}),
+    });
   };
 
-  const skills = createSkillEvidenceTracker({ cwd, emit });
+  const skills = createSkillEvidenceTracker({ cwd, emit, onToolCall: recordToolCall });
 
   const recordResumeVerdict = (verdict, reason = null) => {
     if (resumeId === null) return;
@@ -401,6 +417,39 @@ function createSessionHarness({
     { actorKind },
   );
 
+  const resolveHarnessResumeRejected = (
+    explicit,
+    {
+      capVerdict = RESUME_VERDICT.UNKNOWN,
+      terminal = false,
+      ok = false,
+      timedOut = false,
+      cleanExit = false,
+      resumeFailed = undefined,
+      includeEverSettled = false,
+    } = {},
+  ) => {
+    if (isResumeRejectedState(explicit)) return explicit;
+    if (resumeMismatch === true || capVerdict === RESUME_VERDICT.REJECTED) {
+      return RESUME_REJECTED.REJECTED;
+    }
+    if (resumeId === null) return RESUME_REJECTED.NOT_REJECTED;
+    if (capVerdict === RESUME_VERDICT.NOT_REJECTED) {
+      return RESUME_REJECTED.NOT_REJECTED;
+    }
+    if (
+      terminal === true ||
+      ok === true ||
+      timedOut === true ||
+      cleanExit === true ||
+      resumeFailed === false ||
+      (includeEverSettled === true && everSettledTerminal === true)
+    ) {
+      return RESUME_REJECTED.NOT_REJECTED;
+    }
+    return RESUME_REJECTED.UNKNOWN;
+  };
+
   const finish = (outcome) => {
     if (outcome?.terminal === true) {
       everSettledTerminal = true;
@@ -411,12 +460,25 @@ function createSessionHarness({
     current = null;
     if (active.timer !== null) clearTimeout(active.timer);
     active.watchdog?.stop();
-    const { terminal: _terminal, ...rest } = outcome;
+    const { terminal, ...rest } = outcome;
+    const capResume = invokeResumeRejected(handle);
+    const resolvedResumeRejected = resolveHarnessResumeRejected(rest.resumeRejected, {
+      capVerdict: capResume.verdict,
+      terminal: terminal === true,
+      ok: rest.ok === true,
+      timedOut: rest.timedOut === true,
+      cleanExit: rest.cleanExit === true,
+      resumeFailed: rest.resumeFailed,
+    });
     active.resolve({
       ...rest,
       resumeFailed: rest.resumeFailed === true || resumeMismatch === true,
+      resumeMismatch,
+      resumeRejected: resolvedResumeRejected,
+      toolsObserved:
+        typeof rest.toolsObserved === "number" ? rest.toolsObserved : toolsObservedInTurn,
       terminalObserved: invokeTerminalObserved(handle).observed,
-      resumeVerdict: invokeResumeRejected(handle).verdict,
+      resumeVerdict: capResume.verdict,
       sessionId,
       cwd,
     });
@@ -424,6 +486,7 @@ function createSessionHarness({
 
   const learnSessionId = (id, options = {}) => {
     if (typeof id !== "string" || id === "") return false;
+    const previous = sessionId;
     sessionId = id;
     const expected = options.verify ?? id;
     if (resumeId !== null && expected !== resumeId) {
@@ -434,14 +497,25 @@ function createSessionHarness({
         return false;
       }
     }
+    if (previous !== id && resumeMismatch !== true) {
+      emit({ type: "session_id", cwd });
+    }
     return true;
   };
 
   const markClosed = (exitInfo = {}) => {
     isClosed = true;
+    const capResume = invokeResumeRejected(handle);
+    const resolvedResumeRejected = resolveHarnessResumeRejected(exitInfo.resumeRejected, {
+      capVerdict: capResume.verdict,
+      cleanExit: exitInfo.cleanExit === true,
+      resumeFailed: exitInfo.resumeFailed,
+      includeEverSettled: true,
+    });
     finish({
       ok: false,
       resumeFailed: exitInfo.resumeFailed ?? (resumeId !== null && !everSettledTerminal),
+      resumeRejected: resolvedResumeRejected,
       error: exitInfo.error ?? "session is closed",
       ...(typeof exitInfo.cleanExit === "boolean" ? { cleanExit: exitInfo.cleanExit } : {}),
     });
@@ -462,6 +536,12 @@ function createSessionHarness({
     get sessionId() {
       return sessionId;
     },
+    get resumeId() {
+      return resumeId;
+    },
+    get resumeMismatch() {
+      return resumeMismatch;
+    },
     get closed() {
       return isClosed;
     },
@@ -473,11 +553,16 @@ function createSessionHarness({
     },
     async send(prompt, options = {}) {
       if (isClosed) {
+        const capResume = invokeResumeRejected(handle);
         return {
           ok: false,
           error: "session is closed",
+          resumeRejected: resolveHarnessResumeRejected(undefined, {
+            capVerdict: capResume.verdict,
+            includeEverSettled: true,
+          }),
           terminalObserved: invokeTerminalObserved(handle).observed,
-          resumeVerdict: invokeResumeRejected(handle).verdict,
+          resumeVerdict: capResume.verdict,
           sessionId,
           cwd,
         };
@@ -502,11 +587,19 @@ function createSessionHarness({
         }
         if (opened?.ok !== true) {
           isClosed = true;
+          const capResume = invokeResumeRejected(handle);
+          const resolvedResumeRejected = resolveHarnessResumeRejected(opened?.resumeRejected, {
+            capVerdict: capResume.verdict,
+            cleanExit: opened?.cleanExit === true,
+          });
           return {
             ok: false,
             resumeFailed: resumeId !== null,
+            resumeMismatch,
+            resumeRejected: resolvedResumeRejected,
+            toolsObserved: 0,
             terminalObserved: invokeTerminalObserved(handle).observed,
-            resumeVerdict: invokeResumeRejected(handle).verdict,
+            resumeVerdict: capResume.verdict,
             error: opened?.error ?? "session could not be opened",
             ...(typeof opened?.cleanExit === "boolean" ? { cleanExit: opened.cleanExit } : {}),
             sessionId,
@@ -514,11 +607,17 @@ function createSessionHarness({
           };
         }
         if (isClosed) {
+          const capResume = invokeResumeRejected(handle);
           return {
             ok: false,
             error: "session is closed",
+            resumeRejected: resolveHarnessResumeRejected(undefined, {
+              capVerdict: capResume.verdict,
+              includeEverSettled: true,
+            }),
+            toolsObserved: 0,
             terminalObserved: invokeTerminalObserved(handle).observed,
-            resumeVerdict: invokeResumeRejected(handle).verdict,
+            resumeVerdict: capResume.verdict,
             sessionId,
             cwd,
           };
@@ -542,6 +641,8 @@ function createSessionHarness({
             : opts.turnToolMs !== undefined
               ? Number(opts.turnToolMs)
               : DEFAULT_TURN_TOOL_MS;
+      toolsObservedInTurn = 0;
+      seenToolIdsInTurn.clear();
       turnTerminalObserved = false;
       skills.resetTurn();
       return new Promise((resolveTurn) => {
@@ -636,6 +737,12 @@ function createSessionHarness({
     get sessionId() {
       return sessionId;
     },
+    get resumeId() {
+      return resumeId;
+    },
+    get resumeMismatch() {
+      return resumeMismatch;
+    },
     get closed() {
       return isClosed;
     },
@@ -652,6 +759,7 @@ function createSessionHarness({
       sessionId = id;
     },
     learnSessionId,
+    recordToolCall,
     activity,
     toolStart,
     toolEnd,
@@ -825,6 +933,7 @@ export function createPerSessionAdapter(spec) {
             return driver.inFlight;
           },
           skills: driver.skills,
+          recordToolCall: driver.recordToolCall,
           isCurrentTurn: () => driver.inFlight,
           activity: driver.activity,
           toolStart: driver.toolStart,
@@ -877,12 +986,16 @@ export function createPerSessionAdapter(spec) {
           onStdinError: (err) => {
             const msg = `session stdin closed: ${err.message}`;
             spec.onClosed?.(ctx, msg);
-            driver.finish({ ok: false, error: msg });
+            driver.finish({ ok: false, error: msg, resumeRejected: RESUME_REJECTED.NOT_REJECTED });
           },
           onSpawnError: (err) => {
             const msg = `spawn error: ${err.message}`;
             spec.onClosed?.(ctx, msg);
-            driver.markClosed({ error: msg, cleanExit: false });
+            driver.markClosed({
+              error: msg,
+              cleanExit: false,
+              resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+            });
           },
           onExit: (exit) => {
             spec.onClosed?.(ctx, exit.message);
@@ -1177,6 +1290,7 @@ export function createJsonRpcAdapter(spec) {
             item.routeId = id;
           },
           skills: driver.skills,
+          recordToolCall: driver.recordToolCall,
           isCurrentTurn: () => driver.inFlight,
           activity: driver.activity,
           toolStart: driver.toolStart,

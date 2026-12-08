@@ -697,6 +697,7 @@ describe("codex session capabilities — BM-11 fail-closed contract and tri-stat
     const missingOutcome = await resumedMissing.send("hello", { timeoutMs: 5000 });
     assert.equal(missingOutcome.ok, false);
     assert.equal(missingOutcome.terminalObserved, false);
+    assert.equal(missingOutcome.resumeRejected, RESUME_VERDICT.UNKNOWN);
     const vUnknown = invokeResumeRejected(resumedMissing);
     assert.equal(vUnknown.verdict, RESUME_VERDICT.UNKNOWN);
     assert.equal(vUnknown.checked, false);
@@ -728,6 +729,7 @@ rl.on("line", (line) => {
     const resumedInitFail = poolInitFail.openSession({ cwd: f.app, sessionId: "th-existing", role: "worker" });
     const initFailOutcome = await resumedInitFail.send("hello", { timeoutMs: 5000 });
     assert.equal(initFailOutcome.ok, false);
+    assert.equal(initFailOutcome.resumeRejected, RESUME_VERDICT.UNKNOWN);
     const vInitFail = invokeResumeRejected(resumedInitFail);
     assert.equal(vInitFail.verdict, RESUME_VERDICT.UNKNOWN);
     assert.equal(vInitFail.checked, false);
@@ -757,6 +759,8 @@ rl.on("line", (line) => {
     const rejectOutcome = await resumedReject.send("hello", { timeoutMs: 5000 });
     assert.equal(rejectOutcome.ok, false);
     assert.equal(rejectOutcome.resumeVerdict, RESUME_VERDICT.REJECTED);
+    assert.equal(rejectOutcome.resumeRejected, RESUME_VERDICT.REJECTED);
+    assert.equal(rejectOutcome.toolsObserved, 0);
     const vRej = invokeResumeRejected(resumedReject);
     assert.equal(vRej.verdict, RESUME_VERDICT.REJECTED);
     assert.equal(vRej.checked, true);

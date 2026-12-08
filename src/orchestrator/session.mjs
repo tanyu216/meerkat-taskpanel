@@ -68,7 +68,7 @@ import {
   readInterruptRequestIndex,
   removeInterruptRequest,
 } from "./interrupts.mjs";
-import { createKindPool } from "./kind-session.mjs";
+import { createKindPool, invokeResumeRejected } from "./kind-session.mjs";
 import { agentPaths } from "./options.mjs";
 import { createQuestionLane } from "./question-lane.mjs";
 import { createSessionDrains } from "./session-drains.mjs";
@@ -95,6 +95,15 @@ import {
   isRetryableFailureReason,
   isTransientTurnError,
 } from "./turn-errors.mjs";
+import {
+  RESUME_REJECTED,
+  canInPlaceFreshRerun,
+  evaluateSessionPoison,
+  isPoisonedSession,
+  mergePoisonedSessions,
+  resolveResumeRejected,
+  retirePoisonedSession,
+} from "./resume-lifecycle.mjs";
 import {
   appendWorkerTurn,
   buildWorkerDispatchPrompt,
@@ -125,6 +134,7 @@ import {
   ensureStateDir,
   isQuestionRow,
   isTerminalCardRow,
+  pinCardSession,
   pruneCards,
   readCards,
   readJsonFile,
@@ -719,10 +729,33 @@ export function createSessionPool(input = {}) {
     return { reaped: victims.length, killed: survivors.length };
   }
 
+  function effectiveEntrySessionId(entry) {
+    if (entry?.handle?.resumeMismatch === true) return entry.sessionId ?? null;
+    return entry?.handle?.sessionId ?? entry?.sessionId ?? null;
+  }
+
+  function isResumeMismatchEvent(entry, event) {
+    if (event?.resumeMismatch === true || entry?.handle?.resumeMismatch === true) return true;
+    const requested = entry?.handle?.resumeId ?? entry?.resumeId ?? null;
+    return (
+      typeof requested === "string" &&
+      requested !== "" &&
+      typeof event?.sessionId === "string" &&
+      event.sessionId !== "" &&
+      event.sessionId !== requested
+    );
+  }
+
   function workerPersistRecord(entry, previous = {}) {
     if (entry.busy === true) sampleActiveTurnDuration(entry);
     const worker = entry.worker ?? {};
     const pid = entry.handle?.pid ?? null;
+    const poisonedSessions = mergePoisonedSessions(
+      previous.poisonedSessions,
+      worker.poisonedSessions,
+    );
+    const rawSessionId = effectiveEntrySessionId(entry);
+    const sessionId = isPoisonedSession(poisonedSessions, rawSessionId) ? null : rawSessionId;
     return {
       ...previous,
       kind: "worker-session",
@@ -744,7 +777,8 @@ export function createSessionPool(input = {}) {
       agent: worker.agent ?? previous.agent ?? null,
       agentRole: worker.agentRole ?? previous.agentRole ?? null,
       queueId: worker.queueId ?? previous.queueId ?? null,
-      sessionId: entry.handle?.sessionId ?? entry.sessionId ?? null,
+      sessionId,
+      poisonedSessions,
       pid,
       pidStart: startTokenFor(entry, pid),
       generation: worker.generation ?? previous.generation ?? 1,
@@ -838,6 +872,83 @@ export function createSessionPool(input = {}) {
   /** @param {string} key */
   function storedSession(key) {
     return state.projects?.[key] ?? null;
+  }
+
+  /**
+   * Retire a poisoned native session id on both the live worker entry and
+   * durable `state.projects` so it can never be resumed a second time (BM-09).
+   */
+  function retireEntrySession(entry, sessionId, reason) {
+    const sid = typeof sessionId === "string" && sessionId.trim() !== "" ? sessionId.trim() : null;
+    if (sid === null || entry === null || entry === undefined) return false;
+    const at = nowIso(now);
+    const key = entry.key;
+    const stored = state.projects?.[key];
+    const current = mergePoisonedSessions(stored?.poisonedSessions, entry.worker?.poisonedSessions);
+    const retired = retirePoisonedSession(current, sid, { reason, at });
+    if (entry.worker !== undefined && entry.worker !== null) {
+      entry.worker.poisonedSessions = retired.list;
+      entry.worker.needsReplay = true;
+    }
+    if (entry.sessionId === sid) entry.sessionId = null;
+    if (stored !== undefined) {
+      state.projects[key] = {
+        ...stored,
+        poisonedSessions: retired.list,
+        ...(stored.sessionId === sid ? { sessionId: null } : {}),
+        needsReplay: true,
+      };
+    }
+    if (retired.added) {
+      log(`session: ${key} retired poisoned session ${sid} (${reason})`, {
+        level: "warn",
+        event: "session_poisoned",
+        key,
+        card: entry.worker?.card ?? null,
+        sessionId: sid,
+        reason,
+      });
+    }
+    return retired.added;
+  }
+
+  /**
+   * Asynchronously pin an adapter-emitted session id into the queue row's
+   * empty `session_id` slot (BM-09). Serialized per entry and drained before
+   * settlement/close; works even if the row already became `interrupted`.
+   */
+  function pinEntrySessionAsync(entry, sessionId) {
+    const sid = typeof sessionId === "string" && sessionId.trim() !== "" ? sessionId.trim() : null;
+    const queueId = entry?.worker?.queueId ?? null;
+    if (sid === null || queueId === null) return;
+    const expectedGeneration = Number(entry?.worker?.dispatchGen ?? 0);
+    const fence =
+      Number.isInteger(expectedGeneration) && expectedGeneration > 0
+        ? { expectedGeneration }
+        : {};
+    const prev = entry.pinPromise ?? Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(() => {
+        const res = pinCardSession(stateDir, queueId, sid, fence);
+        if (res.ok !== true) {
+          log(`session: ${entry.key} async session pin failed: ${res.error ?? "unknown error"}`, {
+            level: "warn",
+            event: "session_pin_failed",
+            key: entry.key,
+            queueId,
+            sessionId: sid,
+          });
+        }
+      });
+    entry.pinPromise = next;
+  }
+
+  /** Wait for any in-flight async session pin before settling or closing. */
+  async function drainSessionPin(entry) {
+    if (entry?.pinPromise !== undefined && entry?.pinPromise !== null) {
+      await entry.pinPromise.catch(() => {});
+    }
   }
 
   /**
@@ -937,6 +1048,10 @@ export function createSessionPool(input = {}) {
     // A role migrated to another platform is a new generation: never resume a
     // native session id on a CLI that did not create it.
     const sameKind = typeof stored?.actorKind !== "string" || stored.actorKind === actorKind;
+    const poisonedSessions = mergePoisonedSessions(
+      stored?.poisonedSessions,
+      row?.poisoned_sessions,
+    );
     let plan =
       worker.forceReplay === true
         ? {
@@ -955,7 +1070,24 @@ export function createSessionPool(input = {}) {
               workspaceCreatedAt: worker.workspace?.created_at ?? null,
               now: now(),
               maxAgeMs: sessionMaxAgeMs,
+              poisonedSessions,
             });
+    // BM-09 — a retry row that declined session inheritance or whose stored id
+    // was retired as poisoned must never resume that session id.
+    if (
+      plan.mode === "resume" &&
+      (isPoisonedSession(poisonedSessions, plan.sessionId) ||
+        (row?.session_inherited === false && (row?.session_id ?? null) === null))
+    ) {
+      plan = {
+        mode: "replay",
+        generation: plan.generation,
+        reason: isPoisonedSession(poisonedSessions, plan.sessionId)
+          ? "session poisoned (retired)"
+          : "retry declined session inheritance",
+        poisoned: isPoisonedSession(poisonedSessions, plan.sessionId),
+      };
+    }
     // A rework whose live process is gone replays the previous round's bounded
     // transcript in a new native session; the full native history is never
     // loaded. A one-shot reset, or a previous record from another agent, actor
@@ -1035,6 +1167,7 @@ export function createSessionPool(input = {}) {
       role: laneRole,
       actorKind,
       handle,
+      resumeId,
       sessionId: resumeId,
       startedAt: nowIso(now),
       lastUsedAt: nowIso(now),
@@ -1078,6 +1211,7 @@ export function createSessionPool(input = {}) {
               ? "resumed_by_replay"
               : "fresh",
         needsReplay: plan.mode === "replay",
+        poisonedSessions,
         blocked: false,
         lastResumeAt: stored?.lastResumeAt ?? carry?.source?.lastResumeAt ?? null,
         lastError: stored?.lastError ?? null,
@@ -1109,9 +1243,23 @@ export function createSessionPool(input = {}) {
       // The session is already open: a second handoff for the same card is a
       // resume turn, not a fresh briefing. The live id comes from the adapter
       // once it has spoken; before that the first turn is still in flight.
-      if (isWorkerKey(key) && open.worker !== undefined && open.worker.planMode !== "replay") {
-        const liveId = open.handle?.sessionId ?? open.sessionId ?? null;
-        if (liveId !== null && liveId !== undefined && liveId !== "") {
+      if (isWorkerKey(key) && open.worker !== undefined) {
+        const liveId = effectiveEntrySessionId(open);
+        const poisoned = mergePoisonedSessions(
+          open.worker.poisonedSessions,
+          state.projects?.[key]?.poisonedSessions,
+          options?.worker?.row?.poisoned_sessions,
+        );
+        if (
+          open.handle?.resumeMismatch === true ||
+          (liveId !== null && isPoisonedSession(poisoned, liveId)) ||
+          (options?.worker?.row?.session_inherited === false && open.worker.planMode === "resume")
+        ) {
+          sessions.delete(key);
+          Promise.resolve(open.handle?.close?.()).catch(() => {});
+          return openWorkerSession(key, options);
+        }
+        if (open.worker.planMode !== "replay" && liveId !== null && liveId !== undefined && liveId !== "") {
           open.worker.planMode = "resume";
           open.worker.reason = "same-round re-dispatch";
         }
@@ -1162,6 +1310,7 @@ export function createSessionPool(input = {}) {
       role: options.role,
       actorKind,
       handle,
+      resumeId,
       sessionId: resumeId,
       startedAt: nowIso(now),
       lastUsedAt: nowIso(now),
@@ -1198,6 +1347,22 @@ export function createSessionPool(input = {}) {
       await closeEntry(entry, { dropSession: true });
       entry = null;
     }
+    if (entry !== null && isWorkerKey(key) && entry.worker !== undefined) {
+      const liveId = effectiveEntrySessionId(entry);
+      const poisoned = mergePoisonedSessions(
+        entry.worker.poisonedSessions,
+        state.projects?.[key]?.poisonedSessions,
+        options?.worker?.row?.poisoned_sessions,
+      );
+      if (
+        entry.handle?.resumeMismatch === true ||
+        (liveId !== null && isPoisonedSession(poisoned, liveId)) ||
+        (options?.worker?.row?.session_inherited === false && entry.worker.planMode === "resume")
+      ) {
+        await closeEntry(entry, { dropSession: false });
+        entry = null;
+      }
+    }
     entry = entry ?? openSession(key, options);
     if (entry.handle.closed === true) {
       sessions.delete(key);
@@ -1211,7 +1376,31 @@ export function createSessionPool(input = {}) {
     const eventSession = matchEventSession(sessions.values(), event);
     if (eventSession !== null) {
       eventSession.lastUsedAt = nowIso(now);
-      if (event.type === "init" && typeof event.sessionId === "string") {
+      // BM-09 — as soon as the adapter emits a session id, pin it into the
+      // empty slot asynchronously (non-blocking, fill-empty-slot only). Never
+      // overwrite or pin a mismatched session id emitted after a rejected resume.
+      const resumeMismatched = isResumeMismatchEvent(eventSession, event);
+      if (
+        event.type === "session_id" &&
+        typeof event.sessionId === "string" &&
+        event.sessionId !== "" &&
+        !resumeMismatched
+      ) {
+        if (typeof eventSession.sessionId !== "string" || eventSession.sessionId === "") {
+          eventSession.sessionId = event.sessionId;
+          const telemetry = sessionTelemetryOf(eventSession);
+          if (telemetry !== null && telemetry.usageSession === null) {
+            const advanced = advanceUsageSession(telemetry, event.sessionId, now);
+            if (advanced !== telemetry) eventSession.worker.telemetry = advanced;
+          }
+          persistState();
+        }
+        pinEntrySessionAsync(eventSession, event.sessionId);
+      }
+      if (event.type === "tool_use" || event.type === "tool") {
+        eventSession.turnToolsObserved = Number(eventSession.turnToolsObserved ?? 0) + 1;
+      }
+      if (event.type === "init" && typeof event.sessionId === "string" && !resumeMismatched) {
         eventSession.sessionId = event.sessionId;
         // TP-0416 — the conversation switch happens **before** the model below
         // is recorded: a new native id restarts the counters (plan §5.3), and
@@ -1223,12 +1412,15 @@ export function createSessionPool(input = {}) {
           if (advanced !== telemetry) eventSession.worker.telemetry = advanced;
         }
         persistState();
+        if (event.sessionId !== "") {
+          pinEntrySessionAsync(eventSession, event.sessionId);
+        }
       }
       // TP-0416 — the runtime's model, on `init` (Claude/Codex) or the first
       // `message_end` (Pi). Kept as a set in first-seen order; P2 reorders by
       // output-token share once the cumulative usage is captured. Never derived
       // from `owner_kind`: a gateway can route one harness to any model.
-      if ((event.type === "init" || event.type === "model")
+      if (((event.type === "init" && !resumeMismatched) || event.type === "model")
         && typeof event.model === "string"
         && event.model.trim() !== "") {
         const model = event.model.trim();
@@ -1241,7 +1433,7 @@ export function createSessionPool(input = {}) {
       // TP-0480 — the runtime build rides `init` too, so the row can be complete
       // (model, conversation, build) while the turn still runs. The board write
       // is best-effort by construction: a refusal or a down board only logs.
-      if (event.type === "init") {
+      if (event.type === "init" && !resumeMismatched) {
         const telemetry = sessionTelemetryOf(eventSession);
         if (
           telemetry !== null
@@ -1381,6 +1573,7 @@ export function createSessionPool(input = {}) {
   }
 
   async function closeEntry(entry, { dropSession = false, boardStatus = SESSION_STATUS.CLOSED, analytics } = {}) {
+    await drainSessionPin(entry);
     await drainBoardSessionSync(entry);
     closeBoardSession(entry, boardStatus, analytics);
     try {
@@ -1400,14 +1593,32 @@ export function createSessionPool(input = {}) {
         // The transcript is best-effort state; a failed unlink must not block.
       }
     } else if (state.projects?.[entry.key] !== undefined) {
+      const poisonedSessions = isWorkerKey(entry.key)
+        ? mergePoisonedSessions(
+            state.projects[entry.key].poisonedSessions,
+            entry.worker?.poisonedSessions,
+          )
+        : undefined;
+      const rawSessionId = effectiveEntrySessionId(entry);
+      const safeSessionId =
+        poisonedSessions !== undefined && isPoisonedSession(poisonedSessions, rawSessionId)
+          ? null
+          : rawSessionId;
       state.projects[entry.key] = {
         ...state.projects[entry.key],
-        sessionId: entry.handle.sessionId ?? entry.sessionId ?? null,
+        sessionId: safeSessionId,
         pid: null,
         closedAt: nowIso(now),
         // A closed conversation is not running. Without this a mid-turn snapshot
         // (`status:"running"`) keeps the card out of the stale re-claim.
-        ...(isWorkerKey(entry.key) ? { status: "idle" } : {}),
+        ...(isWorkerKey(entry.key)
+          ? {
+              status: "idle",
+              poisonedSessions,
+              needsReplay:
+                entry.worker?.needsReplay === true || state.projects[entry.key].needsReplay === true,
+            }
+          : {}),
       };
     }
     persistState();
@@ -2132,6 +2343,9 @@ export function createSessionPool(input = {}) {
       }
       const run = async (entry, planMode, { skipOpener = false } = {}) => {
         entry.busy = true;
+        entry.turnToolsObserved = 0;
+        entry.worker.queueId = row.id;
+        entry.worker.dispatchGen = Number(row.dispatch_gen ?? 0);
         entry.worker.status = "running";
         persistState();
         try {
@@ -2276,12 +2490,46 @@ export function createSessionPool(input = {}) {
               ? `Role skill: ${job.skill.path} — read it before acting.\n\n`
               : "";
           appendWorkerTurn(stateDir, job.key, { kind: "dispatch", text: `${planMode} ${row.card}` });
+          // BM-09 — if the session already holds a native id (e.g. opened via
+          // JSON-RPC `open()` or inherited), pin the empty slot asynchronously
+          // before the turn runs; fill-empty-slot semantics prevent overwrite.
+          const preTurnSid = effectiveEntrySessionId(entry);
+          if (typeof preTurnSid === "string" && preTurnSid !== "") {
+            pinEntrySessionAsync(entry, preTurnSid);
+          }
           // No default wall-clock bound (ADR 0039); semantic watchdog bounds awake
           // idle silence vs tool-in-flight independently (BM-10 / TP-0583).
-          const result = await entry.handle.send(`${fallback}${prompt}`, {
+          const rawResult = await entry.handle.send(`${fallback}${prompt}`, {
             idleTimeoutMs: turnIdleMs,
             toolTimeoutMs: turnToolMs,
           });
+          const observedEvents = Number(entry.turnToolsObserved ?? 0);
+          let result = rawResult;
+          if (rawResult !== null && typeof rawResult === "object") {
+            const hasExplicitTools = Object.hasOwn(rawResult, "toolsObserved");
+            if (hasExplicitTools) {
+              const toolsObserved =
+                typeof rawResult.toolsObserved === "number" &&
+                Number.isInteger(rawResult.toolsObserved) &&
+                rawResult.toolsObserved >= 0
+                  ? Math.max(rawResult.toolsObserved, observedEvents)
+                  : observedEvents > 0
+                    ? observedEvents
+                    : rawResult.toolsObserved;
+              result = { ...rawResult, toolsObserved };
+            } else if (observedEvents > 0) {
+              // Only positive observed tool events prove side effects when the
+              // adapter omitted `toolsObserved`; never synthesize `0` (fail closed).
+              result = { ...rawResult, toolsObserved: observedEvents };
+            }
+            if (
+              typeof rawResult.sessionId === "string" &&
+              rawResult.sessionId !== "" &&
+              rawResult.resumeMismatch !== true
+            ) {
+              pinEntrySessionAsync(entry, rawResult.sessionId);
+            }
+          }
           if (result?.ok === true && skipOpener === true) {
             // The reopened conversation holds the skill (the adapter loaded it
             // at open) or the card prompt pointed at it; either way record it as
@@ -2327,7 +2575,50 @@ export function createSessionPool(input = {}) {
       entry = turn.current;
       usedPlan = turn.planMode;
       let outcome = turn.result;
-      if (outcome?.resumeFailed === true && usedPlan === "resume") {
+      const wasResume = usedPlan === "resume";
+      const kindPoolForProbe = getKindPool(entry.actorKind);
+      const capResume = invokeResumeRejected(entry.handle);
+      const probeResumeRejected =
+        typeof kindPoolForProbe?.probeResumeRejected === "function"
+          ? (res) => kindPoolForProbe.probeResumeRejected(res)
+          : capResume.checked === true
+            ? (res) =>
+                res?.resumeMismatch === true || res?.resumeRejected === RESUME_REJECTED.REJECTED
+                  ? RESUME_REJECTED.REJECTED
+                  : capResume.verdict
+            : null;
+      const resumeRejected = resolveResumeRejected(outcome, {
+        wasResume,
+        probe: probeResumeRejected,
+      });
+      if (outcome !== null && typeof outcome === "object") {
+        outcome = { ...outcome, resumeRejected };
+      }
+      const attemptedSessionId =
+        entry.handle?.resumeId ??
+        entry.resumeId ??
+        entry.sessionId ??
+        state.projects?.[job.key]?.sessionId ??
+        null;
+      if (resumeRejected === RESUME_REJECTED.REJECTED) {
+        retireEntrySession(entry, attemptedSessionId, "resume_rejected");
+        persistState();
+      }
+      let alreadyReran = false;
+      const rerunGate = canInPlaceFreshRerun({
+        wasResume,
+        resumeRejected,
+        toolsObserved: outcome?.toolsObserved,
+        alreadyReran,
+      });
+      if (rerunGate.allowed === true) {
+        alreadyReran = true;
+        log(`session: ${job.key} resume rejected with tools=0 — retrying once in a fresh session`, {
+          level: "info",
+          event: "resume_in_place_fresh_rerun",
+          card: row.card,
+          retiredSessionId: attemptedSessionId,
+        });
         await closeEntry(entry, { dropSession: false });
         entry = openSession(job.key, {
           cwd: job.dir,
@@ -2344,8 +2635,23 @@ export function createSessionPool(input = {}) {
         outcome = turn.result;
         entry.worker.resumeState = "resumed_by_replay";
         persistState();
+      } else if (wasResume && outcome?.ok !== true && resumeRejected === RESUME_REJECTED.REJECTED) {
+        log(
+          `session: ${job.key} resume rejected but in-place fresh rerun denied (${rerunGate.reason}, tools=${String(outcome?.toolsObserved)})`,
+          {
+            level: "warn",
+            event: "resume_in_place_rerun_denied",
+            card: row.card,
+            reason: rerunGate.reason,
+            toolsObserved: outcome?.toolsObserved ?? null,
+            retiredSessionId: attemptedSessionId,
+          },
+        );
+        if (outcome !== null && typeof outcome === "object") {
+          outcome = { ...outcome, inPlaceRerunDeniedReason: rerunGate.reason };
+        }
       }
-      return { outcome, plan: usedPlan };
+      return { outcome, plan: usedPlan, inPlaceReran: alreadyReran };
     };
 
     /**
@@ -2480,6 +2786,9 @@ export function createSessionPool(input = {}) {
     const { dir, lane, entry, cards: batch } = job;
     const row = batch[0];
     const review = lane === "reviewer";
+    // BM-09 — flush any in-flight async session pin before settlement reads or
+    // mutates `row.session_id` (toxicity inheritance & provenance).
+    await drainSessionPin(job.entry ?? entry);
     // TP-0125 — settlement priority: a turn the pool (or the pulse, or a
     // marker consumer) declared dead never spends an attempt, a timeout or a
     // recovery, whether it resolved or rejected. `abortEntry` may already
@@ -2513,7 +2822,7 @@ export function createSessionPool(input = {}) {
       }
       return dispatched;
     }
-    const { outcome, plan = null } = settledJob.value;
+    const { outcome, plan = null, inPlaceReran = false } = settledJob.value;
     // BM-08 — a stale dispatch that lost its generation fence before turn start
     // leaves the newer generation's queue row and board session untouched.
     if (outcome?.staleDispatch === true) {
@@ -2658,7 +2967,22 @@ export function createSessionPool(input = {}) {
       return dispatched;
     }
     const error = String(outcome?.error ?? `${review ? "review" : ROLE_LANE.WORKER} turn failed`);
-    if (plan === "replay" || outcome?.resumeFailed === true) {
+    const failureReason = classifyTurnError(outcome ?? error);
+    const resumeRejected = resolveResumeRejected(outcome, { wasResume: plan === "resume" });
+    const poison = evaluateSessionPoison({ failureReason, resumeRejected });
+    const activeSessionId =
+      resumeRejected === RESUME_REJECTED.REJECTED || outcome?.resumeMismatch === true
+        ? (entry.handle?.resumeId ??
+          entry.resumeId ??
+          entry.sessionId ??
+          state.projects?.[entry.key]?.sessionId ??
+          null)
+        : (effectiveEntrySessionId(entry) ?? state.projects?.[entry.key]?.sessionId ?? null);
+    if (
+      inPlaceReran === true ||
+      resumeRejected === RESUME_REJECTED.REJECTED ||
+      (plan === "replay" && !isRetryableFailureReason(failureReason))
+    ) {
       // A resume/replay that left a clean exit is the same transient failure as
       // a first turn: it never parks the card.
       if (isTransientTurnError(outcome)) {
@@ -2667,6 +2991,7 @@ export function createSessionPool(input = {}) {
           review,
           `session resume/replay failed: ${error}`,
           outcome,
+          { resumeRejected },
         );
         entry.worker.status = "idle";
         if (transientSettle.stale === true) return dispatched;
@@ -2686,9 +3011,16 @@ export function createSessionPool(input = {}) {
         // A review has no question lane of its own: the session record is not
         // marked blocked, and the queue's attempt budget is what stops it. At
         // the bound the card gets the same execution hold as a worker's.
-        const failedSettle = await settleFailedHandoff(row, true, `review session resume/replay failed: ${error}`);
+        const failedSettle = await settleFailedHandoff(
+          row,
+          true,
+          `review session resume/replay failed: ${error}`,
+          outcome,
+          { resumeRejected },
+        );
         entry.worker.status = "idle";
         if (failedSettle.stale === true) return dispatched;
+        if (poison.poisoned) retireEntrySession(entry, activeSessionId, poison.reason);
         entry.worker.lastError = error;
         await closeEntry(entry, {
           dropSession: true,
@@ -2704,7 +3036,7 @@ export function createSessionPool(input = {}) {
         ...dispatchFenceOf(row),
         status: QUEUE_STATUS.FAILED,
         error: `worker session resume/replay failed: ${error}`,
-        failureReason: classifyTurnError(error),
+        failureReason,
         delivery: {
           outcome: DELIVERY_OUTCOME.FAILED,
           report: error,
@@ -2723,6 +3055,7 @@ export function createSessionPool(input = {}) {
         entry.worker.status = "idle";
         return dispatched;
       }
+      if (poison.poisoned) retireEntrySession(entry, activeSessionId, poison.reason);
       entry.worker.lastError = error;
       entry.worker.status = "stale";
       entry.worker.blocked = true;
@@ -2763,7 +3096,7 @@ export function createSessionPool(input = {}) {
     }
     let settleResult = { terminal: false, stale: false };
     if (stillWorkable) {
-      settleResult = await settleFailedHandoff(row, review, error, outcome);
+      settleResult = await settleFailedHandoff(row, review, error, outcome, { resumeRejected });
       if (settleResult.stale === true) staleSettlement = true;
     }
     if (staleSettlement) {
@@ -2774,11 +3107,19 @@ export function createSessionPool(input = {}) {
       entry.worker.status = "idle";
       return dispatched;
     }
+    if (poison.poisoned) {
+      retireEntrySession(entry, activeSessionId, poison.reason);
+    }
     closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-    if (/closed|exited|spawn error|timed out/.test(error) || outcome?.cleanExit === true || outcome?.timedOut === true) {
-      // TP-0125 — a transient exit that reached its bound parks the card; the
-      // next claim is fresh. Every other close keeps the record for the
-      // same-round retry (or the blocked hold).
+    if (
+      poison.poisoned ||
+      /closed|exited|spawn error|timed out/.test(error) ||
+      outcome?.cleanExit === true ||
+      outcome?.timedOut === true
+    ) {
+      // TP-0125 / BM-09 / BM-10 — a transient exit that reached its bound parks
+      // the card; a poisoned or timed-out session is closed with its retirement
+      // recorded so the retry opens a fresh/replay handle instead of reusing it.
       await closeEntry(entry, {
         dropSession: isTransientTurnError(outcome) && settleResult.terminal === true,
         boardStatus: SESSION_STATUS.FAILED,
@@ -2971,10 +3312,12 @@ export function createSessionPool(input = {}) {
    * @param {string} error
    * @returns {Promise<{terminal: boolean}>}
    */
-  async function settleFailedHandoff(row, review, error, outcome = null) {
+  async function settleFailedHandoff(row, review, error, outcome = null, options = {}) {
     // A transient exit has its own counter and its own interrupt re-check;
     // dispatch first so that arm is guarded by `settleTransientHandoff` alone.
-    if (isTransientTurnError(outcome ?? error)) return settleTransientHandoff(row, review, error, outcome);
+    if (isTransientTurnError(outcome ?? error)) {
+      return settleTransientHandoff(row, review, error, outcome, options);
+    }
     // TP-0125 — a marker can arrive during the settle's own awaits (a board
     // re-read, a comment write). It outranks the failure: the card left the
     // claim cycle, so this turn must not spend an attempt.
@@ -3042,6 +3385,7 @@ export function createSessionPool(input = {}) {
       ...dispatchFenceOf(row),
       error,
       failureReason: reason,
+      resumeRejected: options.resumeRejected ?? null,
       delivery: {
         outcome: DELIVERY_OUTCOME.FAILED,
         report: error,
@@ -3107,7 +3451,7 @@ export function createSessionPool(input = {}) {
    * @param {string} error
    * @returns {Promise<{terminal: boolean, stale?: boolean}>}
    */
-  async function settleTransientHandoff(row, review, error, outcome = null) {
+  async function settleTransientHandoff(row, review, error, outcome = null, options = {}) {
     // TP-0125 — a claim-cycle exit outranks the transient failure: it spends
     // neither an attempt nor a recovery.
     if (isRowInterrupted(row)) {
@@ -3119,6 +3463,7 @@ export function createSessionPool(input = {}) {
       ...dispatchFenceOf(row),
       error,
       failureReason: classifyTurnError(outcome ?? error),
+      resumeRejected: options.resumeRejected ?? null,
     });
     if (result.ok !== true) {
       log(

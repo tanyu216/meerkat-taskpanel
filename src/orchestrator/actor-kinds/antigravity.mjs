@@ -358,6 +358,7 @@ const antigravityPool = createJsonRpcAdapter({
 
     if (kind === "tool_call") {
       const id = typeof update.toolCallId === "string" && update.toolCallId !== "" ? update.toolCallId : null;
+      ctx.recordToolCall?.(id);
       if (isTerminalToolStatus(update.status)) {
         ctx.toolEnd(id);
       } else {
@@ -385,6 +386,7 @@ const antigravityPool = createJsonRpcAdapter({
         ctx.activity(kind);
       }
       if (id === null) return;
+      ctx.recordToolCall?.(id);
       const existing = ctx.skills.getTool(id) ?? { toolName: "", kind: "", rawInput: {} };
       ctx.skills.beginTool(id, {
         toolName: String(update.toolName ?? update.title ?? existing.toolName),

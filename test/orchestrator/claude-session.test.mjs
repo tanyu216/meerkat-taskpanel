@@ -95,6 +95,13 @@ rl.on("line", (line) => {
       parent_tool_use_id: "sub-1",
     });
   }
+  if (text.includes("TOOL_NO_ID")) {
+    process.stdout.write(JSON.stringify({
+      type: "assistant",
+      session_id: sid,
+      message: { content: [{ type: "tool_use", name: "Bash", input: { command: "echo hi" } }] },
+    }) + "\\n");
+  }
   if (text.includes("HANG")) return;
   if (text.includes("ERR_SUCCESS_SUBTYPE")) {
     process.stdout.write(JSON.stringify({
@@ -700,6 +707,17 @@ describe("claude session telemetry — the skill evidence (TP-0419)", () => {
       "slash:meerkat-cli",
     ]);
   });
+
+  it("counts tool_use blocks in toolsObserved even when block.id is missing (BM-09)", async (t) => {
+    const f = fixture(t);
+    const pool = createClaudePool({ opts: {}, log: f.log, bin: f.bin });
+    t.after(() => pool.close());
+    const handle = pool.openSession({ cwd: f.project, role: "worker" });
+    const outcome = await handle.send("TOOL_NO_ID", { timeoutMs: 5000 });
+    assert.equal(outcome.ok, true, outcome.error);
+    assert.equal(outcome.toolsObserved, 1, "tool_use without string id must still be counted");
+    await handle.close();
+  });
 });
 
 describe("claude session — BM-10 tool-aware semantic watchdog", () => {
@@ -905,5 +923,38 @@ rl.on("line", () => {
     assert.equal(vRej.checked, true);
     assert.equal(vRej.rejected, true);
     assert.equal(vRej.reason, CAPABILITY_REASON.RESUME_SESSION_ID_MISMATCH);
+    assert.equal(misOutcome.resumeRejected, RESUME_VERDICT.REJECTED);
+
+    // 4. Confirmed resume (matching session_id) followed by non-zero crash ->
+    //    resumeRejected must stay consistent with resumeVerdict ("not_rejected"), not "unknown".
+    const crashAfterConfirmBin = join(f.dir, "crash-after-confirm-claude.mjs");
+    writeFileSync(
+      crashAfterConfirmBin,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => {
+  process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-confirmed" }) + "\\n");
+  setTimeout(() => process.exit(1), 20);
+});
+`,
+      "utf8",
+    );
+    chmodSync(crashAfterConfirmBin, 0o755);
+    const poolCrashConfirmed = createClaudePool({ opts: {}, bin: crashAfterConfirmBin, log: () => {} });
+    t.after(() => poolCrashConfirmed.close());
+    const resumedConfirmed = poolCrashConfirmed.openSession({
+      cwd: f.project,
+      sessionId: "sid-confirmed",
+      role: "worker",
+    });
+    const crashConfirmedOut = await resumedConfirmed.send("hello", { timeoutMs: 5000 });
+    assert.equal(crashConfirmedOut.ok, false);
+    assert.equal(crashConfirmedOut.resumeVerdict, RESUME_VERDICT.NOT_REJECTED);
+    assert.equal(
+      crashConfirmedOut.resumeRejected,
+      RESUME_VERDICT.NOT_REJECTED,
+      "confirmed resume crash must report resumeRejected === not_rejected consistently with resumeVerdict",
+    );
   });
 });

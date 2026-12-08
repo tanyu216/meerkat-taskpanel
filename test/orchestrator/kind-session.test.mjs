@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import {
+  RESUME_VERDICT,
   agentEnvKey,
   composeRoleSystemPrompt,
   createJsonRpcAdapter,
@@ -26,6 +27,7 @@ import {
   FAILURE_REASON,
   isTransientTurnError,
 } from "../../src/orchestrator/turn-errors.mjs";
+import { RESUME_REJECTED } from "../../src/orchestrator/resume-lifecycle.mjs";
 
 const temps = [];
 function makeTempDir() {
@@ -175,6 +177,7 @@ describe("createPerSessionAdapter — lifecycle, EPIPE, cleanExit, and TP-0419 s
 
   it("marks resumeFailed when runtime returns a mismatched sessionId", async () => {
     const dir = makeTempDir();
+    const events = [];
     const bin = makeFakeCli(
       dir,
       "mismatch.mjs",
@@ -184,12 +187,89 @@ describe("createPerSessionAdapter — lifecycle, EPIPE, cleanExit, and TP-0419 s
       });
       `,
     );
-    const pool = createEchoPool({ opts: {}, log: () => {}, bin });
+    const pool = createEchoPool({ opts: {}, log: () => {}, bin, onEvent: (e) => events.push(e) });
     const session = pool.openSession({ cwd: dir, sessionId: "expected-id" });
+    assert.equal(session.resumeId, "expected-id", "handle exposes the requested resumeId before send");
+    assert.equal(session.resumeMismatch, false);
     const res = await session.send("go");
     assert.equal(res.resumeFailed, true);
+    assert.equal(res.resumeMismatch, true);
+    assert.equal(res.resumeRejected, RESUME_REJECTED.REJECTED);
     assert.equal(res.sessionId, "other-id");
+    assert.equal(session.resumeId, "expected-id", "handle preserves original resumeId after mismatch");
+    assert.equal(session.resumeMismatch, true, "handle exposes resumeMismatch=true after mismatch");
+    assert.equal(
+      events.filter((e) => e.type === "session_id").length,
+      0,
+      "mismatch must not emit session_id pin event for the mismatched new id",
+    );
     await pool.close();
+  });
+
+  it("emits early session_id event, counts toolsObserved per turn, and reports tri-state resumeRejected", async () => {
+    const dir = makeTempDir();
+    const events = [];
+    const bin = makeFakeCli(
+      dir,
+      "bm09-harness.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const { prompt } = JSON.parse(line);
+        if (prompt === "with-tools") {
+          console.log(JSON.stringify({ type: "tool_start", sessionId: "early-sid-1", id: "t-1", obs: { kind: "file-read", path: "/skills/a/SKILL.md" } }));
+          console.log(JSON.stringify({ type: "tool_end", id: "t-1", ok: true }));
+          console.log(JSON.stringify({ type: "done", result: "ran-tool" }));
+          return;
+        }
+        if (prompt === "no-tools") {
+          console.log(JSON.stringify({ type: "done", result: "clean" }));
+          return;
+        }
+        if (prompt === "crash-1") {
+          process.exit(1);
+        }
+        if (prompt === "crash-0") {
+          process.exit(0);
+        }
+      });
+      `,
+    );
+
+    const pool = createEchoPool({ opts: {}, log: () => {}, bin, onEvent: (e) => events.push(e) });
+    const s = pool.openSession({ cwd: dir });
+    const r1 = await s.send("with-tools");
+    assert.equal(r1.ok, true);
+    assert.equal(r1.toolsObserved, 1);
+    assert.equal(r1.resumeRejected, RESUME_REJECTED.NOT_REJECTED);
+    const sidEvents = events.filter((e) => e.type === "session_id");
+    assert.equal(sidEvents.length, 1, "learnSessionId emits session_id immediately on first id");
+    assert.equal(sidEvents[0].sessionId, "early-sid-1");
+
+    const r2 = await s.send("no-tools");
+    assert.equal(r2.ok, true);
+    assert.equal(r2.toolsObserved, 0, "toolsObserved resets to 0 on next turn");
+    await pool.close();
+
+    // Opaque non-zero exit on resume -> fail-closed unknown (not rejected, not not_rejected).
+    const pUnknown = createEchoPool({ opts: {}, log: () => {}, bin });
+    const sUnknown = pUnknown.openSession({ cwd: dir, sessionId: "sid-resumed" });
+    const rUnknown = await sUnknown.send("crash-1");
+    assert.equal(rUnknown.ok, false);
+    assert.equal(rUnknown.resumeFailed, true);
+    assert.equal(rUnknown.resumeRejected, RESUME_REJECTED.UNKNOWN);
+    assert.equal(rUnknown.toolsObserved, 0);
+    await pUnknown.close();
+
+    // Clean exit on resume -> checked not_rejected.
+    const pClean = createEchoPool({ opts: {}, log: () => {}, bin });
+    const sClean = pClean.openSession({ cwd: dir, sessionId: "sid-resumed" });
+    const rClean = await sClean.send("crash-0");
+    assert.equal(rClean.ok, false);
+    assert.equal(rClean.cleanExit, true);
+    assert.equal(rClean.resumeRejected, RESUME_REJECTED.NOT_REJECTED);
+    await pClean.close();
   });
 });
 
@@ -706,6 +786,94 @@ describe("semantic turn watchdog integration (BM-10) — per-session & JSON-RPC"
       });
       assert.equal(t2.ok, true, `turn 2 must not be killed by late turn 1 error: ${t2.error}`);
       assert.equal(t2.result, "turn2-clean");
+    } finally {
+      await pool.close();
+    }
+  });
+});
+
+describe("BM-09 + BM-11 resumeVerdict / resumeRejected consistency in kind-session", () => {
+  const createCapRpcPool = createJsonRpcAdapter({
+    actorKind: "cap-rpc",
+    defaultBin: "cap-rpc",
+    serverArgs: () => [],
+    capabilities: {
+      terminalObserved: true,
+      resumeRejected: true,
+    },
+    async handshake({ requestRaw }) {
+      await requestRaw("initialize", {});
+    },
+    routeKey: (_m, p) => p?.sid,
+    async open({ cwd, sessionId: resumeId }, ctx) {
+      let res;
+      try {
+        res = await ctx.rpc.request(resumeId === null ? "open" : "resume", { cwd, sessionId: resumeId });
+      } catch (err) {
+        if (resumeId !== null && err?.fromServer === true && err?.rpcMethod === "resume") {
+          ctx.recordResumeVerdict(RESUME_VERDICT.REJECTED, "resume_rpc_rejected");
+        }
+        throw err;
+      }
+      ctx.setRouteId(res.sid);
+      ctx.learnSessionId(res.sid, { strict: true });
+      if (resumeId !== null) {
+        ctx.recordResumeVerdict(RESUME_VERDICT.NOT_REJECTED, "resume_confirmed");
+      }
+      return { ok: true };
+    },
+    send(prompt, ctx) {
+      return ctx.rpc
+        .request("prompt", { sid: ctx.sessionId, prompt })
+        .then((res) => ctx.finish({ ok: true, terminal: true, result: res.text }));
+    },
+    onNotification() {},
+  });
+
+  it("folds checked BM-11 rejected and not_rejected verdicts into outcome.resumeRejected", async () => {
+    const dir = makeTempDir();
+    const bin = makeFakeCli(
+      dir,
+      "fake-cap-rpc.mjs",
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+        } else if (msg.method === "resume") {
+          if (msg.params.sessionId === "dead-sid") {
+            console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "session not found" } }));
+            return;
+          }
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sid: msg.params.sessionId } }));
+        } else if (msg.method === "prompt") {
+          if (msg.params.prompt === "CRASH_AFTER_CONFIRM") {
+            process.exit(1);
+          }
+          console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { text: "ok" } }));
+        }
+      });
+      `,
+    );
+
+    const pool = createCapRpcPool({ opts: {}, log: () => {}, bin });
+    try {
+      // 1. Server JSON-RPC resume rejection -> both resumeVerdict and resumeRejected are "rejected".
+      const rejectedHandle = pool.openSession({ cwd: dir, sessionId: "dead-sid" });
+      const rejectedOut = await rejectedHandle.send("hello");
+      assert.equal(rejectedOut.ok, false);
+      assert.equal(rejectedOut.resumeVerdict, RESUME_VERDICT.REJECTED);
+      assert.equal(rejectedOut.resumeRejected, RESUME_REJECTED.REJECTED);
+      assert.equal(rejectedOut.toolsObserved, 0);
+
+      // 2. Confirmed resume followed by mid-turn crash -> both resumeVerdict and resumeRejected are "not_rejected".
+      const confirmedHandle = pool.openSession({ cwd: dir, sessionId: "healthy-sid" });
+      const crashedOut = await confirmedHandle.send("CRASH_AFTER_CONFIRM");
+      assert.equal(crashedOut.ok, false);
+      assert.equal(crashedOut.resumeVerdict, RESUME_VERDICT.NOT_REJECTED);
+      assert.equal(crashedOut.resumeRejected, RESUME_REJECTED.NOT_REJECTED);
     } finally {
       await pool.close();
     }

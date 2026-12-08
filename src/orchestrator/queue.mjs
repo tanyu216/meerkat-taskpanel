@@ -26,6 +26,12 @@ import { acquireFileLock, releaseFileLock } from "../foundation/file-lock.mjs";
 
 import { writeDeliveryRecord } from "./deliveries.mjs";
 import { readJsonFile, writeJsonFile } from "./loop-store.mjs";
+import {
+  decideRetrySessionInheritance,
+  mergePoisonedSessions,
+  normalizePoisonedSessions,
+  retirePoisonedSession,
+} from "./resume-lifecycle.mjs";
 export { readJsonFile, writeJsonFile } from "./loop-store.mjs";
 
 // The names live in the shared foundation module now; re-exported because this
@@ -271,6 +277,13 @@ function continuityFields(row) {
   };
 }
 
+/** @param {unknown} value @returns {string|null} */
+function nonEmptySessionId(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
 /** The canonical shape of one queue row. */
 function normaliseRow(row, id = undefined) {
   return {
@@ -321,6 +334,12 @@ function normaliseRow(row, id = undefined) {
     // whitelist reads. `null` until a settled failure writes it; a mutator
     // write without one clears it, the same latest-wins rule as `lastError`.
     failure_reason: row.failure_reason ?? null,
+    // BM-09 — session pointer lifecycle: pinned mid-flight (fill-empty-slot
+    // only), inherited across non-toxic retries, retired on positive poison.
+    session_id: nonEmptySessionId(row.session_id),
+    session_inherited: typeof row.session_inherited === "boolean" ? row.session_inherited : null,
+    poisoned_sessions: normalizePoisonedSessions(row.poisoned_sessions),
+    retry_of_id: nonEmptySessionId(row.retry_of_id),
   };
 }
 
@@ -534,6 +553,275 @@ function startCardDispatchUnlocked(stateDir, id, options = {}) {
 }
 
 /**
+ * Mid-flight session pin (BM-09): fill-empty-slot only, including terminal /
+ * interrupted (cancelled) rows for provenance.
+ *
+ * Semantics:
+ *   - If `entry.session_id` is empty (`null` or `""`), writes `sessionId` and
+ *     returns `{ ok: true, pinned: true, alreadyPinned: false }`.
+ *   - If `entry.session_id` is already populated, refuses to overwrite and
+ *     returns `{ ok: true, pinned: false, alreadyPinned: true, existingSessionId }`.
+ *   - Does NOT restrict `entry.status`: a row that transitioned to `interrupted`
+ *     (cancelled) or `done`/`failed` while the async pin was in flight still
+ *     fills its empty slot.
+ *   - When `expectedGeneration` is provided, refuses if `entry.dispatch_gen`
+ *     has moved to a newer generation (`stale: true`, BM-08 fence).
+ *
+ * @param {string} stateDir
+ * @param {string} id
+ * @param {string} sessionId
+ * @param {{expectedGeneration?: number|null}} [options]
+ * @returns {{ok: boolean, pinned: boolean, alreadyPinned: boolean, stale: boolean,
+ *   existingSessionId?: string|null, reason?: string|null, row: object|null, error: string|null}}
+ */
+export function pinCardSession(stateDir, id, sessionId, options = {}) {
+  const sid = nonEmptySessionId(sessionId);
+  if (sid === null) {
+    return {
+      ok: false,
+      pinned: false,
+      alreadyPinned: false,
+      stale: false,
+      reason: "empty_session_id",
+      row: null,
+      error: "session id must be a non-empty string",
+    };
+  }
+  return locked(
+    stateDir,
+    {
+      ok: false,
+      pinned: false,
+      alreadyPinned: false,
+      stale: false,
+      reason: "locked",
+      row: null,
+      error: null,
+    },
+    () => pinCardSessionUnlocked(stateDir, id, sid, options),
+  );
+}
+
+function pinCardSessionUnlocked(stateDir, id, sid, options = {}) {
+  const read = readCards(stateDir);
+  if (read.error !== null) {
+    return {
+      ok: false,
+      pinned: false,
+      alreadyPinned: false,
+      stale: false,
+      reason: "read_error",
+      row: null,
+      error: read.error,
+    };
+  }
+  const value = read.value;
+  const targetId = String(id ?? "");
+  const hasGenFence =
+    options.expectedGeneration !== undefined && options.expectedGeneration !== null;
+  const expectedGen = hasGenFence ? Number(options.expectedGeneration) : null;
+
+  let entry;
+  if (hasGenFence) {
+    // Prefer an exact generation match (in any status, including interrupted/terminal).
+    for (let i = value.cards.length - 1; i >= 0; i -= 1) {
+      const candidate = value.cards[i];
+      if (String(candidate.id) === targetId && Number(candidate.dispatch_gen ?? 0) === expectedGen) {
+        entry = candidate;
+        break;
+      }
+    }
+  }
+  if (entry === undefined) {
+    entry = value.cards.find((row) => String(row.id) === targetId && !isTerminalCard(row));
+  }
+  if (entry === undefined) {
+    for (let i = value.cards.length - 1; i >= 0; i -= 1) {
+      if (String(value.cards[i].id) === targetId) {
+        entry = value.cards[i];
+        break;
+      }
+    }
+  }
+  if (entry === undefined) {
+    return {
+      ok: true,
+      pinned: false,
+      alreadyPinned: false,
+      stale: false,
+      reason: "not_found",
+      row: null,
+      error: null,
+    };
+  }
+  if (hasGenFence && Number(entry.dispatch_gen ?? 0) !== expectedGen) {
+    return {
+      ok: true,
+      pinned: false,
+      alreadyPinned: false,
+      stale: true,
+      reason: "stale_dispatch",
+      row: entry,
+      error: null,
+    };
+  }
+  const existing = nonEmptySessionId(entry.session_id);
+  if (existing !== null) {
+    return {
+      ok: true,
+      pinned: false,
+      alreadyPinned: true,
+      stale: false,
+      existingSessionId: existing,
+      reason: "already_pinned",
+      row: entry,
+      error: null,
+    };
+  }
+  entry.session_id = sid;
+  const written = writeCards(stateDir, value);
+  return {
+    ok: written.ok,
+    pinned: written.ok,
+    alreadyPinned: false,
+    stale: false,
+    reason: written.ok ? null : "write_error",
+    row: written.ok ? entry : null,
+    error: written.error,
+  };
+}
+
+/**
+ * Build a retry child queue row from a failed/settled parent row (BM-09).
+ *
+ * Applies `decideRetrySessionInheritance`: clean failures inherit `session_id`
+ * (`session_inherited: true`), while toxic failures (or already-retired ids)
+ * retire the poisoned session into `poisoned_sessions` and drop `session_id`
+ * (`null`, `session_inherited: false`).
+ *
+ * @param {object} parentRow
+ * @param {{id?: string, failureReason?: string|null, resumeRejected?: string|null,
+ *   poisonedSessions?: unknown, now?: string, attempts?: number}} [options]
+ * @returns {{row: object, inherited: boolean, poisoned: boolean, reason: string}}
+ */
+export function buildRetryCardRow(parentRow, options = {}) {
+  const now = options.now ?? new Date().toISOString();
+  const existingPoisoned = mergePoisonedSessions(
+    parentRow?.poisoned_sessions,
+    options.poisonedSessions,
+  );
+  const parentSid = nonEmptySessionId(parentRow?.session_id);
+  const inheritance = decideRetrySessionInheritance({
+    sessionId: parentSid,
+    failureReason: options.failureReason ?? parentRow?.failure_reason ?? null,
+    resumeRejected: options.resumeRejected ?? null,
+    poisonedSessions: existingPoisoned,
+  });
+  const poisonedList =
+    inheritance.poisoned && parentSid !== null
+      ? retirePoisonedSession(existingPoisoned, parentSid, {
+          reason: inheritance.reason,
+          at: now,
+        }).list
+      : existingPoisoned;
+  const nextAttempts = Number(options.attempts ?? parentRow?.attempts ?? 0);
+  const childId =
+    typeof options.id === "string" && options.id !== ""
+      ? options.id
+      : `${String(parentRow?.id ?? parentRow?.card ?? "card")}-retry-${nextAttempts + 1}`;
+  const row = normaliseRow(
+    {
+      ...parentRow,
+      id: childId,
+      retry_of_id: String(parentRow?.id ?? ""),
+      enqueuedAt: now,
+      dispatch_gen: Math.max(Number(parentRow?.dispatch_gen ?? 0), 0),
+      dispatchedAt: null,
+      startedAt: null,
+      completedAt: undefined,
+      attempts: nextAttempts,
+      recoveries: Number(parentRow?.recoveries ?? 0),
+      failure_reason: null,
+      lastError: null,
+      session_id: inheritance.inherit ? inheritance.sessionId : null,
+      session_inherited: inheritance.inherit,
+      poisoned_sessions: poisonedList,
+    },
+    childId,
+  );
+  delete row.completedAt;
+  return {
+    row,
+    inherited: inheritance.inherit,
+    poisoned: inheritance.poisoned,
+    reason: inheritance.reason,
+  };
+}
+
+/**
+ * Persist a retry child row derived from an existing parent row in
+ * `cards.queue.json` (BM-09).
+ *
+ * @param {string} stateDir
+ * @param {string} parentRowId
+ * @param {{id?: string, failureReason?: string|null, resumeRejected?: string|null,
+ *   poisonedSessions?: unknown, now?: string, attempts?: number}} [options]
+ * @returns {{ok: boolean, row: object|null, inherited: boolean, poisoned: boolean,
+ *   reason: string|null, error: string|null}}
+ */
+export function enqueueRetryCard(stateDir, parentRowId, options = {}) {
+  return locked(
+    stateDir,
+    { ok: false, row: null, inherited: false, poisoned: false, reason: "locked", error: null },
+    () => enqueueRetryCardUnlocked(stateDir, parentRowId, options),
+  );
+}
+
+function enqueueRetryCardUnlocked(stateDir, parentRowId, options = {}) {
+  const read = readCards(stateDir);
+  if (read.error !== null) {
+    return {
+      ok: false,
+      row: null,
+      inherited: false,
+      poisoned: false,
+      reason: "read_error",
+      error: read.error,
+    };
+  }
+  const value = read.value;
+  const targetId = String(parentRowId ?? "");
+  let parent;
+  for (let i = value.cards.length - 1; i >= 0; i -= 1) {
+    if (String(value.cards[i].id) === targetId) {
+      parent = value.cards[i];
+      break;
+    }
+  }
+  if (parent === undefined) {
+    return {
+      ok: false,
+      row: null,
+      inherited: false,
+      poisoned: false,
+      reason: "not_found",
+      error: `parent queue row ${targetId} not found`,
+    };
+  }
+  const built = buildRetryCardRow(parent, options);
+  value.cards.push(built.row);
+  const written = writeCards(stateDir, value);
+  return {
+    ok: written.ok,
+    row: written.ok ? built.row : null,
+    inherited: built.inherited,
+    poisoned: built.poisoned,
+    reason: built.reason,
+    error: written.error,
+  };
+}
+
+/**
  * Return processing rows to pending **without** counting a delivery attempt.
  * Worker recovery uses this: a crash is not a failure, and the next tick
  * resumes the stored session. Crashes have their own counter — after
@@ -559,6 +847,7 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
     return { ok: false, resumed: 0, failed: 0, failedIds: [], staleIds: [], error: read.error };
   }
   const value = read.value;
+  const now = options.now ?? new Date().toISOString();
   let resumed = 0;
   let failed = 0;
   const failedIds = [];
@@ -577,6 +866,19 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
       if (guard.reason === "stale_dispatch") staleIds.push(String(entry.id));
       continue;
     }
+    const existingSid = nonEmptySessionId(entry.session_id);
+    const inheritance = decideRetrySessionInheritance({
+      sessionId: existingSid,
+      failureReason: options.failureReason ?? null,
+      resumeRejected: options.resumeRejected ?? null,
+      poisonedSessions: entry.poisoned_sessions,
+    });
+    if (inheritance.poisoned && existingSid !== null) {
+      entry.poisoned_sessions = retirePoisonedSession(entry.poisoned_sessions, existingSid, {
+        reason: inheritance.reason,
+        at: now,
+      }).list;
+    }
     entry.recoveries = recoveries;
     entry.claimedAt = null;
     entry.claimedBy = null;
@@ -594,6 +896,10 @@ function resumeCardsUnlocked(stateDir, ids, options = {}) {
       entry.status = QUEUE_STATUS.PENDING;
       entry.dispatchedAt = null;
       entry.startedAt = null;
+      if (existingSid !== null) {
+        entry.session_id = inheritance.inherit ? inheritance.sessionId : null;
+        entry.session_inherited = inheritance.inherit;
+      }
       resumed += 1;
     }
   }
@@ -916,6 +1222,19 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
         continue;
       }
     }
+    const existingSid = nonEmptySessionId(entry.session_id);
+    const inheritance = decideRetrySessionInheritance({
+      sessionId: existingSid,
+      failureReason: options.failureReason ?? null,
+      resumeRejected: options.resumeRejected ?? null,
+      poisonedSessions: entry.poisoned_sessions,
+    });
+    if (inheritance.poisoned && existingSid !== null) {
+      entry.poisoned_sessions = retirePoisonedSession(entry.poisoned_sessions, existingSid, {
+        reason: inheritance.reason,
+        at: now,
+      }).list;
+    }
     entry.attempts = attempts;
     attemptsById[String(entry.id)] = attempts;
     entry.claimedAt = null;
@@ -932,6 +1251,10 @@ function requeueCardsUnlocked(stateDir, ids, options = {}) {
       entry.status = QUEUE_STATUS.PENDING;
       entry.dispatchedAt = null;
       entry.startedAt = null;
+      if (existingSid !== null) {
+        entry.session_id = inheritance.inherit ? inheritance.sessionId : null;
+        entry.session_inherited = inheritance.inherit;
+      }
       requeued += 1;
     }
   }

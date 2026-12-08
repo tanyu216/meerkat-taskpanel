@@ -28,7 +28,9 @@ import { baseEnv } from "../helpers/base-env.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
 import { probeDirLock } from "../../src/foundation/dir-lock.mjs";
 import { skillFingerprint } from "../../src/foundation/roles.mjs";
+import { createAntigravityPool } from "../../src/orchestrator/actor-kinds/antigravity.mjs";
 import { createClaudePool } from "../../src/orchestrator/actor-kinds/claude.mjs";
+import { createCodexPool } from "../../src/orchestrator/actor-kinds/codex.mjs";
 import {
   QUEUE_FILES,
   claimCards,
@@ -36,6 +38,7 @@ import {
   readCards,
   requeueCards,
 } from "../../src/orchestrator/queue.mjs";
+import { RESUME_REJECTED } from "../../src/orchestrator/resume-lifecycle.mjs";
 import { readLedger, upsertSubagent, writeLedger } from "../../src/orchestrator/ledger.mjs";
 import { readDeliveryRecords, writeDeliveryRecord } from "../../src/orchestrator/deliveries.mjs";
 import { readInterruptRequestIndex, requestInterrupt } from "../../src/orchestrator/interrupts.mjs";
@@ -93,11 +96,12 @@ function optsFor(f, overrides = {}) {
   };
 }
 
-function fakePool({ behavior, idPrefix = "sid" } = {}) {
+function fakePool({ behavior, idPrefix = "sid", probeResumeRejected = null } = {}) {
   const opened = [];
   let next = 1;
   return {
     opened,
+    ...(typeof probeResumeRejected === "function" ? { probeResumeRejected } : {}),
     openSession({ cwd, sessionId, role, skillPath, systemPrompt, agentEnv }) {
       const handle = {
         cwd,
@@ -141,6 +145,10 @@ function fakePool({ behavior, idPrefix = "sid" } = {}) {
               ok: false,
               error: result.error ?? "fake failure",
               ...(result.resumeFailed === true ? { resumeFailed: true } : {}),
+              ...(result.resumeMismatch === true ? { resumeMismatch: true } : {}),
+              ...(result.resumeRejected !== undefined ? { resumeRejected: result.resumeRejected } : {}),
+              ...(Object.hasOwn(result, "toolsObserved") ? { toolsObserved: result.toolsObserved } : {}),
+              ...(typeof result.cleanExit === "boolean" ? { cleanExit: result.cleanExit } : {}),
               ...(result.timedOut === true ? { timedOut: true } : {}),
               ...(typeof result.timeoutKind === "string" ? { timeoutKind: result.timeoutKind } : {}),
               sessionId: this.sessionId,
@@ -3369,7 +3377,7 @@ describe("worker session resume", () => {
       behavior: () => {
         calls += 1;
         if (calls === 1) return {};
-        if (calls === 2) return { ok: false, resumeFailed: true, error: "session not found" };
+        if (calls === 2) return { ok: false, resumeFailed: true, toolsObserved: 0, error: "session not found" };
         return {};
       },
     });
@@ -3411,7 +3419,7 @@ describe("worker session resume", () => {
       behavior: () => {
         calls += 1;
         if (calls === 1) return {};
-        return { ok: false, resumeFailed: calls === 2, error: "cannot resume" };
+        return { ok: false, resumeFailed: calls === 2, toolsObserved: 0, error: "cannot resume" };
       },
     });
     const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
@@ -8331,5 +8339,831 @@ describe("session pool — BM-08 dispatch generation fence", () => {
     );
     assert.equal("timeoutMs" in directorSendOpts, false);
     await pool.stop();
+  });
+});
+
+describe("session pool — BM-09 resume/session full lifecycle", () => {
+  it("pins adapter-emitted session_id asynchronously mid-flight (fill-empty-slot only)", async (t) => {
+    const f = fixture(t);
+    let releaseTurn;
+    const held = new Promise((r) => {
+      releaseTurn = r;
+    });
+    let pinnedMidFlight;
+    const atPinned = new Promise((r) => {
+      pinnedMidFlight = r;
+    });
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        // Simulate an adapter that starts with no sessionId and emits one mid-turn.
+        handle.sessionId = "sid-mid-1";
+        fake.onEvent?.({ type: "session_id", sessionId: "sid-mid-1", cwd: handle.cwd });
+        // Second emission must NOT overwrite the already-pinned empty slot on the queue row.
+        fake.onEvent?.({ type: "session_id", sessionId: "sid-mid-2", cwd: handle.cwd });
+        await new Promise((r) => setTimeout(r, 20));
+        pinnedMidFlight();
+        await held;
+        return { ok: true };
+      },
+    });
+    const origOpen = fake.openSession.bind(fake);
+    fake.openSession = (opts) => {
+      const h = origOpen(opts);
+      h.sessionId = null;
+      return h;
+    };
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+
+    enqueueCard(f.dir, {
+      ...card(f, "T-pin", f.app),
+      round: 1,
+      worker_key: workerKey("T-pin", 1),
+    });
+    const ticking = pool.tick();
+    await atPinned;
+
+    // While the turn is STILL running, the queue row's empty slot is already pinned to sid-mid-1.
+    const [midRow] = readCards(f.dir).value.cards;
+    assert.equal(midRow.status, "processing");
+    assert.equal(midRow.session_id, "sid-mid-1", "first emitted session id fills empty slot mid-flight");
+
+    releaseTurn();
+    await ticking;
+    const [doneRow] = readCards(f.dir).value.cards;
+    assert.equal(doneRow.status, "done");
+    assert.equal(doneRow.session_id, "sid-mid-1", "later session id emission never overwrites pinned slot");
+    await pool.stop();
+  });
+
+  it("retires poisoned session on ResumeRejected=rejected: allows fresh rerun when tools==0, denies when tools>0, and never resumes poisoned id twice", async (t) => {
+    // Positive leg: ResumeRejected=rejected + tools==0 -> retires old id + ONE in-place fresh rerun succeeds.
+    {
+      const f = fixture(t);
+      let calls = 0;
+      const fake = fakePool({
+        behavior: () => {
+          calls += 1;
+          if (calls === 1) return {};
+          if (calls === 2) {
+            return {
+              ok: false,
+              resumeRejected: RESUME_REJECTED.REJECTED,
+              toolsObserved: 0,
+              error: "session expired on backend",
+            };
+          }
+          return {};
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-pos", 1);
+      enqueueCard(f.dir, { ...card(f, "T-pos", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+
+      enqueueCard(f.dir, { id: "T-pos-resume", ...card(f, "T-pos", f.app), round: 1, worker_key: key });
+      await pool.tick();
+
+      const workers = fake.opened.filter((h) => h.role === "worker");
+      assert.equal(workers.length, 2, "tools==0 allows one in-place fresh rerun");
+      assert.equal(workers[1].resumeId, null, "in-place rerun opens a fresh native session");
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      assert.ok(
+        state.projects[key].poisonedSessions.some((p) => p.sessionId === firstSid),
+        "rejected session id is recorded in poisonedSessions",
+      );
+      assert.notEqual(state.projects[key].sessionId, firstSid);
+      await pool.stop();
+    }
+
+    // Negative leg: ResumeRejected=rejected + tools>0 -> retires old id, DENIES in-place rerun, never resumes poisoned id again.
+    {
+      const f = fixture(t);
+      let calls = 0;
+      const fake = fakePool({
+        behavior: ({ handle }) => {
+          calls += 1;
+          if (calls === 1) return {};
+          if (calls === 2) {
+            fake.onEvent?.({ type: "tool_use", sessionId: handle.sessionId, cwd: handle.cwd });
+            return {
+              ok: false,
+              resumeRejected: RESUME_REJECTED.REJECTED,
+              toolsObserved: 1,
+              error: "session corrupted mid-turn",
+            };
+          }
+          return {};
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-neg", 1);
+      enqueueCard(f.dir, { ...card(f, "T-neg", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+
+      enqueueCard(f.dir, { id: "T-neg-resume", ...card(f, "T-neg", f.app), round: 1, worker_key: key });
+      await pool.tick();
+
+      assert.equal(
+        fake.opened.filter((h) => h.role === "worker").length,
+        1,
+        "tools>0 must NOT open a second in-place fresh session",
+      );
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec = state.projects[key];
+      assert.equal(rec.sessionId, null, "poisoned session id cleared from active pointer");
+      assert.ok(
+        rec.poisonedSessions.some((p) => p.sessionId === firstSid && p.reason === "resume_rejected"),
+        "poisoned session retired with positive evidence",
+      );
+
+      // Even if a human clears blocked and re-dispatches with the old sessionId restored on disk,
+      // the poisoned id is NEVER resumed a second time.
+      rec.blocked = false;
+      rec.sessionId = firstSid;
+      rec.needsReplay = false;
+      writeFileSync(join(f.dir, "sessions.state.json"), JSON.stringify(state, null, 2), "utf8");
+      await pool.stop();
+
+      const pool2 = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool2.stop());
+      await pool2.start();
+      enqueueCard(f.dir, { id: "T-neg-after-unblock", ...card(f, "T-neg", f.app), round: 1, worker_key: key });
+      await pool2.tick();
+
+      const resumedWithPoisoned = fake.opened.filter((h) => h.resumeId === firstSid);
+      assert.equal(resumedWithPoisoned.length, 0, "poisoned session id must NEVER be resumed a second time");
+      await pool2.stop();
+    }
+  });
+
+  it("handles ResumeRejected=not_rejected and ResumeRejected=unknown without false fresh rerun or false poisoning", async (t) => {
+    // 1. Checked non-rejection (turn_in_flight): no in-place rerun, not poisoned, retry inherits session.
+    {
+      const f = fixture(t);
+      let calls = 0;
+      const fake = fakePool({
+        behavior: () => {
+          calls += 1;
+          if (calls === 1) return {};
+          if (calls === 2) {
+            return {
+              ok: false,
+              resumeRejected: RESUME_REJECTED.NOT_REJECTED,
+              toolsObserved: 0,
+              error: "a turn is already in flight",
+            };
+          }
+          return {};
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-notrej", 1);
+      enqueueCard(f.dir, { ...card(f, "T-notrej", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+
+      enqueueCard(f.dir, { id: "T-notrej-2", ...card(f, "T-notrej", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      const rowAfterFail = readCards(f.dir).value.cards.find((r) => r.id === "T-notrej-2");
+      assert.equal(rowAfterFail.status, "pending", "retryable non-rejection requeues cleanly");
+      assert.equal(rowAfterFail.session_id, firstSid, "non-toxic retry inherits session_id");
+      assert.equal(rowAfterFail.session_inherited, true);
+      assert.equal(fake.opened.length, 1, "no in-place fresh rerun when not_rejected");
+
+      // Next tick completes on the inherited healthy session.
+      await pool.tick();
+      assert.equal(fake.opened.length, 1, "retry resumed the inherited clean session");
+      assert.equal(readCards(f.dir).value.cards.find((r) => r.id === "T-notrej-2").status, "done");
+      await pool.stop();
+    }
+
+    // 2. Indeterminate (unknown) on opaque error: fail-closed -> no in-place fresh rerun, no false poison.
+    {
+      const f = fixture(t);
+      let calls = 0;
+      const fake = fakePool({
+        behavior: () => {
+          calls += 1;
+          if (calls === 1) return {};
+          return {
+            ok: false,
+            resumeRejected: RESUME_REJECTED.UNKNOWN,
+            toolsObserved: 0,
+            error: "opaque backend error",
+          };
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-unk", 1);
+      enqueueCard(f.dir, { ...card(f, "T-unk", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+
+      enqueueCard(f.dir, { id: "T-unk-2", ...card(f, "T-unk", f.app), round: 1, worker_key: key });
+      await pool.tick();
+      assert.equal(fake.opened.length, 1, "unknown resume rejection must NOT fresh-rerun in-place");
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      assert.deepEqual(
+        state.projects[key].poisonedSessions,
+        [],
+        "unknown without positive evidence must NOT poison the session",
+      );
+      assert.equal(state.projects[key].sessionId, firstSid);
+      await pool.stop();
+    }
+  });
+
+  it("drops poisoned session on toxic retry (turn_timeout) and inherits clean session on non-toxic retry (clean_exit)", async (t) => {
+    // Toxic retry: turn_timeout retires session -> retry opens fresh native session (resumeId === null).
+    {
+      const f = fixture(t);
+      let attempt = 0;
+      const fake = fakePool({
+        behavior: () => {
+          attempt += 1;
+          if (attempt === 1) return { ok: false, error: "turn timed out after 1800000ms" };
+          return {};
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-toxretry", 1);
+      enqueueCard(f.dir, { ...card(f, "T-toxretry", f.app), round: 1, worker_key: key });
+
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+      const [requeued] = readCards(f.dir).value.cards;
+      assert.equal(requeued.status, "pending");
+      assert.equal(requeued.session_id, null, "toxic turn_timeout drops session_id on retry");
+      assert.equal(requeued.session_inherited, false);
+      assert.ok(requeued.poisoned_sessions.some((p) => p.sessionId === firstSid));
+
+      await pool.tick();
+      assert.equal(fake.opened.length, 2, "toxic retry opens a new handle instead of reusing poisoned one");
+      assert.equal(fake.opened[1].resumeId, null, "toxic retry does not resume the poisoned session id");
+      assert.equal(readCards(f.dir).value.cards[0].status, "done");
+      await pool.stop();
+    }
+
+    // Non-toxic retry: clean_exit keeps session -> retry inherits session_id and resumes it.
+    {
+      const f = fixture(t);
+      let attempt = 0;
+      const fake = fakePool({
+        behavior: () => {
+          attempt += 1;
+          if (attempt === 1) {
+            return { ok: false, cleanExit: true, error: "claude exited (code=0, signal=null)" };
+          }
+          return {};
+        },
+      });
+      const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+      t.after(() => pool.stop());
+      await pool.start();
+      const key = workerKey("T-cleanretry", 1);
+      enqueueCard(f.dir, { ...card(f, "T-cleanretry", f.app), round: 1, worker_key: key });
+
+      await pool.tick();
+      const firstSid = fake.opened[0].sessionId;
+      const [resumedRow] = readCards(f.dir).value.cards;
+      assert.equal(resumedRow.status, "pending");
+      assert.equal(resumedRow.session_id, firstSid, "clean_exit retry inherits session_id");
+      assert.equal(resumedRow.session_inherited, true);
+      assert.deepEqual(resumedRow.poisoned_sessions, []);
+
+      await pool.tick();
+      assert.equal(fake.opened.length, 2, "closed process reopened to resume inherited session");
+      assert.equal(fake.opened[1].resumeId, firstSid, "clean retry resumes the inherited session id");
+      assert.equal(readCards(f.dir).value.cards[0].status, "done");
+      await pool.stop();
+    }
+  });
+
+  it("fails closed (denies in-place fresh rerun) when an adapter omits toolsObserved on resume rejection", async (t) => {
+    const f = fixture(t);
+    let calls = 0;
+    const fake = fakePool({
+      behavior: () => {
+        calls += 1;
+        if (calls === 1) return {};
+        if (calls === 2) {
+          // Deliberately omit `toolsObserved` — unknown tool count must fail closed.
+          return {
+            ok: false,
+            resumeRejected: RESUME_REJECTED.REJECTED,
+            error: "session expired on backend",
+          };
+        }
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    await pool.start();
+    const key = workerKey("T-omit-tools", 1);
+    enqueueCard(f.dir, { ...card(f, "T-omit-tools", f.app), round: 1, worker_key: key });
+    await pool.tick();
+    const firstSid = fake.opened[0].sessionId;
+
+    enqueueCard(f.dir, {
+      id: "T-omit-tools-resume",
+      ...card(f, "T-omit-tools", f.app),
+      round: 1,
+      worker_key: key,
+    });
+    await pool.tick();
+
+    assert.equal(
+      fake.opened.filter((h) => h.role === "worker").length,
+      1,
+      "omitted toolsObserved must fail closed and NOT open a fresh rerun session",
+    );
+    assert.equal(calls, 2, "must not invoke a third in-place rerun turn");
+    const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const rec = state.projects[key];
+    assert.equal(rec.sessionId, null, "rejected session id cleared from active pointer");
+    assert.ok(
+      rec.poisonedSessions.some((p) => p.sessionId === firstSid && p.reason === "resume_rejected"),
+      "rejected session id is still retired in poisonedSessions",
+    );
+    await pool.stop();
+  });
+
+  it("retires the original rejected resumeId (not the mismatched new id) on real createPerSessionAdapter resumeMismatch", async (t) => {
+    const makeMismatchClaudeBin = (dir, { emitToolOnMismatch = false } = {}) => {
+      const bin = join(dir, emitToolOnMismatch ? "fake-claude-mismatch-tools.mjs" : "fake-claude-mismatch.mjs");
+      const argvLog = join(dir, emitToolOnMismatch ? "argv-tools.jsonl" : "argv-notools.jsonl");
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(argvLog)}, JSON.stringify(args) + "\\n");
+const resumeIdx = args.indexOf("--resume");
+const requested = resumeIdx === -1 ? null : args[resumeIdx + 1];
+const isMismatch = requested !== null;
+const sid = isMismatch ? "new-sid-after-mismatch" : "fresh-sid-clean";
+process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "deepseek-flash", claude_code_version: "2.1.292" }) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => {
+  if (isMismatch) {
+    if (${emitToolOnMismatch ? "true" : "false"}) {
+      process.stdout.write(JSON.stringify({
+        type: "assistant",
+        session_id: sid,
+        message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "echo side-effect" } }] },
+      }) + "\\n");
+    }
+    process.stdout.write(JSON.stringify({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      session_id: sid,
+      result: "resumed session invalid",
+    }) + "\\n");
+    return;
+  }
+  process.stdout.write(JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    session_id: sid,
+    result: "done",
+  }) + "\\n");
+});
+`,
+        "utf8",
+      );
+      chmodSync(bin, 0o755);
+      return { bin, argvLog };
+    };
+
+    const wrapRealClaudePool = (opts, bin) => {
+      let forwardEvent = null;
+      const real = createClaudePool({
+        opts,
+        log: () => {},
+        bin,
+        onEvent: (event) => forwardEvent?.(event),
+      });
+      return {
+        openSession: (openOpts) => real.openSession(openOpts),
+        close: () => real.close(),
+        get size() {
+          return real.size;
+        },
+        set onEvent(fn) {
+          forwardEvent = fn;
+        },
+      };
+    };
+
+    // Leg A: real adapter resumeMismatch with toolsObserved === 0 -> retires old-poisoned-sid,
+    // does NOT poison or pin new-sid-after-mismatch, and reruns once in a fresh session.
+    {
+      const f = fixture(t);
+      const { bin, argvLog } = makeMismatchClaudeBin(f.dir, { emitToolOnMismatch: false });
+      const key = workerKey("T-real-mm0", 1);
+      writeFileSync(
+        join(f.dir, "sessions.state.json"),
+        JSON.stringify({
+          version: 3,
+          projects: {
+            [key]: {
+              kind: "worker-session",
+              actorKind: "claude",
+              role: "worker",
+              card: "T-real-mm0",
+              round: 1,
+              cwd: f.app,
+              worktree: f.app,
+              sessionId: "old-poisoned-sid",
+              poisonedSessions: [],
+              status: "idle",
+              startedAt: new Date().toISOString(),
+              lastUsedAt: new Date().toISOString(),
+            },
+          },
+        }),
+        "utf8",
+      );
+      const opts = optsFor(f);
+      const realPool = wrapRealClaudePool(opts, bin);
+      t.after(() => realPool.close());
+      const pool = createSessionPool({ opts, kindPool: realPool });
+      t.after(() => pool.stop());
+      await pool.start();
+
+      enqueueCard(f.dir, { id: "T-real-mm0-1", ...card(f, "T-real-mm0", f.app), round: 1, worker_key: key });
+      await pool.tick();
+
+      const spawns = readFileSync(argvLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(spawns.length, 2, "tools==0 allows one in-place fresh rerun on real adapter");
+      assert.ok(spawns[0].includes("--resume") && spawns[0].includes("old-poisoned-sid"));
+      assert.equal(spawns[1].includes("--resume"), false, "in-place rerun opens fresh without --resume");
+
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec = state.projects[key];
+      assert.deepEqual(
+        rec.poisonedSessions.map((p) => p.sessionId),
+        ["old-poisoned-sid"],
+        "must retire the rejected old-poisoned-sid, NOT new-sid-after-mismatch",
+      );
+      assert.equal(rec.poisonedSessions[0].reason, "resume_rejected");
+      assert.equal(rec.sessionId, "fresh-sid-clean");
+
+      const [row] = readCards(f.dir).value.cards;
+      assert.equal(row.status, "done");
+      assert.notEqual(
+        row.session_id,
+        "new-sid-after-mismatch",
+        "mismatched init must never pin new-sid-after-mismatch onto the queue row",
+      );
+      await pool.stop();
+    }
+
+    // Leg B: real adapter resumeMismatch with toolsObserved === 1 -> denies in-place rerun,
+    // retires old-poisoned-sid-tools (NOT new-sid-after-mismatch), clears active sessionId,
+    // and never resumes old-poisoned-sid-tools again on a subsequent dispatch.
+    {
+      const f = fixture(t);
+      const { bin, argvLog } = makeMismatchClaudeBin(f.dir, { emitToolOnMismatch: true });
+      const key = workerKey("T-real-mm1", 1);
+      writeFileSync(
+        join(f.dir, "sessions.state.json"),
+        JSON.stringify({
+          version: 3,
+          projects: {
+            [key]: {
+              kind: "worker-session",
+              actorKind: "claude",
+              role: "worker",
+              card: "T-real-mm1",
+              round: 1,
+              cwd: f.app,
+              worktree: f.app,
+              sessionId: "old-poisoned-sid-tools",
+              poisonedSessions: [],
+              status: "idle",
+              startedAt: new Date().toISOString(),
+              lastUsedAt: new Date().toISOString(),
+            },
+          },
+        }),
+        "utf8",
+      );
+      const opts = optsFor(f);
+      const realPool = wrapRealClaudePool(opts, bin);
+      t.after(() => realPool.close());
+      const pool = createSessionPool({ opts, kindPool: realPool });
+      t.after(() => pool.stop());
+      await pool.start();
+
+      enqueueCard(f.dir, { id: "T-real-mm1-1", ...card(f, "T-real-mm1", f.app), round: 1, worker_key: key });
+      await pool.tick();
+
+      const spawns1 = readFileSync(argvLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(spawns1.length, 1, "tools>0 denies in-place fresh rerun on real adapter");
+
+      const state = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec = state.projects[key];
+      assert.deepEqual(
+        rec.poisonedSessions.map((p) => p.sessionId),
+        ["old-poisoned-sid-tools"],
+        "must retire old-poisoned-sid-tools, NOT new-sid-after-mismatch",
+      );
+      assert.equal(rec.poisonedSessions[0].reason, "resume_rejected");
+      assert.equal(rec.sessionId, null, "mismatched new id must NOT be persisted as active sessionId");
+
+      const [row] = readCards(f.dir).value.cards;
+      assert.notEqual(row.session_id, "new-sid-after-mismatch");
+      await pool.stop();
+
+      // Simulate restart + manual unblock with old-poisoned-sid-tools restored on disk:
+      // the poisoned id must NEVER be passed to --resume a second time.
+      rec.blocked = false;
+      rec.sessionId = "old-poisoned-sid-tools";
+      rec.needsReplay = false;
+      writeFileSync(join(f.dir, "sessions.state.json"), JSON.stringify(state, null, 2), "utf8");
+
+      const realPool2 = wrapRealClaudePool(opts, bin);
+      t.after(() => realPool2.close());
+      const pool2 = createSessionPool({ opts, kindPool: realPool2 });
+      t.after(() => pool2.stop());
+      await pool2.start();
+      enqueueCard(f.dir, { id: "T-real-mm1-2", ...card(f, "T-real-mm1", f.app), round: 1, worker_key: key });
+      await pool2.tick();
+
+      const spawns2 = readFileSync(argvLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(spawns2.length, 2, "second dispatch spawns a fresh session");
+      assert.equal(
+        spawns2[1].includes("--resume"),
+        false,
+        "poisoned old-poisoned-sid-tools must NEVER be resumed a second time",
+      );
+      await pool2.stop();
+    }
+  });
+
+  it("retires RPC-rejected session id, triggers one tools==0 fresh rerun, and never resumes twice on real codex & antigravity JSON-RPC adapters", async (t) => {
+    // Leg A: real createCodexPool (createJsonRpcAdapter)
+    {
+      const f = fixture(t);
+      const rpcLog = join(f.dir, "codex-rpc.jsonl");
+      const seqFile = join(f.dir, "codex-seq.txt");
+      const bin = join(f.dir, "fake-codex-bm09.mjs");
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env node
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const seqFile = ${JSON.stringify(seqFile)};
+const nextId = () => {
+  const n = existsSync(seqFile) ? Number(readFileSync(seqFile, "utf8")) + 1 : 1;
+  writeFileSync(seqFile, String(n), "utf8");
+  return "real-thread-" + n;
+};
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method) appendFileSync(${JSON.stringify(rpcLog)}, JSON.stringify({ method: msg.method, params: msg.params ?? null }) + "\\n");
+  if (msg.method === "initialize") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { userAgent: "fake-codex" } });
+  }
+  if (msg.method === "thread/start") {
+    const id = nextId();
+    return send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id, model: "gpt-5" } } });
+  }
+  if (msg.method === "thread/resume") {
+    if (msg.params?.threadId === "real-thread-1") {
+      return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "thread not found" } });
+    }
+    return send({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId, model: "gpt-5" } } });
+  }
+  if (msg.method === "turn/start") {
+    const threadId = msg.params?.threadId;
+    send({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: "turn-1" } } });
+    send({ jsonrpc: "2.0", method: "turn/completed", params: { threadId, turn: { id: "turn-1", status: "completed" } } });
+    return;
+  }
+  if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+});
+`,
+        "utf8",
+      );
+      chmodSync(bin, 0o755);
+
+      const wrapRealCodexPool = (opts) => {
+        let forwardEvent = null;
+        const real = createCodexPool({
+          opts,
+          log: () => {},
+          bin,
+          onEvent: (event) => forwardEvent?.(event),
+        });
+        return {
+          openSession: (openOpts) => real.openSession(openOpts),
+          close: () => real.close(),
+          get size() {
+            return real.size;
+          },
+          set onEvent(fn) {
+            forwardEvent = fn;
+          },
+        };
+      };
+
+      const key = workerKey("T-real-codex", 1);
+      const opts = { ...optsFor(f), actorKind: "codex" };
+
+      // Turn 1: fresh thread/start creates real-thread-1.
+      const realPool1 = wrapRealCodexPool(opts);
+      t.after(() => realPool1.close());
+      const pool1 = createSessionPool({ opts, kindPool: realPool1 });
+      t.after(() => pool1.stop());
+      await pool1.start();
+      enqueueCard(f.dir, { id: "T-real-codex-1", ...card(f, "T-real-codex", f.app), round: 1, worker_key: key });
+      await pool1.tick();
+      await pool1.stop();
+
+      const stateAfter1 = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      assert.equal(stateAfter1.projects[key].sessionId, "real-thread-1");
+
+      // Restart -> Turn 2: thread/resume("real-thread-1") fails with JSON-RPC -32000 "thread not found".
+      // Must retire real-thread-1 into poisonedSessions and trigger ONE tools==0 fresh rerun (thread/start).
+      const realPool2 = wrapRealCodexPool(opts);
+      t.after(() => realPool2.close());
+      const pool2 = createSessionPool({ opts, kindPool: realPool2 });
+      t.after(() => pool2.stop());
+      await pool2.start();
+      enqueueCard(f.dir, { id: "T-real-codex-2", ...card(f, "T-real-codex", f.app), round: 1, worker_key: key });
+      await pool2.tick();
+      await pool2.stop();
+
+      const stateAfter2 = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec2 = stateAfter2.projects[key];
+      assert.deepEqual(
+        rec2.poisonedSessions.map((p) => p.sessionId),
+        ["real-thread-1"],
+        "RPC-rejected codex thread must be retired into poisonedSessions",
+      );
+      assert.equal(rec2.poisonedSessions[0].reason, "resume_rejected");
+      assert.notEqual(rec2.sessionId, "real-thread-1");
+      assert.ok(typeof rec2.sessionId === "string" && rec2.sessionId.startsWith("real-thread-"));
+
+      const rowsAfter2 = readCards(f.dir).value.cards;
+      const row2 = rowsAfter2.find((c) => c.id === "T-real-codex-2");
+      assert.equal(row2.status, "done", "tools==0 RPC rejection must succeed via one in-place fresh rerun");
+
+      // Turn 3: even if disk state still pointed at real-thread-1, poisonedSessions blocks a second thread/resume.
+      rec2.sessionId = "real-thread-1";
+      writeFileSync(join(f.dir, "sessions.state.json"), JSON.stringify(stateAfter2, null, 2), "utf8");
+      const realPool3 = wrapRealCodexPool(opts);
+      t.after(() => realPool3.close());
+      const pool3 = createSessionPool({ opts, kindPool: realPool3 });
+      t.after(() => pool3.stop());
+      await pool3.start();
+      enqueueCard(f.dir, { id: "T-real-codex-3", ...card(f, "T-real-codex", f.app), round: 1, worker_key: key });
+      await pool3.tick();
+      await pool3.stop();
+
+      const rpcCalls = readFileSync(rpcLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const resumesOfDead = rpcCalls.filter(
+        (c) => c.method === "thread/resume" && c.params?.threadId === "real-thread-1",
+      );
+      assert.equal(
+        resumesOfDead.length,
+        1,
+        "poisoned real-thread-1 must NEVER be sent to thread/resume a second time",
+      );
+    }
+
+    // Leg B: real createAntigravityPool (createJsonRpcAdapter)
+    {
+      const f = fixture(t);
+      const rpcLog = join(f.dir, "agy-rpc.jsonl");
+      const seqFile = join(f.dir, "agy-seq.txt");
+      const bin = join(f.dir, "fake-agy-bm09.mjs");
+      writeFileSync(
+        bin,
+        `#!/usr/bin/env node
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const seqFile = ${JSON.stringify(seqFile)};
+const nextId = () => {
+  const n = existsSync(seqFile) ? Number(readFileSync(seqFile, "utf8")) + 1 : 1;
+  writeFileSync(seqFile, String(n), "utf8");
+  return "acp-sess-" + n;
+};
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method) appendFileSync(${JSON.stringify(rpcLog)}, JSON.stringify({ method: msg.method, params: msg.params ?? null }) + "\\n");
+  if (msg.method === "initialize") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { agentInfo: { version: "1.5.23" } } });
+  }
+  if (msg.method === "session/new") {
+    const sessionId = nextId();
+    return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+  }
+  if (msg.method === "session/resume") {
+    if (msg.params?.sessionId === "acp-sess-1") {
+      return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "session not found" } });
+    }
+    return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: msg.params?.sessionId } });
+  }
+  if (msg.method === "session/prompt") {
+    return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+  if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: {} });
+});
+`,
+        "utf8",
+      );
+      chmodSync(bin, 0o755);
+
+      const wrapRealAgyPool = (opts) => {
+        let forwardEvent = null;
+        const real = createAntigravityPool({
+          opts,
+          log: () => {},
+          bin,
+          onEvent: (event) => forwardEvent?.(event),
+        });
+        return {
+          openSession: (openOpts) => real.openSession(openOpts),
+          close: () => real.close(),
+          get size() {
+            return real.size;
+          },
+          set onEvent(fn) {
+            forwardEvent = fn;
+          },
+        };
+      };
+
+      const key = workerKey("T-real-agy", 1);
+      const opts = { ...optsFor(f), actorKind: "antigravity" };
+
+      const realPool1 = wrapRealAgyPool(opts);
+      t.after(() => realPool1.close());
+      const pool1 = createSessionPool({ opts, kindPool: realPool1 });
+      t.after(() => pool1.stop());
+      await pool1.start();
+      enqueueCard(f.dir, { id: "T-real-agy-1", ...card(f, "T-real-agy", f.app), round: 1, worker_key: key });
+      await pool1.tick();
+      await pool1.stop();
+
+      const realPool2 = wrapRealAgyPool(opts);
+      t.after(() => realPool2.close());
+      const pool2 = createSessionPool({ opts, kindPool: realPool2 });
+      t.after(() => pool2.stop());
+      await pool2.start();
+      enqueueCard(f.dir, { id: "T-real-agy-2", ...card(f, "T-real-agy", f.app), round: 1, worker_key: key });
+      await pool2.tick();
+      await pool2.stop();
+
+      const stateAfter2 = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+      const rec2 = stateAfter2.projects[key];
+      assert.deepEqual(
+        rec2.poisonedSessions.map((p) => p.sessionId),
+        ["acp-sess-1"],
+        "RPC-rejected antigravity session must be retired into poisonedSessions",
+      );
+      assert.equal(rec2.poisonedSessions[0].reason, "resume_rejected");
+      assert.notEqual(rec2.sessionId, "acp-sess-1");
+
+      const row2 = readCards(f.dir).value.cards.find((c) => c.id === "T-real-agy-2");
+      assert.equal(row2.status, "done");
+
+      const rpcCalls = readFileSync(rpcLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const resumesOfDead = rpcCalls.filter(
+        (c) => c.method === "session/resume" && c.params?.sessionId === "acp-sess-1",
+      );
+      assert.equal(resumesOfDead.length, 1, "poisoned acp-sess-1 must never be resumed twice");
+    }
   });
 });
