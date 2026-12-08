@@ -46,6 +46,7 @@ import {
   SUBSCRIBE_STATE_WRITE_MIN_MS,
   VERSION,
 } from "../foundation/constants.mjs";
+import { CLI_EXIT } from "../foundation/constants.mjs";
 import { ACTIVITY_EVENT, COMMENT_KIND } from "../foundation/board-vocabulary.mjs";
 import { statePathsForDir } from "../foundation/loop-state.mjs";
 import { localProjectIdentities } from "../foundation/project-dir.mjs";
@@ -671,16 +672,14 @@ export async function main(argv, env = process.env, io = {}) {
     opts = parseArgs(argv, env);
   } catch (error) {
     writeErr(`subscribe: ${error.message}\n`);
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   if (opts.help) {
     writeOut(USAGE);
     return 0;
   }
   if (selectMode(opts) !== "subscribe") {
     writeErr("subscribe: pass --subscribe (a daemon mode, not an --once entry)\n");
-    return 2;
-  }
+    return CLI_EXIT.VALIDATION;  }
   // The long-lived entry keeps the boot ledger: a start that never reaches the
   // hub is delayed before the service manager restarts it. It also declares its
   // lifetime to the crash guard: the CLI dispatches this entry, and its one-shot

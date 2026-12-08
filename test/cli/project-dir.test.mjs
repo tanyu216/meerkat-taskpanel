@@ -104,7 +104,7 @@ describe("cli/project dir", () => {
     await withCli(async ({ run }) => {
       const { env, file } = writeMap([{ project: "demo" }]);
       const result = run(["project", "dir", "demo", "--projects-json", file, "--json"], { env });
-      assert.equal(result.status, 2, "the map has one location; a per-invocation override is gone");
+      assert.equal(result.status, 5, "the map has one location; a per-invocation override is gone");
       assert.equal(errorOf(result).code, "CLI_USAGE");
     });
   });
@@ -115,7 +115,7 @@ describe("cli/project dir", () => {
       const { env } = writeMap([{ project: "somewhere-else", local_path: makeTarget() }]);
 
       const result = run(["project", "dir", "demo", "--json"], { env });
-      assert.equal(result.status, 1, "an unresolved directory is a failure, never a silent success");
+      assert.equal(result.status, 5, "an unresolved directory is a failure, never a silent success");
       const error = errorOf(result);
       assert.equal(error.code, "PROJECT_DIR_UNMAPPED");
       assert.match(error.message, /no local directory is registered for project demo/);
@@ -137,7 +137,7 @@ describe("cli/project dir", () => {
       for (const [local_path, code] of cases) {
         const { env } = writeMap([{ project: "demo", local_path }]);
         const result = run(["project", "dir", "demo", "--json"], { env });
-        assert.equal(result.status, 1, `${local_path} must fail`);
+        assert.equal(result.status, 5, `${local_path} must fail`);
         assert.equal(errorOf(result).code, code, `${local_path} must be ${code}`);
       }
     });
@@ -187,7 +187,7 @@ describe("cli/project dir", () => {
       const { env } = writeMap([{ project: "demo", local_path: "", run_dir: launch }]);
 
       const result = run(["project", "dir", "demo", "--json"], { env });
-      assert.equal(result.status, 1, "a supplied-but-blank path is a failure");
+      assert.equal(result.status, 5, "a supplied-but-blank path is a failure");
       const error = errorOf(result);
       assert.equal(error.code, "PROJECT_DIR_REQUIRED");
       assert.match(error.message, /`local_path`/);
@@ -200,14 +200,14 @@ describe("cli/project dir", () => {
 
       const empty = emptyConfig();
       const missing = run(["project", "dir", "demo", "--json"], { env: empty.env });
-      assert.equal(missing.status, 1);
+      assert.equal(missing.status, 5);
       assert.equal(errorOf(missing).code, "PROJECT_MAP_UNREADABLE");
       assert.ok(errorOf(missing).message.includes(empty.file), "the message names the config-root file");
 
       const bad = emptyConfig();
       writeFileSync(bad.file, "{ not json");
       const malformed = run(["project", "dir", "demo", "--json"], { env: bad.env });
-      assert.equal(malformed.status, 1);
+      assert.equal(malformed.status, 5);
       assert.equal(errorOf(malformed).code, "PROJECT_MAP_UNREADABLE");
     });
   });
@@ -216,7 +216,7 @@ describe("cli/project dir", () => {
     await withCli(async ({ run }) => {
       const { env } = writeMap([{ project: "ghost", local_path: makeTarget() }]);
       const result = run(["project", "dir", "ghost", "--json"], { env });
-      assert.equal(result.status, 1, "a directory is not an excuse to invent a project");
+      assert.equal(result.status, 4, "a directory is not an excuse to invent a project");
       assert.equal(errorOf(result).code, "NOT_FOUND");
     });
   });
@@ -331,11 +331,11 @@ describe("cli/project map — the local writer", () => {
     const tagBase = runCli(["project", "map", "set", "demo", "--base-ref", "v1", "--json"], { env });
     assert.equal(tagBase.status, 0, tagBase.stderr);
     const tagMerge = runCli(["project", "map", "set", "demo", "--merge-ref", "v1", "--json"], { env });
-    assert.equal(tagMerge.status, 1);
+    assert.equal(tagMerge.status, 5);
     assert.equal(errorOf(tagMerge).code, "PROJECT_REF_UNRESOLVED");
 
     const missing = runCli(["project", "map", "set", "demo", "--base-ref", "nope", "--json"], { env });
-    assert.equal(missing.status, 1);
+    assert.equal(missing.status, 5);
     assert.equal(errorOf(missing).code, "PROJECT_REF_UNRESOLVED");
   });
 
@@ -395,7 +395,7 @@ describe("cli/project map — the local writer", () => {
   it("refuses a ref when the entry has no directory to validate against", () => {
     const { env } = writeMap([{ project: "demo" }]);
     const result = runCli(["project", "map", "set", "demo", "--merge-ref", "dev", "--json"], { env });
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 5);
     assert.equal(errorOf(result).code, "PROJECT_DIR_REQUIRED");
   });
 
@@ -416,7 +416,7 @@ describe("cli/project map — the local writer", () => {
     ]);
 
     const refused = runCli(["project", "map", "set", "demo", "--no-dir", "--json"], { env });
-    assert.equal(refused.status, 2);
+    assert.equal(refused.status, 5);
     assert.equal(errorOf(refused).code, "CLI_USAGE");
     assert.match(errorOf(refused).hint.fix, /--no-base-ref --no-merge-ref/);
 
@@ -445,7 +445,7 @@ describe("cli/project map — the local writer", () => {
     const { env } = writeMap([{ project: "demo" }]);
     for (const action of ["show", "remove"]) {
       const result = runCli(["project", "map", action, "ghost", "--json"], { env });
-      assert.equal(result.status, 1, `${action} must fail`);
+      assert.equal(result.status, 5, `${action} must fail`);
       assert.equal(errorOf(result).code, "PROJECT_DIR_UNMAPPED");
     }
   });
@@ -458,7 +458,7 @@ describe("cli/project map — the local writer", () => {
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { projects: [{ project: "other" }] });
 
     const second = runCli(["project", "map", "remove", "demo", "--json"], { env });
-    assert.equal(second.status, 1);
+    assert.equal(second.status, 5);
     assert.equal(errorOf(second).code, "PROJECT_DIR_UNMAPPED");
   });
 
@@ -473,7 +473,7 @@ describe("cli/project map — the local writer", () => {
     ];
     for (const [path, flag, code] of cases) {
       const result = runCli(["project", "map", "set", "demo", flag, path, "--json"], { env });
-      assert.equal(result.status, 1, `${path} must fail`);
+      assert.equal(result.status, 5, `${path} must fail`);
       assert.equal(errorOf(result).code, code);
     }
   });
@@ -497,7 +497,7 @@ describe("cli/project map — the local writer", () => {
     ];
     for (const args of cases) {
       const result = runCli(args, { env });
-      assert.equal(result.status, 2, `${args.join(" ")} must be CLI_USAGE`);
+      assert.equal(result.status, 5, `${args.join(" ")} must be CLI_USAGE`);
       assert.equal(errorOf(result).code, "CLI_USAGE");
     }
   });
@@ -507,7 +507,7 @@ describe("cli/project map — the local writer", () => {
     const before = "{ this is not json\n";
     writeFileSync(file, before);
     const result = runCli(["project", "map", "set", "demo", "--local-path", makeTarget(), "--json"], { env });
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 5);
     assert.equal(errorOf(result).code, "PROJECT_MAP_UNREADABLE");
     assert.equal(readFileSync(file, "utf8"), before, "the file is untouched");
   });

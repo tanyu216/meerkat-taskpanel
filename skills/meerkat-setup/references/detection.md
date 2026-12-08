@@ -137,7 +137,7 @@ detection; a missing or different entry still runs its sub-step.
 
 ## Platforms and the role split
 
-`platforms` covers every loop kind (`claude`, `codex`, `pi`), not just `--actor-kind`; the
+`platforms` covers every loop kind (`claude`, `codex`, `pi`, `antigravity`), not just `--actor-kind`; the
 top-level fields stay the selected kind's for compatibility. Each entry reports what the
 interview needs before it can ask **which platform runs which role**:
 

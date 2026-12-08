@@ -28,7 +28,11 @@ import { describe, it } from "node:test";
 import { AGENT_DIRS } from "../../src/orchestrator/options.mjs";
 import { normalizeRoleRecordPayload, roleRecordDrift } from "../../src/foundation/role-catalog.mjs";
 import { baseEnv } from "../helpers/base-env.mjs";
-import { LOOP_KINDS } from "../../skills/meerkat-setup/scripts/lib/agent-kinds.mjs";
+import {
+  AGENT_KINDS,
+  LOOP_KINDS,
+  PLATFORM_CAPABILITIES,
+} from "../../skills/meerkat-setup/scripts/lib/agent-kinds.mjs";
 import {
   buildRecordPayload,
   roleDrift,
@@ -320,6 +324,16 @@ describe("skill frontmatter and the four-step shape", () => {
 
   it("mirrors the loop's actor-kind table", () => {
     assert.deepEqual([...LOOP_KINDS].sort(), Object.keys(AGENT_DIRS).sort());
+    assert.deepEqual(
+      Object.fromEntries(LOOP_KINDS.map((kind) => [kind, AGENT_KINDS[kind].dir])),
+      AGENT_DIRS,
+    );
+    for (const kind of LOOP_KINDS) {
+      assert.ok(
+        Array.isArray(PLATFORM_CAPABILITIES[kind]) && PLATFORM_CAPABILITIES[kind].length > 0,
+        `${kind} has platform capabilities`,
+      );
+    }
   });
 
   it("keeps every reference free of repository-only pages", () => {
@@ -692,6 +706,8 @@ describe("meerkat-setup role record reader — parity with the toolkit", () => {
       { installed_on: ["codex"], recorded_on: ["claude", "codex"] },
       { installed_on: ["claude", "codex"], recorded_on: ["codex"] },
       { installed_on: [], recorded_on: ["pi"] },
+      { installed_on: ["antigravity"], recorded_on: ["antigravity"] },
+      { installed_on: ["antigravity"], recorded_on: ["claude", "antigravity"] },
     ]) {
       assert.deepEqual(roleDrift(fixture), roleRecordDrift(fixture), JSON.stringify(fixture));
     }
@@ -701,11 +717,13 @@ describe("meerkat-setup role record reader — parity with the toolkit", () => {
     const payload = buildRecordPayload([
       { id: "jobs", installedOn: ["claude"] },
       { id: "turing", installedOn: ["codex", "claude"] },
+      { id: "ops", installedOn: ["antigravity", "claude"] },
     ]);
     const normalized = normalizeRoleRecordPayload(payload);
     assert.equal(normalized.ok, true, normalized.message);
     assert.deepEqual(normalized.payload.roles, [
       { id: "jobs", recorded_on: ["claude"] },
+      { id: "ops", recorded_on: ["claude", "antigravity"] },
       { id: "turing", recorded_on: ["claude", "codex"] },
     ]);
   });
@@ -856,6 +874,31 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
     assert.equal(result.body.platforms.pi.available, true);
   });
 
+  it("marks antigravity available from .gemini/config and discovers its roles", (t) => {
+    const home = temp(t);
+    const project = temp(t);
+    const configDir = temp(t);
+    mkdirSync(join(home, ".gemini", "config", "skills", "director"), { recursive: true });
+    writeFileSync(join(home, ".gemini", "config", "skills", "director", "SKILL.md"), "# director\n");
+    const roleDir = join(home, ".gemini", "config", "skills", "developer");
+    mkdirSync(roleDir, { recursive: true });
+    writeFileSync(join(roleDir, "SKILL.md"), "# developer\n");
+    writeFileSync(
+      join(roleDir, "role.json"),
+      JSON.stringify({ schema: "meerkat-role", id: "developer", agent: "Developer", lanes: ["worker"] }),
+    );
+    const args = ["--home", home, "--project", project, "--actor-kind", "antigravity", "--no-network"];
+    const env = { HOME: home, PATH: temp(t), MEERKAT_TASKPANEL_CONFIG_DIR: configDir };
+
+    const result = runJson(t, DETECT, args, { cwd: project, env });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.body.platforms.antigravity.dir, ".gemini/config");
+    assert.equal(result.body.platforms.antigravity.skills.director, true);
+    assert.equal(result.body.platforms.antigravity.available, true);
+    assert.deepEqual(result.body.platforms.antigravity.roles, ["Developer"]);
+    assert.deepEqual(result.body.roles.installedOn.antigravity, ["Developer"]);
+  });
+
   it("proposes the configured kind order — a proposal, never a write", (t) => {
     const fixture = twoPlatformHome(t);
     const result = detectAll(t, fixture);
@@ -878,7 +921,7 @@ describe("detect.mjs — platforms and the role→platform proposal", () => {
     );
     const result = detectAll(t, fixture);
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.body.roles.kindOrder, ["codex", "claude", "pi"]);
+    assert.deepEqual(result.body.roles.kindOrder, ["codex", "claude", "pi", "antigravity"]);
     // Codex covers implementation, review and test tags, so every role follows codex-first order.
     assert.equal(result.body.rolePlatforms.status, "single");
     assert.deepEqual(result.body.rolePlatforms.byPlatform, {

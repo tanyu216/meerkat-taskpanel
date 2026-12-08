@@ -252,7 +252,7 @@ describe("cli/issue — create, list, get", () => {
       assert.match(human.stdout, /^title\s+Ship M2$/m);
 
       const missing = run(["issue", "get", "NOPE-9999", "--json"]);
-      assert.equal(missing.status, 1);
+      assert.equal(missing.status, 4);
       assert.equal(JSON.parse(missing.stdout).error.code, "NOT_FOUND");
     });
   });
@@ -534,11 +534,11 @@ describe("cli/issue — `issue get` item read", () => {
     });
   });
 
-  it("refuses the removed --include flag as an unknown option (exit 2)", async () => {
+  it("refuses the removed --include flag as an unknown option (exit 5)", async () => {
     await board(async ({ run }) => {
       createIssue(run);
       const bogus = run(["issue", "get", "DEMO-0001", "--json", "--include", "comments"]);
-      assert.equal(bogus.status, 2);
+      assert.equal(bogus.status, 5);
       assert.equal(errorOf(bogus).code, "CLI_USAGE");
       assert.match(JSON.stringify(errorOf(bogus)), /--include/);
     });
@@ -615,7 +615,7 @@ describe("cli/issue — update, move, assign, archive", () => {
       // the fix named in the help; the service refusal is covered in
       // test/server/routes.test.mjs.
       const withStatus = run(["issue", "update", "DEMO-0001", "--status", "done", "--json"]);
-      assert.equal(withStatus.status, 2);
+      assert.equal(withStatus.status, 5);
       assert.match(JSON.parse(withStatus.stdout).error.message, /unknown option --status/);
     });
   });
@@ -629,7 +629,7 @@ describe("cli/issue — update, move, assign, archive", () => {
       assert.equal(first.task.title, "T2");
 
       const stale = run(["issue", "update", "DEMO-0001", "--title", "STALE", "--if-version", "1", "--json"]);
-      assert.equal(stale.status, 1);
+      assert.equal(stale.status, 5);
       assert.equal(errorOf(stale).code, "VERSION_CONFLICT");
       assert.equal(
         dataOf(run(["issue", "get", "DEMO-0001", "--json"])).task.title,
@@ -642,7 +642,7 @@ describe("cli/issue — update, move, assign, archive", () => {
       const acceptanceStale = run([
         "issue", "update", "DEMO-0001", "--acceptance", "a", "--if-version", "1", "--json",
       ]);
-      assert.equal(acceptanceStale.status, 1);
+      assert.equal(acceptanceStale.status, 5);
       assert.equal(errorOf(acceptanceStale).code, "VERSION_CONFLICT");
       assert.deepEqual(
         dataOf(run(["issue", "get", "DEMO-0001", "--json"])).task.acceptance,
@@ -663,7 +663,7 @@ describe("cli/issue — update, move, assign, archive", () => {
       assert.equal(moved.task.status, "in_progress");
 
       const illegal = run(["issue", "move", "DEMO-0001", "done", "--json"]);
-      assert.equal(illegal.status, 1);
+      assert.equal(illegal.status, 5);
       const error = JSON.parse(illegal.stdout).error;
       assert.equal(error.code, "INVALID_TRANSITION");
       assert.equal(error.http, 409);
@@ -696,12 +696,12 @@ describe("cli/issue — update, move, assign, archive", () => {
       createIssue(run);
 
       const tooEarly = run(["issue", "archive", "DEMO-0001", "--json"]);
-      assert.equal(tooEarly.status, 1);
+      assert.equal(tooEarly.status, 5);
       assert.equal(JSON.parse(tooEarly.stdout).error.code, "ARCHIVE_NOT_TERMINAL");
 
       dataOf(run(["issue", "move", "DEMO-0001", "canceled", "--json"]));
       const refused = run(["issue", "archive", "DEMO-0001", "--json"]);
-      assert.equal(refused.status, 1, "the 7-day window has not passed");
+      assert.equal(refused.status, 5, "the 7-day window has not passed");
 
       const archived = dataOf(run(["issue", "archive", "DEMO-0001", "--days", "0", "--json"]));
       assert.equal(typeof archived.task.archived_at, "string");
@@ -818,7 +818,7 @@ describe("cli/issue — every flag the command declares", () => {
       assert.deepEqual(refs(dataOf(run(["issue", "list", "--assignee", "nobody", "--json"]))), []);
 
       const both = run(["issue", "list", "--assignee", "grace", "--assignee-id", "x", "--json"]);
-      assert.equal(both.status, 1);
+      assert.equal(both.status, 5);
       assert.equal(errorOf(both).code, "VALIDATION_FAILED");
     });
   });
@@ -857,7 +857,7 @@ describe("cli/issue — every flag the command declares", () => {
       assert.equal(explicit.task.kind, "review");
 
       const refused = run(["issue", "create", "--project", "demo", "--title", "Nope", "--kind", "review", "--json"]);
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       assert.equal(errorOf(refused).code, "VALIDATION_FAILED");
       assert.equal(errorOf(refused).details.field, "kind");
     });
@@ -898,7 +898,7 @@ describe("cli/issue — every flag the command declares", () => {
       );
 
       const missing = run(["issue", "list", "--review-of", "NOPE-9999", "--json"]);
-      assert.equal(missing.status, 1);
+      assert.equal(missing.status, 4);
       assert.equal(errorOf(missing).code, "NOT_FOUND");
     });
   });
@@ -911,7 +911,7 @@ describe("cli/issue — every flag the command declares", () => {
       assert.equal(moved.task.status, "in_progress");
 
       const conflicts = run(["issue", "move", "DEMO-0001", "blocked", "--if-version", "1", "--json"]);
-      assert.equal(conflicts.status, 1);
+      assert.equal(conflicts.status, 5);
       assert.equal(JSON.parse(conflicts.stdout).error.code, "VERSION_CONFLICT");
 
       const assigned = dataOf(run(["issue", "assign", "DEMO-0001", "--assignee", "lin", "--force-create", "--json"]));
@@ -926,7 +926,7 @@ describe("cli/issue — every flag the command declares", () => {
         "--if-version", String(task.version),
         "--json",
       ]);
-      assert.equal(assignStale.status, 1);
+      assert.equal(assignStale.status, 5);
       assert.equal(errorOf(assignStale).code, "VERSION_CONFLICT");
 
       const assignFresh = dataOf(run([
@@ -1237,7 +1237,7 @@ describe("cli/issue — candidates (the poll read)", () => {
     await board(async ({ run }) => {
       createIssue(run);
       const missing = run(["issue", "candidates", "--json"]);
-      assert.equal(missing.status, 2);
+      assert.equal(missing.status, 5);
       assert.match(JSON.parse(missing.stdout).error.message, /--assignee is required/);
     });
   });
@@ -1264,7 +1264,7 @@ describe("cli/issue — move enforces the assignee (T-20261009-230500)", () => {
       createIssue(run);
       assignLinus(run);
       const refused = run(["issue", "move", "DEMO-0001", "in_progress", "--json"]);
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       const error = JSON.parse(refused.stdout).error;
       assert.equal(error.code, "not_assignee");
       assert.equal(error.http, 409);
@@ -1293,20 +1293,20 @@ describe("cli/issue — move enforces the assignee (T-20261009-230500)", () => {
     });
   });
 
-  it("refuses --allow-steal without a real reason, as a usage error (exit 2)", async () => {
+  it("refuses --allow-steal without a real reason, as a usage error (exit 5)", async () => {
     await board(async ({ run }) => {
       createIssue(run);
       assignLinus(run);
 
       const missing = run(["issue", "move", "DEMO-0001", "in_progress", "--allow-steal", "--json"]);
-      assert.equal(missing.status, 2);
+      assert.equal(missing.status, 5);
       assert.equal(JSON.parse(missing.stdout).error.code, "CLI_USAGE");
 
       const short = run([
         "issue", "move", "DEMO-0001", "in_progress",
         "--allow-steal", "--reason", "short", "--json",
       ]);
-      assert.equal(short.status, 2);
+      assert.equal(short.status, 5);
       assert.match(JSON.parse(short.stdout).error.message, /--reason/);
     });
   });
@@ -1347,7 +1347,7 @@ describe("cli/issue — `issue heartbeat` (T-20261017-063818)", () => {
     await board(async ({ run }) => {
       createIssue(run);
       const refused = run(["issue", "heartbeat", "DEMO-0001", "--agent", "linus", "--json"]);
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       const error = JSON.parse(refused.stdout).error;
       assert.equal(error.code, "INVALID_TRANSITION");
       assert.equal(error.http, 409);
@@ -1362,7 +1362,7 @@ describe("cli/issue — `issue heartbeat` (T-20261017-063818)", () => {
       dataOf(run(["issue", "move", "DEMO-0001", "in_progress", "--agent", "linus", "--json"]));
 
       const refused = run(["issue", "heartbeat", "DEMO-0001", "--agent", "elon", "--json"]);
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       const error = JSON.parse(refused.stdout).error;
       assert.equal(error.code, "EXECUTION_ACTIVE");
       assert.equal(error.http, 409);
@@ -1412,7 +1412,7 @@ describe("cli/issue — `issue move --blocked-reason` (0016)", () => {
 
       for (const bad of ["deps", "Dependency", "free text"]) {
         const refused = run(["issue", "move", "DEMO-0001", "blocked", "--blocked-reason", bad, "--json"]);
-        assert.equal(refused.status, 1, `${bad}: ${refused.stdout}${refused.stderr}`);
+        assert.equal(refused.status, 5, `${bad}: ${refused.stdout}${refused.stderr}`);
         const error = errorOf(refused);
         assert.equal(error.code, "VALIDATION_FAILED");
         assert.equal(error.details.field, "blocked_reason");
@@ -1520,7 +1520,7 @@ describe("cli/issue — the container recipe, run exactly as `SKILL.md` spells i
       const again = run(["issue", "deliver", card.task.identifier, "--report-file", "-", ...AS, "--json"], {
         input: JSON.stringify(REPORT),
       });
-      assert.equal(again.status, 1);
+      assert.equal(again.status, 5);
       assert.equal(JSON.parse(again.stdout).error.code, "INVALID_TRANSITION");
     });
   });
@@ -1622,7 +1622,7 @@ describe("cli/issue — `issue meta` is a merge, not a replace", () => {
         "--if-version", String(stale),
         "--json",
       ]);
-      assert.equal(refused.status, 1, "a stale guard must not silently succeed");
+      assert.equal(refused.status, 5, "a stale guard must not silently succeed");
       assert.equal(errorOf(refused).code, "VERSION_CONFLICT");
 
       const after = dataOf(run(["issue", "get", created.task.identifier, "--json"])).task;
@@ -1700,7 +1700,7 @@ describe("cli/issue — claim and stale recovery", () => {
 
       // Same status is not a transition: the move route refuses it.
       const viaMove = run(["issue", "move", card.task.identifier, "in_progress", ...asLinus, "--json"]);
-      assert.equal(viaMove.status, 1);
+      assert.equal(viaMove.status, 5);
       assert.equal(errorOf(viaMove).code, "INVALID_TRANSITION");
 
       const recovered = dataOf(run(["issue", "claim", card.task.identifier, ...asLinus, "--json"]));
@@ -1727,7 +1727,7 @@ describe("cli/issue — claim and stale recovery", () => {
       // The lock rotted, but the route did not: a non-assignee needs the
       // explicit, reasoned override.
       const bare = run(["issue", "claim", card.task.identifier, "--agent", "jobs", "--actor-kind", "claude", "--json"]);
-      assert.equal(bare.status, 1);
+      assert.equal(bare.status, 5);
       assert.equal(errorOf(bare).code, "not_assignee");
       assert.match(errorOf(bare).hint.fix, /taskctl issue claim .*--allow-steal --reason/);
 
@@ -1768,7 +1768,7 @@ describe("cli/issue — claim and stale recovery", () => {
     await board(async ({ run }) => {
       const card = createIssue(run);
       const refused = run(["issue", "claim", card.task.identifier, "--allow-steal", "--json"]);
-      assert.equal(refused.status, 2);
+      assert.equal(refused.status, 5);
       assert.equal(errorOf(refused).code, "CLI_USAGE");
     });
   });
@@ -1799,7 +1799,7 @@ describe("cli/issue — acceptance authority", () => {
         "issue", "move", card.task.identifier, "done",
         "--agent", "linus", "--actor-kind", "claude", "--json",
       ]);
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       const error = errorOf(refused);
       assert.equal(error.code, "ACCEPTANCE_FORBIDDEN");
       assert.equal(error.http, 409);
@@ -1921,7 +1921,7 @@ describe("cli/issue — the loop's two lifecycle counter-proofs", () => {
       dataOf(run(["issue", "move", review.task.identifier, "in_progress", "--json"]));
 
       const refused = run(["issue", "move", review.task.identifier, "done", "--json"]);
-      assert.equal(refused.status, 1, "done is reachable only from in_review");
+      assert.equal(refused.status, 5, "done is reachable only from in_review");
       assert.equal(errorOf(refused).code, "INVALID_TRANSITION");
 
       const delivered = dataOf(
@@ -2064,11 +2064,11 @@ describe("cli/issue — `issue reopen` (done/canceled → todo)", () => {
       const ref = doneCard(run);
 
       const missing = run(["issue", "reopen", ref, "--json"]);
-      assert.equal(missing.status, 2);
+      assert.equal(missing.status, 5);
       assert.equal(JSON.parse(missing.stdout).error.code, "CLI_USAGE");
 
       const short = run(["issue", "reopen", ref, "--reason", "short", "--json"]);
-      assert.equal(short.status, 2);
+      assert.equal(short.status, 5);
       assert.match(JSON.parse(short.stdout).error.message, /--reason/);
 
       const reopened = dataOf(
@@ -2086,7 +2086,7 @@ describe("cli/issue — `issue reopen` (done/canceled → todo)", () => {
       const refused = run([
         "issue", "reopen", created.task.identifier, "--reason", "not finished yet", "--json",
       ]);
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       assert.equal(JSON.parse(refused.stdout).error.code, "INVALID_TRANSITION");
     });
   });
@@ -2109,7 +2109,7 @@ describe("cli/issue — acceptance mode (0038)", () => {
           "issue", "create", "--project", "demo", "--title", "alias",
           "--review", value, "--json",
         ]);
-        assert.equal(retired.status, 2, "--review is no longer a flag");
+        assert.equal(retired.status, 5, "--review is no longer a flag");
         assert.equal(errorOf(retired).code, "CLI_USAGE");
       }
     });
@@ -2136,7 +2136,7 @@ describe("cli/issue — acceptance mode (0038)", () => {
       const missingReason = run([
         "issue", "update", created.task.identifier, "--acceptance-mode", "off", "--json",
       ]);
-      assert.equal(missingReason.status, 1);
+      assert.equal(missingReason.status, 5);
       assert.equal(errorOf(missingReason).code, "VALIDATION_FAILED");
 
       const waived = dataOf(
@@ -2169,7 +2169,7 @@ describe("cli/issue — asking a question in awaiting (0034)", () => {
         "issue", "move", card.task.identifier, "awaiting",
         "--awaiting-reason", "E2", ...AS, "--json",
       ]);
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       assert.equal(JSON.parse(refused.stdout).error.code, "QUESTION_REQUIRED");
 
       const waiting = dataOf(
@@ -2232,13 +2232,13 @@ describe("cli/issue — the description rides a file (TP-0563)", () => {
     await board(async ({ run }) => {
       createIssue(run);
       const inline = run(["issue", "update", "DEMO-0001", "--description", "d", "--json"]);
-      assert.equal(inline.status, 2, "--description is no longer a flag");
+      assert.equal(inline.status, 5, "--description is no longer a flag");
       assert.equal(errorOf(inline).code, "CLI_USAGE");
 
       const missing = run(
         ["issue", "update", "DEMO-0001", "--description-file", "nope.md", "--json"],
       );
-      assert.equal(missing.status, 1);
+      assert.equal(missing.status, 2);
       assert.equal(errorOf(missing).code, "CLI_IO");
       assert.match(errorOf(missing).message, /nope\.md/);
       assert.match(errorOf(missing).message, /description/);
@@ -2262,7 +2262,7 @@ describe("cli/issue — claim --check-blockers (opt-in dependency re-read)", () 
       assert.equal(trusted.task.status, "in_progress");
 
       const refused = run(["issue", "claim", blocked.task.identifier, "--check-blockers", "--json"]);
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       const error = errorOf(refused);
       assert.equal(error.code, "BLOCKED_BY_PREDECESSOR");
       assert.deepEqual(error.details.blockers.map((entry) => entry.identifier), [blocker.task.identifier]);
@@ -2283,7 +2283,7 @@ describe("cli/issue — the delivery artifact contract", () => {
           evidence: [{ kind: "path", path: "src/x.mjs" }],
         }),
       });
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       const error = errorOf(refused);
       assert.equal(error.code, "DELIVERY_NEEDS_COMMIT");
       assert.deepEqual(error.details.pathAnchors, ["src/x.mjs"]);
@@ -2339,7 +2339,7 @@ describe("cli/issue — the assignee range is the local role catalog", () => {
       seedCatalog(dir, [role("jobs", "Jobs")]);
 
       const refused = create(run, ["--assignee", "Nobody"], envFor(dir));
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       const error = errorOf(refused);
       assert.equal(error.code, "ASSIGNEE_NOT_IN_CATALOG");
       assert.equal(error.details.field, "assignee");
@@ -2411,7 +2411,7 @@ describe("cli/issue — the assignee range is the local role catalog", () => {
       const ref = card.task.identifier;
 
       const refused = run(["issue", "assign", ref, "--assignee", "Nobody", "--json"], envFor(dir));
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       assert.equal(errorOf(refused).code, "ASSIGNEE_NOT_IN_CATALOG");
 
       const moved = dataOf(run(["issue", "assign", ref, "--assignee", "Turing", "--json"], envFor(dir)));
@@ -2579,7 +2579,7 @@ describe("cli/issue — the assignee range is the local role catalog", () => {
         ["issue", "create", "--project", "demo", "--title", "System writer", "--assignee", "Nobody", "--json"],
         { ...envFor(dir), actorKind: "system" },
       );
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       assert.equal(errorOf(refused).code, "ASSIGNEE_NOT_IN_CATALOG");
     });
   });
@@ -2603,7 +2603,7 @@ describe("cli/issue — the assignee range is the local role catalog", () => {
         ["--review-of", ref, "--review-round", "1", "--assignee", "Jobs"],
         envFor(dir),
       );
-      assert.equal(refused.status, 1);
+      assert.equal(refused.status, 5);
       assert.equal(errorOf(refused).code, "ASSIGNEE_NOT_REVIEWER");
       assert.equal(errorOf(refused).details.field, "assignee");
     });
@@ -2623,7 +2623,7 @@ describe("cli/issue — the assignee range is the local role catalog", () => {
         ["--assignee", "Reviewer", "--force-create"],
       ]) {
         const refused = create(run, ["--review-of", ref, "--review-round", "1", ...extra], envFor(dir));
-        assert.equal(refused.status, 1, `refused: ${extra.join(" ")}`);
+        assert.equal(refused.status, 5, `refused: ${extra.join(" ")}`);
         assert.equal(errorOf(refused).code, "ASSIGNEE_NOT_REVIEWER");
       }
     });
