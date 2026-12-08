@@ -2841,7 +2841,7 @@ describe("commands/tasks — claim requires the actor to be the assignee (T-2026
     });
   });
 
-  it("enforces concrete assigneeKind platform lock and allows multi-platform claim for assigneeKind=agent (ADR 0049)", async () => {
+  it("enforces concrete assigneeKind platform lock and allows multi-platform claim for assigneeKind=agent (ADR 0050)", async () => {
     await board(async ({ db, commands }) => {
       const claudeActor = { kind: "claude", id: "Linus" };
       const codexActor = { kind: "codex", id: "Linus" };
@@ -2884,7 +2884,7 @@ describe("commands/tasks — claim requires the actor to be the assignee (T-2026
     });
   });
 
-  it("blocks cross-platform reuse and <6h reclaim by the same role while in_progress (ADR 0049)", async () => {
+  it("blocks cross-platform reuse and <6h reclaim by the same role while in_progress (ADR 0050)", async () => {
     let now = "2026-10-08T10:00:00.000Z";
     await board(
       async ({ db, commands }) => {

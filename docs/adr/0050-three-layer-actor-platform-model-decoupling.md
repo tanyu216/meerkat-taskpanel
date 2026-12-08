@@ -1,4 +1,4 @@
-# 0049 — Three-layer decoupling: Actor as role identity, platform and model as runtime attributes
+# 0050 — Three-layer decoupling: Actor as role identity, platform and model as runtime attributes
 
 ## Status
 

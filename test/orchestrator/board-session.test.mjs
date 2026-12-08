@@ -342,6 +342,45 @@ describe("board session writer — telemetry (TP-0416)", () => {
     const offline = createBoardSession({ opts: { state }, run: down.run, log: () => {} });
     assert.equal(offline.read({ card: "TP-1", seg: "worker", owner: "Linus" }), null);
   });
+
+  it("annotates telemetry asynchronously without blocking (TP-0666)", async () => {
+    const calls = [];
+    const runAsync = async (opts, agent, args, options) => {
+      calls.push({ opts, agent, args, options });
+      return { ok: true, data: {} };
+    };
+    const board = createBoardSession({ opts: { state, cliTimeoutMs: 30_000 }, runAsync });
+    const res = await board.annotateAsync({
+      card: "TP-1",
+      seg: "worker",
+      owner: "Linus",
+      ownerKind: "antigravity",
+      phase: "worker",
+      pid: 4242,
+      meta: { native_session_id: "agy-1", cwd: "/repo/.worktrees/TP-1" },
+      telemetry: {
+        usageSession: "agy-1",
+        activeMs: 45_000,
+        turns: 0,
+        tokensInput: 1200,
+        tokensOutput: 340,
+        tokenSource: "runtime-report",
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].options.timeoutMs, 5000);
+    const joined = calls[0].args.join(" ");
+    assert.match(joined, /^session set TP-1 --seg worker --owner Linus --owner-kind antigravity/);
+    assert.match(joined, /--active-ms 45000/);
+    assert.match(joined, /--tokens-input 1200/);
+    assert.match(joined, /--tokens-output 340/);
+    assert.match(joined, /--token-source runtime-report/);
+
+    const skipped = await board.annotateAsync({ card: "TP-1", seg: "worker", owner: "" });
+    assert.equal(skipped.skipped, true);
+    assert.equal(calls.length, 1);
+  });
 });
 
 /**

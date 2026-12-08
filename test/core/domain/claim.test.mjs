@@ -366,7 +366,7 @@ describe("domain/claim — the in_progress windows", () => {
     assert.equal(assigned.code, "EXECUTION_ACTIVE");
   });
 
-  it("refuses cross-platform reuse and <=6h reclaim by the same role when claimedKind differs (ADR 0049)", () => {
+  it("refuses cross-platform reuse and <=6h reclaim by the same role when claimedKind differs (ADR 0050)", () => {
     // Case 1: generic assigneeKind="agent", fresh heartbeat held by claude/Linus -> codex/Linus conflicts.
     const genericFresh = decideClaim(
       held({ assigneeId: "dict-linus", assigneeKind: "agent", claimedBy: "dict-linus", claimedKind: "claude", heartbeatAt: FRESH }),

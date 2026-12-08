@@ -1648,7 +1648,7 @@ describe("runPollTick (injected deps)", () => {
     assert.equal(registry.running["T-1"].agent, "Linus", "and the session runs as the assignee");
   });
 
-  it("forwards authorize's target actorKind to claim and moveBack (ADR 0049)", async () => {
+  it("forwards authorize's target actorKind to claim and moveBack (ADR 0050)", async () => {
     const claimCalls = [];
     const moveBackCalls = [];
     await runPollTick({

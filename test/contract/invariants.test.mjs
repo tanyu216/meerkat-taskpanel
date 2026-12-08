@@ -1312,7 +1312,7 @@ describe("contract/invariants — I7 one in-flight run per card", () => {
         (err) => err.code === "SESSION_IN_FLIGHT",
       );
       // Same (seg, owner) on a DIFFERENT platform (`codex`) is also a twin run
-      // under 0015 / ADR 0049 and must be refused with SESSION_IN_FLIGHT.
+      // under 0015 / ADR 0050 and must be refused with SESSION_IN_FLIGHT.
       assert.throws(
         () =>
           registerSession(ctx, {

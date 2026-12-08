@@ -70,13 +70,13 @@ _Avoid_: tag, category, keyword
 **Actor**:
 Anyone or anything that can be recorded as having done something — a human, an agent role or
 the board. Actors hold accountable identity (`UNIQUE(normalized_name)`, never split per platform,
-ADR 0049), are created by use, and are never renamed or deleted.
+ADR 0050), are created by use, and are never renamed or deleted.
 _Avoid_: user, owner, person
 
 **Actor kind**:
 Which application wrote: a platform slug (`claude`, `codex`, `pi`, `antigravity`, `openclaw`), the board's
 own `system`, or `human` — the one reserved value a caller may not
-declare. Under three-layer decoupling (ADR 0049), `actor_kind` is a per-execution runtime
+declare. Under three-layer decoupling (ADR 0050), `actor_kind` is a per-execution runtime
 attribute (orthogonal to `Actor` identity and runtime `model`), recorded on every write and read
 back as `claimed_kind` / `author_kind` / `owner_kind`; on `tasks.assignee_kind` a concrete platform
 locks claims to that platform, whereas `'agent'` allows any concrete agent platform carrying the
@@ -188,7 +188,7 @@ _Avoid_: ping, keepalive, poll
 The record of which conversation is doing the work on a card. It is the trail that answers
 "which agent, on which platform, in which run, touched this", and it is distinct from the actor.
 Its row pairs `owner` with `owner_kind` — the owner's platform kind, the same `kind` an actor
-reference carries elsewhere — and its natural key is `(task_id, seg, owner_kind, owner)` (ADR 0049),
+reference carries elsewhere — and its natural key is `(task_id, seg, owner_kind, owner)` (ADR 0050),
 so the same role running on two platforms keeps independent session rows and telemetry snapshots.
 The loop writes one stable row per card per segment per platform; a same-platform rework round keeps
 that identity (`meta.round` moves, the conversation continues), so the trail reads as one

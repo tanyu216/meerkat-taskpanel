@@ -36,7 +36,7 @@ import { createInterface } from "node:readline";
 const base = dirname(process.argv[1]);
 appendFileSync(join(base, "pids"), process.pid + "\\n");
 appendFileSync(join(base, "argv.jsonl"), JSON.stringify(process.argv.slice(2)) + "\\n");
-appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT }) + "\\n");
+appendFileSync(join(base, "env.jsonl"), JSON.stringify({ pid: process.pid, kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT, lane: process.env.TASKCTL_LANE }) + "\\n");
 
 const noResume = process.env.FAKE_NO_RESUME === "1";
 const failResume = process.env.FAKE_FAIL_RESUME === "1";
@@ -195,6 +195,48 @@ rl.on("line", (line) => {
           });
         });
         send({ jsonrpc: "2.0", id: reqId, method: "custom/ping", params: {} });
+        return;
+      }
+      if (text.includes("LONG_USAGE")) {
+        pendingPrompts.set(sid, msg.id);
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: "usage_update",
+              usage: { inputTokens: 200, outputTokens: 50, cachedReadTokens: 10, cachedWriteTokens: 0 },
+              cost: { amount: 0.02 },
+            },
+          },
+        });
+        setTimeout(() => {
+          send({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId: sid,
+              update: {
+                sessionUpdate: "usage_update",
+                usage: { inputTokens: 600, outputTokens: 180, cachedReadTokens: 40, cachedWriteTokens: 5 },
+                cost: { amount: 0.06 },
+              },
+            },
+          });
+          setTimeout(() => {
+            pendingPrompts.delete(sid);
+            send({
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: {
+                stopReason: "end_turn",
+                usage: { inputTokens: 650, outputTokens: 200, cachedReadTokens: 40, cachedWriteTokens: 5 },
+                cost: { amount: 0.065 },
+              },
+            });
+          }, 40);
+        }, 40);
         return;
       }
       if (text.includes("HANG")) {
@@ -719,6 +761,36 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       rmSync(fake.dir, { recursive: true, force: true });
     }
   });
+
+  it("streams mid-turn usage_update events with top-level cost before session/prompt settles (TP-0666)", async () => {
+    const fake = makeFake();
+    const usageEvents = [];
+    let settled = false;
+    const pool = createAntigravityPool({
+      bin: fake.bin,
+      log: () => {},
+      onEvent: (event) => {
+        if (event.type === "usage") usageEvents.push({ ...event, settled });
+      },
+    });
+    try {
+      const s = pool.openSession({ cwd: fake.dir });
+      const res = await s.send("LONG_USAGE");
+      settled = true;
+      assert.equal(res.ok, true);
+      assert.equal(usageEvents.length, 3);
+      assert.equal(usageEvents[0].settled, false);
+      assert.deepEqual(usageEvents[0].tokens, { input: 200, output: 50, cacheRead: 10, cacheWrite: 0 });
+      assert.equal(usageEvents[0].costUsd, 0.02);
+      assert.deepEqual(usageEvents[1].tokens, { input: 600, output: 180, cacheRead: 40, cacheWrite: 5 });
+      assert.equal(usageEvents[1].costUsd, 0.06);
+      assert.deepEqual(usageEvents[2].tokens, { input: 650, output: 200, cacheRead: 40, cacheWrite: 5 });
+      assert.equal(usageEvents[2].costUsd, 0.065);
+    } finally {
+      await pool.close();
+      rmSync(fake.dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("antigravity integration — platforms & kind-session registry", () => {
@@ -737,6 +809,37 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(res.ok, true);
       await pool.close();
     } finally {
+      rmSync(fake.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("isolates director TASKCTL_LANE servers from unpinned sessions on antigravity", async () => {
+    const fake = makeFake();
+    const baseEnv = { ...process.env, TASKCTL_ACTOR_KIND: "antigravity" };
+    delete baseEnv.TASKCTL_AGENT;
+    delete baseEnv.TASKCTL_LANE;
+    const pool = createAntigravityPool({ bin: fake.bin, log: () => {}, env: baseEnv });
+    try {
+      const director = pool.openSession({
+        cwd: fake.dir,
+        role: "director",
+        agentEnv: { TASKCTL_LANE: "director" },
+      });
+      const worker = pool.openSession({ cwd: fake.dir, role: "worker" });
+      assert.equal((await director.send("hello")).ok, true);
+      assert.equal((await worker.send("hello")).ok, true);
+      const envs = readFileSync(join(fake.dir, "env.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l));
+      assert.equal(envs.length, 2);
+      const directorEnv = envs.find((row) => row.lane === "director");
+      const workerEnv = envs.find((row) => row.lane === undefined);
+      assert.ok(directorEnv, "director server carries TASKCTL_LANE=director");
+      assert.ok(workerEnv, "worker server keeps TASKCTL_LANE unset");
+      assert.notEqual(directorEnv.pid, workerEnv.pid);
+    } finally {
+      await pool.close();
       rmSync(fake.dir, { recursive: true, force: true });
     }
   });

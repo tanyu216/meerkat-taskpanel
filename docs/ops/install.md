@@ -1252,6 +1252,17 @@ as does `npm link` or a global install.
 
 ## Verifying the install
 
+The installer carries its own sandboxed test (BM-18): a full `--target all` install into a
+throwaway prefix, artifact assertions, then an idempotent re-run — no service manager, no
+web build, nothing written outside the sandbox:
+
+```bash
+bash scripts/install/test.sh
+```
+
+What an upgrade preserves, restarts and removes — the red lines — are written down in
+[`../maintenance/install.md`](../maintenance/install.md).
+
 **Everything that runs is verified inside the container** (see
 [`docker.md`](../maintenance/docker.md) and ARCHITECTURE §9.1): the three agent CLIs are not installed in
 the image and there is no network, so the container asserts each agent kind's *detection

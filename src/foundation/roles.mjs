@@ -352,7 +352,7 @@ function normalizeRole(raw, skillDir, kind, warnings) {
     lanes,
     // The per-kind files and carrier config (`nativeAgent`, `systemPrompt`), so
     // a dispatch on a secondary or fallback kind uses that kind's copy instead
-    // of being overwritten by the first scanned platform (ADR 0049).
+    // of being overwritten by the first scanned platform (ADR 0050).
     variants: {
       [kind]: variantOf({
         id,
@@ -472,7 +472,7 @@ export function loadRoles(input = {}) {
 
   // Merge by id, preferring the first hit (the scan is primary-first). Each
   // cross-kind hit adds its kind to `installedOn` and stores its own variant
-  // (including `nativeAgent` and `systemPrompt`, ADR 0049); a duplicate inside
+  // (including `nativeAgent` and `systemPrompt`, ADR 0050); a duplicate inside
   // the same kind warns and keeps the first copy.
   const roles = [];
   const byId = new Map();
