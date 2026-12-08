@@ -24,22 +24,27 @@
 
 import { readFileSync } from "node:fs";
 
-import { CLI_EXIT, CLI_NAME, CONTRACT_SCHEMA_VERSION, HUMAN_KIND, LOG_LEVEL_ENV, VERSION } from "../foundation/constants.mjs";
+import { CLI_EXIT, CLI_NAME, CONTRACT_SCHEMA_VERSION, HUMAN_KIND, LANE_ENV, LOG_LEVEL_ENV, VERSION } from "../foundation/constants.mjs";
 import { loadEnvFile } from "../foundation/env-config.mjs";
 import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 import { resolveKindConfigPath } from "../foundation/agent-paths.mjs";
+import { laneBoardVerbs } from "../foundation/role-tools.mjs";
 import { createLogger, parseLogLevel } from "../foundation/log.mjs";
 import { repoRoot } from "../foundation/runtime-locator.mjs";
 import { isSupportedNode, unsupportedNodeMessage } from "../foundation/node-version.mjs";
 import { redactDeep, redactText } from "../foundation/redact.mjs";
 import { ACTOR_ENV_KEYS, resolveActor } from "../foundation/transport/actor.mjs";
 import { parseArgv } from "./argv.mjs";
-import { registry } from "./commands/index.mjs";
+import { commandPath, registry } from "./commands/index.mjs";
 import { exitCodeFor } from "../foundation/transport/errors.mjs";
 import { renderFailure, renderResult } from "./output/index.mjs";
 import { connectBoard, createBoardSession } from "../foundation/transport/session.mjs";
 import { commandUsage, groupUsage, topLevelUsage, versionLine } from "./usage.mjs";
-import { installEntryCrashGuard, isLongLivedEntry } from "../foundation/crash-guard.mjs";
+import {
+  installEntryCrashGuard,
+  isClosedPipeError,
+  isLongLivedEntry,
+} from "../foundation/crash-guard.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 
 /** `--json`, in either spelling. Read from the raw argv so it survives a parse failure. */
@@ -191,6 +196,32 @@ export async function run(argv, io) {
     return CLI_EXIT.OK;
   }
 
+  // A restricted lane runs its own board surface. The loop pins the lane's
+  // identity on the session environment (`TASKCTL_LANE`, TP-0567's seam: the
+  // identity is an environment fact, not a prompt convention), and this gate —
+  // before any board contact, so the refusal never depends on the board —
+  // holds the command to that lane's allowlist (`foundation/role-tools.mjs`).
+  // The actor kind says who writes; the lane says what that lane may write.
+  const lane = typeof env[LANE_ENV] === "string" ? env[LANE_ENV].trim() : "";
+  const surface = laneBoardVerbs(lane);
+  if (surface !== null && parsed.command !== null) {
+    const command = commandPath(parsed.group, parsed.command);
+    if (!surface.includes(command)) {
+      const failure = new DomainError(ERROR_CODE.LANE_VERB_FORBIDDEN, {
+        message: `lane ${JSON.stringify(lane)} may not run ${JSON.stringify(command)} — a decision lane's board surface is its whitelist`,
+        details: { lane, command },
+        hint: {
+          fix:
+            "the lane decides and releases through its own surface " +
+            "(foundation/role-tools.mjs); the work itself is a card for a worker",
+        },
+      });
+      log({ event: "cli_failure", command: parsed.command.name, code: failure.code });
+      renderFailure(failure, { json, out, err });
+      return exitCodeFor(failure);
+    }
+  }
+
   // A **local** command reports something the client itself knows. `board`
   // reads the runtime pointer; `project dir --require-dir` reads the local
   // projects map for a wake and must work with the board down. Both run before
@@ -314,6 +345,52 @@ export async function run(argv, io) {
   }
 }
 
+/**
+ * Guard the CLI's stdout/stderr against an early-closing reader (`… | head`).
+ *
+ * Letting the writes drain exposes what `process.exit()` used to hide: a
+ * reader that stops early closes the pipe, and the next chunk surfaces as an
+ * unhandled `'error'` event (`EPIPE`, or `ENOTCONN` on macOS/libuv socketpair
+ * pipes). For a one-shot command the reader asked for no more, so exit 0
+ * quietly. A long-lived entry (the resident pool, the daemon, a subscriber)
+ * has no caller to restart it and must follow the crash guard: swallow the
+ * closed-pipe error and keep running. Any other write error is still a crash,
+ * exactly as it was without a listener.
+ *
+ * @param {{
+ *   streams?: NodeJS.EventEmitter[],
+ *   exit?: (code: number) => void,
+ *   longLived?: () => boolean,
+ * }} [options]
+ * @returns {{uninstall: () => void}}
+ */
+export function installCliStreamGuard(options = {}) {
+  const {
+    streams = [process.stdout, process.stderr],
+    exit = (code) => process.exit(code),
+    longLived = isLongLivedEntry,
+  } = options;
+  const onStreamError = (failure) => {
+    if (!isClosedPipeError(failure)) throw failure;
+    if (longLived()) return;
+    exit(CLI_EXIT.OK);
+  };
+  for (const stream of streams) {
+    if (stream !== null && stream !== undefined && typeof stream.on === "function") {
+      stream.on("error", onStreamError);
+    }
+  }
+  return {
+    uninstall() {
+      for (const stream of streams) {
+        if (stream !== null && stream !== undefined && typeof stream.removeListener === "function") {
+          stream.removeListener("error", onStreamError);
+        }
+      }
+    },
+  };
+}
+
 // Guarded so the module can be imported by tests without running anything.
 if (isEntryPoint(import.meta.url)) {
   // Step 0: the runtime floor. Exit 78 (`EX_CONFIG`): an older runtime can never
@@ -326,26 +403,11 @@ if (isEntryPoint(import.meta.url)) {
 
   // One crash boundary for every CLI command, including the loop entries that
   // run through this dispatch: an escaped rejection leaves a `process_crash`
-  // record instead of a silent non-zero exit. The CLI's own EPIPE listener
+  // record instead of a silent non-zero exit. The CLI's own closed-pipe listener
   // below still exits 0 for a one-shot command; a long-lived entry declares
   // itself (crash-guard's marker) and keeps the guard's swallow instead.
   installEntryCrashGuard(CLI_NAME);
-
-  // Letting the writes drain (below) exposes what `process.exit()` used to hide: a
-  // reader that stops early — `… | head`, `… | jq -c 'first'` — closes the pipe, and
-  // the next chunk surfaces as an unhandled `'error'` event, which would print a
-  // stack trace where every other CLI just stops. For a one-shot command the reader
-  // asked for no more, so there is nothing to report and nothing failed. A
-  // long-lived entry (the resident pool, the daemon, a subscriber) has no caller to
-  // restart it and must follow the crash guard: swallow the EPIPE and keep running.
-  // Any other write error is still a crash, exactly as it was without a listener.
-  for (const stream of [process.stdout, process.stderr]) {
-    stream.on("error", (failure) => {
-      if (failure?.code !== "EPIPE") throw failure;
-      if (isLongLivedEntry()) return;
-      process.exit(CLI_EXIT.OK);
-    });
-  }
+  installCliStreamGuard();
 
   const code = await run(process.argv.slice(2), {
     stdout: (text) => process.stdout.write(text),

@@ -26,6 +26,7 @@ import { describe, it } from "node:test";
 
 import { baseEnv } from "../helpers/base-env.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
+import { probeDirLock } from "../../src/foundation/dir-lock.mjs";
 import { skillFingerprint } from "../../src/foundation/roles.mjs";
 import { createClaudePool } from "../../src/orchestrator/actor-kinds/claude.mjs";
 import {
@@ -370,6 +371,32 @@ describe("session pool", () => {
     assert.equal(cards.filter((entry) => entry.status === "done").length, 2);
     assert.equal(pool.ledger.subagents.filter((entry) => entry.status === "completed").length, 2);
     await pool.stop();
+  });
+
+  // TP-0585 — the loop process holds the card dir's advisory lock for the
+  // whole turn await: the runtime GC never reclaims a dir whose holder is
+  // alive, and a dead pool releases the lock via the kernel.
+  it("holds the card dir's advisory lock across the turn and releases it after", async (t) => {
+    const f = fixture(t);
+    const seen = [];
+    const fake = fakePool({
+      behavior: ({ handle }) => {
+        seen.push(probeDirLock(join(handle.cwd, ".meerkat", "T-9")));
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(join(f.dir), card(f, "T-9", f.app));
+    await pool.tick();
+    assert.deepEqual(seen, ["held"], "the turn runs under the dir lock");
+    assert.equal(
+      probeDirLock(join(f.app, ".meerkat", "T-9")),
+      "free",
+      "the lock is released once the row settles",
+    );
   });
 
   // TP-0567 — the lane identity is an environment fact, not a prompt convention:
@@ -1012,6 +1039,11 @@ describe("session pool", () => {
 
     const director = fake.opened.find((handle) => handle.role === "director" && handle.cwd === f.app);
     assert.ok(director, "a question wakes the director lane, not the reviewer lane");
+    assert.deepEqual(
+      director.agentEnv,
+      { TASKCTL_LANE: "director" },
+      "the decision lane's board surface rides the session env (TP-0594)",
+    );
     assert.equal(
       director.skillPath,
       join(skillDir, "SKILL.md"),
@@ -7054,6 +7086,295 @@ describe("session pool — the telemetry snapshot (TP-0416)", () => {
     assert.ok(
       logs.some((entry) => entry.meta?.event === "card_turn" && entry.meta?.outcome === "ok"),
       `the turn still finished: ${JSON.stringify(logs.filter((e) => e.meta?.event === "card_turn"))}`,
+    );
+    await pool.stop();
+  });
+
+  it("refreshes live active_ms and cumulative tokens mid-turn on a throttled cadence without double-counting at close (TP-0666)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"], kind: "antigravity" });
+    const calls = recordCli(f);
+    let releaseTurn;
+    const held = new Promise((resolve) => {
+      releaseTurn = resolve;
+    });
+    let firstWaveDone;
+    const atFirstWave = new Promise((resolve) => {
+      firstWaveDone = resolve;
+    });
+    let fake;
+    fake = fakePool({
+      behavior: async ({ handle }) => {
+        handle.sessionId = "agy-live-1";
+        fake.onEvent?.({
+          type: "init",
+          sessionId: "agy-live-1",
+          model: "gemini-4-neon-high",
+          runtimeVersion: "1.5.23",
+        });
+        // Burst of 6 rapid usage_update events inside the throttle window.
+        for (let i = 1; i <= 6; i += 1) {
+          fake.onEvent?.({
+            type: "usage",
+            sessionId: "agy-live-1",
+            models: ["gemini-4-neon-high"],
+            tokens: { input: i * 1000, output: i * 200, cacheRead: i * 500, cacheWrite: 0 },
+            costUsd: i * 0.01,
+            cumulative: true,
+            tokenSource: "runtime-report",
+            runtimeVersion: "1.5.23",
+          });
+        }
+        firstWaveDone();
+        await held;
+        // Final usage at turn settlement.
+        fake.onEvent?.({
+          type: "usage",
+          sessionId: "agy-live-1",
+          models: ["gemini-4-neon-high"],
+          tokens: { input: 7500, output: 1500, cacheRead: 3500, cacheWrite: 0 },
+          costUsd: 0.075,
+          cumulative: true,
+          tokenSource: "runtime-report",
+          runtimeVersion: "1.5.23",
+        });
+        return { ok: true };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f, { actorKind: "antigravity", telemetrySyncMs: 60 }),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus", actor_kind: "antigravity" });
+    const ticking = pool.tick();
+    await atFirstWave;
+
+    // Wait for at least one throttled mid-turn sync to reach disk & board while the turn is still running.
+    const deadline = Date.now() + 2_000;
+    let midSet = null;
+    while (Date.now() < deadline) {
+      const sets = calls().filter(
+        (argv) => argv.includes("session") && argv.includes("set") && argv.includes("--tokens-input"),
+      );
+      if (sets.length > 0) {
+        midSet = sets[sets.length - 1];
+        break;
+      }
+      await waitMs(20);
+    }
+    assert.ok(midSet, `expected mid-turn board sync before close; calls: ${JSON.stringify(calls())}`);
+    assert.equal(
+      calls().some((argv) => argv.includes("session") && argv.includes("close")),
+      false,
+      "turn is still running when mid-turn sync lands",
+    );
+    const midValue = (flag) => midSet[midSet.indexOf(flag) + 1];
+    const midActiveMs = Number(midValue("--active-ms"));
+    assert.ok(midActiveMs > 0, `expected non-zero mid-turn active_ms on board, got ${midActiveMs}`);
+    assert.equal(midValue("--tokens-input"), "6000");
+    assert.equal(midValue("--tokens-output"), "1200");
+    assert.equal(midValue("--tokens-cache-read"), "3000");
+    assert.equal(midValue("--turns"), "0");
+
+    // Verify throttling: 6 rapid events did not produce 6 board writes.
+    const midTokenSets = calls().filter(
+      (argv) => argv.includes("session") && argv.includes("set") && argv.includes("--tokens-input"),
+    );
+    assert.ok(midTokenSets.length <= 3, `expected throttled board writes, got ${midTokenSets.length}`);
+
+    // Verify sessions.state.json on disk also shows live activeMs and latest tokens mid-turn.
+    const onDiskMid = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const [midRecord] = Object.values(onDiskMid.projects);
+    assert.ok(midRecord.telemetry.activeMs > 0, `expected non-zero activeMs in sessions.state.json`);
+    assert.equal(midRecord.telemetry.tokensInput, 6000);
+    assert.equal(midRecord.telemetry.tokensOutput, 1200);
+    assert.equal(midRecord.telemetry.turns, 0);
+
+    // Let the turn finish and check exact, non-double-counted settlement.
+    await waitMs(40);
+    releaseTurn();
+    await ticking;
+
+    const allCalls = calls();
+    const closeIndex = allCalls.findIndex(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(closeIndex >= 0, `expected close call; calls: ${JSON.stringify(allCalls)}`);
+    assert.equal(
+      allCalls.slice(closeIndex + 1).some((argv) => argv.includes("session") && argv.includes("set")),
+      false,
+      "no late mid-turn session set may land after session close",
+    );
+    const close = allCalls[closeIndex];
+    const closeValue = (flag) => close[close.indexOf(flag) + 1];
+    const finalActiveMs = Number(closeValue("--active-ms"));
+    const finalLastTurnMs = Number(closeValue("--last-turn-ms"));
+    assert.ok(finalActiveMs >= midActiveMs, `final active_ms (${finalActiveMs}) must not regress below mid-turn (${midActiveMs})`);
+    assert.equal(finalActiveMs, finalLastTurnMs, "single-turn active_ms must equal last_turn_ms (no double-counting)");
+    assert.equal(closeValue("--turns"), "1");
+    assert.equal(closeValue("--tokens-input"), "7500");
+    assert.equal(closeValue("--tokens-output"), "1500");
+    assert.equal(closeValue("--tokens-cache-read"), "3500");
+
+    const onDiskFinal = JSON.parse(readFileSync(join(f.dir, "sessions.state.json"), "utf8"));
+    const [finalRecord] = Object.values(onDiskFinal.projects);
+    assert.equal(finalRecord.telemetry.activeMs, finalActiveMs);
+    assert.equal(finalRecord.telemetry.turns, 1);
+    assert.equal(finalRecord.telemetry.tokensInput, 7500);
+    await pool.stop();
+  });
+
+  it("refreshes per-message Pi usage mid-turn and settles without double-counting on failure (TP-0666)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"], kind: "pi" });
+    const calls = recordCli(f);
+    let releaseTurn;
+    const held = new Promise((resolve) => {
+      releaseTurn = resolve;
+    });
+    let emitted;
+    const atEmitted = new Promise((resolve) => {
+      emitted = resolve;
+    });
+    let fake;
+    fake = fakePool({
+      behavior: async ({ handle }) => {
+        fake.onEvent?.({
+          type: "usage",
+          sessionId: handle.sessionId,
+          models: ["claude-sonnet"],
+          tokens: { input: 300, output: 100, cacheRead: 20, cacheWrite: 0 },
+          costUsd: 0.02,
+          cumulative: false,
+          tokenSource: "runtime-report",
+        });
+        fake.onEvent?.({
+          type: "usage",
+          sessionId: handle.sessionId,
+          models: ["claude-sonnet"],
+          tokens: { input: 200, output: 80, cacheRead: 30, cacheWrite: 0 },
+          costUsd: 0.01,
+          cumulative: false,
+          tokenSource: "runtime-report",
+        });
+        emitted();
+        await held;
+        return { ok: false, error: "turn failed mid-way" };
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f, { actorKind: "pi", telemetrySyncMs: 50 }),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus", actor_kind: "pi" });
+    const ticking = pool.tick();
+    await atEmitted;
+
+    const deadline = Date.now() + 2_000;
+    let midSet = null;
+    while (Date.now() < deadline) {
+      const sets = calls().filter(
+        (argv) => argv.includes("session") && argv.includes("set") && argv.includes("--tokens-input"),
+      );
+      if (sets.length > 0) {
+        midSet = sets[sets.length - 1];
+        break;
+      }
+      await waitMs(20);
+    }
+    assert.ok(midSet, "mid-turn Pi tokens synced to board");
+    const midValue = (flag) => midSet[midSet.indexOf(flag) + 1];
+    assert.equal(midValue("--tokens-input"), "500");
+    assert.equal(midValue("--tokens-output"), "180");
+
+    releaseTurn();
+    await ticking;
+
+    const close = calls().find(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(close, "failed turn closes board session");
+    const closeValue = (flag) => close[close.indexOf(flag) + 1];
+    assert.equal(closeValue("--tokens-input"), "500", "per-message tokens are not double-counted at close");
+    assert.equal(closeValue("--tokens-output"), "180");
+    assert.equal(closeValue("--active-ms"), closeValue("--last-turn-ms"));
+    assert.equal(closeValue("--turns"), "1");
+    await pool.stop();
+  });
+
+  it("refreshes live active_ms on an interrupted turn without out-of-order set after close (TP-0666)", async (t) => {
+    const f = fixture(t);
+    installRole(f.dir, { id: "linus", agent: "Linus", lanes: ["worker"], kind: "claude" });
+    const calls = recordCli(f);
+    let releaseTurn;
+    const held = new Promise((resolve) => {
+      releaseTurn = resolve;
+    });
+    let startedTurn;
+    const atStart = new Promise((resolve) => {
+      startedTurn = resolve;
+    });
+    const fake = fakePool({
+      behavior: async ({ handle }) => {
+        handle.release = () => releaseTurn({ ok: false, interrupted: true, error: "interrupted" });
+        startedTurn();
+        return await held;
+      },
+    });
+    const pool = createSessionPool({
+      opts: optsFor(f, { actorKind: "claude", telemetrySyncMs: 50 }),
+      kindPool: fake,
+    });
+    t.after(() => pool.stop());
+    await pool.start();
+    enqueueCard(join(f.dir), { ...card(f, "T-1", f.app, "worker"), agent: "Linus" });
+    const ticking = pool.tick();
+    await atStart;
+
+    // Wait for at least one mid-turn active_ms refresh even with zero usage events (Claude shape).
+    const deadline = Date.now() + 2_000;
+    let midSet = null;
+    while (Date.now() < deadline) {
+      const sets = calls().filter((argv) => {
+        if (!argv.includes("session") || !argv.includes("set")) return false;
+        const idx = argv.indexOf("--active-ms");
+        return idx >= 0 && Number(argv[idx + 1]) > 0;
+      });
+      if (sets.length > 0) {
+        midSet = sets[sets.length - 1];
+        break;
+      }
+      await waitMs(20);
+    }
+    assert.ok(midSet, `expected mid-turn active_ms refresh without usage events; calls: ${JSON.stringify(calls())}`);
+    const midActiveMs = Number(midSet[midSet.indexOf("--active-ms") + 1]);
+    assert.ok(midActiveMs > 0);
+
+    // Interrupt the turn via the cross-process interrupt channel.
+    requestInterrupt(f.dir, { card: "T-1", reason: "canceled" });
+    await pool.drainInterrupts();
+    releaseTurn({ ok: false, interrupted: true, error: "interrupted" });
+    await ticking;
+
+    const allCalls = calls();
+    const closeIndex = allCalls.findIndex(
+      (argv) => argv.includes("session") && argv.includes("close") && argv.includes("worker"),
+    );
+    assert.ok(closeIndex >= 0, "interrupted turn closes its board session row");
+    assert.equal(
+      allCalls.slice(closeIndex + 1).some((argv) => argv.includes("session") && argv.includes("set")),
+      false,
+      "no mid-turn session set may land after interrupt close",
+    );
+    const close = allCalls[closeIndex];
+    const closeActiveMs = Number(close[close.indexOf("--active-ms") + 1]);
+    assert.ok(
+      closeActiveMs >= midActiveMs,
+      `interrupt close active_ms (${closeActiveMs}) must not regress below mid-turn (${midActiveMs})`,
     );
     await pool.stop();
   });

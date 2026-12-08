@@ -25,6 +25,7 @@ import {
   CRASH_FATAL_TIMEOUT_MS,
   installCrashGuard,
   installEntryCrashGuard,
+  isClosedPipeError,
   isLongLivedEntry,
   registerLongLivedEntry,
 } from "../../src/foundation/crash-guard.mjs";
@@ -152,12 +153,24 @@ describe("crash-guard — the cleanup is bounded at 1500 ms", () => {
   });
 });
 
-describe("crash-guard — EPIPE is not fatal, anything else still throws", () => {
-  it("swallows EPIPE on stdout and stderr", async () => {
+describe("crash-guard — closed-pipe errors are not fatal, anything else still throws", () => {
+  it("classifies EPIPE and ENOTCONN as closed-pipe errors and rejects others", () => {
+    assert.equal(isClosedPipeError(Object.assign(new Error("write EPIPE"), { code: "EPIPE" })), true);
+    assert.equal(isClosedPipeError(Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" })), true);
+    assert.equal(isClosedPipeError(Object.assign(new Error("bad fd"), { code: "EBADF" })), false);
+    assert.equal(isClosedPipeError(new Error("no code")), false);
+    assert.equal(isClosedPipeError(null), false);
+    assert.equal(isClosedPipeError(undefined), false);
+  });
+
+  it("swallows EPIPE and ENOTCONN on stdout and stderr", async () => {
     const h = harness();
     const epipe = () => Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    const enotconn = () => Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" });
     assert.doesNotThrow(() => h.stdout.emit("error", epipe()));
     assert.doesNotThrow(() => h.stderr.emit("error", epipe()));
+    assert.doesNotThrow(() => h.stdout.emit("error", enotconn()));
+    assert.doesNotThrow(() => h.stderr.emit("error", enotconn()));
     await settled();
     assert.deepEqual(h.records, [], "a closed reader is not a crash");
     assert.deepEqual(h.exits, [], "and it is not an exit either");
@@ -351,5 +364,26 @@ describe("crash-guard — a real child process", () => {
     assert.equal(outcome.signal, null, "EPIPE killed the process with a signal");
     assert.equal(outcome.code, 0, `EPIPE ended a working entry:\n${output().stderr}`);
     assert.ok(existsSync(done), "the entry kept running after its reader went away");
+  });
+
+  it("survives write ENOTCONN on stdout and stderr without logging process_crash", async () => {
+    const dir = tempDir();
+    const done = join(dir, "enotconn-done.txt");
+    const { exited, output } = runChild(`
+      import { appendFileSync } from "node:fs";
+      import { installEntryCrashGuard } from ${JSON.stringify(GUARD_URL)};
+      installEntryCrashGuard("enotconn-entry");
+      process.stdout.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      process.stderr.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      appendFileSync(${JSON.stringify(done)}, "survived\\n");
+      process.exit(0);
+    `);
+
+    const outcome = await exited;
+    const { stderr } = output();
+    assert.equal(outcome.signal, null, "ENOTCONN must not kill the process with a signal");
+    assert.equal(outcome.code, 0, `ENOTCONN ended a working entry:\n${stderr}`);
+    assert.equal(stderr.includes("process_crash"), false, stderr);
+    assert.ok(existsSync(done), "the entry kept running after ENOTCONN");
   });
 });

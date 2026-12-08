@@ -40,6 +40,14 @@ worker  →  director  →  human
    criteria, record the checkpoint decision when required, and plan the smallest next increment
    of child cards that moves unmet criteria forward.
 
+## The protocol
+
+A decision turn decides, records the decision and releases the card; the work itself stays a
+card's claim. Implementing the work inside the decision turn breaks the protocol: the lane's
+board surface names the decision whitelist, a work verb comes back refused, and the fix the
+decision surfaced becomes a card for a worker — the card is the delegation, visible on the
+board.
+
 ## Boundaries
 
 - Read-only decision lane: never claim work cards, write production code, move any card to `done`

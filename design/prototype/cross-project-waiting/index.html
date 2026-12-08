@@ -1,0 +1,881 @@
+<!doctype html>
+<!-- ============================================================================
+     跨项目「等你处理」· 设计提案原型（throwaway evidence，非交付物）
+     ----------------------------------------------------------------------------
+     问题：等你处理视图硬绑在单个项目上，人要一个项目一个项目切换巡查；
+     而等待人处理的事通常 ≤3 件，列表形态显得空。
+     提案：3 个结构不同的变体（?variant=a|b|c）× 2 个场景（?scene=few|zero）。
+       A 收件箱台 —— /waiting 升格为全板视图，分组富卡片 + 全板脉搏侧栏
+       B 巡诊条   —— 不改导航，任何视图顶部悬浮全板等待条 + 侧栏徽标
+       C 聚焦台   —— 为 N≤3 设计：最久一件做主卡，其余收进侧栈；0 件时变值班板
+     样式：复用 ../tw.css（已提交的编译产物，含全部 --color-td-* 令牌与 td-* 组件）；
+     本页新增样式全部以 .xw- 前缀手写，不触碰原型母页（index.html / app.js）。
+     ========================================================================= -->
+<html lang="zh-CN" data-theme="meerkat-taskpanel" data-theme-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>等你处理 · 跨项目设计提案</title>
+<link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="../tw.css" />
+<style>
+  /* ---- 主题令牌（轻主题取自 brand tokens；暗色取自 dark 注册主题） ---- */
+  :root, [data-theme="meerkat-taskpanel"] {
+    --xw-accent: #0c665f;
+    --xw-accent-soft: rgba(15, 122, 115, 0.10);
+    --xw-info: #2b59b0;
+    --xw-info-soft: rgba(59, 111, 212, 0.09);
+    --xw-warn: #8a5a00;
+    --xw-warn-soft: rgba(138, 90, 0, 0.09);
+    --xw-danger: #c0392b;
+    --xw-danger-soft: rgba(192, 57, 43, 0.08);
+    --xw-ok: #187a4c;
+    --xw-ok-soft: rgba(24, 122, 76, 0.09);
+  }
+  [data-theme="dark"] {
+    --xw-accent: #2aa79b;
+    --xw-accent-soft: rgba(42, 167, 155, 0.16);
+    --xw-info: #7ea6f0;
+    --xw-info-soft: rgba(126, 166, 240, 0.14);
+    --xw-warn: #e8a93a;
+    --xw-warn-soft: rgba(232, 169, 58, 0.14);
+    --xw-danger: #f0796e;
+    --xw-danger-soft: rgba(240, 121, 110, 0.14);
+    --xw-ok: #3fb377;
+    --xw-ok-soft: rgba(63, 179, 119, 0.14);
+  }
+
+  body { margin: 0; }
+
+  /* ---- 视图骨架 ---- */
+  .xw-view { display: flex; flex-direction: column; gap: 14px; min-height: 0; flex: 1 1 auto; }
+  .xw-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+  .xw-title { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; color: var(--color-td-ink); }
+  .xw-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--color-td-ink-3); }
+  .xw-scope {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; color: var(--xw-accent); background: var(--xw-accent-soft);
+    border-radius: 999px; padding: 3px 10px; font-weight: 600;
+  }
+  .xw-tally {
+    font-size: 13px; font-weight: 600; color: var(--xw-warn);
+    background: var(--xw-warn-soft); border-radius: 999px; padding: 6px 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .xw-tally b { font-size: 15px; }
+  .xw-tally--ok { color: var(--xw-ok); background: var(--xw-ok-soft); }
+
+  /* ---- 分类页签 ---- */
+  .xw-tabs { align-self: flex-start; }
+  .xw-tabs .xw-tabnum { font-variant-numeric: tabular-nums; opacity: 0.65; margin-left: 5px; }
+
+  /* ---- 主区两栏：卡片列 + 全板脉搏 ---- */
+  .xw-body { display: grid; grid-template-columns: minmax(0, 1fr) 264px; gap: 16px; align-items: start; flex: 1 1 auto; min-height: 0; }
+  @media (max-width: 1080px) { .xw-body { grid-template-columns: minmax(0, 1fr); } .xw-rail { position: static; } }
+  .xw-cards { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+
+  .xw-group {
+    display: flex; align-items: baseline; gap: 8px; margin: 14px 0 2px;
+    font-size: 13px; font-weight: 650; color: var(--color-td-ink);
+  }
+  .xw-group:first-child { margin-top: 0; }
+  .xw-group-num { font-variant-numeric: tabular-nums; color: var(--color-td-ink-3); font-weight: 600; }
+  .xw-group-hint { font-size: 12px; font-weight: 400; color: var(--color-td-ink-3); }
+
+  .xw-card {
+    display: flex; flex-direction: column; gap: 8px;
+    background: var(--color-td-bg); border: 1px solid var(--color-td-line);
+    border-radius: var(--r-lg, 8px); padding: 14px 16px;
+  }
+  [data-theme="meerkat-taskpanel"] .xw-card { background: #ffffff; }
+  [data-theme="dark"] .xw-card { background: var(--color-td-hover); }
+  .xw-card:hover { border-color: var(--color-td-line-strong); }
+  .xw-card-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .xw-card-title { font-size: 14px; font-weight: 600; color: var(--color-td-ink); }
+  .xw-id { font-size: 12px; color: var(--color-td-ink-3); }
+  .xw-proj {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11.5px; color: var(--color-td-ink-2);
+    background: var(--color-td-hover); border: 1px solid var(--color-td-line);
+    border-radius: 999px; padding: 2px 9px 2px 3px;
+  }
+  .xw-proj-code {
+    font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+    background: var(--color-td-sunken); border-radius: 999px; padding: 2px 6px;
+    color: var(--color-td-ink-2); letter-spacing: 0.02em;
+  }
+  .xw-chip { font-size: 11.5px; font-weight: 650; border-radius: 999px; padding: 3px 10px; }
+  .xw-chip--q { color: var(--xw-info); background: var(--xw-info-soft); }
+  .xw-chip--b { color: var(--xw-warn); background: var(--xw-warn-soft); }
+  .xw-chip--a { color: var(--xw-accent); background: var(--xw-accent-soft); }
+  .xw-age { margin-left: auto; font-size: 12px; color: var(--color-td-ink-3); white-space: nowrap; }
+  .xw-age--warn { color: var(--xw-warn); font-weight: 650; }
+  .xw-age--stale { color: var(--xw-danger); font-weight: 650; }
+  .xw-preview { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--color-td-ink-2); }
+  .xw-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 2px; }
+  .xw-actor { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--color-td-ink-3); }
+  .xw-avatar {
+    width: 20px; height: 20px; border-radius: 999px; display: inline-flex;
+    align-items: center; justify-content: center;
+    font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+    color: var(--color-td-ink-2); background: var(--color-td-hover);
+    border: 1px solid var(--color-td-line);
+  }
+  .xw-actions { display: inline-flex; gap: 8px; }
+  .xw-btn {
+    font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    border-radius: var(--r-md, 6px); padding: 6px 14px;
+    border: 1px solid var(--color-td-line-strong);
+    background: transparent; color: var(--color-td-ink-2);
+  }
+  .xw-btn:hover { background: var(--color-td-hover); color: var(--color-td-ink); }
+  .xw-btn--primary { background: var(--xw-accent); border-color: var(--xw-accent); color: #fff; }
+  [data-theme="dark"] .xw-btn--primary { color: #0f1417; }
+  .xw-btn--primary:hover { filter: brightness(1.06); color: #fff; background: var(--xw-accent); }
+  [data-theme="dark"] .xw-btn--primary:hover { color: #0f1417; }
+
+  /* ---- 全板脉搏（侧栏） ---- */
+  .xw-rail {
+    position: sticky; top: 0;
+    display: flex; flex-direction: column; gap: 10px;
+    background: var(--color-td-bg); border: 1px solid var(--color-td-line);
+    border-radius: var(--r-lg, 8px); padding: 14px;
+  }
+  [data-theme="meerkat-taskpanel"] .xw-rail { background: #ffffff; }
+  [data-theme="dark"] .xw-rail { background: var(--color-td-hover); }
+  .xw-rail-title { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; color: var(--color-td-ink-3); }
+  .xw-rail-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--color-td-ink-2); }
+  .xw-rail-row + .xw-rail-row { padding-top: 8px; border-top: 1px solid var(--color-td-line); }
+  .xw-rail-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .xw-rail-stats { font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--color-td-ink-3); white-space: nowrap; }
+  .xw-rail-wait {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+    background: var(--xw-accent); color: #fff;
+    font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+  }
+  [data-theme="dark"] .xw-rail-wait { color: #0f1417; }
+  .xw-rail-wait--zero { background: transparent; border: 1px dashed var(--color-td-line-strong); color: var(--color-td-ink-3); min-width: 18px; }
+  .xw-rail-foot { font-size: 11.5px; color: var(--color-td-ink-3); line-height: 1.6; padding-top: 8px; border-top: 1px solid var(--color-td-line); }
+  .xw-rail-foot b { color: var(--color-td-ink-2); font-variant-numeric: tabular-nums; }
+
+  /* ---- B 变体 · 巡诊条 ---- */
+  .xw-ribbon {
+    display: flex; flex-direction: column; gap: 0;
+    background: var(--color-td-bg); border: 1px solid var(--color-td-line);
+    border-left: 3px solid var(--xw-accent);
+    border-radius: var(--r-md, 6px); padding: 10px 14px;
+  }
+  [data-theme="meerkat-taskpanel"] .xw-ribbon { background: #ffffff; }
+  [data-theme="dark"] .xw-ribbon { background: var(--color-td-hover); }
+  .xw-ribbon-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .xw-ribbon-lead { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; color: var(--color-td-ink); }
+  .xw-rib {
+    font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12px; color: var(--color-td-ink-2);
+    background: var(--color-td-hover); border: 1px solid var(--color-td-line);
+    border-radius: 999px; padding: 4px 11px;
+  }
+  .xw-rib:hover { border-color: var(--color-td-line-strong); color: var(--color-td-ink); }
+  .xw-rib .xw-rib-id { font-family: var(--font-mono); font-weight: 600; font-size: 11px; }
+  .xw-rib .xw-rib-act.q { color: var(--xw-info); font-weight: 650; }
+  .xw-rib .xw-rib-act.b { color: var(--xw-warn); font-weight: 650; }
+  .xw-rib .xw-rib-act.a { color: var(--xw-accent); font-weight: 650; }
+  .xw-rib-more {
+    font: inherit; cursor: pointer; margin-left: auto;
+    font-size: 12px; color: var(--color-td-ink-3); background: none; border: none;
+    display: inline-flex; align-items: center; gap: 4px; padding: 4px 2px;
+  }
+  .xw-ribbon-detail { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--color-td-line); margin-top: 9px; padding-top: 9px; }
+  .xw-ribbon-detail[hidden] { display: none; }
+  .xw-rd { display: flex; align-items: baseline; gap: 10px; font-size: 12.5px; color: var(--color-td-ink-2); }
+  .xw-rd-id { font-family: var(--font-mono); font-size: 11.5px; color: var(--color-td-ink-3); white-space: nowrap; }
+  .xw-rd-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* ---- B 变体 · 看板残影（示意巡诊条悬浮于任意视图） ---- */
+  .xw-stub { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; }
+  .xw-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+  .xw-col { display: flex; flex-direction: column; gap: 8px; background: var(--color-td-sunken); border-radius: var(--r-lg, 8px); padding: 10px; }
+  .xw-col-head { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 650; color: var(--color-td-ink-2); }
+  .xw-dot { width: 8px; height: 8px; border-radius: 999px; }
+  .xw-dot--todo { background: var(--color-td-ink-3); }
+  .xw-dot--wip { background: var(--xw-accent); }
+  .xw-dot--rev { background: var(--xw-info); }
+  .xw-mini {
+    background: var(--color-td-bg); border: 1px solid var(--color-td-line);
+    border-radius: var(--r-md, 6px); padding: 9px 11px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  [data-theme="meerkat-taskpanel"] .xw-mini { background: #ffffff; }
+  [data-theme="dark"] .xw-mini { background: var(--color-td-hover); }
+  .xw-mini-top { display: flex; align-items: center; gap: 8px; }
+  .xw-mini-title { font-size: 12.5px; font-weight: 600; color: var(--color-td-ink); }
+  .xw-mini-meta { font-size: 11px; color: var(--color-td-ink-3); }
+  .xw-note { margin: 0; font-size: 12px; color: var(--color-td-ink-3); }
+
+  /* ---- C 变体 · 聚焦台 ---- */
+  .xw-desk { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr); gap: 16px; align-items: start; flex: 1 1 auto; min-height: 0; }
+  @media (max-width: 1080px) { .xw-desk { grid-template-columns: minmax(0, 1fr); } }
+  .xw-hero {
+    display: flex; flex-direction: column; gap: 14px;
+    background: var(--color-td-bg); border: 1px solid var(--color-td-line);
+    border-left: 4px solid var(--xw-danger);
+    border-radius: var(--r-lg, 8px); padding: 20px 22px;
+  }
+  [data-theme="meerkat-taskpanel"] .xw-hero { background: #ffffff; }
+  [data-theme="dark"] .xw-hero { background: var(--color-td-hover); }
+  .xw-hero-label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.05em; color: var(--xw-danger); }
+  .xw-hero-title { font-size: 17px; font-weight: 650; color: var(--color-td-ink); letter-spacing: -0.01em; margin: 0; }
+  .xw-hero-q {
+    margin: 0; font-size: 14.5px; line-height: 1.7; color: var(--color-td-ink-2);
+    background: var(--color-td-hover); border-radius: var(--r-md, 6px); padding: 12px 14px;
+  }
+  [data-theme="dark"] .xw-hero-q { background: var(--color-td-active); }
+  .xw-hero-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--color-td-ink-3); }
+  .xw-hero-meta b { color: var(--color-td-ink-2); font-weight: 600; }
+  .xw-compose {
+    display: flex; align-items: center; gap: 10px;
+    border: 1px solid var(--color-td-line-strong); border-radius: var(--r-md, 6px);
+    padding: 10px 12px; font-size: 13px; color: var(--color-td-ink-3);
+  }
+  .xw-compose .xw-btn { margin-left: auto; }
+  .xw-history { display: flex; flex-direction: column; gap: 6px; }
+  .xw-history h3 { margin: 0; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--color-td-ink-3); }
+  .xw-hline { font-size: 12.5px; color: var(--color-td-ink-3); line-height: 1.55; }
+  .xw-hline b { color: var(--color-td-ink-2); font-weight: 600; }
+  .xw-stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .xw-stack-title { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; color: var(--color-td-ink-3); }
+  .xw-mini-card {
+    display: flex; flex-direction: column; gap: 6px;
+    background: var(--color-td-bg); border: 1px solid var(--color-td-line);
+    border-radius: var(--r-lg, 8px); padding: 12px 14px;
+  }
+  [data-theme="meerkat-taskpanel"] .xw-mini-card { background: #ffffff; }
+  [data-theme="dark"] .xw-mini-card { background: var(--color-td-hover); }
+
+  /* ---- 值班板（0 件场景） ---- */
+  .xw-duty { display: flex; flex-direction: column; gap: 16px; }
+  .xw-duty-hero { display: flex; align-items: center; gap: 14px; }
+  .xw-duty-mark {
+    width: 40px; height: 40px; border-radius: 999px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--xw-ok-soft); color: var(--xw-ok);
+  }
+  .xw-duty-title { font-size: 16px; font-weight: 650; color: var(--color-td-ink); margin: 0; }
+  .xw-duty-sub { font-size: 12.5px; color: var(--color-td-ink-3); margin: 2px 0 0; }
+  .xw-duty-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+  .xw-duty-cell {
+    background: var(--color-td-bg); border: 1px solid var(--color-td-line);
+    border-radius: var(--r-lg, 8px); padding: 12px 14px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  [data-theme="meerkat-taskpanel"] .xw-duty-cell { background: #ffffff; }
+  [data-theme="dark"] .xw-duty-cell { background: var(--color-td-hover); }
+  .xw-duty-cell-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--color-td-ink-2); }
+  .xw-duty-nums { font-size: 12px; color: var(--color-td-ink-3); font-variant-numeric: tabular-nums; }
+  .xw-duty-next { font-size: 12px; color: var(--color-td-ink-3); border-top: 1px dashed var(--color-td-line); padding-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* ---- 空状态 ---- */
+  .xw-empty { padding: 42px 16px; gap: 10px; }
+  .xw-empty .td-empty-title { font-size: 14.5px; font-weight: 650; color: var(--color-td-ink); }
+
+  /* ---- 原型工具条（非交付物） ---- */
+  .xw-switch {
+    position: fixed; z-index: 50; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center;
+    max-width: calc(100vw - 24px); row-gap: 4px;
+    background: #1f2a2e; color: #e6edf0; border-radius: 999px;
+    padding: 8px 16px; font-size: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.18);
+  }
+  .xw-switch-group { display: flex; align-items: center; gap: 4px; }
+  .xw-switch-label { opacity: 0.6; margin-right: 4px; font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.04em; }
+  .xw-switch button {
+    font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+    color: #e6edf0; background: transparent; border: 1px solid transparent;
+    border-radius: 999px; padding: 3px 10px; opacity: 0.72;
+  }
+  .xw-switch button[aria-pressed="true"] { background: rgba(255,255,255,.14); opacity: 1; font-weight: 600; }
+  .xw-switch button:hover { opacity: 1; }
+  .xw-switch-note { opacity: 0.45; font-size: 10.5px; }
+
+  /* ---- 场景切换（few / zero） ---- */
+  body[data-scene="zero"] [data-only-in="few"] { display: none !important; }
+  body[data-scene="few"] [data-only-in="zero"] { display: none !important; }
+</style>
+</head>
+<body data-scene="few">
+
+<div class="td-shell">
+  <!-- ======================= 顶栏 ======================= -->
+  <header class="td-topbar">
+    <a class="td-brand" href="#">
+      <svg class="td-logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+        <defs>
+          <mask id="xw-face-knockout" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+            <rect x="0" y="0" width="32" height="32" fill="#FFFFFF" />
+            <g fill="#000000">
+              <circle cx="6.4" cy="20" r="0.42" /><circle cx="8" cy="20" r="0.42" />
+              <rect x="6.84" y="21.05" width="0.72" height="0.2" rx="0.1" />
+              <circle cx="15.2" cy="14.8" r="0.42" /><circle cx="16.8" cy="14.8" r="0.42" />
+              <rect x="15.64" y="15.85" width="0.72" height="0.2" rx="0.1" />
+              <circle cx="24" cy="12" r="0.42" /><circle cx="25.6" cy="12" r="0.42" />
+              <rect x="24.44" y="13.05" width="0.72" height="0.2" rx="0.1" />
+            </g>
+          </mask>
+        </defs>
+        <g mask="url(#xw-face-knockout)">
+          <g fill="var(--color-td-ink)">
+            <rect x="4.6" y="17.6" width="5.2" height="9.4" rx="2.6" />
+            <circle cx="7.2" cy="20.2" r="2.6" /><circle cx="4.8" cy="19.3" r="1.2" /><circle cx="9.6" cy="19.3" r="1.2" />
+            <rect x="13.4" y="12.4" width="5.2" height="14.6" rx="2.6" />
+            <circle cx="16" cy="15" r="2.6" /><circle cx="13.6" cy="14.1" r="1.2" /><circle cx="18.4" cy="14.1" r="1.2" />
+          </g>
+          <g fill="var(--color-td-accent)">
+            <rect x="22.2" y="9.6" width="5.2" height="17.4" rx="2.6" />
+            <circle cx="24.8" cy="12.2" r="2.6" /><circle cx="22.4" cy="11.3" r="1.2" /><circle cx="27.2" cy="11.3" r="1.2" />
+          </g>
+        </g>
+        <circle cx="24.8" cy="3.4" r="2.1" fill="var(--color-td-accent)" />
+      </svg>
+      <span class="td-brand-name">MeerkatTaskPanel</span>
+      <span class="td-brand-sub">Agent Task Collaboration</span>
+    </a>
+
+    <span class="td-divider-v" aria-hidden="true"></span>
+
+    <button type="button" class="btn btn-ghost gap-2" title="等你处理视图的范围">
+      <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M12 3 3 8l9 5 9-5-9-5ZM3 14l9 5 9-5" />
+      </svg>
+      <span class="td-mono" data-project-current>全部项目</span>
+    </button>
+
+    <span class="td-divider-v" aria-hidden="true"></span>
+
+    <div class="td-search">
+      <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16ZM21 21l-4.35-4.35" />
+      </svg>
+      <input class="td-input" type="text" autocomplete="off" spellcheck="false" placeholder="搜索任务、#ID、标签…" aria-label="搜索任务" />
+    </div>
+
+    <div class="td-topbar-actions">
+      <span class="td-revision">
+        <span class="td-live-dot" aria-hidden="true"></span>
+        <span style="font-size:12px;color:var(--color-td-ink-3)">Live</span>
+        <span class="td-mono" style="font-size:12px;color:var(--color-td-ink-3)">rev 187</span>
+      </span>
+      <button type="button" class="btn btn-primary gap-2">
+        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" /></svg>
+        新任务
+      </button>
+    </div>
+  </header>
+
+  <!-- ======================= 侧边栏 ======================= -->
+  <aside class="td-sidebar">
+    <nav class="td-nav" aria-label="视图">
+      <button type="button" class="td-nav-item">
+        <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5h4v14H4zM10 5h4v9h-4zM16 5h4v11h-4z" /></svg>
+        <span class="td-side-text">看板</span>
+      </button>
+      <button type="button" class="td-nav-item">
+        <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        <span class="td-side-text">列表</span>
+      </button>
+      <button type="button" class="td-nav-item">
+        <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3 2" /></svg>
+        <span class="td-side-text">动态</span>
+        <span class="badge badge-sm td-count">4</span>
+      </button>
+      <button type="button" class="td-nav-item" aria-current="page">
+        <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 5h14v10H9l-4 4V5Z" /></svg>
+        <span class="td-side-text">等你处理</span>
+        <span class="badge badge-sm td-count" data-only-in="few">3</span>
+      </button>
+    </nav>
+
+    <section>
+      <h2 class="td-side-label">项目</h2>
+      <div class="td-nav mt-2" data-project-list>
+        <button type="button" class="td-side-item" title="QuantTrader">
+          <span class="td-side-icon td-mono" aria-hidden="true">QT</span>
+          <span class="td-side-name td-mono">QuantTrader</span>
+          <span class="xw-rail-wait" data-only-in="few" title="1 件在等你">1</span>
+        </button>
+        <button type="button" class="td-side-item" title="QuantStrategy">
+          <span class="td-side-icon td-mono" aria-hidden="true">QS</span>
+          <span class="td-side-name td-mono">QuantStrategy</span>
+          <span class="xw-rail-wait" data-only-in="few" title="1 件在等你">1</span>
+        </button>
+        <button type="button" class="td-side-item" title="TaskPanel">
+          <span class="td-side-icon td-mono" aria-hidden="true">TP</span>
+          <span class="td-side-name td-mono">TaskPanel</span>
+          <span class="xw-rail-wait" data-only-in="few" title="1 件在等你">1</span>
+        </button>
+        <button type="button" class="td-side-item" title="Labs">
+          <span class="td-side-icon td-mono" aria-hidden="true">LAB</span>
+          <span class="td-side-name td-mono">Labs</span>
+          <span class="xw-rail-wait xw-rail-wait--zero" title="没有在等你的">·</span>
+        </button>
+        <button type="button" class="td-side-item" title="ObsidianQuant">
+          <span class="td-side-icon td-mono" aria-hidden="true">OQ</span>
+          <span class="td-side-name td-mono">ObsidianQuant</span>
+          <span class="xw-rail-wait xw-rail-wait--zero" title="没有在等你的">·</span>
+        </button>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="td-side-label">活跃 Agent</h2>
+      <div class="mt-2">
+        <div class="td-agent-row" title="claude · worker">
+          <span class="badge badge-xs td-agent-badge">claude</span>
+          <span class="td-side-name td-mono" style="flex:1">worker</span>
+          <span class="td-presence" data-presence="running" role="img" aria-label="running"></span>
+        </div>
+        <div class="td-agent-row" title="claude · jobs">
+          <span class="badge badge-xs td-agent-badge">claude</span>
+          <span class="td-side-name td-mono" style="flex:1">jobs</span>
+          <span class="td-presence" data-presence="running" role="img" aria-label="running"></span>
+        </div>
+        <div class="td-agent-row" title="claude · linus">
+          <span class="badge badge-xs td-agent-badge">claude</span>
+          <span class="td-side-name td-mono" style="flex:1">linus</span>
+          <span class="td-presence" data-presence="idle" role="img" aria-label="idle"></span>
+        </div>
+        <div class="td-agent-row" title="codex · turing">
+          <span class="badge badge-xs td-agent-badge">codex</span>
+          <span class="td-side-name td-mono" style="flex:1">turing</span>
+          <span class="td-presence" data-presence="idle" role="img" aria-label="idle"></span>
+        </div>
+      </div>
+    </section>
+  </aside>
+
+  <!-- ======================= 主区 ======================= -->
+  <main class="td-main">
+
+    <!-- ========================================================
+         变体 A · 收件箱台 —— /waiting 升格为全板视图
+         ===================================================== -->
+    <section class="xw-view" data-var="a">
+      <header class="xw-head">
+        <div>
+          <h1 class="xw-title">等你处理</h1>
+          <p class="xw-sub">只有一类事会出现在这里：需要你回复、放行或验收。其余的一切都不打扰你。</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="xw-scope">
+            <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 3 8l9 5 9-5-9-5ZM3 14l9 5 9-5" /></svg>
+            全部 5 个项目
+          </span>
+          <span class="xw-tally" data-only-in="few"><b>3</b> 件在等你 · 最久 5 天</span>
+          <span class="xw-tally xw-tally--ok" data-only-in="zero"><b>0</b> 件在等你</span>
+        </div>
+      </header>
+
+      <div class="tabs tabs-box td-tabs xw-tabs" role="group" aria-label="按类型筛选" data-only-in="few">
+        <button type="button" class="tab td-tab" data-cat="all" aria-pressed="true">全部<span class="xw-tabnum">3</span></button>
+        <button type="button" class="tab td-tab" data-cat="question" aria-pressed="false">等你回复<span class="xw-tabnum">1</span></button>
+        <button type="button" class="tab td-tab" data-cat="blocked" aria-pressed="false">等你放行<span class="xw-tabnum">1</span></button>
+        <button type="button" class="tab td-tab" data-cat="acceptance" aria-pressed="false">等你验收<span class="xw-tabnum">1</span></button>
+      </div>
+
+      <div class="xw-body">
+        <div class="xw-cards">
+          <div data-only-in="few" style="display:contents">
+            <h2 class="xw-group" data-reason="question">等你回复 <span class="xw-group-num">1</span><span class="xw-group-hint">agent 提问，等你的答案 —— 卡停着不走</span></h2>
+            <article class="xw-card" data-reason="question">
+              <div class="xw-card-top">
+                <span class="xw-proj"><span class="xw-proj-code">QT</span>QuantTrader</span>
+                <span class="xw-id td-mono">QT-0512</span>
+                <span class="xw-card-title">回测滑点模型分档</span>
+                <span class="xw-chip xw-chip--q">等你回复</span>
+                <time class="xw-age xw-age--stale td-mono">5 天</time>
+              </div>
+              <p class="xw-preview">「回测的滑点按固定 3bp，还是按成交量分档？若分档，&lt;5 万 / 5–20 万 / &gt;20 万 三档的数值需要你给。」</p>
+              <div class="xw-compose">
+                回复 worker…
+                <button type="button" class="xw-btn xw-btn--primary">发送</button>
+              </div>
+              <div class="xw-card-foot">
+                <span class="xw-actor"><span class="xw-avatar">W</span>worker · claude 在问</span>
+                <span class="xw-actions">
+                  <button type="button" class="xw-btn">打开卡片 →</button>
+                </span>
+              </div>
+            </article>
+
+            <h2 class="xw-group" data-reason="blocked">等你放行 <span class="xw-group-num">1</span><span class="xw-group-hint">决策受阻，等你的选择 —— 默认案已给，不确认不动</span></h2>
+            <article class="xw-card" data-reason="blocked">
+              <div class="xw-card-top">
+                <span class="xw-proj"><span class="xw-proj-code">QS</span>QuantStrategy</span>
+                <span class="xw-id td-mono">QS-0088</span>
+                <span class="xw-card-title">实盘前风控接入</span>
+                <span class="xw-chip xw-chip--b">等你放行</span>
+                <time class="xw-age xw-age--warn td-mono">19 小时</time>
+              </div>
+              <p class="xw-preview">「风控走 A（复用 QuantTrader 引擎模块）还是 B（QS 内置独立实现）？默认按 A 继续，等你确认后开工。」</p>
+              <div class="xw-card-foot">
+                <span class="xw-actor"><span class="xw-avatar">L</span>linus · claude 在等</span>
+                <span class="xw-actions">
+                  <button type="button" class="xw-btn xw-btn--primary">按 A 放行</button>
+                  <button type="button" class="xw-btn">打开卡片 →</button>
+                </span>
+              </div>
+            </article>
+
+            <h2 class="xw-group" data-reason="acceptance">等你验收 <span class="xw-group-num">1</span><span class="xw-group-hint">交付完成，等你的接受 —— 通过即落地</span></h2>
+            <article class="xw-card" data-reason="acceptance">
+              <div class="xw-card-top">
+                <span class="xw-proj"><span class="xw-proj-code">TP</span>TaskPanel</span>
+                <span class="xw-id td-mono">TP-0701</span>
+                <span class="xw-card-title">等待视图跨项目改造 · 设计轮</span>
+                <span class="xw-chip xw-chip--a">等你验收</span>
+                <time class="xw-age td-mono">2 小时</time>
+              </div>
+              <p class="xw-preview">「R21 设计轮已交付：跨项目等你处理视图的原型、四门检查与判定记录。等你验收（round 1）。」</p>
+              <div class="xw-card-foot">
+                <span class="xw-actor"><span class="xw-avatar">J</span>jobs · claude 交付</span>
+                <span class="xw-actions">
+                  <button type="button" class="xw-btn xw-btn--primary">验收</button>
+                  <button type="button" class="xw-btn">打开卡片 →</button>
+                </span>
+              </div>
+            </article>
+          </div>
+
+          <div class="td-empty xw-empty" data-only-in="zero">
+            <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" style="width:28px;height:28px"><path d="M5 5h14v10H9l-4 4V5Z" /></svg>
+            <span class="td-empty-title">清空 —— 没有在等你的事</span>
+            <span>Agent 们各自推进中。一旦有卡需要你回复、放行或验收，<br/>这里会亮起，侧边栏的项目行也会带上数字。</span>
+          </div>
+        </div>
+
+        <aside class="xw-rail" aria-label="全板脉搏">
+          <h2 class="xw-rail-title">全板脉搏</h2>
+          <div class="xw-rail-row">
+            <span class="xw-proj-code">QT</span><span class="xw-rail-name">QuantTrader</span>
+            <span class="xw-rail-stats">进行 3 · 在审 5</span>
+            <span class="xw-rail-wait" data-only-in="few">1</span><span class="xw-rail-wait xw-rail-wait--zero" data-only-in="zero">·</span>
+          </div>
+          <div class="xw-rail-row">
+            <span class="xw-proj-code">TP</span><span class="xw-rail-name">TaskPanel</span>
+            <span class="xw-rail-stats">进行 2 · 在审 6</span>
+            <span class="xw-rail-wait" data-only-in="few">1</span><span class="xw-rail-wait xw-rail-wait--zero" data-only-in="zero">·</span>
+          </div>
+          <div class="xw-rail-row">
+            <span class="xw-proj-code">QS</span><span class="xw-rail-name">QuantStrategy</span>
+            <span class="xw-rail-stats">进行 1 · 在审 2</span>
+            <span class="xw-rail-wait" data-only-in="few">1</span><span class="xw-rail-wait xw-rail-wait--zero" data-only-in="zero">·</span>
+          </div>
+          <div class="xw-rail-row">
+            <span class="xw-proj-code">LAB</span><span class="xw-rail-name">Labs</span>
+            <span class="xw-rail-stats">进行 0 · 在审 1</span>
+            <span class="xw-rail-wait xw-rail-wait--zero">·</span>
+          </div>
+          <div class="xw-rail-row">
+            <span class="xw-proj-code">OQ</span><span class="xw-rail-name">ObsidianQuant</span>
+            <span class="xw-rail-stats">进行 0 · 在审 0</span>
+            <span class="xw-rail-wait xw-rail-wait--zero">·</span>
+          </div>
+          <div class="xw-rail-foot">
+            此刻全板：<b>6</b> 进行中 · <b>14</b> 在审 · <b>28</b> 待办 · <b>5</b> 受阻<br/>
+            等待时长提示：&gt;12h 变黄，&gt;72h 变红。
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ========================================================
+         变体 B · 巡诊条 —— 不改导航，等待浮在任何视图之上
+         ===================================================== -->
+    <section class="xw-view" data-var="b" hidden>
+      <div class="xw-ribbon" data-only-in="few">
+        <div class="xw-ribbon-line">
+          <span class="xw-ribbon-lead">
+            <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" style="color:var(--xw-accent)"><path d="M5 5h14v10H9l-4 4V5Z" /></svg>
+            3 个项目在等你
+          </span>
+          <button type="button" class="xw-rib"><span class="xw-rib-id">QT-0512</span><span class="xw-rib-act q">回复</span>· 5 天</button>
+          <button type="button" class="xw-rib"><span class="xw-rib-id">QS-0088</span><span class="xw-rib-act b">放行</span>· 19 小时</button>
+          <button type="button" class="xw-rib"><span class="xw-rib-id">TP-0701</span><span class="xw-rib-act a">验收</span>· 2 小时</button>
+          <button type="button" class="xw-rib-more" data-expand aria-expanded="false" aria-controls="xw-ribbon-detail">详情
+            <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9.5 12 15.5 18 9.5" /></svg>
+          </button>
+        </div>
+        <div class="xw-ribbon-detail" id="xw-ribbon-detail" hidden>
+          <div class="xw-rd"><span class="xw-rd-id">QT-0512</span><span class="xw-rd-preview">回测的滑点按固定 3bp，还是按成交量分档？…</span><span class="xw-age xw-age--stale td-mono">5 天</span></div>
+          <div class="xw-rd"><span class="xw-rd-id">QS-0088</span><span class="xw-rd-preview">风控走 A（复用 QT 引擎）还是 B（QS 内置）？默认 A…</span><span class="xw-age xw-age--warn td-mono">19 小时</span></div>
+          <div class="xw-rd"><span class="xw-rd-id">TP-0701</span><span class="xw-rd-preview">R21 设计轮已交付，等你验收（round 1）…</span><span class="xw-age td-mono">2 小时</span></div>
+        </div>
+      </div>
+
+      <div class="xw-stub">
+        <div class="xw-head" style="margin:0">
+          <div>
+            <h1 class="xw-title" style="font-size:16px">QuantTrader · 看板</h1>
+            <p class="xw-sub">你正在看任何一个项目、任何一个视图 —— 巡诊条都在。</p>
+          </div>
+        </div>
+        <div class="xw-board" aria-hidden="true">
+          <div class="xw-col">
+            <div class="xw-col-head"><span class="xw-dot xw-dot--todo"></span>待办 <span class="xw-group-num">2</span></div>
+            <div class="xw-mini"><div class="xw-mini-top"><span class="xw-id td-mono">QT-0515</span></div><div class="xw-mini-title">财报日历同步</div><div class="xw-mini-meta">worker · 待办</div></div>
+            <div class="xw-mini"><div class="xw-mini-top"><span class="xw-id td-mono">QT-0516</span></div><div class="xw-mini-title">盘前检查单落库</div><div class="xw-mini-meta">turing · 待办</div></div>
+          </div>
+          <div class="xw-col">
+            <div class="xw-col-head"><span class="xw-dot xw-dot--wip"></span>进行中 <span class="xw-group-num">3</span></div>
+            <div class="xw-mini"><div class="xw-mini-top"><span class="xw-id td-mono">QT-0514</span></div><div class="xw-mini-title">配置热加载</div><div class="xw-mini-meta">worker · 进行中</div></div>
+            <div class="xw-mini"><div class="xw-mini-top"><span class="xw-id td-mono">QT-0511</span></div><div class="xw-mini-title">成交回报对账</div><div class="xw-mini-meta">linus · 进行中</div></div>
+          </div>
+          <div class="xw-col">
+            <div class="xw-col-head"><span class="xw-dot xw-dot--rev"></span>待验收 <span class="xw-group-num">5</span></div>
+            <div class="xw-mini"><div class="xw-mini-top"><span class="xw-id td-mono">QT-0510</span></div><div class="xw-mini-title">订单路由超时兜底</div><div class="xw-mini-meta">reviewer · round 1</div></div>
+            <div class="xw-mini"><div class="xw-mini-top"><span class="xw-id td-mono">QT-0509</span></div><div class="xw-mini-title">行情断线重连</div><div class="xw-mini-meta">reviewer · round 2</div></div>
+          </div>
+        </div>
+        <p class="xw-note" data-only-in="few">侧边栏的项目行同时带上数字（QT¹ QS¹ TP¹）—— 不换页、不点开，等待一眼可见。</p>
+        <p class="xw-note" data-only-in="zero">0 件在等：巡诊条整个消失，看板回到原样 —— 不占一行、不剩一条灰底。</p>
+      </div>
+    </section>
+
+    <!-- ========================================================
+         变体 C · 聚焦台 —— 为 N≤3 设计：一件主卡，其余收栈
+         ===================================================== -->
+    <section class="xw-view" data-var="c" hidden>
+      <header class="xw-head">
+        <div>
+          <h1 class="xw-title">等你处理 <span style="font-size:13px;font-weight:450;color:var(--color-td-ink-3)">· 一件一件来</span></h1>
+          <p class="xw-sub" data-only-in="few">等得最久的排最前，一次只主打一件。其余的收在右边，不打断你。</p>
+          <p class="xw-sub" data-only-in="zero">此刻没有等待队列 —— 下面是值班板：全板各项目正在推进什么。</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="xw-scope">
+            <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 3 8l9 5 9-5-9-5ZM3 14l9 5 9-5" /></svg>
+            全部 5 个项目
+          </span>
+          <span class="xw-tally" data-only-in="few"><b>3</b> 件 · 处理完这页就空</span>
+        </div>
+      </header>
+
+      <div class="xw-desk">
+        <div data-only-in="few">
+          <article class="xw-hero">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <span class="xw-hero-label">等最久</span>
+              <span class="xw-proj"><span class="xw-proj-code">QT</span>QuantTrader</span>
+              <span class="xw-id td-mono">QT-0512</span>
+              <span class="xw-chip xw-chip--q">等你回复</span>
+              <time class="xw-age xw-age--stale td-mono" style="margin-left:auto;font-size:13px">已等 5 天</time>
+            </div>
+            <div>
+              <h2 class="xw-hero-title">回测滑点模型分档</h2>
+              <p class="xw-hero-q">「回测的滑点按固定 3bp，还是按成交量分档？若分档，&lt;5 万 / 5–20 万 / &gt;20 万 三档的数值需要你给。给不了分档的话，我按固定 3bp 先跑一版对比。」</p>
+            </div>
+            <div class="xw-hero-meta">
+              <span class="xw-actor" style="font-size:12.5px"><span class="xw-avatar">W</span><b>worker</b> · claude</span>
+              <span>提问于 <b>11-29 14:03</b></span>
+              <span>卡内有 <b>2</b> 条讨论</span>
+              <span>阻塞了 <b>1</b> 张下游卡</span>
+            </div>
+            <div class="xw-compose">
+              回复 worker…
+              <button type="button" class="xw-btn xw-btn--primary">发送</button>
+            </div>
+            <div class="xw-history">
+              <h3>前情</h3>
+              <div class="xw-hline"><b>worker</b>：对比了固定与分档两版曲线，分档在小额单上误差小 40%，但缺档位数值。</div>
+              <div class="xw-hline"><b>linus</b>：先别猜数，这个应该问人 —— 已等你 5 天。</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="xw-btn xw-btn--primary">回复并继续</button>
+              <button type="button" class="xw-btn">按固定 3bp 回复</button>
+              <button type="button" class="xw-btn">打开卡片 →</button>
+            </div>
+          </article>
+        </div>
+
+        <div class="xw-duty" data-only-in="zero">
+          <div class="xw-duty-hero">
+            <span class="xw-duty-mark">
+              <svg class="td-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 13l4 4L19 7" /></svg>
+            </span>
+            <div>
+              <h2 class="xw-duty-title">清空 —— 没有在等你的事</h2>
+              <p class="xw-duty-sub">这是值班板：全板此刻的推进画面。有事时这里会换回等待队列。</p>
+            </div>
+          </div>
+          <div class="xw-duty-grid">
+            <div class="xw-duty-cell">
+              <div class="xw-duty-cell-head"><span class="xw-proj-code">QT</span>QuantTrader</div>
+              <div class="xw-duty-nums">进行 3 · 在审 5 · 待办 2</div>
+              <div class="xw-duty-next">→ 配置热加载（worker）</div>
+            </div>
+            <div class="xw-duty-cell">
+              <div class="xw-duty-cell-head"><span class="xw-proj-code">TP</span>TaskPanel</div>
+              <div class="xw-duty-nums">进行 2 · 在审 6 · 待办 4</div>
+              <div class="xw-duty-next">→ 路由契约快照刷新（linus）</div>
+            </div>
+            <div class="xw-duty-cell">
+              <div class="xw-duty-cell-head"><span class="xw-proj-code">QS</span>QuantStrategy</div>
+              <div class="xw-duty-nums">进行 1 · 在审 2 · 待办 1</div>
+              <div class="xw-duty-next">→ 因子库去重（jobs）</div>
+            </div>
+            <div class="xw-duty-cell">
+              <div class="xw-duty-cell-head"><span class="xw-proj-code">LAB</span>Labs</div>
+              <div class="xw-duty-nums">进行 0 · 在审 1 · 待办 0</div>
+              <div class="xw-duty-next">→ 实验报告模板（reviewer）</div>
+            </div>
+            <div class="xw-duty-cell">
+              <div class="xw-duty-cell-head"><span class="xw-proj-code">OQ</span>ObsidianQuant</div>
+              <div class="xw-duty-nums">空转中 · 无活跃卡</div>
+              <div class="xw-duty-next">—</div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="xw-stack">
+          <h2 class="xw-stack-title" data-only-in="few">接下来</h2>
+          <div data-only-in="few" style="display:flex;flex-direction:column;gap:10px">
+            <article class="xw-mini-card">
+              <div class="xw-card-top" style="gap:8px">
+                <span class="xw-proj"><span class="xw-proj-code">QS</span>QS-0088</span>
+                <span class="xw-chip xw-chip--b">放行</span>
+                <time class="xw-age xw-age--warn td-mono">19 小时</time>
+              </div>
+              <div class="xw-mini-title" style="font-size:13px">实盘前风控接入</div>
+              <div class="xw-mini-meta" style="font-size:12px;color:var(--color-td-ink-3)">风控走 A（复用 QT 引擎）还是 B？默认 A…</div>
+              <div style="display:flex;gap:6px"><button type="button" class="xw-btn xw-btn--primary" style="padding:4px 12px;font-size:12px">按 A 放行</button><button type="button" class="xw-btn" style="padding:4px 12px;font-size:12px">打开 →</button></div>
+            </article>
+            <article class="xw-mini-card">
+              <div class="xw-card-top" style="gap:8px">
+                <span class="xw-proj"><span class="xw-proj-code">TP</span>TP-0701</span>
+                <span class="xw-chip xw-chip--a">验收</span>
+                <time class="xw-age td-mono">2 小时</time>
+              </div>
+              <div class="xw-mini-title" style="font-size:13px">等待视图跨项目改造 · 设计轮</div>
+              <div class="xw-mini-meta" style="font-size:12px;color:var(--color-td-ink-3)">R21 原型与判定记录已交付，等你验收…</div>
+              <div style="display:flex;gap:6px"><button type="button" class="xw-btn xw-btn--primary" style="padding:4px 12px;font-size:12px">验收</button><button type="button" class="xw-btn" style="padding:4px 12px;font-size:12px">打开 →</button></div>
+            </article>
+          </div>
+          <div class="xw-rail" style="position:static;margin-top:4px" aria-label="全板脉搏">
+            <h2 class="xw-rail-title">全板脉搏</h2>
+            <div class="xw-rail-row">
+              <span class="xw-proj-code">QT</span><span class="xw-rail-name">QuantTrader</span>
+              <span class="xw-rail-stats">进行 3 · 在审 5</span>
+              <span class="xw-rail-wait" data-only-in="few">1</span><span class="xw-rail-wait xw-rail-wait--zero" data-only-in="zero">·</span>
+            </div>
+            <div class="xw-rail-row">
+              <span class="xw-proj-code">TP</span><span class="xw-rail-name">TaskPanel</span>
+              <span class="xw-rail-stats">进行 2 · 在审 6</span>
+              <span class="xw-rail-wait" data-only-in="few">1</span><span class="xw-rail-wait xw-rail-wait--zero" data-only-in="zero">·</span>
+            </div>
+            <div class="xw-rail-row">
+              <span class="xw-proj-code">QS</span><span class="xw-rail-name">QuantStrategy</span>
+              <span class="xw-rail-stats">进行 1 · 在审 2</span>
+              <span class="xw-rail-wait" data-only-in="few">1</span><span class="xw-rail-wait xw-rail-wait--zero" data-only-in="zero">·</span>
+            </div>
+            <div class="xw-rail-row">
+              <span class="xw-proj-code">LAB</span><span class="xw-rail-name">Labs</span>
+              <span class="xw-rail-stats">进行 0 · 在审 1</span>
+              <span class="xw-rail-wait xw-rail-wait--zero">·</span>
+            </div>
+            <div class="xw-rail-row">
+              <span class="xw-proj-code">OQ</span><span class="xw-rail-name">ObsidianQuant</span>
+              <span class="xw-rail-stats">进行 0 · 在审 0</span>
+              <span class="xw-rail-wait xw-rail-wait--zero">·</span>
+            </div>
+            <div class="xw-rail-foot">此刻全板：<b>6</b> 进行中 · <b>14</b> 在审 · <b>28</b> 待办 · <b>5</b> 受阻</div>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ======================= 原型工具条（非交付物） ======================= -->
+<div class="xw-switch" role="toolbar" aria-label="原型切换器">
+  <span class="xw-switch-group">
+    <span class="xw-switch-label">变体</span>
+    <button type="button" data-set-var="a" aria-pressed="true">A 收件箱台</button>
+    <button type="button" data-set-var="b" aria-pressed="false">B 巡诊条</button>
+    <button type="button" data-set-var="c" aria-pressed="false">C 聚焦台</button>
+  </span>
+  <span class="xw-switch-group">
+    <span class="xw-switch-label">场景</span>
+    <button type="button" data-set-scene="few" aria-pressed="true">3 件在等</button>
+    <button type="button" data-set-scene="zero" aria-pressed="false">0 件在等</button>
+  </span>
+  <span class="xw-switch-group">
+    <span class="xw-switch-label">主题</span>
+    <button type="button" data-set-theme="light" aria-pressed="true">亮</button>
+    <button type="button" data-set-theme="dark" aria-pressed="false">暗</button>
+  </span>
+  <span class="xw-switch-note">提案原型 · 非交付物</span>
+</div>
+
+<script>
+  (function () {
+    "use strict";
+    var params = new URLSearchParams(location.search);
+    var state = { variant: params.get("variant") || "a", scene: params.get("scene") || "few", theme: params.get("theme") || "light" };
+
+    function sync() {
+      document.querySelectorAll("[data-var]").forEach(function (el) {
+        el.hidden = el.getAttribute("data-var") !== state.variant;
+      });
+      document.body.setAttribute("data-scene", state.scene);
+      var root = document.documentElement;
+      root.setAttribute("data-theme", state.theme === "dark" ? "dark" : "meerkat-taskpanel");
+      root.setAttribute("data-theme-mode", state.theme);
+      // 顶栏项目切换器的范围文案：A/C 是全板视图，B 模拟处于 QuantTrader
+      document.querySelector("[data-project-current]").textContent = state.variant === "b" ? "QuantTrader" : "全部项目";
+      // 工具条按下态
+      document.querySelectorAll("[data-set-var]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-set-var") === state.variant)); });
+      document.querySelectorAll("[data-set-scene]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-set-scene") === state.scene)); });
+      document.querySelectorAll("[data-set-theme]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-set-theme") === state.theme)); });
+      var url = new URL(location.href);
+      url.searchParams.set("variant", state.variant);
+      url.searchParams.set("scene", state.scene);
+      history.replaceState(null, "", url);
+    }
+
+    document.querySelectorAll("[data-set-var]").forEach(function (b) {
+      b.addEventListener("click", function () { state.variant = b.getAttribute("data-set-var"); sync(); });
+    });
+    document.querySelectorAll("[data-set-scene]").forEach(function (b) {
+      b.addEventListener("click", function () { state.scene = b.getAttribute("data-set-scene"); sync(); });
+    });
+    document.querySelectorAll("[data-set-theme]").forEach(function (b) {
+      b.addEventListener("click", function () { state.theme = b.getAttribute("data-set-theme"); sync(); });
+    });
+
+    // 变体 A · 分类页签（外观级过滤：按 data-reason 显隐卡片与分组标题）
+    document.querySelectorAll("[data-cat]").forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        var cat = tab.getAttribute("data-cat");
+        document.querySelectorAll("[data-cat]").forEach(function (t) { t.setAttribute("aria-pressed", String(t === tab)); });
+        document.querySelectorAll("[data-reason]").forEach(function (el) {
+          el.style.display = (cat === "all" || el.getAttribute("data-reason") === cat) ? "" : "none";
+        });
+      });
+    });
+
+    // 变体 B · 巡诊条展开
+    var more = document.querySelector("[data-expand]");
+    if (more) {
+      more.addEventListener("click", function () {
+        var detail = document.getElementById(more.getAttribute("aria-controls"));
+        var open = detail.hidden;
+        detail.hidden = !open;
+        more.setAttribute("aria-expanded", String(open));
+      });
+    }
+
+    sync();
+  })();
+</script>
+</body>
+</html>

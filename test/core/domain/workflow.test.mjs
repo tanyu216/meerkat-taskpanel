@@ -1102,9 +1102,116 @@ describe("planReviewOutcomes", () => {
     assert.deepEqual(result.alerts.map((alert) => alert.type), ["original_unexpected_status"]);
   });
 
-  it("refuses a verdict report written by somebody other than the reviewer", () => {
+  it("reopens a review card when a verdict report is written by somebody other than the reviewer", () => {
+    const review = reviewCard({
+      assignee_id: "Reviewer",
+      assignee: { id: "Reviewer", display_name: "Reviewer", kind: "agent" },
+    });
+    const mismatchedVerdict = {
+      ok: true,
+      verdict: "APPROVE",
+      findings: "",
+      report: { author: { id: "Worker", display_name: "Worker", kind: "agent" }, author_id: "Worker" },
+    };
+    const result = planWorkflowTick({
+      tasks: [card(), review],
+      verdicts: { "T-2": mismatchedVerdict },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(result.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(result.actions[0].retry, 1);
+    assert.equal(result.actions[0].reason, "report_author_mismatch");
+    assert.equal(result.actions[0].reviewStatus, "in_review");
+    assert.ok(result.actions[0].note.includes("Reviewer"), "reopen note names the expected reviewer");
+    assert.ok(result.actions[0].note.includes("Worker"), "reopen note names the mismatched report author");
+    assert.deepEqual(result.alerts.map((alert) => alert.type), ["review_report_not_by_reviewer"]);
+    assert.equal(result.alerts[0].expected, "Reviewer");
+    assert.equal(result.alerts[0].author, "Worker");
+
+    // A report with no identifiable author also reopens and names the expected reviewer.
+    const anonymous = planWorkflowTick({
+      tasks: [card(), review],
+      verdicts: { "T-2": { ok: true, verdict: "APPROVE", findings: "", report: {} } },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(anonymous.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(anonymous.actions[0].reason, "report_author_mismatch");
+    assert.ok(anonymous.actions[0].note.includes("Reviewer"));
+    assert.equal(anonymous.alerts[0].author, null);
+  });
+
+  it("exhausts bounded reopens on repeated author mismatch and holds the original with E2", () => {
+    const mismatchedVerdict = {
+      ok: true,
+      verdict: "APPROVE",
+      findings: "",
+      report: { author: { id: "Worker", display_name: "Worker", kind: "agent" }, author_id: "Worker" },
+    };
+    const makeReview = (retry) =>
+      reviewCard({
+        assignee_id: "Reviewer",
+        assignee: { id: "Reviewer", display_name: "Reviewer", kind: "agent" },
+        meta: {
+          review_of: "T-1",
+          flow: "B",
+          review_round: 1,
+          ...(retry === undefined ? {} : { review_retry: String(retry) }),
+        },
+      });
+
+    const first = planWorkflowTick({
+      tasks: [card(), makeReview(0)],
+      verdicts: { "T-2": mismatchedVerdict },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(first.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(first.actions[0].retry, 1);
+    assert.equal(first.actions[0].reason, "report_author_mismatch");
+    assert.deepEqual(first.alerts.map((alert) => alert.type), ["review_report_not_by_reviewer"]);
+
+    const second = planWorkflowTick({
+      tasks: [card(), makeReview(1)],
+      verdicts: { "T-2": mismatchedVerdict },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.deepEqual(second.actions.map((action) => action.type), ["reopen_review"]);
+    assert.equal(second.actions[0].retry, 2);
+    assert.equal(second.actions[0].reason, "report_author_mismatch");
+    assert.deepEqual(second.alerts.map((alert) => alert.type), ["review_report_not_by_reviewer"]);
+
+    const third = planWorkflowTick({
+      tasks: [card(), makeReview(2)],
+      verdicts: { "T-2": mismatchedVerdict },
+      config: CONFIG,
+      now: NOW,
+    });
+    assert.equal(
+      third.actions.some((action) => action.type === "reopen_review"),
+      false,
+      "exhausted mismatch emits no further reopen_review",
+    );
+    assert.deepEqual(third.actions.map((action) => action.type), ["hold_card"]);
+    assert.equal(third.actions[0].code, "review_reopen_exhausted");
+    assert.equal(third.actions[0].e_code, "E2");
+    assert.equal(third.actions[0].blocked_reason, "decision");
+    assert.equal(third.actions[0].close_review, true);
+    assert.ok(third.actions[0].question.includes("Reviewer"), "hold question names the expected reviewer");
+    assert.ok(third.actions[0].question.includes("Worker"), "hold question names the mismatched report author");
+    assert.ok(third.alerts.some((alert) => alert.type === "review_report_not_by_reviewer"));
+    const exhaustedAlert = third.alerts.find((alert) => alert.type === "review_retries_exhausted");
+    assert.ok(exhaustedAlert, "exhausted mismatch raises review_retries_exhausted");
+    assert.equal(exhaustedAlert.reason, "report_author_mismatch");
+    assert.equal(exhaustedAlert.expected, "Reviewer");
+    assert.equal(exhaustedAlert.author, "Worker");
+  });
+
+  it("does not reopen an author-mismatched review whose original is already done", () => {
     const result = planReviewOutcomes({
-      tasks: [card(), reviewCard()],
+      tasks: [card({ status: "done" }), reviewCard()],
       verdicts: {
         "T-2": {
           ok: true,
@@ -1117,8 +1224,6 @@ describe("planReviewOutcomes", () => {
     });
     assert.deepEqual(result.actions, []);
     assert.deepEqual(result.alerts.map((alert) => alert.type), ["review_report_not_by_reviewer"]);
-    assert.equal(result.alerts[0].expected, "jobs");
-    assert.equal(result.alerts[0].author, "linus");
   });
 
   it("reports a review card that has produced no verdict for too long", () => {
