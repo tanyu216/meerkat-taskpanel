@@ -86,6 +86,72 @@ export function readInstallState(tree) {
   }
 }
 
+/**
+ * Reconcile the copy after the write (BM-18): every file of the source `src/`
+ * must have landed in the installed tree, byte-identical, before any state
+ * records the install. Extra files in the tree are legitimate (a non-`--force`
+ * upgrade keeps stale files until `--force` prunes them), so the check is
+ * directional — source → destination — never a whole-tree digest equality.
+ *
+ * The cost is one extra read pass over the source tree, the same order as the
+ * copy itself; an install is not a hot path.
+ *
+ * @param {string} sourceSrc the source tree's `src/`
+ * @param {string} treeSrc the installed tree's `src/`
+ * @returns {{ok: true} | {ok: false, error: string}}
+ */
+export function verifySrcCopy(sourceSrc, treeSrc) {
+  let firstFailure = null;
+  const walk = (base, rel) => {
+    if (firstFailure !== null) return;
+    const entries = readdirSync(join(base, rel), { withFileTypes: true })
+      .sort((left, right) => left.name.localeCompare(right.name));
+    for (const entry of entries) {
+      if (firstFailure !== null) return;
+      const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walk(base, childRel);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const sourceFile = join(base, childRel);
+      const destFile = join(treeSrc, childRel);
+      let sourceBytes;
+      try {
+        sourceBytes = readFileSync(sourceFile);
+      } catch (err) {
+        firstFailure = `reconciliation failed: the source file ${sourceFile} could not be read (${err instanceof Error ? err.message : String(err)})`;
+        return;
+      }
+      let destBytes;
+      try {
+        destBytes = readFileSync(destFile);
+      } catch {
+        firstFailure =
+          `reconciliation failed: ${childRel} did not land in ${treeSrc} (missing) — ` +
+          "fix the copy (permissions, disk space) and re-run the install";
+        return;
+      }
+      if (!sourceBytes.equals(destBytes)) {
+        firstFailure =
+          `reconciliation failed: ${childRel} in ${treeSrc} differs from the source — ` +
+          "fix the copy (permissions, disk space) and re-run the install";
+        return;
+      }
+    }
+  };
+  try {
+    walk(sourceSrc, "");
+  } catch (err) {
+    return {
+      ok: false,
+      error: `reconciliation failed: ${sourceSrc} could not be walked (${err instanceof Error ? err.message : String(err)})`,
+    };
+  }
+  if (firstFailure !== null) return { ok: false, error: firstFailure };
+  return { ok: true };
+}
+
 function writeInstallState(tree, value) {
   writeFileSync(join(tree, INSTALL_STATE_FILE), `${JSON.stringify(value, null, 2)}\n`);
 }
@@ -194,6 +260,16 @@ export function installServer(input) {
     mkdirSync(tree, { recursive: true });
     cpSync(source.src, join(tree, "src"), { recursive: true, force: true });
     log(`copied ${source.src} -> ${join(tree, "src")}`);
+
+    // Reconcile the copy before anything records it (BM-18): every source file
+    // must have landed intact, because the digest recorded below is what decides
+    // whether a live board restarts. Checked here, before `.install-state.json`
+    // is written, so a failed run leaves the previous digest in place and the
+    // next run still sees the change.
+    const reconciled = verifySrcCopy(source.src, join(tree, "src"));
+    if (!reconciled.ok) {
+      return { ok: false, warnings, web: { action: "none" }, error: reconciled.error };
+    }
 
     for (const name of META_FILES) {
       const file = join(srcRoot, name);

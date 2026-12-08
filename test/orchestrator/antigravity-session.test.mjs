@@ -197,6 +197,48 @@ rl.on("line", (line) => {
         send({ jsonrpc: "2.0", id: reqId, method: "custom/ping", params: {} });
         return;
       }
+      if (text.includes("LONG_USAGE")) {
+        pendingPrompts.set(sid, msg.id);
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: "usage_update",
+              usage: { inputTokens: 200, outputTokens: 50, cachedReadTokens: 10, cachedWriteTokens: 0 },
+              cost: { amount: 0.02 },
+            },
+          },
+        });
+        setTimeout(() => {
+          send({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId: sid,
+              update: {
+                sessionUpdate: "usage_update",
+                usage: { inputTokens: 600, outputTokens: 180, cachedReadTokens: 40, cachedWriteTokens: 5 },
+                cost: { amount: 0.06 },
+              },
+            },
+          });
+          setTimeout(() => {
+            pendingPrompts.delete(sid);
+            send({
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: {
+                stopReason: "end_turn",
+                usage: { inputTokens: 650, outputTokens: 200, cachedReadTokens: 40, cachedWriteTokens: 5 },
+                cost: { amount: 0.065 },
+              },
+            });
+          }, 40);
+        }, 40);
+        return;
+      }
       if (text.includes("HANG")) {
         pendingPrompts.set(sid, msg.id);
         return;
@@ -714,6 +756,36 @@ describe("antigravity adapter — ACP session lifecycle", () => {
       assert.equal(usage.costUsd, 0.001);
       const reply = JSON.parse(readFileSync(join(fake.dir, "unknown-req.jsonl"), "utf8").trim());
       assert.deepEqual(reply, {});
+    } finally {
+      await pool.close();
+      rmSync(fake.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("streams mid-turn usage_update events with top-level cost before session/prompt settles (TP-0666)", async () => {
+    const fake = makeFake();
+    const usageEvents = [];
+    let settled = false;
+    const pool = createAntigravityPool({
+      bin: fake.bin,
+      log: () => {},
+      onEvent: (event) => {
+        if (event.type === "usage") usageEvents.push({ ...event, settled });
+      },
+    });
+    try {
+      const s = pool.openSession({ cwd: fake.dir });
+      const res = await s.send("LONG_USAGE");
+      settled = true;
+      assert.equal(res.ok, true);
+      assert.equal(usageEvents.length, 3);
+      assert.equal(usageEvents[0].settled, false);
+      assert.deepEqual(usageEvents[0].tokens, { input: 200, output: 50, cacheRead: 10, cacheWrite: 0 });
+      assert.equal(usageEvents[0].costUsd, 0.02);
+      assert.deepEqual(usageEvents[1].tokens, { input: 600, output: 180, cacheRead: 40, cacheWrite: 5 });
+      assert.equal(usageEvents[1].costUsd, 0.06);
+      assert.deepEqual(usageEvents[2].tokens, { input: 650, output: 200, cacheRead: 40, cacheWrite: 5 });
+      assert.equal(usageEvents[2].costUsd, 0.065);
     } finally {
       await pool.close();
       rmSync(fake.dir, { recursive: true, force: true });

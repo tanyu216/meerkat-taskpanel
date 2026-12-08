@@ -159,6 +159,19 @@ function modelFromPayload(payload) {
   return typeof candidate === "string" && candidate.trim() !== "" ? candidate.trim() : null;
 }
 
+function usagePayloadFrom(container) {
+  if (container === null || typeof container !== "object") return null;
+  const nested =
+    container.usage !== null && typeof container.usage === "object" ? container.usage : null;
+  if (nested === null) return container;
+  return {
+    cost: container.cost,
+    costUsd: container.costUsd,
+    cost_usd: container.cost_usd,
+    ...nested,
+  };
+}
+
 function emitUsage(payload, ctx) {
   const usage = usageFromPayload(payload);
   if (usage === null) return;
@@ -277,7 +290,7 @@ const antigravityPool = createJsonRpcAdapter({
     return ctx.rpc
       .request("session/prompt", promptParams({ sessionId: ctx.sessionId, prompt }))
       .then((result) => {
-        if (result?.usage !== undefined) emitUsage(result.usage, ctx);
+        if (result?.usage !== undefined) emitUsage(usagePayloadFrom(result), ctx);
         const stopReason = String(result?.stopReason ?? result?.stop_reason ?? "end_turn");
         const failed = stopReason === "error" || stopReason === "refusal" || stopReason === "cancelled";
         ctx.finish({
@@ -342,7 +355,7 @@ const antigravityPool = createJsonRpcAdapter({
     }
 
     if (kind === "usage_update" || update.usage !== undefined) {
-      emitUsage(update.usage ?? update, ctx);
+      emitUsage(usagePayloadFrom(update), ctx);
     }
   },
 

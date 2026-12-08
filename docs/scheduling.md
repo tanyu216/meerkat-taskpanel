@@ -15,7 +15,7 @@ source, and every clock is a bounded, idempotent pass over state the board alrea
 | **ping** clock | prunes dead pids, probes the board's `/health`, keeps the registry honest | no board **API** read and no model turn; the probe never stops the board |
 | **tick** clock | runs the deterministic passes in-process | one tick per cadence, under one lock |
 | **poll** | scans candidates, claims, enqueues the handoff | **the atomic claim is the single dispatch source** |
-| **patrol** | the SLA pass: stale claims, review aging, recovery | no silent state; every alert is re-checked before emit |
+| **patrol** | the SLA pass: stale claims, review aging, recovery, and the runtime directories' GC (TP-0585) | no silent state; every alert is re-checked before emit; every GC round logs its counts |
 | **workflow** | review dispatch, verdict application, containers | the delivery gate is enforced by the board, not the prompt |
 | **session pool** | worker and reviewer sessions per card, a director lane per project | one writer per card; concurrency is capped |
 | **director** | assigns unowned cards, answers worker questions, plans replans and checkpoints, escalates an unsure reserved matter | the only LLM decision lane; it moves nothing to `done`; at a replan/checkpoint it may run at most three one-shot lens children |
@@ -195,7 +195,7 @@ changing with it; it does not parse prose.
   an agent-class failure (the turn ran and produced a bad outcome), a spawn failure, or
   anything unclassifiable parks the card on the first failure with a hold that names the
   reason. A retry is a paid turn, so the whitelist is deny-by-default
-  (ADR [0048](adr/0048-failure-reasons-drive-the-retry-whitelist.md)).
+  (ADR [0049](adr/0049-failure-reasons-drive-the-retry-whitelist.md)).
 - A `processing` row whose process is gone is recovered by the resident pool's **dead-row
   scan** (`DEAD_ROW_SCAN_MS`, 1 s), armed after the startup reattach and its post-drain pass.
   It skips in-flight rows and busy session keys, never preempts a live pool's claim, and never
@@ -519,6 +519,22 @@ grace; a live card's or an unknown card's broken lane is kept and reported, exac
 usable one. `taskctl worktree sweep --dry-run` gives a session the lane report
 (`would_remove` / `kept` with a reason); a session's own sweep never removes a lane.
 
+### The runtime directories' GC (TP-0585)
+
+The same patrol pass gives the runtime directories their lifecycle. The judgment order is
+fixed — **lock → board → TTL** — and is the point: liveness is an OS advisory lock the
+kernel releases when its holder dies ([ADR 0045](adr/0045-runtime-dir-liveness-is-an-os-advisory-lock.md)),
+never an age guess about a directory something may be using. The loop holds the card dir's
+lock (`<project>/.meerkat/<id>/.gc_lock`) from dispatch until settle; a held dir is kept
+whatever else is true, a board-known in-flight card's dir is kept whatever its age, and
+only a terminal or absent card's dir — or a metadata-less orphan past the 7-day TTL — is
+reclaimed. Regeneratable artifacts go strictly by the writers' own temp basename patterns;
+`.git` and user files are never candidates, and a directory whose lock cannot be judged is
+never touched. The `loop/` half reclaims only what no owner cleans: unreferenced worker
+transcripts and crashed atomic-write temps. Every round logs one count line
+(`runtime_gc: dirs=… kept_locked=… kept_active=… reclaimed=… orphaned=… artifacts=…
+unreadable=…`); `MEERKAT_TASKPANEL_RUNTIME_GC=off` stops the sweeper entirely.
+
 ### Session worktrees: the human half
 
 A human working in a session worktree is not a card session. The supervisor never opens,
@@ -577,6 +593,7 @@ empty and self-cleaning.
 | event subscriber | `orchestrator/subscribe.mjs` |
 | director/question/intake lanes | `orchestrator/questions.mjs`, `orchestrator/deferrals.mjs` |
 | state, locks, time bounds | `foundation/loop-state.mjs`, `foundation/daemon-state.mjs`, `foundation/scheduling.mjs` |
+| runtime directories' GC (`MEERKAT_TASKPANEL_RUNTIME_GC=off` stops it) | `orchestrator/runtime-gc.mjs`, `foundation/dir-lock.mjs`, `foundation/card-write.mjs` |
 | read-only reports | `orchestrator/status.mjs`, `orchestrator/doctor.mjs`, `orchestrator/console.mjs` |
 
 Dependencies point one way: `orchestrator → foundation`; the orchestrator never imports the

@@ -72,6 +72,7 @@ never installed and a target project does not receive them.
 | Document | Contents |
 |---|---|
 | [development.md](maintenance/development.md) | The operational facts you cannot read off the code: the two build layers (`dist` vs `web/dist`, the offline `web/` build) and the server invariants (one writer per data directory, the bounded stop, lock contention as a 503). Commands and layout live in `CLAUDE.md`. |
+| [install.md](maintenance/install.md) | The installer's red lines (BM-18): what an install preserves even under `--force`, what restarts on a changed tree, what it removes, the preflight and post-write reconciliation contracts, the bundled self-test, and the Multica audit record — each line anchored to the test that pins it. |
 | [docker.md](maintenance/docker.md) | Why verification and the four-agent-kind installs run in a container; the image build, the offline `web/` build stage, profiles and troubleshooting. |
 | [contract.md](maintenance/contract.md) | The contract snapshots — the HTTP API (routes, error codes, wire fields) and the CLI surface (`taskctl` commands, flags, envelope keys): what each freezes, the `--update` workflow, and the pre-push / pre-tag / CI gates. |
 | [migration.md](maintenance/migration.md) | The append-only SQL schema gate, and the note recording the MCP integration's removal. |
