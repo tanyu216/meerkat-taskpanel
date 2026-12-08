@@ -355,6 +355,7 @@ The system record is [docs/architecture.md](docs/architecture.md) — boundaries
 | **Epic & evolution view** | Visual view of containers — the epic hierarchy with child-card status/progress rollup, and an evolution's round line: plan → execute → evaluate per delivery round, with synthesis reviews and the decision each round reached — so container work aggregates over both children and rounds | *(planned)* |
 | **Iteration management** | Iteration (sprint) cycle management: group tasks into iterations, with in-iteration progress and capacity | *(planned)* |
 | **IM integration** | Push “needs a human” items (awaiting / agent questions / pending acceptance) to IM, record decisions and acceptances from IM, and answer progress questions. The engine gets a plugin host + `channel-kit`; each platform (Feishu, Slack, WeChat, WhatsApp, Teams, Telegram) is an independent adapter package built on a third-party SDK. See [docs/im-integration.md](docs/im-integration.md). | *(planned)* |
+| **Custom agent adapters** | User-extensible agent adapters beyond the built-in `claude` / `antigravity` / `codex` / `pi` runtimes — register external or third-party agent CLIs through an adapter extension contract when the built-in set does not cover your preferred agent | *(planned)* |
 
 ## License
 

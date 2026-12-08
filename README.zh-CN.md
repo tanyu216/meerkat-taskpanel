@@ -352,6 +352,7 @@ npm run check
 | **Epic 与 evolution 视图** | 容器的可视化视图 —— epic 层级与子卡状态/进度汇总，以及 evolution 的轮次线：每个交付轮次的 plan → execute → evaluate、综合评审与各轮达成的决策 —— 让容器工作同时按子卡与轮次聚合 | *（规划中）* |
 | **迭代管理** | 迭代（sprint）周期管理：任务归入迭代、迭代内进度与容量 | *（规划中）* |
 | **IM 集成** | 把“需要人”的项（awaiting / agent question / 待验收）推到 IM，在 IM 里记录决策与验收，并回答进展查询。引擎只提供插件宿主 + `channel-kit`；每个平台（飞书、Slack、微信、WhatsApp、Teams、Telegram）是独立适配器包，基于第三方 SDK。见 [docs/im-integration.md](docs/im-integration.md)。 | *（规划中）* |
+| **自定义 Agent 适配器** | 支持用户自定义扩展接入更多 Agent —— 系统默认仅集成 `claude` / `antigravity` / `codex` / `pi`，当默认集合无法满足需求时，可通过扩展适配器协议将第三方或自研 Agent 接入调度与执行 | *（规划中）* |
 
 ## 许可证
 

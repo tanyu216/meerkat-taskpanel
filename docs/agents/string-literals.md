@@ -413,6 +413,7 @@ of a domain value.
 | `failed` | `src/core/commands/intake.mjs` | the intake lifecycle's failed state | bind `INTAKE_STATUS.FAILED` |
 | `failed` | `src/core/storage/repositories/agent-sessions.mjs` | part of the allowed session statuses | bind `SESSION_STATUS.FAILED` |
 | `failed` | `src/foundation/cycle-status.mjs` | a queue row's failure status | bind `QUEUE_STATUS.FAILED` |
+| `failed` | `src/orchestrator/actor-kinds/antigravity.mjs` | the ACP `tool_call_update` wire status | exempt — external runtime vocabulary — ACP's own wire word |
 | `failed` | `src/orchestrator/actor-kinds/codex.mjs` | the Codex protocol's turn/command status | exempt — external runtime vocabulary — Codex's own wire word |
 | `failed` | `src/orchestrator/queue.mjs` | a queue row's terminal failure | bind `QUEUE_STATUS.FAILED` |
 | `failed` | `src/orchestrator/session.mjs` | queue rows (terminal set, `completeCards`) | bind `QUEUE_STATUS.FAILED` — a queue row |
@@ -491,6 +492,7 @@ of a domain value.
 | `off` | `src/foundation/log.mjs` | the log level name and its aliases | exempt — log-level vocabulary |
 | `off` | `src/foundation/scheduling.mjs` | the `off` acceptance mode | bind `ACCEPTANCE_MODE.OFF` |
 | `off` | `src/orchestrator/passes.mjs` | an on/off display word in the startup log | exempt — presentation word in a log line |
+| `off` | `src/orchestrator/options.mjs` | the `MEERKAT_TASKPANEL_RUNTIME_GC=off` switch word (TP-0585) | exempt — the GC kill switch's two-word vocabulary, like the label-GC switch |
 | `off` | `src/server/index.mjs` | the `TASKD_LABEL_GC=off` switch word | bind `LABEL_GC_OFF` — the label-GC switch's own constant |
 | `off` | `web/src/components/combo/ComboField.vue` | the `autocomplete: "off"` HTML attribute value | exempt — language-necessary — an HTML attribute value |
 | `out_of_bounds` | `src/foundation/sla-patrol.mjs` | the blocked reason releasable by an assignee change | bind `BLOCKED_REASON.OUT_OF_BOUNDS` |
@@ -508,6 +510,7 @@ of a domain value.
 | `partial` | `src/orchestrator/doctor.mjs` | a supervisor verdict | bind `SUPERVISOR_VERDICT.PARTIAL` — never ACCEPTANCE_STATUS.PARTIAL |
 | `path` | `src/cli/commands/report.mjs` | the CLI evidence anchor | bind `EVIDENCE_KIND.PATH` |
 | `path` | `src/cli/commands/report.mjs` | the `--path` evidence flag | exempt — CLI name — the flag's own key |
+| `path` | `src/cli/commands/skill.mjs` | the `--path` flag and option key on `skill record` | exempt — CLI name — the flag's own name and key, not `EVIDENCE_KIND.PATH` |
 | `path` | `src/core/commands/acceptance.mjs` | the evidence anchor kind | bind `EVIDENCE_KIND.PATH` |
 | `path` | `src/core/domain/report.mjs` | the evidence anchor kind | bind `EVIDENCE_KIND.PATH` |
 | `path` | `src/core/storage/driver.mjs` | an error detail's `field` name | exempt — field position — a detail key |

@@ -473,7 +473,7 @@ card in place and raises an alert; the next tick re-plans.
 |---|---|
 | the report has no readable verdict | `verdict_unreadable`, re-dispatch (`reopen_review`) |
 | an `APPROVE` that fails coverage or anchor checks | `verdict_incomplete` / `verdict_unsupported`, same bounded re-dispatch |
-| the report's author is not the review card's assignee | `review_report_not_by_reviewer`, no write |
+| the report's author is not the review card's assignee | `review_report_not_by_reviewer`, same bounded re-dispatch |
 | the original is not in the snapshot | `original_unseen` — an invariant finding: the complete snapshot always carries a live review's original |
 | the original is `done`, the verdict is `REJECT` | `verdict_conflict`, no write |
 | the review card is not `in_review` (todo / in_progress / blocked / awaiting) past the aging threshold | `review_aging` |
