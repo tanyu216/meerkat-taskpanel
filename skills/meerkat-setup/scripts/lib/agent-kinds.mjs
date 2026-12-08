@@ -14,6 +14,8 @@ export const AGENT_KINDS = Object.freeze({
   codex: { dir: ".codex", loop: true },
   // Pi keeps its skills and config under the `.agents` base.
   pi: { dir: ".agents", loop: true },
+  // Antigravity keeps its skills and config under `.gemini/config`.
+  antigravity: { dir: ".gemini/config", loop: true },
 });
 
 /** The actor kinds that run the external loop. */
@@ -62,6 +64,7 @@ export const PLATFORM_CAPABILITIES = Object.freeze({
   claude: Object.freeze(["design", "architecture", "implementation", "tests", "review"]),
   codex: Object.freeze(["implementation", "tests", "review"]),
   pi: Object.freeze(["implementation", "tests"]),
+  antigravity: Object.freeze(["implementation", "tests", "review"]),
 });
 
 /** The capability tags a standard role needs; an unknown role falls back to its lane. */
