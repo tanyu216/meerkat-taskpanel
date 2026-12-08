@@ -30,6 +30,7 @@ import { DomainError, ERROR_CODE } from "../foundation/errors.mjs";
 export const BOOLEAN_FLAGS = Object.freeze(
   new Set([
     "json",
+    "debug",
     "help",
     "version",
     "as-human",
@@ -75,6 +76,7 @@ export const BOOLEAN_FLAGS = Object.freeze(
 /** Flags every command accepts, wherever they appear on the line. */
 export const GLOBAL_FLAGS = Object.freeze([
   { flag: "json", key: "json", as: "boolean", summary: "Machine-readable JSON on stdout ({ok:true,data})." },
+  { flag: "debug", key: "debug", as: "boolean", summary: "Print the full error chain on stderr (human mode; --json already carries it)." },
   { flag: "url", key: "url", as: "string", value: "<url>", summary: "Board to talk to (default: the local taskd)." },
   { flag: "token", key: "token", as: "string", value: "<token>", summary: "Access token (never echoed)." },
   { flag: "env-file", key: "envFile", as: "string", value: "<path>", summary: "Config file (default: <install root>/.env; env: MEERKAT_TASKPANEL_ENV_FILE)." },

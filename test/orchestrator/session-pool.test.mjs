@@ -2926,7 +2926,7 @@ describe("session pool", () => {
     assert.match(lines.join("\n"), /meerkat/);
   });
 
-  it("returns 2 with a pool_start_failed record when start() throws", async (t) => {
+  it("returns 5 with a pool_start_failed record when start() throws", async (t) => {
     const f = fixture(t);
     const home = join(f.dir, "home");
     for (const name of ["meerkat-cli", "director"]) {
@@ -2957,7 +2957,7 @@ describe("session pool", () => {
       },
     );
 
-    assert.equal(code, 2, "a thrown start is the cannot-run code, not an escaped rejection");
+    assert.equal(code, 5, "a thrown start is the cannot-run code, not an escaped rejection");
     const record = lines.find((entry) => entry.meta?.event === "pool_start_failed");
     assert.ok(record, `no pool_start_failed record:\n${JSON.stringify(lines, null, 2)}`);
     assert.equal(record.meta.level, "error");

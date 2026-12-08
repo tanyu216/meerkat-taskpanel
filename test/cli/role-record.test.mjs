@@ -166,7 +166,7 @@ describe("cli/role record", () => {
     const result = run(dir, home, ["role", "record", "--file", "-", "--json"], {
       input: JSON.stringify(payload([{ id: "ghost", recorded_on: [] }])),
     });
-    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.status, 5, result.stderr);
     const body = JSON.parse(result.stdout);
     assert.equal(body.error?.code, "CLI_USAGE");
     assert.match(body.error?.message ?? "", /unknown role\(s\): ghost/);
@@ -232,7 +232,7 @@ describe("cli/role record", () => {
     const dir = tempDir("tp-role-record-cfg-");
     const home = tempDir("tp-role-record-home-");
     const result = run(dir, home, ["role", "record"]);
-    assert.equal(result.status, 2);
+    assert.equal(result.status, 5);
     assert.match(result.stderr, /needs --file/);
   });
 });

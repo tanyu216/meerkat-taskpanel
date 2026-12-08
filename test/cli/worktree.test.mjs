@@ -95,18 +95,18 @@ gitDescribe("cli/worktree create", () => {
     const { dir } = makeRepo();
     assert.equal(wt(dir, ["create", "a", "--json"]).status, 0);
     const sameSlug = wt(dir, ["create", "a", "--json"]);
-    assert.equal(sameSlug.status, 1);
+    assert.equal(sameSlug.status, 5);
     assert.equal(errorOf(sameSlug).code, "WORKTREE_EXISTS");
 
     const sameBranch = wt(dir, ["create", "other", "--branch", "a", "--json"]);
-    assert.equal(sameBranch.status, 1);
+    assert.equal(sameBranch.status, 5);
     assert.equal(errorOf(sameBranch).code, "WORKTREE_EXISTS");
   });
 
   it("requires .worktrees/ to be ignored", () => {
     const { dir } = makeRepo({ ignoreWorktrees: false });
     const result = wt(dir, ["create", "a", "--json"]);
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 5);
     assert.equal(errorOf(result).code, "WORKTREE_NOT_IGNORED");
     assert.match(errorOf(result).hint.fix, /\.worktrees\//);
   });
@@ -114,11 +114,11 @@ gitDescribe("cli/worktree create", () => {
   it("refuses a lane/ branch and an invalid slug", () => {
     const { dir } = makeRepo();
     const lane = wt(dir, ["create", "a", "--branch", "lane/TP-1", "--json"]);
-    assert.equal(lane.status, 1);
+    assert.equal(lane.status, 5);
     assert.equal(errorOf(lane).code, "WORKTREE_LOOP_OWNED");
 
     const bad = wt(dir, ["create", "../escape", "--json"]);
-    assert.equal(bad.status, 1);
+    assert.equal(bad.status, 5);
     assert.equal(errorOf(bad).code, "WORKTREE_INVALID");
   });
 });
@@ -145,7 +145,7 @@ gitDescribe("cli/worktree leave", () => {
     writeFileSync(join(tree, "README.md"), "dirty\n");
 
     const result = wt(dir, ["leave", "a", "--remove", "--json"]);
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 5);
     assert.equal(errorOf(result).code, "WORKTREE_DIRTY");
     assert.ok(existsSync(tree), "the tree survives");
   });
@@ -156,7 +156,7 @@ gitDescribe("cli/worktree leave", () => {
     commitIn(dataOf(created).path);
 
     const result = wt(dir, ["leave", "a", "--remove", "--json"]);
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 5);
     assert.equal(errorOf(result).code, "WORKTREE_UNMERGED");
   });
 
@@ -164,7 +164,7 @@ gitDescribe("cli/worktree leave", () => {
     const { dir, git } = makeRepo();
     git("worktree", "add", "-q", ".worktrees/lane1", "-b", "lane/TP-1", "dev");
     const result = wt(dir, ["leave", "lane1", "--remove", "--json"]);
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 5);
     assert.equal(errorOf(result).code, "WORKTREE_LOOP_OWNED");
   });
 

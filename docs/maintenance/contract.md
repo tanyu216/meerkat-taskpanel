@@ -50,7 +50,7 @@ The two card shapes (TP-0475, ADR 0043) change the surface in three places. `wir
 `task_summary` — the collection shape, frozen beside `task`, with `acceptance_count` and
 `evolution_cadence` and without `description` / `acceptance` / `evolution`; `task` stays the
 item shape. `GET /api/v1/tasks/:ref` declares a new `comment_limit` query field. The CLI
-snapshot loses `issue get --include` (an unknown flag is now exit 2). No `schema_version` bump:
+snapshot loses `issue get --include` (an unknown flag is refused as a usage error). No `schema_version` bump:
 the snapshot's schema did not change, only its contents.
 
 The list read (TP-0094) adds three server-side filters to `GET /api/v1/tasks` — `priority`

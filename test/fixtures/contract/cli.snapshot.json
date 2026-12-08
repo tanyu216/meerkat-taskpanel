@@ -60,6 +60,14 @@
       "short": null
     },
     {
+      "flag": "debug",
+      "as": "boolean",
+      "value": null,
+      "required": false,
+      "repeat": false,
+      "short": null
+    },
+    {
       "flag": "env-file",
       "as": "string",
       "value": "<path>",

@@ -151,7 +151,7 @@ as absent; the next setup run rebuilds it.
 
 `issue create` and `issue assign` read the catalog before the HTTP call. When it is non-empty,
 an `--assignee` that matches no role `agent` or `id` (case-insensitive) is refused with
-`ASSIGNEE_NOT_IN_CATALOG` (exit 1), naming the candidates and pointing at `taskctl role list` /
+`ASSIGNEE_NOT_IN_CATALOG` (exit 5), naming the candidates and pointing at `taskctl role list` /
 `--force-create`.
 
 It is skipped when:
