@@ -6781,6 +6781,274 @@ html[data-theme="dark"] .modal-box {
       flex-basis: 100%;
     }
   }
+  .td-agents-view {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+  }
+  .td-agents-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .td-agents-head-text {
+    min-width: 0;
+  }
+  .td-agents-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-td-ink);
+  }
+  .td-agents-sub {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--color-td-ink-3);
+  }
+  .td-agents-roster {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    background-color: var(--color-td-surface);
+    border: 1px solid var(--color-td-line);
+    border-radius: var(--r-md);
+  }
+  .td-agents-row {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+    min-height: 40px;
+    padding: 6px 10px;
+    border-top: 1px solid var(--color-td-line);
+  }
+  .td-agents-row:first-child {
+    border-top: 0;
+  }
+  .td-agents-row:hover {
+    background-color: var(--color-td-hover);
+  }
+  .td-agents-row-btn {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 0;
+    background-color: transparent;
+    border: 0;
+    cursor: pointer;
+    text-align: left;
+  }
+  .td-agents-row-btn:focus-visible {
+    outline: 2px solid var(--color-td-focus);
+    outline-offset: 1px;
+  }
+  .td-agents-row-btn[aria-current="true"] .td-agents-name {
+    color: var(--color-td-accent);
+  }
+  .td-agents-name {
+    flex: none;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--color-td-ink);
+  }
+  .td-agents-now {
+    flex: none;
+    padding: 0 6px;
+    font-size: 10px;
+    line-height: 18px;
+    color: var(--color-td-ink-2);
+    background-color: var(--color-td-sunken);
+    border: 1px solid var(--color-td-line);
+    border-radius: var(--r-full);
+  }
+  .td-agents-strip {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+  }
+  .td-agents-metric {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+  }
+  .td-agents-metric-label {
+    overflow: hidden;
+    font-size: 11px;
+    color: var(--color-td-ink-3);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .td-agents-metric-value {
+    overflow: hidden;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-td-ink);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .td-agents-runs {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .td-agents-runs-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    min-width: 0;
+  }
+  .td-agents-runs-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-td-ink);
+  }
+  .td-agents-runs-role {
+    padding: 0 6px;
+    font-size: 10px;
+    line-height: 18px;
+    color: var(--color-td-accent);
+    background-color: var(--color-td-accent-soft);
+    border-radius: var(--r-full);
+  }
+  .td-agents-runs-role[hidden] {
+    display: none;
+  }
+  .td-agents-runs-hint {
+    margin: 0;
+    padding: 14px 2px;
+    font-size: 12px;
+    color: var(--color-td-ink-3);
+  }
+  .td-agents-runs-hint[hidden] {
+    display: none;
+  }
+  .td-agents-runs-empty {
+    flex: none;
+    width: 100%;
+  }
+  .td-agents-runs-empty[hidden] {
+    display: none;
+  }
+  .td-agents-runs-table {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    background-color: var(--color-td-surface);
+    border: 1px solid var(--color-td-line);
+    border-radius: var(--r-md);
+  }
+  .td-agents-runs-table[hidden] {
+    display: none;
+  }
+  .td-agents-run-head, .td-agents-run {
+    display: grid;
+    grid-template-columns: minmax(220px, 1.6fr) 110px 130px 90px 90px;
+    gap: 10px;
+    align-items: center;
+  }
+  .td-agents-run-head {
+    flex: none;
+    padding: 6px 10px;
+    font-size: 11px;
+    color: var(--color-td-ink-3);
+    background-color: var(--color-td-sunken);
+  }
+  .td-agents-run {
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 11px;
+    border-top: 1px solid var(--color-td-line);
+  }
+  .td-agents-run-group:first-child .td-agents-run:first-child {
+    border-top: 0;
+  }
+  .td-agents-run:hover {
+    background-color: var(--color-td-hover);
+  }
+  .td-agents-run-id {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .td-agents-run-id .td-copy {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .td-agents-run-outcome {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--color-td-ink-2);
+    white-space: nowrap;
+  }
+  .td-agents-run-dot {
+    width: 6px;
+    height: 6px;
+    background-color: var(--status-color);
+    border-radius: var(--r-full);
+  }
+  .td-agents-run-duration {
+    color: var(--color-td-ink-2);
+    white-space: nowrap;
+  }
+  .td-agents-run-cost {
+    color: var(--color-td-ink-2);
+  }
+  .td-agents-run-started {
+    color: var(--color-td-ink-3);
+    text-align: right;
+  }
+  .td-agents-run[data-run-outcome="running"] {
+    --status-color: var(--color-td-st-progress);
+  }
+  .td-agents-run[data-run-outcome="completed"] {
+    --status-color: var(--color-td-st-done);
+  }
+  .td-agents-run[data-run-outcome="failed"] {
+    --status-color: var(--color-td-st-blocked);
+  }
+  @media (max-width: 760px) {
+    .td-agents-row {
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      row-gap: 6px;
+    }
+    .td-agents-row-btn {
+      flex-basis: 100%;
+    }
+    .td-agents-strip {
+      flex-basis: 100%;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .td-agents-run-head, .td-agents-run {
+      grid-template-columns: minmax(140px, 1.4fr) 96px 110px 76px 76px;
+      gap: 8px;
+    }
+  }
   .td-modal-box.td-intake-box {
     width: min(640px, calc(100vw - 32px));
   }

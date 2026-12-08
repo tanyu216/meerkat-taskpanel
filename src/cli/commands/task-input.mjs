@@ -213,6 +213,34 @@ export const SPELLING = Object.freeze({
   [TASK_OPS.reopen]: Object.freeze({
     reason: { value: "<why>", summary: "Why the card is being reopened (audited; at least 8 characters)." },
   }),
+  [TASK_OPS.hold]: Object.freeze({
+    code: { value: "<code>", summary: "Machine-readable hold code written to meta.loop_hold_code." },
+    blocked_reason: {
+      value: "<class>",
+      summary: "Blocked classification written with the move to blocked (default: resource).",
+    },
+    reason: { value: "<why>", summary: "Audit reason for moving the card to blocked." },
+    body: { value: "<text>", summary: "Optional question comment body written atomically with the hold." },
+    file: { value: "<path|->", summary: "Read hold comment body from a file or `-` for stdin." },
+    hold_at: { value: "<iso>", summary: "Optional ISO timestamp written to meta.loop_hold_at." },
+  }),
+  [TASK_OPS.release]: Object.freeze({
+    reason: { value: "<why>", summary: "Audit reason for returning the card to todo." },
+    body: { value: "<text>", summary: "Optional note comment body written atomically with the release." },
+    file: { value: "<path|->", summary: "Read release note body from a file or `-` for stdin." },
+  }),
+  [TASK_OPS.settle]: Object.freeze({
+    outcome: {
+      value: "<auto_accept|approve|record_verdict|reject_task>",
+      summary: "Review settlement outcome executed atomically in one transaction.",
+    },
+    review_ref: { value: "<id|identifier>", summary: "Review card to close atomically with this settlement." },
+    meta: { as: "kv" },
+    body: { value: "<text>", summary: "Optional comment body written on the original card." },
+    file: { value: "<path|->", summary: "Read original-card comment body from a file or `-` for stdin." },
+    review_note: { value: "<text>", summary: "Optional note written on the review card before closing it." },
+    must_fix: { value: "<text>", summary: "Must-fix acceptance item appended on reject_task (repeatable)." },
+  }),
   [TASK_OPS.claim]: Object.freeze({
     check_blockers: {
       summary:

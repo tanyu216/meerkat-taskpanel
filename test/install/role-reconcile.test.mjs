@@ -10,7 +10,7 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
@@ -49,23 +49,23 @@ const role = (id, agent, installedOn, recordedOn) => ({
 describe("install.sh: the install record", () => {
   it("restores a recorded carrier that vanished from disk when its kind is in --target", () => {
     const home = makeTempDir();
-    const { file, body } = seedRecord(home, [role("jobs", "Jobs", [], ["codex"])]);
+    const { file, body } = seedRecord(home, [role("developer", "Developer", [], ["codex"])]);
 
     const run = runInstall(["--target", "codex", "--no-server", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
-    assert.ok(existsSync(join(home, ".codex", "skills", "jobs", "SKILL.md")), "the record restored jobs");
-    assert.match(run.stdout, /jobs->codex\(restored\)/);
+    assert.ok(existsSync(join(home, ".codex", "skills", "developer", "SKILL.md")), "the record restored jobs");
+    assert.match(run.stdout, /developer->codex\(restored\)/);
     assert.equal(readFileSync(file, "utf8"), body, "the installer never writes the record");
   });
 
   it("reports a recorded kind outside --target and does not write there", () => {
     const home = makeTempDir();
-    seedRecord(home, [role("jobs", "Jobs", [], ["codex"])]);
+    seedRecord(home, [role("developer", "Developer", [], ["codex"])]);
 
     const run = runInstall(["--target", "claude", "--no-server", "--prefix", home, "--dry-run"]);
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stderr, /jobs is recorded on codex, which is not in --target/);
-    assert.equal(run.stdout.includes(join(home, ".codex", "skills", "jobs")), false);
+    assert.match(run.stderr, /developer is recorded on codex, which is not in --target/);
+    assert.equal(run.stdout.includes(join(home, ".codex", "skills", "developer")), false);
     assert.equal(existsSync(join(home, ".codex")), false);
   });
 
@@ -75,14 +75,14 @@ describe("install.sh: the install record", () => {
       runInstall(["--target", "claude", "--no-server", "--prefix", home]).status,
       0,
     );
-    const { file, body } = seedRecord(home, [role("jobs", "Jobs", ["claude"], ["codex"])]);
+    const { file, body } = seedRecord(home, [role("developer", "Developer", ["claude"], ["codex"])]);
 
     const run = runInstall(["--target", "all", "--no-server", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stderr, /jobs is recorded on codex but not on disk — disk wins/);
-    assert.match(run.stderr, /jobs is installed on claude but not recorded — disk wins/);
-    assert.ok(existsSync(join(home, ".claude", "skills", "jobs", "SKILL.md")), "the disk carrier stays");
-    assert.equal(existsSync(join(home, ".codex", "skills", "jobs")), false, "the record does not add a carrier");
+    assert.match(run.stderr, /developer is recorded on codex but not on disk — disk wins/);
+    assert.match(run.stderr, /developer is installed on claude but not recorded — disk wins/);
+    assert.ok(existsSync(join(home, ".claude", "skills", "developer", "SKILL.md")), "the disk carrier stays");
+    assert.equal(existsSync(join(home, ".codex", "skills", "developer")), false, "the record does not add a carrier");
     assert.equal(readFileSync(file, "utf8"), body);
   });
 
@@ -90,8 +90,8 @@ describe("install.sh: the install record", () => {
     const home = makeTempDir();
     const run = runInstall(["--target", "codex", "--no-server", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /jobs->codex\(new\)/);
-    assert.ok(existsSync(join(home, ".codex", "skills", "jobs", "SKILL.md")));
+    assert.match(run.stdout, /developer->codex\(new\)/);
+    assert.ok(existsSync(join(home, ".codex", "skills", "developer", "SKILL.md")));
   });
 
   it("falls back to disk discovery when the record is malformed", () => {
@@ -101,16 +101,16 @@ describe("install.sh: the install record", () => {
     const run = runInstall(["--target", "claude", "--no-server", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stderr, /the role record .* is unreadable/);
-    assert.ok(existsSync(join(home, ".claude", "skills", "jobs", "SKILL.md")));
+    assert.ok(existsSync(join(home, ".claude", "skills", "developer", "SKILL.md")));
   });
 
   it("a dry run reports the restore and writes nothing", () => {
     const home = makeTempDir();
-    seedRecord(home, [role("jobs", "Jobs", [], ["codex"])]);
+    seedRecord(home, [role("developer", "Developer", [], ["codex"])]);
 
     const run = runInstall(["--target", "codex", "--no-server", "--prefix", home, "--dry-run"]);
     assert.equal(run.status, 0, run.stderr);
-    assert.ok(run.stdout.includes(join(home, ".codex", "skills", "jobs")), "the restore is previewed");
+    assert.ok(run.stdout.includes(join(home, ".codex", "skills", "developer")), "the restore is previewed");
     assert.equal(existsSync(join(home, ".codex")), false);
   });
 
@@ -121,18 +121,18 @@ describe("install.sh: the install record", () => {
       0,
     );
     // A role copied (not removed) onto two kinds is recorded on both.
-    seedRecord(home, [role("jobs", "Jobs", ["claude", "codex"], ["claude", "codex"])]);
+    seedRecord(home, [role("developer", "Developer", ["claude", "codex"], ["claude", "codex"])]);
 
     const run = runInstall(["--target", "all", "--no-server", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
     assert.doesNotMatch(
       run.stderr,
-      /jobs is installed on claude but not recorded/,
+      /developer is installed on claude but not recorded/,
       "claude is recorded; the comma list must be split into kinds",
     );
     assert.match(
       run.stderr,
-      /jobs is recorded on codex but not on disk/,
+      /developer is recorded on codex but not on disk/,
       "codex has no disk carrier and is still reported",
     );
   });
@@ -143,10 +143,28 @@ describe("install.sh: the install record", () => {
       runInstall(["--target", "claude", "--no-server", "--prefix", home]).status,
       0,
     );
-    seedRecord(home, [role("jobs", "Jobs", ["claude"], [])]);
+    seedRecord(home, [role("developer", "Developer", ["claude"], [])]);
 
     const run = runInstall(["--target", "claude", "--no-server", "--prefix", home]);
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stderr, /jobs is installed on claude but not recorded — disk wins/);
+    assert.match(run.stderr, /developer is installed on claude but not recorded — disk wins/);
+  });
+
+  it("automatically removes retired skill directories (meerkat-director, jobs, linus, turing) on upgrade", () => {
+    const home = makeTempDir();
+    const skillsDir = join(home, ".claude", "skills");
+    for (const retired of ["meerkat-director", "jobs", "linus", "turing"]) {
+      mkdirSync(join(skillsDir, retired), { recursive: true });
+      writeFileSync(join(skillsDir, retired, "SKILL.md"), `# ${retired}\n`, "utf8");
+    }
+
+    const run = runInstall(["--target", "claude", "--no-server", "--prefix", home]);
+    assert.equal(run.status, 0, run.stderr);
+    for (const retired of ["meerkat-director", "jobs", "linus", "turing"]) {
+      assert.equal(existsSync(join(skillsDir, retired)), false, `${retired} is removed on upgrade`);
+    }
+    for (const active of ["director", "developer", "tester", "worker", "reviewer"]) {
+      assert.ok(existsSync(join(skillsDir, active, "SKILL.md")), `${active} is installed`);
+    }
   });
 });

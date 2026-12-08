@@ -5319,6 +5319,65 @@
           "flags": []
         },
         {
+          "name": "hold",
+          "positionals": [
+            {
+              "name": "ref",
+              "summary": "Task id or identifier."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "blocked-reason",
+              "as": "string",
+              "value": "<class>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "body",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "code",
+              "as": "string",
+              "value": "<code>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "hold-at",
+              "as": "string",
+              "value": "<iso>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "reason",
+              "as": "string",
+              "value": "<why>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
           "name": "list",
           "positionals": [],
           "flags": [
@@ -5613,6 +5672,41 @@
           ]
         },
         {
+          "name": "release",
+          "positionals": [
+            {
+              "name": "ref",
+              "summary": "Task id or identifier."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "body",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "reason",
+              "as": "string",
+              "value": "<why>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
           "name": "reopen",
           "positionals": [
             {
@@ -5625,6 +5719,73 @@
               "flag": "reason",
               "as": "string",
               "value": "<why>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
+          "name": "settle",
+          "positionals": [
+            {
+              "name": "ref",
+              "summary": "Original task id or identifier."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "body",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "meta",
+              "as": "kv",
+              "value": null,
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "must-fix",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": true,
+              "short": null
+            },
+            {
+              "flag": "outcome",
+              "as": "string",
+              "value": "<auto_accept|approve|record_verdict|reject_task>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "review-note",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "review-ref",
+              "as": "string",
+              "value": "<id|identifier>",
               "required": false,
               "repeat": false,
               "short": null
@@ -6284,7 +6445,7 @@
           "positionals": [
             {
               "name": "id",
-              "summary": "The role id to move (jobs, linus, turing, reviewer, worker, …)."
+              "summary": "The role id to move (developer, tester, reviewer, worker, …)."
             }
           ],
           "flags": [
@@ -6315,7 +6476,7 @@
             {
               "flag": "from",
               "as": "string",
-              "value": "<claude|codex|pi>",
+              "value": "<claude|codex|pi|antigravity>",
               "required": false,
               "repeat": false,
               "short": null
@@ -6331,7 +6492,7 @@
             {
               "flag": "to",
               "as": "string",
-              "value": "<claude|codex|pi>",
+              "value": "<claude|codex|pi|antigravity>",
               "required": true,
               "repeat": false,
               "short": null
@@ -6853,6 +7014,99 @@
               "short": null
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "skill",
+      "default_command": null,
+      "commands": [
+        {
+          "name": "forget",
+          "positionals": [
+            {
+              "name": "name",
+              "summary": "The recorded skill to forget."
+            }
+          ],
+          "flags": []
+        },
+        {
+          "name": "list",
+          "positionals": [],
+          "flags": []
+        },
+        {
+          "name": "record",
+          "positionals": [
+            {
+              "name": "dir",
+              "summary": "The installed skill directory (its basename is the skill's name)."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "origin",
+              "as": "string",
+              "value": "<url>",
+              "required": true,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "path",
+              "as": "string",
+              "value": "<sub>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "ref",
+              "as": "string",
+              "value": "<ref>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "type",
+              "as": "string",
+              "value": "<type>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "updated-by",
+              "as": "string",
+              "value": "<name>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
+          "name": "refresh",
+          "positionals": [
+            {
+              "name": "name",
+              "summary": "The recorded skill to refresh."
+            }
+          ],
+          "flags": []
+        },
+        {
+          "name": "verify",
+          "positionals": [
+            {
+              "name": "name",
+              "summary": "One recorded skill; omit to verify every record.",
+              "required": false
+            }
+          ],
+          "flags": []
         }
       ]
     },

@@ -18,7 +18,7 @@
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import {
   BLOCKED_REASON,
@@ -37,7 +37,7 @@ import {
   STATUS_IN_REVIEW,
   STATUS_TODO,
   AGENT_ENV,
-  BOARD_ACTOR_ID, DIRECTOR_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
+  BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
 import { ERROR_CODE } from "../foundation/errors.mjs";
@@ -53,7 +53,6 @@ import {
   skillLoadMode,
 } from "../foundation/roles.mjs";
 import {
-  buildQuestionPrompt,
   buildSessionSystemPrompt,
   REVIEWER_SYSTEM_PROMPT_FALLBACK,
   WORKER_SYSTEM_PROMPT_FALLBACK,
@@ -61,29 +60,28 @@ import {
 import { holdCard } from "./holds.mjs";
 import {
   holdsClaim,
-  INTERRUPT_TOMBSTONE_MS,
-  interruptRequestsForRow,
   interruptRequestForRow,
-  pruneInterruptRequests,
   readInterruptRequestIndex,
   removeInterruptRequest,
 } from "./interrupts.mjs";
 import { createKindPool } from "./kind-session.mjs";
 import { agentPaths } from "./options.mjs";
+import { createQuestionLane } from "./question-lane.mjs";
+import { createSessionDrains } from "./session-drains.mjs";
+import { advanceUsageSession, createSessionTelemetry } from "./session-telemetry.mjs";
 import {
-  buildSkillCatalog,
-  catalogHasSkill,
-  resolveSkillPath,
-} from "./skill-catalog.mjs";
-import { drainInFlight, readCardForRedispatch, readCheckpointOutcome, readIntakeOutcome, readOpenQuestionForCard, readQuestionOutcome, readRedispatchContext, readReplanOutcome, readRouteOutcome, readTriageOutcome, runCli, runCliAsync, settleIntakeExhausted } from "./runtime.mjs";
-import {
-  NATIVE_SESSION_META_BRANCH,
-  NATIVE_SESSION_META_CWD,
-  NATIVE_SESSION_META_ID,
-  TURN_OUTCOME,
-  closeAnalyticsMeta,
-  createBoardSession,
-} from "./board-session.mjs";
+  readCardForRedispatch,
+  readCheckpointOutcome,
+  readIntakeOutcome,
+  readOpenQuestionForCard,
+  readQuestionOutcome,
+  readRedispatchContext,
+  readReplanOutcome,
+  readRouteOutcome,
+  readTriageOutcome,
+} from "./board-port.mjs";
+import { drainInFlight, runCli, runCliAsync } from "./runtime.mjs";
+import { TURN_OUTCOME, createBoardSession } from "./board-session.mjs";
 import { isTransientTurnError } from "./turn-errors.mjs";
 import {
   appendWorkerTurn,
@@ -100,7 +98,6 @@ import {
   planWorkerOpen,
   readWorkerSessions,
   readWorkerTranscript,
-  retireWorkerGenerations,
   roundOf,
   transcriptFile,
   workerKey,
@@ -111,7 +108,10 @@ const loggedRoleWarnings = new Set();
 import {
   claimCards,
   completeCards,
+  DEFAULT_CARD_MAX_ATTEMPTS,
   ensureStateDir,
+  isQuestionRow,
+  isTerminalCardRow,
   pruneCards,
   readCards,
   readJsonFile,
@@ -128,6 +128,7 @@ import {
   readLedger,
   upsertSubagent,
   writeLedger,
+  isLive,
 } from "./ledger.mjs";
 
 // The pool's timing and lock vocabulary is shared with the installer and the
@@ -150,6 +151,7 @@ import {
   CPU_SAMPLE_WINDOW_MS,
   DEAD_ROW_SCAN_MS,
   DEFAULT_CPU_PAUSE_PCT,
+  DISPATCH_REJECT_REASON,
   LEDGER_STATUS,
   OPENER_TIMEOUT_MS,
   POOL_HEARTBEAT_MS,
@@ -165,9 +167,10 @@ import {
   STOP_DRAIN_MS,
   poolVerdict,
 } from "../foundation/loop-state.mjs";
+import { readOnlyDeniedToolsTable } from "../foundation/actor-kinds.mjs";
 
 /** Actor kinds whose adapter can enforce a read-only lane's deny list. */
-const READ_ONLY_DENY_KINDS = new Set(["claude", "pi"]);
+const READ_ONLY_DENY_KINDS = new Set(Object.keys(readOnlyDeniedToolsTable()));
 
 /**
  * How long a reaped orphan gets between SIGTERM and SIGKILL. A child that will
@@ -178,25 +181,8 @@ export const REAP_GRACE_MS = 5_000;
 /** Startup/shutdown budget for reconciling board session rows. */
 export const RECONCILE_BOARD_BUDGET_MS = 10_000;
 
-/** Questions answered in one project-session turn. */
-const QUESTION_BATCH_MAX = 8;
-
-/**
- * How long an unsettled question row waits before the director's retry turn.
- *
- * A turn that wrote a note but did not release the card must not be retried in
- * the same second (a tight LLM loop), and it must not wait for the next poll
- * (ten minutes, past the worker's hold). 30s fits inside the default 110s wait.
- */
-const QUESTION_RETRY_BACKOFF_MS = 30_000;
-
-/**
- * The director lane's own dispatch bound: a question or route row gets two
- * turns, then the card is parked for a human. Named and exported because it is
- * a different bound from the worker handoff's three, and
- * `test/contract/recovery-inventory.test.mjs` pins it.
- */
-export const DIRECTOR_MAX_ATTEMPTS = 2;
+export { DIRECTOR_MAX_ATTEMPTS } from "./question-lane.mjs";
+export { INTERRUPT_SETTLE_MS } from "./session-drains.mjs";
 
 /**
  * How often the loop pulses a claimed card while its turn is in flight. Below
@@ -205,23 +191,6 @@ export const DIRECTOR_MAX_ATTEMPTS = 2;
  * seam, never a configuration key.
  */
 export const CARD_HEARTBEAT_MS = 5 * 60_000;
-
-/**
- * How long an interrupt waits for the adapter to settle a turn, and then for
- * the handle to close (TP-0125). Both are bounded separately: a hung
- * `interrupt()` must not hang the 1 s drain clock, and a hung `close()` must not
- * keep the marker served forever. The pool never signals a shared process
- * (Codex's app-server); the adapter's own `interrupt()`/`close()` are the only
- * levers.
- */
-export const INTERRUPT_SETTLE_MS = 10_000;
-
-/** A queue row on the question lane (everything else is a card handoff). */
-const isQuestionRow = (row) => String(row?.queue_kind ?? QUEUE_KIND.HANDOFF) === QUEUE_KIND.QUESTION;
-
-/** A queue row that is history, not work (`queue.mjs#TERMINAL_CARD_STATUSES`). */
-const CARD_ROW_TERMINAL = new Set([QUEUE_STATUS.DONE, QUEUE_STATUS.FAILED, QUEUE_STATUS.INTERRUPTED]);
-const isTerminalCardRow = (row) => CARD_ROW_TERMINAL.has(String(row?.status ?? ""));
 
 /**
  * The session an event belongs to.
@@ -540,7 +509,6 @@ export function createSessionPool(input = {}) {
   // the synchronous "do not send / do not settle normally" guard that must be
   // true before `interrupt()` is called.
   const interruptedTokens = new Set();
-  let drainingInterrupts = false;
   const interruptToken = (row) => `${String(row?.id ?? "")}\u0000${String(row?.enqueuedAt ?? "")}`;
   const markRowInterrupted = (row) => {
     if (row !== null && row !== undefined) interruptedTokens.add(interruptToken(row));
@@ -1006,8 +974,10 @@ export function createSessionPool(input = {}) {
       throw new Error(`worker session ${key} is blocked: ${plan.reason}`);
     }
     if (plan.mode === "fresh" && stored !== null && card !== null) {
-      // A round bump starts a new generation; old records/transcripts retire.
-      retireWorkerGenerations(stateDir, card, round);
+      // A round bump starts a new generation; old records/transcripts retire
+      // from the pool's in-memory state so the next persistState cannot
+      // resurrect them.
+      dropOlderWorkerRecords(stateDir, state.projects, card, round);
     }
     if (plan.transcriptReset === true) {
       try {
@@ -1156,6 +1126,7 @@ export function createSessionPool(input = {}) {
       sessionId: resumeId,
       role: options.role,
       skillPath: options.skillPath ?? null,
+      systemPrompt: options.systemPrompt ?? null,
     });
     const entry = {
       key,
@@ -1220,7 +1191,7 @@ export function createSessionPool(input = {}) {
         // not the one the reset discards.
         const telemetry = sessionTelemetryOf(eventSession);
         if (telemetry !== null) {
-          const advanced = advanceUsageSession(telemetry, event.sessionId);
+          const advanced = advanceUsageSession(telemetry, event.sessionId, now);
           if (advanced !== telemetry) eventSession.worker.telemetry = advanced;
         }
         persistState();
@@ -1417,622 +1388,26 @@ export function createSessionPool(input = {}) {
    * rounds. The reviewer's row names the round it audits, not the review card's
    * own delivery round.
    */
-  function boardSegmentOf(entry) {
-    return entry.role === "reviewer" ? "reviewer" : ROLE_LANE.WORKER;
-  }
-
-  /**
-   * The runtime's own conversation id, once the handle has one.
-   *
-   * It is deliberately not the row's `session_id`: that value is derived from
-   * `(task, owner, seg)` and no runtime resumes from it. On a resumed turn the
-   * handle carries the id from the stored plan; on a fresh Claude conversation
-   * it arrives with the first turn's `init` event.
-   */
-  function nativeSessionIdOf(entry) {
-    const id = entry.handle?.sessionId ?? entry.sessionId ?? null;
-    return typeof id === "string" && id.trim() !== "" ? id : null;
-  }
-
-  /** A stored counter: a non-negative integer, or `null` when unknown. */
-  function telemetryCount(value) {
-    return Number.isInteger(value) && value >= 0 ? value : null;
-  }
-
-  /** A stored amount (the cost estimate): a non-negative finite number, or `null`. */
-  function telemetryAmount(value) {
-    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-  }
-
-  /**
-   * The drawer's session metadata: the directory the conversation runs in, the
-   * lane branch it is checked out on, and the runtime's own conversation id.
-   *
-   * Each key rides only when observed (TP-0500). The directory and the branch
-   * exist from the moment the entry opens, so they are written even before the
-   * runtime names its conversation; a row with no native id simply cannot build
-   * a resume command from them. An entry with no workspace (`entry.worker.branch`
-   * absent) writes no branch, and the drawer then shows no workspace.
-   */
-  function nativeSessionMeta(entry, nativeSessionId) {
-    const meta = {};
-    if (typeof entry.cwd === "string" && entry.cwd !== "") meta[NATIVE_SESSION_META_CWD] = entry.cwd;
-    const branch = entry.worker?.branch;
-    if (typeof branch === "string" && branch !== "") meta[NATIVE_SESSION_META_BRANCH] = branch;
-    if (nativeSessionId !== null) meta[NATIVE_SESSION_META_ID] = nativeSessionId;
-    return Object.keys(meta).length === 0 ? undefined : meta;
-  }
-
-  /**
-   * A blank telemetry accumulator — one per `usage_session` (plan §3.2–§3.5).
-   *
-   * `activeMs`/`turns` are real counters from the moment they exist; `model`,
-   * the durations and the id stay `null` until the runtime reports them. The
-   * pool keeps the accumulator in the worker record, so a restart inside the
-   * same conversation continues instead of restarting.
-   */
-  function blankTelemetry() {
-    return {
-      usageSession: null,
-      startedAt: null,
-      activeMs: 0,
-      turns: 0,
-      lastTurnMs: null,
-      models: [],
-      roleSkill: null,
-      roleSkillSource: null,
-      // Conversation-scoped, like the durations: a new native conversation
-      // restarts them (TP-0417 · P2, TP-0418 · P3, plan §3.3, §5.3). The four
-      // counters and the runtime's cost estimate stay `null` until one reports.
-      tokensInput: null,
-      tokensOutput: null,
-      tokensCacheRead: null,
-      tokensCacheWrite: null,
-      costUsd: null,
-      tokenSource: null,
-      runtimeVersion: null,
-      // TP-0419 — the aggregated skill evidence for this conversation. It is
-      // reset with the counters (plan §5.3); the lane-scoped role skill is
-      // re-observed at the next register.
-      skills: [],
-    };
-  }
-
-  /**
-   * The bounded evidence array, one entry per skill name (plan §3.5).
-   *
-   * Every source that actually put the skill's instructions into the context is
-   * unioned; a `skill-tool`/`slash` observation is an invocation, a `file-read`
-   * is a read (a partial read increments both `reads` and `partial_reads`).
-   * `via` records whether the main conversation or a subagent produced it.
-   * A failed call never reaches this function.
-   */
-  const SKILL_SOURCES = Object.freeze(["host-inject", "opener", "slash", "skill-tool", "file-read"]);
-  const SKILL_EVIDENCE_LIMIT = 100;
-  let skillEvidenceWarned = false;
-
-  /** The skill catalog for this lane, rebuilt at each dispatch. */
-  function skillCatalogOf(entry) {
-    if (entry?.skillCatalog !== undefined) return entry.skillCatalog;
-    const catalog = buildSkillCatalog({
-      home: kindHome,
-      cwd: entry?.cwd ?? null,
-      actorKind: entry?.actorKind ?? opts.actorKind,
-      log,
-    });
-    if (entry !== null && entry !== undefined) entry.skillCatalog = catalog;
-    return catalog;
-  }
-
-  /**
-   * Add one structured observation to the conversation's skill evidence.
-   *
-   * @param {object} entry @param {{source: string, name?: string, path?: string,
-   *   partial?: boolean, catalog?: boolean, via?: string}} observation
-   * @returns {boolean} true when the observation was recorded
-   */
-  function recordSkillEvidence(entry, observation) {
-    if (observation === null || typeof observation !== "object") return false;
-    // A failed call is not a load (plan §3.5); the adapters already drop one,
-    // and this second guard keeps a future adapter from crediting it.
-    if (observation.failed === true) return false;
-    const source = observation.source;
-    if (!SKILL_SOURCES.includes(source)) return false;
-    const telemetry = sessionTelemetryOf(entry);
-    if (telemetry === null) return false;
-    const catalog = skillCatalogOf(entry);
-
-    let name;
-    let catalogHit;
-    if (source === "file-read") {
-      if (typeof observation.path !== "string" || observation.path.trim() === "") return false;
-      if (observation.catalog === false) {
-        // Codex has no discovery root: the raw path is the honest name.
-        name = isAbsolute(observation.path) ? resolve(observation.path) : resolve(entry.cwd ?? process.cwd(), observation.path);
-        catalogHit = false;
-      } else {
-        const resolved = resolveSkillPath(catalog, observation.path, entry.cwd);
-        if (resolved.name === "") return false;
-        name = resolved.name;
-        catalogHit = resolved.catalog;
-      }
-    } else {
-      name = typeof observation.name === "string" ? observation.name.trim() : "";
-      if (name === "") return false;
-      catalogHit = catalogHasSkill(catalog, name);
-      // A built-in CLI command expands through the same marker as a skill; only
-      // a name the catalog knows is a load (plan §3.5).
-      if (source === "slash" && !catalogHit) return false;
-    }
-
-    if (!Array.isArray(telemetry.skills)) telemetry.skills = [];
-    let skill = telemetry.skills.find((candidate) => candidate.name === name);
-    if (skill === undefined) {
-      if (telemetry.skills.length >= SKILL_EVIDENCE_LIMIT) {
-        if (!skillEvidenceWarned) {
-          skillEvidenceWarned = true;
-          log(`session: skill evidence capped at ${SKILL_EVIDENCE_LIMIT} names — later loads are not recorded`, {
-            level: "debug",
-            event: "skill_evidence_capped",
-          });
-        }
-        return false;
-      }
-      skill = {
-        name,
-        sources: [],
-        invocations: 0,
-        reads: 0,
-        partial_reads: 0,
-        last_at: null,
-        via: [],
-        catalog: true,
-      };
-      telemetry.skills.push(skill);
-    }
-    if (!skill.sources.includes(source)) skill.sources.push(source);
-    if (source === "skill-tool" || source === "slash") {
-      skill.invocations += 1;
-    } else if (source === "file-read") {
-      skill.reads += 1;
-      if (observation.partial === true) skill.partial_reads += 1;
-    }
-    const via = observation.via === "subagent" ? "subagent" : "main";
-    if (!skill.via.includes(via)) skill.via.push(via);
-    skill.last_at = nowIso(now);
-    if (catalogHit === false) skill.catalog = false;
-    return true;
-  }
-
-  /**
-   * Recover the snapshot from the board row — the upgrade path for a worker
-   * record written before the telemetry columns existed (plan §6.3).
-   *
-   * Only a **resumed** conversation asks: a fresh one must start its counters at
-   * zero, and inheriting an older conversation's numbers would be a lie. Best
-   * effort; the board being down answers `null`.
-   */
-  function adoptBoardTelemetry(entry) {
-    const owner = String(entry.worker?.agent ?? "").trim();
-    const card = entry.worker?.card ?? null;
-    if (owner === "" || card === null) return null;
-    const row = boardSession.read({ card, seg: boardSegmentOf(entry), owner });
-    const snapshot = row?.telemetry;
-    if (snapshot === null || typeof snapshot !== "object") return null;
-    const duration = snapshot.duration ?? {};
-    const tokens = snapshot.tokens ?? {};
-    return {
-      usageSession: snapshot.usage_session ?? null,
-      startedAt: duration.started_at ?? null,
-      activeMs: Number.isInteger(duration.active_ms) ? duration.active_ms : 0,
-      turns: Number.isInteger(duration.turns) ? duration.turns : 0,
-      lastTurnMs: Number.isInteger(duration.last_turn_ms) ? duration.last_turn_ms : null,
-      models: Array.isArray(snapshot.models) ? [...snapshot.models] : [],
-      roleSkill: snapshot.role_skill ?? null,
-      roleSkillSource: snapshot.role_skill_source ?? null,
-      // The token reading a restart inside the conversation must not lose:
-      // Claude/Codex heal from the runtime's next cumulative report, but the
-      // earlier totals are only here (TP-0417, plan §6.3); Pi has no cumulative
-      // value to heal from, so the board row is its only recovery (TP-0418).
-      tokensInput: telemetryCount(tokens.input),
-      tokensOutput: telemetryCount(tokens.output),
-      tokensCacheRead: telemetryCount(tokens.cache_read),
-      tokensCacheWrite: telemetryCount(tokens.cache_write),
-      costUsd: telemetryAmount(snapshot.cost_usd),
-      tokenSource: snapshot.token_source ?? null,
-      runtimeVersion: snapshot.runtime_version ?? null,
-      skills: Array.isArray(snapshot.skills) ? snapshot.skills.map((skill) => ({ ...skill })) : [],
-    };
-  }
-
-  /**
-   * The entry's telemetry accumulator, created on first use.
-   *
-   * @param {object} entry
-   * @param {{adopt?: boolean}} [options] `adopt` lets a resumed conversation
-   *   recover an older record's snapshot from the board (one bounded read).
-   */
-  function sessionTelemetryOf(entry, options = {}) {
-    if (entry?.worker === undefined || entry.worker === null) return null;
-    const stored = entry.worker.telemetry;
-    if (stored !== null && typeof stored === "object") {
-      if (!Array.isArray(stored.models)) stored.models = [];
-      if (!Array.isArray(stored.skills)) stored.skills = [];
-      return stored;
-    }
-    const nativeId = nativeSessionIdOf(entry);
-    const recovered = options.adopt === true && nativeId !== null ? adoptBoardTelemetry(entry) : null;
-    const telemetry = recovered ?? blankTelemetry();
-    entry.worker.telemetry = telemetry;
-    return telemetry;
-  }
-
-  /**
-   * Switch the accumulator to the runtime's current conversation.
-   *
-   * A different native id is a **new conversation**: the counters restart, the
-   * start stamp is this dispatch, and only the lane-scoped role skill survives
-   * (plan §5.3). A still-unknown id (`null`, a fresh Claude before `init`) leaves
-   * the accumulator alone — the first `init` fills it in.
-   *
-   * @param {object} telemetry
-   * @param {string|null} nativeSessionId
-   */
-  function advanceUsageSession(telemetry, nativeSessionId) {
-    if (typeof nativeSessionId !== "string" || nativeSessionId === "") return telemetry;
-    if (telemetry.usageSession === null || telemetry.usageSession === undefined) {
-      telemetry.usageSession = nativeSessionId;
-      return telemetry;
-    }
-    if (telemetry.usageSession === nativeSessionId) return telemetry;
-    const reset = blankTelemetry();
-    reset.usageSession = nativeSessionId;
-    reset.startedAt = nowIso(now);
-    reset.roleSkill = telemetry.roleSkill;
-    reset.roleSkillSource = telemetry.roleSkillSource;
-    return reset;
-  }
-
-  /**
-   * Fold one adapter `usage` event into the accumulator (TP-0417 · P2,
-   * TP-0418 · P3, plan §6.1).
-   *
-   * The adapter owns its runtime's parsing and says whether its numbers are
-   * **cumulative** (Claude's result, Codex's `thread/tokenUsage/updated`) or
-   * **per message** (Pi's `message_end`). A cumulative snapshot **replaces** a
-   * per-message reading **adds** — adding cumulative readings up would multiply
-   * the total (TP-0417 plan §4.1). An omitted counter never erases a known
-   * value, and a per-message `null` contributes nothing. An event that omits
-   * the flag is treated as cumulative: summing a running total would
-   * double-count, the worse failure.
-   *
-   * A cumulative reading whose counters and cost are **all zero** is a crash or
-   * a pre-2.1.277 resume's zeroed snapshot, not a measurement: it never
-   * overwrites a positive snapshot, and a first all-zero reading stays `null` —
-   * an unknown is never recorded as a fake `0` (TP-0417 plan §3.3 R5, §6.3;
-   * TP-0418 plan §3.3). A per-message zero IS a measurement and is recorded.
-   * A changed native id restarts the counters **before** the values land. The
-   * board write that carries the snapshot is the close (or the next register),
-   * so a live row updates at the turn boundary only.
-   *
-   * @param {object} entry
-   * @param {object} event the adapter's `usage` event
-   * @returns {boolean} whether the accumulator changed
-   */
-  function applyUsageEvent(entry, event) {
-    if (event === null || typeof event !== "object") return false;
-    let telemetry = sessionTelemetryOf(entry);
-    if (telemetry === null) return false;
-    const advanced = advanceUsageSession(telemetry, event.sessionId);
-    if (advanced !== telemetry) {
-      telemetry = advanced;
-      entry.worker.telemetry = telemetry;
-    }
-    const tokens = event.tokens !== null && typeof event.tokens === "object" ? event.tokens : {};
-    const cumulative = event.cumulative !== false;
-    const readings = [
-      ["tokensInput", telemetryCount(tokens.input)],
-      ["tokensOutput", telemetryCount(tokens.output)],
-      ["tokensCacheRead", telemetryCount(tokens.cacheRead)],
-      ["tokensCacheWrite", telemetryCount(tokens.cacheWrite)],
-    ];
-    const cost = telemetryAmount(event.costUsd);
-    // Nothing was measured (every counter unknown, no cost): keep the snapshot.
-    if (readings.every(([, value]) => value === null) && cost === null) return false;
-    // A cumulative all-zero reading is a crash or a zeroed resume, not a
-    // measurement: it never erases a positive snapshot, and a first all-zero
-    // reading is never recorded as a fake 0.
-    if (
-      cumulative
-      && readings.every(([, value]) => value === null || value === 0)
-      && (cost === null || cost === 0)
-    ) {
-      return false;
-    }
-    const models = Array.isArray(event.models) ? event.models : [];
-    if (cumulative) {
-      // The runtime's own set, ordered by output-token share: the primary is
-      // the model that produced the most output (plan §3.4).
-      const set = models
-        .filter((name) => typeof name === "string" && name.trim() !== "")
-        .map((name) => name.trim());
-      if (set.length > 0) telemetry.models = [...new Set(set)];
-    } else {
-      for (const value of models) {
-        if (typeof value !== "string" || value.trim() === "") continue;
-        const model = value.trim();
-        if (!telemetry.models.includes(model)) telemetry.models.push(model);
-      }
-    }
-    for (const [field, value] of readings) {
-      if (value === null) continue;
-      if (cumulative) telemetry[field] = value;
-      else telemetry[field] = (Number.isInteger(telemetry[field]) ? telemetry[field] : 0) + value;
-    }
-    if (cost !== null) {
-      if (cumulative) telemetry.costUsd = cost;
-      else telemetry.costUsd = (typeof telemetry.costUsd === "number" ? telemetry.costUsd : 0) + cost;
-    }
-    if (typeof event.tokenSource === "string" && event.tokenSource !== "") {
-      telemetry.tokenSource = event.tokenSource;
-    }
-    if (typeof event.runtimeVersion === "string" && event.runtimeVersion !== "") {
-      telemetry.runtimeVersion = event.runtimeVersion;
-    }
-    persistState();
-    return true;
-  }
-
-  /** The accumulator as the board write's telemetry object (unknowns omitted). */
-  function telemetryForBoard(telemetry) {
-    if (telemetry === null || telemetry === undefined) return undefined;
-    const count = (value) => (Number.isInteger(value) ? value : undefined);
-    return {
-      usageSession: telemetry.usageSession ?? undefined,
-      models: Array.isArray(telemetry.models) && telemetry.models.length > 0 ? [...telemetry.models] : undefined,
-      roleSkill: telemetry.roleSkill ?? undefined,
-      roleSkillSource: telemetry.roleSkillSource ?? undefined,
-      // One aggregated entry per name; an empty list is omitted, so a close
-      // never blanks evidence it did not observe (the repository merges).
-      skills: Array.isArray(telemetry.skills) && telemetry.skills.length > 0
-        ? telemetry.skills.map((skill) => ({ ...skill }))
-        : undefined,
-      startedAt: telemetry.startedAt ?? undefined,
-      activeMs: Number.isInteger(telemetry.activeMs) ? telemetry.activeMs : undefined,
-      lastTurnMs: Number.isInteger(telemetry.lastTurnMs) ? telemetry.lastTurnMs : undefined,
-      turns: Number.isInteger(telemetry.turns) ? telemetry.turns : undefined,
-      // TP-0417 · P2 / TP-0418 · P3 — the token reading and its provenance. An
-      // unknown is omitted, never a fake 0, so the board's merge keeps what it
-      // recorded; a reported 0 is a value (plan §3.3).
-      tokensInput: telemetryCount(telemetry.tokensInput) ?? undefined,
-      tokensOutput: telemetryCount(telemetry.tokensOutput) ?? undefined,
-      tokensCacheRead: telemetryCount(telemetry.tokensCacheRead) ?? undefined,
-      tokensCacheWrite: telemetryCount(telemetry.tokensCacheWrite) ?? undefined,
-      costUsd: telemetryAmount(telemetry.costUsd) ?? undefined,
-      tokenSource: telemetry.tokenSource ?? undefined,
-      runtimeVersion: telemetry.runtimeVersion ?? undefined,
-    };
-  }
-
-  /**
-   * The snapshot to write at register: what is known before the turn, plus the
-   * role skill this dispatch opened with.
-   *
-   * @param {object} entry @param {object|null} job
-   */
-  function prepareBoardTelemetry(entry, job) {
-    let telemetry = sessionTelemetryOf(entry, { adopt: true });
-    if (telemetry === null) return null;
-    telemetry = advanceUsageSession(telemetry, nativeSessionIdOf(entry));
-    if (telemetry.startedAt === null || telemetry.startedAt === undefined) {
-      telemetry.startedAt = nowIso(now);
-    }
-    // TP-0419 — one bounded catalog scan per dispatch: the runtime's discovery
-    // roots are what a tool path is resolved against later in the turn.
-    entry.skillCatalog = buildSkillCatalog({
-      home: kindHome,
-      cwd: entry.cwd,
-      actorKind: entry.actorKind ?? opts.actorKind,
-      log,
-    });
-    entry.worker.telemetry = telemetry;
-    const name = job?.skill?.name;
-    if (typeof name === "string" && name !== "") {
-      telemetry.roleSkill = name;
-      telemetry.roleSkillSource = job.skill.source ?? null;
-      // The loop's own load is authoritative evidence: the adapter appended the
-      // body to the system prompt (`host-inject`) or sent a `/<name>` opener.
-      recordSkillEvidence(entry, {
-        source: typeof telemetry.roleSkillSource === "string" ? telemetry.roleSkillSource : "host-inject",
-        name,
-        via: "main",
-      });
-    }
-    return telemetry;
-  }
-
-  /**
-   * Register the board-visible row for the turn that is about to run. Best
-   * effort by construction: a missing agent or a down board only logs.
-   *
-   * @param {object} entry @param {object|null} row @param {object|null} job the
-   *   dispatch, whose `skill` names the role skill this turn loaded.
-   */
-  function registerBoardSession(entry, row, job = null) {
-    if (opts.dryRun === true) return;
-    if (entry.boardSession?.status === SESSION_STATUS.RUNNING) return;
-    const owner = String(entry.worker?.agent ?? "").trim();
-    if (owner === "") {
-      log(`session: ${entry.key} has no agent — no board session row is written`, { level: "warn" });
-      return;
-    }
-    const seg = boardSegmentOf(entry);
-    const round =
-      entry.role === "reviewer"
-        ? Number(entry.worker?.reviewRound ?? row?.review_round ?? roundOf(row))
-        : roundOf(row);
-    const nativeSessionId = nativeSessionIdOf(entry);
-    const telemetry = prepareBoardTelemetry(entry, job);
-    const registered = boardSession.register({
-      card: row?.card ?? entry.worker?.card ?? null,
-      seg,
-      owner,
-      ownerKind: entry.actorKind,
-      phase: seg,
-      pid: entry.handle?.pid ?? null,
-      round,
-      generation: entry.worker?.generation ?? 1,
-      planMode: entry.worker?.planMode ?? "fresh",
-      carry: entry.worker?.resumeState ?? null,
-      meta: nativeSessionMeta(entry, nativeSessionId),
-      telemetry: telemetryForBoard(telemetry),
-    });
-    if (registered.ok === true) {
-      entry.boardSession = {
-        seg,
-        status: SESSION_STATUS.RUNNING,
-        nativeSessionId,
-        models: telemetry?.models?.join("|") ?? "",
-        runtimeVersion: telemetry?.runtimeVersion ?? null,
-      };
-    }
-  }
-
-  /**
-   * Publish the runtime conversation id the first turn learned.
-   *
-   * Claude reports its id on `init`, after the row was registered; without
-   * this second write the drawer would only ever see the board's derived key
-   * and could not offer a resume command. TP-0480 also runs it from the `init`
-   * handler: the model and the runtime build land while the turn still runs,
-   * and a changed native id carries the reset that clears the previous
-   * conversation's counters. One write per conversation or per newly learned
-   * field; a call with nothing new writes nothing.
-   */
-  function annotateBoardSession(entry) {
-    if (opts.dryRun === true) return;
-    if (entry.boardSession?.status !== SESSION_STATUS.RUNNING) return;
-    const nativeSessionId = nativeSessionIdOf(entry);
-    if (nativeSessionId === null) return;
-    // The first `init` of a fresh conversation: the accumulator switches to the
-    // id the runtime just named, which restarts the counters if this is not the
-    // conversation the register wrote.
-    let telemetry = sessionTelemetryOf(entry);
-    if (telemetry === null) return;
-    const advanced = advanceUsageSession(telemetry, nativeSessionId);
-    if (advanced !== telemetry) {
-      telemetry = advanced;
-      entry.worker.telemetry = telemetry;
-      persistState();
-    }
-    const modelsKey = telemetry.models.join("|");
-    const runtimeKey = telemetry.runtimeVersion ?? null;
-    const firstId = nativeSessionId !== entry.boardSession.nativeSessionId;
-    const modelLearned = modelsKey !== (entry.boardSession.models ?? "");
-    const versionLearned = runtimeKey !== (entry.boardSession.runtimeVersion ?? null);
-    if (!firstId && !modelLearned && !versionLearned) return;
-    const annotated = boardSession.annotate({
-      card: entry.worker?.card ?? null,
-      seg: entry.boardSession.seg,
-      owner: entry.worker?.agent ?? null,
-      ownerKind: entry.actorKind,
-      phase: entry.boardSession.seg,
-      pid: entry.handle?.pid ?? null,
-      meta: nativeSessionMeta(entry, nativeSessionId),
-      telemetry: telemetryForBoard(telemetry),
-    });
-    if (annotated.ok === true) {
-      entry.boardSession.nativeSessionId = nativeSessionId;
-      entry.boardSession.models = modelsKey;
-      entry.boardSession.runtimeVersion = runtimeKey;
-    }
-  }
-
-  /**
-   * The settle analytics a turn's close carries (TP-0611) — the roster role
-   * that ran the turn, its duration, the cumulative tokens, claude's cost and
-   * the outcome, folded into the close's `--meta` keys. Only a settlement
-   * passes this: a lifecycle close (shutdown, eviction, generation retirement)
-   * and the reaper leave the keys absent, and the aggregation reads that as
-   * missing data.
-   *
-   * @param {object} entry
-   * @param {string} outcome the settling branch's own word — a `TURN_OUTCOME` member
-   */
-  function settleAnalytics(entry, outcome) {
-    return closeAnalyticsMeta({
-      actorKind: entry?.actorKind ?? null,
-      role: entry?.worker?.agentRole ?? entry?.worker?.agent ?? null,
-      telemetry: sessionTelemetryOf(entry),
-      outcome,
-    });
-  }
-
-  /**
-   * Close the row once per turn; every terminal branch may call this.
-   *
-   * The accumulated snapshot rides the close, so the final turn's duration and
-   * counters land in the one write that changes the status (plan §6.2). The
-   * board merges: a value this pool never observed keeps what it recorded.
-   * `analytics` is the settlement's meta contribution (`settleAnalytics`) —
-   * the one write point of the observation layer's keys.
-   */
-  function closeBoardSession(entry, status = SESSION_STATUS.CLOSED, analytics) {
-    if (entry?.boardSession?.status !== SESSION_STATUS.RUNNING) return;
-    entry.boardSession.status = "closing";
-    const telemetry = sessionTelemetryOf(entry);
-    boardSession.close({
-      card: entry.worker?.card ?? null,
-      seg: entry.boardSession.seg,
-      owner: entry.worker?.agent ?? null,
-      failed: status === SESSION_STATUS.FAILED,
-      meta: analytics,
-      telemetry: telemetryForBoard(telemetry),
-    });
-    entry.boardSession.status = SESSION_STATUS.CLOSED;
-  }
-
-  /**
-   * Close board rows this pool did not live to close. The natural key is
-   * `taskId|seg|owner`; a row whose pid is still alive belongs to a live
-   * conversation and is never closed from here.
-   */
-  async function reconcileBoardSessions(deadline) {
-    const liveKeys = new Set();
-    for (const entry of sessions.values()) {
-      const taskId = entry.worker?.taskId;
-      const owner = entry.worker?.agent;
-      if (typeof taskId !== "string" || taskId === "" || typeof owner !== "string" || owner === "") continue;
-      liveKeys.add(`${taskId}|${boardSegmentOf(entry)}|${owner}`);
-    }
-    const current = await boardSession.reconcile({ loopId: boardSession.loopId, liveKeys, deadline });
-
-    // A relocated loop left its old board rows `running`: the old loop id is
-    // the old state directory. The installer writes this marker once; close
-    // those rows with the same reconciler, then drop it. A board that is down
-    // keeps the marker for the next start.
-    const marker = join(stateDir, STATE_FILES.legacyLoopIds);
-    const legacy = readJsonFile(marker, null);
-    const dirs = Array.isArray(legacy.value) ? legacy.value.filter((dir) => typeof dir === "string" && dir !== "") : [];
-    let legacyOk = current.ok === true;
-    for (const dir of dirs) {
-      const previous = createBoardSession({
-        opts: { ...opts, state: join(dir, STATE_FILES.supervisor) },
-        log,
-        isAlive,
-      });
-      const outcome = await previous.reconcile({ loopId: previous.loopId, liveKeys, deadline });
-      if (outcome.ok !== true) legacyOk = false;
-    }
-    if (legacyOk && dirs.length > 0) {
-      try {
-        rmSync(marker, { force: true });
-      } catch {
-        // A marker we cannot remove is retried on the next start.
-      }
-    }
-    return current;
-  }
+  const {
+    sessionTelemetryOf,
+    recordSkillEvidence,
+    applyUsageEvent,
+    registerBoardSession,
+    annotateBoardSession,
+    settleAnalytics,
+    closeBoardSession,
+    reconcileBoardSessions,
+  } = createSessionTelemetry({
+    opts,
+    stateDir,
+    kindHome,
+    sessions,
+    boardSession,
+    isAlive,
+    now,
+    log,
+    persistState,
+  });
 
   /**
    * TP-0125 — a claim-cycle exit is a new attempt: the stored worker session
@@ -2063,590 +1438,32 @@ export function createSessionPool(input = {}) {
    * the ledger's vocabulary; without the row an interruption is invisible in
    * `taskctl doctor` and in the reconcile trail.
    */
-  function recordInterrupt(row, key) {
-    const review = String(row?.role ?? ROLE_LANE.WORKER) === "reviewer";
-    ledger = upsertSubagent(ledger, {
-      sessionKey: key ?? (typeof row?.worker_key === "string" ? row.worker_key : null),
-      lane: review ? "reviewer" : ROLE_LANE.WORKER,
-      actorKind: row?.actor_kind ?? opts.actorKind,
-      subagentId: null,
-      role: row?.role ?? ROLE_LANE.WORKER,
-      agentRole: row?.agent_role ?? null,
-      card: row?.card ?? null,
-      type: "card-session",
-      status: LEDGER_STATUS.INTERRUPTED,
-      lastResult: "claim cycle exited — turn interrupted, the next claim starts fresh",
-      queueId: row?.id ?? null,
-      project: row?.project ?? null,
-      projectDir: row?.project_dir ?? row?.target_dir ?? null,
-      workspace: row?.workspace?.path ?? row?.target_dir ?? null,
-      round: roundOf(row ?? {}),
-    });
-    writeLedgerState();
-  }
-
-  /** A bounded wait; the pool's drain clock must never hang on an adapter. */
-  function boundedWait(ms) {
-    return new Promise((resolveWait) => {
-      const timer = setTimeout(resolveWait, ms);
-      timer.unref?.();
-    });
-  }
-
-  /**
-   * Interrupt one live handoff and make its row terminal.
-   *
-   * Order is the plan's: **the token and `entry.interrupted` are set
-   * synchronously before `interrupt()`**, so the send path and the settlement
-   * path can never mistake this turn for a live delivery. Both waits are
-   * bounded independently, so a hung adapter costs the drain clock at most
-   * `2 × INTERRUPT_SETTLE_MS` and never signals a shared process.
-   *
-   * @param {object} entry the pool's live entry
-   * @param {object} row the queue row it owns
-   * @param {object|null} request the marker to unlink on success
-   * @returns {Promise<{ok: boolean, error: string|null}>}
-   */
-  async function abortEntry(entry, row, request) {
-    // The key may be reused by a later handoff; `queueId` is the precise
-    // identity, with the worker key as the fallback for a row written before it.
-    const sameHandoff =
-      entry?.worker?.queueId === row?.id ||
-      (typeof row?.worker_key === "string" && entry?.key === row.worker_key);
-    if (!sameHandoff) return { ok: false, error: "entry does not own this handoff" };
-    markRowInterrupted(row);
-    entry.interrupted = true;
-    if (typeof entry.handle?.interrupt === "function") {
-      await Promise.race([
-        Promise.resolve()
-          .then(() => entry.handle.interrupt())
-          .catch(() => {}),
-        boundedWait(INTERRUPT_SETTLE_MS),
-      ]);
-    }
-    await Promise.race([
-      // The row's close carries outcome=interrupted (TP-0611): the claim-cycle
-      // exit is the turn's story even though the status stays `closed`.
-      closeEntry(entry, { dropSession: true, analytics: settleAnalytics(entry, TURN_OUTCOME.INTERRUPTED) }).catch(() => {}),
-      boundedWait(INTERRUPT_SETTLE_MS),
-    ]);
-    forgetSession(entry.key);
-    const completed = completeCards(stateDir, [row.id], {
-      status: QUEUE_STATUS.INTERRUPTED,
-      error: "card left its claim cycle",
-    });
-    if (completed.ok !== true) {
-      // The marker stays: the queue lock was busy, and the next tick retries.
-      return { ok: false, error: completed.error ?? "queue write failed" };
-    }
-    recordInterrupt(row, entry.key);
-    if (request !== null && request !== undefined) removeInterruptRequest(request);
-    return { ok: true, error: null };
-  }
-
-  /**
-   * The settlement path for a turn whose card already left its claim cycle.
-   * Idempotent with `abortEntry`: the row may already be `interrupted`, and
-   * `completeCards` skips a terminal row. The token is cleared only here, after
-   * the row is terminal, so a missed marker cannot be resurrected.
-   */
-  function settleInterrupted(row, entry) {
-    const key = entry?.key ?? (typeof row?.worker_key === "string" ? row.worker_key : null);
-    forgetSession(key);
-    const completed = completeCards(stateDir, [row.id], {
-      status: QUEUE_STATUS.INTERRUPTED,
-      error: "card left its claim cycle",
-    });
-    // A queue-lock refusal keeps the token: the row is still `processing`, and
-    // the next tick must retry the same terminal write rather than let a later
-    // tick resume or time it out (which would spend a counter).
-    if (completed.ok === true) {
-      recordInterrupt(row, key);
-      clearRowInterrupted(row);
-    }
-    if (entry !== undefined && entry !== null) {
-      entry.busy = false;
-      entry.interrupted = true;
-      entry.worker.status = "idle";
-    }
-    persistState();
-    return completed;
-  }
-
-  /**
-   * Consume `stateDir/interrupts/` on its own 1 s clock.
-   *
-   * Runs beside the question clock, never inside `tick()`: a tick awaits every
-   * turn, and the whole point of an interrupt is to stop one. Question rows are
-   * excluded — a director lane has no claim cycle and must never be killed by a
-   * worker's marker.
-   *
-   * The row's state decides:
-   *
-   *   terminal (`done`/`failed`/`interrupted`) → forget the finished session,
-   *   consume the marker; no state change. (The benign `in_review → done`.)
-   *   `pending` → the turn has not started; mark and complete `interrupted`.
-   *   `processing` + our live entry → `abortEntry`.
-   *   `processing` + no live entry / a dead owner → complete `interrupted`.
-   *   `processing` + another live pid → leave it to the owning pool.
-   *   no matching row → keep as a tombstone (`INTERRUPT_TOMBSTONE_MS`).
-   *
-   * A queue read failure keeps every marker: the next tick retries. A failed
-   * per-row `completeCards` keeps that marker too.
-   *
-   * @returns {Promise<{ok: boolean, interrupted: number, pending: number, skipped: number, error: string|null}>}
-   */
-  async function drainInterrupts() {
-    if (drainingInterrupts) return { ok: true, interrupted: 0, pending: 0, skipped: 0, error: null };
-    drainingInterrupts = true;
-    try {
-      const index = readInterruptRequestIndex(stateDir);
-      for (const file of index.corrupt) {
-        log(`session: discarded a corrupt interrupt request (${file})`, { level: "warn" });
-      }
-      if (index.files.length === 0) {
-        return { ok: true, interrupted: 0, pending: 0, skipped: 0, error: null };
-      }
-      pruneInterruptRequests(stateDir, { now: now() });
-      const read = readCards(stateDir);
-      if (read.error !== null) {
-        // Never treat an unreadable queue as "no matching row": that would
-        // consume the marker and lose the interrupt.
-        log(`session: interrupt drain could not read the card queue: ${read.error}`, { level: "warn" });
-        return { ok: false, interrupted: 0, pending: 0, skipped: index.files.length, error: read.error };
-      }
-      const requests = new Map();
-      for (const request of [...index.byTask.values(), ...index.byCard.values()].flat()) {
-        requests.set(request.file, request);
-      }
-      const consumed = new Set();
-      let interrupted = 0;
-      let pending = 0;
-      let skipped = 0;
-      for (const row of read.value.cards) {
-        if (isQuestionRow(row)) continue;
-        const matches = interruptRequestsForRow(index, row);
-        if (matches.length === 0) continue;
-        const consume = () => {
-          for (const match of matches) {
-            consumed.add(match.file);
-            removeInterruptRequest(match.file);
-          }
-        };
-        if (isTerminalCardRow(row)) {
-          // The turn (if any) already settled. Only the durable session is left
-          // to forget; the board is untouched.
-          forgetSession(row.worker_key);
-          consume();
-          continue;
-        }
-        if (row.status === QUEUE_STATUS.PENDING) {
-          markRowInterrupted(row);
-          const completed = completeCards(stateDir, [row.id], {
-            status: QUEUE_STATUS.INTERRUPTED,
-            error: "card left its claim cycle before its turn started",
-          });
-          if (completed.ok === true) {
-            forgetSession(row.worker_key);
-            recordInterrupt(row, row.worker_key);
-            consume();
-            pending += 1;
-          } else {
-            skipped += 1;
-          }
-          continue;
-        }
-        if (row.status !== QUEUE_STATUS.PROCESSING) continue;
-        const key = typeof row.worker_key === "string" ? row.worker_key : null;
-        const entry =
-          (key === null ? undefined : sessions.get(key)) ??
-          [...sessions.values()].find((session) => session.worker?.queueId === row.id);
-        if (entry !== undefined) {
-          const result = await abortEntry(entry, row, matches[0]);
-          if (result.ok === true) {
-            for (const match of matches.slice(1)) {
-              consumed.add(match.file);
-              removeInterruptRequest(match.file);
-            }
-            interrupted += 1;
-          } else {
-            skipped += 1;
-          }
-          continue;
-        }
-        // No in-process entry. Another live pool may own the row; only a dead
-        // owner (or this pool, whose entry is gone) may be finalized here.
-        const ownerPid = Number(row.claimedByPid);
-        const ownedByAnotherLivePool =
-          Number.isInteger(ownerPid) &&
-          ownerPid > 0 &&
-          ownerPid !== process.pid &&
-          isAlive(ownerPid);
-        if (ownedByAnotherLivePool) {
-          skipped += 1;
-          continue;
-        }
-        markRowInterrupted(row);
-        const completed = completeCards(stateDir, [row.id], {
-          status: QUEUE_STATUS.INTERRUPTED,
-          error: "card left its claim cycle; no live turn to interrupt",
-        });
-        if (completed.ok === true) {
-          forgetSession(row.worker_key);
-          recordInterrupt(row, row.worker_key);
-          consume();
-          interrupted += 1;
-        } else {
-          skipped += 1;
-        }
-      }
-      // Unmatched requests are tombstones: they catch a late first read of a
-      // row that was already in the queue, and expire quickly. The absolute
-      // prune above is the backstop.
-      for (const [file, request] of requests) {
-        if (consumed.has(file)) continue;
-        const at = Date.parse(String(request.requested_at ?? ""));
-        if (!Number.isFinite(at) || now() - at >= INTERRUPT_TOMBSTONE_MS) removeInterruptRequest(file);
-      }
-      if (interrupted > 0 || pending > 0) {
-        log(`session: interrupted ${interrupted + pending} turn(s) whose card left its claim cycle`, {
-          level: "info",
-          event: "turn_interrupted",
-          interrupted: interrupted + pending,
-        });
-      }
-      return { ok: true, interrupted, pending, skipped, error: null };
-    } finally {
-      drainingInterrupts = false;
-    }
-  }
-
-  /**
-   * Answer the question lane: one project-session turn per directory.
-   *
-   * Questions ride the worker lane's conversation — it owns the card context,
-   * and the answer is a board write done as the card's agent. A question row
-   * spawns no child and writes no ledger row, and the subagent budget is
-   * untouched; the director's lens children belong to a replan/checkpoint row
-   * (ADR 0036), not here.
-   */
-  async function routeQuestions(rows) {
-    // TP-0278 — a director turn is a new turn. Paused means no session opens
-    // and no question row is claimed; the rows stay `pending`, their attempt
-    // counter untouched, and are routed on the next interval.
-    if (cpuGatePaused(rows.length)) return 0;
-    const groups = new Map();
-    for (const row of rows) {
-      const dir = String(row.target_dir ?? "");
-      if (dir === "" || !dir.startsWith("/") || !existsSync(dir)) {
-        completeCards(stateDir, [row.id], { status: QUEUE_STATUS.FAILED, error: "target_dir missing or not absolute" });
-        log(`session: question ${row.card} has no usable target_dir (${JSON.stringify(row.target_dir)}) — failed`);
-        continue;
-      }
-      if (!groups.has(dir)) groups.set(dir, []);
-      groups.get(dir).push(row);
-    }
-    let answered = 0;
-    // The in-flight card sessions, counted from the queue: a processing row is
-    // the slot. The question rows themselves are not card work.
-    const processingByProject = new Map();
-    for (const row of readCards(stateDir).value.cards) {
-      if (row.status !== QUEUE_STATUS.PROCESSING || isQuestionRow(row)) continue;
-      const key = String(row.project ?? row.project_dir ?? row.target_dir ?? "");
-      processingByProject.set(key, (processingByProject.get(key) ?? 0) + 1);
-    }
-    for (const [dir, cards] of groups) {
-      // The director lane draws no worker budget, but it is still bounded by the
-      // project's concurrency cap: one decision conversation per project must not
-      // pile on a project whose workers are already at the limit.
-      const project = String(cards[0]?.project ?? cards[0]?.project_dir ?? dir);
-      const projectLive = processingByProject.get(project) ?? 0;
-      if (projectConcurrency > 0 && projectLive >= projectConcurrency) {
-        log(`session: ${project} is at its project cap — leaving ${cards.length} decision row(s) pending`);
-        continue;
-      }
-      // The director lane draws no worker slot, but it is still a session: the
-      // pool's global bound applies before a new project lane is opened. Only
-      // non-worker conversations hold lane slots — worker sessions are bounded
-      // by `--max-concurrency` through their processing rows, and counting them
-      // here would let card work starve the director lane. Recomputed per group
-      // so a lane opened earlier in this loop fills the pool for the next one.
-      const laneSessions = [...sessions.keys()].filter((key) => !isWorkerKey(key)).length;
-      if (!sessions.has(dir) && poolMax > 0 && laneSessions >= poolMax) {
-        log(`session: lane session pool is full (${poolMax}) — leaving ${cards.length} decision row(s) pending`);
-        continue;
-      }
-      // The director skill is part of the lane's opening state, so it is
-      // resolved before the lane opens: an inline adapter takes it at open.
-      const roleSet = loadRoles({
-        home: opts.home,
-        primaryKind: opts.actorKind,
-        kindOrder: opts.kindOrder,
-        explicitDir: opts.rolesDir ?? null,
-      });
-      // Installation location is the routing for the director too: the skill may sit on
-      // another kind (a codex-only install, or a copy that was not migrated). Use the
-      // kind that actually carries it, so the lane opens with that CLI.
-      const directorKind = String(
-        roleSet?.director?.kind ?? opts.actorKind ?? roleSet?.primaryKind ?? "claude",
-      );
-      const directorSkillDir =
-        roleSet?.director?.exists === true ? (roleSet.director.skillDir ?? null) : null;
-      const directorFingerprint = skillFingerprint(directorSkillDir);
-      const directorMode = skillLoadMode(directorKind);
-      const directorSkillPath =
-        directorMode === "inline" &&
-        typeof directorSkillDir === "string" &&
-        existsSync(join(directorSkillDir, "SKILL.md"))
-          ? join(directorSkillDir, "SKILL.md")
-          : null;
-      const opener =
-        directorMode === "opener"
-          ? {
-              command: "/meerkat-director",
-              flags: `--agent ${DIRECTOR_ACTOR_ID} --actor-kind=${directorKind}`,
-              fingerprint: directorFingerprint,
-            }
-          : null;
-      let entry = await ensureSession(dir, {
-        cwd: dir,
-        role: "director",
-        actorKind: directorKind,
-        skillPath: directorSkillPath,
-      });
-      if (entry.busy === true) {
-        log(`session: ${dir} is busy — leaving ${cards.length} decision row(s) pending`);
-        continue;
-      }
-      const claimed = claimCards(stateDir, {
-        claimedBy: dir,
-        pid: process.pid,
-        limit: Math.min(QUESTION_BATCH_MAX, cards.length),
-        ids: cards.map((row) => row.id),
-        queueKind: QUEUE_KIND.QUESTION,
-        now: nowIso(now),
-      });
-      if (!claimed.ok || claimed.cards.length === 0) {
-        if (!claimed.ok) log(`session: question claim failed: ${claimed.error}`);
-        continue;
-      }
-      if (
-        entry.fresh !== true &&
-        typeof directorFingerprint === "string" &&
-        entry.openerFingerprint !== directorFingerprint
-      ) {
-        await closeEntry(entry, { dropSession: true });
-        entry = await ensureSession(dir, {
-          cwd: dir,
-          role: "director",
-          actorKind: directorKind,
-          skillPath: directorSkillPath,
-        });
-      }
-      entry.busy = true;
-      let outcome;
-      try {
-        const opened = await ensureOpener(entry, opener, directorFingerprint);
-        // Only a skill that actually resolved makes the per-turn path
-        // redundant; a missing or failed install keeps the old fallback.
-        const charterLoaded =
-          opened.ok === true &&
-          (directorMode === "inline"
-            ? directorSkillPath !== null
-            : typeof directorFingerprint === "string");
-        outcome = await entry.handle.send(
-          buildQuestionPrompt(claimed.cards, {
-            // The lane runs on the kind that carries the director skill, which
-            // may not be the supervisor's primary kind: name the one that writes.
-            actorKind: directorKind,
-            directorSkillPath: charterLoaded
-              ? null
-              : (typeof directorSkillDir === "string"
-                  ? join(directorSkillDir, "SKILL.md")
-                  : null),
-            routing: roleSet?.routing?.text ?? null,
-          }),
-        );
-      } finally {
-        entry.busy = false;
-        entry.lastUsedAt = nowIso(now);
-      }
-      if (outcome?.ok === true) {
-        // The turn exited 0; that is not proof it settled the board. Verify each
-        // question row against the live card. A note-only turn leaves the card
-        // in_progress and is requeued for one backoff retry (the row-level cap
-        // still bounds it); a failed read is fail-soft — completing the row lets
-        // the next poll re-enqueue it if the question is still open.
-        const settled = [];
-        const unsettled = [];
-        for (const row of claimed.cards) {
-          if (row.intake === true) {
-            // The request's own status is the proof. A turn that exits 0 after
-            // creating cards but before recording them stays unsettled until
-            // the exhaustion path adopts what it created.
-            if (intakeOutcome === null) {
-              settled.push(row);
-              continue;
-            }
-            const live = await intakeOutcome({ requestId: row.request_id, row });
-            if (live?.ok === true && live.settled !== true) unsettled.push(row);
-            else settled.push(row);
-            continue;
-          }
-          if (row.triage === true) {
-            // The producer is `done`: a question-style outcome would settle on
-            // "not in_progress" before the director did anything. The marker is
-            // the only proof, and a stale producer needs no decision at all.
-            if (triageOutcome === null) {
-              settled.push(row);
-              continue;
-            }
-            const live = await triageOutcome({
-              card: row.card,
-              round: row.round ?? row.delivery_round,
-              row,
-            });
-            if (live?.ok === true && live.settled !== true && live.stale !== true) {
-              unsettled.push(row);
-            } else {
-              settled.push(row);
-            }
-            continue;
-          }
-          if (row.route === true) {
-            // A route turn is settled only when the board shows an assignee (or
-            // the card left `todo`). A turn that exits 0 without assigning is
-            // retried, and the exhaustion path parks the card for a human.
-            if (routeOutcome === null) {
-              settled.push(row);
-              continue;
-            }
-            const live = await routeOutcome({ card: row.card, row });
-            if (live?.ok === true && live.settled !== true) unsettled.push(row);
-            else settled.push(row);
-            continue;
-          }
-          if (row.replan === true || row.checkpoint === true) {
-            // The row is settled by the round's own marker, not by the turn. A
-            // stale row (the card already moved past this round) is done — a
-            // newer delivery owns the decision — and must not be retried.
-            const probe = row.checkpoint === true ? checkpointOutcome : replanOutcome;
-            if (probe === null) {
-              settled.push(row);
-              continue;
-            }
-            const live = await probe({ card: row.card, round: row.round, row });
-            if (live?.ok === true && live.settled !== true && live.stale !== true) {
-              unsettled.push(row);
-            } else {
-              // ADR 0027 §6.3 / TP-0233 — the settled checkpoint's decision is
-              // applied here: `continue`/`adjust` start the new slice (the
-              // epoch write the design names); `stop` and `escalate` need no
-              // write — the workflow phase refuses to plan on `stop`, and turns
-              // `escalate` into the one crash-safe `hold_card(escalation)` path.
-              if (row.checkpoint === true && live?.ok === true && live.settled === true) {
-                applyCheckpointEpoch(row, live.decision);
-              }
-              settled.push(row);
-            }
-            continue;
-          }
-          if (questionOutcome === null) {
-            settled.push(row);
-            continue;
-          }
-          const live = await questionOutcome({ card: row.card, questionId: row.question_id, row });
-          if (live?.ok === true && live.settled !== true) unsettled.push(row);
-          else settled.push(row);
-        }
-        if (settled.length > 0) completeCards(stateDir, settled.map((card) => card.id));
-        if (unsettled.length > 0) {
-          // Retry the same row after a short backoff instead of failing it and
-          // waiting for the next poll: the director's first turn may have written
-          // the answer and only missed the release, and the worker is holding for
-          // one bounded wait. The attempt budget is two turns per question.
-          const retried = requeueCards(stateDir, unsettled.map((card) => card.id), {
-            maxAttempts: DIRECTOR_MAX_ATTEMPTS,
-            error: "director turn did not settle the question",
-            retryAt: new Date(now() + QUESTION_RETRY_BACKOFF_MS).toISOString(),
-          });
-          // The bound is the end of the automatic path. Parking the card is
-          // what stops a permanently unowned card from being re-offered every
-          // pass with nobody to act on it.
-          for (const row of unsettled) {
-            if (!(retried.failedIds ?? []).includes(String(row.id))) continue;
-            if (row.intake === true) {
-              // No card to park: adopt the cards the lane did create, or record
-              // the refusal, so the request reaches a terminal state the human
-              // can read.
-              settleIntakeExhausted(opts, row, log);
-              continue;
-            }
-            if (row.triage === true) {
-              // The producer is terminal: parkCard would try a move the state
-              // machine refuses (and write a `question` nobody can answer).
-              // Record the failed decision on the card and leave it `done`.
-              noteTriageFailed(
-                row.card,
-                "the director did not consume the required handoff",
-              );
-              continue;
-            }
-            if (row.replan === true || row.checkpoint === true) {
-              // ADR 0027 §6.3 — an evolution whose decision row failed twice is
-              // parked `no_plan`: the automatic path is spent, and the person
-              // who owns the goal decides. The marker is what keeps the phase
-              // from enqueueing the same row every tick.
-              holdEvolutionNoPlan(row, "the director never settled the decision row");
-              continue;
-            }
-            parkCard(
-              row.card,
-              row.route === true
-                ? "the director never assigned this unowned card (routing-table gap)"
-                : "the director never settled the question",
-              BLOCKED_REASON.DECISION,
-            );
-          }
-          log(
-            `session: director did not settle ${unsettled
-              .map((card) => card.card ?? card.request_id)
-              .join(", ")} — ` +
-              (retried.failed > 0 ? "row failed after 2 attempts" : "retry scheduled"),
-          );
-        }
-        answered += settled.length;
-        continue;
-      }
-      // A persistent spawn/turn failure must not spin: the question interval
-      // runs every second, so the row waits out the same backoff as an unsettled
-      // turn, with the same two-turn budget.
-      const retried = requeueCards(stateDir, claimed.cards.map((card) => card.id), {
-        maxAttempts: DIRECTOR_MAX_ATTEMPTS,
-        error: outcome?.error ?? "question turn failed",
-        retryAt: new Date(now() + QUESTION_RETRY_BACKOFF_MS).toISOString(),
-      });
-      // An intake row whose turn kept crashing has no card to park: adopt what
-      // the lane created or record the refusal, then let the row go.
-      for (const row of claimed.cards) {
-        if (!(retried.failedIds ?? []).includes(String(row.id))) continue;
-        if (row.intake === true) {
-          settleIntakeExhausted(opts, row, log);
-          continue;
-        }
-        // A replan/checkpoint row whose turn never ran is the same dead end as
-        // one that ran and wrote nothing: the evolution waits for a person.
-        if (row.replan === true || row.checkpoint === true) {
-          holdEvolutionNoPlan(row, outcome?.error ?? "the director turn never ran");
-        }
-      }
-      log(`session: question turn for ${dir} failed: ${outcome?.error ?? "unknown error"} — retry scheduled`);
-      if (/closed|exited|spawn error|timed out/.test(String(outcome?.error ?? ""))) {
-        await closeEntry(entry, { dropSession: false });
-      }
-    }
-    return answered;
-  }
+  const {
+    recordInterrupt,
+    abortEntry,
+    settleInterrupted,
+    drainInterrupts,
+    drainDeliveries,
+  } = createSessionDrains({
+    opts,
+    stateDir,
+    sessions,
+    now,
+    log,
+    isAlive,
+    revalidateCard,
+    getLedger: () => ledger,
+    setLedger: (next) => {
+      ledger = next;
+    },
+    writeLedgerState,
+    persistState,
+    markRowInterrupted,
+    clearRowInterrupted,
+    forgetSession,
+    closeEntry,
+    settleAnalytics,
+  });
 
   /**
    * Take one whole-host CPU reading and say whether new turns are paused.
@@ -2692,28 +1509,29 @@ export function createSessionPool(input = {}) {
     return true;
   }
 
-  /**
-   * Route pending question rows only.
-   *
-   * This runs on its own interval, not inside the dispatch tick: the tick awaits
-   * every worker turn, and a worker holding in `issue wait` must not keep the
-   * director lane from being routed until that turn ends. It reads the queue and
-   * drives the director lane; it never claims a card and never moves one.
-   */
-  async function routeQuestionsNow() {
-    const read = readCards(stateDir);
-    if (read.error !== null) {
-      log(`session: card queue unreadable: ${read.error}`);
-      return 0;
-    }
-    const due = read.value.cards.filter((row) => {
-      if (row.status !== QUEUE_STATUS.PENDING || !isQuestionRow(row)) return false;
-      const retryAt = Date.parse(String(row.retry_at ?? ""));
-      return Number.isNaN(retryAt) || retryAt <= now();
-    });
-    if (due.length === 0) return 0;
-    return routeQuestions(due);
-  }
+  const { routeQuestions, routeQuestionsNow } = createQuestionLane({
+    opts,
+    stateDir,
+    sessions,
+    projectConcurrency,
+    poolMax,
+    now,
+    log,
+    cpuGatePaused,
+    ensureSession,
+    closeEntry,
+    ensureOpener,
+    questionOutcome,
+    routeOutcome,
+    triageOutcome,
+    replanOutcome,
+    checkpointOutcome,
+    intakeOutcome,
+    applyCheckpointEpoch,
+    noteTriageFailed,
+    holdEvolutionNoPlan,
+    parkCard,
+  });
 
   /**
    * Plan one dispatch pass: recover, read the queue, open sessions, claim and
@@ -2750,7 +1568,7 @@ export function createSessionPool(input = {}) {
     for (const failed of recovered.failedRows ?? []) {
       if (failed.card === "") continue;
       await holdCard(opts, log, failed.card, {
-        code: "STALE_CLAIM_EXHAUSTED",
+        code: DISPATCH_REJECT_REASON.STALE_CLAIM_EXHAUSTED,
         reason: "stale claim recovery exhausted its attempts",
         blockedReason: BLOCKED_REASON.RESOURCE,
       });
@@ -3037,6 +1855,7 @@ export function createSessionPool(input = {}) {
         fallbackPrompt:
           lane === "reviewer" ? REVIEWER_SYSTEM_PROMPT_FALLBACK : WORKER_SYSTEM_PROMPT_FALLBACK,
         lane: lane === "reviewer" ? "reviewer" : ROLE_LANE.WORKER,
+        skillLoaded: skill !== null && (skillMode === "opener" || skill.skillPath !== null),
         agent: row.agent ?? null,
         project: row.project ?? null,
         cardRef: String(row.card),
@@ -3295,7 +2114,7 @@ export function createSessionPool(input = {}) {
             if (
               opened.ok !== true &&
               (opened.timedOut === true ||
-                isTransientTurnError(opened.error) ||
+                isTransientTurnError(opened) ||
                 entry.handle?.closed === true)
             ) {
               return {
@@ -3597,6 +2416,23 @@ export function createSessionPool(input = {}) {
       // One terminal row per card turn. A card session is the whole unit of
       // work now: the queue's processing row held the slot, so the ledger
       // records the finished turn and nothing live.
+      //
+      // TP-0576 — the walk carries its 待交付 witness (the terminal state and
+      // the delivery report), written before the row moves; the redelivery
+      // drain consumes it here within a beat, and from disk after a crash.
+      const walked = completeCards(stateDir, [row.id], {
+        delivery: {
+          outcome: "completed",
+          report: String(outcome.result ?? ""),
+          sessionKey: job.key,
+          actorKind: opts.actorKind,
+        },
+      });
+      if (walked.ok !== true) {
+        log(`session: ${job.key} could not walk its queue row terminal: ${walked.error ?? "unknown error"}`, {
+          level: "error",
+        });
+      }
       ledger = upsertSubagent(ledger, {
         sessionKey: job.key,
         lane: review ? "reviewer" : ROLE_LANE.WORKER,
@@ -3614,7 +2450,6 @@ export function createSessionPool(input = {}) {
         workspace: row.workspace?.path ?? row.target_dir,
         round: roundOf(row),
       });
-      completeCards(stateDir, [row.id]);
       entry.worker.status = "idle";
       entry.worker.planMode = "resume";
       entry.worker.resumeState =
@@ -3631,7 +2466,7 @@ export function createSessionPool(input = {}) {
       entry.worker.lastError = error;
       // A resume/replay that left a clean exit is the same transient failure as
       // a first turn: it never parks the card.
-      if (isTransientTurnError(error)) {
+      if (isTransientTurnError(outcome)) {
         const transientSettle = await settleTransientHandoff(
           row,
           review,
@@ -3656,15 +2491,30 @@ export function createSessionPool(input = {}) {
         // the bound the card gets the same execution hold as a worker's.
         await settleFailedHandoff(row, true, `review session resume/replay failed: ${error}`);
         entry.worker.status = "idle";
-        await closeEntry(entry, { dropSession: true, boardStatus: SESSION_STATUS.FAILED, analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED) });
+        await closeEntry(entry, {
+          dropSession: true,
+          boardStatus: SESSION_STATUS.FAILED,
+          analytics: settleAnalytics(entry, TURN_OUTCOME.FAILED),
+        });
         persistState();
         return dispatched;
       }
       entry.worker.status = "stale";
       entry.worker.blocked = true;
+      // TP-0576 — the row walks terminal and `parkCard` holds the card below;
+      // the record lets a crash between the two redeliver the hold.
       completeCards(stateDir, [row.id], {
         status: QUEUE_STATUS.FAILED,
         error: `worker session resume/replay failed: ${error}`,
+        delivery: {
+          outcome: "failed",
+          report: error,
+          error: `worker session resume/replay failed: ${error}`,
+          hold: {
+            code: DISPATCH_REJECT_REASON.WORKER_SESSION_UNRESTORABLE,
+            blockedReason: BLOCKED_REASON.RESOURCE,
+          },
+        },
       });
       log(`session: worker ${row.card} is blocked after a failed resume: ${error}`, {
         level: "error",
@@ -3698,15 +2548,15 @@ export function createSessionPool(input = {}) {
     }
     let settleResult = { terminal: false };
     if (stillWorkable) {
-      settleResult = await settleFailedHandoff(row, review, error);
+      settleResult = await settleFailedHandoff(row, review, error, outcome);
     }
     closeBoardSession(entry, SESSION_STATUS.FAILED, settleAnalytics(entry, TURN_OUTCOME.FAILED));
-    if (/closed|exited|spawn error/.test(error)) {
+    if (/closed|exited|spawn error/.test(error) || outcome?.cleanExit === true) {
       // TP-0125 — a transient exit that reached its bound parks the card; the
       // next claim is fresh. Every other close keeps the record for the
       // same-round retry (or the blocked hold).
       await closeEntry(entry, {
-        dropSession: isTransientTurnError(error) && settleResult.terminal === true,
+        dropSession: isTransientTurnError(outcome) && settleResult.terminal === true,
         boardStatus: SESSION_STATUS.FAILED,
       });
     }
@@ -3897,10 +2747,10 @@ export function createSessionPool(input = {}) {
    * @param {string} error
    * @returns {Promise<{terminal: boolean}>}
    */
-  async function settleFailedHandoff(row, review, error) {
+  async function settleFailedHandoff(row, review, error, outcome = null) {
     // A transient exit has its own counter and its own interrupt re-check;
     // dispatch first so that arm is guarded by `settleTransientHandoff` alone.
-    if (isTransientTurnError(error)) return settleTransientHandoff(row, review, error);
+    if (isTransientTurnError(outcome ?? error)) return settleTransientHandoff(row, review, error);
     // TP-0125 — a marker can arrive during the settle's own awaits (a board
     // re-read, a comment write). It outranks the failure: the card left the
     // claim cycle, so this turn must not spend an attempt.
@@ -3909,7 +2759,17 @@ export function createSessionPool(input = {}) {
       return { terminal: true };
     }
     const label = review ? "review " : "worker ";
-    const result = requeueCards(stateDir, [row.id], { error });
+    // TP-0576 — the cap arm walks the row terminal and then holds the card on
+    // the board; the record carries both facts so a crash between them is
+    // redelivered (the drain completes the walk and applies the hold).
+    const result = requeueCards(stateDir, [row.id], {
+      error,
+      delivery: {
+        outcome: "failed",
+        report: error,
+        hold: { code: "HANDOFF_FAILED", blockedReason: BLOCKED_REASON.RESOURCE },
+      },
+    });
     if (result.ok !== true) {
       log(`session: ${label}${row.card} could not record the failure: ${result.error ?? "unknown error"}`, {
         level: "error",
@@ -3997,7 +2857,9 @@ export function createSessionPool(input = {}) {
         row.card,
         `the turn exited cleanly without a result: ${error}`,
         BLOCKED_REASON.RESOURCE,
-        review ? "REVIEW_SESSION_UNRESTORABLE" : "WORKER_SESSION_UNRESTORABLE",
+        review
+          ? DISPATCH_REJECT_REASON.REVIEW_SESSION_UNRESTORABLE
+          : DISPATCH_REJECT_REASON.WORKER_SESSION_UNRESTORABLE,
       );
       log(
         `session: ${label}${row.card} parked after repeated clean exits: ${error}`,
@@ -4094,7 +2956,12 @@ export function createSessionPool(input = {}) {
     }
   }
 
-  function parkCard(ref, reason, blockedReason = BLOCKED_REASON.RESOURCE, code = "WORKER_SESSION_UNRESTORABLE") {
+  function parkCard(
+    ref,
+    reason,
+    blockedReason = BLOCKED_REASON.RESOURCE,
+    code = DISPATCH_REJECT_REASON.WORKER_SESSION_UNRESTORABLE,
+  ) {
     const card = String(ref ?? "");
     if (card === "") return;
     const body = [
@@ -4195,8 +3062,8 @@ export function createSessionPool(input = {}) {
           "repeated crash recoveries",
           BLOCKED_REASON.RESOURCE,
           String(row.role ?? ROLE_LANE.WORKER) === "reviewer"
-            ? "REVIEW_SESSION_UNRESTORABLE"
-            : "WORKER_SESSION_UNRESTORABLE",
+            ? DISPATCH_REJECT_REASON.REVIEW_SESSION_UNRESTORABLE
+            : DISPATCH_REJECT_REASON.WORKER_SESSION_UNRESTORABLE,
         );
       }
       log(
@@ -4464,6 +3331,10 @@ export function createSessionPool(input = {}) {
     async drainInterrupts() {
       return drainInterrupts();
     },
+    /** TP-0576 — consume the pending-delivery records a crash left behind. */
+    async drainDeliveries() {
+      return drainDeliveries();
+    },
     async evictIdle() {
       return evictIdle();
     },
@@ -4514,7 +3385,8 @@ export function createSessionPool(input = {}) {
  * @param {object} opts
  * @param {{log?: (line: string, meta?: object) => void, kindPool?: object, now?: () => number,
  *   isAlive?: (pid: number) => boolean, signal?: AbortSignal, onFirstTick?: () => void,
- *   deadRowScanMs?: number, poolHeartbeatMs?: number, stopDrainMs?: number}} [deps]
+ *   deadRowScanMs?: number, poolHeartbeatMs?: number, stopDrainMs?: number,
+ *   deliveryScanMs?: number}} [deps]
  */
 export async function runSession(opts, deps = {}) {
   const log = deps.log ?? (() => {});
@@ -4670,6 +3542,28 @@ export async function runSession(opts, deps = {}) {
     interruptTick,
     Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs)),
   );
+  // TP-0576 — the redelivery clock, on the interrupt clock's cadence: the
+  // common pass is one readdir of an empty directory, and a record that could
+  // not be applied (a busy queue lock, an unreadable board) waits one beat,
+  // not a backoff curve. The boot drain below owns the restart path.
+  let drainingDeliveries = false;
+  let inFlightDeliveries = null;
+  const deliveryTick = () => {
+    if (stopping || drainingDeliveries) return;
+    drainingDeliveries = true;
+    inFlightDeliveries = pool
+      .drainDeliveries()
+      .catch((err) => log(`session: delivery tick failed: ${err.message}`, { level: "error" }))
+      .finally(() => {
+        drainingDeliveries = false;
+        inFlightDeliveries = null;
+      });
+  };
+  const deliveryScanMs =
+    Number.isFinite(deps.deliveryScanMs) && deps.deliveryScanMs > 0
+      ? deps.deliveryScanMs
+      : Math.max(50, Number(opts.sessionPollMs ?? SESSION_DEFAULTS.pollMs));
+  const deliveryInterval = setInterval(deliveryTick, deliveryScanMs);
   // TP-0277 — the dead-row clock. It is armed only after the startup reattach
   // and post-drain pass have finished (inside the startup IIFE below), so it
   // never races the pass that owns the same rows. The pass is synchronous and
@@ -4705,6 +3599,12 @@ export async function runSession(opts, deps = {}) {
       await pool
         .drainInterrupts()
         .catch((err) => log(`session: startup interrupt drain failed: ${err?.message ?? String(err)}`, { level: "warn" }));
+      // TP-0576 — redeliver before reattach: a completed record settles its
+      // row here, so the reattach pass below never resumes a conversation
+      // whose handoff already ended.
+      await pool
+        .drainDeliveries()
+        .catch((err) => log(`session: startup delivery drain failed: ${err?.message ?? String(err)}`, { level: "warn" }));
       await pool
         .reattachOnStart()
         .catch((err) => log(`session: reattach failed: ${err?.message ?? String(err)}`, { level: "warn" }));
@@ -4733,6 +3633,7 @@ export async function runSession(opts, deps = {}) {
       clearInterval(interval);
       clearInterval(questionInterval);
       clearInterval(interruptInterval);
+      clearInterval(deliveryInterval);
       clearInterval(heartbeat);
       // The dead-row clock is armed asynchronously after reattach; it may still
       // be null here, and `stopping` keeps the startup IIFE from arming it late.
@@ -4745,6 +3646,7 @@ export async function runSession(opts, deps = {}) {
         drainInFlight(inFlightTick, drainMs),
         drainInFlight(inFlightQuestions, drainMs),
         drainInFlight(inFlightDrain, drainMs),
+        drainInFlight(inFlightDeliveries, drainMs),
       ]);
       if (drained.includes(false)) {
         log(`session: an in-flight pass outlived ${drainMs}ms — stopping anyway`, {

@@ -14,11 +14,9 @@
  * Node builtins only; the file lives beside the other loop state files.
  */
 
-import { existsSync } from "node:fs";
-
 import { TERMINAL_STATUSES } from "../foundation/sla-patrol.mjs";
-import { statePathsForDir } from "../foundation/loop-state.mjs";
-import { readJsonFile, writeJsonFile } from "./queue.mjs";
+import { DISPATCH_REJECT_REASON, statePathsForDir } from "../foundation/loop-state.mjs";
+import { createCardLedgerStore } from "./loop-store.mjs";
 
 export const DEFERRAL_LEDGER_VERSION = 1;
 
@@ -53,7 +51,9 @@ export const DEFERRAL_HOLD_DISPATCH = 3;
  * @returns {number}
  */
 export function deferralHoldBound(entry) {
-  return entry?.code === "DISPATCH_FAILED" ? DEFERRAL_HOLD_DISPATCH : DEFERRAL_HOLD;
+  return entry?.code === DISPATCH_REJECT_REASON.DISPATCH_FAILED
+    ? DEFERRAL_HOLD_DISPATCH
+    : DEFERRAL_HOLD;
 }
 
 /**
@@ -125,8 +125,14 @@ export function deferralLedgerPath(stateDir) {
   return statePathsForDir(stateDir).deferrals;
 }
 
+const deferralStore = createCardLedgerStore({
+  pathOf: deferralLedgerPath,
+  version: DEFERRAL_LEDGER_VERSION,
+  label: "deferral ledger",
+});
+
 export function emptyDeferralLedger() {
-  return { version: DEFERRAL_LEDGER_VERSION, cards: {} };
+  return deferralStore.empty();
 }
 
 /**
@@ -140,36 +146,12 @@ export function emptyDeferralLedger() {
  * @returns {{value: {version: number, cards: object}, error: string|null}}
  */
 export function readDeferralLedger(stateDir) {
-  const path = deferralLedgerPath(stateDir);
-  if (!existsSync(path)) return { value: emptyDeferralLedger(), error: null };
-  const read = readJsonFile(path, null);
-  if (read.error !== null) return { value: emptyDeferralLedger(), error: read.error };
-  const value = read.value;
-  const cards = value?.cards;
-  if (
-    value === null ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    (cards !== undefined &&
-      (cards === null || typeof cards !== "object" || Array.isArray(cards)))
-  ) {
-    return {
-      value: emptyDeferralLedger(),
-      error: `${path}: not a deferral ledger`,
-    };
-  }
-  return {
-    value: { version: DEFERRAL_LEDGER_VERSION, cards: cards ?? {} },
-    error: null,
-  };
+  return deferralStore.read(stateDir);
 }
 
 /** @param {string} stateDir @param {{version: number, cards: object}} ledger */
 export function writeDeferralLedger(stateDir, ledger) {
-  return writeJsonFile(deferralLedgerPath(stateDir), {
-    version: DEFERRAL_LEDGER_VERSION,
-    cards: ledger?.cards ?? {},
-  });
+  return deferralStore.write(stateDir, ledger);
 }
 
 /**
@@ -191,45 +173,46 @@ export function recordCardDeferral(stateDir, { identifier, code, reason, round, 
   const id = String(identifier ?? "").trim();
   if (id === "") return { ok: false, entry: null, error: "no card identifier" };
   const at = typeof now === "string" && now !== "" ? now : new Date().toISOString();
-  const failureCode = String(code ?? "ADMISSION_FAILED");
+  const failureCode = String(code ?? DISPATCH_REJECT_REASON.ADMISSION_FAILED);
   const text = String(reason ?? "").slice(0, DEFERRAL_REASON_MAX);
-  const { value, error } = readDeferralLedger(stateDir);
-  const previous = value.cards[id];
-  const nextVersion = Number.isInteger(version) ? version : null;
-  const previousVersion = Number.isInteger(previous?.version) ? previous.version : null;
-  const editedSince =
-    previous !== null &&
-    nextVersion !== null &&
-    previousVersion !== null &&
-    nextVersion !== previousVersion;
-  const entry =
-    previous !== null && typeof previous === "object" && !editedSince
-      ? {
-          ...previous,
-          round: Number(round ?? previous.round ?? 1),
-          count: Number(previous.count ?? 0) + 1,
-          last_at: at,
-          code: failureCode,
-          reason: text,
-          ...(nextVersion === null ? {} : { version: nextVersion }),
-        }
-      : {
-          identifier: id,
-          round: Number(round ?? previous?.round ?? 1),
-          count: 1,
-          first_at: at,
-          last_at: at,
-          code: failureCode,
-          reason: text,
-          ...(nextVersion === null ? {} : { version: nextVersion }),
-          alerted_code: null,
-          alerted_at: null,
-        };
-  const backoffMs = deferralBackoffMs(entry.count);
-  entry.retry_at = backoffMs > 0 ? new Date(Date.parse(at) + backoffMs).toISOString() : null;
-  value.cards[id] = entry;
-  const written = writeDeferralLedger(stateDir, value);
-  return { ok: written.ok, entry, error: written.error ?? error ?? null };
+  const updated = deferralStore.update(stateDir, (value) => {
+    const previous = value.cards[id];
+    const nextVersion = Number.isInteger(version) ? version : null;
+    const previousVersion = Number.isInteger(previous?.version) ? previous.version : null;
+    const editedSince =
+      previous !== null &&
+      nextVersion !== null &&
+      previousVersion !== null &&
+      nextVersion !== previousVersion;
+    const entry =
+      previous !== null && typeof previous === "object" && !editedSince
+        ? {
+            ...previous,
+            round: Number(round ?? previous.round ?? 1),
+            count: Number(previous.count ?? 0) + 1,
+            last_at: at,
+            code: failureCode,
+            reason: text,
+            ...(nextVersion === null ? {} : { version: nextVersion }),
+          }
+        : {
+            identifier: id,
+            round: Number(round ?? previous?.round ?? 1),
+            count: 1,
+            first_at: at,
+            last_at: at,
+            code: failureCode,
+            reason: text,
+            ...(nextVersion === null ? {} : { version: nextVersion }),
+            alerted_code: null,
+            alerted_at: null,
+          };
+    const backoffMs = deferralBackoffMs(entry.count);
+    entry.retry_at = backoffMs > 0 ? new Date(Date.parse(at) + backoffMs).toISOString() : null;
+    value.cards[id] = entry;
+    return { value, changed: true, result: entry };
+  });
+  return { ok: updated.ok, entry: updated.result ?? null, error: updated.error };
 }
 
 /**
@@ -249,30 +232,31 @@ export function recordClaimRefusal(stateDir, { identifier, reason, round, versio
   if (id === "") return { ok: false, entry: null, error: "no card identifier" };
   const at = typeof now === "string" && now !== "" ? now : new Date().toISOString();
   const text = String(reason ?? "").slice(0, DEFERRAL_REASON_MAX);
-  const { value, error } = readDeferralLedger(stateDir);
-  const previous = value.cards[id];
-  const entry =
-    previous !== null && typeof previous === "object" && !Array.isArray(previous)
-      ? { ...previous }
-      : {
-          identifier: id,
-          round: Number(round ?? 1),
-          count: 0,
-          code: null,
-          first_at: at,
-          last_at: at,
-          retry_at: null,
-          alerted_code: null,
-          alerted_at: null,
-        };
-  entry.claim_refusals = Number(entry.claim_refusals ?? 0) + 1;
-  entry.claim_last_at = at;
-  entry.claim_last_reason = text;
-  entry.last_at = at;
-  if (Number.isInteger(version)) entry.version = version;
-  value.cards[id] = entry;
-  const written = writeDeferralLedger(stateDir, value);
-  return { ok: written.ok, entry, error: written.error ?? error ?? null };
+  const updated = deferralStore.update(stateDir, (value) => {
+    const previous = value.cards[id];
+    const entry =
+      previous !== null && typeof previous === "object" && !Array.isArray(previous)
+        ? { ...previous }
+        : {
+            identifier: id,
+            round: Number(round ?? 1),
+            count: 0,
+            code: null,
+            first_at: at,
+            last_at: at,
+            retry_at: null,
+            alerted_code: null,
+            alerted_at: null,
+          };
+    entry.claim_refusals = Number(entry.claim_refusals ?? 0) + 1;
+    entry.claim_last_at = at;
+    entry.claim_last_reason = text;
+    entry.last_at = at;
+    if (Number.isInteger(version)) entry.version = version;
+    value.cards[id] = entry;
+    return { value, changed: true, result: entry };
+  });
+  return { ok: updated.ok, entry: updated.result ?? null, error: updated.error };
 }
 
 /**
@@ -284,11 +268,12 @@ export function recordClaimRefusal(stateDir, { identifier, reason, round, versio
 export function clearCardDeferral(stateDir, identifier) {
   const id = String(identifier ?? "").trim();
   if (id === "") return { ok: true, cleared: false, error: null };
-  const { value } = readDeferralLedger(stateDir);
-  if (value.cards[id] === undefined) return { ok: true, cleared: false, error: null };
-  delete value.cards[id];
-  const written = writeDeferralLedger(stateDir, value);
-  return { ok: written.ok, cleared: true, error: written.error };
+  const updated = deferralStore.update(stateDir, (value) => {
+    if (value.cards[id] === undefined) return { value, changed: false, result: false };
+    delete value.cards[id];
+    return { value, changed: true, result: true };
+  });
+  return { ok: updated.ok, cleared: updated.result === true, error: updated.error };
 }
 
 /**
@@ -298,13 +283,14 @@ export function clearCardDeferral(stateDir, identifier) {
  */
 export function markDeferralAlerted(stateDir, identifier, code, now) {
   const id = String(identifier ?? "").trim();
-  const { value } = readDeferralLedger(stateDir);
-  const entry = value.cards[id];
-  if (entry === undefined || entry === null) return { ok: true, marked: false, error: null };
-  entry.alerted_code = String(code ?? entry.code ?? "");
-  entry.alerted_at = typeof now === "string" && now !== "" ? now : new Date().toISOString();
-  const written = writeDeferralLedger(stateDir, value);
-  return { ok: written.ok, marked: true, error: written.error };
+  const updated = deferralStore.update(stateDir, (value) => {
+    const entry = value.cards[id];
+    if (entry === undefined || entry === null) return { value, changed: false, result: false };
+    entry.alerted_code = String(code ?? entry.code ?? "");
+    entry.alerted_at = typeof now === "string" && now !== "" ? now : new Date().toISOString();
+    return { value, changed: true, result: true };
+  });
+  return { ok: updated.ok, marked: updated.result === true, error: updated.error };
 }
 
 /**

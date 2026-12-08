@@ -40,6 +40,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { LOOP_ACTOR_KINDS } from "../../../src/foundation/actor-kinds.mjs";
 import { AGENT_DIRS, resolveKindConfigPath } from "../../../src/foundation/agent-paths.mjs";
 import { loadRoles } from "../../../src/foundation/roles.mjs";
 import { effectiveScanAgents } from "../../../src/orchestrator/options.mjs";
@@ -77,7 +78,7 @@ export const SCHEDULERS = Object.freeze(["auto", "launchd", "systemd", "cron"]);
  */
 const GUARDED_ACTIONS = new Set(["enable", "disable", "restart-if-changed"]);
 /** The actor kinds that run the supervisor. */
-export const LOOP_KINDS = Object.freeze(["claude", "codex", "pi"]);
+export const LOOP_KINDS = LOOP_ACTOR_KINDS;
 /** Every systemd user unit the loop installs — copied before `daemon-reload`. */
 export const SYSTEMD_UNITS = Object.freeze([
   "meerkat-taskpanel-ping.service",

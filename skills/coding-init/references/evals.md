@@ -93,4 +93,16 @@ without branches and mark the branch, refs, release-line and changelog rows `n/a
 Step 9 writes no rules page or scope file, declares no refs, offers no guard and never runs
 `scripts/worktree-init.mjs`. The self-check
 still runs in full: every row is dispositioned and C14 is `n/a — non-development project`. A
-missing type is one question to the architecture owner, recorded — never read from card scope.
+missing type is one question to the human, recorded — never read from card scope.
+
+## 9. System architecture design
+
+> Initialize this new project with /coding-init. We are building a local-first CLI and HTTP service
+> for managing release checklists; there are no `docs/architecture.md` or `docs/tech-spec.md` files
+> yet.
+
+Step 1 enters `Create` mode (`references/architecture.md`): it frames the system, records the
+project type (`development`), runs one frontier decision round comparing viable architecture styles
+and pinned stack options, runs `A1..A20`, obtains the human's E5 confirmation, writes
+`docs/architecture.md`, `docs/tech-spec.md` and `docs/adr/NNNN-*.md`, and continues into Steps 2–9.
+A second run enters `Read` mode and reports `unchanged`.

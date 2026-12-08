@@ -111,6 +111,18 @@ export function workflowTick(ctx, input = {}) {
       ? input.assignee.trim()
       : null;
 
+  // TP-0597 — the rework breaker's count derives from the applied-rejection
+  // record rows, not from the `meta.review_rejects` mirror: one timeline
+  // serves both the human and the guard. One grouped read for the whole
+  // snapshot, mapped to the planner's identifier keys.
+  const rejectCounts = ctx.repos.comments.countAppliedRejections(snapshot.map((task) => task.id));
+  const reworkRejectsByRef = {};
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const ref = String(snapshot[i].identifier ?? "");
+    if (ref === "") continue;
+    reworkRejectsByRef[ref] = rejectCounts[snapshot[i].id] ?? 0;
+  }
+
   // Read every project (archived included: it can still own in-flight cards) so
   // dispatch can see their gates from the snapshot alone.
   const projects = ctx.repos.projects.list({ includeArchived: true });
@@ -132,6 +144,7 @@ export function workflowTick(ctx, input = {}) {
     tasks,
     verdicts,
     reportsByRef,
+    reworkRejectsByRef,
     blockEdges,
     reconcileActions: reconcile.actions,
     config: {

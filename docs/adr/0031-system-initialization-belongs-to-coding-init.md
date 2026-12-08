@@ -4,6 +4,10 @@
 
 Accepted — 2026-11-19.
 
+> **Note (2026-12-07):** **Superseded in part by [ADR 0047](0047-architecture-design-belongs-to-coding-init.md).**
+> System architecture design moved from `linus` into `coding-init` Step 1; the system-initialization
+> and remote-push CI gate clauses stand.
+
 ## Context
 
 ADR 0007 moved the security toolchain to Linus and closed a reachability gap, but the

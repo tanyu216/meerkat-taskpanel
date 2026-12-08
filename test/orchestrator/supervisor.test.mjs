@@ -47,7 +47,10 @@ import {
 } from "../../src/foundation/scheduling.mjs";
 import { emptySlaLedger, planSlaPatrol } from "../../src/foundation/sla-patrol.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
-import { startKillDeadlineMs } from "../../src/foundation/loop-state.mjs";
+import {
+  DISPATCH_REJECT_REASONS,
+  startKillDeadlineMs,
+} from "../../src/foundation/loop-state.mjs";
 import { main as supervisorMain, runDaemon } from "../../src/orchestrator/supervisor.mjs";
 import { agentPaths, defaultRepo, parseArgs, selectMode } from "../../src/orchestrator/options.mjs";
 import { loadSlaLedger, readPeerLastOk, readPeerMarker, saveLastOk, saveSlaLedger } from "../../src/orchestrator/runtime.mjs";
@@ -312,6 +315,166 @@ describe("planClaimIdentity (pure)", () => {
       { ...ctx, defaultAgent: "Jobs", scanAgent: "Jobs" },
     );
     assert.deepEqual(plan, { kind: "claim", agent: "Jobs" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Pure: the rejection code is named at the deciding branch (TP-0601)
+// ---------------------------------------------------------------------------
+
+describe("planClaimIdentity — the rejection code rides the defer (TP-0601)", () => {
+  // Same fixtures as the decision tests above; these pin the *naming*: every
+  // defer carries a `DISPATCH_REJECT_REASON` member beside its prose, decided
+  // at the branch — nothing downstream may reverse-parse `why` to recover one.
+  const role = (id, agent, lanes, installedOn = ["claude"]) => ({ id, agent, lanes, installedOn });
+  const LINUS = role("linus", "Linus", ["worker"]);
+  const WORKER = role("worker", "Worker", ["worker"]);
+  const REVIEWER = role("reviewer", "Reviewer", ["reviewer"]);
+  const roleSet = { roles: [LINUS, WORKER, REVIEWER] };
+  const ctx = {
+    roleSet,
+    primaryKind: "claude",
+    kindOrder: ["claude", "codex", "pi"],
+    kindAvailable: () => true,
+    defaultAgent: "Worker",
+  };
+  const card = (overrides = {}) => ({
+    identifier: "T-1",
+    reason: "stale_any",
+    assignee: "Linus",
+    assignee_id: "a-linus",
+    assignee_kind: "agent",
+    ...overrides,
+  });
+  const codeOf = (plan) => plan.code;
+
+  it("names CLAIM_IDENTITY_MISSING when nobody can claim", () => {
+    assert.equal(
+      codeOf(planClaimIdentity({ identifier: "T-1", reason: "ready" }, { ...ctx, scanAgent: null, defaultAgent: null })),
+      "CLAIM_IDENTITY_MISSING",
+    );
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: null, assignee_id: null, assignee_kind: null, reason: "unassigned" }), {
+        ...ctx,
+        defaultAgent: null,
+        scanAgent: null,
+      })),
+      "CLAIM_IDENTITY_MISSING",
+    );
+  });
+
+  it("names REVIEW_UNASSIGNED for an unassigned review card", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: null, assignee_id: null, assignee_kind: null, review_of: "T-9" }), ctx)),
+      "REVIEW_UNASSIGNED",
+    );
+  });
+
+  it("names ASSIGNEE_HUMAN for a person-owned card", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Terry", assignee_kind: "human" }), ctx)),
+      "ASSIGNEE_HUMAN",
+    );
+  });
+
+  it("names ASSIGNEE_WRONG_LANE for a role-lane misroute", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Reviewer", assignee_id: "a-rev" }), ctx)),
+      "ASSIGNEE_WRONG_LANE",
+    );
+  });
+
+  it("names HOLDER_ONLY_WINDOW for both stale_same variants", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ reason: "stale_same" }), { ...ctx, scanAgent: "Jobs" })),
+      "HOLDER_ONLY_WINDOW",
+    );
+    assert.equal(
+      codeOf(planClaimIdentity(
+        card({ assignee: null, assignee_id: null, assignee_kind: null, reason: "stale_same" }),
+        { ...ctx, scanAgent: "Jobs" },
+      )),
+      "HOLDER_ONLY_WINDOW",
+    );
+  });
+
+  it("names REVIEWER_ROLE_MISSING and ROLE_NO_PLATFORM on the review lane", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Ghost", assignee_id: "a-ghost", review_of: "T-9" }), ctx)),
+      "REVIEWER_ROLE_MISSING",
+    );
+    assert.equal(
+      codeOf(planClaimIdentity(
+        card({ assignee: "Reviewer", assignee_id: "a-rev", review_of: "T-9" }),
+        { ...ctx, kindAvailable: () => false },
+      )),
+      "ROLE_NO_PLATFORM",
+    );
+  });
+
+  it("names ROLE_NOT_INSTALLED and ROLE_NO_PLATFORM for a work card that cannot run", () => {
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Ghost", assignee_id: "a-ghost", reason: "ready" }), ctx)),
+      "ROLE_NOT_INSTALLED",
+    );
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Linus", reason: "ready" }), {
+        ...ctx,
+        kindAvailable: () => false,
+      })),
+      "ROLE_NO_PLATFORM",
+    );
+  });
+
+  it("names the Worker fallback's refusals, not a new family", () => {
+    // No Worker role installed at all.
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Ghost", assignee_id: "a-ghost" }), {
+        ...ctx,
+        roleSet: { roles: [LINUS, REVIEWER] },
+      })),
+      "ROLE_NOT_INSTALLED",
+    );
+    // A Worker role that no available kind carries.
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Ghost", assignee_id: "a-ghost" }), {
+        ...ctx,
+        kindAvailable: () => false,
+      })),
+      "ROLE_NO_PLATFORM",
+    );
+    // The fallback would collapse onto the assignee — the same "cannot run" answer.
+    assert.equal(
+      codeOf(planClaimIdentity(card({ assignee: "Worker", assignee_id: "a-worker" }), {
+        ...ctx,
+        kindAvailable: () => false,
+      })),
+      "ROLE_NO_PLATFORM",
+    );
+  });
+
+  it("keeps every code a DISPATCH_REJECT_REASON member", () => {
+    const samples = [
+      planClaimIdentity({ identifier: "T-1", reason: "ready" }, { ...ctx, scanAgent: null, defaultAgent: null }),
+      planClaimIdentity(card({ assignee: "Terry", assignee_kind: "human" }), ctx),
+      planClaimIdentity(card({ assignee: "Ghost", assignee_id: "a-ghost", reason: "ready" }), ctx),
+    ];
+    for (const plan of samples) {
+      if (plan.kind !== "defer") continue;
+      assert.ok(
+        DISPATCH_REJECT_REASONS.includes(plan.code),
+        `${plan.code} is a member, not prose`,
+      );
+    }
+  });
+
+  it("planPatrolClaim maps an unreadable alert age to CLAIM_IDENTITY_MISSING", () => {
+    const plan = planPatrolClaim(
+      { identifier: "TP-1", assignee: { display_name: "Linus", kind: "agent" }, review_of: null },
+      { ...ctx, ageMs: Number.NaN },
+    );
+    assert.equal(plan.kind, "defer");
+    assert.equal(plan.code, "CLAIM_IDENTITY_MISSING");
   });
 });
 
@@ -802,6 +965,15 @@ describe("wakeCommand (pure)", () => {
 
     const resumed = wakeCommand({ actorKind: "pi", prompt: "do T-1", resumeSid: "sid-9" });
     assert.deepEqual(resumed.args, ["--print", "--session", "sid-9", "do T-1"]);
+  });
+
+  it("builds a headless antigravity wake (`agy -p`), resuming with `--resume` when an id is known", () => {
+    const fresh = wakeCommand({ actorKind: "antigravity", prompt: "do T-1" });
+    assert.equal(fresh.command, "agy");
+    assert.deepEqual(fresh.args, ["-p", "do T-1"]);
+
+    const resumed = wakeCommand({ actorKind: "antigravity", prompt: "do T-1", resumeSid: "sid-9" });
+    assert.deepEqual(resumed.args, ["-p", "do T-1", "--resume", "sid-9"]);
   });
 
 });
@@ -3660,7 +3832,7 @@ describe("parseArgs — the writer identity and roles root", () => {
 
   it("exposes the director skill path for every actor kind", () => {
     const paths = agentPaths("/home/alice", "pi");
-    assert.equal(paths.directorSkill, "/home/alice/.agents/skills/meerkat-director");
+    assert.equal(paths.directorSkill, "/home/alice/.agents/skills/director");
     assert.equal(Object.hasOwn(paths, "loopRoles"), false, "roles no longer live in the skill tree");
   });
 });

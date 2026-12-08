@@ -14,6 +14,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  LOOP_ACTOR_KINDS,
+} from "../../src/foundation/actor-kinds.mjs";
+import {
   DESIGN_PLATFORMS,
   authorLabel,
   cardBadgeOf,
@@ -24,17 +27,23 @@ import {
   platformOfKind,
 } from "../../web/src/lib/actor-kind.js";
 
-const NINE = ["claude", "codex", "cursor", "opencode", "pi", "openclaw", "grok", "hermes", "gemini"];
+const PLATFORMS = ["claude", "codex", "cursor", "opencode", "pi", "openclaw", "grok", "hermes", "gemini", "antigravity"];
 
 describe("DESIGN_PLATFORMS", () => {
-  it("names the nine platforms the board gives a badge and a colour to", () => {
-    assert.deepEqual([...DESIGN_PLATFORMS], NINE);
+  it("names the ten platforms the board gives a badge and a colour to", () => {
+    assert.deepEqual([...DESIGN_PLATFORMS], PLATFORMS);
+  });
+
+  it("covers every loop actor kind plus openclaw from foundation/actor-kinds", () => {
+    for (const kind of [...LOOP_ACTOR_KINDS, "openclaw"]) {
+      assert.ok(DESIGN_PLATFORMS.includes(kind), `DESIGN_PLATFORMS missing ${kind}`);
+    }
   });
 });
 
 describe("platformOfKind", () => {
   it("returns every platform, and nothing for the generic kinds", () => {
-    for (const platform of NINE) {
+    for (const platform of PLATFORMS) {
       assert.equal(platformOfKind(platform), platform);
       assert.equal(kindLabel(platform), "agent");
       assert.equal(isAgentKind(platform), true);
@@ -45,7 +54,7 @@ describe("platformOfKind", () => {
 
 describe("cardBadgeOf — a card badge reads the card's own snapshot", () => {
   it("states the platform the snapshot names", () => {
-    for (const platform of NINE) {
+    for (const platform of PLATFORMS) {
       assert.deepEqual(cardBadgeOf(platform), { platform });
     }
   });

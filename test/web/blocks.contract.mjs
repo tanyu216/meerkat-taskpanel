@@ -138,6 +138,7 @@ export const DOMAINS = Object.freeze({
     "grok",
     "hermes",
     "gemini",
+    "antigravity",
   ]),
   /**
    * Sidebar navigation (B03). M1 appends `waiting` — the one deliberate
@@ -3404,6 +3405,64 @@ const BLOCKS = [
       { kind: "manual", note: "`[data-waiting-action]` names the human's act (Answer / Unblock / Accept) and `[data-waiting-preview]` carries the ask — the triggering question's first sentence, or the delivery round and acceptance count. Every row carries exactly one of each; the texts are measured live in `web/scripts/dom-smoke.mjs`." },
     ],
   },
+
+  /* TP-0613 — the Active-agents design round's role observability view (B28).
+     `prototype-only` for now: the design baseline holds the block and P4
+     (TP-0614) ships it. When P4 lands it flips this entry to `active`, moves
+     the roster's state attributes per `design/fidelity-agents-view.md` §2,
+     and extends `DOMAINS.NAV` with `agents` (the sidebar's fifth destination,
+     the same kind of frozen-baseline extension M1's `waiting` was). */
+  {
+    id: "B28",
+    title: "Agents view",
+    root: "[data-agents-view]",
+    scope: "shell",
+    status: "prototype-only",
+    required: [
+      "[data-agents-view]",
+      "[data-agents-head]",
+      "[data-agents-title]",
+      "[data-agents-roster]",
+      "[data-agents-row]",
+      "[data-agents-select]",
+      "[data-agents-metric]",
+      "[data-agents-runs]",
+      "[data-agents-runs-title]",
+      "[data-agents-runs-role]",
+      "[data-agents-runs-unselected]",
+      "[data-agents-runs-empty]",
+      "[data-agents-runs-body]",
+      "[data-agents-run-group]",
+      "[data-agents-run]",
+      "[data-agents-run-id]",
+      "[data-agents-run-cost]",
+      "[data-agents-run-started]",
+    ],
+    states: [
+      "[data-agents-now]",
+      "[data-agents-runs-role]",
+      "[data-agents-run-group]",
+    ],
+    rules: [
+      { kind: "count", selector: "[data-agents-view]", equals: 1 },
+      { kind: "count", selector: "[data-agents-select]", within: "[data-agents-row]", equals: 1 },
+      // The five decided metrics — 7-day turns, outcome, duration p50/p90,
+      // cost, last active — are the domain, not the demo's shape.
+      { kind: "count", selector: "[data-agents-metric]", within: "[data-agents-row]", equals: 5 },
+      {
+        kind: "manual",
+        note: "The selected role rides on the root's `data-agents-role` (present = scoped, absent = the overview face); every row's select button restates `aria-current` from it in one renderer pass, exactly B04's value-driven shape. Measured in `design/fidelity-agents-view.md` and live once P4 lands.",
+      },
+      {
+        kind: "manual",
+        note: "A metric cell with no data behind it renders an em dash and names the reason on `title` (P2's contract: missing data never becomes 0); cost is the claude platform's alone, so the other platforms state the em dash permanently. Measured live once P4 lands.",
+      },
+      {
+        kind: "manual",
+        note: "The run rows reuse the drawer session segment's materials (platform badge, session id, outcome, duration, cost, started) in row form with a shared head grid; the empty state is press-reachable (the demo's linus holds no runs in the window).",
+      },
+    ],
+  },
 ];
 
 /**
@@ -3632,14 +3691,14 @@ const CONSISTENCY_ITEMS = [
 export const STALE_PROSE_COUNTS = Object.freeze([
   Object.freeze({
     claim: "252 `data-i18n*` hooks",
-    measured: 890,
-    detail: "583 `data-i18n` + 195 `-arg` + 88 `-aria-label` + 17 `-title` + 7 `-placeholder`",
+    measured: 1004,
+    detail: "653 `data-i18n` + 218 `-arg` + 94 `-aria-label` + 32 `-title` + 7 `-placeholder` (re-pinned by TP-0613's design round)",
     verdict: "stale",
   }),
   Object.freeze({
     claim: "198 catalogue keys",
-    measured: 339,
-    detail: "en = 339 and zh = 339, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
+    measured: 354,
+    detail: "en = 354 and zh = 354, mirrored 1:1 — the prototype `MESSAGES` count; the shipped extraction drops the prototype-only keys",
     verdict: "stale",
   }),
   Object.freeze({

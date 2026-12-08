@@ -58,28 +58,32 @@ describe("resolveWorkflowConfig", () => {
     });
   });
 
-  it("prefers flag > env > file > default", () => {
+  it("prefers flag > env > file > default, with every breaker clamped to its constant", () => {
+    // TP-0595 — the three breaker bounds (rework rounds, per-pass write cap,
+    // evolution default cap) resolve **tighten-only**: a stored value at or
+    // below the constant is honored, anything above it clamps back to the
+    // constant. The slice stays a free cadence inside its band.
     const file = {
       MEERKAT_TASKPANEL_WORKFLOW: "no",
       MEERKAT_TASKPANEL_WORKFLOW_MAX_ACTIONS: "7",
-      MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS: "6",
+      MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS: "3",
       MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS: "4",
-      MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS: "40",
+      MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS: "6",
     };
     const env = {
       MEERKAT_TASKPANEL_WORKFLOW: "yes",
       MEERKAT_TASKPANEL_WORKFLOW_MAX_ACTIONS: "9",
-      MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS: "5",
+      MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS: "2",
       MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS: "3",
-      MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS: "30",
+      MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS: "5",
     };
     assert.deepEqual(resolveWorkflowConfig({ env, file }), {
       workflow: true,
       maxActions: 9,
       reviewAgingMs: 3_600_000,
-      reworkMaxRounds: 5,
+      reworkMaxRounds: 2,
       evolutionSliceRounds: 3,
-      evolutionMaxRounds: 30,
+      evolutionMaxRounds: 5,
     });
     assert.deepEqual(
       resolveWorkflowConfig({
@@ -89,7 +93,7 @@ describe("resolveWorkflowConfig", () => {
           reviewAgingMinutes: "30",
           reworkMaxRounds: "2",
           evolutionSliceRounds: 2,
-          evolutionMaxRounds: 20,
+          evolutionMaxRounds: 4,
         },
         env,
         file,
@@ -100,17 +104,57 @@ describe("resolveWorkflowConfig", () => {
         reviewAgingMs: 1_800_000,
         reworkMaxRounds: 2,
         evolutionSliceRounds: 2,
-        evolutionMaxRounds: 20,
+        evolutionMaxRounds: 4,
       },
     );
     assert.deepEqual(resolveWorkflowConfig({ file }), {
       workflow: false,
       maxActions: 7,
       reviewAgingMs: 3_600_000,
-      reworkMaxRounds: 6,
+      reworkMaxRounds: 3,
       evolutionSliceRounds: 4,
-      evolutionMaxRounds: 40,
+      evolutionMaxRounds: 6,
     });
+  });
+
+  it("clamps a relax attempt to the breaker's constant; a tightening is honored", () => {
+    // Old deployments keep the keys (installed units still pass them); a
+    // stored value past the constant is absorbed, never applied (TP-0595:
+    // keep reading, never relax). The schema band [1,64] below still refuses
+    // malformed values — only the *relax direction* is clamped.
+    assert.equal(
+      resolveWorkflowConfig({ env: { MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS: "999" } }).reworkMaxRounds,
+      4,
+    );
+    assert.equal(
+      resolveWorkflowConfig({ flags: { reworkMaxRounds: "10" } }).reworkMaxRounds,
+      4,
+    );
+    assert.equal(
+      resolveWorkflowConfig({ env: { MEERKAT_TASKPANEL_WORKFLOW_MAX_ACTIONS: "50" } }).maxActions,
+      20,
+    );
+    assert.equal(resolveWorkflowConfig({ flags: { workflowMaxActions: 999 } }).maxActions, 20);
+    assert.equal(
+      resolveWorkflowConfig({ file: { MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS: "13" } })
+        .evolutionMaxRounds,
+      12,
+      "a default-fill above 12 is the operator minting a safety cap nobody froze",
+    );
+    assert.equal(
+      resolveWorkflowConfig({ env: { MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS: "64" } })
+        .evolutionMaxRounds,
+      12,
+      "even the band's end clamps: 64 stays reachable only through a person's freeze on the card",
+    );
+    // Tightening still works — that is the retained operator channel.
+    assert.equal(resolveWorkflowConfig({ flags: { reworkMaxRounds: "1" } }).reworkMaxRounds, 1);
+    assert.equal(resolveWorkflowConfig({ flags: { workflowMaxActions: "1" } }).maxActions, 1);
+    assert.equal(
+      resolveWorkflowConfig({ env: { MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS: "1" } })
+        .evolutionMaxRounds,
+      1,
+    );
   });
 
   it("refuses an out-of-range evolution value instead of clamping it", () => {
@@ -138,17 +182,14 @@ describe("resolveWorkflowConfig", () => {
         `${key}=${value} must be refused`,
       );
     }
-    // The band's ends are inclusive.
+    // The slice cadence band's end is inclusive.
     assert.equal(
       resolveWorkflowConfig({ env: { MEERKAT_TASKPANEL_EVOLUTION_SLICE_ROUNDS: "1" } })
         .evolutionSliceRounds,
       1,
     );
-    assert.equal(
-      resolveWorkflowConfig({ env: { MEERKAT_TASKPANEL_EVOLUTION_MAX_ROUNDS: "64" } })
-        .evolutionMaxRounds,
-      64,
-    );
+    // The max_rounds band end is clamped by the constitutional default (the
+    // relax-clamp test above); only malformed values refuse here.
   });
 
   it("ignores an unreadable value and falls through", () => {

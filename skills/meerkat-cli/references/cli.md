@@ -52,11 +52,14 @@ a missing skill, an unsupported Node) — a service manager must not restart it.
 |---|---|
 | `issue create` | See [cli/issue.md](cli/issue.md). |
 | `issue list [--project] [--status <s>]… [--assignee <name>\|--assignee-id <id>] [--parent <ref>] [--kind <kind>] [--label <label>]… [--target <value>] [--meta <key>=<value>]… [--review-of <ref>] [--identifier <ref>]… [--active] [--counts] [--limit] [--include-archived] [--order-debug]` | See [cli/issue.md](cli/issue.md). |
-| `issue candidates --assignee <name> [--stale] [--include-unassigned] [--order-debug]` | See [cli/issue.md](cli/issue.md). Each row carries `assignee`/`assignee_id`/`assignee_kind`. |
-| `issue get <id\|identifier> [--limit <n>]` | See [cli/issue.md](cli/issue.md). Carries the full card plus its comments, reports, relations, sessions and attachments in one read. |
+| `issue candidates --assignee <name> [--stale] [--include-unassigned] [--order-debug]` | See [cli/issue.md](cli/issue.md). |
+| `issue get <id\|identifier> [--limit <n>]` | See [cli/issue.md](cli/issue.md). |
 | `issue update <ref> [--title] [--description-file <path\|->] [--priority] [--kind] [--label]… [--meta k=v]… [--goal <text>] [--criterion <text>]… [--criterion-command <text>=<cmd>]… [--evolution-slice-rounds <n>] [--evolution-max-rounds <n>] [--evolution-freeze] [--acceptance <text>]… [--drop-acceptance <text>]… [--acceptance-revision <n>] [--acceptance-mode off\|auto\|human [--reason "<why>"]]` | See [cli/issue.md](cli/issue.md). |
 | `issue move <ref> <status> [--allow-steal --reason "<why>"] [--no-report --reason "<why>"] [--awaiting-reason E1..E5] [--question "<text>"] [--blocked-reason <word>]` | See [cli/issue.md](cli/issue.md). |
 | `issue reopen <ref> --reason "<why>"` | See [cli/issue.md](cli/issue.md). |
+| `issue hold <ref> --code <code> [--blocked-reason <class>] [--reason "<why>"] [--body "<text>" \| --file <path\|->] [--hold-at <iso>]` | See [cli/issue.md](cli/issue.md). |
+| `issue release <ref> [--reason "<why>"] [--body "<text>" \| --file <path\|->]` | See [cli/issue.md](cli/issue.md). |
+| `issue settle <ref> --outcome <kind> [--review-ref <ref>] [--meta k=v]… [--must-fix "<text>"]… [--review-note "<text>"] [--body "<text>" \| --file <path\|->]` | See [cli/issue.md](cli/issue.md). |
 | `issue claim <ref> [--check-blockers] [--allow-steal --reason "<why>"]` | See [cli/issue.md](cli/issue.md). |
 | `issue heartbeat <ref>` | See [cli/issue.md](cli/issue.md). |
 | `issue wait <ref> [--question <comment-id>] [--timeout <ms>] [--interval <ms>] [--heartbeat <sec>]` | See [cli/issue.md](cli/issue.md). |
@@ -205,13 +208,14 @@ wedge, SIGKILLs on a later ping if the pool survives, and the service manager re
 `unresponsive`. `--workflow <yes|no>` applies the
 board's plan; the review card's assignee selects the reviewer role, and `--reviewer` is a
 deprecated no-op;
-`--workflow-max-actions` and `--review-aging-minutes` bound workflow execution and
-silent-review escalation, and `--rework-max-rounds` sets how many review rejections since the
-last hold before the loop parks a card as `blocked`/`decision`. For an evolution whose frozen
-brief sets no budget, `--evolution-slice-rounds <n>` (1..12, default 12) is the director
-checkpoint cadence and `--evolution-max-rounds <n>` (1..64, default 12) is the safety cap —
-the only evolution budget; a card's own frozen value always wins, and an out-of-range value
-fails fast. `--workspace <worktree|shared>` says where a card runs: its own
+`--review-aging-minutes` ages a silent review into an alert. The breaker bounds are
+constitution (TP-0595): tightening applies, anything above the constant clamps back —
+`--workflow-max-actions` (per pass, 20) and `--rework-max-rounds` (rejections before a
+card parks, 4). For an evolution with no frozen budget, `--evolution-slice-rounds <n>`
+(1..12, default 12) is the checkpoint cadence; `--evolution-max-rounds <n>` (1..64,
+default 12) is the safety-cap default fill — malformed values refuse, and 13..64 stays
+a person's freeze, which wins.
+`--workspace <worktree|shared>` says where a card runs: its own
 worktree and lane branch (the default) or the project checkout. `--landing <integration|checkout>`
 says where acceptance lands: the project's own `.worktrees/.integration` worktree, advancing
 `merge_ref` without merging into the human's checkout (the default), or the old in-checkout
@@ -237,6 +241,21 @@ complete, not capped. `--trail-limit` bounds the comment-trail reads.
 | `role sync --file <path\|->` | See [cli/ops.md](cli/ops.md). |
 | `role record --file <path\|-> [--home <dir>] [--updated-by <name>] [--dry-run]` | See [cli/ops.md](cli/ops.md). |
 | `role migrate <id> --to <kind> [--from <kind>] [--home <dir>] [--force] [--confirm-remove] [--dry-run]` | See [cli/ops.md](cli/ops.md). |
+
+### `skill`
+
+The foreign-skill origin ledger (`<config root>/skills.json`, host-local, never board state):
+`origin{type,url}` + the content hash at record time, so upstream drift, forks and dead sources
+are named states. All verbs local; `verify`/`refresh` resolve git origins (a shallow clone; a
+local path answers offline).
+
+| Command | Purpose |
+|---|---|
+| `skill list [--json]` | Recorded skills: origin, hash, stamps. |
+| `skill record <dir> --origin <url> [--type git] [--path <sub>] [--ref <ref>] [--updated-by <name>]` | Record, or re-record (adopt the current content as the baseline). |
+| `skill verify [<name>] [--json]` | Per skill: `current` / `upstream_update` / `local_fork` / `source_dead` / `missing`. |
+| `skill refresh <name>` | Swap content from the origin, identity kept; refuses a fork **before any request**. |
+| `skill forget <name>` | Drop the entry; the dir stays. |
 
 ### `worktree`
 

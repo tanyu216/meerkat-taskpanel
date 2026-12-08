@@ -173,16 +173,18 @@ describe("skill definitions", () => {
     for (const required of [
       "meerkat-cli",
       "meerkat-chat",
-      "meerkat-director",
+      "director",
       "meerkat-setup",
       "coding-init",
-      "jobs",
-      "linus",
-      "turing",
+      "developer",
+      "tester",
       "reviewer",
       "worker",
     ]) {
       assert.ok(names.includes(required), `${required} must be present`);
+    }
+    for (const retired of ["meerkat-director", "jobs", "linus", "turing"]) {
+      assert.equal(names.includes(retired), false, `${retired} must be retired`);
     }
     for (const result of results) {
       assert.ok(

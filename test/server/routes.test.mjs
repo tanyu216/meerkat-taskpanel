@@ -1012,6 +1012,9 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
       role_skill: "linus",
       role_skill_source: "host-inject",
       skills: [],
+      // TP-0589 · BM-15 — the receipt is derived at the wire boundary: a role
+      // skill with no observed evidence reads `not_delivered`.
+      delivery_receipt: [{ name: "linus", hash: null, delivery: "not_delivered" }],
       tokens: { input: null, output: null, cache_read: null, cache_write: null },
       cost_usd: null,
       duration: {

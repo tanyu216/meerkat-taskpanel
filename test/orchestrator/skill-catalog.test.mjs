@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
@@ -217,5 +217,41 @@ describe("skill catalog — the pure command helpers", () => {
     assert.deepEqual(skillDocumentPathsInCommand("cat README.md && cat SKILL.md"), ["SKILL.md"]);
     assert.deepEqual(skillDocumentPathsInCommand(""), []);
     assert.deepEqual(skillDocumentPathsInCommand(undefined), []);
+  });
+});
+
+describe("skill catalog — the delivery identity (TP-0589 · BM-15)", () => {
+  it("byName resolves a skill's directory, and dirHash memoizes one fingerprint per dir", (t) => {
+    const dir = fixture(t);
+    const home = join(dir, "home");
+    const skillDir = skill(join(home, ".claude", "skills"), "meerkat");
+    writeFileSync(join(skillDir, "reference.md"), "details\n", "utf8");
+    const catalog = buildSkillCatalog({ home, cwd: dir, actorKind: "claude" });
+
+    const hit = catalog.byName.get("meerkat");
+    assert.ok(hit, "a catalog hit carries the by-name entry");
+    assert.equal(dirname(hit.path), skillDir);
+
+    const hash = catalog.dirHash(skillDir);
+    assert.equal(hash, catalog.dirHash(skillDir), "one dir hashes once per catalog");
+    assert.equal(hash, catalog.dirHash(join(skillDir, "..", "meerkat")), "the memo keys on the exact dir string");
+    assert.match(hash, /^[0-9a-f]{64}$/, "the hash is the skillFingerprint sha256");
+    assert.equal(catalog.dirHash(join(dir, "not-a-skill")), null, "an unreadable dir hashes to null");
+  });
+
+  it("a name discovered under two roots keeps the first hit — one name, one receipt row", (t) => {
+    const dir = fixture(t);
+    const home = join(dir, "home");
+    const project = join(dir, "project");
+    skill(join(home, ".claude", "skills"), "twin");
+    skill(join(project, ".claude", "skills"), "twin");
+
+    const catalog = buildSkillCatalog({ home, cwd: project, actorKind: "claude" });
+    assert.equal(catalog.count, 2, "both directories are catalog entries");
+    assert.equal(
+      catalog.byName.get("twin").path,
+      join(home, ".claude", "skills", "twin", "SKILL.md"),
+      "the home root is scanned first, so it is the kept hit",
+    );
   });
 });
