@@ -232,6 +232,13 @@ export const LANE_ENV = "TASKCTL_LANE";
 export const CONFIG_DIR_ENV = "MEERKAT_TASKPANEL_CONFIG_DIR";
 /** The loop's state directory override (`foundation/state-dir.mjs`). */
 export const STATE_DIR_ENV = "MEERKAT_TASKPANEL_STATE_DIR";
+/**
+ * Set to `off` to stop the loop's runtime directory GC (TP-0585) entirely —
+ * the sweeper that retires `.meerkat/<id>/` task dirs and `loop/` debris under
+ * the advisory-lock liveness rule. A GC that removes directories must have a
+ * kill switch; everything else about it is a recorded constant.
+ */
+export const RUNTIME_GC_ENV = "MEERKAT_TASKPANEL_RUNTIME_GC";
 
 /**
  * Keys `.env` may carry. Anything else in our namespaces is a typo; keys
@@ -305,6 +312,7 @@ export const LOOP_CONFIG_KEYS = Object.freeze([
   "MEERKAT_TASKPANEL_REVIEW_AGING_MINUTES",
   "MEERKAT_TASKPANEL_REWORK_MAX_ROUNDS",
   "MEERKAT_TASKPANEL_ROLES_DIR",
+  RUNTIME_GC_ENV,
   "MEERKAT_TASKPANEL_SESSION_MAX_AGE",
   "MEERKAT_TASKPANEL_SESSION_POLL_MS",
   "MEERKAT_TASKPANEL_SESSION_POOL_MAX",

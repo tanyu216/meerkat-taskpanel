@@ -1739,7 +1739,6 @@ const WORKFLOW_NOTIFY_TYPES = new Set([
   "review_done_but_original_open",
   "verdict_unreadable",
   "verdict_conflict",
-  "review_report_not_by_reviewer",
   "review_aging",
   "review_retries_exhausted",
   "original_unseen",

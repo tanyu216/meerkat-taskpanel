@@ -1,4 +1,4 @@
-# 0048 — The decision lane's board surface is an allowlist
+# 0049 — The decision lane's board surface is an allowlist
 
 - **Status:** Accepted (2026-12-04)
 - **Context:** ADR 0023 made the director lane read-only at the *file-tool* level

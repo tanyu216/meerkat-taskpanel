@@ -26,6 +26,7 @@ import { describe, it } from "node:test";
 
 import { baseEnv } from "../helpers/base-env.mjs";
 import { processStartToken } from "../../src/foundation/daemon-state.mjs";
+import { probeDirLock } from "../../src/foundation/dir-lock.mjs";
 import { skillFingerprint } from "../../src/foundation/roles.mjs";
 import { createClaudePool } from "../../src/orchestrator/actor-kinds/claude.mjs";
 import {
@@ -370,6 +371,32 @@ describe("session pool", () => {
     assert.equal(cards.filter((entry) => entry.status === "done").length, 2);
     assert.equal(pool.ledger.subagents.filter((entry) => entry.status === "completed").length, 2);
     await pool.stop();
+  });
+
+  // TP-0585 — the loop process holds the card dir's advisory lock for the
+  // whole turn await: the runtime GC never reclaims a dir whose holder is
+  // alive, and a dead pool releases the lock via the kernel.
+  it("holds the card dir's advisory lock across the turn and releases it after", async (t) => {
+    const f = fixture(t);
+    const seen = [];
+    const fake = fakePool({
+      behavior: ({ handle }) => {
+        seen.push(probeDirLock(join(handle.cwd, ".meerkat", "T-9")));
+        return {};
+      },
+    });
+    const pool = createSessionPool({ opts: optsFor(f), kindPool: fake });
+    t.after(() => pool.stop());
+    assert.equal((await pool.start()).ok, true);
+
+    enqueueCard(join(f.dir), card(f, "T-9", f.app));
+    await pool.tick();
+    assert.deepEqual(seen, ["held"], "the turn runs under the dir lock");
+    assert.equal(
+      probeDirLock(join(f.app, ".meerkat", "T-9")),
+      "free",
+      "the lock is released once the row settles",
+    );
   });
 
   // TP-0567 — the lane identity is an environment fact, not a prompt convention:

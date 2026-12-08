@@ -26,7 +26,8 @@ import {
   ROLE_LANE,
   SESSION_STATUS,
 } from "../foundation/board-vocabulary.mjs";
-import { cardDirRel, cardFileRel } from "../foundation/card-brief.mjs";
+import { MEERKAT_PROCESS_DIR, cardDirRel, cardFileRel, taskDirName } from "../foundation/card-brief.mjs";
+import { acquireDirLock } from "../foundation/dir-lock.mjs";
 import {
   STATUS_AWAITING,
   STATUS_BACKLOG,
@@ -2251,9 +2252,41 @@ export function createSessionPool(input = {}) {
       return { outcome, plan: usedPlan };
     };
 
+    /**
+     * TP-0585 — the advisory lock for the card's runtime directory, held from
+     * dispatch until settle. Every card turn names a card and a working
+     * directory (`<dir>/.meerkat/<card>/` is where the brief and the card's
+     * process files live), so the target is well-defined for the worker,
+     * reviewer and director lanes alike; a dispatch without either names no
+     * dir and locks nothing.
+     *
+     * @param {{dir?: string, cards?: Array<{card?: unknown}>}} job
+     * @returns {{release: () => boolean}|null}
+     */
+    function cardDirLockFor(job) {
+      const row = job?.cards?.[0];
+      if (typeof row?.card !== "string" || row.card === "") return null;
+      if (typeof job?.dir !== "string" || job.dir === "") return null;
+      const lock = acquireDirLock(join(job.dir, MEERKAT_PROCESS_DIR, taskDirName(row.card)));
+      if (lock.acquired) return lock;
+      log(
+        `session: ${row.card} runtime dir is held elsewhere (${lock.reason}) — dispatching without the GC lock`,
+        { level: "warn" },
+      );
+      return null;
+    }
+
     // The pulse covers the opener and the card prompt, and is cleared whatever
     // path the turn takes.
     const sendCardJob = async (job) => {
+      // TP-0585 — the loop holds the card's runtime dir advisory lock for the
+      // whole turn: the runtime GC (runtime-gc.mjs) never reclaims a held dir,
+      // and a dead pool's lock is released by the kernel, so the next round
+      // sees the truth without any pid or age bookkeeping. A refusal means a
+      // foreign loop process is running this card's turn: its holder protects
+      // the dir, the board's EXECUTION_ACTIVE guard owns double dispatch, and
+      // the turn proceeds unlocked (a warn line names the anomaly).
+      const dirLock = cardDirLockFor(job);
       const pulse = startCardPulse(job);
       const startedAt = now();
       let outcome = "failed";
@@ -2281,6 +2314,7 @@ export function createSessionPool(input = {}) {
         return result;
       } finally {
         pulse.stop();
+        if (dirLock !== null) dirLock.release();
         // A turn has no wall-clock bound; its duration is the fact that makes a
         // stalled pool visible. One `card_turn` record per finished turn, in
         // the same shape as `skill_opener`: the age distribution is computed

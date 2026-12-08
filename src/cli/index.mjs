@@ -40,7 +40,11 @@ import { exitCodeFor } from "../foundation/transport/errors.mjs";
 import { renderFailure, renderResult } from "./output/index.mjs";
 import { connectBoard, createBoardSession } from "../foundation/transport/session.mjs";
 import { commandUsage, groupUsage, topLevelUsage, versionLine } from "./usage.mjs";
-import { installEntryCrashGuard, isLongLivedEntry } from "../foundation/crash-guard.mjs";
+import {
+  installEntryCrashGuard,
+  isClosedPipeError,
+  isLongLivedEntry,
+} from "../foundation/crash-guard.mjs";
 import { isEntryPoint } from "../foundation/entry-guard.mjs";
 
 /** `--json`, in either spelling. Read from the raw argv so it survives a parse failure. */
@@ -341,6 +345,52 @@ export async function run(argv, io) {
   }
 }
 
+/**
+ * Guard the CLI's stdout/stderr against an early-closing reader (`… | head`).
+ *
+ * Letting the writes drain exposes what `process.exit()` used to hide: a
+ * reader that stops early closes the pipe, and the next chunk surfaces as an
+ * unhandled `'error'` event (`EPIPE`, or `ENOTCONN` on macOS/libuv socketpair
+ * pipes). For a one-shot command the reader asked for no more, so exit 0
+ * quietly. A long-lived entry (the resident pool, the daemon, a subscriber)
+ * has no caller to restart it and must follow the crash guard: swallow the
+ * closed-pipe error and keep running. Any other write error is still a crash,
+ * exactly as it was without a listener.
+ *
+ * @param {{
+ *   streams?: NodeJS.EventEmitter[],
+ *   exit?: (code: number) => void,
+ *   longLived?: () => boolean,
+ * }} [options]
+ * @returns {{uninstall: () => void}}
+ */
+export function installCliStreamGuard(options = {}) {
+  const {
+    streams = [process.stdout, process.stderr],
+    exit = (code) => process.exit(code),
+    longLived = isLongLivedEntry,
+  } = options;
+  const onStreamError = (failure) => {
+    if (!isClosedPipeError(failure)) throw failure;
+    if (longLived()) return;
+    exit(CLI_EXIT.OK);
+  };
+  for (const stream of streams) {
+    if (stream !== null && stream !== undefined && typeof stream.on === "function") {
+      stream.on("error", onStreamError);
+    }
+  }
+  return {
+    uninstall() {
+      for (const stream of streams) {
+        if (stream !== null && stream !== undefined && typeof stream.removeListener === "function") {
+          stream.removeListener("error", onStreamError);
+        }
+      }
+    },
+  };
+}
+
 // Guarded so the module can be imported by tests without running anything.
 if (isEntryPoint(import.meta.url)) {
   // Step 0: the runtime floor. Exit 78 (`EX_CONFIG`): an older runtime can never
@@ -353,26 +403,11 @@ if (isEntryPoint(import.meta.url)) {
 
   // One crash boundary for every CLI command, including the loop entries that
   // run through this dispatch: an escaped rejection leaves a `process_crash`
-  // record instead of a silent non-zero exit. The CLI's own EPIPE listener
+  // record instead of a silent non-zero exit. The CLI's own closed-pipe listener
   // below still exits 0 for a one-shot command; a long-lived entry declares
   // itself (crash-guard's marker) and keeps the guard's swallow instead.
   installEntryCrashGuard(CLI_NAME);
-
-  // Letting the writes drain (below) exposes what `process.exit()` used to hide: a
-  // reader that stops early — `… | head`, `… | jq -c 'first'` — closes the pipe, and
-  // the next chunk surfaces as an unhandled `'error'` event, which would print a
-  // stack trace where every other CLI just stops. For a one-shot command the reader
-  // asked for no more, so there is nothing to report and nothing failed. A
-  // long-lived entry (the resident pool, the daemon, a subscriber) has no caller to
-  // restart it and must follow the crash guard: swallow the EPIPE and keep running.
-  // Any other write error is still a crash, exactly as it was without a listener.
-  for (const stream of [process.stdout, process.stderr]) {
-    stream.on("error", (failure) => {
-      if (failure?.code !== "EPIPE") throw failure;
-      if (isLongLivedEntry()) return;
-      process.exit(CLI_EXIT.OK);
-    });
-  }
+  installCliStreamGuard();
 
   const code = await run(process.argv.slice(2), {
     stdout: (text) => process.stdout.write(text),

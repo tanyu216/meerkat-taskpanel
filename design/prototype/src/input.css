@@ -538,6 +538,15 @@ html[data-theme="dark"] .modal-box {
   [data-waiting-reason-kind="blocked"] {
     --status-color: var(--color-td-st-blocked);
   }
+  [data-waiting-reason-kind="acceptance"] {
+    --status-color: var(--color-td-st-done);
+  }
+  [data-waiting-age="warn"] {
+    --waiting-age-color: var(--color-warning);
+  }
+  [data-waiting-age="stale"] {
+    --waiting-age-color: var(--color-error);
+  }
 
   /* --- atoms ----------------------------------------------------------- */
   .td-sr {
@@ -1002,6 +1011,25 @@ html[data-theme="dark"] .modal-box {
     background-color: var(--color-td-surface);
     border: 1px solid var(--color-td-line);
     border-radius: var(--r-full);
+  }
+  .td-count[hidden] {
+    display: none;
+  }
+  .td-project-waiting {
+    min-width: 20px;
+    height: 18px;
+    padding: 0 5px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-primary-content);
+    background-color: var(--color-primary);
+    border: 1px solid var(--color-primary);
+    border-radius: var(--r-full);
+  }
+  .td-project-waiting[hidden] {
+    display: none;
   }
 
   .td-agent-row {
@@ -4190,8 +4218,28 @@ html[data-theme="dark"] .modal-box {
     display: flex;
     flex: none;
     align-items: center;
+    flex-wrap: wrap;
     gap: 12px;
     min-width: 0;
+  }
+  .td-waiting-head-meta {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .td-waiting-scope {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--color-td-accent);
+    background-color: var(--color-td-accent-soft);
+    border-radius: var(--r-full);
   }
   .td-waiting-title {
     margin: 0;
@@ -4220,7 +4268,6 @@ html[data-theme="dark"] .modal-box {
     display: inline-flex;
     flex: none;
     align-items: center;
-    margin-left: auto;
     height: 18px;
     padding: 0 6px;
     font-family: var(--font-mono);
@@ -4235,24 +4282,40 @@ html[data-theme="dark"] .modal-box {
     display: none;
   }
 
-  /* --- B27.1 the queue ---------------------------------------------- */
-  /* The box hugs its rows and only scrolls once they outgrow the view: a queue
-     of five items inside 850px of border reads as an empty panel, not as a
-     list. `flex: 0 1 auto` + `min-height: 0` is what makes it both hug and
-     shrink — with `overflow-y` doing the rest when the queue is long. */
+  /* --- B27 tabs + two-column body (TP-0661) ------------------------- */
+  .td-waiting-tabs {
+    align-self: flex-start;
+  }
+  .td-waiting-tabs[hidden] {
+    display: none;
+  }
+  .td-waiting-tab-count {
+    margin-left: 4px;
+    font-size: 11px;
+    opacity: 0.7;
+  }
+  .td-waiting-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 264px;
+    gap: 16px;
+    align-items: start;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .td-waiting-main {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  /* --- B27.1 the grouped queue -------------------------------------- */
   .td-waiting-list {
     display: flex;
     flex: 0 1 auto;
     flex-direction: column;
+    gap: 14px;
     min-height: 0;
-    margin: 0;
-    padding: 0;
-    overflow-y: auto;
-    scrollbar-width: thin;
-    list-style: none;
-    background-color: var(--color-td-surface);
-    border: 1px solid var(--color-td-line);
-    border-radius: var(--r-md);
   }
   /* Only one of the queue and the empty state is ever on screen, so each of
      the two takes its box out of the layout when hidden. `.td-empty`'s own
@@ -4260,13 +4323,54 @@ html[data-theme="dark"] .modal-box {
   .td-waiting-list[hidden] {
     display: none;
   }
+  .td-waiting-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .td-waiting-group[hidden] {
+    display: none;
+  }
+  .td-waiting-group-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--color-td-ink);
+  }
+  .td-waiting-group-count {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--color-td-ink-3);
+  }
+  .td-waiting-group-hint {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--color-td-ink-3);
+  }
+  .td-waiting-group-rows {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    background-color: var(--color-td-surface);
+    border: 1px solid var(--color-td-line);
+    border-radius: var(--r-md);
+  }
   .td-waiting-item {
     display: flex;
     flex: none;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    height: 30px;
-    padding: 0 10px;
+    column-gap: 8px;
+    row-gap: 4px;
+    min-height: 30px;
+    padding: 8px 10px;
     cursor: pointer;
     border-top: 1px solid var(--color-td-line);
   }
@@ -4276,6 +4380,32 @@ html[data-theme="dark"] .modal-box {
   }
   .td-waiting-item:hover {
     background-color: var(--color-td-hover);
+  }
+  .td-waiting-project {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 8px 1px 3px;
+    font-size: 11px;
+    color: var(--color-td-ink-2);
+    background-color: var(--color-td-hover);
+    border: 1px solid var(--color-td-line);
+    border-radius: var(--r-full);
+  }
+  .td-waiting-project-code {
+    padding: 1px 5px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--color-td-ink-2);
+    background-color: var(--color-td-sunken);
+    border-radius: var(--r-full);
+  }
+  .td-waiting-project-name {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .td-waiting-actor {
     flex: none;
@@ -4347,30 +4477,208 @@ html[data-theme="dark"] .modal-box {
     color: var(--color-td-ink-3);
     text-align: right;
   }
+  .td-waiting-item[data-waiting-age="warn"] .td-waiting-since,
+  .td-waiting-item[data-waiting-age="stale"] .td-waiting-since {
+    color: var(--waiting-age-color);
+    font-weight: 600;
+  }
+  .td-waiting-preview {
+    flex: 1 1 100%;
+    order: 6;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 12px;
+    color: var(--color-td-ink-2);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .td-waiting-reply {
+    display: flex;
+    flex: 1 1 100%;
+    order: 7;
+    align-items: center;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .td-waiting-reply-input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .td-waiting-reply-send {
+    flex: none;
+  }
   .td-waiting-open {
     flex: none;
-    width: 24px;
+    width: auto;
     height: 24px;
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .td-waiting-open-label {
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
   }
 
-  /* --- B27.3 the empty state --------------------------------------- */
-  /* It sits at the **top** of the view when the queue is gone, the same
-     reading B26's empty feed and an empty board (B12) share — and the
-     vertical centring `align-self: center` + `margin: auto` used to give it
-     is withdrawn with them. R17 also capped it at 420px and centred it
-     across, on the argument that a dashed rule stretched across 1300px reads
-     as the shape of a drop target rather than the shape of an answer. That
-     cap is withdrawn (2026-10-15): the queue's own header and rows already
-     span the view, so the box that stands in for them spans it too, and B12
-     · B26 · B27 read as one family — the no-results state of an empty board
-     has been full-width since M2. The hairline is the answer's box, not a
-     target: this queue offers no drop. */
+  /* --- B27.3 the empty state + duty board --------------------------- */
   .td-waiting-empty {
     flex: none;
     width: 100%;
   }
   .td-waiting-empty[hidden] {
     display: none;
+  }
+  .td-waiting-duty {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 10px;
+  }
+  .td-waiting-duty[hidden] {
+    display: none;
+  }
+  .td-waiting-duty-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 14px;
+    text-align: left;
+    cursor: pointer;
+    color: var(--color-td-ink);
+    background-color: var(--color-td-surface);
+    border: 1px solid var(--color-td-line);
+    border-radius: var(--r-lg);
+  }
+  .td-waiting-duty-cell:hover {
+    background-color: var(--color-td-hover);
+    border-color: var(--color-td-line-strong);
+  }
+  .td-waiting-duty-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--color-td-ink);
+  }
+  .td-waiting-duty-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .td-waiting-duty-nums {
+    font-size: 11px;
+    color: var(--color-td-ink-3);
+  }
+  .td-waiting-duty-next {
+    padding-top: 6px;
+    border-top: 1px dashed var(--color-td-line);
+    font-size: 11px;
+    color: var(--color-td-ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* --- B27 board pulse rail ----------------------------------------- */
+  .td-waiting-rail {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    background-color: var(--color-td-surface);
+    border: 1px solid var(--color-td-line);
+    border-radius: var(--r-lg);
+  }
+  .td-waiting-rail[hidden] {
+    display: none;
+  }
+  .td-waiting-rail-title {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--color-td-ink-3);
+  }
+  .td-waiting-rail-list {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .td-waiting-rail-row + .td-waiting-rail-row {
+    border-top: 1px solid var(--color-td-line);
+  }
+  .td-waiting-rail-link {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+    font-size: 12px;
+    color: var(--color-td-ink-2);
+  }
+  .td-waiting-rail-link:hover {
+    color: var(--color-td-ink);
+  }
+  .td-waiting-rail-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .td-waiting-rail-stats {
+    flex: none;
+    font-size: 11px;
+    color: var(--color-td-ink-3);
+    white-space: nowrap;
+  }
+  .td-waiting-rail-badge {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: var(--r-full);
+    font-size: 10.5px;
+    font-weight: 600;
+    background-color: var(--color-primary);
+    color: var(--color-primary-content);
+  }
+  .td-waiting-rail-badge[data-waiting-rail-zero="true"] {
+    background-color: transparent;
+    border: 1px dashed var(--color-td-line-strong);
+    color: var(--color-td-ink-3);
+  }
+  .td-waiting-rail-foot {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 8px;
+    border-top: 1px solid var(--color-td-line);
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--color-td-ink-3);
+  }
+
+  @media (max-width: 1080px) {
+    .td-waiting-body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .td-waiting-rail {
+      position: static;
+    }
   }
 
   /* --- narrow band --------------------------------------------------
@@ -4383,8 +4691,11 @@ html[data-theme="dark"] .modal-box {
       height: auto;
       min-height: 30px;
       flex-wrap: wrap;
-      padding: 6px 10px;
-      row-gap: 2px;
+      padding: 8px 10px;
+      row-gap: 4px;
+    }
+    .td-waiting-project {
+      order: 0;
     }
     .td-waiting-actor {
       order: 1;
