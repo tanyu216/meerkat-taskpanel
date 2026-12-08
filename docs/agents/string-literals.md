@@ -86,7 +86,7 @@ TS-12) derived from it. A call site references the named member, never the word.
 | role lane | `src/foundation/board-vocabulary.mjs` (`ROLE_LANE`), re-exported by `roles.mjs` | the line a dispatch runs in: worker / reviewer | `roles.mjs` (`ROLE_LANES`) |
 | actor kind `human` | `src/foundation/constants.mjs` (`HUMAN_KIND`) | the one reserved actor kind; everything else is an agent/platform | — (open column) |
 | display fallback `unknown` | `src/foundation/constants.mjs` (`UNKNOWN_VALUE`) | text a reader shows for an absent field | — |
-| queue / ledger statuses, queue kinds, control modes, pool / supervisor verdicts | `src/foundation/loop-state.mjs` | the loop's own row vocabularies (not board card values) | — |
+| queue / ledger / delivery-record outcomes, queue kinds, control modes, pool / supervisor verdicts | `src/foundation/loop-state.mjs` | the loop's own row vocabularies (not board card values) | — |
 | error codes | `src/foundation/errors.mjs` (`ERROR_CODES`) | the wire code; its message is prose | `ERROR_CODE` bucket |
 | configuration keys, CLI and skill names | `src/foundation/constants.mjs` | the config inventory and executable names; each key has one `*_ENV` name that every inventory array and reader references, never a repeated literal | — |
 | the browser copy | `web/src/lib/board-enums.js` (TS-12's named mirror) | every closed vocabulary the browser reads: statuses, priorities, acceptance modes, card/comment kinds, blocked reasons, session statuses, relation types, acceptance/intake statuses, activity events, the reserved actor kind, the error codes it compares, the evolution evaluation word, the awaiting categories | held in lockstep by `test/web/enums.drift.test.mjs` |
@@ -151,8 +151,8 @@ the loop meaning to its constant, keep the local meaning spelled.
 | `busy` | supervisor `SUPERVISOR_VERDICT.BUSY` | the cards-queue (`queue.mjs`) and loop-store (`loop-store.mjs`) file locks' fallback busy reason |
 | `partial` | supervisor `SUPERVISOR_VERDICT.PARTIAL` | `ACCEPTANCE_STATUS.PARTIAL` |
 | `external` | control mode `CONTROL_MODE.EXTERNAL` | the `BLOCKED_REASON.EXTERNAL` declaration |
-| `completed` | ledger row `LEDGER_STATUS.COMPLETED` | the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`) — the redelivery drain's read/log and the `completeCards` witness in `session.mjs`; ACP `tool_call` / `tool_call_update` wire status (`antigravity.mjs`) |
-| `failed` | queue row `QUEUE_STATUS.FAILED` / ledger row `LEDGER_STATUS.FAILED` | the pending-delivery record's outcome (`DELIVERY_OUTCOMES`, `deliveries.mjs`); ACP `tool_call_update` wire status (`antigravity.mjs`) and Codex turn protocol status (`codex.mjs`); the card-turn outcome, the CLI flag and the board/browser mirrors have their own rows |
+| `completed` | ledger row `LEDGER_STATUS.COMPLETED`; delivery record `DELIVERY_OUTCOME.COMPLETED` | ACP `tool_call` / `tool_call_update` wire status (`antigravity.mjs`); delivery sites bind `DELIVERY_OUTCOME.COMPLETED` (TP-0637) |
+| `failed` | queue row `QUEUE_STATUS.FAILED` / ledger row `LEDGER_STATUS.FAILED`; delivery record `DELIVERY_OUTCOME.FAILED` | ACP `tool_call_update` wire status (`antigravity.mjs`) and Codex turn protocol status (`codex.mjs`); the card-turn outcome, the CLI flag and the board/browser mirrors have their own rows (delivery sites bind `DELIVERY_OUTCOME.FAILED`, TP-0637) |
 | `handoff`, `processing`, `dispatched`, `spawned`, `gone`, `unresponsive`, `wedged`, `configured-idle`, `internal` | their one loop constant | none in the tree; a new local meaning needs a recorded allow-list row |
 
 `LIVE_STATUSES` keeps `reattaching` as a plain literal: it is a legacy live-status a stale
@@ -415,6 +415,7 @@ of a domain value.
 | `failed` | `src/foundation/cycle-status.mjs` | a queue row's failure status | bind `QUEUE_STATUS.FAILED` |
 | `failed` | `src/orchestrator/actor-kinds/antigravity.mjs` | the ACP `tool_call_update` wire status | exempt — external runtime vocabulary — ACP's own wire word |
 | `failed` | `src/orchestrator/actor-kinds/codex.mjs` | the Codex protocol's turn/command status | exempt — external runtime vocabulary — Codex's own wire word |
+| `failed` | `src/orchestrator/deliveries.mjs` | the 待交付 record's outcome word in its declaration | bound in this card: `DELIVERY_OUTCOME.FAILED` declared in `loop-state.mjs` (TP-0637) |
 | `failed` | `src/orchestrator/queue.mjs` | a queue row's terminal failure | bind `QUEUE_STATUS.FAILED` |
 | `failed` | `src/orchestrator/session.mjs` | queue rows (terminal set, `completeCards`) | bind `QUEUE_STATUS.FAILED` — a queue row |
 | `failed` | `src/orchestrator/session.mjs` | the board session's close status | bind `SESSION_STATUS.FAILED` |
@@ -557,7 +558,7 @@ of a domain value.
 | `review` | `src/core/domain/evolution.mjs` | the evolution evaluation word | exempt — evaluation vocabulary (`review` vs a command) — declared in its owning module |
 | `review` | `src/core/storage/md/sections.mjs` | the evaluation word's render fallback | exempt — the same evaluation vocabulary |
 | `review` | `src/foundation/wire.mjs` | the review card kind and the wire `role` | bind `TASK_KIND.REVIEW` |
-| `review` | `src/orchestrator/session.mjs` | a word in a turn-result message | exempt — presentation label in a session message |
+| `review` | `src/orchestrator/session.mjs` | a word in a turn-result / turn-failed message (live settlement `lastResult` and fallback error text; crash-recovery drain moved to `session-drains.mjs`) | exempt — presentation label in a session message (baseline 2) |
 | `review` | `web/src/lib/evolution.js` | the ledger's report source | exempt — provenance label (`review`/`delivery`) |
 | `running` | `src/cli/commands/board.mjs` | a display word (`running` / `not running`) | exempt — presentation word |
 | `running` | `src/core/commands/agent-sessions.mjs` | a session's live status | bind `SESSION_STATUS.RUNNING` |
@@ -602,4 +603,5 @@ of a domain value.
 | `unknown` | `src/orchestrator/status.mjs` | the display fallback for an absent/unreadable field | bind `UNKNOWN_VALUE` |
 | `unknown` | `src/orchestrator/workspace.mjs` | the lane landing-state word | exempt — landing-state vocabulary (`landed`/`absent`/`open`/`unknown`) |
 | `unknown` | `src/orchestrator/workspace.mjs` | `CARD_STATE.UNKNOWN`'s declaration | exempt — card-state vocabulary — a second local enumeration in the same module |
+| `worker` | `src/orchestrator/deliveries.mjs` | the record's lane default for a row without a role | bound in this card: `ROLE_LANE.WORKER` imported from `board-vocabulary.mjs` (TP-0637) |
 <!-- register:end -->
