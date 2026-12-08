@@ -10,13 +10,16 @@
  */
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after, describe, it } from "node:test";
 
-import { createContext, readStdin, run, wantsJson } from "../../src/cli/index.mjs";
+import { createContext, installCliStreamGuard, readStdin, run, wantsJson } from "../../src/cli/index.mjs";
 import { COMMANDS as tokenCommands } from "../../src/cli/commands/token.mjs";
 import { allCommands, commandPath, groups, registry, topLevel } from "../../src/cli/commands/index.mjs";
 import { BOOLEAN_FLAGS, tokenize } from "../../src/cli/argv.mjs";
@@ -186,6 +189,101 @@ describe("cli/index — the program, with injected streams", () => {
     assert.equal(await run(["--help", "--env-file", "/nonexistent/taskctl.env"], help.io), 0);
     const version = capture();
     assert.equal(await run(["--version", "--env-file", "/nonexistent/taskctl.env"], version.io), 0);
+  });
+
+  it("exits 0 quietly on EPIPE and ENOTCONN for one-shot commands, swallows for long-lived, and re-throws others", () => {
+    const stdout = new EventEmitter();
+    const stderr = new EventEmitter();
+    const exits = [];
+    let longLived = false;
+    const guard = installCliStreamGuard({
+      streams: [stdout, stderr],
+      exit: (code) => exits.push(code),
+      longLived: () => longLived,
+    });
+
+    try {
+      stdout.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+      stderr.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      stdout.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      assert.deepEqual(exits, [0, 0, 0], "one-shot CLI exits 0 on EPIPE and ENOTCONN");
+
+      longLived = true;
+      stdout.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+      stderr.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      assert.deepEqual(exits, [0, 0, 0], "long-lived entry swallows closed-pipe errors without exiting");
+
+      const other = Object.assign(new Error("bad file descriptor"), { code: "EBADF" });
+      assert.throws(() => stdout.emit("error", other), /bad file descriptor/);
+      assert.deepEqual(exits, [0, 0, 0], "other stream errors re-throw instead of exiting 0");
+    } finally {
+      guard.uninstall();
+    }
+
+    assert.throws(
+      () => stdout.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" })),
+      /write ENOTCONN/,
+      "uninstall removes the stream listener",
+    );
+  });
+
+  it("combines crash-guard and CLI stream guard cleanly on ENOTCONN vs non-pipe errors in a child process", async () => {
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+    const cliUrl = pathToFileURL(join(root, "src", "cli", "index.mjs")).href;
+    const guardUrl = pathToFileURL(join(root, "src", "foundation", "crash-guard.mjs")).href;
+
+    const runScript = (script) =>
+      new Promise((resolveRun) => {
+        const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (chunk) => { stdout += chunk; });
+        child.stderr.on("data", (chunk) => { stderr += chunk; });
+        child.on("exit", (code, signal) => resolveRun({ code, signal, stdout, stderr }));
+      });
+
+    // One-shot CLI: ENOTCONN exits 0 quietly without triggering process_crash.
+    const oneShot = await runScript(`
+      import { installEntryCrashGuard } from ${JSON.stringify(guardUrl)};
+      import { installCliStreamGuard } from ${JSON.stringify(cliUrl)};
+      installEntryCrashGuard("taskctl");
+      installCliStreamGuard();
+      process.stdout.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      process.exit(99);
+    `);
+    assert.equal(oneShot.signal, null);
+    assert.equal(oneShot.code, 0, oneShot.stderr);
+    assert.equal(oneShot.stderr, "");
+
+    // Long-lived entry dispatched via CLI: ENOTCONN is swallowed and execution continues.
+    const longLived = await runScript(`
+      import { installEntryCrashGuard, registerLongLivedEntry } from ${JSON.stringify(guardUrl)};
+      import { installCliStreamGuard } from ${JSON.stringify(cliUrl)};
+      installEntryCrashGuard("taskctl");
+      installCliStreamGuard();
+      registerLongLivedEntry();
+      process.stderr.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }));
+      process.stdout.write("SURVIVED\\n");
+      process.exit(0);
+    `);
+    assert.equal(longLived.signal, null);
+    assert.equal(longLived.code, 0, longLived.stderr);
+    assert.equal(longLived.stdout.trim(), "SURVIVED");
+    assert.equal(longLived.stderr, "");
+
+    // Non-pipe stream error: still crashes with process_crash and exit 1.
+    const crash = await runScript(`
+      import { installEntryCrashGuard } from ${JSON.stringify(guardUrl)};
+      import { installCliStreamGuard } from ${JSON.stringify(cliUrl)};
+      installEntryCrashGuard("taskctl");
+      installCliStreamGuard();
+      process.stdout.emit("error", Object.assign(new Error("bad fd"), { code: "EBADF" }));
+    `);
+    assert.equal(crash.signal, null);
+    assert.equal(crash.code, 1);
+    assert.match(crash.stderr, /event=process_crash/);
   });
 });
 

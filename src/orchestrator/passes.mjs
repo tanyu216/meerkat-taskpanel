@@ -63,6 +63,7 @@ import {
 } from "./board.mjs";
 import { briefCards, openCardWatch, registerCardWatch, stopCardWatch } from "./card-watch.mjs";
 import { holdCard as holdOnBoard, releaseCard as releaseOnBoard } from "./holds.mjs";
+import { sweepRuntimeDirs } from "./runtime-gc.mjs";
 import {
   createDeferralRecorder,
   deferralGate,
@@ -1434,11 +1435,12 @@ export async function runPatrolOnce(opts, env = process.env) {
     // The reality side: registrations git still carries and lane trees no
     // record names any more. It runs after the record sweep so a record the
     // sweep already resolved is not judged twice.
+    const sweepProjects = laneSweepProjects(opts, stateDir, entryFor);
     const laneCloseout = sweepLaneArtifacts({
       stateDir,
       tasks: cleanupTasks,
       absentRefs,
-      projects: laneSweepProjects(opts, stateDir, entryFor),
+      projects: sweepProjects,
       isBusy: (path) => busyPaths.has(path),
       entryFor,
       log,
@@ -1513,6 +1515,25 @@ export async function runPatrolOnce(opts, env = process.env) {
     const prunedStalls = pruneStallLedger(readStallLedger(stateDir).value, { nowMs: Date.now() });
     for (const drop of prunedStalls.dropped) log(`stall: dropping ${drop.identifier} (${drop.why})`);
     if (prunedStalls.dropped.length > 0) writeStallLedger(stateDir, prunedStalls.ledger);
+
+    // TP-0585 — the runtime directories' lifecycle: each project's
+    // `.meerkat/<id>/` and the loop state dir's debris. Liveness is the
+    // advisory lock's verdict first, then the board's, then the orphan TTL —
+    // never an age guess about a dir something may be using. One count line
+    // per round, even when it is all zeroes: a silent sweeper is indistinguishable
+    // from a dead one.
+    if (opts.runtimeGc !== false) {
+      const gc = sweepRuntimeDirs({
+        stateDir,
+        projects: sweepProjects,
+        tasks: cleanupTasks,
+        absentRefs,
+      });
+      log(
+        `runtime_gc: dirs=${gc.scanned} kept_locked=${gc.kept_locked} kept_active=${gc.kept_active} ` +
+          `reclaimed=${gc.reclaimed} orphaned=${gc.orphaned} artifacts=${gc.artifacts} unreadable=${gc.unreadable}`,
+      );
+    }
   }
 
   // A stale patrol turn must not act on a card that is parked on an unanswered

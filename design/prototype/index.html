@@ -551,17 +551,20 @@
             <button type="button" class="td-side-item" data-project="Orchestrator" data-order-score="0.867" data-order-rank="1" title="Orchestrator">
               <span class="td-side-icon td-mono" aria-hidden="true">ORC</span>
               <span class="td-side-name td-mono">Orchestrator</span>
-              <span class="badge badge-sm td-count" data-project-count>4</span>
+              <span class="badge badge-sm td-count" data-project-count hidden>4</span>
+              <span class="badge badge-sm td-project-waiting" data-project-waiting="1">1</span>
             </button>
             <button type="button" class="td-side-item" data-project="MeerkatTaskPanel" data-order-score="0.667" data-order-rank="2" aria-current="page" title="MeerkatTaskPanel">
               <span class="td-side-icon td-mono" aria-hidden="true">TD</span>
               <span class="td-side-name td-mono">MeerkatTaskPanel</span>
-              <span class="badge badge-sm td-count" data-project-count>13</span>
+              <span class="badge badge-sm td-count" data-project-count hidden>13</span>
+              <span class="badge badge-sm td-project-waiting" data-project-waiting="3">3</span>
             </button>
             <button type="button" class="td-side-item" data-project="Site Refresh" data-order-score="0.467" data-order-rank="3" title="Site Refresh">
               <span class="td-side-icon td-mono" aria-hidden="true">SR</span>
               <span class="td-side-name td-mono">Site Refresh</span>
-              <span class="badge badge-sm td-count" data-project-count>2</span>
+              <span class="badge badge-sm td-count" data-project-count hidden>2</span>
+              <span class="badge badge-sm td-project-waiting" data-project-waiting="1">1</span>
             </button>
           </div>
         </section>
@@ -3704,209 +3707,318 @@
              ============================================================== -->
         <section class="td-waiting-view" data-waiting-view hidden>
           <header class="td-waiting-head" data-waiting-head>
-            <!-- R15 ③ — the header states *what* the view is, not only its name:
-                 a title plus a one-line description, the two-line text block
-                 B26's own header carries (`.td-activity-head-text` +
-                 `.td-activity-sub`, measured 16px/600 over 12px ink-3). This
-                 view spells it in its own family names (`.td-waiting-head-text`
-                 / `.td-waiting-sub`) so either header can move without dragging
-                 the other — B27's rule for every rule this view owns. The
-                 description carries a `data-i18n` hook only, no `data-waiting-*`
-                 of its own, exactly as Activity's does (B26.1). -->
+            <!-- R15 ③ / TP-0661 — two-line header text plus board-wide scope
+                 badge and total tally. The subtitle carries `data-i18n` only,
+                 no `data-waiting-*` hook of its own. -->
             <div class="td-waiting-head-text">
               <h1 class="td-waiting-title" data-waiting-title data-i18n="waiting.title">Waiting on me</h1>
-              <p class="td-waiting-sub" data-i18n="waiting.subtitle">Everything waiting on your answer, oldest first.</p>
+              <p class="td-waiting-sub" data-i18n="waiting.subtitle">Only what needs your reply, sign-off or acceptance — across all projects, oldest first.</p>
             </div>
-            <!-- B27.2 · the tally. The one number this view keeps: how many
-                 things are owed to the reader. Kept honest by hand in this
-                 document (nothing here filters), and stated as `waiting.count`
-                 so a language switch re-words the sentence around it. -->
-            <span class="td-waiting-count" data-waiting-count data-i18n="waiting.count" data-i18n-arg="5">5 waiting on you</span>
+            <div class="td-waiting-head-meta">
+              <span class="td-waiting-scope" data-waiting-scope data-i18n="waiting.scope" data-i18n-arg="3">All 3 projects</span>
+              <span class="td-waiting-count" data-waiting-count data-i18n="waiting.count" data-i18n-arg="5">5 waiting on you</span>
+            </div>
           </header>
 
-          <!-- B27.1 · the queue. Ordered by how long each item has been
-               waiting — the top row is the one that has waited longest, and
-               the block sits there until it is answered. That is the whole
-               difference from B26's feed, which is a chronology read newest
-               first: a reader scanning for "what is owed by me" needs the
-               overdue end of the list, not the fresh end. -->
-          <ul class="td-waiting-list" data-waiting-list>
+          <!-- TP-0661 — category tabs over the three domain reason kinds
+               (`all | question | blocked | acceptance`), pure appearance filter. -->
+          <div class="tabs tabs-box td-tabs td-waiting-tabs" data-waiting-tabs role="group" aria-label="Filter by type" data-i18n-aria-label="waiting.tabs.label">
+            <button type="button" class="tab td-tab td-waiting-tab" data-waiting-tab="all" aria-pressed="true">
+              <span data-i18n="waiting.tab.all">All</span>
+              <span class="td-waiting-tab-count td-mono">5</span>
+            </button>
+            <button type="button" class="tab td-tab td-waiting-tab" data-waiting-tab="question" aria-pressed="false">
+              <span data-i18n="waiting.group.question">Awaiting reply</span>
+              <span class="td-waiting-tab-count td-mono">2</span>
+            </button>
+            <button type="button" class="tab td-tab td-waiting-tab" data-waiting-tab="blocked" aria-pressed="false">
+              <span data-i18n="waiting.group.blocked">Awaiting decision</span>
+              <span class="td-waiting-tab-count td-mono">2</span>
+            </button>
+            <button type="button" class="tab td-tab td-waiting-tab" data-waiting-tab="acceptance" aria-pressed="false">
+              <span data-i18n="waiting.group.acceptance">Awaiting acceptance</span>
+              <span class="td-waiting-tab-count td-mono">1</span>
+            </button>
+          </div>
 
-            <li
-              class="td-waiting-item"
-              data-waiting-item
-              data-task="TD-118"
-              data-since="2026-10-08T19:03:00Z"
-            >
-              <span class="td-waiting-actor td-mono" data-waiting-actor data-assignee-kind="agent">elon</span>
-              <span class="td-waiting-reason" data-waiting-reason data-waiting-reason-kind="blocked">
-                <span data-waiting-action>Unblock</span>
-              </span>
-              <span class="td-waiting-task-cell">
-                <span class="td-waiting-task td-mono" data-waiting-task title="TD-118">TD-118</span>
-                <span class="td-waiting-task-title" data-waiting-task-title>Migrate attachments to object storage</span>
-              </span>
-              <time class="td-waiting-since td-mono" data-waiting-since datetime="2026-10-08T19:03:00Z" title="2026-10-08 19:03" data-i18n="time.daysAgo" data-i18n-arg="5">5d ago</time>
-              <button type="button" class="td-iconbtn td-waiting-open" data-waiting-open aria-label="Unblock TD-118">
-                <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>
-                <span class="td-waiting-open-label">Unblock</span>
-              </button>
-              <span class="td-waiting-preview" data-waiting-preview>Which storage target should the attachments land in?</span>
-            </li>
+          <div class="td-waiting-body">
+            <div class="td-waiting-main">
+              <!-- B27.1 · the grouped board-wide queue. Static markup so the
+                   document stays complete with JavaScript off. -->
+              <div class="td-waiting-list" data-waiting-list>
 
-            <li
-              class="td-waiting-item"
-              data-waiting-item
-              data-task="TD-123"
-              data-since="2026-10-11T07:12:00Z"
-            >
-              <span class="td-waiting-actor td-mono" data-waiting-actor data-assignee-kind="agent">linus</span>
-              <span class="td-waiting-reason" data-waiting-reason data-waiting-reason-kind="blocked">
-                <span data-waiting-action>Unblock</span>
-              </span>
-              <span class="td-waiting-task-cell">
-                <span class="td-waiting-task td-mono" data-waiting-task title="TD-123">TD-123</span>
-                <span class="td-waiting-task-title" data-waiting-task-title>Resolve duplication in timeline events</span>
-              </span>
-              <time class="td-waiting-since td-mono" data-waiting-since datetime="2026-10-11T07:12:00Z" title="2026-10-11 07:12" data-i18n="time.daysAgo" data-i18n-arg="2">2d ago</time>
-              <button type="button" class="td-iconbtn td-waiting-open" data-waiting-open aria-label="Unblock TD-123">
-                <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>
-                <span class="td-waiting-open-label">Unblock</span>
-              </button>
-              <span class="td-waiting-preview" data-waiting-preview>Which timeline owners stay in scope?</span>
-            </li>
+                <div class="td-waiting-group" data-waiting-group="question">
+                  <h2 class="td-waiting-group-head">
+                    <span data-i18n="waiting.group.question">Awaiting reply</span>
+                    <span class="td-waiting-group-count td-mono">2</span>
+                    <span class="td-waiting-group-hint" data-i18n="waiting.group.question.hint">Agent asked a question — card is paused until you answer</span>
+                  </h2>
+                  <ul class="td-waiting-group-rows">
+                    <li
+                      class="td-waiting-item"
+                      data-waiting-item
+                      data-task="TD-124"
+                      data-since="2026-10-12T15:05:00Z"
+                      data-waiting-age="warn"
+                    >
+                      <span class="td-waiting-project" data-waiting-project data-waiting-project-id="MeerkatTaskPanel" title="MeerkatTaskPanel">
+                        <span class="td-waiting-project-code td-mono">TD</span>
+                        <span class="td-waiting-project-name">MeerkatTaskPanel</span>
+                      </span>
+                      <span class="td-waiting-actor td-mono" data-waiting-actor data-assignee-kind="agent">elon</span>
+                      <span class="td-waiting-reason" data-waiting-reason data-waiting-reason-kind="question">
+                        <span data-waiting-action>Answer</span>
+                      </span>
+                      <span class="td-waiting-task-cell">
+                        <span class="td-waiting-task td-mono" data-waiting-task title="TD-124">TD-124</span>
+                        <span class="td-waiting-task-title" data-waiting-task-title>Add agent session provenance block</span>
+                      </span>
+                      <time class="td-waiting-since td-mono" data-waiting-since datetime="2026-10-12T15:05:00Z" title="2026-10-12 15:05" data-i18n="time.hoursAgo" data-i18n-arg="19">19h ago</time>
+                      <button type="button" class="td-iconbtn td-waiting-open" data-waiting-open aria-label="Answer TD-124">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>
+                        <span class="td-waiting-open-label">Answer</span>
+                      </button>
+                      <span class="td-waiting-preview" data-waiting-preview>Should the provenance block ship in the next cut?</span>
+                      <form class="td-waiting-reply" data-waiting-reply>
+                        <input type="text" class="input input-sm td-input td-waiting-reply-input" data-waiting-reply-input placeholder="Reply to elon…" data-i18n-placeholder="waiting.reply.placeholder" data-i18n-arg="elon" aria-label="Reply to TD-124" />
+                        <button type="submit" class="btn btn-primary btn-sm td-waiting-reply-send" data-waiting-reply-send data-i18n="waiting.reply.send">Send</button>
+                      </form>
+                    </li>
 
-            <li
-              class="td-waiting-item"
-              data-waiting-item
-              data-task="TD-124"
-              data-since="2026-10-12T15:05:00Z"
-            >
-              <span class="td-waiting-actor td-mono" data-waiting-actor data-assignee-kind="agent">elon</span>
-              <span class="td-waiting-reason" data-waiting-reason data-waiting-reason-kind="question">
-                <span data-waiting-action>Answer</span>
-              </span>
-              <span class="td-waiting-task-cell">
-                <span class="td-waiting-task td-mono" data-waiting-task title="TD-124">TD-124</span>
-                <span class="td-waiting-task-title" data-waiting-task-title>Add agent session provenance block</span>
-              </span>
-              <time class="td-waiting-since td-mono" data-waiting-since datetime="2026-10-12T15:05:00Z" title="2026-10-12 15:05" data-i18n="time.hoursAgo" data-i18n-arg="19">19h ago</time>
-              <button type="button" class="td-iconbtn td-waiting-open" data-waiting-open aria-label="Answer TD-124">
-                <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>
-                <span class="td-waiting-open-label">Answer</span>
-              </button>
-              <span class="td-waiting-preview" data-waiting-preview>Should the provenance block ship in the next cut?</span>
-            </li>
+                    <!-- `PROJ-0007` is the board's longest identifier at nine
+                         characters, rendering whole under the ten-character cap. -->
+                    <li
+                      class="td-waiting-item"
+                      data-waiting-item
+                      data-task="PROJ-0007"
+                      data-since="2026-10-13T09:10:00Z"
+                      data-waiting-age="fresh"
+                    >
+                      <span class="td-waiting-project" data-waiting-project data-waiting-project-id="Orchestrator" title="Orchestrator">
+                        <span class="td-waiting-project-code td-mono">ORC</span>
+                        <span class="td-waiting-project-name">Orchestrator</span>
+                      </span>
+                      <span class="td-waiting-actor td-mono" data-waiting-actor data-assignee-kind="agent">elon</span>
+                      <span class="td-waiting-reason" data-waiting-reason data-waiting-reason-kind="question">
+                        <span data-waiting-action>Answer</span>
+                      </span>
+                      <span class="td-waiting-task-cell">
+                        <span class="td-waiting-task td-mono" data-waiting-task title="PROJ-0007">PROJ-0007</span>
+                        <span class="td-waiting-task-title" data-waiting-task-title>Add bulk status change to board selection</span>
+                      </span>
+                      <time class="td-waiting-since td-mono" data-waiting-since datetime="2026-10-13T09:10:00Z" title="2026-10-13 09:10" data-i18n="time.minutesAgo" data-i18n-arg="41">41m ago</time>
+                      <button type="button" class="td-iconbtn td-waiting-open" data-waiting-open aria-label="Answer PROJ-0007">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>
+                        <span class="td-waiting-open-label">Answer</span>
+                      </button>
+                      <span class="td-waiting-preview" data-waiting-preview>Is bulk status change in scope for this release?</span>
+                      <form class="td-waiting-reply" data-waiting-reply>
+                        <input type="text" class="input input-sm td-input td-waiting-reply-input" data-waiting-reply-input placeholder="Reply to elon…" data-i18n-placeholder="waiting.reply.placeholder" data-i18n-arg="elon" aria-label="Reply to PROJ-0007" />
+                        <button type="submit" class="btn btn-primary btn-sm td-waiting-reply-send" data-waiting-reply-send data-i18n="waiting.reply.send">Send</button>
+                      </form>
+                    </li>
+                  </ul>
+                </div>
 
-            <li
-              class="td-waiting-item"
-              data-waiting-item
-              data-task="TD-121"
-              data-since="2026-10-13T08:20:00Z"
-            >
-              <span class="td-waiting-actor td-mono" data-waiting-actor data-assignee-kind="agent">jobs</span>
-              <span class="td-waiting-reason" data-waiting-reason data-waiting-reason-kind="question">
-                <span data-waiting-action>Answer</span>
-              </span>
-              <span class="td-waiting-task-cell">
-                <span class="td-waiting-task td-mono" data-waiting-task title="TD-121">TD-121</span>
-                <span class="td-waiting-task-title" data-waiting-task-title>Normalise priority colour tokens</span>
-              </span>
-              <time class="td-waiting-since td-mono" data-waiting-since datetime="2026-10-13T08:20:00Z" title="2026-10-13 08:20" data-i18n="time.hoursAgo" data-i18n-arg="2">2h ago</time>
-              <button type="button" class="td-iconbtn td-waiting-open" data-waiting-open aria-label="Answer TD-121">
-                <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>
-                <span class="td-waiting-open-label">Answer</span>
-              </button>
-              <span class="td-waiting-preview" data-waiting-preview>Do these token names match the design intent?</span>
-            </li>
+                <div class="td-waiting-group" data-waiting-group="blocked">
+                  <h2 class="td-waiting-group-head">
+                    <span data-i18n="waiting.group.blocked">Awaiting decision</span>
+                    <span class="td-waiting-group-count td-mono">2</span>
+                    <span class="td-waiting-group-hint" data-i18n="waiting.group.blocked.hint">Decision blocked — waiting for your confirmation to continue</span>
+                  </h2>
+                  <ul class="td-waiting-group-rows">
+                    <li
+                      class="td-waiting-item"
+                      data-waiting-item
+                      data-task="TD-118"
+                      data-since="2026-10-08T19:03:00Z"
+                      data-waiting-age="stale"
+                    >
+                      <span class="td-waiting-project" data-waiting-project data-waiting-project-id="MeerkatTaskPanel" title="MeerkatTaskPanel">
+                        <span class="td-waiting-project-code td-mono">TD</span>
+                        <span class="td-waiting-project-name">MeerkatTaskPanel</span>
+                      </span>
+                      <span class="td-waiting-actor td-mono" data-waiting-actor data-assignee-kind="agent">elon</span>
+                      <span class="td-waiting-reason" data-waiting-reason data-waiting-reason-kind="blocked">
+                        <span data-waiting-action>Unblock</span>
+                      </span>
+                      <span class="td-waiting-task-cell">
+                        <span class="td-waiting-task td-mono" data-waiting-task title="TD-118">TD-118</span>
+                        <span class="td-waiting-task-title" data-waiting-task-title>Migrate attachments to object storage</span>
+                      </span>
+                      <time class="td-waiting-since td-mono" data-waiting-since datetime="2026-10-08T19:03:00Z" title="2026-10-08 19:03" data-i18n="time.daysAgo" data-i18n-arg="5">5d ago</time>
+                      <button type="button" class="td-iconbtn td-waiting-open" data-waiting-open aria-label="Unblock TD-118">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>
+                        <span class="td-waiting-open-label">Unblock</span>
+                      </button>
+                      <span class="td-waiting-preview" data-waiting-preview>Which storage target should the attachments land in?</span>
+                    </li>
 
-            <!-- `PROJ-0007` is the board's longest identifier at nine
-                 characters, so under the ten-character rule it renders whole —
-                 and the whole value stays on `title`. The same rule B07's cards
-                 and B08's rows follow (R8 ③); this row is where a reader can
-                 check it without a script. -->
-            <li
-              class="td-waiting-item"
-              data-waiting-item
-              data-task="PROJ-0007"
-              data-since="2026-10-13T09:10:00Z"
-            >
-              <span class="td-waiting-actor td-mono" data-waiting-actor data-assignee-kind="agent">elon</span>
-              <span class="td-waiting-reason" data-waiting-reason data-waiting-reason-kind="question">
-                <span data-waiting-action>Answer</span>
-              </span>
-              <span class="td-waiting-task-cell">
-                <span class="td-waiting-task td-mono" data-waiting-task title="PROJ-0007">PROJ-0007</span>
-                <span class="td-waiting-task-title" data-waiting-task-title>Add bulk status change to board selection</span>
-              </span>
-              <time class="td-waiting-since td-mono" data-waiting-since datetime="2026-10-13T09:10:00Z" title="2026-10-13 09:10" data-i18n="time.minutesAgo" data-i18n-arg="41">41m ago</time>
-              <button type="button" class="td-iconbtn td-waiting-open" data-waiting-open aria-label="Answer PROJ-0007">
-                <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>
-                <span class="td-waiting-open-label">Answer</span>
-              </button>
-              <span class="td-waiting-preview" data-waiting-preview>Is bulk status change in scope for this release?</span>
-            </li>
+                    <li
+                      class="td-waiting-item"
+                      data-waiting-item
+                      data-task="TD-123"
+                      data-since="2026-10-11T07:12:00Z"
+                      data-waiting-age="warn"
+                    >
+                      <span class="td-waiting-project" data-waiting-project data-waiting-project-id="MeerkatTaskPanel" title="MeerkatTaskPanel">
+                        <span class="td-waiting-project-code td-mono">TD</span>
+                        <span class="td-waiting-project-name">MeerkatTaskPanel</span>
+                      </span>
+                      <span class="td-waiting-actor td-mono" data-waiting-actor data-assignee-kind="agent">linus</span>
+                      <span class="td-waiting-reason" data-waiting-reason data-waiting-reason-kind="blocked">
+                        <span data-waiting-action>Unblock</span>
+                      </span>
+                      <span class="td-waiting-task-cell">
+                        <span class="td-waiting-task td-mono" data-waiting-task title="TD-123">TD-123</span>
+                        <span class="td-waiting-task-title" data-waiting-task-title>Resolve duplication in timeline events</span>
+                      </span>
+                      <time class="td-waiting-since td-mono" data-waiting-since datetime="2026-10-11T07:12:00Z" title="2026-10-11 07:12" data-i18n="time.daysAgo" data-i18n-arg="2">2d ago</time>
+                      <button type="button" class="td-iconbtn td-waiting-open" data-waiting-open aria-label="Unblock TD-123">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>
+                        <span class="td-waiting-open-label">Unblock</span>
+                      </button>
+                      <span class="td-waiting-preview" data-waiting-preview>Which timeline owners stay in scope?</span>
+                    </li>
+                  </ul>
+                </div>
 
-          </ul>
+                <div class="td-waiting-group" data-waiting-group="acceptance">
+                  <h2 class="td-waiting-group-head">
+                    <span data-i18n="waiting.group.acceptance">Awaiting acceptance</span>
+                    <span class="td-waiting-group-count td-mono">1</span>
+                    <span class="td-waiting-group-hint" data-i18n="waiting.group.acceptance.hint">Delivered — waiting for your acceptance to land</span>
+                  </h2>
+                  <ul class="td-waiting-group-rows">
+                    <li
+                      class="td-waiting-item"
+                      data-waiting-item
+                      data-task="TD-121"
+                      data-since="2026-10-13T08:20:00Z"
+                      data-waiting-age="fresh"
+                    >
+                      <span class="td-waiting-project" data-waiting-project data-waiting-project-id="Site Refresh" title="Site Refresh">
+                        <span class="td-waiting-project-code td-mono">SR</span>
+                        <span class="td-waiting-project-name">Site Refresh</span>
+                      </span>
+                      <span class="td-waiting-actor td-mono" data-waiting-actor data-assignee-kind="agent">jobs</span>
+                      <span class="td-waiting-reason" data-waiting-reason data-waiting-reason-kind="acceptance">
+                        <span data-waiting-action>Accept</span>
+                      </span>
+                      <span class="td-waiting-task-cell">
+                        <span class="td-waiting-task td-mono" data-waiting-task title="TD-121">TD-121</span>
+                        <span class="td-waiting-task-title" data-waiting-task-title>Normalise priority colour tokens</span>
+                      </span>
+                      <time class="td-waiting-since td-mono" data-waiting-since datetime="2026-10-13T08:20:00Z" title="2026-10-13 08:20" data-i18n="time.hoursAgo" data-i18n-arg="2">2h ago</time>
+                      <button type="button" class="td-iconbtn td-waiting-open" data-waiting-open aria-label="Accept TD-121">
+                        <svg class="td-icon td-icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h16v16H4zM15 4v16" /></svg>
+                        <span class="td-waiting-open-label">Accept</span>
+                      </button>
+                      <span class="td-waiting-preview" data-waiting-preview>Round 1 · 4 acceptance items</span>
+                    </li>
+                  </ul>
+                </div>
 
-          <!-- B27.3 · the empty state. Ships `hidden`: the document's static
-               reading is the five rows above. It stands where the queue stands
-               when nothing is owed; at that point the header's tally goes too
-               (a "0 waiting on you" beside "Nothing is waiting on you" is the
-               same sentence twice) — see DESIGN.md §30. -->
-          <div class="td-empty td-empty-lg td-waiting-empty" data-waiting-empty hidden>
-            <!-- B27.3 opens on the same brand mark B12 draws on an empty board: the
-                 two lead meerkats sit at --color-td-ink-3 so the on-duty sentinel and
-                 its watch signal stay the only lit elements on the surface. Its own
-                 face mask id keeps the document's mask ids unique. -->
-            <svg class="td-logo td-logo-lg" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-              <defs>
-                <mask id="face-knockout-d-lg" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
-                  <rect x="0" y="0" width="32" height="32" fill="#FFFFFF" />
-                  <g fill="#000000">
-                    <!-- sentinel 1 · face -->
-                    <circle cx="6.4" cy="20" r="0.42" />
-                    <circle cx="8" cy="20" r="0.42" />
-                    <rect x="6.84" y="21.05" width="0.72" height="0.2" rx="0.1" />
-                    <!-- sentinel 2 · face -->
-                    <circle cx="15.2" cy="14.8" r="0.42" />
-                    <circle cx="16.8" cy="14.8" r="0.42" />
-                    <rect x="15.64" y="15.85" width="0.72" height="0.2" rx="0.1" />
-                    <!-- sentinel 3 · face -->
-                    <circle cx="24" cy="12" r="0.42" />
-                    <circle cx="25.6" cy="12" r="0.42" />
-                    <rect x="24.44" y="13.05" width="0.72" height="0.2" rx="0.1" />
+              </div>
+
+              <!-- B27.3 · zero state: B12 `-lg` empty box plus the duty board
+                   beneath it. Both ship `hidden` in the static five-row document. -->
+              <div class="td-empty td-empty-lg td-waiting-empty" data-waiting-empty hidden>
+                <svg class="td-logo td-logo-lg" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+                  <defs>
+                    <mask id="face-knockout-d-lg" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+                      <rect x="0" y="0" width="32" height="32" fill="#FFFFFF" />
+                      <g fill="#000000">
+                        <circle cx="6.4" cy="20" r="0.42" />
+                        <circle cx="8" cy="20" r="0.42" />
+                        <rect x="6.84" y="21.05" width="0.72" height="0.2" rx="0.1" />
+                        <circle cx="15.2" cy="14.8" r="0.42" />
+                        <circle cx="16.8" cy="14.8" r="0.42" />
+                        <rect x="15.64" y="15.85" width="0.72" height="0.2" rx="0.1" />
+                        <circle cx="24" cy="12" r="0.42" />
+                        <circle cx="25.6" cy="12" r="0.42" />
+                        <rect x="24.44" y="13.05" width="0.72" height="0.2" rx="0.1" />
+                      </g>
+                    </mask>
+                  </defs>
+                  <g mask="url(#face-knockout-d-lg)">
+                    <g fill="var(--color-td-ink-3)">
+                      <rect x="4.6" y="17.6" width="5.2" height="9.4" rx="2.6" />
+                      <circle cx="7.2" cy="20.2" r="2.6" />
+                      <circle cx="4.8" cy="19.3" r="1.2" />
+                      <circle cx="9.6" cy="19.3" r="1.2" />
+                    </g>
+                    <g fill="var(--color-td-ink-3)">
+                      <rect x="13.4" y="12.4" width="5.2" height="14.6" rx="2.6" />
+                      <circle cx="16" cy="15" r="2.6" />
+                      <circle cx="13.6" cy="14.1" r="1.2" />
+                      <circle cx="18.4" cy="14.1" r="1.2" />
+                    </g>
+                    <g fill="var(--color-td-accent)">
+                      <rect x="22.2" y="9.6" width="5.2" height="17.4" rx="2.6" />
+                      <circle cx="24.8" cy="12.2" r="2.6" />
+                      <circle cx="22.4" cy="11.3" r="1.2" />
+                      <circle cx="27.2" cy="11.3" r="1.2" />
+                    </g>
                   </g>
-                </mask>
-              </defs>
-              <g mask="url(#face-knockout-d-lg)">
-                <!-- sentinel 1 · cx 7.2 · top 17.6 -->
-                <g fill="var(--color-td-ink-3)">
-                  <rect x="4.6" y="17.6" width="5.2" height="9.4" rx="2.6" />
-                  <circle cx="7.2" cy="20.2" r="2.6" />
-                  <circle cx="4.8" cy="19.3" r="1.2" />
-                  <circle cx="9.6" cy="19.3" r="1.2" />
-                </g>
-                <!-- sentinel 2 · cx 16 · top 12.4 -->
-                <g fill="var(--color-td-ink-3)">
-                  <rect x="13.4" y="12.4" width="5.2" height="14.6" rx="2.6" />
-                  <circle cx="16" cy="15" r="2.6" />
-                  <circle cx="13.6" cy="14.1" r="1.2" />
-                  <circle cx="18.4" cy="14.1" r="1.2" />
-                </g>
-                <!-- sentinel 3 (on duty, tallest) · cx 24.8 · top 9.6 -->
-                <g fill="var(--color-td-accent)">
-                  <rect x="22.2" y="9.6" width="5.2" height="17.4" rx="2.6" />
-                  <circle cx="24.8" cy="12.2" r="2.6" />
-                  <circle cx="22.4" cy="11.3" r="1.2" />
-                  <circle cx="27.2" cy="11.3" r="1.2" />
-                </g>
-              </g>
-              <!-- watch signal — clear of the sentinel's crown by 4.1, outside the mask -->
-              <circle cx="24.8" cy="3.4" r="2.1" fill="var(--color-td-accent)" />
-            </svg>
-            <span class="td-empty-title" data-i18n="waiting.empty">Nothing is waiting on you</span>
-            <span class="td-empty-hint" data-i18n="waiting.empty.hint">Blocked, in-review and handed-off tasks land here.</span>
+                  <circle cx="24.8" cy="3.4" r="2.1" fill="var(--color-td-accent)" />
+                </svg>
+                <span class="td-empty-title" data-i18n="waiting.empty">All clear — nothing waiting on you</span>
+                <span class="td-empty-hint" data-i18n="waiting.empty.hint">Duty board below shows what every project is moving right now.</span>
+              </div>
+
+              <div class="td-waiting-duty" data-waiting-duty role="region" aria-label="Duty board" data-i18n-aria-label="waiting.duty.label" hidden>
+                <button type="button" class="td-waiting-duty-cell" data-waiting-duty-project="Orchestrator">
+                  <span class="td-waiting-duty-head"><span class="td-waiting-project-code td-mono">ORC</span><span class="td-waiting-duty-name">Orchestrator</span></span>
+                  <span class="td-waiting-duty-nums td-mono" data-waiting-duty-nums>1 active · 1 in review · 2 todo</span>
+                  <span class="td-waiting-duty-next" data-waiting-duty-next>→ Add bulk status change to board selection (elon)</span>
+                </button>
+                <button type="button" class="td-waiting-duty-cell" data-waiting-duty-project="MeerkatTaskPanel">
+                  <span class="td-waiting-duty-head"><span class="td-waiting-project-code td-mono">TD</span><span class="td-waiting-duty-name">MeerkatTaskPanel</span></span>
+                  <span class="td-waiting-duty-nums td-mono" data-waiting-duty-nums>3 active · 2 in review · 4 todo</span>
+                  <span class="td-waiting-duty-next" data-waiting-duty-next>→ Add agent session provenance block (elon)</span>
+                </button>
+                <button type="button" class="td-waiting-duty-cell" data-waiting-duty-project="Site Refresh">
+                  <span class="td-waiting-duty-head"><span class="td-waiting-project-code td-mono">SR</span><span class="td-waiting-duty-name">Site Refresh</span></span>
+                  <span class="td-waiting-duty-nums td-mono" data-waiting-duty-nums>0 active · 1 in review · 1 todo</span>
+                  <span class="td-waiting-duty-next" data-waiting-duty-next>→ Normalise priority colour tokens (jobs)</span>
+                </button>
+              </div>
+            </div>
+
+            <aside class="td-waiting-rail" data-waiting-rail aria-label="Board pulse" data-i18n-aria-label="waiting.rail.title">
+              <h2 class="td-waiting-rail-title" data-i18n="waiting.rail.title">Board pulse</h2>
+              <ul class="td-waiting-rail-list">
+                <li class="td-waiting-rail-row" data-waiting-rail-project="Orchestrator">
+                  <button type="button" class="td-waiting-rail-link">
+                    <span class="td-waiting-project-code td-mono">ORC</span>
+                    <span class="td-waiting-rail-name">Orchestrator</span>
+                    <span class="td-waiting-rail-stats td-mono" data-waiting-rail-stats>1 active · 1 in review</span>
+                    <span class="td-waiting-rail-badge td-mono" data-waiting-rail-count="1" data-waiting-rail-zero="false">1</span>
+                  </button>
+                </li>
+                <li class="td-waiting-rail-row" data-waiting-rail-project="MeerkatTaskPanel">
+                  <button type="button" class="td-waiting-rail-link">
+                    <span class="td-waiting-project-code td-mono">TD</span>
+                    <span class="td-waiting-rail-name">MeerkatTaskPanel</span>
+                    <span class="td-waiting-rail-stats td-mono" data-waiting-rail-stats>3 active · 2 in review</span>
+                    <span class="td-waiting-rail-badge td-mono" data-waiting-rail-count="3" data-waiting-rail-zero="false">3</span>
+                  </button>
+                </li>
+                <li class="td-waiting-rail-row" data-waiting-rail-project="Site Refresh">
+                  <button type="button" class="td-waiting-rail-link">
+                    <span class="td-waiting-project-code td-mono">SR</span>
+                    <span class="td-waiting-rail-name">Site Refresh</span>
+                    <span class="td-waiting-rail-stats td-mono" data-waiting-rail-stats>0 active · 1 in review</span>
+                    <span class="td-waiting-rail-badge td-mono" data-waiting-rail-count="1" data-waiting-rail-zero="false">1</span>
+                  </button>
+                </li>
+              </ul>
+              <div class="td-waiting-rail-foot" data-waiting-rail-foot>
+                <span class="td-waiting-rail-totals td-mono">Board now: 4 active · 4 in review · 7 todo · 2 blocked</span>
+                <span class="td-waiting-rail-hint" data-i18n="waiting.rail.ageHint">Wait thresholds: >12h amber, >72h red.</span>
+              </div>
+            </aside>
           </div>
         </section>
 

@@ -1,4 +1,4 @@
-# 0048 — taskctl's exit codes are a ladder, and a failure prints one line
+# 0049 — taskctl's exit codes are a ladder, and a failure prints one line
 
 - **Status:** Proposed (2026-12-04) — recorded by TP-0579.
 - **Context:** `taskctl` had three failure exits — `0` ok, `1` runtime, `2` usage, `3`

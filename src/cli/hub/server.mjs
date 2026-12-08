@@ -343,7 +343,7 @@ export function createHubServer(input) {
         // A terminal/TTL/stop may have landed while the export was in flight.
         // The terminal line must stay terminal, so do not emit after it.
         if (reg.finished) return;
-        const outcome = writeCardFile(known.path, card.markdown);
+        const outcome = writeCardFile(known.path, card.markdown, { task: known.identifier });
         const status = typeof card.status === "string" ? card.status : null;
         if (status !== null && TERMINAL_CARD_STATUSES.includes(status)) reg.watched.delete(taskId);
         else known.identifier = card.identifier;
@@ -491,7 +491,7 @@ export function createHubServer(input) {
     // error, not a half-open stream.
     const firstPass = cards.map((card) => ({
       card,
-      outcome: writeCardFile(card.path, card.markdown),
+      outcome: writeCardFile(card.path, card.markdown, { task: card.identifier }),
     }));
 
     // The hub's UUID → target view comes from the board export it already holds,

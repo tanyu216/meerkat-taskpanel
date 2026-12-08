@@ -41,6 +41,8 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { TASK_GC_META_FILE, taskDirName } from "./card-brief.mjs";
+
 /**
  * The unique temp path beside `finalPath`.
  *
@@ -95,19 +97,49 @@ export function commitCardTemp({ temp, final }) {
 }
 
 /**
+ * Ensure the task directory carries its GC metadata (TP-0585), written once:
+ * `{version, task, created_at}`. A refresh must not rewrite it — `created_at`
+ * is the age anchor the runtime GC judges by, and an existing file (a foreign
+ * or hand-placed one) is left alone. A missing task name writes nothing: only
+ * a real card's directory is loop-owned.
+ *
+ * @param {{dir: string, task: string}} input
+ * @returns {void}
+ */
+export function ensureTaskGcMeta({ dir, task }) {
+  const name = String(task ?? "").trim();
+  if (name === "") return;
+  const file = join(dir, TASK_GC_META_FILE);
+  if (existsSync(file)) return;
+  const meta = {
+    version: 1,
+    task: taskDirName(name),
+    created_at: new Date().toISOString(),
+  };
+  try {
+    writeFileSync(file, `${JSON.stringify(meta, null, 2)}\n`, "utf8");
+  } catch {
+    // Metadata is housekeeping beside the write contract — a directory the
+    // loop cannot stamp is an orphan by declaration, which is the honest
+    // verdict for the sweeper.
+  }
+}
+
+/**
  * Write markdown the caller already holds.
  *
  * The byte comparison happens before a temp is created, so a no-op refresh does
  * not touch the directory at all.
  *
- * @param {{file: string, content: string}} input
+ * @param {{file: string, content: string, task?: string}} input
  * @returns {{path: string, changed: boolean}}
  */
-export function writeCardFileAtomic({ file, content }) {
+export function writeCardFileAtomic({ file, content, task }) {
   if (typeof content !== "string" || content === "") {
     throw new TypeError("card content must be a non-empty string");
   }
   mkdirSync(dirname(file), { recursive: true });
+  ensureTaskGcMeta({ dir: dirname(file), task });
   if (existsSync(file) && readFileSync(file, "utf8") === content) {
     return { path: file, changed: false };
   }

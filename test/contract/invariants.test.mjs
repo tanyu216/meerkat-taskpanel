@@ -12,6 +12,7 @@
  *   I4 comments are append-only        → no UPDATE, no DELETE
  *   I5 human decisions are on record   → readable, and just as immutable
  *   I6 archiving is for finished work  → and does not touch status
+ *   I7 one in-flight run per card      → the duplicate dispatch is refused (BM-02)
  */
 
 import assert from "node:assert/strict";
@@ -24,6 +25,7 @@ import { RELATION_FANIN_MAX } from "../../src/foundation/constants.mjs";
 import { openDatabase } from "../../src/core/storage/driver.mjs";
 import { createContext } from "../../src/core/commands/index.mjs";
 import { addRelation, listRelations } from "../../src/core/commands/relations.mjs";
+import { registerSession, closeSession } from "../../src/core/commands/agent-sessions.mjs";
 import { assertBlockEdgeAllowed, blockedPairOnChain, isOnSameParentChain, parentChainOf } from "../../src/core/domain/relation.mjs";
 import { createRepositories } from "../../src/core/storage/repositories/index.mjs";
 import {
@@ -1169,6 +1171,205 @@ describe("contract/invariants — the ancestor/descendant rule is order-independ
       // the same three clauses `tr_rel_parent_guard` carries.
       assert.equal(reasonCode(tryAddParent(db, "c", "c")), "SELF_REFERENCE");
       assert.equal(reasonCode(tryAddParent(db, "z", "y")), "CROSS_PROJECT_RELATION");
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// I7 — one in-flight run per card (BM-02, migration 0014)
+// ---------------------------------------------------------------------------
+
+/**
+ * Insert one `agent_sessions` row by raw SQL — the direct-writer leg, so the
+ * invariant is proven against a writer that bypasses the service layer. The
+ * natural key is `(task, seg, owner)`; the repository derives `id` from it, but
+ * raw SQL may name any unique string.
+ */
+function insertSessionRow(db, { task, seg, owner, status = "running", ts = TS, id }) {
+  db.prepare(
+    "INSERT INTO agent_sessions(id, task_id, seg, owner, owner_kind, session_id, status, ts)" +
+      " VALUES (?, ?, ?, ?, 'claude', ?, ?, ?)",
+  ).run(id ?? `sess-${task}-${seg}-${owner}`, task, seg, owner, `native-${owner}`, status, ts);
+}
+
+describe("contract/invariants — I7 one in-flight run per card", () => {
+  it("refuses a second running run for one card at the database, for every writer", async () => {
+    await withBoard(({ db }) => {
+      insertProject(db);
+      insertTask(db, { id: "t", identifier: "PROJ-0001" });
+      ensureActor(db, "linus");
+      ensureActor(db, "jobs");
+      insertSessionRow(db, { task: "t", seg: "worker", owner: "linus" });
+
+      // A different owner on the same card is exactly the duplicate dispatch the
+      // partial index exists for: the write is refused, whatever writes it.
+      assert.equal(
+        reasonCode(() => insertSessionRow(db, { task: "t", seg: "worker", owner: "jobs" })),
+        "SESSION_IN_FLIGHT",
+      );
+      // Another segment is not an escape either: one run per card, not per lane.
+      assert.equal(
+        reasonCode(() => insertSessionRow(db, { task: "t", seg: "reviewer", owner: "linus" })),
+        "SESSION_IN_FLIGHT",
+      );
+      // A write that does not land `running` starts no run: the index constrains
+      // in-flight rows only, so recording a failed attempt is admissible.
+      assert.equal(
+        reasonCode(() =>
+          insertSessionRow(db, { task: "t", seg: "reviewer", owner: "jobs", status: "failed" }),
+        ),
+        "NO_ERROR",
+      );
+      // A terminal row is not an in-flight run; the next round is admissible.
+      db.prepare("UPDATE agent_sessions SET status = 'closed' WHERE task_id = 't'").run();
+      assert.equal(
+        reasonCode(() => insertSessionRow(db, { task: "t", seg: "reviewer", owner: "linus" })),
+        "NO_ERROR",
+      );
+
+      // Another card is untouched: one run per card, not per board.
+      insertTask(db, { id: "u", identifier: "PROJ-0002" });
+      assert.equal(
+        reasonCode(() => insertSessionRow(db, { task: "u", seg: "worker", owner: "jobs" })),
+        "NO_ERROR",
+      );
+    });
+  });
+
+  it("two concurrent dispatches leave exactly one in-flight run; the loser gets the stable code", async () => {
+    const board = await createTempBoard();
+    try {
+      insertProject(board.db);
+      insertTask(board.db, { id: "t", identifier: "PROJ-0001" });
+      const ctx = createContext({ db: board.db, repos: createRepositories(board.db), clock: () => TS });
+      // `async` so a synchronous refusal is captured as a rejection for
+      // `allSettled` — the shape a real concurrent pair of callers produces.
+      const dispatch = async (owner) =>
+        registerSession(ctx, {
+          taskId: "t",
+          seg: "worker",
+          owner,
+          ownerKind: "claude",
+          sessionId: `native-${owner}`,
+        });
+
+      // SQLite serialises the writers; the index is what adjudicates the race.
+      // The loser is refused with the mapped code — never silently coalesced,
+      // never a raw constraint failure on the wire.
+      const rounds = await Promise.allSettled([dispatch("linus"), dispatch("jobs")]);
+      const won = rounds.filter((round) => round.status === "fulfilled");
+      const lost = rounds.filter((round) => round.status === "rejected");
+      assert.equal(won.length, 1, `expected one surviving dispatch, got ${won.length}`);
+      assert.equal(lost.length, 1, `expected one refused dispatch, got ${lost.length}`);
+      const err = lost[0].reason;
+      assert.equal(err.code, "SESSION_IN_FLIGHT");
+      assert.equal(err.http, 409);
+
+      const running = board.db
+        .prepare("SELECT COUNT(*) AS n FROM agent_sessions WHERE task_id = 't' AND status = 'running'")
+        .get();
+      assert.equal(running.n, 1, "exactly one in-flight run survives the race");
+    } finally {
+      board.close();
+    }
+  });
+
+  it("a non-running registration never conflicts, even while a run is in flight", async () => {
+    await withBoard(({ db }) => {
+      insertProject(db);
+      insertTask(db, { id: "t", identifier: "PROJ-0001" });
+      const ctx = createContext({ db, repos: createRepositories(db), clock: () => TS });
+      registerSession(ctx, {
+        taskId: "t",
+        seg: "worker",
+        owner: "linus",
+        ownerKind: "claude",
+        sessionId: "native-1",
+      });
+
+      // Recording a terminal attempt on another lane is not a second run — the
+      // mirror refuses exactly what the index refuses, and no more.
+      const failed = registerSession(ctx, {
+        taskId: "t",
+        seg: "reviewer",
+        owner: "jobs",
+        ownerKind: "claude",
+        sessionId: "native-2",
+        status: "failed",
+      });
+      assert.equal(failed.status, "failed");
+
+      // …while the same lane asked to go `running` is still the refused dispatch.
+      assert.throws(
+        () =>
+          registerSession(ctx, {
+            taskId: "t",
+            seg: "reviewer",
+            owner: "jobs",
+            ownerKind: "claude",
+            sessionId: "native-2",
+          }),
+        (err) => err.code === "SESSION_IN_FLIGHT",
+      );
+    });
+  });
+
+  it("re-dispatching the same lane flips the same row, never a second one", async () => {
+    await withBoard(({ db }) => {
+      insertProject(db);
+      insertTask(db, { id: "t", identifier: "PROJ-0001" });
+      const ctx = createContext({ db, repos: createRepositories(db), clock: () => TS });
+      const dispatch = () =>
+        registerSession(ctx, {
+          taskId: "t",
+          seg: "worker",
+          owner: "linus",
+          ownerKind: "claude",
+          sessionId: "native-1",
+        });
+
+      // The loop's own high-frequency path — the same card leaving and re-entering
+      // the claim cycle — re-registers the same (task, seg, owner) natural key.
+      // That is the upsert path, not a second run: both rounds succeed and the
+      // row is one, flipped in place.
+      const first = dispatch();
+      const second = dispatch();
+      assert.equal(second.id, first.id, "the round bump reuses the lane's row");
+      const rows = db
+        .prepare("SELECT COUNT(*) AS n FROM agent_sessions WHERE task_id = 't' AND status = 'running'")
+        .get();
+      assert.equal(rows.n, 1);
+    });
+  });
+
+  it("a closed run does not block the next round's dispatch", async () => {
+    await withBoard(({ db }) => {
+      insertProject(db);
+      insertTask(db, { id: "t", identifier: "PROJ-0001" });
+      const ctx = createContext({ db, repos: createRepositories(db), clock: () => TS });
+      const first = registerSession(ctx, {
+        taskId: "t",
+        seg: "worker",
+        owner: "linus",
+        ownerKind: "claude",
+        sessionId: "native-1",
+      });
+      closeSession(ctx, { taskId: "t", seg: "worker", owner: "linus" });
+
+      // Round 2 on the same lane: the terminal row is not an in-flight run.
+      const second = registerSession(ctx, {
+        taskId: "t",
+        seg: "worker",
+        owner: "linus",
+        ownerKind: "claude",
+        sessionId: "native-1",
+      });
+      assert.equal(second.id, first.id);
+      assert.equal(second.status, "running");
+      const rows = db
+        .prepare("SELECT COUNT(*) AS n FROM agent_sessions WHERE task_id = 't'")
+        .get();
+      assert.equal(rows.n, 1, "the lane's row is the only row the card ever holds");
     });
   });
 });

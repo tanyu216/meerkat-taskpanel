@@ -1,7 +1,6 @@
 # `taskctl` CLI reference
 
-The **contract index**: every command and every declared flag. The prose is in the
-detail pages below; the index is the frozen surface the CLI contract test reads.
+**Contract index**: every command and declared flag (frozen surface for the CLI contract test); prose lives below.
 
 - [cli/core.md](cli/core.md) — configuration, board start, `board`, `project`, `session`, `token`, `sla`, `events`.
 - [cli/issue.md](cli/issue.md) — cards, create, claim, deliver, the gate, awaiting/blocked, review.

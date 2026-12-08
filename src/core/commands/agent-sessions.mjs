@@ -61,6 +61,33 @@ export function liveSessionTaskIds(repos, taskIds) {
 }
 
 /**
+ * The running run that would share this card with a new one, if any.
+ *
+ * **Mirror of the partial unique index `ux_sessions_one_inflight` (0014)** —
+ * `UNIQUE(agent_sessions.task_id) WHERE status = 'running'`, this table's
+ * single-state spelling of Multica's per-issue queue guard. The index is the
+ * enforcement for every writer, including a registration this read can race
+ * with; the predicate only repeats it in JS so the common refusal is a
+ * `SESSION_IN_FLIGHT` sentence instead of a raw constraint failure. A row under
+ * the caller's own natural key `(seg, owner)` is never a twin: re-registering a
+ * lane is the `ux_sessions_natural` upsert path, which flips that row in place.
+ *
+ * @param {object} repos @param {string} taskId @param {{seg: string, owner: string, status: string}} lane
+ *   `status` is the registration's own target status — a write that does not
+ *   land `running` starts no run and cannot conflict, exactly as the index only
+ *   constrains rows that are `running`.
+ * @returns {object|null} the conflicting row (camelCase), or `null`
+ */
+export function inflightRun(repos, taskId, { seg, owner, status }) {
+  if (status !== SESSION_STATUS.RUNNING) return null;
+  return (
+    repos.sessions.listByTask(taskId).find(
+      (row) => row.status === SESSION_STATUS.RUNNING && (row.seg !== seg || row.owner !== owner),
+    ) ?? null
+  );
+}
+
+/**
  * @param {object} ctx
  * @param {{taskId: string, seg: string, owner?: string, actor?: object, ownerKind: string, sessionId: string, phase?: string|null, pid?: number|null, status?: string, goal?: string, meta?: object, telemetry?: object}} input
  *   `telemetry` is the snake_case body object (plan §7.2); it is validated here
@@ -68,6 +95,7 @@ export function liveSessionTaskIds(repos, taskIds) {
  */
 export function registerSession(ctx, input) {
   const actor = actorOf(input.actor ?? { kind: BOARD_ACTOR.kind, id: input.owner ?? BOARD_ACTOR.id });
+  const owner = input.owner ?? actor.id;
   const now = ctx.now();
   // Validate before the transaction opens: a bad snapshot is a refusal, not a
   // half-written row.
@@ -92,10 +120,25 @@ export function registerSession(ctx, input) {
     ctx.db,
     () => {
       const task = ctx.repos.tasks.requireAnyRef(input.taskId);
+      // The in-flight-run guard, checked inside the write transaction (the mirror
+      // above names the index that backs it up). `registerSession` is the loop's
+      // dispatch write, so this refusal is the board telling a duplicated
+      // dispatcher to stand down — `SESSION_IN_FLIGHT`, never a constraint error.
+      const twin = inflightRun(ctx.repos, task.id, {
+        seg: input.seg,
+        owner,
+        status: input.status ?? SESSION_STATUS.RUNNING,
+      });
+      if (twin !== null) {
+        throw new DomainError(ERROR_CODE.SESSION_IN_FLIGHT, {
+          message: `card ${input.taskId} already has an in-flight run (${twin.seg}/${twin.owner}, registered ${twin.ts}); close it before starting another`,
+          details: { taskId: task.id, seg: twin.seg, owner: twin.owner, registeredAt: twin.ts },
+        });
+      }
       const session = ctx.repos.sessions.upsertByNaturalKey({
         taskId: task.id,
         seg: input.seg,
-        owner: input.owner ?? actor.id,
+        owner,
         ownerKind: input.ownerKind,
         sessionId: input.sessionId,
         phase: input.phase ?? null,

@@ -653,7 +653,7 @@ export const COMMANDS = [
         }
         firstPass.push({
           card,
-          outcome: writeCardFile(path, card.markdown),
+          outcome: writeCardFile(path, card.markdown, { task: card.identifier }),
         });
       }
 
@@ -725,7 +725,7 @@ export const COMMANDS = [
               });
             }
             const status = typeof card.status === "string" ? card.status : null;
-            const outcome = writeCardFile(path, card.markdown);
+            const outcome = writeCardFile(path, card.markdown, { task: card.identifier });
             // A terminal card has no further changes to follow.
             if (status !== null && TERMINAL_CARD_STATUSES.includes(status)) watched.delete(taskId);
             else watched.set(taskId, { identifier: card.identifier, path });
