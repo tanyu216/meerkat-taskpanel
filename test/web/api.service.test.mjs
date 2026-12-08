@@ -97,6 +97,14 @@ describe("web/api — request shaping", () => {
     assert.deepEqual(data, { ok: true, revision: 12 });
     assert.equal(calls[0].url, "/health");
   });
+
+  it("queries sessionsSummary and board-wide sessions endpoints (TP-0614)", async () => {
+    const calls = installFetch(() => okEnvelope({ window: "7d", entries: [] }));
+    await api.sessionsSummary({ window: "7d" });
+    assert.equal(calls[0].url, "/api/v1/tasks/sessions/summary?window=7d");
+    await api.sessions({ owner: "jobs", limit: 50 });
+    assert.equal(calls[1].url, "/api/v1/sessions?owner=jobs&limit=50");
+  });
 });
 
 describe("web/api — if_version propagation (the move path)", () => {

@@ -30,9 +30,18 @@
  * contract fixes (two writers, one reader, the mirror written only by the reader)
  * is unchanged; only the file that hosts the writers moved.
  */
-import { activityQuery, isView, legacyActivityQuery, pathFor, readActivityQuery, routeFor } from "../lib/route.js";
+import {
+  activityQuery,
+  agentsQuery,
+  isView,
+  legacyActivityQuery,
+  pathFor,
+  readActivityQuery,
+  routeFor,
+} from "../lib/route.js";
 
 import { activity, applyActivityQuery } from "./activity.js";
+import { applyAgentsRole, setSelectedRole } from "./agents.js";
 import { mirrorView, view } from "./ui.js";
 
 /** `history.replaceState` for the reader's normalisations — a no-op without a
@@ -44,19 +53,36 @@ function replace(history, target) {
 /**
  * §4.5 — writer A. Move to a view, and write the address that means it.
  *
- * The target is the view's **canonical address**, which for the feed is its path
- * *plus the filters the store is holding*: leaving the feed and coming back must
- * land on the same narrowed ledger the reader left ("the filters live in the
- * store and are there again on return", §4.6), and the address is what a reload
- * reads them from. The drawer's fragment is not part of it — a view's address is
- * its path, and the fragment is the drawer's own slot (§4.4).
+ * Supports both the legacy signature `navigate(next, location, history)` and
+ * the parameterised form `navigate("agents", { role }, location, history)`.
  *
- * @param {"board"|"list"|"activity"|"waiting"} next
+ * @param {"board"|"list"|"activity"|"waiting"|"agents"} next
+ * @param {{role?: string|null}|Location} [paramsOrLocation]
+ * @param {Location|History} [locationOrHistory]
+ * @param {History} [maybeHistory]
  * @returns {string} the view in force after the call
  */
-export function navigate(next, location = globalThis.location, history = globalThis.history) {
+export function navigate(next, paramsOrLocation, locationOrHistory, maybeHistory) {
   if (!isView(next)) return view.value;
-  const target = pathFor(next) + (next === "activity" ? activityQuery(activity.filters) : "");
+  const isLocationArg =
+    paramsOrLocation !== null &&
+    paramsOrLocation !== undefined &&
+    typeof paramsOrLocation === "object" &&
+    ("pathname" in paramsOrLocation || "search" in paramsOrLocation || "hash" in paramsOrLocation);
+  const params = isLocationArg ? {} : (paramsOrLocation ?? {});
+  const location = isLocationArg ? paramsOrLocation : (locationOrHistory ?? globalThis.location);
+  const history = isLocationArg ? (locationOrHistory ?? globalThis.history) : (maybeHistory ?? globalThis.history);
+
+  let query = "";
+  if (next === "activity") {
+    query = activityQuery(activity.filters);
+  } else if (next === "agents") {
+    // A nav press passes no `role` → clears selection (overview face);
+    // a sidebar roster press passes `{ role: name }` → lands scoped to `name`.
+    const role = setSelectedRole(params.role ?? null);
+    query = agentsQuery(role);
+  }
+  const target = pathFor(next) + query;
   const current = `${location?.pathname ?? ""}${location?.search ?? ""}`;
   if (target !== current && typeof history?.pushState === "function") history.pushState(null, "", target);
   mirrorView(next);
@@ -108,11 +134,18 @@ export function applyLocation(location = globalThis.location, history = globalTh
 
   mirrorView(route.view);
   if (route.view === "activity") applyActivityQuery(search);
+  if (route.view === "agents") applyAgentsRole(search);
 
   if (route.canonical !== null) {
-    // The feed's query is part of its address and rides with it; the other
-    // views have no query namespace this round, so their own is dropped (§4.7).
-    replace(history, route.canonical + (route.view === "activity" ? search : "") + hash);
+    // The feed's and agents' queries are part of their addresses and ride with
+    // them; the other views have no query namespace, so their own is dropped (§4.7).
+    const preservedSearch =
+      route.view === "activity"
+        ? search
+        : route.view === "agents"
+          ? agentsQuery(applyAgentsRole(search))
+          : "";
+    replace(history, route.canonical + preservedSearch + hash);
   }
   return route.view;
 }

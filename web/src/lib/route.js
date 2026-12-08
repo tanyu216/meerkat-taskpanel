@@ -34,15 +34,16 @@
  */
 import { EVENT_VALUES } from "./activity-feed.js";
 
-/** The four views, in the sidebar's own order (`stores/ui.js` binds them). */
-export const VIEWS = Object.freeze(["board", "list", "activity", "waiting"]);
+/** The five views, in the sidebar's own order (`stores/ui.js` binds them). */
+export const VIEWS = Object.freeze(["board", "list", "activity", "waiting", "agents"]);
 
-/** §3's table, rows 2–5 — the canonical address of each view. */
+/** §3's table + B28 (TP-0614) — the canonical address of each view. */
 export const VIEW_ROUTES = Object.freeze({
   board: "/board",
   list: "/list",
   activity: "/activity",
   waiting: "/waiting",
+  agents: "/agents",
 });
 
 /**
@@ -180,4 +181,39 @@ export function legacyActivityQuery(hash) {
   const rest = hash.slice("#/activity".length);
   if (rest === "") return "";
   return rest.startsWith("?") ? rest : null;
+}
+
+/* ----------------------------------------------------------- B28 agents query */
+
+/**
+ * Format the Agents view's optional `?role=<name>` query (`""` for overview).
+ *
+ * @param {string|null|undefined} role
+ * @returns {string}
+ */
+export function agentsQuery(role) {
+  const value = typeof role === "string" ? role.trim() : "";
+  return value === "" ? "" : `?role=${encodeURIComponent(value)}`;
+}
+
+/**
+ * Parse `?role=<name>` out of a location search string (`null` when absent/empty).
+ * Malformed percent-escapes fall back to the literal text via `decode()`.
+ *
+ * @param {unknown} source
+ * @returns {string|null}
+ */
+export function readAgentsRole(source) {
+  const rest = String(source ?? "").replace(/^\?/, "");
+  let role = null;
+  for (const pair of rest.split("&")) {
+    if (pair === "") continue;
+    const eq = pair.indexOf("=");
+    const rawKey = eq === -1 ? pair : pair.slice(0, eq);
+    const rawValue = eq === -1 ? "" : pair.slice(eq + 1);
+    if (decode(rawKey) !== "role") continue;
+    const value = decode(rawValue).trim();
+    role = value === "" ? null : value;
+  }
+  return role;
 }

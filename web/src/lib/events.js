@@ -93,6 +93,17 @@ const WAITING_INVALIDATING_EVENTS = new Set([
 ]);
 
 /**
+ * TP-0614 — existing events that can change the Agents view's 7d session
+ * summary or recent runs. Reuses the existing activity stream with zero new
+ * SSE event types.
+ */
+const AGENTS_INVALIDATING_EVENTS = new Set([
+  ACTIVITY_EVENT.SESSION_REGISTERED,
+  ACTIVITY_EVENT.SESSION_CLOSED,
+  ACTIVITY_EVENT.IMPORT_COMPLETED,
+]);
+
+/**
  * @param {string|null|undefined} event
  * @returns {boolean}
  */
@@ -117,6 +128,14 @@ export function tasklessNeedsReload(event) {
  */
 export function invalidatesWaitingPayload(event) {
   return WAITING_INVALIDATING_EVENTS.has(event);
+}
+
+/**
+ * @param {string|null|undefined} event
+ * @returns {boolean}
+ */
+export function invalidatesAgentsSummary(event) {
+  return AGENTS_INVALIDATING_EVENTS.has(event);
 }
 
 /** Every event the UI understands, for the unknown-event warning. */

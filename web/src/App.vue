@@ -23,6 +23,7 @@ import Board from "./components/board/Board.vue";
 import ListView from "./components/board/ListView.vue";
 import ActivityView from "./components/board/ActivityView.vue";
 import WaitingView from "./components/board/WaitingView.vue";
+import AgentsView from "./components/board/AgentsView.vue";
 import Sidebar from "./components/shell/Sidebar.vue";
 import TopBar from "./components/shell/TopBar.vue";
 import ToastRegion from "./components/shell/ToastRegion.vue";
@@ -201,6 +202,9 @@ onUnmounted(() => {
       <!-- M1 · the 「等你回复」view. A nav destination, not a third value of the
            top bar's `board | list` toggle (that domain is frozen). -->
       <WaitingView v-show="view === 'waiting'" />
+      <!-- TP-0613 / TP-0614 · B28 Agents view — the fifth nav destination,
+           beside board, list, activity and waiting. -->
+      <AgentsView v-show="view === 'agents'" />
 
       <!-- The manual `?after=` resync used to sit here as a lone button in a
            second `.td-filters` strip, then in the Access panel (B19); it has
