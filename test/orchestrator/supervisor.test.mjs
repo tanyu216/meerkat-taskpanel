@@ -967,6 +967,15 @@ describe("wakeCommand (pure)", () => {
     assert.deepEqual(resumed.args, ["--print", "--session", "sid-9", "do T-1"]);
   });
 
+  it("builds a headless antigravity wake (`agy -p`), resuming with `--resume` when an id is known", () => {
+    const fresh = wakeCommand({ actorKind: "antigravity", prompt: "do T-1" });
+    assert.equal(fresh.command, "agy");
+    assert.deepEqual(fresh.args, ["-p", "do T-1"]);
+
+    const resumed = wakeCommand({ actorKind: "antigravity", prompt: "do T-1", resumeSid: "sid-9" });
+    assert.deepEqual(resumed.args, ["-p", "do T-1", "--resume", "sid-9"]);
+  });
+
 });
 
 
@@ -3823,7 +3832,7 @@ describe("parseArgs — the writer identity and roles root", () => {
 
   it("exposes the director skill path for every actor kind", () => {
     const paths = agentPaths("/home/alice", "pi");
-    assert.equal(paths.directorSkill, "/home/alice/.agents/skills/meerkat-director");
+    assert.equal(paths.directorSkill, "/home/alice/.agents/skills/director");
     assert.equal(Object.hasOwn(paths, "loopRoles"), false, "roles no longer live in the skill tree");
   });
 });

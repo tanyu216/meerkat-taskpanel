@@ -41,21 +41,32 @@
  */
 
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
+import { BLOCKED_REASONS } from "../../foundation/board-vocabulary.mjs";
 import { CARD_ACCEPTANCE_MODES } from "../domain/acceptance-mode.mjs";
 import { PRIORITIES, STATUSES, TASK_KINDS, UPDATABLE_KINDS } from "../domain/enums.mjs";
 
-/** The nine operations this module covers. */
+/** The twelve operations this module covers. */
 export const TASK_OPS = Object.freeze({
   create: "tasks.create",
   update: "tasks.update",
   move: "tasks.move",
   reopen: "tasks.reopen",
+  hold: "tasks.hold",
+  release: "tasks.release",
+  settle: "tasks.settle",
   claim: "tasks.claim",
   deliver: "tasks.deliver",
   assign: "tasks.assign",
   archive: "tasks.archive",
   heartbeat: "tasks.heartbeat",
 });
+
+export const SETTLE_OUTCOMES = Object.freeze([
+  "auto_accept",
+  "approve",
+  "record_verdict",
+  "reject_task",
+]);
 
 /** The primitive types a field can carry. */
 const STRING = "string";
@@ -285,11 +296,54 @@ const ARCHIVE = Object.freeze([
  */
 const HEARTBEAT = Object.freeze([]);
 
+/**
+ * `tasks.hold` — atomically comment, move to `blocked`, and write the
+ * `loop_hold_code` / `loop_hold_at` markers in one SQLite transaction.
+ */
+const HOLD = Object.freeze([
+  both("code"),
+  both("blocked_reason", { vocab: BLOCKED_REASONS }),
+  both("reason"),
+  both("body"),
+  sugar("file", "body"),
+  both("hold_at"),
+  both("if_version", { type: INTEGER }),
+]);
+
+/**
+ * `tasks.release` — atomically move to `todo` and append a `note` comment in
+ * one SQLite transaction.
+ */
+const RELEASE = Object.freeze([
+  both("reason"),
+  both("body"),
+  sugar("file", "body"),
+  both("if_version", { type: INTEGER }),
+]);
+
+/**
+ * `tasks.settle` — atomically settle a review outcome (`auto_accept`,
+ * `approve`, `record_verdict`, `reject_task`) in one SQLite transaction.
+ */
+const SETTLE = Object.freeze([
+  both("outcome", { vocab: SETTLE_OUTCOMES }),
+  both("review_ref"),
+  both("meta", { type: OBJECT }),
+  both("body"),
+  sugar("file", "body"),
+  both("review_note"),
+  both("must_fix", { repeat: true }),
+  both("if_version", { type: INTEGER }),
+]);
+
 const FIELDS = Object.freeze({
   [TASK_OPS.create]: CREATE,
   [TASK_OPS.update]: UPDATE,
   [TASK_OPS.move]: MOVE,
   [TASK_OPS.reopen]: REOPEN,
+  [TASK_OPS.hold]: HOLD,
+  [TASK_OPS.release]: RELEASE,
+  [TASK_OPS.settle]: SETTLE,
   [TASK_OPS.claim]: CLAIM,
   [TASK_OPS.deliver]: DELIVER,
   [TASK_OPS.assign]: ASSIGN,
@@ -308,6 +362,9 @@ const REQUIRED = Object.freeze({
   [TASK_OPS.update]: Object.freeze([]),
   [TASK_OPS.move]: Object.freeze(["to"]),
   [TASK_OPS.reopen]: Object.freeze([]),
+  [TASK_OPS.hold]: Object.freeze(["code"]),
+  [TASK_OPS.release]: Object.freeze([]),
+  [TASK_OPS.settle]: Object.freeze(["outcome"]),
   [TASK_OPS.claim]: Object.freeze([]),
   [TASK_OPS.deliver]: Object.freeze([]),
   [TASK_OPS.assign]: Object.freeze([]),

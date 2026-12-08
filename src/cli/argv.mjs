@@ -84,7 +84,7 @@ export const GLOBAL_FLAGS = Object.freeze([
   { flag: "actor-kind", key: "actorKind", as: "string", value: "<name>", summary: "The platform writing (claude|codex|…); required on every command that talks to the board — local reads (`board`) and --help/--version need none. `human` is reserved; use --as-human." },
   { flag: "as-human", key: "asHuman", as: "boolean", summary: "Write as the configured human, not as yourself." },
   { flag: "session-id", key: "sessionId", as: "string", value: "<id>", summary: "Agent session identifier." },
-  { flag: "agent", key: "agent", as: "string", value: "<name>", summary: "Actor id recorded on writes — a role or person (jobs, linus, turing, …)." },
+  { flag: "agent", key: "agent", as: "string", value: "<name>", summary: "Actor id recorded on writes — a role or person (developer, tester, reviewer, worker, …)." },
   { flag: "help", key: "help", as: "boolean", short: "-h", summary: "Show help for the command and exit." },
   { flag: "version", key: "version", as: "boolean", summary: "Print the version and exit (with --json: the version and the contract schema_version)." },
 ]);

@@ -32,8 +32,8 @@ Epic mode: auto
 
 | stage | role | mode | depends_on | design input |
 |---|---|---|---|---|
-| dev | Linus | auto | — | none |
-| verify | Turing | auto | dev | none |
+| dev | Developer | auto | — | none |
+| verify | Tester | auto | dev | none |
 
 ### stage dev
 - Title: <what the change is>
@@ -59,11 +59,11 @@ Epic mode: human
 
 | stage | role | mode | depends_on | design input |
 |---|---|---|---|---|
-| design | Jobs | human | — | none |
-| dev | Linus | auto | design | yes |
-| test-design | Turing | auto | design | yes |
-| test-exec | Turing | auto | dev, test-design | yes |
-| product-acceptance | Jobs | auto | test-exec | yes |
+| design | Worker | human | — | none |
+| dev | Developer | auto | design | yes |
+| test-design | Tester | auto | design | yes |
+| test-exec | Tester | auto | dev, test-design | yes |
+| product-acceptance | Worker | auto | test-exec | yes |
 
 ### stage design
 - Title: Design <the requirement>

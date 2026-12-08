@@ -173,16 +173,18 @@ describe("skill definitions", () => {
     for (const required of [
       "meerkat-cli",
       "meerkat-chat",
-      "meerkat-director",
+      "director",
       "meerkat-setup",
       "coding-init",
-      "jobs",
-      "linus",
-      "turing",
+      "developer",
+      "tester",
       "reviewer",
       "worker",
     ]) {
       assert.ok(names.includes(required), `${required} must be present`);
+    }
+    for (const retired of ["meerkat-director", "jobs", "linus", "turing"]) {
+      assert.equal(names.includes(retired), false, `${retired} must be retired`);
     }
     for (const result of results) {
       assert.ok(
@@ -521,12 +523,13 @@ describe("taskctl CLI", () => {
   });
 
   // M2 replaced the M0 stub: a command that does not exist is now a *usage*
-  // error (exit 2) against the real registry, not a "not implemented" notice.
-  // The full command surface is exercised in `test/cli/**`; this case only pins
-  // that the entry point still refuses nonsense the same way.
-  it("an unknown command exits 2 with a usage error on stderr", () => {
+  // error (exit 5, CLI_EXIT.VALIDATION) against the real registry, not a
+  // "not implemented" notice. The full command surface is exercised in
+  // `test/cli/**`; this case only pins that the entry point still refuses
+  // nonsense the same way.
+  it("an unknown command exits 5 with a usage error on stderr", () => {
     const run = spawnSync(process.execPath, [cli, "claim", "T-1"], { encoding: "utf8" });
-    assert.equal(run.status, 2, run.stderr);
+    assert.equal(run.status, 5, run.stderr);
     assert.match(run.stderr, /CLI_USAGE/);
     assert.match(run.stderr, /unknown command "claim"/);
   });

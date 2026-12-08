@@ -21,6 +21,7 @@
 
 import { homedir } from "node:os";
 
+import { LOOP_ACTOR_KINDS, loopActorKindPipe } from "../../foundation/actor-kinds.mjs";
 import { DomainError, ERROR_CODE } from "../../foundation/errors.mjs";
 import {
   applyRoleRecord,
@@ -44,7 +45,7 @@ import { readTextSource } from "./text-source.mjs";
 import { table } from "../output/human.mjs";
 
 /** The kinds a role can live on, in the supervisor's fixed order. */
-const LOOP_KINDS = Object.freeze(["claude", "codex", "pi"]);
+const LOOP_KINDS = LOOP_ACTOR_KINDS;
 
 /** @param {string} message @param {string} [fix] */
 function usageError(message, fix = "run `taskctl role --help`") {
@@ -340,8 +341,8 @@ async function runRoleMigrate(ctx) {
   const to = ctx.flags.to;
   if (typeof to !== "string" || to.trim() === "") {
     throw usageError(
-      "`role migrate` needs --to <claude|codex|pi>",
-      "name the target platform: `taskctl role migrate turing --from claude --to codex`",
+      `\`role migrate\` needs --to <${loopActorKindPipe()}>`,
+      "name the target platform: `taskctl role migrate tester --from claude --to codex`",
     );
   }
 
@@ -478,14 +479,14 @@ export const COMMANDS = [
     summary: "Move one role skill to another agent platform and record the placement.",
     usage:
       "role migrate <id> --to <kind> [--from <kind>] [--home <dir>] [--force] [--confirm-remove] [--dry-run]",
-    positionals: [{ name: "id", summary: "The role id to move (jobs, linus, turing, reviewer, worker, …)." }],
+    positionals: [{ name: "id", summary: "The role id to move (developer, tester, reviewer, worker, …)." }],
     local: true,
     flags: [
       {
         flag: "to",
         key: "to",
         as: "string",
-        value: "<claude|codex|pi>",
+        value: `<${loopActorKindPipe()}>`,
         summary: "The kind that should carry the role.",
         required: true,
       },
@@ -493,7 +494,7 @@ export const COMMANDS = [
         flag: "from",
         key: "from",
         as: "string",
-        value: "<claude|codex|pi>",
+        value: `<${loopActorKindPipe()}>`,
         summary: "The source kind; required when more than one kind carries the role.",
       },
       {
