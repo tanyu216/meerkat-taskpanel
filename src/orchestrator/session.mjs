@@ -38,6 +38,7 @@ import {
   STATUS_IN_REVIEW,
   STATUS_TODO,
   AGENT_ENV,
+  LANE_ENV,
   BOARD_ACTOR_ID, SYSTEM_KIND, UNKNOWN_VALUE,
 } from "../foundation/constants.mjs";
 import { pidMatches, processStartToken } from "../foundation/daemon-state.mjs";
@@ -1127,12 +1128,19 @@ export function createSessionPool(input = {}) {
         : storedAge < sessionMaxAgeMs
           ? stored?.sessionId ?? null
           : null;
+    // TP-0594 — a restricted lane's board surface rides the session environment:
+    // the CLI gate reads TASKCTL_LANE, so the pin is an environment fact like
+    // TASKCTL_AGENT (TP-0567), present on every turn of the lane including the
+    // resumed ones.
+    const laneEnv =
+      options.role === "director" ? { [LANE_ENV]: "director" } : null;
     const handle = getKindPool(actorKind).openSession({
       cwd: options.cwd,
       sessionId: resumeId,
       role: options.role,
       skillPath: options.skillPath ?? null,
       systemPrompt: options.systemPrompt ?? null,
+      ...(laneEnv === null ? {} : { agentEnv: laneEnv }),
     });
     const entry = {
       key,

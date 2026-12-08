@@ -36,7 +36,7 @@ import { createInterface } from "node:readline";
 const base = dirname(process.argv[1]);
 appendFileSync(join(base, "pids"), process.pid + "\\n");
 appendFileSync(join(base, "argv.jsonl"), JSON.stringify(process.argv.slice(2)) + "\\n");
-appendFileSync(join(base, "env.jsonl"), JSON.stringify({ kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT }) + "\\n");
+appendFileSync(join(base, "env.jsonl"), JSON.stringify({ pid: process.pid, kind: process.env.TASKCTL_ACTOR_KIND, agent: process.env.TASKCTL_AGENT, lane: process.env.TASKCTL_LANE }) + "\\n");
 
 const noResume = process.env.FAKE_NO_RESUME === "1";
 const failResume = process.env.FAKE_FAIL_RESUME === "1";
@@ -809,6 +809,37 @@ describe("antigravity integration — platforms & kind-session registry", () => 
       assert.equal(res.ok, true);
       await pool.close();
     } finally {
+      rmSync(fake.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("isolates director TASKCTL_LANE servers from unpinned sessions on antigravity", async () => {
+    const fake = makeFake();
+    const baseEnv = { ...process.env, TASKCTL_ACTOR_KIND: "antigravity" };
+    delete baseEnv.TASKCTL_AGENT;
+    delete baseEnv.TASKCTL_LANE;
+    const pool = createAntigravityPool({ bin: fake.bin, log: () => {}, env: baseEnv });
+    try {
+      const director = pool.openSession({
+        cwd: fake.dir,
+        role: "director",
+        agentEnv: { TASKCTL_LANE: "director" },
+      });
+      const worker = pool.openSession({ cwd: fake.dir, role: "worker" });
+      assert.equal((await director.send("hello")).ok, true);
+      assert.equal((await worker.send("hello")).ok, true);
+      const envs = readFileSync(join(fake.dir, "env.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l));
+      assert.equal(envs.length, 2);
+      const directorEnv = envs.find((row) => row.lane === "director");
+      const workerEnv = envs.find((row) => row.lane === undefined);
+      assert.ok(directorEnv, "director server carries TASKCTL_LANE=director");
+      assert.ok(workerEnv, "worker server keeps TASKCTL_LANE unset");
+      assert.notEqual(directorEnv.pid, workerEnv.pid);
+    } finally {
+      await pool.close();
       rmSync(fake.dir, { recursive: true, force: true });
     }
   });

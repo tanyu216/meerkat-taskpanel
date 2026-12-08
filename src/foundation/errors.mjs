@@ -93,6 +93,19 @@ export const ERROR_CODES = Object.freeze({
   // set once, at creation, and never rewritten — the review-card exemption is a
   // privilege, so it must not be obtainable by editing a card afterwards.
   REVIEW_OF_IMMUTABLE: spec(409, "A card's review marker is set at creation and cannot be changed."),
+  // TP-0594 — a restricted lane's board surface is its allowlist
+  // (`foundation/role-tools.mjs`), read by the CLI front door from the session's
+  // pinned `TASKCTL_LANE`. The actor kind says who writes; the lane says what
+  // that lane may write. Raised before any board contact.
+  LANE_VERB_FORBIDDEN: spec(
+    409,
+    "This lane's board surface does not include that command.",
+    {
+      fix:
+        "the lane acts through its own surface (foundation/role-tools.mjs); a fix the " +
+        "decision surfaces becomes a card for a worker",
+    },
+  ),
   // A human closing an `agent` card before the review cards for its current
   // delivery round have resolved. `canceled` counts as resolved (an abandoned
   // review must not deadlock the original).
@@ -407,6 +420,9 @@ export const JS_ONLY_CODES = Object.freeze([
   // Acceptance authority reads the *actor*, which is not a row fact a trigger
   // can see — so this one is enforced only by the service layer.
   "ACCEPTANCE_FORBIDDEN",
+  // TP-0594 — the lane gate reads the session env before any board contact, so
+  // no row fact and no trigger is involved.
+  "LANE_VERB_FORBIDDEN",
   // The review-ready check is the same kind of fact (it combines the actor, the
   // policy and the review cards' current state), and the loop's own protocol is
   // exempt from it by design.

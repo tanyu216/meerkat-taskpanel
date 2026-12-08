@@ -81,6 +81,19 @@ describe("director skill: SKILL.md", () => {
     assert.match(text, /Read-only decision lane/i);
     assert.match(text, /never claim work cards/i);
   });
+
+  it("states the protocol: the decision turn decides, and the work itself is a violation", () => {
+    // TP-0594 — "the lane never implements" was a habit; the protocol clause is
+    // the charter: decisions only, doing the work is the named violation, and
+    // the guardrail (the lane's board surface refusing a work verb) is stated
+    // beside it.
+    assert.match(text, /## The protocol/);
+    assert.match(text, /the work itself stays a\s+card's claim/);
+    assert.match(text, /breaks the protocol/);
+    assert.match(text, /decision whitelist/);
+    assert.match(text, /a work verb comes back refused/);
+    assert.match(text, /the card is the delegation/);
+  });
 });
 
 describe("board skill: the description covers indirect card operations", () => {
