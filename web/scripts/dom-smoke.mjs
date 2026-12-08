@@ -89,6 +89,8 @@ function fixture(projectId, status, overrides = {}) {
     labels: overrides.labels ?? ["bug"],
     // M1 — the `awaiting` entry category (`null` on every other card).
     awaiting_reason: overrides.awaiting_reason ?? null,
+    // TP-0661 — `blocked_reason` (`decision` joins the waiting queue).
+    blocked_reason: overrides.blocked_reason ?? null,
     // 0038/0002 — the acceptance decision. The fixture is a wire reading, so the
     // field is present: the waiting queue derives "a human still owes this" from
     // `acceptance_mode === "human"`. An absent field would read as `auto`; the
@@ -434,6 +436,10 @@ export function fixtureApi() {
         priority: ["low", "medium", "high", "urgent"][index % 4],
         labels: [["design", "infra", "copy"][index % 3]],
         assignee: [AGENT.claude, AGENT.human, AGENT.codex][index % 3],
+        // TP-0661 — one cross-project blocked-decision card in p3 so the global
+        // inbox desk carries all three reason kinds across two projects while p2
+        // stays at zero tasks for the empty-project legs.
+        ...(index === 235 ? { blocked_reason: "decision" } : {}),
       });
     }),
   ];
@@ -481,6 +487,9 @@ export function fixtureApi() {
     "TD-13": [
       { id: "cm-1", task_id: "TD-13", kind: "note", author_kind: "agent", author_id: "linus", body: "我先把迁移写完了。", refs: [], created_at: "2026-10-12T00:01:00Z" },
       { id: "cm-2", task_id: "TD-13", kind: "decision", author_kind: "human", author_id: "Terry", body: "范围确认：这一版不做第 8 列。后面还有一句不该出现在摘要里。", refs: [], created_at: "2026-10-12T00:02:00Z" },
+    ],
+    "SR-236": [
+      { id: "cm-sr-1", task_id: "SR-236", kind: "question", author_kind: "claude", author_id: "linus", body: "Should Site Refresh keep the legacy footer links? Default is option A.", refs: [], created_at: "2026-10-11T10:00:00Z" },
     ],
   };
   // M2 — the audit trail the drawer's activity stream renders (B09): one row per
@@ -1133,9 +1142,17 @@ export function startServer() {
           ? kind === null || kind === undefined || kind === "" || kind === "human"
           : kind !== null && kind !== undefined && kind !== "" && kind !== "human";
       };
+      const activeOnly = url.searchParams.get("active") === "1";
+      const terminal = new Set(["done", "canceled"]);
+      const isWaitingFixture = (task) =>
+        task.status === "awaiting" ||
+        (task.status === "blocked" && task.blocked_reason === "decision") ||
+        (task.acceptance_mode === "human" && task.acceptance_ready === true);
       const scoped = data.tasks.filter(
         (task) =>
           (!projectId || task.project_id === projectId) &&
+          (!activeOnly || !terminal.has(task.status)) &&
+          !(data.emptyInbox && activeOnly && !projectId && isWaitingFixture(task)) &&
           (statuses.length === 0 || statuses.includes(task.status)) &&
           (priority === null || task.priority === priority) &&
           (label === null || (task.labels ?? []).includes(label)) &&
@@ -1144,7 +1161,6 @@ export function startServer() {
           matchesQ(task) &&
           matchesAssigneeKind(task),
       );
-      const terminal = new Set(["done", "canceled"]);
       const activeTotal = scoped.filter((task) => !terminal.has(task.status)).length;
       // TP-0092 — board=1 mirrors the real route: active cards first (the
       // fixture order is the weight order), then done/canceled by finish time.
@@ -7506,11 +7522,38 @@ export async function run() {
         countText: countPill?.textContent?.trim() ?? null,
         countHidden: countPill ? countPill.hasAttribute("hidden") : null,
         rows: rows.length,
-        // B27.1 — the fields a row owes, read off the one row this fixture has:
-        // actor (+ kind), reason (+ kind), action, identifier (with the whole
-        // value on `title`), title, preview, the stamp, the opener.
+        // B27.1 — the fields a row owes, plus TP-0661 cross-project metadata.
         itemTask: item?.getAttribute("data-task") ?? null,
         itemIds: rows.map((row) => row.getAttribute("data-task")),
+        groupKinds: [...document.querySelectorAll("[data-waiting-group]")].map((el) => el.getAttribute("data-waiting-group")),
+        itemProject: item?.querySelector("[data-waiting-project]")?.textContent?.trim() ?? null,
+        itemProjectId: item?.querySelector("[data-waiting-project]")?.getAttribute("data-waiting-project-id") ?? null,
+        crossRow: (() => {
+          const row = rows.find((candidate) => candidate.getAttribute("data-task") === "SR-236");
+          if (!row) return null;
+          return {
+            projectId: row.querySelector("[data-waiting-project]")?.getAttribute("data-waiting-project-id") ?? null,
+            projectText: row.querySelector("[data-waiting-project]")?.textContent?.trim() ?? null,
+            reasonKind: row.querySelector("[data-waiting-reason]")?.getAttribute("data-waiting-reason-kind") ?? null,
+            action: row.querySelector("[data-waiting-action]")?.textContent?.trim() ?? null,
+            preview: row.querySelector("[data-waiting-preview]")?.textContent?.trim() ?? null,
+            age: row.getAttribute("data-waiting-age"),
+          };
+        })(),
+        replyCount: document.querySelectorAll("[data-waiting-reply]").length,
+        questionCount: document.querySelectorAll('[data-waiting-reason-kind="question"]').length,
+        railProjects: [...document.querySelectorAll("[data-waiting-rail-project]")].map((el) => ({
+          id: el.getAttribute("data-waiting-rail-project"),
+          stats: el.querySelector("[data-waiting-rail-stats]")?.textContent?.trim() ?? null,
+          count: el.querySelector("[data-waiting-rail-count]")?.getAttribute("data-waiting-rail-count") ?? null,
+        })),
+        railFoot: document.querySelector("[data-waiting-rail-foot]")?.textContent?.trim() ?? null,
+        sidebarBadges: [...document.querySelectorAll("[data-project-list] [data-project]")].map((btn) => ({
+          name: btn.getAttribute("data-project"),
+          countHidden: btn.querySelector("[data-project-count]")?.hasAttribute("hidden") ?? null,
+          waitingHidden: btn.querySelector("[data-project-waiting]")?.hasAttribute("hidden") ?? null,
+          waitingValue: btn.querySelector("[data-project-waiting]")?.getAttribute("data-project-waiting") ?? null,
+        })),
         acceptance: (() => {
           const row = rows.find((candidate) => candidate.getAttribute("data-task") === "TD-7");
           if (!row) return null;
@@ -7590,10 +7633,80 @@ export async function run() {
         emptyShown: document.querySelector("[data-waiting-empty]")?.hasAttribute("hidden") === false,
         // §29.2 — the board's filter bar stands down here too.
         filtersPainted: (document.querySelector("[data-filters]")?.getClientRects().length ?? 0) > 0,
+        // TP-0661 — topbar switcher displays "All projects" while on `/waiting`.
+        topbarCurrent: document.querySelector("[data-project-current]")?.textContent?.trim() ?? null,
       };
     });
     // The contract's own B27 rules, read while the queue is on screen.
     const waitingResults = await evaluateRuleSet(waitingRules);
+
+    // TP-0661 — category tabs filter groups purely visually, and the inline
+    // reply composer on `question` rows posts through the existing comment API.
+    await page.click('[data-waiting-tab="blocked"]');
+    await page.waitForTimeout(80);
+    const waitingTabBlocked = await page.evaluate(() => ({
+      groups: [...document.querySelectorAll("[data-waiting-group]")].map((el) => el.getAttribute("data-waiting-group")),
+      items: [...document.querySelectorAll("[data-waiting-item]")].map((el) => el.getAttribute("data-task")),
+    }));
+    await page.click('[data-waiting-tab="all"]');
+    await page.waitForTimeout(80);
+    const waitingTabAll = await page.evaluate(() => ({
+      groups: [...document.querySelectorAll("[data-waiting-group]")].map((el) => el.getAttribute("data-waiting-group")),
+      items: [...document.querySelectorAll("[data-waiting-item]")].map((el) => el.getAttribute("data-task")),
+    }));
+
+    const writesBeforeReply = data.writes.length;
+    await page.fill('[data-waiting-item][data-task="TD-13"] [data-waiting-reply-input]', "Proceed with option A.");
+    await page.click('[data-waiting-item][data-task="TD-13"] [data-waiting-reply-send]');
+    await page.waitForFunction(
+      () => document.querySelector('[data-waiting-item][data-task="TD-13"] [data-waiting-reply-input]')?.value === "",
+      null,
+      { timeout: 10_000 },
+    );
+    const inlineReplyWrite = data.writes.slice(writesBeforeReply).find((w) => w.verb === "comment" && w.ref === "TD-13") ?? null;
+    // Let the inline reply's success toast retire before B26 snapshots the
+    // toast region (2500ms lifetime + 200ms exit, same window as B26's own wait).
+    await page.waitForTimeout(2900);
+
+    // TP-0661 — zero-item duty board pass in an isolated page so the main
+    // fixture state stays untouched.
+    data.emptyInbox = true;
+    let zeroDuty = null;
+    try {
+      const zeroPage = await context.newPage();
+      try {
+        await zeroPage.goto(`http://127.0.0.1:${port}/waiting`, { waitUntil: "domcontentloaded" });
+        await zeroPage.waitForFunction(
+          () => {
+            const view = document.querySelector("[data-waiting-view]");
+            return view && view.getAttribute("data-view-loading") === "false";
+          },
+          null,
+          { timeout: 10_000 },
+        );
+        await zeroPage.waitForTimeout(150);
+        zeroDuty = await zeroPage.evaluate(() => ({
+          emptyHidden: document.querySelector("[data-waiting-empty]")?.hasAttribute("hidden") ?? null,
+          dutyHidden: document.querySelector("[data-waiting-duty]")?.hasAttribute("hidden") ?? null,
+          listHidden: document.querySelector("[data-waiting-list]")?.hasAttribute("hidden") ?? null,
+          navPillHidden: document.querySelector('[data-nav-count="waiting"]')?.hasAttribute("hidden") ?? null,
+          cells: [...document.querySelectorAll("[data-waiting-duty-project]")].map((el) => ({
+            id: el.getAttribute("data-waiting-duty-project"),
+            nums: el.querySelector("[data-waiting-duty-nums]")?.textContent?.trim() ?? null,
+            next: el.querySelector("[data-waiting-duty-next]")?.textContent?.trim() ?? null,
+          })),
+          sidebarBadges: [...document.querySelectorAll("[data-project-list] [data-project]")].map((btn) => ({
+            name: btn.getAttribute("data-project"),
+            countHidden: btn.querySelector("[data-project-count]")?.hasAttribute("hidden") ?? null,
+            waitingHidden: btn.querySelector("[data-project-waiting]")?.hasAttribute("hidden") ?? null,
+          })),
+        }));
+      } finally {
+        await zeroPage.close();
+      }
+    } finally {
+      data.emptyInbox = false;
+    }
 
     // ---- TP-0018 · a waiting row opens the drawer on the tab its reason names
     //
@@ -7683,22 +7796,75 @@ export async function run() {
     check(m1.columns === 7, `[data-column] count ${m1.columns} !== 7`);
     check(m1.cardsWithAwaitingStatus === 0, "no card root may carry data-status=awaiting");
     check(m1.navItems.length === 4 && m1.navItems.includes("waiting"), `nav items ${m1.navItems.join(",")}`);
-    check(m1.countText === "3", `count pill ${m1.countText} !== 3 (one question + two acceptances)`);
+    check(m1.countText === "4", `count pill ${m1.countText} !== 4 (one question + one cross-project blocked decision + two acceptances)`);
     check(m1.countHidden === false, "a non-zero count must not be hidden");
     check(m1.freshnessHooks === 0, "no freshness hook may exist inside a card");
     check(awaitingMenu.disabled === true, "an awaiting card's kebab must be disabled");
     check(awaitingMenuLabels.length === 0, `awaiting card offers ${awaitingMenuLabels.join("|")}, expected no moves`);
 
-    // B27 — the queue. Three rows (one awaiting question, two accepted-waiting
-    // deliveries), the awaiting row's fields, the stamp it carries stated
-    // twice (attribute + `datetime`), and the head's own name and tally.
-    check(m1.rows === 3, `[data-waiting-item] count ${m1.rows} !== 3`);
-    // Oldest first: TD-7/TD-8 are delivered cards from the fixture's older
-    // stamp, TD-13 is the awaiting question. The order is the queue's rule, not
-    // the fixture's listing order.
+    // B27 (TP-0661) — the board-wide grouped inbox desk. Four rows across two
+    // projects (TD-13 question in p1, SR-236 blocked decision in p3, TD-7 &
+    // TD-8 acceptance in p1), grouped by question/blocked/acceptance.
+    check(m1.rows === 4, `[data-waiting-item] count ${m1.rows} !== 4`);
     check(
-      JSON.stringify(m1.itemIds) === JSON.stringify(["TD-7", "TD-8", "TD-13"]),
-      `waiting row order ${JSON.stringify(m1.itemIds)}`,
+      JSON.stringify(m1.groupKinds) === JSON.stringify(["question", "blocked", "acceptance"]),
+      `waiting groups ${JSON.stringify(m1.groupKinds)}`,
+    );
+    check(
+      JSON.stringify(m1.itemIds) === JSON.stringify(["TD-13", "SR-236", "TD-7", "TD-8"]),
+      `waiting grouped row order ${JSON.stringify(m1.itemIds)}`,
+    );
+    check(m1.itemProjectId === "p1" && /TD/.test(m1.itemProject ?? "") && /MeerkatTaskPanel/.test(m1.itemProject ?? ""), `TD-13 project badge ${JSON.stringify(m1.itemProject)} (${m1.itemProjectId})`);
+    check(
+      m1.crossRow !== null &&
+        m1.crossRow.projectId === "p3" &&
+        /SR/.test(m1.crossRow.projectText ?? "") &&
+        /Site Refresh/.test(m1.crossRow.projectText ?? "") &&
+        m1.crossRow.reasonKind === "blocked" &&
+        m1.crossRow.action === "Unblock" &&
+        m1.crossRow.preview === "Should Site Refresh keep the legacy footer links?",
+      `cross-project blocked row ${JSON.stringify(m1.crossRow)}`,
+    );
+    check(m1.replyCount === m1.questionCount && m1.replyCount === 1, `inline reply seats ${m1.replyCount} !== question rows ${m1.questionCount}`);
+    check(m1.railProjects.length === 3 && Boolean(m1.railFoot), `board pulse rail ${JSON.stringify(m1.railProjects)} / ${JSON.stringify(m1.railFoot)}`);
+    const sbP1 = m1.sidebarBadges.find((b) => b.name === "MeerkatTaskPanel");
+    const sbP2 = m1.sidebarBadges.find((b) => b.name === "Orchestrator");
+    const sbP3 = m1.sidebarBadges.find((b) => b.name === "Site Refresh");
+    check(
+      sbP1?.countHidden === true && sbP1?.waitingHidden === false && sbP1?.waitingValue === "3" &&
+        sbP2?.countHidden === false && sbP2?.waitingHidden === true &&
+        sbP3?.countHidden === true && sbP3?.waitingHidden === false && sbP3?.waitingValue === "1",
+      `sidebar waiting badges ${JSON.stringify(m1.sidebarBadges)}`,
+    );
+    check(
+      JSON.stringify(waitingTabBlocked.groups) === JSON.stringify(["blocked"]) &&
+        JSON.stringify(waitingTabBlocked.items) === JSON.stringify(["SR-236"]),
+      `blocked tab filter ${JSON.stringify(waitingTabBlocked)}`,
+    );
+    check(
+      JSON.stringify(waitingTabAll.groups) === JSON.stringify(["question", "blocked", "acceptance"]) &&
+        waitingTabAll.items.length === 4,
+      `all tab restore ${JSON.stringify(waitingTabAll)}`,
+    );
+    check(
+      inlineReplyWrite !== null && inlineReplyWrite.body === "Proceed with option A.",
+      `inline reply write ${JSON.stringify(inlineReplyWrite)}`,
+    );
+    check(
+      waitingView.topbarCurrent === "All projects",
+      `topbar project switcher on /waiting reads ${JSON.stringify(waitingView.topbarCurrent)}, expected "All projects"`,
+    );
+    check(
+      zeroDuty !== null &&
+        zeroDuty.emptyHidden === false &&
+        zeroDuty.dutyHidden === false &&
+        zeroDuty.listHidden === true &&
+        zeroDuty.navPillHidden === true &&
+        zeroDuty.cells.length === 3 &&
+        zeroDuty.cells.find((c) => c.id === "p1")?.next?.startsWith("→ ") &&
+        zeroDuty.cells.find((c) => c.id === "p2")?.next === "—" &&
+        zeroDuty.sidebarBadges.every((b) => b.countHidden === false && b.waitingHidden === true),
+      `zero-item duty board ${JSON.stringify(zeroDuty)}`,
     );
     check(m1.acceptance !== null, "the delivered human-mode card must be in the queue");
     // TP-0019 — an acceptance row states the act (Accept) and the ask (round +
@@ -7724,14 +7890,17 @@ export async function run() {
     check(m1.openLabel === "Answer TD-13", `opener aria-label ${m1.openLabel}`);
     check(m1.openText === "Answer", `opener visible label ${m1.openText}`);
     check(m1.headTitle === "Waiting on me", `head title ${m1.headTitle}`);
-    // R15 ④ — the header states what the view is as well as what it is called.
-    check(m1.headSub === "Everything waiting on your answer, oldest first.", `R15 ④: head description ${JSON.stringify(m1.headSub)}`);
+    // R15 ④ / TP-0661 — the header states what the view is as well as what it is called.
+    check(
+      m1.headSub === "Only what needs your reply, sign-off or acceptance — across all projects, oldest first.",
+      `R15 ④ / TP-0661: head description ${JSON.stringify(m1.headSub)}`,
+    );
     check(m1.headSubTag === "P", `R15 ④: the description is <${m1.headSubTag}>, expected <p>`);
     check(
       m1.headSubHooks.includes("data-i18n") && !m1.headSubHooks.some((name) => name.startsWith("data-waiting-")),
       `R15 ④: the description's hooks are ${JSON.stringify(m1.headSubHooks)} — a \`data-i18n\` seat and no \`data-waiting-*\` of its own`,
     );
-    check(m1.headCount === "3 waiting on you", `head count ${m1.headCount}`);
+    check(m1.headCount === "4 waiting on you", `head count ${m1.headCount}`);
     check(m1.headCountHidden === false, "a non-empty queue must show its tally");
     // TP-0018 — the row names the drawer tab its reason opens, and the intent is
     // one-shot: the board's later open of the same delivered card is Details.
@@ -8666,8 +8835,8 @@ export async function run() {
       `R15 ② zh: the board's converted triggers read ${b26Zh.boardTriggers.join(" / ")}`,
     );
     b26Check(
-      b26Zh.waitingSub === "所有等你答复或验收的事项，最久的排在最前。",
-      `R15 ④ zh: the queue's description reads ${JSON.stringify(b26Zh.waitingSub)}`,
+      b26Zh.waitingSub === "只有需要你回复、放行或验收的事会出现在这里 —— 跨全部项目，最久的排最前。",
+      `R15 ④ / TP-0661 zh: the queue's description reads ${JSON.stringify(b26Zh.waitingSub)}`,
     );
     b26Check(
       b26Zh.waitingTitle === "等你处理" && b26Zh.waitingNav === "等你处理",
@@ -9075,8 +9244,10 @@ export async function run() {
       const s4Done = await readSkeletons();
       skeletonCheck(!s4Done.activity.skeleton && s4Done.activity.rows > 0, `S4 activity: settles with ${s4Done.activity.rows} rows (skeleton ${s4Done.activity.skeleton})`);
 
-      // S5 — waiting: a pure view entry issues no read (no skeleton), a project
-      // switch does (skeleton), and the empty state waits for the read.
+      // S5 (TP-0661) — waiting is board-wide: a pure view entry issues no read
+      // (no skeleton), picking a project in the topbar switcher jumps to that
+      // project's board, and returning to waiting keeps the board-wide rows
+      // with no re-read or skeleton.
       await page.click('[data-nav-item="waiting"]');
       await waitForViewSettled("[data-waiting-view]");
       await page.waitForTimeout(150);
@@ -9084,25 +9255,34 @@ export async function run() {
       skeletonCheck(s5Rest.waiting.loading === "false", `S5 waiting: a view entry is in a read (${s5Rest.waiting.loading})`);
       skeletonCheck(!s5Rest.waiting.skeleton && s5Rest.waiting.listPainted, "S5 waiting: the settled queue is not the list");
 
-      tasksDelayMs = 900;
       await pickProject("Orchestrator");
       await page.waitForTimeout(200);
-      const s5 = await readSkeletons();
-      skeletonCheck(s5.waiting.loading === "true", `S5 waiting: data-view-loading is ${s5.waiting.loading}`);
-      skeletonCheck(s5.waiting.busy === "true", `S5 waiting: aria-busy is ${s5.waiting.busy}`);
-      skeletonCheck(s5.waiting.skeleton, "S5 waiting: the skeleton is not painted");
-      skeletonCheck(!s5.waiting.listPainted && !s5.waiting.emptyPainted, `S5 waiting: queue ${s5.waiting.listPainted} / empty ${s5.waiting.emptyPainted} painted during the read`);
-      tasksDelayMs = 0;
+      const s5SwitchedToBoard = await page.evaluate(() => ({
+        boardVisible: document.querySelector("[data-board-view]")?.hasAttribute("hidden") === false,
+        waitingHidden: document.querySelector("[data-waiting-view]")?.hasAttribute("hidden") === true,
+      }));
+      skeletonCheck(
+        s5SwitchedToBoard.boardVisible && s5SwitchedToBoard.waitingHidden,
+        `S5 waiting: picking a project from /waiting must jump to that project's board (${JSON.stringify(s5SwitchedToBoard)})`,
+      );
+
+      await page.click('[data-nav-item="waiting"]');
       await waitForViewSettled("[data-waiting-view]");
       await page.waitForTimeout(150);
-      const s5Done = await readSkeletons();
-      skeletonCheck(!s5Done.waiting.skeleton && s5Done.waiting.emptyPainted, `S5 waiting: the empty project settles to queue ${s5Done.waiting.listPainted} / empty ${s5Done.waiting.emptyPainted}`);
+      const s5 = await readSkeletons();
+      const s5Done = s5;
+      skeletonCheck(
+        s5.waiting.loading === "false" && !s5.waiting.skeleton && s5.waiting.rows >= 1 && !s5.waiting.emptyPainted,
+        `S5 waiting: board-wide desk survives project switch without re-reading (${JSON.stringify(s5.waiting)})`,
+      );
 
       await pickProject("MeerkatTaskPanel");
+      await waitForViewSettled("[data-board-view]");
+      await page.click('[data-nav-item="waiting"]');
       await waitForViewSettled("[data-waiting-view]");
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(150);
       const s5Back = await readSkeletons();
-      skeletonCheck(s5Back.waiting.rows >= 1 && !s5Back.waiting.emptyPainted, `S5 waiting: back on the populated project, ${s5Back.waiting.rows} row(s)`);
+      skeletonCheck(s5Back.waiting.rows >= 1 && !s5Back.waiting.emptyPainted, `S5 waiting: back on MeerkatTaskPanel, desk holds ${s5Back.waiting.rows} row(s)`);
 
       // S6 — the drawer: the panel opens with its skeleton before the card read
       // lands (it used to stay invisible until every read returned).
@@ -9392,7 +9572,9 @@ export async function run() {
       ui.barOverflow = await page.evaluate(() => getComputedStyle(document.querySelector("[data-filters]")).overflowX);
       uiCheck(ui.barOverflow === "auto", `[data-filters] overflow-x is ${ui.barOverflow}, the contract expects auto`);
 
-      // ⑤ A roster press narrows Activity and Waiting, not only board/list.
+      // ⑤ A roster press narrows Activity, NOT Waiting (TP-0661: the global
+      // inbox desk is un-narrowed so a project-local sidebar name never hides a
+      // cross-project owed item).
       await page.locator('[data-agent-assignee="linus"]').click();
       await page.waitForTimeout(80);
       await page.click('[data-nav-item="activity"]');
@@ -9402,7 +9584,7 @@ export async function run() {
       await page.click('[data-nav-item="waiting"]');
       await page.waitForFunction(() => document.querySelectorAll("[data-waiting-item]").length > 0, null, { timeout: 10_000 });
       ui.waitingActors = await page.locator("[data-waiting-item] [data-waiting-actor]").evaluateAll((els) => [...new Set(els.map((el) => el.textContent.trim()))]);
-      uiCheck(ui.waitingActors.length > 0 && ui.waitingActors.every((actor) => actor === "linus"), `Waiting's narrowed rows name ${JSON.stringify(ui.waitingActors)}, expected every row to be linus`);
+      uiCheck(ui.waitingActors.includes("linus") && ui.waitingActors.includes("elon"), `Waiting's un-narrowed desk names ${JSON.stringify(ui.waitingActors)}, expected both linus and elon`);
 
       // ⑥ The platform palette is mapped per theme. A probe row is enough: the
       //    sidebar's own rows cannot carry nine platforms without reworking the

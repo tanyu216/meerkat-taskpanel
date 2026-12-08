@@ -1666,12 +1666,38 @@ its own filter bar" alternative already names. Both halves of the one queue — 
 and waiting acceptances — apply that same assignee narrowing, and the header's tally reads the
 same two derivations the rows do, so the count cannot disagree with what is on screen (TP-0021).
 
+**TP-0661 re-pin (2026-12-07) — global inbox desk.** `/waiting` is promoted from a per-project
+projection to a **board-wide inbox desk** (`design/specs/cross-project-waiting.md` §4, A direction
++ C's duty board and inline reply seat; B03 nav count unchanged at 4). Changes to B27 and B03:
+
+- **Board-wide, un-narrowed.** The desk reads `GET /api/v1/tasks?active=1` without `project_id`;
+  neither the board's filters nor the sidebar's assignee narrow it — the desk's subject is the
+  human across all active projects. The top bar's project switcher reads `All projects` / `全部项目`
+  while `/waiting` is active, and choosing a project jumps to that project's kanban board.
+- **Grouped rows + category tabs + project badge.** Every `[data-waiting-item]` carries a
+  `[data-waiting-project]` badge (`prefix` + name) and `data-waiting-age="fresh|warn|stale"`
+  (single named rule: `>12h` amber via `--color-warning`, `>72h` red via `--color-error`). Rows
+  group under `[data-waiting-group="question|blocked|acceptance"]` (等你回复 / 等你放行 / 等你验收),
+  oldest first inside each group, with `[data-waiting-tabs]` (`all | question | blocked | acceptance`)
+  as a pure appearance filter.
+- **Inline reply seat.** Each `question` row carries `[data-waiting-reply]` (`[data-waiting-reply-input]`
+  + `[data-waiting-reply-send]`), posting through the existing `addComment` answer chain; pressing
+  a row or `[data-waiting-open]` still opens B09 on `row.tab` (`activity` / `acceptance`).
+- **Board pulse rail + zero-state duty board.** `[data-waiting-rail]` lists each project's
+  `running / in_review` counts (in_review named 「在审」 to distinguish from 「等你验收」) and
+  waiting count plus board totals (`[data-waiting-rail-foot]`). At 0 waiting items, `[data-waiting-empty]`
+  keeps B12's `-lg` hero box and `[data-waiting-duty]` shows every project's `running / in_review / todo`
+  counts and next claimable card; the nav pill hides and sidebar project rows fall back from
+  `[data-project-waiting]` (brand colour when >0) to `[data-project-count]` (`task_count`).
+
 | | |
 |---|---|
 | Root | `[data-waiting-view]` — fourth child of `main.td-main`, beside `[data-board-view]`, `[data-list]` and `[data-activity-view]`; ships **`hidden`**, because the no-script default view is the board |
-| B27.2 header | `[data-waiting-head]` → `[data-waiting-title]` (`waiting.title`, byte-identical to `nav.waiting`) + the description (`waiting.subtitle`, R15 ④ — a `data-i18n` seat only, no `data-waiting-*` of its own) + `[data-waiting-count]` (`waiting.count`, `%s` template) |
-| B27.1 the queue | `[data-waiting-list]` → `[data-waiting-item]` → `[data-waiting-actor]` / `[data-waiting-reason]` (+ `[data-waiting-action]`) / `[data-waiting-task]` + `[data-waiting-task-title]` / `[data-waiting-preview]` / `[data-waiting-since]` / `[data-waiting-open]` |
-| B27.3 empty state | `[data-waiting-empty]`; ships `hidden`. R17 gives it B12's reading — the brand mark first, `td-empty-lg`, top-aligned — and the second line the state was missing (`waiting.empty.hint`). No button: nothing in this view filters. Its R17 420px cap is withdrawn (2026-10-15): it is `width: 100%`, full-width like B12's |
+| B27.2 header | `[data-waiting-head]` → `[data-waiting-title]` (`waiting.title`, byte-identical to `nav.waiting`) + the description (`waiting.subtitle`, R15 ④ — a `data-i18n` seat only, no `data-waiting-*` of its own) + `[data-waiting-scope]` + `[data-waiting-count]` (`waiting.count`, `%s` template) |
+| B27.4 tabs | `[data-waiting-tabs]` → 4 `[data-waiting-tab]` (`all | question | blocked | acceptance`) |
+| B27.1 the queue | `[data-waiting-list]` → `[data-waiting-group]` → `[data-waiting-item]` (`data-waiting-age`) → `[data-waiting-project]` / `[data-waiting-actor]` / `[data-waiting-reason]` (+ `[data-waiting-action]`) / `[data-waiting-task]` + `[data-waiting-task-title]` / `[data-waiting-preview]` / `[data-waiting-since]` / `[data-waiting-open]` (+ `[data-waiting-reply]` on `question` rows) |
+| B27.3 empty + duty board | `[data-waiting-empty]` (B12 `-lg` box, full width) + `[data-waiting-duty]` → `[data-waiting-duty-project]` (`[data-waiting-duty-nums]` + `[data-waiting-duty-next]`); both ship `hidden` |
+| B27.5 board pulse rail | `[data-waiting-rail]` → `[data-waiting-rail-project]` (`[data-waiting-rail-stats]` + `[data-waiting-rail-count]`) + `[data-waiting-rail-foot]` |
 
 **R15 ④ — the header states what the view is, not only its name.** Terry's 2026-10-13 third
 request (`T-20261013-165112`) was that `Waiting on me` learn the two-line head B26 already

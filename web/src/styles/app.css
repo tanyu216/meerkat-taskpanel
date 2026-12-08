@@ -1244,6 +1244,24 @@ svg[data-token-icon][hidden] { display: none; }
   border: 1px solid var(--brand-border);
   border-radius: 999px;
 }
+.td-count[hidden] {
+  display: none;
+}
+
+/* TP-0661 — sidebar project waiting badge. Replaces `.td-count` when a project
+   has waiting items (>0); brand teal from `--color-primary`, zero new tokens. */
+.td-project-waiting {
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--color-primary);
+  border-radius: 999px;
+}
+.td-project-waiting[hidden] {
+  display: none;
+}
 
 /* ------------------------------------------------------------------- list */
 
@@ -1794,6 +1812,14 @@ svg[data-token-icon][hidden] { display: none; }
 [data-waiting-reason-kind="acceptance"] {
   --status-color: var(--brand-st-done);
 }
+/* TP-0661 — wait-age threshold binding (single named rule: >12h warn, >72h
+   stale). Colours read existing semantic tokens; zero new tokens. */
+[data-waiting-age="warn"] {
+  --waiting-age-color: var(--color-warning);
+}
+[data-waiting-age="stale"] {
+  --waiting-age-color: var(--color-error);
+}
 
 /* R12x · B27 — the Waiting view's own rules. Its row shell is B26's by
    measurement, not by class: the same 30px line, the same 12px/11px type,
@@ -1818,8 +1844,28 @@ svg[data-token-icon][hidden] { display: none; }
   display: flex;
   flex: none;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   min-width: 0;
+}
+.td-waiting-head-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.td-waiting-scope {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--brand-accent);
+  background-color: var(--brand-accent-soft);
+  border-radius: var(--radius-full);
 }
 .td-waiting-title {
   margin: 0;
@@ -1848,7 +1894,6 @@ svg[data-token-icon][hidden] { display: none; }
   display: inline-flex;
   flex: none;
   align-items: center;
-  margin-left: auto;
   height: 18px;
   padding: 0 6px;
   font-family: var(--font-mono);
@@ -1863,20 +1908,45 @@ svg[data-token-icon][hidden] { display: none; }
   display: none;
 }
 
-/* --- B27.1 the queue ---------------------------------------------- */
-/* The box hugs its rows and only scrolls once they outgrow the view: a queue
-   of five items inside 850px of border reads as an empty panel, not as a
-   list. `flex: 0 1 auto` + `min-height: 0` is what makes it both hug and
-   shrink — with `overflow-y` doing the rest when the queue is long. */
+/* --- B27 tabs + two-column body (TP-0661) ------------------------- */
+.td-waiting-tabs {
+  align-self: flex-start;
+}
+.td-waiting-tabs[hidden] {
+  display: none;
+}
+.td-waiting-tab-count {
+  margin-left: 4px;
+  font-size: 11px;
+  opacity: 0.7;
+}
+.td-waiting-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 264px;
+  gap: 16px;
+  align-items: start;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.td-waiting-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* --- B27.1 the grouped queue -------------------------------------- */
 .td-waiting-list {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
+  gap: 14px;
   min-height: 0;
+}
+.td-waiting-list.td-waiting-skeleton {
+  gap: 0;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
   list-style: none;
   background-color: var(--brand-surface);
   border: 1px solid var(--brand-border);
@@ -1888,15 +1958,54 @@ svg[data-token-icon][hidden] { display: none; }
 .td-waiting-list[hidden] {
   display: none;
 }
+.td-waiting-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.td-waiting-group[hidden] {
+  display: none;
+}
+.td-waiting-group-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand-text);
+}
+.td-waiting-group-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--brand-text-3);
+}
+.td-waiting-group-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--brand-text-3);
+}
+.td-waiting-group-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-field);
+}
 .td-waiting-item {
   display: flex;
   flex: none;
   flex-wrap: wrap;
   align-items: center;
   column-gap: 8px;
-  row-gap: 2px;
+  row-gap: 4px;
   min-height: 30px;
-  padding: 4px 10px;
+  padding: 8px 10px;
   cursor: pointer;
   border-top: 1px solid var(--brand-border);
 }
@@ -1906,6 +2015,32 @@ svg[data-token-icon][hidden] { display: none; }
 }
 .td-waiting-item:hover {
   background-color: var(--brand-hover);
+}
+.td-waiting-project {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px 1px 3px;
+  font-size: 11px;
+  color: var(--brand-text-2);
+  background-color: var(--brand-hover);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-full);
+}
+.td-waiting-project-code {
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--brand-text-2);
+  background-color: var(--brand-sunken);
+  border-radius: var(--radius-full);
+}
+.td-waiting-project-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .td-waiting-actor {
   flex: none;
@@ -1980,6 +2115,11 @@ svg[data-token-icon][hidden] { display: none; }
   color: var(--brand-text-3);
   text-align: right;
 }
+.td-waiting-item[data-waiting-age="warn"] .td-waiting-since,
+.td-waiting-item[data-waiting-age="stale"] .td-waiting-since {
+  color: var(--waiting-age-color);
+  font-weight: 600;
+}
 /* The second line — the ask itself. It takes the row's full width and always
    starts a line of its own (`order` past every first-line field), so the first
    line keeps its actor / act / title / wait / opener rhythm and the preview
@@ -1995,6 +2135,22 @@ svg[data-token-icon][hidden] { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Inline reply seat on `question` rows (TP-0661). Rides below the preview. */
+.td-waiting-reply {
+  display: flex;
+  flex: 1 1 100%;
+  order: 7;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.td-waiting-reply-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.td-waiting-reply-send {
+  flex: none;
+}
 .td-waiting-open {
   flex: none;
   width: auto;
@@ -2008,25 +2164,165 @@ svg[data-token-icon][hidden] { display: none; }
   line-height: 1;
 }
 
-/* --- B27.3 the empty state --------------------------------------- */
-/* R17 — the block sits at the **top** of the view, the same answer B26 now
-   gives an empty feed and B12 gives an empty board. The vertical centring this
-   rule used to ask for (`align-self: center` + `margin: auto`) put the queue's
-   one line in the middle of a tall box, which reads as a fault rather than as
-   an answer. R17 also kept a 420px horizontal cap and centred the block across
-   it, on the argument that a dashed rule stretched across 1300px reads as the
-   shape of a drop target rather than the shape of an answer. That cap is
-   withdrawn (2026-10-15), mirroring `design/prototype/src/input.css`: the
-   queue's own header and rows span the view, so the box standing in for them
-   spans it too and the three empty states read as one family — B12's
-   no-results box has been full-width since M2. The hairline is the answer's
-   box, not a target: this queue offers no drop. */
+/* --- B27.3 the empty state + duty board --------------------------- */
 .td-waiting-empty {
   flex: none;
   width: 100%;
 }
 .td-waiting-empty[hidden] {
   display: none;
+}
+.td-waiting-duty {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+.td-waiting-duty[hidden] {
+  display: none;
+}
+.td-waiting-duty-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--brand-text);
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-box);
+}
+.td-waiting-duty-cell:hover {
+  background-color: var(--brand-hover);
+  border-color: var(--brand-border-strong);
+}
+.td-waiting-duty-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand-text);
+}
+.td-waiting-duty-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-waiting-duty-nums {
+  font-size: 11px;
+  color: var(--brand-text-3);
+}
+.td-waiting-duty-next {
+  padding-top: 6px;
+  border-top: 1px dashed var(--brand-border);
+  font-size: 11px;
+  color: var(--brand-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- B27 board pulse rail ----------------------------------------- */
+.td-waiting-rail {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background-color: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-box);
+}
+.td-waiting-rail[hidden] {
+  display: none;
+}
+.td-waiting-rail-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--brand-text-3);
+}
+.td-waiting-rail-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.td-waiting-rail-row + .td-waiting-rail-row {
+  border-top: 1px solid var(--brand-border);
+}
+.td-waiting-rail-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  color: var(--brand-text-2);
+}
+.td-waiting-rail-link:hover {
+  color: var(--brand-text);
+}
+.td-waiting-rail-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-waiting-rail-stats {
+  flex: none;
+  font-size: 11px;
+  color: var(--brand-text-3);
+  white-space: nowrap;
+}
+.td-waiting-rail-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  font-size: 10.5px;
+  font-weight: 600;
+  background-color: var(--color-primary);
+  color: var(--color-primary-content);
+}
+.td-waiting-rail-badge[data-waiting-rail-zero="true"] {
+  background-color: transparent;
+  border: 1px dashed var(--brand-border-strong);
+  color: var(--brand-text-3);
+}
+.td-waiting-rail-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--brand-border);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--brand-text-3);
+}
+
+@media (max-width: 1080px) {
+  .td-waiting-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .td-waiting-rail {
+    position: static;
+  }
 }
 
 /* --- narrow band --------------------------------------------------
@@ -2039,8 +2335,11 @@ svg[data-token-icon][hidden] { display: none; }
     height: auto;
     min-height: 30px;
     flex-wrap: wrap;
-    padding: 6px 10px;
-    row-gap: 2px;
+    padding: 8px 10px;
+    row-gap: 4px;
+  }
+  .td-waiting-project {
+    order: 0;
   }
   .td-waiting-actor {
     order: 1;

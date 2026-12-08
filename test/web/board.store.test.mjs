@@ -779,7 +779,8 @@ describe("web/board — the live stream drives the revision", () => {
 
   it("invalidates and re-reads a waiting payload when the card's question can change", async () => {
     const { board, startEvents } = await freshBoard();
-    board.tasks = [{ id: "td_1", identifier: "TD-1", status: "awaiting", version: 1, title: "waiting", labels: [] }];
+    // TP-0661 — the queue's reading is the inbox desk's, so the seed lands there.
+    board.inboxTasks = [{ id: "td_1", identifier: "TD-1", status: "awaiting", version: 1, title: "waiting", labels: [] }];
     board.waitingPayload = { td_1: { body: "old question" } };
     const calls = installFetch({
       "GET /api/v1/tasks/TD-1/comments": () => ok({ comments: [{ id: "c1", body: "new question", author_kind: "human" }] }),
@@ -1043,7 +1044,8 @@ describe("web/board — loads", () => {
     await loadTasks();
     await settle();
     assert.equal(columnCalls(calls).length, 7, "one first page per column");
-    assert.equal(activeCalls(calls).length, 1, "plus the non-terminal queue read");
+    assert.equal(activeCalls(calls).filter((c) => queryOf(c.url).get("active") === null).length, 1, "plus the per-project active read");
+    assert.equal(activeCalls(calls).filter((c) => queryOf(c.url).get("active") === "1").length, 1, "plus the inbox desk's board-wide read (TP-0661)");
     assert.equal(board.loaded, true);
     assert.equal(boardEmpty.value, true);
 
@@ -1273,8 +1275,8 @@ describe("web/board — per-status column pages", () => {
     assert.equal(boardEmpty.value, true);
   });
 
-  it("reads the whole non-terminal set for the queues and flags a capped read", async () => {
-    const { board, loadTasks, waitingTasks } = await freshBoard();
+  it("reads the per-project non-terminal set (presence, rosters, the feed anchor) and flags a capped read", async () => {
+    const { board, loadTasks } = await freshBoard();
     board.currentProjectId = "p1";
     const waiting = {
       id: "wait",
@@ -1289,16 +1291,21 @@ describe("web/board — per-status column pages", () => {
     await loadTasks();
     await settle();
 
-    assert.equal(activeCalls(calls).length, 1, "one queue read, never one per column");
+    const scoped = activeCalls(calls).filter((call) => queryOf(call.url).get("active") === null);
+    assert.equal(scoped.length, 1, "one active read, never one per column");
+    assert.match(
+      queryOf(scoped[0].url).get("project_id"),
+      /p1/,
+      "the per-project read stays scoped to the current project",
+    );
     assert.deepEqual(
-      queryOf(activeCalls(calls)[0].url).getAll("status"),
+      queryOf(scoped[0].url).getAll("status"),
       ["backlog", "todo", "in_progress", "in_review", "blocked", "awaiting"],
-      "the queue's own scope is the non-terminal set",
+      "the active read's own scope is the non-terminal set",
     );
     assert.equal(board.activeLoaded, true);
     assert.equal(board.activeTotal, 6000);
-    assert.equal(board.activeIncomplete, true, "a capped queue read is stated, not hidden");
-    assert.deepEqual(ids(waitingTasks.value), ["wait"]);
+    assert.equal(board.activeIncomplete, true, "a capped active read is stated, not hidden");
   });
 
   it("keeps the column reading when the queue read fails and states it may be incomplete", async () => {
@@ -1473,6 +1480,7 @@ describe("web/board — the loading window", () => {
   it("counts the comments read a waiting row is missing", async () => {
     const { board, loadWaitingPayloads } = await freshBoard();
     seedTask(board, { status: "awaiting", awaiting_reason: "E1" });
+    board.inboxTasks = board.tasks.splice(0);
 
     let release;
     installFetch({
@@ -2139,11 +2147,10 @@ describe("board store — the acceptance half of the waiting queue", () => {
     ...over,
   });
 
-  it("reads the board's field from the whole board reading, and the count adds both halves", async () => {
+  it("reads the board's field from the inbox reading, and the count adds both halves", async () => {
     const mod = await freshBoard();
     mod.board.currentProjectId = "p1";
-    mod.board.loaded = true;
-    mod.board.tasks = [original()];
+    mod.board.inboxTasks = [original()];
     assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"]);
     assert.equal(mod.waitingCount.value, 1);
 
@@ -2152,7 +2159,7 @@ describe("board store — the acceptance half of the waiting queue", () => {
     assert.equal(mod.visibleTasks.value.length, 0);
     assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"]);
 
-    mod.board.tasks = [original({ acceptance_mode: "auto" }), original({ id: "o2", identifier: "TD-2", acceptance_mode: "off" })];
+    mod.board.inboxTasks = [original({ acceptance_mode: "auto" }), original({ id: "o2", identifier: "TD-2", acceptance_mode: "off" })];
     assert.deepEqual(mod.acceptanceTasks.value, [], "agent and off cards ask the human for nothing");
     assert.equal(mod.waitingCount.value, 0);
     mod.writeStatusFilter(["all"]);
@@ -2161,66 +2168,52 @@ describe("board store — the acceptance half of the waiting queue", () => {
   it("reads the board's answer instead of re-deriving it from the review cards", async () => {
     const mod = await freshBoard();
     mod.board.currentProjectId = "p1";
-    mod.board.loaded = true;
     // The board says not ready while its review card is still open, and ready
     // once the round is cleared. The store must follow the field in both
     // directions — including the case the old client twin got wrong (an empty
     // review set is not an approval, TP-0242).
     const review = { id: "r1", identifier: "TD-R", status: "in_review", review_of_id: "o1", review_round: 1, version: 1, labels: [] };
-    mod.board.tasks = [original({ acceptance_ready: false }), review];
+    mod.board.inboxTasks = [original({ acceptance_ready: false }), review];
     assert.deepEqual(mod.acceptanceTasks.value, [], "the board has not cleared the card");
 
-    mod.board.tasks = [original({ acceptance_ready: true }), { ...review, status: "done" }];
+    mod.board.inboxTasks = [original({ acceptance_ready: true }), { ...review, status: "done" }];
     assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"]);
   });
 
-  it("the sidebar assignee narrowing reaches the acceptance half and the pill", async () => {
+  it("the sidebar assignee narrowing does not reach the acceptance half or the pill", async () => {
     const mod = await freshBoard();
     mod.board.currentProjectId = "p1";
-    mod.board.loaded = true;
-    mod.board.tasks = [original({ assignee: { display_name: "elon", kind: "claude" } })];
+    // TP-0661 — the desk is board-wide and the human is its only subject, so a
+    // sidebar name (a project-local board condition) may not hide a cross-
+    // project acceptance invisibly. One derivation for the rows and the pill.
+    mod.board.inboxTasks = [original({ assignee: { display_name: "elon", kind: "claude" } })];
 
-    assert.deepEqual(mod.visibleAcceptanceTasks.value.map((task) => task.id), ["o1"]);
+    assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"]);
     assert.equal(mod.waitingCount.value, 1);
 
-    mod.writeAssigneeFilter("elon");
-    assert.deepEqual(mod.visibleAcceptanceTasks.value.map((task) => task.id), ["o1"]);
-    assert.equal(mod.waitingCount.value, 1);
-
-    mod.writeAssigneeFilter("jobs");
-    assert.deepEqual(mod.visibleAcceptanceTasks.value, [], "another agent's name leaves no acceptance row");
-    assert.equal(mod.waitingCount.value, 0);
-
-    mod.writeAssigneeFilter("agent");
-    assert.equal(mod.visibleAcceptanceTasks.value.length, 1, "a platform kind is an agent");
-    mod.writeAssigneeFilter("human");
-    assert.deepEqual(mod.visibleAcceptanceTasks.value, [], "the delivering agent is not the human");
-    mod.writeAssigneeFilter("me");
-    assert.deepEqual(mod.visibleAcceptanceTasks.value, [], "me is the human, not the assignee");
+    for (const name of ["elon", "jobs", "agent", "human", "me"]) {
+      mod.writeAssigneeFilter(name);
+      assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"], `the ${name} narrowing does not reach the queue`);
+      assert.equal(mod.waitingCount.value, 1, `the ${name} narrowing does not shrink the pill`);
+    }
 
     mod.writeAssigneeFilter("all");
-    assert.deepEqual(mod.visibleAcceptanceTasks.value.map((task) => task.id), ["o1"]);
+    assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"]);
   });
 
-  it("narrows the board's answer after the derivation, never its input", async () => {
+  it("the not-ready field keeps a delivered card out of the queue, whatever the narrowing", async () => {
     const mod = await freshBoard();
     mod.board.currentProjectId = "p1";
-    mod.board.loaded = true;
     // The derivation is the board's field, so it cannot be changed by which
     // cards the sidebar's assignee narrowing chooses to show. `o2` is not ready,
     // and must stay out of the queue whatever the narrowing.
-    mod.board.tasks = [
+    mod.board.inboxTasks = [
       original({ assignee: { display_name: "elon", kind: "claude" } }),
       original({ id: "o2", identifier: "TD-2", acceptance_ready: false, assignee: { display_name: "jobs", kind: "claude" } }),
     ];
 
-    mod.writeAssigneeFilter("elon");
-    assert.deepEqual(mod.visibleAcceptanceTasks.value.map((task) => task.id), ["o1"]);
-    mod.writeAssigneeFilter("jobs");
-    assert.deepEqual(mod.visibleAcceptanceTasks.value, [], "not ready is not this human's, whatever the name");
-    assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"], "the field is the derivation");
-    assert.equal(mod.waitingCount.value, 0);
-    mod.writeAssigneeFilter("all");
+    assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"]);
+    assert.equal(mod.waitingCount.value, 1);
   });
 });
 
@@ -2234,9 +2227,11 @@ describe("board store — the acceptance half of the waiting queue", () => {
  * a narrowing the reader cannot see — the exact failure `design/DESIGN.md` §30.6
  * rules out ("a filter would let a reader hide the overdue item").
  *
- * Both halves of the queue are derived from the **whole** board reading and
- * narrowed by the sidebar's assignee condition alone, so a card hidden from the
- * board stays in the queue, and the two halves cannot apply different rules.
+ * TP-0661 — the queue is the board-wide inbox desk, derived from the whole-board
+ * inbox reading, and the sidebar's assignee narrowing is **no** narrowing on it:
+ * the desk's subject is the human, and a project-local name hiding a
+ * cross-project owed card is §30.6's failure at board scale. Both halves apply
+ * the same rule: none.
  */
 describe("board store — the waiting queue is not narrowed by board filters", () => {
   const question = (over = {}) => ({
@@ -2278,12 +2273,7 @@ describe("board store — the waiting queue is not narrowed by board filters", (
   it("keeps a waiting card in the queue and in the count with a status, priority, label or search filter active", async () => {
     const mod = await freshBoard();
     clearBoardFilters(mod);
-    mod.board.tasks = [question()];
-    // The scenario the round-1 review named as missing: a board filter is active
-    // **and** the sidebar's assignee narrowing is too, and the card passes the
-    // latter — so the queue must still hold it. `elon` is a given name, the
-    // non-static arm of the shared predicate.
-    mod.writeAssigneeFilter("elon");
+    mod.board.inboxTasks = [question()];
 
     const boardFilters = [
       ["status", () => mod.writeStatusFilter(["todo"])],
@@ -2301,40 +2291,32 @@ describe("board store — the waiting queue is not narrowed by board filters", (
     }
   });
 
-  it("narrows the question half and the acceptance half by the same assignee rule", async () => {
+  it("neither half is narrowed — by a board filter or by the sidebar's assignee", async () => {
     const mod = await freshBoard();
     clearBoardFilters(mod);
-    mod.board.tasks = [question(), delivered()];
+    mod.board.inboxTasks = [question(), delivered()];
 
     assert.deepEqual(mod.waitingTasks.value.map((task) => task.id), ["a1"]);
-    assert.deepEqual(mod.visibleAcceptanceTasks.value.map((task) => task.id), ["o1"]);
+    assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"]);
     assert.equal(mod.waitingCount.value, 2, "the count reads the two derivations the view reads");
 
-    mod.writeAssigneeFilter("elon");
-    assert.deepEqual(mod.waitingTasks.value.map((task) => task.id), ["a1"], "the named assignee keeps the question");
-    assert.deepEqual(mod.visibleAcceptanceTasks.value.map((task) => task.id), ["o1"], "…and the acceptance");
+    for (const name of ["elon", "jobs", "agent", "human", "me"]) {
+      mod.writeAssigneeFilter(name);
+      assert.deepEqual(mod.waitingTasks.value.map((task) => task.id), ["a1"], `the ${name} narrowing does not reach the question half`);
+      assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"], `the ${name} narrowing does not reach the acceptance half`);
+      assert.equal(mod.waitingCount.value, 2, `the ${name} narrowing does not shrink the pill`);
+    }
+
+    mod.writeAssigneeFilter("all");
+    assert.deepEqual(mod.waitingTasks.value.map((task) => task.id), ["a1"]);
+    assert.deepEqual(mod.acceptanceTasks.value.map((task) => task.id), ["o1"]);
     assert.equal(mod.waitingCount.value, 2);
-
-    mod.writeAssigneeFilter("jobs");
-    assert.deepEqual(mod.waitingTasks.value, [], "another agent's name leaves no question row");
-    assert.deepEqual(mod.visibleAcceptanceTasks.value, [], "…and no acceptance row");
-    assert.equal(mod.waitingCount.value, 0);
-
-    mod.writeAssigneeFilter("agent");
-    assert.equal(mod.waitingTasks.value.length, 1, "a platform kind is an agent");
-    assert.equal(mod.visibleAcceptanceTasks.value.length, 1);
-    assert.equal(mod.waitingCount.value, 2);
-
-    mod.writeAssigneeFilter("me");
-    assert.equal(mod.waitingTasks.value.length, 0, "me is the human, not the assignee");
-    assert.equal(mod.visibleAcceptanceTasks.value.length, 0);
-    assert.equal(mod.waitingCount.value, 0);
   });
 
-  it("changes the queue only when the assignee condition changes", async () => {
+  it("no filter changes the queue", async () => {
     const mod = await freshBoard();
     clearBoardFilters(mod);
-    mod.board.tasks = [question(), delivered()];
+    mod.board.inboxTasks = [question(), delivered()];
     assert.equal(mod.waitingCount.value, 2);
 
     mod.writeStatusFilter(["backlog"]);
@@ -2347,7 +2329,188 @@ describe("board store — the waiting queue is not narrowed by board filters", (
     assert.equal(mod.waitingCount.value, 2, "a search changes the board, not the queue");
 
     mod.writeAssigneeFilter("jobs");
-    assert.equal(mod.waitingCount.value, 0, "the assignee condition does change the queue");
+    assert.equal(mod.waitingCount.value, 2, "nor does the assignee condition (TP-0661: the desk is the human's own)");
+  });
+});
+
+/* ------------------------------------------ the inbox desk reads the whole board */
+
+/**
+ * TP-0661 — the waiting queue is the board-wide inbox desk. Its reading is one
+ * non-terminal read **without** `project_id` (`active=1`), kept across project
+ * switches, re-read on the event burst. The per-project active read (presence,
+ * rosters, the feed anchor) is untouched, and the queue's derivations lose the
+ * sidebar's assignee narrowing: the desk's subject is the human, and a
+ * project-local name silently hiding a cross-project owed item is §30.6's
+ * invisible-narrowing failure at board scale.
+ */
+describe("board store — the inbox desk reads the whole board (TP-0661)", () => {
+  const waitingRow = (over = {}) => ({
+    id: "w1",
+    identifier: "QT-9",
+    title: "Waits in another project",
+    status: "awaiting",
+    awaiting_reason: "E1",
+    project_id: "p2",
+    labels: [],
+    ...over,
+  });
+  const ids = (tasks) => tasks.map((task) => task.id);
+  const inboxCalls = (calls) => calls.filter((call) => queryOf(call.url).get("active") === "1");
+  /** The per-project active read: same limit, but scoped and un-tagged. */
+  const scopedCalls = (calls) => activeCalls(calls).filter((call) => queryOf(call.url).get("active") === null);
+
+  it("reads the non-terminal set once without project_id, tagged active=1", async () => {
+    const { board, loadTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    const calls = installFetch({
+      "GET /api/v1/tasks": (call) => {
+        const params = queryOf(call.url);
+        if (params.get("limit") === "5000" && params.get("active") === "1") {
+          return ok({ tasks: [waitingRow()], total: 1 });
+        }
+        if (params.get("limit") === "5000") return ok({ tasks: [], total: 0 });
+        const status = params.getAll("status")[0];
+        return ok({ tasks: [], total: 0 });
+      },
+    });
+
+    await loadTasks();
+    await settle();
+
+    assert.equal(inboxCalls(calls).length, 1, "one inbox read");
+    const inbox = queryOf(inboxCalls(calls)[0].url);
+    assert.equal(inbox.get("project_id"), null, "the inbox read is not scoped to a project");
+    assert.equal(inbox.get("include_archived"), "0");
+    assert.equal(board.inboxLoaded, true);
+    assert.deepEqual(ids(board.inboxTasks), ["w1"], "the inbox holds another project's waiting card");
+  });
+
+  it("a project switch does not reset or re-read the inbox reading", async () => {
+    const { board, loadTasks, selectProject } = await freshBoard();
+    board.currentProjectId = "p1";
+    const calls = installFetch({
+      "GET /api/v1/tasks": (call) => {
+        const params = queryOf(call.url);
+        if (params.get("limit") === "5000" && params.get("active") === "1") {
+          return ok({ tasks: [waitingRow()], total: 1 });
+        }
+        return ok({ tasks: [], total: 0 });
+      },
+      "GET /api/v1/projects": () => ok({ projects: [{ id: "p1" }, { id: "p2" }] }),
+    });
+
+    await loadTasks();
+    await settle();
+    await selectProject("p2");
+    await settle();
+
+    assert.equal(board.inboxLoaded, true, "the reading survives the switch");
+    assert.deepEqual(ids(board.inboxTasks), ["w1"], "the desk is not another project's reading to withdraw");
+    assert.equal(inboxCalls(calls).length, 1, "no second inbox read for the switch");
+  });
+
+  it("the queue derivations, the pill and the per-project counts read the inbox set, across projects", async () => {
+    const { board, waitingTasks, acceptanceTasks, waitingCount, waitingByProject } = await freshBoard();
+    board.currentProjectId = "p1";
+    board.inboxTasks = [
+      waitingRow(),
+      waitingRow({
+        id: "w2",
+        identifier: "QS-1",
+        project_id: "p3",
+        status: "in_review",
+        delivery_round: 1,
+        acceptance_mode: "human",
+        acceptance_ready: true,
+      }),
+    ];
+
+    assert.deepEqual(ids(waitingTasks.value), ["w1"], "the question half reads the inbox");
+    assert.deepEqual(ids(acceptanceTasks.value), ["w2"], "the acceptance half reads the inbox");
+    assert.equal(waitingCount.value, 2, "the pill is the desk's own count, board-wide");
+    assert.equal(waitingByProject.value.get("p2"), 1);
+    assert.equal(waitingByProject.value.get("p3"), 1);
+    assert.equal(waitingByProject.value.get("p1") ?? 0, 0);
+  });
+
+  it("closing a cross-project acceptance card from the drawer drops it from inboxTasks immediately", async () => {
+    const { board, moveTask, acceptanceTasks, waitingCount } = await freshBoard();
+    board.currentProjectId = "p1";
+    board.loaded = true;
+    const foreign = waitingRow({
+      id: "w2",
+      identifier: "QS-1",
+      project_id: "p2",
+      status: "in_review",
+      delivery_round: 1,
+      acceptance_mode: "human",
+      acceptance_ready: true,
+    });
+    board.inboxTasks = [foreign];
+    board.inboxLoaded = true;
+    board.detail = { task: foreign, comments: [], activities: [], relations: {}, sessions: [], reports: [], attachments: [] };
+    installFetch({
+      "POST /api/v1/tasks/QS-1/move": () =>
+        ok({ task: { ...foreign, status: "done", acceptance_ready: false, version: 2 } }),
+    });
+
+    await moveTask(foreign, "done");
+    assert.deepEqual(ids(acceptanceTasks.value), [], "the accepted card leaves the desk immediately");
+    assert.equal(waitingCount.value, 0);
+    assert.equal(board.detail.task.status, "done", "the open drawer adopts the cross-project move");
+    assert.deepEqual(ids(board.tasks), [], "the foreign card never leaks into currentProject's board.tasks");
+  });
+
+  it("the sidebar assignee narrowing does not narrow the queue or the pill", async () => {
+    const { board, writeAssigneeFilter, waitingTasks, waitingCount } = await freshBoard();
+    board.currentProjectId = "p1";
+    board.inboxTasks = [waitingRow({ assignee: { display_name: "elon", kind: "claude" } })];
+
+    assert.equal(waitingCount.value, 1);
+    for (const name of ["jobs", "agent", "human", "me"]) {
+      writeAssigneeFilter(name);
+      assert.deepEqual(ids(waitingTasks.value), ["w1"], `the ${name} narrowing does not hide the owed card`);
+      assert.equal(waitingCount.value, 1, `the ${name} narrowing does not shrink the pill`);
+    }
+    writeAssigneeFilter("all");
+  });
+
+  it("a capped inbox read is stated, and a failed one is not a page failure", async () => {
+    const { board, loadTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    let answer = ok({ tasks: [], total: 6000 });
+    installFetch({
+      "GET /api/v1/tasks": (call) => {
+        const params = queryOf(call.url);
+        if (params.get("limit") === "5000" && params.get("active") === "1") return answer;
+        return ok({ tasks: [], total: 0 });
+      },
+    });
+
+    await loadTasks();
+    await settle();
+    assert.equal(board.inboxLoaded, true);
+    assert.equal(board.inboxIncomplete, true, "a capped desk read is stated");
+    assert.equal(board.error, null);
+  });
+
+  it("a failed inbox read keeps the page clean and names the missing desk", async () => {
+    const { board, loadTasks } = await freshBoard();
+    board.currentProjectId = "p1";
+    installFetch({
+      "GET /api/v1/tasks": (call) => {
+        const params = queryOf(call.url);
+        if (params.get("limit") === "5000" && params.get("active") === "1") return failure(500, "INTERNAL", "boom");
+        return ok({ tasks: [], total: 0 });
+      },
+    });
+
+    await loadTasks();
+    await settle();
+    assert.equal(board.inboxLoaded, false);
+    assert.equal(board.inboxIncomplete, true, "the banner names the missing desk");
+    assert.equal(board.error, null, "a desk failure is not a page-level failure");
   });
 });
 
@@ -2364,11 +2527,10 @@ describe("board store — a blocked decision joins the question half", () => {
     ...over,
   });
 
-  it("lists a blocked decision, not a resource block, and board filters do not narrow it", async () => {
+  it("lists a blocked decision, not a resource block, and no filter narrows it", async () => {
     const mod = await freshBoard();
     mod.board.currentProjectId = "p1";
-    mod.board.loaded = true;
-    mod.board.tasks = [held(), held({ id: "b2", identifier: "TD-C", blocked_reason: "resource" })];
+    mod.board.inboxTasks = [held(), held({ id: "b2", identifier: "TD-C", blocked_reason: "resource" })];
     assert.deepEqual(mod.waitingTasks.value.map((task) => task.id), ["b1"]);
     assert.equal(mod.waitingCount.value, 1);
 
@@ -2378,15 +2540,14 @@ describe("board store — a blocked decision joins the question half", () => {
     assert.equal(mod.waitingCount.value, 1);
 
     mod.writeAssigneeFilter("jobs");
-    assert.deepEqual(mod.waitingTasks.value, [], "the assignee condition still applies");
+    assert.deepEqual(mod.waitingTasks.value.map((task) => task.id), ["b1"], "no narrowing reaches the desk (TP-0661)");
   });
 
   it("loads the hold question for the blocked row", async () => {
     const mod = await freshBoard();
     mod.board.currentProjectId = "p1";
-    mod.board.loaded = true;
     mod.writeStatusFilter(["all"]);
-    mod.board.tasks = [held()];
+    mod.board.inboxTasks = [held()];
     const calls = installFetch({
       "GET /api/v1/tasks/TD-B/comments": () =>
         ok({ comments: [{ id: "c1", kind: "question", body: "Decide.", created_at: "2026-01-01T00:00:00Z" }] }),
