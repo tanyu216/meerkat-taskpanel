@@ -53,8 +53,8 @@ register("./support/vue-loader.mjs", import.meta.url);
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
-/** A fixed "now" so day grouping and the time ladder are asserted, not the clock. */
-const NOW = Date.parse("2026-10-13T09:51:00Z");
+/** A fixed local "now" (mid-afternoon) so day grouping and the time ladder are asserted, not the clock or timezone. */
+const NOW = new Date(2026, 9, 13, 14, 51, 0, 0).getTime();
 /** An instant `minutes` before NOW, as ISO. */
 const at = (minutes) => new Date(NOW - minutes * MINUTE).toISOString();
 
