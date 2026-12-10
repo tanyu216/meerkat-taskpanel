@@ -1289,7 +1289,7 @@ describe("install.sh: one loop supervisor per machine", () => {
     }
   });
 
-  it("enable warns when another loop kind is already loaded", () => {
+  it("enabling a second loop kind takes the first down, and a default --target all upgrade keeps the loaded one", () => {
     const home = makeTempDir();
     const manager = fakeManager();
     const env = installEnv(home, manager);
@@ -1299,15 +1299,20 @@ describe("install.sh: one loop supervisor per machine", () => {
         env,
       );
     assert.equal(enable("claude").status, 0);
-    assert.equal(enable("codex").status, 0);
 
-    // The default enable (first loop kind) runs the machine view because --target covers
-    // more than one loop kind, and names the sibling it did not touch.
-    const run = runInstall(["--target", "all", "--prefix", home, "--supervisor=enable", "--scheduler=launchd"], env);
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /supervisor: machine: 2 loop kind\(s\) loaded \(claude, codex\)/);
-    assert.match(run.stdout, /warning — codex also loaded but outside this action's kinds/);
-    assert.match(run.stdout, /one loop supervisor per machine is the rule/);
+    // Explicit switch to codex takes claude down first — never two loop supervisors loaded.
+    const switched = enable("codex");
+    assert.equal(switched.status, 0, switched.stderr);
+    assert.match(switched.stdout, /supervisor: disabled \(kind=claude, scheduler=launchd, units=.*\) — one loop supervisor per machine/);
+    assert.match(switched.stdout, /supervisor: machine: 1 loop kind\(s\) loaded \(codex\)/);
+
+    // A default `--target all` upgrade (no --supervisor-actor-kinds) inherits the single
+    // already-loaded supervisor (`codex`) instead of switching back to `claude`.
+    const upgraded = runInstall(["--target", "all", "--prefix", home, "--supervisor=enable", "--scheduler=launchd"], env);
+    assert.equal(upgraded.status, 0, upgraded.stderr);
+    assert.match(upgraded.stdout, /install\.sh: supervisor: keeping already-loaded codex as primary kind/);
+    assert.match(upgraded.stdout, /install\.sh: primary agent kind: codex/);
+    assert.match(upgraded.stdout, /supervisor: machine: 1 loop kind\(s\) loaded \(codex\)/);
   });
 });
 

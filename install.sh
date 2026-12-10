@@ -872,6 +872,35 @@ if ! SUPERVISOR_ACTOR_KINDS="$(supervisor_actor_kinds_value "$SUPERVISOR" "$SUPE
   exit 2
 fi
 
+# Default `--target all` upgrade: when the caller did not name a primary kind via
+# `--supervisor-actor-kinds` or an explicit target list, keep a single already-loaded
+# loop supervisor instead of switching back to `claude`. Skipped on `--dry-run`, which
+# must never query a service manager.
+if [ "$SUPERVISOR" = "enable" ] && [ -z "$SUPERVISOR_ACTOR_KINDS_FLAG" ] && [ -z "$DRY_RUN" ] && [ "$TARGET" = "all" ]; then
+  _inherit_allow=""
+  [ "$SUPERVISOR_ALLOW_NON_LOGIN_HOME" = "1" ] && _inherit_allow="--allow-non-login-home"
+  _loaded_kinds="$(node "$ROOT/scripts/install/lib/supervisor.mjs" machine-status \
+    --home "$TARGET_HOME" \
+    --agent "${AGENT_NAME:-Worker}" \
+    --loaded-kinds $_inherit_allow 2>/dev/null || true)"
+  _loaded_count=0
+  _loaded_one=""
+  for _lk in $_loaded_kinds; do
+    _loaded_count=$((_loaded_count + 1))
+    _loaded_one="$_lk"
+  done
+  if [ "$_loaded_count" = "1" ]; then
+    case " $TARGETS " in
+      *" $_loaded_one "*)
+        if [ "$_loaded_one" != "$SUPERVISOR_ACTOR_KINDS" ]; then
+          SUPERVISOR_ACTOR_KINDS="$_loaded_one"
+          echo "install.sh: supervisor: keeping already-loaded $_loaded_one as primary kind"
+        fi
+        ;;
+    esac
+  fi
+fi
+
 supervisor_kinds_csv="$(printf '%s' "$SUPERVISOR_ACTOR_KINDS" | tr -s ' ' ',' | sed 's/^,//; s/,$//')"
 supervisor_loop_kind_count=0
 for target in $TARGETS; do

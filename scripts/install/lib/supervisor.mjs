@@ -1548,6 +1548,37 @@ export function runSupervisorAction(options) {
     }
   }
 
+  // One loop supervisor per machine: take any *other* loaded loop kind down first so
+  // switching primary kind never leaves two supervisors racing for the same cards.
+  // Per-kind schedulers are launchd and cron; systemd is machine-wide and already
+  // replaced in place above.
+  const machineHome = paths.installHome ?? dirname(paths.agentBase);
+  const machineReport = machineStatus({ home: machineHome, agent: paths.agent, env: paths.env, run, uid });
+  for (const entry of machineReport.kinds) {
+    if (entry.kind === paths.actorKind || !entry.loaded) continue;
+    const siblingPaths = supervisorPaths({
+      agentBase: join(machineHome, AGENT_DIRS[entry.kind]),
+      agent: paths.agent,
+      actorKind: entry.kind,
+      env: paths.env,
+      home: machineHome,
+      stateDir: paths.stateDir,
+    });
+    const siblingAll = mechanisms({ paths: siblingPaths, uid, run });
+    for (const name of entry.mechanisms) {
+      const other = siblingAll[name];
+      const taken = other.disable();
+      if (taken.ok) {
+        log(`supervisor: disabled (kind=${entry.kind}, scheduler=${name}, units=${other.unitsReport}) — one loop supervisor per machine`);
+      } else {
+        log(
+          `supervisor: warning — ${entry.kind} (${name}) is also loaded and could not be ` +
+            `taken down (${taken.reason}); two loop supervisors race for the same cards`,
+        );
+      }
+    }
+  }
+
   const relocated = relocateLegacyState({ paths, run, platform, scheduler, log, dryRun: false });
   if (!relocated.ok) {
     // Exit 2, not the OS refusal's 1: the installer treats 1 as "reported, not
@@ -1625,6 +1656,7 @@ function machineStatusMain(argv) {
     else if (arg === "--enabled") opts.enabled = value();
     else if (arg === "--action") opts.action = value();
     else if (arg === "--allow-non-login-home") opts.allowNonLoginHome = true;
+    else if (arg === "--loaded-kinds") opts.loadedKindsOnly = true;
     else {
       process.stderr.write(`supervisor: unknown option: ${arg}\n`);
       return 2;
@@ -1638,11 +1670,17 @@ function machineStatusMain(argv) {
     allowNonLogin: opts.allowNonLoginHome === true,
   });
   if (!verdict.allowed) {
-    process.stdout.write(`supervisor: machine: not inspected — ${verdict.reason}\n`);
+    if (!opts.loadedKindsOnly) {
+      process.stdout.write(`supervisor: machine: not inspected — ${verdict.reason}\n`);
+    }
     return 0;
   }
   const report = machineStatus(opts);
   const loaded = report.loadedKinds;
+  if (opts.loadedKindsOnly) {
+    if (loaded.length > 0) process.stdout.write(`${loaded.join("\n")}\n`);
+    return 0;
+  }
   const parts = [];
   if (loaded.length > 0) parts.push(`${loaded.length} loop kind(s) loaded (${loaded.join(", ")})`);
   if (report.systemd.loaded) parts.push("systemd units are machine-wide (one set of names)");
