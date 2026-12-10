@@ -316,6 +316,8 @@ const PROBE_SLA_ALERT = Object.freeze({
 const PROBE_SESSION = {
   id: "probe",
   taskId: "probe",
+  taskIdentifier: "probe",
+  taskTitle: "probe",
   seg: "probe",
   owner: "probe",
   ownerKind: "probe",

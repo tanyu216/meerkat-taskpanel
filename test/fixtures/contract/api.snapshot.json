@@ -2390,6 +2390,8 @@
         "session_id": "string",
         "status": "string",
         "task_id": "string",
+        "task_identifier": "string",
+        "task_title": "string",
         "telemetry": "object",
         "ts": "string"
       },

@@ -377,6 +377,7 @@ export const EXTRA = {
     "agents.runs.allRoles": "All roles",
     "agents.runs.showAll": "Show all roles",
     "agents.runs.emptyAll": "No runs from any role in the last 7 days.",
+    "agents.runs.col.task": "Task",
     // B27 · Global inbox desk summary strip, item context, pipeline watchlist & rail legend.
     "waiting.summary.label": "Inbox desk summary",
     "waiting.summary.waiting.label": "Waiting on you",
@@ -644,6 +645,7 @@ export const EXTRA = {
     "agents.runs.allRoles": "全部角色",
     "agents.runs.showAll": "查看全部角色",
     "agents.runs.emptyAll": "所有角色近 7 天暂无运行记录。",
+    "agents.runs.col.task": "任务",
     // B27 · 全局收件箱台顶部四格摘要、卡片上下文、常驻在途瞭望与脉搏图例。
     "waiting.summary.label": "收件箱台全局摘要",
     "waiting.summary.waiting.label": "等你处理",

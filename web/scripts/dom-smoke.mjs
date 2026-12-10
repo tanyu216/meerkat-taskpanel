@@ -1496,9 +1496,16 @@ export function startServer() {
     if (req.method === "GET" && path === "/api/v1/sessions") {
       const owner = url.searchParams.get("owner");
       const status = url.searchParams.get("status");
-      const list = data.boardSessions.filter(
-        (row) => (!owner || row.owner === owner) && (!status || row.status === status),
-      );
+      const list = data.boardSessions
+        .filter((row) => (!owner || row.owner === owner) && (!status || row.status === status))
+        .map((row) => {
+          const task = data.tasks.find((entry) => entry.id === row.task_id);
+          return {
+            ...row,
+            task_identifier: row.task_identifier ?? task?.identifier ?? null,
+            task_title: row.task_title ?? task?.title ?? null,
+          };
+        });
       return ok({ sessions: list });
     }
     // v4 — the drawer's session trail and report family. Both are scoped to the
@@ -10362,6 +10369,7 @@ export async function run() {
           emptyText: document.querySelector("[data-agents-runs-empty] .td-empty-title")?.textContent?.trim() ?? "",
           tableHidden: hidden("[data-agents-runs-body]"),
           runCount: document.querySelectorAll("[data-agents-run]").length,
+          runIds: [...document.querySelectorAll("[data-agents-run-id]")].map((el) => el.textContent?.trim() ?? ""),
           runOwners: [...document.querySelectorAll("[data-agents-run-owner]")].map((el) => el.textContent?.trim() ?? ""),
           runOutcomes: [...document.querySelectorAll("[data-agents-run]")].map((el) => attr(el, "data-run-outcome")),
           runCosts: [...document.querySelectorAll("[data-agents-run-cost]")].map((el) => ({
@@ -10399,6 +10407,10 @@ export async function run() {
       b28Check(
         ["jobs", "elon", "assistant"].every((name) => b28Overview.runOwners.includes(name)),
         `B28 C1: overview run owners ${JSON.stringify(b28Overview.runOwners)}`,
+      );
+      b28Check(
+        ["TD-5", "TD-10"].every((ref) => b28Overview.runIds.includes(ref)),
+        `B28 C1: runs must display readable task identifiers (including done TD-10), got ${JSON.stringify(b28Overview.runIds)}`,
       );
       b28Check(b28Overview.chipHidden === true, "B28 C1: scope chip must stay hidden on overview");
       b28Check(b28Overview.rowCount >= 4, `B28 C1: roster row count ${b28Overview.rowCount}`);

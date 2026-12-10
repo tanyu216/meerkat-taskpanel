@@ -4485,10 +4485,9 @@ button.td-prop-value:hover {
 
 .td-agents-view {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 12px;
-  min-height: 0;
 }
 .td-agents-view[hidden] {
   display: none;
@@ -4667,11 +4666,8 @@ button.td-prop-value:hover {
 /* B28.1 · roster */
 .td-agents-roster {
   display: flex;
-  flex: 0 1 auto;
+  flex: none;
   flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
   background-color: var(--brand-surface);
   border: 1px solid var(--brand-border);
   border-radius: var(--radius-field);
@@ -4758,10 +4754,9 @@ button.td-prop-value:hover {
 /* B28.2 · recent runs */
 .td-agents-runs {
   display: flex;
-  flex: 1 1 auto;
+  flex: none;
   flex-direction: column;
   gap: 8px;
-  min-height: 0;
 }
 .td-agents-runs-head {
   display: flex;
@@ -4836,12 +4831,10 @@ button.td-prop-value:hover {
 .td-agents-runs-table {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
   background-color: var(--brand-surface);
   border: 1px solid var(--brand-border);
   border-radius: var(--radius-field);
+  overflow: hidden;
 }
 .td-agents-runs-table[hidden] {
   display: none;
@@ -4886,7 +4879,45 @@ button.td-prop-value:hover {
   flex: none;
   font-size: var(--text-11);
   font-weight: var(--weight-medium);
+  color: var(--brand-text-2);
+}
+.td-agents-run-task {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 6px;
+  font: inherit;
   color: var(--brand-text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-selector);
+  cursor: pointer;
+  text-align: left;
+  overflow: hidden;
+}
+.td-agents-run-task:hover {
+  background-color: var(--brand-sunken);
+  border-color: var(--brand-border);
+}
+.td-agents-run-task:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: -1px;
+}
+.td-agents-run-task-id {
+  flex: none;
+  font-size: var(--text-11);
+  font-weight: var(--weight-semibold);
+  color: var(--brand-accent);
+}
+.td-agents-run-task-title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-12);
+  color: var(--brand-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .td-agents-run-id .td-copy {
   overflow: hidden;

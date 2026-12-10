@@ -1068,6 +1068,7 @@ describe("server/routes — comments, relations, sessions, dictionary, export", 
 
     const boardWide = dataOf(await call("GET", "/api/v1/sessions?owner=linus"));
     assert.deepEqual(boardWide.sessions.map((s) => s.id).sort(), [registered.session.id, second.session.id].sort());
+    assert.ok(boardWide.sessions.every((s) => s.task_identifier === REF && typeof s.task_title === "string" && s.task_title.length > 0));
     assert.equal((await call("GET", "/api/v1/sessions")).body.error.code, "VALIDATION_FAILED");
   });
 

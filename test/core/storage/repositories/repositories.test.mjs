@@ -1223,6 +1223,8 @@ describe("repositories/sessions and attachments and activities", () => {
       });
       assert.deepEqual(merged.meta, { harness: "claude", thread_id: "t1" }, "a partial meta merges");
       assert.equal(repos.sessions.list({ owner: "linus" }).length, 1);
+      assert.equal(repos.sessions.list({ owner: "linus" })[0].taskIdentifier, task.identifier);
+      assert.equal(repos.sessions.list({ owner: "linus" })[0].taskTitle, task.title);
       assert.equal(repos.sessions.list({ owner: "nobody" }).length, 0);
       db.prepare("UPDATE agent_sessions SET meta_json = 'not json' WHERE id = ?").run(session.id);
       assert.deepEqual(repos.sessions.get(session.id).meta, {}, "a broken value reads as empty");

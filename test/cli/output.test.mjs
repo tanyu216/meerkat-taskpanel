@@ -171,6 +171,10 @@ describe("cli/wire — the JSON vocabulary", () => {
       "a session with no goal reads as the empty sentence",
     );
     assert.equal(
+      sessionToWire({ id: "s", taskId: "t", taskIdentifier: "TP-1", taskTitle: "Title", seg: "s1", owner: "linus", ownerKind: "claude", sessionId: "x", status: "running", ts: "t", goal: "ship it" }).task_identifier,
+      "TP-1",
+    );
+    assert.equal(
       sessionToWire({ id: "s", taskId: "t", seg: "s1", owner: "linus", ownerKind: "claude", sessionId: "x", status: "running", ts: "t", goal: "ship it" }).goal,
       "ship it",
     );

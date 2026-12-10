@@ -512,6 +512,8 @@ export function sessionToWire(session) {
   return {
     id: session.id,
     task_id: session.taskId,
+    task_identifier: session.taskIdentifier ?? null,
+    task_title: session.taskTitle ?? null,
     seg: session.seg,
     owner: session.owner,
     owner_kind: session.ownerKind,

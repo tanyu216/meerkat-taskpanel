@@ -29,7 +29,7 @@ import {
   replaceAgentsQuery,
   setSelectedRole,
 } from "../../stores/agents.js";
-import { board } from "../../stores/board.js";
+import { board, openDetail } from "../../stores/board.js";
 import { view } from "../../stores/ui.js";
 
 const shown = computed(() => view.value === "agents");
@@ -55,10 +55,21 @@ const pulse = computed(() =>
   }),
 );
 
+const tasksById = computed(() => {
+  const map = new Map();
+  for (const task of board.inboxTasks ?? []) {
+    if (task?.id) map.set(task.id, task);
+  }
+  for (const task of board.tasks ?? []) {
+    if (task?.id && !map.has(task.id)) map.set(task.id, task);
+  }
+  return map;
+});
+
 const selectedRuns = computed(() => {
   const role = selectedRole.value;
   const source = role !== null ? (agents.runsByRole[role] ?? []) : agents.allRuns;
-  return buildRunRows(source, { since: agents.since, limit: 50 });
+  return buildRunRows(source, { since: agents.since, limit: 50, tasksById: tasksById.value });
 });
 
 const selectedRunsLoaded = computed(() => {
@@ -390,7 +401,7 @@ function onClearRole() {
 
       <div class="td-agents-runs-table" data-agents-runs-body :hidden="!showTable">
         <div class="td-agents-run-head" data-agents-runs-columns>
-          <span data-i18n="session.id">{{ $t("session.id") }}</span>
+          <span data-i18n="agents.runs.col.task">{{ $t("agents.runs.col.task") }}</span>
           <span data-i18n="agents.metric.outcome">{{ $t("agents.metric.outcome") }}</span>
           <span data-i18n="agents.metric.duration">{{ $t("agents.metric.duration") }}</span>
           <span data-i18n="agents.metric.cost">{{ $t("agents.metric.cost") }}</span>
@@ -409,7 +420,21 @@ function onClearRole() {
             <span class="td-agents-run-id">
               <span class="badge badge-xs td-agent-badge" :data-agent-platform="run.platform">{{ run.platform }}</span>
               <span v-if="run.owner" class="td-agents-run-owner td-mono" data-agents-run-owner>{{ run.owner }}</span>
-              <span class="td-copy td-mono" data-agents-run-id :title="run.sessionId">{{ run.sessionId }}</span>
+              <button
+                v-if="run.taskIdentifier"
+                type="button"
+                class="td-agents-run-task"
+                data-agents-run-task
+                @click="openDetail(run.taskIdentifier)"
+              >
+                <span
+                  class="td-agents-run-task-id td-mono"
+                  data-agents-run-id
+                  :title="`${run.taskIdentifier}${run.sessionId ? ` · session ${run.sessionId}` : ''}`"
+                >{{ run.taskDisplay }}</span>
+                <span v-if="run.taskTitle" class="td-agents-run-task-title" :title="run.taskTitle">{{ run.taskTitle }}</span>
+              </button>
+              <span v-else class="td-copy td-mono" data-agents-run-id :title="run.sessionId">{{ run.sessionId }}</span>
             </span>
 
             <span class="td-agents-run-outcome" :data-run-outcome="run.outcome">

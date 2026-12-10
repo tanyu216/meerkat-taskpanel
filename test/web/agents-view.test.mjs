@@ -152,9 +152,12 @@ describe("web/agents-view — recent runs projection", () => {
     const sessions = [
       {
         id: "s1",
+        task_id: "t1",
+        task_identifier: "QS-0272",
+        task_title: "Implement MAC strategy",
         owner: "jobs",
         owner_kind: "claude",
-        session_id: "sess_claude_01",
+        session_id: "31375beb-5dba-5cf2-9669-a2779e2de4cf",
         status: "running",
         ts: "2026-11-20T00:00:00Z", // old ts, but still running → kept
         meta: {},
@@ -162,6 +165,7 @@ describe("web/agents-view — recent runs projection", () => {
       },
       {
         id: "s2",
+        task_id: "t2",
         owner: "jobs",
         owner_kind: "claude",
         session_id: "sess_claude_02",
@@ -192,22 +196,29 @@ describe("web/agents-view — recent runs projection", () => {
       },
     ];
 
-    const runs = buildRunRows(sessions, { since, now: NOW });
+    const tasksById = new Map([["t2", { identifier: "TP-0742", title: "Register session-state" }]]);
+    const runs = buildRunRows(sessions, { since, now: NOW, tasksById });
     assert.deepEqual(runs.map((r) => r.id), ["s1", "s2", "s3"]);
 
     assert.equal(runs[0].outcome, "running");
     assert.equal(runs[0].owner, "jobs");
+    assert.equal(runs[0].taskIdentifier, "QS-0272");
+    assert.equal(runs[0].taskDisplay, "QS-0272");
+    assert.equal(runs[0].taskTitle, "Implement MAC strategy");
     assert.equal(runs[0].durationText, "active 12m");
     assert.equal(runs[0].costText, "$0.41");
     assert.equal(runs[0].started.key, "time.minutesAgo");
 
     assert.equal(runs[1].outcome, "completed");
     assert.equal(runs[1].owner, "jobs");
+    assert.equal(runs[1].taskIdentifier, "TP-0742");
+    assert.equal(runs[1].taskTitle, "Register session-state");
     assert.equal(runs[1].durationText, "18m");
     assert.equal(runs[1].costText, "$0.86");
 
     assert.equal(runs[2].outcome, "failed");
     assert.equal(runs[2].owner, "jobs");
+    assert.equal(runs[2].taskIdentifier, null);
     assert.equal(runs[2].durationText, "9m");
     assert.equal(runs[2].costText, null, "non-claude run cost must stay null");
   });
