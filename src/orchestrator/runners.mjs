@@ -1977,7 +1977,6 @@ export function wakeHandoff(opts, config, action, card, resident = false) {
     director?.exists === true && typeof director.skillDir === "string"
       ? join(director.skillDir, "SKILL.md")
       : null;
-  const roundsPath = null;
   // The resident pool loads the role skill when the session opens — a
   // `/<skill>` message on a host that expands it, or inside the adapter
   // (`developerInstructions`, `--append-system-prompt`). A resident session's
@@ -2004,7 +2003,6 @@ export function wakeHandoff(opts, config, action, card, resident = false) {
         })
       : buildResidentEnvelope({
           card: card ?? { identifier: action.identifier },
-          roundsPath,
           flags,
         })
     : isReview

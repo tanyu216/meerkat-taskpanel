@@ -88,6 +88,18 @@ describe("director triage: the prompt", () => {
     assert.match(prompt, /review observations/, "the round's review observations join the ledger");
     assert.match(prompt, /--review-of P-1/, "the review card that carries them is named");
     assert.match(prompt, /reuse, create, decline or escalate/, "every ledger item gets one disposition");
+    assert.match(prompt, /--meta fixes=P-1/, "filed defect follow-ups join the deduplication check");
+    assert.match(prompt, /docs\/agents\/decision-policy\.md/, "triage checks project decision policy for E1");
+    assert.match(
+      prompt,
+      /expands scope is E1[\s\S]{0,140}create it when sure[\s\S]{0,120}unsure/i,
+      "ADR 0038: scope expansion is created when sure and escalated when unsure or reserved by project policy",
+    );
+    assert.doesNotMatch(
+      prompt,
+      /escalate instead of creating it/i,
+      "pre-ADR-0038 unconditional scope-expansion escalation is retired",
+    );
     assert.match(prompt, /must not be reopened or moved/);
     assert.doesNotMatch(prompt, /status is not `in_progress`/);
     assert.doesNotMatch(prompt, /release the card to the queue/);
