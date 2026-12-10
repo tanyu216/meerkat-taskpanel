@@ -1,14 +1,14 @@
 ---
 name: meerkat-cli
-description: Operate a Meerkat TaskPanel card via `taskctl` — claim, heartbeat, comment, answer an awaiting question, read the brief or re-export `card.md`, create or split cards with a plan attachment, move status, deliver with a report, accept or review, export the task board. Also on a task board, task card, `export md`, brief, deliver, heartbeat, acceptance, review, awaiting, a supervisor handoff or role workflow. Progress questions are `meerkat-chat`.
+description: Operate a Meerkat TaskPanel card via `taskctl` — claim, heartbeat, comment, read the brief or re-export `card.md`, create or split cards with a plan attachment, move status, deliver with a report, review a delivered card, or export the task board. Also on a task board, task card, `export md`, brief, deliver, heartbeat, review, a supervisor handoff or role workflow. Interactive human progress, awaiting questions, human acceptance and queue watching belong to `meerkat-chat` first.
 ---
 
 # Meerkat TaskPanel
 
 A local-first task board for AI Agent teams, driven through `taskctl`. This page is the
 **universal contract**; scheduling is the supervisor's and `director` decides the rest.
-`src/…` and `docs/…` name the source repository. Three layers: this page, a scenario page per
-operation (Start here), the deep authorities (Deep references).
+`<project-dir>/docs/…` names the target project's own documents. Three layers: this page, a
+scenario page per operation (Start here), the deep authorities (Deep references).
 
 ## Start here
 

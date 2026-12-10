@@ -187,7 +187,7 @@ board (`GET /api/v1/attachments/:id/content`).
 
 ```
 ## Report
-### R2 · 2026-10-08T15:31:25.161Z · linus
+### R2 · 2026-10-08T15:31:25.161Z · developer
 
 <conclusion — free prose>
 

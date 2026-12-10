@@ -46,9 +46,10 @@ from `in_progress` to `done`; `auto` and `human` are reviewed — the loop accep
 against its children and rollup. An agent may only tighten a mode; a review card is always
 `off`.
 
-On an `agent` card each `met` item's `note` cites an anchor from the report's own `evidence[]`,
-written `evidence[n]` (1-based; the template seeds `evidence[1]`). A missing reference
-(`no_anchor`) or one past the end (`dangling_anchor`) is `ACCEPTANCE_INCOMPLETE`.
+On an `auto` or `human` card each `met` item's `note` cites an anchor from the report's own
+`evidence[]`, written `evidence[n]` (1-based; the template seeds `evidence[1]`). A missing
+reference (`no_anchor`) or one past the end (`dangling_anchor`) is `ACCEPTANCE_INCOMPLETE`; only
+`off` is exempt.
 
 ## The card's session row (manual claim)
 

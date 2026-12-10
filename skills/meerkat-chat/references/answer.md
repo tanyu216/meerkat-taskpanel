@@ -4,10 +4,8 @@ Operation 3. The ladder is `worker → director → human`. The human is the top
 their front end: it reads the question, helps them decide, and records their words. It never
 decides for them.
 
-The question-shaping rules — the frontier, the numbered round, "facts are the asker's job" — are
-the director's decision policy and have one home:
-[`../../director/SKILL.md`](../../director/SKILL.md).
-Reuse them; do not re-derive a second protocol.
+The question-shaping rules below — the frontier, the numbered round, "facts are the asker's job"
+— match the `director` decision policy so the human sees one consistent round shape.
 
 ## Find the open question
 

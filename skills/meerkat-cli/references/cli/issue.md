@@ -19,9 +19,12 @@
 | `issue update …` | Patch. `--status` is refused here on purpose. `--kind` moves only between `task` and `epic` (an evolution's kind is create-only). On an evolution, `--goal`/`--criterion-command`/`--evolution-max-rounds` are **human-only**; `--criterion` appends to both the brief and the baseline (≤ 128) and a non-human may use it only as the **Director**'s append (1..3 criteria per update; any other agent's is `VALIDATION_FAILED` with `details.field = criterion`), `--criterion-command "<criterion>=<command>"` freezes one criterion's evaluation command (the first `=` splits; the command is stored verbatim and the reviewer runs it in the project directory), and the evaluation is locked while the card is `in_review` or terminal, and `--evolution-max-rounds` (`1..64`, the hard bound) is the escalation path that raises the safety cap after the freeze; `--evolution-slice-rounds` (`1..12`) is an agent-writable cadence. `--evolution-freeze` stamps `frozen_by`/`frozen_at` on a backlog draft: a person may do it directly, and a director may do it only after a human `confirm` follows the `confirm_request`; the card still needs a separate `issue move … todo`. `--acceptance` **appends** to the frozen baseline (`tasks.acceptance_json`) and is idempotent by criterion text; it cannot remove it. `--drop-acceptance` is **human-only**, needs `--reason` (≥ 8 characters) and the current `--acceptance-revision`; both are audited. `--acceptance-mode` is the single acceptance decision (`off` = no review/direct done, `auto` = independent review then the loop closes on APPROVE, `human` = human-only close after the review finishes); an agent may only tighten `off → auto|human`, and leaving `auto` needs `--reason` and no open current-round review card. The complete edit sequence (append acceptance, replace description, human prune) is [`../scenarios/edit.md`](../scenarios/edit.md). `--if-version` is forwarded and guards the **whole** update: a stale version refuses the write with `VERSION_CONFLICT` before any change, including an acceptance append. |
 | `issue move …` | Move, subject to the delivery gate. `todo → in_progress` is a **claim**; a move to `done` is an **acceptance** and requires a current-round report that covers every frozen acceptance criterion — for an **epic**, a current-round rollup (`ROLLUP_REQUIRED` / `ROLLUP_STALE`). `done`/`canceled → todo` is the audited **reopen** and needs `--reason` (prefer `issue reopen`). `--awaiting-reason` is required for `awaiting`; an agent entering `awaiting` must also supply `--question` (or already have an unanswered `question` comment). `--blocked-reason` is optional. |
 | `issue reopen …` | **Reopen a `done`/`canceled` card to `todo`.** Audited: the reason is required (≥ 8 characters) and recorded as `task_reopened`. Starts a new delivery round, clears the archive and releases the idem key. A review card is refused — reopen the original; the loop issues the next round's review. |
+| `issue hold …` | Atomically comment, move the card to `blocked`, and write `loop_hold` markers (`--code` required; `--body` and `--file` are mutually exclusive). |
+| `issue release …` | Atomically return a card to `todo` and append an explanatory `note` comment (`--body` and `--file` are mutually exclusive). |
+| `issue settle …` | Atomically settle a review outcome (`--outcome auto_accept\|approve\|record_verdict\|reject_task`) — meta, comment, round bump, must-fix append, original move and review close in one transaction. |
 | `issue claim …` | **Claim, re-claim or take over.** On `todo` it behaves like `move … in_progress`; on `in_progress` it is the only recovery path. The holder may re-claim after 10 min; past 6 h the card's **assignee** re-claims it, while any other actor needs `--allow-steal --reason` (the audited override, also a `change` comment). A fresh claim by another actor is `EXECUTION_ACTIVE`. `--check-blockers` is opt-in: the board re-reads the card's `blocks` predecessors and refuses with `BLOCKED_BY_PREDECESSOR` (details carry the open predecessors) when one is not `done`. Claim does **not** re-check by default — the poll (`issue candidates`) already withholds blocked cards, and `issue move … in_progress` remains the caller's own responsibility. |
 | `issue heartbeat …` | Pulse a claim you hold. Refreshes `heartbeat_at` and nothing else; holder only; `in_progress` only; takes no flags of its own. |
-| `issue wait …` | The worker's bounded in-turn hold after it writes an agent `question`. Reads the card and the trail after the question every `--interval` (default 2000 ms); it never claims, moves or comments. `answered` (exit 0) **only** when the card was **released** (`todo`, or a status change after the question, including a released-then-reclaimed card); a `note` — the Director's or the worker's own — does not end the hold, because the settle is the release, not the author. `answer` still carries the bounded newer trail. `escalated` (exit 6) when the card is `awaiting`: park; a human answer resumes the session by id. `moved` (exit 6) when the card left the work states or another actor owns the claim. `timeout` (exit 6) after `--timeout` (default 110000, max 540000): re-invoke once when the runtime allows it, then park; the loop resumes the session when the release lands. `error` (exit 1) after three unreadable reads. While waiting it pulses the caller's own heartbeat every `--heartbeat` seconds (default 240; `0` disables) so the claim stays fresh. A non-zero exit is a **result**, not a failure: read `outcome` from `--json`. |
+| `issue wait …` | The worker's bounded in-turn hold after it writes an agent `question`. Reads the card and the trail after the question every `--interval` (default 2000 ms); it never claims, moves or comments. `answered` (exit 0) **only** when the card was **released** (`todo`, or a status change after the question, including a released-then-reclaimed card); a `note` alone does not end the hold, because the settle is the release, not the author. `answer` carries the bounded newer trail. `escalated` (exit 6) when the card is `awaiting`, `moved` (exit 6) when it left work states or changed owner, `timeout` (exit 6) after `--timeout` (default 110000, max 540000; re-invoke once when allowed, then park), `error` (exit 1) after three unreadable reads. Once a release (`in_progress → todo`) or human answer (`awaiting → todo`) leaves the claim cycle, the session and transcript are deleted and the next claim starts a **fresh worker** (ADR 0017). While waiting it pulses the caller's own heartbeat every `--heartbeat` seconds (default 240; `0` disables). A non-zero exit is a **result**, not a failure: read `outcome` from `--json`. |
 | `issue assign …` | Assign or reassign. `--assignee-kind` writes the card's new **assignment snapshot** under the same derivation as `issue create` (the catalog role's single `installed_on` platform, else `agent`); a reassignment overwrites the old snapshot and the audit trail keeps the value it replaced. The structural spelling is a reassignment too: `--assignee-id` / `--reporter-id` write a stated `--assignee-kind` / `--reporter-kind` beside the id, and with none stated record `agent` (reporter: `human`) instead of leaving the previous value. `--if-version` is forwarded and refuses a stale write with `VERSION_CONFLICT`. |
 | `issue archive …` | Archive finished work (done/canceled; 7-day window by default). |
 | `issue meta …` | Merge metadata keys into a card, leaving other keys and their value types intact. The read-modify-write form: `--if-version` is forwarded and refuses a stale merge with `VERSION_CONFLICT`; without it, the version the command read guards the merge. |
@@ -40,7 +43,7 @@ taskctl issue create --project <id> --title <t> [flags]
 | `--title …` | **Required.** The one-line summary. |
 | `--acceptance-mode off\|auto\|human` | The card's acceptance decision. **Defaults:** a product planning or design card is `off`; every other card is `auto` when the mode is omitted. `off`: no review; the deliverer may close it directly (`in_progress → done`). `auto`: an independent review card must APPROVE before the loop closes it. `human`: a human closes it after the current-round review finishes; pass it only where a declared rule names it — the human's instruction, the project's `docs/agents/create-card.md`, or an epic graph's mode column. A review card is always `off`. |
 | `--acceptance …` | One acceptance item; repeat for each. |
-| `--assignee <text>` / `--assignee-id <id>` / `--assignee-kind <platform\|human>` | Route the card. `--assignee-id` bypasses the dictionary. When the local role catalog is non-empty, `--assignee` must name a role in it (see [`role`](#role)); `--force-create` is the documented escape. `--assignee-kind` is the **assignment snapshot** (ADR 0041): omit it and the CLI writes the catalog role's `installed_on` platform when it names exactly one; several platforms, no catalog, or an id instead of a name write `agent` (the honest "platform not recorded"). An explicit value always wins. |
+| `--assignee <text>` / `--assignee-id <id>` / `--assignee-kind <platform\|human>` | Route the card. `--assignee-id` bypasses the dictionary. When the local role catalog is non-empty, `--assignee` must name a role in it (see [`role`](ops.md#role)); `--force-create` is the documented escape. `--assignee-kind` is the **assignment snapshot** (ADR 0041): omit it and the CLI writes the catalog role's `installed_on` platform when it names exactly one; several platforms, no catalog, or an id instead of a name write `agent` (the honest "platform not recorded"). An explicit value always wins. |
 | `--reporter <text>` / `--reporter-id <id>` / `--reporter-kind <platform\|human>` | Set the reporter. A reporter named by id with no `--reporter-kind` records `human`. |
 | `--description-file <path\|->` | Markdown from a file (`-` is stdin); an empty file clears it. |
 | `--priority …` | Urgency; a card with none reads as `medium`. |
@@ -79,47 +82,27 @@ projection is opt-in and does not change the order.
 
 ### Claiming: only the assignee may claim
 
-`issue move <ref> in_progress` on a `todo` card takes the execution lock
-(`claimed_by` / `claimed_at` / `heartbeat_at`). The **assignee** is who the card is routed to;
-the **claimer** is who is doing it now.
-
-- **Unassigned** cards are an open pool: any actor may claim them.
-- An **`epic`** can never be claimed (`not_claimable`); `backlog` is not claimable either.
-- A card routed to somebody else is refused on the first claim with `not_assignee`.
-  `--allow-steal --reason "<why>"` (reason ≥ 8 characters) is the audited override, valid on
-  that first claim only; it records a `task_claimed` activity and a `kind: change` comment.
-
-The holder may re-claim after **10 minutes**. Past **6 hours** the claim has rotted but the
-route has not: the card's **assignee** re-claims it as an audited takeover, while any other
-actor needs `--allow-steal --reason`. The full threshold table, including the 30-minute stale
-pool, is in [`lifecycle/claims.md` §5](../lifecycle/claims.md#5-claims-and-heartbeats).
-
-A **rework** (`in_review`/`blocked → in_progress`) is not a claim: it keeps the existing
-executor and their lock. The claim is held in `in_progress`, `awaiting`, `in_review` and
-`blocked`, and released by the write that moves the card to `todo`, `backlog`, `done` or
-`canceled`. The board runs **no background pulse**; keeping it fresh is the holder's job.
+`issue move <ref> in_progress` on a `todo` card takes the execution lock (`claimed_by` /
+`claimed_at` / `heartbeat_at`). Unassigned cards are open; `epic`/`evolution` (`not_claimable`)
+and `backlog` cannot be claimed; another assignee's card refuses `not_assignee` unless
+`--allow-steal --reason "<why>"` (≥ 8 chars) is passed. Thresholds (10 min / 30 min / 6 h),
+rework and release rules: [`lifecycle/claims.md` §5](../lifecycle/claims.md#5-claims-and-heartbeats).
 
 ### Promoting an existing card to an epic
 
-`kind` is patchable between `task` and `epic` (an evolution is create-only); the web UI's task
-face files an intake request, and its evolution face creates an evolution card:
+`kind` is patchable between `task` and `epic` (an evolution is create-only):
 
 ```bash
 taskctl issue update PROJ-0007 --kind epic
 taskctl relation add PROJ-0007 --type parent --target PROJ-0008
 ```
 
-Only a **container** may be a parent: `epic → task|epic|evolution` and `evolution → task`
-(`VALIDATION_FAILED`, `details.field: kind`; a task already under an evolution cannot become an
-epic). Neither end may be a review card (`details.field: source|target`), even with `--force`.
-`todo → in_review` is the container's own edge. The promotion is an ordinary patch — status,
-claim, heartbeat and delivery round stay put — and leaves no comment, so write the split down
-yourself. A container with children cannot be downgraded. The board starts and closes the container; see
+Only a **container** may be a parent (`epic → task|epic|evolution`, `evolution → task`; never a
+review card). Promotion keeps status, claim and delivery round and writes no comment; a container
+with children cannot be downgraded. Rollup rules:
 [`lifecycle/containers.md`](../lifecycle/containers.md#6-containers).
 
 ## The delivery gate
-
-A refusal looks like this:
 
 ```console
 $ taskctl issue move PROJ-0007 in_review
@@ -128,68 +111,38 @@ try: taskctl issue deliver PROJ-0007 --report-file -
   or: taskctl issue move PROJ-0007 in_review --no-report --reason "<why this is audited>"
 ```
 
-`issue deliver` writes the report and performs the move atomically; `report template` prints a
-report `deliver` accepts without editing. The second line is the **audited waiver** (reason
-≥ 8 characters, stamped on the task row and recorded as a `report_waived` activity). The gate
-rule and the round table:
+`issue deliver` writes the report and moves atomically; `--no-report --reason "<why>"` (≥ 8 chars)
+is the audited waiver. Gate and round table:
 [`lifecycle/delivery.md` §4](../lifecycle/delivery.md#4-the-delivery-gate-and-the-delivery-round).
 
-On an **`agent`** card each `met` item's `note` must cite an anchor from the report's own
-`evidence[]`, written `evidence[n]` (1-based). The template seeds the note with
-`evidence[1]`, so filling it in is "say what you saw". A `met` with no reference
-(`no_anchor`) or one past the end of the list (`dangling_anchor`) is
-`ACCEPTANCE_INCOMPLETE` with `details.unsupported`; an empty evidence list makes every
-reference dangle. An `off` or `human` card is not held to this rule. An APPROVE on a review
-card additionally needs a `{kind: "command", cmd, exit_code}` anchor — the reviewer runs the
-checks it records.
-
-The same rule bites **at delivery**: `issue deliver` refuses an anchored-`met` violation the
-way `done` would (`ACCEPTANCE_INCOMPLETE`, `details.source = "delivery"`), because a report is
-bound to its round and cannot be amended afterwards. Fix the note — or report the item as
-`not_met`/`partial` — and deliver again; nothing is written on a refusal.
+On an **`auto` or `human`** card each `met` item's `note` must cite an anchor from `evidence[]`,
+written `evidence[n]` (1-based; the template seeds `evidence[1]`). A missing (`no_anchor`) or
+out-of-range (`dangling_anchor`) reference refuses with `ACCEPTANCE_INCOMPLETE`
+(`details.unsupported`) **at delivery** (`details.source = "delivery"`) as well as at `done`.
+Only an `off` card is exempt; an APPROVE on a review card also requires a `command` anchor.
 
 ## The `awaiting` state — asking a human a question
 
-A card that needs an answer from a person is **`awaiting`**, not `blocked` and not a chat
-message. It is an overlay on a running card: entering or leaving it does not start a delivery
-round.
-
-`in_progress → awaiting` is the **only** entry, and it must name the question class:
+`in_progress → awaiting` is the only entry and requires `--awaiting-reason <E1..E5>` (exit 5
+otherwise; agents also need `--question` or an open `question` comment → `QUESTION_REQUIRED`):
 
 ```bash
-taskctl issue move PROJ-0007 awaiting --awaiting-reason E3
+taskctl issue move PROJ-0007 awaiting --awaiting-reason E3 --question "…"
 ```
 
-| Code | The question is about |
-|---|---|
-| `E1` | business strategy / scope |
-| `E2` | the acceptance baseline |
-| `E3` | design / aesthetic direction |
-| `E4` | security / data safety |
-| `E5` | technical architecture and the implementation approach |
-
-Without the flag the CLI refuses as a usage error (exit 5); the service refuses an unusable
-value with `VALIDATION_FAILED` (`details.field` = `awaiting_reason`). The reason is stamped on
-the card while it is `awaiting` and cleared on exit. An agent must also ask the question
-(`--question`, or an already-unanswered `question` comment) — `QUESTION_REQUIRED` otherwise.
-Read the set with `issue list --status awaiting`; the web board's **waiting** view is the same
-set. Entry, exits and the resume rule: [`lifecycle/transitions.md` §1](../lifecycle/transitions.md#1-the-vocabulary).
+`E1` business strategy/scope · `E2` acceptance baseline · `E3` design/aesthetic · `E4`
+security/data safety · `E5` architecture/implementation. Exits and resume rules:
+[`lifecycle/transitions.md` §1](../lifecycle/transitions.md#1-the-vocabulary).
 
 ## The `blocked` state — what the card is waiting for
-
-`blocked` is the other stop: the card cannot proceed, but nobody has been asked a question.
-`--blocked-reason` says **what** it waits for so a reader need not open the comment trail.
 
 ```bash
 taskctl issue move PROJ-0007 blocked --blocked-reason dependency
 ```
 
-Unlike `--awaiting-reason` it is **optional**; an unset value reads as `clarify`. The value is
-one of eight literals — `clarify`, `decision`, `dependency`, `out_of_bounds`, `defect`,
-`external`, `resource`, `unknown` — trimmed, never free text (`VALIDATION_FAILED` otherwise).
-`unknown` is not the spelling of "no reason": it is a writer saying there is a block they
-cannot classify. The reason is stamped while `blocked` and cleared on exit; the card's
-`task_moved` activity keeps it afterwards. The table and import rules are in
+`--blocked-reason` is optional (unset reads as `clarify`) and accepts only the eight literals
+(`clarify`, `decision`, `dependency`, `out_of_bounds`, `defect`, `external`, `resource`,
+`unknown`; `VALIDATION_FAILED` otherwise). Cleared on exit. Full table:
 [`schema/blocked-reason.md`](../schema/blocked-reason.md#blocked_reason--what-a-blocked-card-is-waiting-for).
 
 ## Review cards — the declared fields

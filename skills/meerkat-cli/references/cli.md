@@ -20,7 +20,7 @@
 | `--actor-kind <name>` | The platform (`claude`, `codex`, `openclaw`, `pi`; automation uses `system`). **Required on every command that talks to the board** (`--help`/`--version`, the local read `board`, and `project map` need none); `human` is reserved — use `--as-human`. |
 | `--as-human` | Write as the configured human (`$TASKCTL_HUMAN`) — for conversation with the human or their explicit instruction; never for the loop's or your own writes. Also satisfies the identity requirement. |
 | `--session-id <id>` | Agent session identifier. Requires `--actor-kind`. |
-| `--agent <name>` | The role/person recorded on writes (`jobs`, `linus`, …); defaults to `$TASKCTL_AGENT` / `$USER`. |
+| `--agent <name>` | The role/person recorded on writes (`developer`, `reviewer`, …); defaults to `$TASKCTL_AGENT` / `$USER`. |
 | `--version` | Print the version and exit. |
 | `-h`, `--help` | Help for the CLI, a group, or one command. |
 

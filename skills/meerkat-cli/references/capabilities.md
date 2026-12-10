@@ -1,7 +1,8 @@
 # Board capabilities a supervisor binds to
 
 [`cli.md`](cli.md) is the contract index — every command and flag; the prose is in
-[`cli/`](cli/). This page is the **subset a supervisor uses**, with the exact invocation and
+[`cli/core.md`](cli/core.md), [`cli/issue.md`](cli/issue.md), [`cli/files.md`](cli/files.md)
+and [`cli/ops.md`](cli/ops.md). This page is the **subset a supervisor uses**, with the exact invocation and
 the JSON keys it reads. The loop decides *when*; these are the *how*. The loop never calls
 the board's HTTP API directly — every operation below, including the live event stream, is a
 `taskctl` command.
@@ -134,36 +135,16 @@ The plan is snake_case (`workflowToWire`). Action `type`s the loop executes:
 | `close_review` / `cancel_review` | close the review card last |
 
 Alert `type`s include `original_unseen`, `verdict_unreadable`, `verdict_incomplete`,
-`verdict_unsupported` (a `met` with no resolvable anchor, or an APPROVE with no `command`
-anchor — reason `evidence_missing` / `no_command_evidence`), `acceptance_incomplete`,
+`verdict_unsupported` (`evidence_missing` / `no_command_evidence`), `acceptance_incomplete`,
 `acceptance_unverified`, `review_aging`, `actions_capped`, `dispatch_capped`,
-`review_awaiting_human_acceptance` (a finished review waiting on a person to close a `human`
-card — log-only), `self_review_not_independent`, and three executor-raised routes that **did**
-notify once per (card, round): `acceptance_blocked` (the board refused an `approve`/`auto_accept`
-because the report cannot close the card), `landing_conflict` (the lane merge conflicted at
-landing; the files are commented on the card, which reopens for a merge-resolution round), and
-`landing_blocked` (`WORKSPACE_TARGET_DIRTY`, or `WORKSPACE_TARGET_BUSY` under the default
-`integration` strategy, past the hold threshold: the card stays `in_review`
-and the project checkout must be cleaned, after which the next tick lands it).
-Each carries a `dedup_key`. The planner-side acceptance/verdict alerts are log-only: the
-planner declines to plan an action the write gate would refuse, rather than producing one
-failure per tick. An epic's skip reasons are `rollup_unverified` (no current-round rollup) and
-`rollup_stale` (the rollup no longer matches the children); both appear on
-`auto_accept_skipped` / `verdict_incomplete`.
-
-An **epic's** only delivery report is its rollup: `report.is_rollup` is `true` on the wire,
-its acceptance items carry `ref: <child identifier>`, and `done` / an `APPROVE` refuse a
-missing or stale one (`ROLLUP_REQUIRED` / `ROLLUP_STALE`). The loop never writes a non-rollup
-report on an epic. An epic is otherwise a card like any other: its default `acceptance_mode`
-is `auto`, so a finished container is dispatched a `create_review` in the same tick that
-rolls it up; its review reads the children and the rollup, an `APPROVE` yields the ordinary
-`approve` action, and a `REJECT` yields `reject_epic`.
-
-An **evolution** rolls up the same way, but its review is a **synthesis**: it judges the frozen
-criteria at the evolution's height rather than re-reading the children's diffs. Its review
-baseline is the criteria plus a 7-item checklist; an `APPROVE` needs every criterion `met` (no
-`not_applicable`) and every `command:<cmd>` criterion backed by a successful `command` anchor.
-A `REJECT` yields `replan_evolution`, whose `must_fix[]` is this round's, not a new criterion.
+`review_awaiting_human_acceptance` (log-only), `self_review_not_independent`, and three
+executor-raised routes that notify once per `(card, round)`: `acceptance_blocked`,
+`landing_conflict` (reopens for merge resolution), and `landing_blocked`
+(`WORKSPACE_TARGET_DIRTY` / `WORKSPACE_TARGET_BUSY`: card stays `in_review` until the checkout
+is cleaned). Each carries a `dedup_key`; epic skip reasons are `rollup_unverified` and
+`rollup_stale`. Container rollup and evolution synthesis rules live in
+[`lifecycle/containers.md`](lifecycle/containers.md#6-containers) and
+[`lifecycle/review.md`](lifecycle/review.md#what-happens-after-a-delivery).
 
 ## 7. Workflow writes
 
@@ -173,6 +154,7 @@ All writes use `--actor-kind system --agent Board` and are idempotent by their k
 |---|---|---|
 | create a review card | `issue create --project <p> --kind review --title … --description-file … --assignee <reviewer> --label review --meta flow=B --review-of <original> --review-round <n> --target <t> --idem <key> --acceptance <text>…` | `data.task.identifier` |
 | create a rework child | `issue create --project <p> --kind task --title … --description-file … [--assignee-id <id>] --acceptance-mode off --meta rework_of=<original> --meta rework_round=<n> --target … --idem …` | `data.task.identifier` |
+| atomic settle / hold / release | `issue settle <ref> --outcome <kind> …` · `issue hold <ref> --code <code> …` · `issue release <ref> …` | `data.task`, `data.status` |
 | list relations | `relation list <ref>` | `data.children[].target` |
 | link a parent | `relation add <ref> --type parent --target <child>` | `ok` only |
 | merge metadata | `issue meta <ref> --meta k=v …` | `ok` only |
