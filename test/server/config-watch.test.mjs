@@ -104,9 +104,9 @@ describe("server/config-watch — the file-change primitive", () => {
         throw new Error("declined");
       },
     }));
-    writeFileSync(file, "A=2\n");
+    writeFileSync(file, "A=22\n");
     await waitFor(() => fires >= 1);
-    writeFileSync(file, "A=3\n");
+    writeFileSync(file, "A=333\n");
     await waitFor(() => fires >= 2);
   });
 

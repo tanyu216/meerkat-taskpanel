@@ -228,7 +228,9 @@ describe("every entry point is symlink-safe (the guard cannot silently no-op)", 
         canonical.stdout,
         `${rel} printed nothing (or something else) through a symlinked ancestor`,
       );
-      assert.equal(linked.stderr, canonical.stderr);
+      const normalizeStderr = (text) =>
+        text.replace(/\(node:\d+\) ExperimentalWarning:/g, "(node:PID) ExperimentalWarning:");
+      assert.equal(normalizeStderr(linked.stderr), normalizeStderr(canonical.stderr));
     });
   }
 });
