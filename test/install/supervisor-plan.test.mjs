@@ -783,7 +783,7 @@ describe("supervisor: the docs and the implementation agree", () => {
     assert.match(install, /--supervisor=enable/, "docs/ops/install.md must name the action");
     assert.match(install, /--supervisor=disable|`disable`/, "docs/ops/install.md must name the way out");
     assert.match(install, /--supervisor=none/, "docs/ops/install.md must name 'leave it alone'");
-    for (const relative of ["skills/meerkat-director/SKILL.md"]) {
+    for (const relative of ["skills/director/SKILL.md"]) {
       const text = doc(relative);
       assert.doesNotMatch(text, /install\.sh/, `${relative} must not carry installation instructions`);
       assert.doesNotMatch(text, /--supervisor=/, `${relative} must not carry supervisor enable/disable/status`);

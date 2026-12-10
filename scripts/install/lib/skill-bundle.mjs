@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Build the Doubao Work GUI import archive: a zip whose two top-level directories are
- * `meerkat/` and `meerkat-chat/`, copied from `skills/` — the single source. Nothing is
+ * `meerkat-cli/` and `meerkat-chat/`, copied from `skills/` — the single source. Nothing is
  * committed: the archive is generated on demand, so no second skills copy exists.
  *
  * The GUI cannot run a local `taskctl`; this archive is for import / read-only use (the
@@ -23,7 +23,7 @@ import { deflateRawSync } from "node:zlib";
 import { isEntryPoint } from "../../../src/foundation/entry-guard.mjs";
 
 /** The two skills a personal-assistant skill host loads. */
-export const BUNDLED_SKILLS = Object.freeze(["meerkat", "meerkat-chat"]);
+export const BUNDLED_SKILLS = Object.freeze(["meerkat-cli", "meerkat-chat"]);
 
 const USAGE = "usage: skill-bundle.mjs --out <file.zip> [--root <repo>]";
 

@@ -57,6 +57,7 @@ web/dist
 # never the project's, but it is ignored for the same reason.
 .worktrees
 .claude/worktrees
+.claude/settings.local.json
 
 # test / coverage output
 coverage

@@ -1060,11 +1060,11 @@ describe("install.sh: --dry-run and per-agent-kind selection", () => {
 
     // The action selection is not the file placement: the team skills follow the primary
     // kind (claude for --target all), so the other kinds get the board only.
-    assert.ok(existsSync(join(home, ".claude", "skills", "meerkat-director", "SKILL.md")), "claude director skill");
+    assert.ok(existsSync(join(home, ".claude", "skills", "director", "SKILL.md")), "claude director skill");
     assert.ok(existsSync(join(home, ".claude", "skills", "meerkat-chat", "SKILL.md")), "claude chat skill");
     for (const agentDir of [".codex", ".agents"]) {
       assert.equal(
-        existsSync(join(home, agentDir, "skills", "meerkat-director")),
+        existsSync(join(home, agentDir, "skills", "director")),
         false,
         `${agentDir} must not receive the director skill`,
       );
@@ -1274,14 +1274,14 @@ describe("install.sh: one loop supervisor per machine", () => {
       assert.match(run.stdout, new RegExp(`^supervisor: status \\(kind=${kind}\\)$`, "m"), kind);
     }
     assert.match(run.stdout, /^supervisor:   platform: claude \(~\/\.claude\)$/m);
-    // Every kind discovers the five installed roles. The installing writer identity
+    // Every kind discovers the installed roles. The installing writer identity
     // (alice) is not a role, so it is not in the scan set.
     const scanLines = run.stdout
       .split("\n")
       .filter((line) => line.startsWith("supervisor:   scan set: "));
     assert.equal(scanLines.length, 3);
     for (const line of scanLines) {
-      for (const name of ["Jobs", "Linus", "Turing", "Worker", "Reviewer"]) {
+      for (const name of ["Developer", "Tester", "Worker", "Reviewer"]) {
         assert.match(line, new RegExp(`\\b${name}\\b`), `${name} in: ${line}`);
       }
       assert.doesNotMatch(line, /\balice\b/);

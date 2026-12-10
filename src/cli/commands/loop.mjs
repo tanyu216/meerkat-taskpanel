@@ -13,8 +13,6 @@
  * `loop` and `pool`.
  */
 
-import { runLoopVerb } from "../../orchestrator/dispatch.mjs";
-
 /** A string-valued flag. */
 const str = (flag, key, value, summary) => ({ flag, key, as: "string", value, summary });
 /** A number-valued flag. */
@@ -104,6 +102,9 @@ function verb(name, loopVerb, summary, extra = []) {
     flags: [...LOOP_FLAGS, ...extra],
     local: true,
     async run(ctx) {
+      // Lazy-load the orchestrator so non-loop CLI commands (and `--version` /
+      // `board`) never pull `node:sqlite` in at module load time.
+      const { runLoopVerb } = await import("../../orchestrator/dispatch.mjs");
       return runLoopVerb(ctx, loopVerb, name);
     },
   };

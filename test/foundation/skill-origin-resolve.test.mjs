@@ -59,7 +59,10 @@ const origin = (url, overrides = {}) => ({
   ...overrides,
 });
 
-describe("skill-origin-resolve — git", () => {
+const hasGit = spawnSync("git", ["--version"], { encoding: "utf8" }).status === 0;
+const gitDescribe = hasGit ? describe : describe.skip;
+
+gitDescribe("skill-origin-resolve — git", () => {
   it("resolves a local upstream to the subtree's fingerprint", async () => {
     const upstream = await makeUpstream();
     const work = await makeTempDir();

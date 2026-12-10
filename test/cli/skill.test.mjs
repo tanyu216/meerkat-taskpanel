@@ -40,6 +40,9 @@ const git = (cwd, args) =>
     encoding: "utf8",
   });
 
+const hasGit = spawnSync("git", ["--version"], { encoding: "utf8" }).status === 0;
+const gitDescribe = hasGit ? describe : describe.skip;
+
 /** A local upstream repo holding one skill under `skills/<name>`. */
 function makeUpstream(name, body = `# ${name}\n`) {
   const root = makeDir("tp-skill-upstream-");
@@ -90,7 +93,7 @@ describe("cli/skill — list", () => {
   });
 });
 
-describe("cli/skill — record", () => {
+gitDescribe("cli/skill — record", () => {
   it("records a foreign skill: name from the dir, hash of its content", () => {
     const config = makeDir();
     const upstream = makeUpstream("some-skill");
@@ -133,7 +136,7 @@ describe("cli/skill — record", () => {
   });
 });
 
-describe("cli/skill — verify", () => {
+gitDescribe("cli/skill — verify", () => {
   it("answers current for a matching upstream, then upstream_update after it moves", () => {
     const config = makeDir();
     const upstream = makeUpstream("tracked");
@@ -196,7 +199,7 @@ describe("cli/skill — verify", () => {
   });
 });
 
-describe("cli/skill — refresh", () => {
+gitDescribe("cli/skill — refresh", () => {
   it("refuses a forked copy before any resolution and leaves the content alone", () => {
     const config = makeDir();
     const upstream = makeUpstream("fork");
@@ -267,7 +270,7 @@ describe("cli/skill — refresh", () => {
   });
 });
 
-describe("cli/skill — forget", () => {
+gitDescribe("cli/skill — forget", () => {
   it("drops the entry; an unknown name is NOT_FOUND", () => {
     const config = makeDir();
     const upstream = makeUpstream("fading");

@@ -74,9 +74,9 @@ describe("server/config-watch — the file-change primitive", () => {
     writeFileSync(file, "A=1\n");
     let fires = 0;
     track(watchFileChanges({ file, intervalMs: 15, onChange: () => { fires += 1; } }));
-    writeFileSync(file, "A=2\n");
+    writeFileSync(file, "A=22\n");
     await waitFor(() => fires >= 1);
-    writeFileSync(file, "A=3\n");
+    writeFileSync(file, "A=333\n");
     await waitFor(() => fires >= 2);
   });
 
@@ -132,7 +132,7 @@ describe("server/config-watch — the file-change primitive", () => {
       },
     }));
     failing = true;
-    writeFileSync(file, "A=2\n");
+    writeFileSync(file, "A=22\n");
     await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(fires, 0, "no fire while the stat is unreadable");
     failing = false;
@@ -159,7 +159,7 @@ describe("server/config-watch — the file-change primitive", () => {
     writeFileSync(file, "A=1\n");
     let fires = 0;
     const watcher = track(watchFileChanges({ file, intervalMs: 15, onChange: () => { fires += 1; } }));
-    writeFileSync(file, "A=2\n");
+    writeFileSync(file, "A=22\n");
     await waitFor(() => fires >= 1);
     watcher.stop();
     await new Promise((resolve) => setTimeout(resolve, 60));
@@ -334,7 +334,7 @@ describe("server/config-watch — the .env watcher", () => {
       apply: (loaded) => {
         // The board's phase-1 derivation: one bad CIDR throws before any
         // live state moves.
-        if (loaded.vars.get(ALLOW_CIDRS_ENV) === "not-a-cidr") {
+        if (loaded.vars.get(ALLOW_CIDRS_ENV) === "not-a-cidr-value") {
           throw Object.assign(new Error("bad range"), { code: "ACCESS_CONFIG_INVALID" });
         }
         applied.push(loaded);
@@ -342,7 +342,7 @@ describe("server/config-watch — the .env watcher", () => {
       logger: (event) => events.push(event),
     }));
 
-    writeFileSync(file, `${ALLOW_CIDRS_ENV}=not-a-cidr\n`);
+    writeFileSync(file, `${ALLOW_CIDRS_ENV}=not-a-cidr-value\n`);
     await waitFor(() => events.some((event) => event.event === "config_reload_failed"));
     assert.equal(
       events.find((event) => event.event === "config_reload_failed").code,
