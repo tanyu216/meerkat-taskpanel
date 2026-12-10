@@ -181,7 +181,7 @@ export const COMMANDS = [
                 rules.map((r) => [
                   `#${r.rank + 1}`,
                   r.id,
-                  r.enabled ? "on" : "off",
+                  r.enabled ? "yes" : "no",
                   r.match_roles.length === 0 ? "*" : r.match_roles.join(","),
                   r.match_kinds.length === 0 ? "*" : r.match_kinds.join(","),
                   `${r.target_actor_kind}:${r.target_model}`,

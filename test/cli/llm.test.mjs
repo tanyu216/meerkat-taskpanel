@@ -101,8 +101,8 @@ describe("cli/llm — models list|sync and rules list|set", () => {
 
       const human = run(["llm", "rules", "list"]);
       assert.equal(human.status, 0);
-      assert.match(human.stdout, /#1\s+r-review\s+on\s+\*\s+review\s+codex:o3/);
-      assert.match(human.stdout, /#2\s+r-linus\s+on\s+Linus\s+\*\s+claude:claude-opus-4-6/);
+      assert.match(human.stdout, /#1\s+r-review\s+yes\s+\*\s+review\s+codex:o3/);
+      assert.match(human.stdout, /#2\s+r-linus\s+yes\s+Linus\s+\*\s+claude:claude-opus-4-6/);
 
       // Stdin array shorthand replaces rules atomically
       const replaced = dataOf(
