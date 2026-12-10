@@ -35,6 +35,9 @@ const CAMEL = {
   status: "status",
   ts: "ts",
   goal: "goal",
+  requested_model: "requestedModel",
+  routing_rule_id: "routingRuleId",
+  routing_reason: "routingReason",
   meta_json: "meta",
   dispatch_gen: "dispatchGen",
   dispatched_at: "dispatchedAt",
@@ -316,7 +319,17 @@ export function createAgentSessionsRepository(db) {
           : deriveSessionId(input.taskId, input.owner, input.seg, input.ownerKind);
       const merged = { ...input };
       if (current !== undefined) {
-        for (const field of ["ownerKind", "sessionId", "phase", "pid", "status", "goal"]) {
+        for (const field of [
+          "ownerKind",
+          "sessionId",
+          "phase",
+          "pid",
+          "status",
+          "goal",
+          "requestedModel",
+          "routingRuleId",
+          "routingReason",
+        ]) {
           if (merged[field] === undefined) merged[field] = current[toColumn(field)];
         }
       }
@@ -366,7 +379,9 @@ export function createAgentSessionsRepository(db) {
         }
         const columns = [
           "id", "task_id", "seg", "owner", "owner_kind", "session_id",
-          "phase", "pid", "status", "ts", "goal", "meta_json",
+          "phase", "pid", "status", "ts", "goal",
+          "requested_model", "routing_rule_id", "routing_reason",
+          "meta_json",
           "dispatch_gen", "dispatched_at",
           ...(withTelemetry ? TELEMETRY_COLUMN_NAMES : []),
         ];
@@ -382,6 +397,9 @@ export function createAgentSessionsRepository(db) {
           status,
           input.ts,
           goal,
+          input.requestedModel ?? null,
+          input.routingRuleId ?? null,
+          input.routingReason ?? null,
           JSON.stringify(meta),
           1,
           dispatchedAt,
@@ -435,6 +453,9 @@ export function createAgentSessionsRepository(db) {
         "status = ?",
         "ts = ?",
         "goal = ?",
+        "requested_model = ?",
+        "routing_rule_id = ?",
+        "routing_reason = ?",
         "meta_json = ?",
       ];
       const setValues = [
@@ -445,6 +466,9 @@ export function createAgentSessionsRepository(db) {
         status,
         input.ts,
         goal,
+        input.requestedModel ?? null,
+        input.routingRuleId ?? null,
+        input.routingReason ?? null,
         JSON.stringify(meta),
       ];
       if (redispatchFromTerminal) {

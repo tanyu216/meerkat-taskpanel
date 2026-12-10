@@ -6021,6 +6021,58 @@
       ]
     },
     {
+      "name": "llm",
+      "default_command": null,
+      "commands": [
+        {
+          "name": "models",
+          "positionals": [
+            {
+              "name": "action",
+              "summary": "list | sync."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "kind",
+              "as": "string",
+              "value": "<claude|codex|pi|antigravity>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        },
+        {
+          "name": "rules",
+          "positionals": [
+            {
+              "name": "action",
+              "summary": "list | set."
+            }
+          ],
+          "flags": [
+            {
+              "flag": "file",
+              "as": "string",
+              "value": "<path|->",
+              "required": false,
+              "repeat": false,
+              "short": null
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "project",
       "default_command": null,
       "commands": [
@@ -6918,6 +6970,14 @@
               "short": null
             },
             {
+              "flag": "requested-model",
+              "as": "string",
+              "value": "<id>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
               "flag": "role-skill",
               "as": "string",
               "value": "<name>",
@@ -6929,6 +6989,22 @@
               "flag": "role-skill-source",
               "as": "string",
               "value": "<host-inject|opener>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "routing-reason",
+              "as": "string",
+              "value": "<text>",
+              "required": false,
+              "repeat": false,
+              "short": null
+            },
+            {
+              "flag": "routing-rule-id",
+              "as": "string",
+              "value": "<id>",
               "required": false,
               "repeat": false,
               "short": null

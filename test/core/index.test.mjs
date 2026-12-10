@@ -47,6 +47,8 @@ const PLANNED = [
   "domain/session-telemetry.mjs",
   // TP-0581 / BM-08 — agent-session CAS state machine and dispatch generation rules (0016).
   "domain/session-state.mjs",
+  // TP-0748 / ADR 0055 — LLM routing rules, model catalog validation, and pure 0 ms pre-filter (0017).
+  "domain/llm-routing.mjs",
   "domain/index.mjs",
   "storage/paths.mjs",
   "storage/driver.mjs",
@@ -67,6 +69,8 @@ const PLANNED = [
   "storage/repositories/activities.mjs",
   // 0007 — the intake request's state (a human's description before any card).
   "storage/repositories/intake.mjs",
+  // 0017 / ADR 0055 — LLM routing rules and per-platform model catalog.
+  "storage/repositories/llm-routing.mjs",
   "storage/repositories/index.mjs",
   "storage/md/frontmatter.mjs",
   "storage/md/sections.mjs",
@@ -85,6 +89,8 @@ const PLANNED = [
   "commands/comments.mjs",
   // 0007 — submit, read and settle an intake request.
   "commands/intake.mjs",
+  // 0017 / ADR 0055 — read/save LLM routing rules and sync platform model catalogs.
+  "commands/llm-routing.mjs",
   "commands/relations.mjs",
   "commands/rollup.mjs",
   "commands/workflow.mjs",

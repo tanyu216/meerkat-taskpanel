@@ -25,6 +25,7 @@ import { COMMANDS as exportCommands } from "./export.mjs";
 import { COMMANDS as intakeCommands } from "./intake.mjs";
 import { COMMANDS as issueCommands } from "./issue.mjs";
 import { COMMANDS as labelCommands } from "./labels.mjs";
+import { COMMANDS as llmCommands } from "./llm.mjs";
 import { COMMANDS as loopCommands } from "./loop.mjs";
 import { COMMANDS as projectCommands } from "./project.mjs";
 import { COMMANDS as relationCommands } from "./relation.mjs";
@@ -78,6 +79,11 @@ export const groups = Object.freeze([
     name: "worktree",
     summary: "Session worktrees: create, inspect, leave and sweep (local, never board state).",
     commands: worktreeCommands,
+  },
+  {
+    name: "llm",
+    summary: "LLM routing rules and per-platform model catalog.",
+    commands: llmCommands,
   },
 ]);
 

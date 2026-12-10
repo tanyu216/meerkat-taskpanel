@@ -738,6 +738,7 @@ should expect a new one.
 | `intake_requested` | `commands/intake.mjs` (`createIntake`) | none | `intake_id`, `project_id` | yes |
 | `intake_consumed` | `commands/intake.mjs` (`completeIntake`) | none | `intake_id`, `refs` | yes |
 | `intake_failed` | `commands/intake.mjs` (`failIntake`) | none | `intake_id`, `reason` | yes |
+| `llm_routing.updated` | `commands/llm-routing.mjs` (`setLlmRoutingRules`, `syncLlmKindModels`) | none | `scope` (`rules`\|`models`), `count`, optional `actor_kinds` | yes |
 
 Notes that the table cannot carry:
 

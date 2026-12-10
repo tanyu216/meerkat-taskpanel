@@ -390,6 +390,8 @@ export const DB_RAISE_CODES = Object.freeze([
   "ROLLUP_INVALID",
   // 0016 — BM-08 session dispatch generation monotonicity trigger.
   "SESSION_STALE_DISPATCH",
+  // 0017 — ADR 0055 routing rule count ceiling trigger (`tr_llm_routing_rules_limit`, <= 64).
+  "VALIDATION_FAILED",
 ]);
 
 /** Codes produced by mapping SQLite failures (constraints, and lock contention). */
@@ -413,7 +415,6 @@ export const SQL_CONSTRAINT_CODES = Object.freeze([
   // The same seam: `SQLITE_FULL`/`SQLITE_IOERR`/`SQLITE_CANTOPEN` become this
   // 503-class code instead of falling through to `VALIDATION_FAILED`.
   "DB_UNAVAILABLE",
-  "VALIDATION_FAILED",
   "NOT_FOUND",
 ]);
 

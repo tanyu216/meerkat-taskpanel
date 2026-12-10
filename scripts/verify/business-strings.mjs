@@ -204,6 +204,10 @@ const FOUNDATION_VOCABULARIES = Object.freeze([
       // `interrupted` are foundation-only and stay outside the business-strings sweep.
       boardVocabulary.TURN_OUTCOME,
       boardVocabulary.TURN_OUTCOMES,
+      // 0017 / ADR 0055 — `auto` target platform wildcard shares a spelling with
+      // `ACCEPTANCE_MODE.AUTO` (claimed here); loop platform names and model sources
+      // remain foundation-only and stay outside the business-strings sweep.
+      boardVocabulary.LLM_ROUTING_TARGET_AUTO,
     ]),
   }),
   Object.freeze({

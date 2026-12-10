@@ -3,6 +3,7 @@
  * trail, and the resume key (§4.1).
  */
 
+import { normalizeSessionRouting } from "../domain/llm-routing.mjs";
 import {
   SESSION_SUMMARY_WINDOW_MS,
   normalizeSessionSummaryWindow,
@@ -110,6 +111,11 @@ export function registerSession(ctx, input) {
   // Validate before the transaction opens: a bad snapshot is a refusal, not a
   // half-written row.
   const telemetry = normalizeSessionTelemetry(input.telemetry);
+  const routing = normalizeSessionRouting({
+    requestedModel: input.requestedModel,
+    routingRuleId: input.routingRuleId,
+    routingReason: input.routingReason,
+  });
   const pid = input.pid ?? null;
   // Check the caller's `meta` before the spread below: a spread over a string
   // or an array turns it into an index object, which the repository would then
@@ -159,6 +165,10 @@ export function registerSession(ctx, input) {
         // Pass `undefined` through: the repository keeps the recorded goal on a
         // re-registration that does not mention it.
         goal: input.goal,
+        // 0017 / ADR 0055 — dispatch-time routing provenance (omitted keeps prior values).
+        requestedModel: routing.requestedModel,
+        routingRuleId: routing.routingRuleId,
+        routingReason: routing.routingReason,
         // The same rule for meta: an omitted object keeps the recorded keys, a
         // supplied one merges into them.
         meta,

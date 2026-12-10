@@ -294,6 +294,9 @@ export { ATTACHMENT_KINDS }; // the wire literal lives in foundation
  */
 export const REPORT_ROLLUP_MARKERS = Object.freeze([0, 1]);
 
+/** 0/1 integer storage flags (`agent_kind_models.is_default|available`, `llm_routing_rules.enabled`). */
+export const BOOLEAN_FLAG_MARKERS = Object.freeze([0, 1]);
+
 /** Agent session lifecycle. The wire literals live in `foundation/board-vocabulary.mjs`. */
 export { SESSION_STATUSES }; // the wire literal lives in foundation
 
@@ -356,4 +359,7 @@ export const SQL_ENUM_SETS = Object.freeze({
   "agent_sessions.status": SESSION_STATUSES,
   "task_reports.is_rollup": REPORT_ROLLUP_MARKERS,
   "intake_requests.status": INTAKE_STATUSES,
+  "agent_kind_models.is_default": BOOLEAN_FLAG_MARKERS,
+  "agent_kind_models.available": BOOLEAN_FLAG_MARKERS,
+  "llm_routing_rules.enabled": BOOLEAN_FLAG_MARKERS,
 });

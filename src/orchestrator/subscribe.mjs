@@ -129,6 +129,9 @@ export const IGNORED_EVENTS = Object.freeze([
   // the request they settle is no longer pending, so there is nothing to wake.
   ACTIVITY_EVENT.INTAKE_CONSUMED,
   ACTIVITY_EVENT.INTAKE_FAILED,
+  // 0017 / ADR 0055 — routing rules or model catalog updated; next dispatch reads
+  // the fresh table without forcing an immediate continue turn.
+  ACTIVITY_EVENT.LLM_ROUTING_UPDATED,
 ]);
 
 /**

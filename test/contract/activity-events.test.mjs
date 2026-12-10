@@ -139,6 +139,7 @@ const MUTATORS = {
   // 0007 — the request row and its two terminal writes each append their own
   // activity row in the same transaction.
   intake: ["insert", "complete", "fail"],
+  llmRouting: ["replaceRules", "syncModels"],
   sessions: ["upsertByNaturalKey", "close", "closeByNaturalKey"],
 };
 
@@ -149,6 +150,7 @@ const READERS = {
   dictionary: ["getById", "list", "search"],
   intake: ["get", "findByProjectIdem", "list"],
   labels: ["getByNorm", "list", "listUnusedActive", "referenceCount", "usedColors"],
+  llmRouting: ["listModels", "listRules"],
   projects: ["get", "list"],
   relations: [
     "get", "getParent", "listAncestors", "listBlockEdges", "listBlockedBy",

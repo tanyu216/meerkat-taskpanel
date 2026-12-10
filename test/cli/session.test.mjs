@@ -405,4 +405,33 @@ describe("cli/session — telemetry flags (TP-0416)", () => {
       assert.equal(errorOf(refused).details.field, "telemetry.role_skill_source");
     });
   });
+
+  it("passes routing provenance flags (--requested-model, --routing-rule-id, --routing-reason) on session set", async () => {
+    await withCli(async ({ run }) => {
+      run(["project", "create", "--id", "demo", "--name", "Demo", "--json"]);
+      run(["issue", "create", "--project", "demo", "--title", "Route provenance", "--json"]);
+
+      const set = dataOf(
+        run([
+          "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "claude", "--owner", "Linus",
+          "--requested-model", "claude-opus-4-6",
+          "--routing-rule-id", "r-complex",
+          "--routing-reason", "Matched SQLite trigger rule",
+          "--json",
+        ]),
+      );
+      assert.equal(set.session.requested_model, "claude-opus-4-6");
+      assert.equal(set.session.routing_rule_id, "r-complex");
+      assert.equal(set.session.routing_reason, "Matched SQLite trigger rule");
+      assert.equal(set.session.telemetry, null, "routing provenance stays separate from runtime telemetry");
+
+      const bad = run([
+        "session", "set", "DEMO-0001", "--seg", "worker", "--owner-kind", "claude", "--owner", "Linus",
+        "--requested-model=--evil-flag",
+        "--json",
+      ]);
+      assert.equal(bad.status, 5);
+      assert.equal(errorOf(bad).code, "VALIDATION_FAILED");
+    });
+  });
 });

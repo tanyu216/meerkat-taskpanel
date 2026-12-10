@@ -159,6 +159,9 @@ const KNOWN_EVENTS = new Set([
   ACTIVITY_EVENT.INTAKE_REQUESTED,
   ACTIVITY_EVENT.INTAKE_CONSUMED,
   ACTIVITY_EVENT.INTAKE_FAILED,
+  // 0017 / ADR 0055 — LLM routing rules or model catalog updated (task-less;
+  // does not trigger a full kanban board reload).
+  ACTIVITY_EVENT.LLM_ROUTING_UPDATED,
 ]);
 
 /** @param {string|null|undefined} event */

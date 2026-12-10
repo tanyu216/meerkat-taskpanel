@@ -74,6 +74,8 @@ import {
   dictionaryEntryToWire,
   intakeToWire,
   labelToWire,
+  llmKindModelToWire,
+  llmRoutingRuleToWire,
   projectToWire,
   relationToWire,
   reportToWire,
@@ -313,6 +315,30 @@ const PROBE_SLA_ALERT = Object.freeze({
   evidence: { status: "probe" },
 });
 
+const PROBE_LLM_KIND_MODEL = {
+  actorKind: "codex",
+  modelId: "probe",
+  displayName: "probe",
+  isDefault: true,
+  source: "cli_probe",
+  available: true,
+  updatedAt: "probe",
+};
+
+const PROBE_LLM_ROUTING_RULE = {
+  id: "probe",
+  rank: 0,
+  enabled: true,
+  name: "probe",
+  matchRoles: ["probe"],
+  matchKinds: ["review"],
+  conditionPrompt: "probe",
+  targetActorKind: "codex",
+  targetModel: "probe",
+  createdAt: "probe",
+  updatedAt: "probe",
+};
+
 const PROBE_SESSION = {
   id: "probe",
   taskId: "probe",
@@ -327,6 +353,9 @@ const PROBE_SESSION = {
   status: "probe",
   ts: "probe",
   goal: "probe",
+  requestedModel: "probe",
+  routingRuleId: "probe",
+  routingReason: "probe",
   meta: { probe: true },
   // 0013 — populated so the projection emits the nested `telemetry` object and
   // freezes its field names *and types*; left out, the shape would read `null`
@@ -509,6 +538,8 @@ export function collectWire() {
     dictionary_entry: dictionaryEntryToWire(PROBE_DICTIONARY_ENTRY),
     intake: intakeToWire(PROBE_INTAKE),
     label: labelToWire(PROBE_LABEL),
+    llm_kind_model: llmKindModelToWire(PROBE_LLM_KIND_MODEL),
+    llm_routing_rule: llmRoutingRuleToWire(PROBE_LLM_ROUTING_RULE),
     project: projectToWire(PROBE_PROJECT),
     relation: relationToWire(PROBE_RELATION),
     report,
@@ -1208,6 +1239,8 @@ async function main(argv) {
 }
 
 // Guarded so the module can be imported by the test suite without side effects.
+// Use `process.exitCode` rather than `process.exit()` so large `--print`
+// snapshots (>64 KiB pipe buffer) drain stdout before the process exits.
 if (isEntryPoint(import.meta.url)) {
-  process.exit(await main(process.argv.slice(2)));
+  process.exitCode = await main(process.argv.slice(2));
 }
